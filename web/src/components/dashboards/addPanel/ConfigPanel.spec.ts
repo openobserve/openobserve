@@ -1230,6 +1230,30 @@ describe("ConfigPanel", () => {
       expect(stepValueInput.exists()).toBe(true);
     });
 
+    it("suggests only the plain variable names in Step Value, no list or date formats", () => {
+      wrapper = createWrapper(
+        {
+          variablesData: {
+            values: [
+              { name: "bucket", type: "custom" },
+              { name: "res", type: "custom", multiSelect: true },
+              { name: "day", type: "date" },
+            ],
+          },
+        },
+        { promqlMode: true },
+      );
+      const field = wrapper
+        .findAllComponents({ name: "OTemplateInput" })
+        .find((c) => c.vm.$attrs["data-test"] === "dashboard-config-step-value");
+      expect(field?.props("delimiter")).toBe("dollar");
+      expect(field?.props("suggestions").map((s: { name: string }) => s.name)).toEqual([
+        "bucket",
+        "res",
+        "day",
+      ]);
+    });
+
     it("should hide step value input when not in PromQL mode", () => {
       wrapper = createWrapper({}, { promqlMode: false });
 

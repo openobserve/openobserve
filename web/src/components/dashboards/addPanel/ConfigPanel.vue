@@ -118,11 +118,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTemplateInput>
 
-        <OInput
+        <OTemplateInput
           v-if="promqlMode"
           v-show="isConfigOptionVisible('general', 'step')"
-          v-model="dashboardPanelDataModel.data.config.step_value"
-          type="text"
+          :model-value="dashboardPanelDataModel.data.config.step_value ?? ''"
+          :suggestions="stepVariableSuggestions"
+          delimiter="dollar"
           :label="t('dashboard.stepValue')"
           :placeholder="
             t('dashboard.intervalInputPlaceholder', {
@@ -130,6 +131,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             })
           "
           data-test="dashboard-config-step-value"
+          @update:model-value="
+            (value: string) => (dashboardPanelDataModel.data.config.step_value = value)
+          "
         >
           <template #tooltip>
             <OTooltip max-width="15.625rem">
@@ -141,7 +145,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </OTooltip>
           </template>
-        </OInput>
+        </OTemplateInput>
 
         <OInput
           v-if="promqlMode && promqlSeriesLimitEligible"
@@ -3822,6 +3826,10 @@ export default defineComponent({
     const variableSuggestions = computed(() =>
       getVariableSuggestions(props.variablesData?.values, t),
     );
+    // A list or date format prints several values or an epoch, never one step.
+    const stepVariableSuggestions = computed(() =>
+      variableSuggestions.value.filter((suggestion) => !suggestion.name.includes(":")),
+    );
 
     // Segmented toggle (OToggleGroup) proxies for few-option config selects.
     // OToggleGroup drops null/empty values (its single-select deselect guard),
@@ -5060,6 +5068,7 @@ export default defineComponent({
 
     return {
       variableSuggestions,
+      stepVariableSuggestions,
       raw,
       shouldShowNoDataText,
       toMinInterval,
