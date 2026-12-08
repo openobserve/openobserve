@@ -13,40 +13,26 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{sync::OnceLock, time::Duration};
 
 use aes_siv::{KeyInit, siv::Aes256Siv};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use config::{
-    cluster::LOCAL_NODE,
-    meta::{
-        cluster::{Node, NodeStatus},
-        secret_store::{SecretErrorCode, length_prefixed},
-    },
-    utils::{
-        encryption::{Algorithm, SECRET_PREFIX, decode_encryption_key},
-        rand::random_bytes,
-        time::now_micros,
-    },
+use config::utils::{
+    encryption::{Algorithm, SECRET_PREFIX, decode_encryption_key},
+    rand::random_bytes,
+    time::now_micros,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, SqlErr, TransactionTrait,
-    sea_query::{Alias, Expr, Func, SimpleExpr},
+    ColumnTrait, ConnectionTrait, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect, Set,
+    SqlErr, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{entity::cipher_keys::*, ttl_cache::TtlCache};
 use crate::{
-    cluster,
-    db::{get_coordinator, get_orm_client_ro, get_orm_client_rw},
-    dist_lock, errors,
-    secret_store::capability::{self, CapabilityRecord},
+    db::{get_orm_client_ro, get_orm_client_rw},
+    errors,
 };
 
 pub const CIPHER_KEY_PREFIX: &str = "/cipher_keys/";
@@ -57,7 +43,6 @@ const DEK_CACHE_TTL: Duration = Duration::from_secs(300);
 const DEK_SWEEP_PERIOD: Duration = Duration::from_secs(30);
 static DEK_CACHE: TtlCache<Zeroizing<Vec<u8>>> = TtlCache::new(DEK_CACHE_TTL);
 static MASTER_KEY: OnceLock<KeyState> = OnceLock::new();
-static WRAP_FLOOR: OnceLock<WrapFloor> = OnceLock::new();
 
 const NO_KEY_WARNING: &str = "O2_MASTER_ENCRYPTION_KEY is not set: cipher keys are stored base64-encoded only, readable by anyone with database access";
 
@@ -142,17 +127,6 @@ impl MasterKeyMode {
     }
 }
 
-/// A temporary copy of the master key, wiped on every exit of the code that holds it.
-struct WipedMode(MasterKeyMode);
-
-impl Drop for WipedMode {
-    fn drop(&mut self) {
-        if let MasterKeyMode::Aes(key) = &mut self.0 {
-            zeroize::Zeroize::zeroize(key);
-        }
-    }
-}
-
 /// What the stored rows and the configured key disagree on; it turns stored secrets off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyProblem {
@@ -178,22 +152,7 @@ impl std::fmt::Display for KeyProblem {
 /// The process's installed key state: a mode, or a problem that turns stored secrets off.
 pub type KeyState = Result<MasterKeyMode, KeyProblem>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WrapFloor {
-    None,
-    O2w2,
-}
-
-impl WrapFloor {
-    pub fn parse(setting: &str) -> Result<Self, String> {
-        match setting {
-            "" => Ok(Self::None),
-            "o2w2" => Ok(Self::O2w2),
-            _ => Err(format!("invalid cipher wrap floor {setting:?}")),
-        }
-    }
-}
-
+/// The identity an `o2w2:` row was sealed under; written rows are never re-sealed this way.
 struct WrapId<'a> {
     org: &'a str,
     kind: &'a str,
@@ -203,21 +162,18 @@ struct WrapId<'a> {
 
 impl WrapId<'_> {
     fn ad(&self) -> Vec<u8> {
-        length_prefixed(&[
+        let parts: [&[u8]; 4] = [
             self.org.as_bytes(),
             self.kind.as_bytes(),
             self.name.as_bytes(),
             if self.is_system { b"true" } else { b"false" },
-        ])
-    }
-
-    fn refused(&self, reason: &str) -> errors::Error {
-        log::error!(
-            "[CRITICAL] cipher: refusing system key '{}' for org {}: {reason}",
-            self.name,
-            self.org
-        );
-        errors::Error::SecretStore(SecretErrorCode::DekUnwrappedRefused)
+        ];
+        let mut out = Vec::with_capacity(parts.iter().map(|p| p.len() + 4).sum());
+        for part in parts {
+            out.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            out.extend_from_slice(part);
+        }
+        out
     }
 }
 
@@ -243,47 +199,45 @@ impl<'a> From<&'a CipherEntry> for WrapId<'a> {
     }
 }
 
+/// What the boot step found and did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BootReport {
     pub mode: &'static str,
     pub already_wrapped: usize,
-    pub unprefixed: usize,
-    pub migration: MigrationOutcome,
+    pub rewrapped: usize,
+    pub skipped: usize,
+    pub unreadable: usize,
 }
 
 impl std::fmt::Display for BootReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "cipher master key: mode={} already_wrapped={} unprefixed={} migration={:?}",
-            self.mode, self.already_wrapped, self.unprefixed, self.migration
+            "cipher master key: mode={} already_wrapped={} rewrapped={} skipped={} unreadable={}",
+            self.mode, self.already_wrapped, self.rewrapped, self.skipped, self.unreadable
         )
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MigrationOutcome {
-    NotRequested,
-    NodesBehind(Vec<String>),
-    Migrated(BTreeMap<String, usize>),
-    Failed(String),
+/// The boot step's decision: rows already wrapped, legacy rows to re-wrap, and unreadable rows.
+#[derive(Default)]
+struct BootPlan {
+    already_wrapped: usize,
+    rewraps: Vec<Rewrap>,
+    unreadable: Vec<(String, String)>,
 }
 
-struct WrapMigration {
-    per_org: BTreeMap<String, usize>,
-}
-
-pub fn wrap_floor() -> WrapFloor {
-    WRAP_FLOOR.get().copied().unwrap_or(WrapFloor::None)
+/// One legacy row's new value, written only while the row still holds `old`.
+struct Rewrap {
+    org: String,
+    name: String,
+    kind: String,
+    old: String,
+    new: String,
 }
 
 pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
-    let encrypted = wrap(
-        master_key()?,
-        wrap_floor(),
-        &WrapId::from(&entry),
-        &entry.data,
-    )?;
+    let encrypted = wrap(master_key()?, &entry.data)?;
     let record = ActiveModel {
         org: Set(entry.org),
         created_by: Set(entry.created_by),
@@ -312,11 +266,7 @@ pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
 
 /// Updates a user key; a row with `is_system = true` is never matched, whatever the entry says.
 pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
-    let id = WrapId {
-        is_system: false,
-        ..WrapId::from(&entry)
-    };
-    let encrypted = wrap(master_key()?, wrap_floor(), &id, &entry.data)?;
+    let encrypted = wrap(master_key()?, &entry.data)?;
     let client = get_orm_client_rw().await;
     Entity::update_many()
         .col_expr(Column::CreatedBy, Expr::value(entry.created_by))
@@ -354,7 +304,7 @@ pub async fn get_data(
     let mode = master_key()?;
     get(org, kind, name)
         .await?
-        .map(|m| unwrap(mode, wrap_floor(), &WrapId::from(&m), &m.data))
+        .map(|m| unwrap(mode, &WrapId::from(&m), &m.data))
         .transpose()
 }
 
@@ -467,8 +417,6 @@ pub async fn get_or_create_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
     }
 }
 
-/// Returns the per-org DEK, using an in-memory cache with a 5-minute TTL to
-/// avoid a database round-trip on every encryption/decryption operation.
 /// The org's system DEK, from the cache or the system row; never creates one.
 pub async fn get_existing_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
     if let Some(dek) = DEK_CACHE.get(org) {
@@ -477,14 +425,9 @@ pub async fn get_existing_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Erro
     get_existing_dek_in(get_orm_client_rw().await, org).await
 }
 
-/// The org's system DEK when this node has it cached; never reads the store.
-pub fn cached_existing_dek(org: &str) -> Option<Zeroizing<Vec<u8>>> {
-    DEK_CACHE.get(org)
-}
-
 /// Reads the row through the caller's connection, never the cache: a peer that deleted and
 /// re-created the org leaves this node's cached key stale, and a seal must use the live row.
-pub async fn get_existing_dek_in<C: ConnectionTrait>(
+async fn get_existing_dek_in<C: ConnectionTrait>(
     conn: &C,
     org: &str,
 ) -> Result<Option<Vec<u8>>, errors::Error> {
@@ -495,8 +438,13 @@ pub async fn get_existing_dek_in<C: ConnectionTrait>(
     Ok(Some(dek))
 }
 
-/// Always the live row, never the cache, so nothing is sealed under a key a re-created org lost.
+/// Returns the per-org DEK, using an in-memory cache with a 5-minute TTL to
+/// avoid a database round-trip on every encryption/decryption operation.
 pub async fn get_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
+    if let Some(cached) = DEK_CACHE.get(org) {
+        return Ok(cached.to_vec());
+    }
+
     let dek = get_or_create_dek(org).await?;
     cache_dek(org, &dek);
     Ok(dek)
@@ -560,87 +508,15 @@ pub fn is_encrypting() -> bool {
 }
 
 pub async fn boot(key_b64: Option<&str>) -> Result<(), errors::Error> {
-    boot_with_wraps(key_b64, false, WrapFloor::None).await
-}
-
-pub async fn boot_with_wraps(
-    key_b64: Option<&str>,
-    migrate_wraps: bool,
-    wrap_floor: WrapFloor,
-) -> Result<(), errors::Error> {
     let mode = mode_from_setting(key_b64)?;
     if let Some(warning) = missing_key_warning(key_b64) {
         log::warn!("{warning}");
     }
-    let older = migrate_wraps.then(nodes_blocking_wrap_migration);
-    let outcome = boot_with(
-        get_orm_client_rw().await,
-        mode,
-        wrap_floor,
-        older,
-        |state, floor| {
-            install_master_key(state)?;
-            WRAP_FLOOR
-                .set(floor)
-                .map_err(|_| errors::Error::Message("cipher wrap floor already installed".into()))
-        },
-        migrate_under_lock,
-    )
-    .await?;
-    match outcome {
+    match boot_with(get_orm_client_rw().await, mode, install_master_key).await? {
         Ok(report) => log::info!("{report}"),
         Err(problem) => log::error!("cipher master key: stored secrets are off: {problem}"),
     }
     Ok(())
-}
-
-/// Live nodes that may not read `o2w2:` wraps. A same-tag older build passes the version check,
-/// so each other node must also report a fresh store capability. `None` when unknown.
-async fn nodes_blocking_wrap_migration() -> Option<Vec<String>> {
-    let mut blocking = cluster::live_nodes_below(config::VERSION).await?;
-    let nodes = cluster::get_cached_nodes(|n| n.status != NodeStatus::Offline).await?;
-    let records = match capability::list_records_in(get_coordinator().await.as_ref()).await {
-        Ok(records) => records,
-        Err(e) => {
-            log::error!("[CRITICAL] cipher: could not read node capabilities: {e}");
-            return None;
-        }
-    };
-    blocking.extend(nodes_without_wrap_reader(
-        &nodes,
-        &records,
-        &LOCAL_NODE.uuid,
-        now_micros(),
-    ));
-    blocking.sort_unstable();
-    blocking.dedup();
-    Some(blocking)
-}
-
-fn nodes_without_wrap_reader(
-    nodes: &[Node],
-    records: &HashMap<String, CapabilityRecord>,
-    own_uuid: &str,
-    now_us: i64,
-) -> Vec<String> {
-    nodes
-        .iter()
-        .filter(|node| node.uuid != own_uuid)
-        .filter(|node| {
-            !records.get(&node.uuid).is_some_and(|record| {
-                record.level >= capability::LEVEL_STORE && capability::is_fresh(record, now_us)
-            })
-        })
-        .map(|node| node.name.clone())
-        .collect()
-}
-
-pub async fn count_unprefixed_rows() -> Result<u64, errors::Error> {
-    count_unprefixed_rows_in(get_orm_client_ro().await).await
-}
-
-pub async fn count_aesenc_system_rows() -> Result<u64, errors::Error> {
-    count_aesenc_system_rows_in(get_orm_client_ro().await).await
 }
 
 async fn get(org: &str, kind: EntryKind, name: &str) -> Result<Option<Model>, errors::DbError> {
@@ -656,7 +532,7 @@ async fn get(org: &str, kind: EntryKind, name: &str) -> Result<Option<Model>, er
 }
 
 fn unwrap_entry(mode: &MasterKeyMode, mut row: Model) -> Result<CipherEntry, errors::Error> {
-    row.data = unwrap(mode, wrap_floor(), &WrapId::from(&row), &row.data)?;
+    row.data = unwrap(mode, &WrapId::from(&row), &row.data)?;
     row.try_into()
 }
 
@@ -681,7 +557,7 @@ async fn get_dek_row_in<C: ConnectionTrait>(
     let Some(row) = row else {
         return Ok(None);
     };
-    let b64 = unwrap(mode, wrap_floor(), &WrapId::from(&row), &row.data)?;
+    let b64 = unwrap(mode, &WrapId::from(&row), &row.data)?;
     BASE64_STANDARD
         .decode(b64)
         .map(Some)
@@ -718,7 +594,9 @@ async fn refuse_user_row_named_dek(org: &str) -> Result<(), errors::Error> {
         log::error!(
             "[CRITICAL] cipher: org {org} has a user key named {DEFAULT_DEK_NAME}, so no DEK can be created; rename that key"
         );
-        return Err(errors::Error::SecretStore(SecretErrorCode::DekNameTaken));
+        return Err(errors::Error::Message(format!(
+            "org {org} has a user key named {DEFAULT_DEK_NAME}"
+        )));
     }
     Ok(())
 }
@@ -742,32 +620,15 @@ fn encrypting(state: Option<&KeyState>) -> bool {
     matches!(state, Some(Ok(MasterKeyMode::Aes(_))))
 }
 
-fn wrap(
-    mode: &MasterKeyMode,
-    floor: WrapFloor,
-    id: &WrapId<'_>,
-    plaintext: &str,
-) -> Result<String, errors::Error> {
+/// Turns a plaintext key into the stored text for the mode. [pure]
+fn wrap(mode: &MasterKeyMode, plaintext: &str) -> Result<String, errors::Error> {
     let stored = match mode {
-        MasterKeyMode::Aes(key) if floor == WrapFloor::O2w2 => return wrap_v2(key, id, plaintext),
         MasterKeyMode::Aes(key) => Algorithm::Aes256Siv
             .encrypt(key, plaintext)
             .map(|sealed| format!("{SECRET_PREFIX}{sealed}")),
         MasterKeyMode::None => Algorithm::None.encrypt(&[], plaintext),
     };
     stored.map_err(|e| errors::Error::Message(e.to_string()))
-}
-
-fn wrap_v2(key: &[u8], id: &WrapId<'_>, plaintext: &str) -> Result<String, errors::Error> {
-    let mut cipher = Aes256Siv::new_from_slice(key)
-        .map_err(|_| errors::Error::Message("invalid cipher master key".into()))?;
-    let sealed = cipher
-        .encrypt([id.ad()], plaintext.as_bytes())
-        .map_err(|_| errors::Error::Message("sealing cipher key failed".into()))?;
-    Ok(format!(
-        "{WRAP_V2_PREFIX}{}",
-        BASE64_STANDARD.encode(sealed)
-    ))
 }
 
 fn open_v2(key: &[u8], id: &WrapId<'_>, body: &str) -> Result<String, errors::Error> {
@@ -783,19 +644,11 @@ fn open_v2(key: &[u8], id: &WrapId<'_>, body: &str) -> Result<String, errors::Er
     String::from_utf8(plaintext).map_err(|_| refused())
 }
 
-fn unwrap(
-    mode: &MasterKeyMode,
-    floor: WrapFloor,
-    id: &WrapId<'_>,
-    stored: &str,
-) -> Result<String, errors::Error> {
+/// Turns stored text back into the plaintext key, naming the row on failure. [pure]
+fn unwrap(mode: &MasterKeyMode, id: &WrapId<'_>, stored: &str) -> Result<String, errors::Error> {
     let org = id.org;
     let name = id.name;
-    let strict = id.is_system && floor == WrapFloor::O2w2 && matches!(mode, MasterKeyMode::Aes(_));
     let bound = stored.strip_prefix(WRAP_V2_PREFIX);
-    if strict && bound.is_none() {
-        return Err(id.refused("o2w2 wrap required"));
-    }
     let Some(body) = bound.or_else(|| stored.strip_prefix(SECRET_PREFIX)) else {
         return Algorithm::None.decrypt(&[], stored).map_err(|e| {
             errors::Error::Message(format!(
@@ -809,13 +662,7 @@ fn unwrap(
         )));
     };
     if bound.is_some() {
-        return open_v2(key, id, body).map_err(|e| {
-            if strict {
-                id.refused("o2w2 authentication failed")
-            } else {
-                e
-            }
-        });
+        return open_v2(key, id, body);
     }
     Algorithm::Aes256Siv.decrypt(key, body).map_err(|e| {
         errors::Error::Message(format!(
@@ -828,203 +675,103 @@ fn is_wrapped(data: &str) -> bool {
     data.starts_with(SECRET_PREFIX) || data.starts_with(WRAP_V2_PREFIX)
 }
 
-fn plan_boot(mode: &MasterKeyMode, rows: &[Model]) -> Result<BootReport, KeyProblem> {
-    let wrapped = rows.iter().filter(|row| is_wrapped(&row.data));
-    let count = wrapped.clone().count();
+/// Decides which legacy rows to re-wrap, or which key problem turns secrets off. [pure]
+fn plan_boot(mode: &MasterKeyMode, rows: &[Model]) -> Result<BootPlan, KeyProblem> {
+    let (wrapped, legacy): (Vec<&Model>, Vec<&Model>) =
+        rows.iter().partition(|r| is_wrapped(&r.data));
     match mode {
-        MasterKeyMode::None if count > 0 => return Err(KeyProblem::WrappedRowsButNoKey { count }),
-        MasterKeyMode::None => {}
-        MasterKeyMode::Aes(_) => {
-            for row in wrapped {
-                // The floor applies to consumers; a legacy system row cannot disable other orgs at
-                // boot.
-                unwrap(mode, WrapFloor::None, &WrapId::from(row), &row.data).map_err(|_| {
-                    KeyProblem::WrongKey {
-                        org: row.org.clone(),
-                        name: row.name.clone(),
-                    }
-                })?;
-            }
+        MasterKeyMode::None if wrapped.is_empty() => Ok(BootPlan::default()),
+        MasterKeyMode::None => Err(KeyProblem::WrappedRowsButNoKey {
+            count: wrapped.len(),
+        }),
+        MasterKeyMode::Aes(_) => plan_aes_boot(mode, &wrapped, &legacy),
+    }
+}
+
+fn plan_aes_boot(
+    mode: &MasterKeyMode,
+    wrapped: &[&Model],
+    legacy: &[&Model],
+) -> Result<BootPlan, KeyProblem> {
+    if let Some(bad) = wrapped
+        .iter()
+        .find(|r| unwrap(mode, &WrapId::from(**r), &r.data).is_err())
+    {
+        return Err(KeyProblem::WrongKey {
+            org: bad.org.clone(),
+            name: bad.name.clone(),
+        });
+    }
+    let mut plan = BootPlan {
+        already_wrapped: wrapped.len(),
+        ..Default::default()
+    };
+    for r in legacy {
+        let rewrapped = unwrap(mode, &WrapId::from(*r), &r.data)
+            .and_then(|plain| wrap(mode, &Zeroizing::new(plain)));
+        match rewrapped {
+            Ok(new) => plan.rewraps.push(Rewrap {
+                org: r.org.clone(),
+                name: r.name.clone(),
+                kind: r.kind.clone(),
+                old: r.data.clone(),
+                new,
+            }),
+            Err(_) => plan.unreadable.push((r.org.clone(), r.name.clone())),
         }
     }
-    Ok(BootReport {
-        mode: mode.name(),
-        already_wrapped: count,
-        unprefixed: rows.len() - count,
-        migration: MigrationOutcome::NotRequested,
-    })
+    Ok(plan)
+}
+
+/// Writes each new value only while the row holds the old one. [weak: rest stay legacy; rerun safe]
+async fn apply_rewraps<C: ConnectionTrait>(
+    conn: &C,
+    rewraps: &[Rewrap],
+) -> Result<(usize, usize), errors::Error> {
+    let (mut rewrapped, mut skipped) = (0, 0);
+    for r in rewraps {
+        let res = Entity::update_many()
+            .col_expr(Column::Data, Expr::value(r.new.clone()))
+            .filter(Column::Org.eq(&r.org))
+            .filter(Column::Name.eq(&r.name))
+            .filter(Column::Kind.eq(&r.kind))
+            .filter(Column::Data.eq(&r.old))
+            .exec(conn)
+            .await?;
+        match res.rows_affected {
+            0 => skipped += 1,
+            _ => rewrapped += 1,
+        }
+    }
+    Ok((rewrapped, skipped))
 }
 
 async fn boot_with<C: ConnectionTrait>(
     conn: &C,
     mode: MasterKeyMode,
-    floor: WrapFloor,
-    older: Option<impl Future<Output = Option<Vec<String>>>>,
-    install: impl FnOnce(KeyState, WrapFloor) -> Result<(), errors::Error>,
-    migrate: impl AsyncFnOnce(&C, &[u8]) -> Result<WrapMigration, errors::Error>,
+    install: impl FnOnce(KeyState) -> Result<(), errors::Error>,
 ) -> Result<Result<BootReport, KeyProblem>, errors::Error> {
-    let mut report = match plan_boot(&mode, &Entity::find().all(conn).await?) {
-        Ok(report) => report,
+    let rows = Entity::find().all(conn).await?;
+    let plan = match plan_boot(&mode, &rows) {
+        Ok(plan) => plan,
         Err(problem) => {
-            install(Err(problem.clone()), floor)?;
+            install(Err(problem.clone()))?;
             return Ok(Err(problem));
         }
     };
-    let MasterKeyMode::Aes(key) = &mode else {
-        install(Ok(mode), floor)?;
-        return Ok(Ok(report));
-    };
-    let migration = older.map(|nodes| (nodes, Zeroizing::new(key.clone())));
-    install(Ok(mode), floor)?;
-    if let Some((nodes, key)) = migration {
-        report.migration = match nodes.await {
-            Some(older) if older.is_empty() => {
-                migration_outcome(migrate(conn, key.as_slice()).await)
-            }
-            older => {
-                let older = older.unwrap_or_default();
-                let reason = if older.is_empty() {
-                    "node registry is empty".into()
-                } else {
-                    older.join(", ")
-                };
-                log::error!("[CRITICAL] cipher: wrap migration skipped: {reason}");
-                MigrationOutcome::NodesBehind(older)
-            }
-        };
+    let mode_name = mode.name();
+    install(Ok(mode))?;
+    for (org, name) in &plan.unreadable {
+        log::warn!("cipher key '{name}' (org={org}) is not valid base64 and was left as is");
     }
-    match count_unprefixed_rows_in(conn).await {
-        Ok(0) => {}
-        Ok(count) => log::error!("[CRITICAL] cipher: {count} unprefixed key row(s) remain"),
-        Err(e) => {
-            log::error!("[CRITICAL] cipher: could not count remaining unprefixed key rows: {e}")
-        }
-    }
-    Ok(Ok(report))
-}
-
-fn migration_outcome(result: Result<WrapMigration, errors::Error>) -> MigrationOutcome {
-    match result {
-        Ok(migration) => {
-            let count: usize = migration.per_org.values().sum();
-            log::error!(
-                "[CRITICAL] cipher: migrated {count} row(s), per org: {:?}",
-                migration.per_org
-            );
-            MigrationOutcome::Migrated(migration.per_org)
-        }
-        Err(e) => {
-            log::error!("[CRITICAL] cipher: wrap migration failed: {e}");
-            MigrationOutcome::Failed(e.to_string())
-        }
-    }
-}
-
-async fn migrate_under_lock<C: ConnectionTrait + TransactionTrait>(
-    conn: &C,
-    key: &[u8],
-) -> Result<WrapMigration, errors::Error> {
-    let lock = dist_lock::lock("/secret_store/cipher_wraps", 0).await?;
-    let result = migrate_wraps_in(conn, key).await;
-    if let Err(e) = dist_lock::unlock(&lock).await {
-        // A release failure cannot reverse an already committed migration.
-        log::error!("[CRITICAL] cipher: failed to release wrap migration lock: {e}");
-    }
-    result
-}
-
-async fn migrate_wraps_in<C: ConnectionTrait + TransactionTrait>(
-    conn: &C,
-    key: &[u8],
-) -> Result<WrapMigration, errors::Error> {
-    let txn = conn.begin().await?;
-    match migrate_rows(&txn, key).await {
-        Ok(report) => {
-            txn.commit().await?;
-            Ok(report)
-        }
-        Err(e) => {
-            txn.rollback().await?;
-            Err(e)
-        }
-    }
-}
-
-async fn migrate_rows<C: ConnectionTrait>(
-    conn: &C,
-    key: &[u8],
-) -> Result<WrapMigration, errors::Error> {
-    let mode = WipedMode(MasterKeyMode::Aes(key.to_vec()));
-    let mode = &mode.0;
-    let mut per_org = BTreeMap::new();
-    for row in Entity::find().all(conn).await? {
-        if row.data.starts_with(WRAP_V2_PREFIX)
-            || (!row.is_system && row.data.starts_with(SECRET_PREFIX))
-        {
-            continue;
-        }
-        let id = WrapId::from(&row);
-        let plaintext = Zeroizing::new(unwrap(mode, WrapFloor::None, &id, &row.data)?);
-        let data = wrap_v2(key, &id, &plaintext)?;
-        let update = Entity::update_many()
-            .col_expr(Column::Data, Expr::value(data))
-            .filter(Column::Org.eq(&row.org))
-            .filter(Column::Kind.eq(&row.kind))
-            .filter(Column::Name.eq(&row.name))
-            .filter(Column::IsSystem.eq(row.is_system))
-            .filter(Column::Data.eq(&row.data))
-            .exec(conn)
-            .await?;
-        if update.rows_affected != 1 {
-            return Err(errors::Error::Message(format!(
-                "cipher key '{}' (org={}) changed during wrap migration",
-                row.name, row.org
-            )));
-        }
-        *per_org.entry(row.org).or_default() += 1;
-    }
-    for row in Entity::find().all(conn).await? {
-        if !is_wrapped(&row.data) {
-            return Err(errors::Error::Message(format!(
-                "unprefixed cipher key '{}' (org={}) after migration",
-                row.name, row.org
-            )));
-        }
-        drop(Zeroizing::new(unwrap(
-            mode,
-            WrapFloor::O2w2,
-            &WrapId::from(&row),
-            &row.data,
-        )?));
-    }
-    Ok(WrapMigration { per_org })
-}
-
-// SQLite LIKE folds case, whereas the wire prefixes are byte-exact on every backend.
-fn has_prefix(prefix: &'static str) -> SimpleExpr {
-    Expr::expr(
-        Func::cust(Alias::new("substr"))
-            .arg(Expr::col(Column::Data))
-            .arg(1)
-            .arg(prefix.len() as i32),
-    )
-    .eq(prefix)
-}
-
-async fn count_unprefixed_rows_in<C: ConnectionTrait>(conn: &C) -> Result<u64, errors::Error> {
-    Ok(Entity::find()
-        .filter(has_prefix(SECRET_PREFIX).not())
-        .filter(has_prefix(WRAP_V2_PREFIX).not())
-        .count(conn)
-        .await?)
-}
-
-async fn count_aesenc_system_rows_in<C: ConnectionTrait>(conn: &C) -> Result<u64, errors::Error> {
-    Ok(Entity::find()
-        .filter(Column::IsSystem.eq(true))
-        .filter(has_prefix(SECRET_PREFIX))
-        .count(conn)
-        .await?)
+    let (rewrapped, skipped) = apply_rewraps(conn, &plan.rewraps).await?;
+    Ok(Ok(BootReport {
+        mode: mode_name,
+        already_wrapped: plan.already_wrapped,
+        rewrapped,
+        skipped,
+        unreadable: plan.unreadable.len(),
+    }))
 }
 
 #[cfg(test)]
@@ -1040,6 +787,125 @@ mod tests {
         cache_dek_for_tests("sweep", vec![9; 32]);
         assert!(DEK_CACHE.is_sweeping());
         forget_cached_dek("sweep");
+    }
+
+    fn read(
+        mode: &MasterKeyMode,
+        org: &str,
+        name: &str,
+        stored: &str,
+    ) -> Result<String, errors::Error> {
+        let id = WrapId {
+            org,
+            kind: "cipher_key",
+            name,
+            is_system: name == DEFAULT_DEK_NAME,
+        };
+        unwrap(mode, &id, stored)
+    }
+
+    fn seal_v2(key: &[u8], row: &Model, plaintext: &str) -> String {
+        let mut cipher = Aes256Siv::new_from_slice(key).unwrap();
+        let sealed = cipher
+            .encrypt([WrapId::from(row).ad()], plaintext.as_bytes())
+            .unwrap();
+        format!("{WRAP_V2_PREFIX}{}", BASE64_STANDARD.encode(sealed))
+    }
+
+    fn bound_row(org: &str, name: &str, plaintext: &str) -> Model {
+        let mut row = row(org, name, String::new());
+        row.data = seal_v2(&[1u8; 64], &row, plaintext);
+        row
+    }
+
+    #[test]
+    fn an_o2w2_row_still_reads_and_pins_its_stored_format() {
+        let bound = bound_row("org", DEFAULT_DEK_NAME, "dek");
+        // An independent OpenSSL vector pins the stored format across releases.
+        assert_eq!(bound.data, "o2w2:eGFjaDClYt8CPD5I7A6FtRLNjA==");
+        assert_eq!(
+            read(&aes(1), "org", DEFAULT_DEK_NAME, &bound.data).unwrap(),
+            "dek"
+        );
+        assert_eq!(wrap(&aes(1), "dek").unwrap(), sealed(&aes(1), "dek"));
+    }
+
+    #[test]
+    fn o2w2_authenticates_each_identity_field() {
+        let original = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
+        for changed in [
+            Model {
+                org: "beta".into(),
+                ..original.clone()
+            },
+            Model {
+                name: "user".into(),
+                ..original.clone()
+            },
+            Model {
+                kind: "another_kind".into(),
+                ..original.clone()
+            },
+            Model {
+                is_system: false,
+                ..original.clone()
+            },
+        ] {
+            assert!(unwrap(&aes(1), &WrapId::from(&changed), &changed.data).is_err());
+        }
+    }
+
+    #[test]
+    fn both_wraps_refuse_reads_without_a_master_key() {
+        for row in [
+            bound_row("alpha", DEFAULT_DEK_NAME, "dek"),
+            row("alpha", DEFAULT_DEK_NAME, sealed(&aes(1), "dek")),
+        ] {
+            let err = unwrap(&MasterKeyMode::None, &WrapId::from(&row), &row.data)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("O2_MASTER_ENCRYPTION_KEY is unset"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn boot_keeps_o2w2_rows_and_rewraps_only_legacy_ones() {
+        let db = db().await;
+        let bound = bound_row("o", DEFAULT_DEK_NAME, "dek");
+        seed(&db, vec![bound.clone(), row("o", "user", legacy("key"))]).await;
+        let report = boot_db(&db, aes(1)).await.0.unwrap().unwrap();
+        assert_eq!((report.already_wrapped, report.rewrapped), (1, 1));
+        let rows = stored(&db).await;
+        assert_eq!(rows[0].2, bound.data);
+        assert!(rows[1].2.starts_with(SECRET_PREFIX));
+        assert_eq!(read(&aes(1), "o", "user", &rows[1].2).unwrap(), "key");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_key_or_moved_o2w2_row_writes_nothing() {
+        let bound = bound_row("alpha", "user", "value");
+        for (mode, bad) in [
+            (aes(2), bound.clone()),
+            (
+                aes(1),
+                Model {
+                    name: "moved".into(),
+                    ..bound.clone()
+                },
+            ),
+        ] {
+            let db = db().await;
+            let problem = KeyProblem::WrongKey {
+                org: bad.org.clone(),
+                name: bad.name.clone(),
+            };
+            seed(&db, vec![row("alpha", "legacy", legacy("key")), bad]).await;
+            let before = stored(&db).await;
+            let (outcome, installed) = boot_db(&db, mode).await;
+            assert_eq!(outcome.unwrap(), Err(problem.clone()));
+            assert_eq!(installed, Some(Err(problem)));
+            assert_eq!(stored(&db).await, before);
+        }
     }
 
     fn aes(byte: u8) -> MasterKeyMode {
@@ -1076,53 +942,24 @@ mod tests {
         }
     }
 
-    async fn stored(db: &DatabaseConnection) -> Vec<Model> {
-        Entity::find()
-            .order_by_asc(Column::Org)
-            .order_by_asc(Column::Name)
-            .order_by_asc(Column::Kind)
+    async fn stored(db: &DatabaseConnection) -> Vec<(String, String, String)> {
+        let mut rows: Vec<_> = Entity::find()
             .all(db)
             .await
             .unwrap()
+            .into_iter()
+            .map(|m| (m.org, m.name, m.data))
+            .collect();
+        rows.sort();
+        rows
     }
 
     fn legacy(plaintext: &str) -> String {
-        BASE64_STANDARD.encode(plaintext)
+        wrap(&MasterKeyMode::None, plaintext).unwrap()
     }
 
-    fn aesenc(plaintext: &str) -> String {
-        let body = Algorithm::Aes256Siv.encrypt(&[1u8; 64], plaintext).unwrap();
-        format!("{SECRET_PREFIX}{body}")
-    }
-
-    fn bound_row(org: &str, name: &str, plaintext: &str) -> Model {
-        let mut row = row(org, name, String::new());
-        row.data = wrap(&aes(1), WrapFloor::O2w2, &WrapId::from(&row), plaintext).unwrap();
-        row
-    }
-
-    fn mixed_rows() -> Vec<Model> {
-        vec![
-            row("alpha", "user", legacy("user-key")),
-            row("alpha", "akeyless", legacy(r#"{"access_id":"id"}"#)),
-            row("beta", "ldap", legacy(r#"{"bind_password":"pass"}"#)),
-            row("alpha", DEFAULT_DEK_NAME, legacy("dek-a")),
-            row("beta", DEFAULT_DEK_NAME, legacy("dek-b")),
-            row("gamma", DEFAULT_DEK_NAME, aesenc("dek-c")),
-        ]
-    }
-
-    fn read(row: &Model, floor: WrapFloor) -> Result<String, errors::Error> {
-        unwrap(&aes(1), floor, &WrapId::from(row), &row.data)
-    }
-
-    fn assert_dek_refused(row: &Model) {
-        assert!(matches!(
-            read(row, WrapFloor::O2w2),
-            Err(errors::Error::SecretStore(
-                SecretErrorCode::DekUnwrappedRefused
-            ))
-        ));
+    fn sealed(mode: &MasterKeyMode, plaintext: &str) -> String {
+        wrap(mode, plaintext).unwrap()
     }
 
     type Installed = Option<Result<&'static str, KeyProblem>>;
@@ -1131,33 +968,17 @@ mod tests {
     async fn boot_db(
         db: &DatabaseConnection,
         mode: MasterKeyMode,
-        migrate: bool,
-        floor: WrapFloor,
-        older: Option<Vec<String>>,
     ) -> (
         Result<Result<BootReport, KeyProblem>, errors::Error>,
         Installed,
     ) {
         let mut installed = None;
-        let outcome = boot_with(
-            db,
-            mode,
-            floor,
-            migrate.then(|| std::future::ready(older)),
-            |state, _floor| {
-                installed = Some(state.map(|m| m.name()));
-                Ok(())
-            },
-            migrate_wraps_in,
-        )
+        let outcome = boot_with(db, mode, |state| {
+            installed = Some(state.map(|m| m.name()));
+            Ok(())
+        })
         .await;
         (outcome, installed)
-    }
-
-    async fn flagged_boot(db: &DatabaseConnection) -> BootReport {
-        let (outcome, installed) = boot_db(db, aes(1), true, WrapFloor::O2w2, Some(vec![])).await;
-        assert_eq!(installed, Some(Ok("AES")));
-        outcome.unwrap().unwrap()
     }
 
     // The only test touching the process-global state, so install order cannot race.
@@ -1239,404 +1060,241 @@ mod tests {
     }
 
     #[test]
-    fn writer_uses_the_configured_floor_only_with_a_key() {
+    fn b9_r4_r5_wrap_by_mode() {
         let key = aes(1);
-        let row = row("org", DEFAULT_DEK_NAME, String::new());
-        let id = WrapId::from(&row);
-        assert_eq!(
-            wrap(&key, WrapFloor::None, &id, "dek").unwrap(),
-            aesenc("dek")
+        let wrapped = wrap(&key, "dek").unwrap();
+        let expected = format!(
+            "{SECRET_PREFIX}{}",
+            Algorithm::Aes256Siv.encrypt(&[1u8; 64], "dek").unwrap()
         );
-        let bound = wrap(&key, WrapFloor::O2w2, &id, "dek").unwrap();
-        // An independent OpenSSL vector pins the stored format across releases.
-        assert_eq!(bound, "o2w2:eGFjaDClYt8CPD5I7A6FtRLNjA==");
-        for floor in [WrapFloor::None, WrapFloor::O2w2] {
-            let encoded = wrap(&MasterKeyMode::None, floor, &id, "dek").unwrap();
-            assert_eq!(encoded, legacy("dek"));
-            assert_eq!(
-                unwrap(&MasterKeyMode::None, floor, &id, &encoded).unwrap(),
-                "dek"
-            );
-            assert_eq!(unwrap(&key, floor, &id, &bound).unwrap(), "dek");
-        }
-    }
-
-    #[test]
-    fn a_same_tag_node_without_a_store_capability_blocks_wrap_migration() {
-        let node = |uuid: &str| Node {
-            uuid: uuid.into(),
-            name: format!("node-{uuid}"),
-            version: config::VERSION.into(),
-            ..Default::default()
-        };
-        let nodes = [node("self"), node("old"), node("stale"), node("new")];
-        let now = 1_000_000_000;
-        let record = |level, renewed_at| CapabilityRecord {
-            level,
-            binary_version: config::VERSION.into(),
-            booted_at: 1,
-            refs_enabled: false,
-            fga_mode: capability::FgaMode::Off,
-            renewed_at,
-        };
-        let records = HashMap::from([
-            ("stale".to_string(), record(capability::LEVEL_STORE, 1)),
-            ("new".to_string(), record(capability::NODE_LEVEL, now)),
-        ]);
+        assert_eq!(wrapped, expected);
+        assert_eq!(read(&key, "o", "n", &wrapped).unwrap(), "dek");
         assert_eq!(
-            nodes_without_wrap_reader(&nodes, &records, "self", now),
-            vec!["node-old".to_string(), "node-stale".to_string()]
+            wrap(&MasterKeyMode::None, "dek").unwrap(),
+            BASE64_STANDARD.encode("dek"),
+            "None mode stores exactly what it stored before the master key existed"
         );
     }
 
     #[test]
-    fn wrap_floor_accepts_only_the_two_config_values() {
-        assert_eq!(WrapFloor::parse(""), Ok(WrapFloor::None));
-        assert_eq!(WrapFloor::parse("o2w2"), Ok(WrapFloor::O2w2));
-        for invalid in ["AESenc", "O2W2", "o2w2:", " o2w2"] {
-            assert!(WrapFloor::parse(invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn o2w2_authenticates_each_identity_field() {
-        let original = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
-        for changed in [
-            Model {
-                org: "beta".into(),
-                ..original.clone()
-            },
-            Model {
-                name: "user".into(),
-                ..original.clone()
-            },
-            Model {
-                kind: "another_kind".into(),
-                ..original.clone()
-            },
-            Model {
-                is_system: false,
-                ..original.clone()
-            },
-        ] {
-            assert!(read(&changed, WrapFloor::None).is_err());
-        }
-    }
-
-    #[test]
-    fn system_floor_requires_an_authenticated_o2w2_dek() {
-        let bound = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
-        assert_eq!(read(&bound, WrapFloor::O2w2).unwrap(), "dek");
-        let old = row("alpha", DEFAULT_DEK_NAME, aesenc("dek"));
-        assert_eq!(read(&old, WrapFloor::None).unwrap(), "dek");
-        assert_dek_refused(&old);
-        assert_dek_refused(&row("alpha", DEFAULT_DEK_NAME, legacy("dek")));
-        assert_dek_refused(&Model {
-            org: "beta".into(),
-            ..bound
-        });
-        assert_eq!(
-            read(&row("alpha", "user", aesenc("key")), WrapFloor::O2w2).unwrap(),
-            "key"
-        );
-    }
-
-    #[test]
-    fn both_wraps_refuse_reads_without_a_master_key() {
-        for row in [
-            bound_row("alpha", DEFAULT_DEK_NAME, "dek"),
-            row("alpha", DEFAULT_DEK_NAME, aesenc("dek")),
-        ] {
-            let err = unwrap(
-                &MasterKeyMode::None,
-                WrapFloor::None,
-                &WrapId::from(&row),
-                &row.data,
-            )
-            .unwrap_err()
-            .to_string();
-            assert!(err.contains("O2_MASTER_ENCRYPTION_KEY is unset"), "{err}");
-        }
-    }
-
-    #[tokio::test]
-    async fn unflagged_aes_boot_preserves_every_row() {
-        let db = db().await;
-        seed(&db, mixed_rows()).await;
-        let before = stored(&db).await;
-        let (outcome, installed) = boot_db(&db, aes(1), false, WrapFloor::None, None).await;
-        assert_eq!(installed, Some(Ok("AES")));
-        assert_eq!(
-            outcome.unwrap().unwrap(),
-            BootReport {
-                mode: "AES",
-                already_wrapped: 1,
-                unprefixed: 5,
-                migration: MigrationOutcome::NotRequested,
+    fn b9_r6_r7_unwrap_by_mode_and_marker() {
+        let marked = sealed(&aes(2), "dek");
+        let unmarked = BASE64_STANDARD.encode("dek");
+        let cases: [(MasterKeyMode, &str, Result<&str, &str>); 5] = [
+            (aes(2), &marked, Ok("dek")),
+            (aes(1), &marked, Err("cipher key 'name1' (org=org1)")),
+            (
+                MasterKeyMode::None,
+                &marked,
+                Err("row wrapped by a master key but O2_MASTER_ENCRYPTION_KEY is unset"),
+            ),
+            (aes(1), &unmarked, Ok("dek")),
+            (MasterKeyMode::None, &unmarked, Ok("dek")),
+        ];
+        for (mode, stored, expected) in cases {
+            match (read(&mode, "org1", "name1", stored), expected) {
+                (Ok(got), Ok(want)) => assert_eq!(got, want),
+                (Err(got), Err(want)) => assert!(got.to_string().contains(want), "{got}"),
+                (got, want) => panic!(
+                    "{stored}: got {:?}, want {want:?}",
+                    got.map_err(|e| e.to_string())
+                ),
             }
-        );
-        let after = stored(&db).await;
-        assert_eq!(after, before);
-        let values: Vec<_> = after
-            .iter()
-            .map(|r| read(r, WrapFloor::None).unwrap())
-            .collect();
-        assert_eq!(
-            values,
-            [
-                "dek-a",
-                r#"{"access_id":"id"}"#,
-                "user-key",
-                "dek-b",
-                r#"{"bind_password":"pass"}"#,
-                "dek-c"
-            ]
-        );
+        }
+    }
+
+    #[test]
+    fn b9_r8_r9_r10_plan_boot() {
+        let k = aes(1);
+        let good = row("o", "good", sealed(&k, "a"));
+        let bad = row("o", "bad", sealed(&aes(2), "b"));
+        let old1 = row("o", "old1", legacy("c"));
+        let old2 = row("p", DEFAULT_DEK_NAME, legacy("d"));
+        let junk = row("o", "junk", "not base64!".to_string());
+        type Expected = Result<(usize, String, usize), KeyProblem>;
+        let cases: Vec<(&MasterKeyMode, Vec<Model>, Expected)> = vec![
+            (
+                &MasterKeyMode::None,
+                vec![old1.clone()],
+                Ok((0, String::new(), 0)),
+            ),
+            (
+                &MasterKeyMode::None,
+                vec![good.clone(), bad.clone(), old1.clone()],
+                Err(KeyProblem::WrappedRowsButNoKey { count: 2 }),
+            ),
+            (
+                &k,
+                vec![good.clone(), bad.clone(), old1.clone()],
+                Err(KeyProblem::WrongKey {
+                    org: "o".to_string(),
+                    name: "bad".to_string(),
+                }),
+            ),
+            (
+                &k,
+                vec![good.clone(), old1.clone(), old2.clone()],
+                Ok((1, format!("old1,{DEFAULT_DEK_NAME}"), 0)),
+            ),
+            (
+                &k,
+                vec![good.clone(), junk.clone()],
+                Ok((1, String::new(), 1)),
+            ),
+        ];
+        for (mode, rows, expected) in cases {
+            let got = plan_boot(mode, &rows).map(|p| {
+                for r in &p.rewraps {
+                    let before = rows.iter().find(|m| m.name == r.name).unwrap();
+                    assert_eq!(r.old, before.data);
+                    assert_eq!(
+                        read(mode, &r.org, &r.name, &r.new).unwrap(),
+                        read(mode, &r.org, &r.name, &r.old).unwrap()
+                    );
+                }
+                let names: Vec<&str> = p.rewraps.iter().map(|r| r.name.as_str()).collect();
+                (p.already_wrapped, names.join(","), p.unreadable.len())
+            });
+            assert_eq!(got, expected);
+        }
     }
 
     #[tokio::test]
-    async fn flagged_boot_with_an_older_node_migrates_nothing() {
+    async fn b9_r9_a_wrong_key_writes_nothing() {
         let db = db().await;
-        seed(&db, mixed_rows()).await;
-        let before = stored(&db).await;
-        let older = vec!["node-a".to_string()];
-        let (outcome, installed) =
-            boot_db(&db, aes(1), true, WrapFloor::O2w2, Some(older.clone())).await;
-        assert_eq!(installed, Some(Ok("AES")));
-        assert_eq!(
-            outcome.unwrap().unwrap().migration,
-            MigrationOutcome::NodesBehind(older)
-        );
-        assert_eq!(stored(&db).await, before);
-        let (outcome, _) = boot_db(&db, aes(1), true, WrapFloor::None, None).await;
-        assert!(matches!(
-            outcome.unwrap().unwrap().migration,
-            MigrationOutcome::NodesBehind(_)
-        ));
-        assert_eq!(stored(&db).await, before);
-    }
-
-    #[tokio::test]
-    async fn flagged_boot_rolls_back_and_retries_atomically() {
-        let db = db().await;
-        let mut rows = mixed_rows();
-        rows.extend([
-            row("alpha", "keep-aesenc", aesenc("user-key")),
-            bound_row("beta", "keep-o2w2", "user-key"),
-            row("gamma", "zz-last", legacy("last")),
-        ]);
-        seed(&db, rows).await;
-        let before = stored(&db).await;
-        db.execute_unprepared(
-            "CREATE TRIGGER abort_last BEFORE UPDATE ON cipher_keys WHEN OLD.name = 'zz-last' \
-             BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
+        seed(
+            &db,
+            vec![
+                row("o", "a", sealed(&aes(1), "x")),
+                row("o", "b", legacy("y")),
+            ],
         )
-        .await
-        .unwrap();
-        assert!(matches!(
-            flagged_boot(&db).await.migration,
-            MigrationOutcome::Failed(_)
-        ));
+        .await;
+        let before = stored(&db).await;
+        let problem = KeyProblem::WrongKey {
+            org: "o".to_string(),
+            name: "a".to_string(),
+        };
+        let (outcome, installed) = boot_db(&db, aes(2)).await;
+        assert_eq!(outcome.unwrap(), Err(problem.clone()));
+        assert_eq!(installed, Some(Err(problem)));
         assert_eq!(stored(&db).await, before);
-        db.execute_unprepared("DROP TRIGGER abort_last")
+    }
+
+    #[tokio::test]
+    async fn b9_r8_wrapped_rows_without_a_key_turn_secrets_off() {
+        let db = db().await;
+        seed(
+            &db,
+            vec![
+                row("o", "a", sealed(&aes(1), "x")),
+                row("o", "b", legacy("y")),
+            ],
+        )
+        .await;
+        let before = stored(&db).await;
+        let problem = KeyProblem::WrappedRowsButNoKey { count: 1 };
+        let (outcome, installed) = boot_db(&db, MasterKeyMode::None).await;
+        assert_eq!(outcome.unwrap(), Err(problem.clone()));
+        assert_eq!(installed, Some(Err(problem)));
+        assert_eq!(stored(&db).await, before);
+    }
+
+    #[tokio::test]
+    async fn b9_r10_a_row_changed_since_the_plan_is_skipped() {
+        let db = db().await;
+        let k = aes(1);
+        seed(&db, vec![row("o", "a", legacy("x"))]).await;
+        let plan = plan_boot(&k, &Entity::find().all(&db).await.unwrap()).unwrap();
+        Entity::update_many()
+            .col_expr(Column::Data, Expr::value(legacy("edited")))
+            .exec(&db)
             .await
             .unwrap();
+        assert_eq!(apply_rewraps(&db, &plan.rewraps).await.unwrap(), (0, 1));
+        assert_eq!(stored(&db).await[0].2, legacy("edited"));
+    }
 
-        let report = flagged_boot(&db).await;
-        assert_eq!(report.already_wrapped, 3);
-        assert_eq!(report.unprefixed, 6);
-        assert_eq!(
-            report.migration,
-            MigrationOutcome::Migrated(
-                [("alpha".into(), 3), ("beta".into(), 2), ("gamma".into(), 2)].into()
-            )
-        );
-        let after = stored(&db).await;
-        assert_eq!(after.len(), before.len());
-        for (new, old) in after.iter().zip(&before) {
-            if old.name.starts_with("keep-") {
-                assert_eq!(new, old);
-            } else {
-                assert!(new.data.starts_with(WRAP_V2_PREFIX));
-            }
-            assert_eq!(
-                read(new, WrapFloor::O2w2).unwrap(),
-                read(old, WrapFloor::None).unwrap()
-            );
-        }
-
+    #[tokio::test]
+    async fn b9_r10_a_partial_rewrap_is_completed_by_the_next_boot() {
+        let db = db().await;
+        let k = aes(1);
+        seed(
+            &db,
+            vec![row("o", "a", legacy("x")), row("o", "b", legacy("y"))],
+        )
+        .await;
         db.execute_unprepared(
-            "CREATE TRIGGER no_updates BEFORE UPDATE ON cipher_keys \
-             BEGIN SELECT RAISE(ABORT, 'redundant update'); END",
+            "CREATE TRIGGER no_b BEFORE UPDATE ON cipher_keys WHEN OLD.name = 'b' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
         )
         .await
         .unwrap();
-        let MigrationOutcome::Migrated(counts) = flagged_boot(&db).await.migration else {
-            panic!("repeated migration failed");
-        };
-        assert_eq!(counts.values().sum::<usize>(), 0);
-        assert_eq!(stored(&db).await, after);
+        assert!(boot_db(&db, aes(1)).await.0.is_err());
+        let partial = stored(&db).await;
+        assert!(partial[0].2.starts_with(SECRET_PREFIX) != partial[1].2.starts_with(SECRET_PREFIX));
+
+        db.execute_unprepared("DROP TRIGGER no_b").await.unwrap();
+        let report = boot_db(&db, k).await.0.unwrap().unwrap();
+        assert_eq!((report.already_wrapped, report.rewrapped), (1, 1));
+        assert!(
+            stored(&db)
+                .await
+                .iter()
+                .all(|r| r.2.starts_with(SECRET_PREFIX))
+        );
     }
 
     #[tokio::test]
-    async fn migration_verification_and_conditional_updates_rollback_on_error() {
+    async fn b9_r11_r13_both_kinds_rewrapped_once_and_the_cache_kept() {
         let db = db().await;
-        seed(&db, vec![row("alpha", "user", legacy("user-key"))]).await;
-        let before = stored(&db).await;
-        for trigger in [
-            "CREATE TRIGGER fail BEFORE UPDATE ON cipher_keys BEGIN SELECT RAISE(IGNORE); END",
-            "CREATE TRIGGER fail AFTER UPDATE ON cipher_keys \
-             BEGIN UPDATE cipher_keys SET data = 'o2w2:bad' WHERE name = NEW.name; END",
-        ] {
-            db.execute_unprepared(trigger).await.unwrap();
-            assert!(matches!(
-                flagged_boot(&db).await.migration,
-                MigrationOutcome::Failed(_)
-            ));
-            assert_eq!(stored(&db).await, before);
-            db.execute_unprepared("DROP TRIGGER fail").await.unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn invalid_base64_aborts_flagged_migration() {
-        let db = db().await;
+        let org = "b9_r11_org";
         seed(
             &db,
             vec![
-                row("alpha", "first", legacy("key")),
-                row("alpha", "last", "not base64!".to_string()),
+                row(org, DEFAULT_DEK_NAME, legacy("dek")),
+                row(org, "user-key", legacy("{}")),
             ],
         )
         .await;
+        DEK_CACHE.insert(org.to_string(), Zeroizing::new(vec![9u8]));
+
+        let (first, installed) = boot_db(&db, aes(1)).await;
+        assert_eq!(installed, Some(Ok("AES")));
+        let first = first.unwrap().unwrap();
+        assert_eq!(
+            first,
+            BootReport {
+                mode: "AES",
+                already_wrapped: 0,
+                rewrapped: 2,
+                skipped: 0,
+                unreadable: 0
+            }
+        );
+        assert_eq!(
+            first.to_string(),
+            "cipher master key: mode=AES already_wrapped=0 rewrapped=2 skipped=0 unreadable=0"
+        );
+        assert!(
+            stored(&db)
+                .await
+                .iter()
+                .all(|r| r.2.starts_with(SECRET_PREFIX))
+        );
+        assert_eq!(DEK_CACHE.get(org).unwrap().to_vec(), vec![9u8]);
+        DEK_CACHE.remove(org);
+
         let before = stored(&db).await;
-        assert!(matches!(
-            flagged_boot(&db).await.migration,
-            MigrationOutcome::Failed(_)
-        ));
+        let second = boot_db(&db, aes(1)).await.0.unwrap().unwrap();
+        assert_eq!((second.already_wrapped, second.rewrapped), (2, 0));
         assert_eq!(stored(&db).await, before);
     }
 
     #[tokio::test]
-    async fn flagged_migration_repairs_a_late_aesenc_system_dek() {
+    async fn b9_r12_the_dek_and_its_secrets_survive_a_rewrap() {
         let db = db().await;
-        seed(&db, vec![row("alpha", DEFAULT_DEK_NAME, legacy("dek-a"))]).await;
-        assert!(matches!(
-            flagged_boot(&db).await.migration,
-            MigrationOutcome::Migrated(_)
-        ));
-        seed(
-            &db,
-            vec![
-                row("alpha", "user", aesenc("key")),
-                row("beta", DEFAULT_DEK_NAME, aesenc("dek-b")),
-            ],
-        )
-        .await;
-        assert_eq!(count_aesenc_system_rows_in(&db).await.unwrap(), 1);
-        let before = stored(&db).await;
-        assert_dek_refused(before.iter().find(|r| r.org == "beta").unwrap());
-        assert_eq!(
-            flagged_boot(&db).await.migration,
-            MigrationOutcome::Migrated([("beta".into(), 1)].into())
-        );
-        assert_eq!(count_aesenc_system_rows_in(&db).await.unwrap(), 0);
-        let after = stored(&db).await;
-        assert_eq!(
-            read(
-                after.iter().find(|r| r.org == "beta").unwrap(),
-                WrapFloor::O2w2
-            )
-            .unwrap(),
-            "dek-b"
-        );
-    }
-
-    #[tokio::test]
-    async fn count_unprefixed_includes_planted_rows() {
-        let db = db().await;
-        seed(
-            &db,
-            vec![
-                row("alpha", DEFAULT_DEK_NAME, "planted!".into()),
-                row("beta", DEFAULT_DEK_NAME, aesenc("dek-b")),
-                bound_row("gamma", DEFAULT_DEK_NAME, "dek-c"),
-                row("delta", DEFAULT_DEK_NAME, "aesenc:planted".into()),
-                row("epsilon", DEFAULT_DEK_NAME, "O2W2:planted".into()),
-            ],
-        )
-        .await;
-        assert_eq!(count_unprefixed_rows_in(&db).await.unwrap(), 3);
-        assert_eq!(count_aesenc_system_rows_in(&db).await.unwrap(), 1);
-    }
-
-    #[tokio::test]
-    async fn no_master_key_refuses_both_prefixes_and_ignores_the_flags() {
-        let db = db().await;
-        let legacy = row("alpha", DEFAULT_DEK_NAME, legacy("dek-a"));
-        seed(&db, vec![legacy.clone()]).await;
-        let (outcome, installed) =
-            boot_db(&db, MasterKeyMode::None, true, WrapFloor::O2w2, None).await;
-        assert_eq!(installed, Some(Ok("None")));
-        assert_eq!(
-            outcome.unwrap().unwrap().migration,
-            MigrationOutcome::NotRequested
-        );
-        assert_eq!(stored(&db).await, vec![legacy]);
-
-        seed(&db, vec![bound_row("beta", DEFAULT_DEK_NAME, "dek-b")]).await;
-        for count in [1, 2] {
-            if count == 2 {
-                seed(&db, vec![row("gamma", "user", aesenc("user-key"))]).await;
-            }
-            let before = stored(&db).await;
-            let (outcome, installed) = boot_db(
-                &db,
-                MasterKeyMode::None,
-                true,
-                WrapFloor::O2w2,
-                Some(vec![]),
-            )
-            .await;
-            let problem = KeyProblem::WrappedRowsButNoKey { count };
-            assert_eq!(outcome.unwrap(), Err(problem.clone()));
-            assert_eq!(installed, Some(Err(problem)));
-            assert_eq!(stored(&db).await, before);
-        }
-    }
-
-    #[tokio::test]
-    async fn wrong_key_or_wrong_o2w2_identity_writes_nothing() {
-        let bound = bound_row("alpha", "user", "value");
-        for (mode, bad) in [
-            (aes(2), row("alpha", "user", aesenc("value"))),
-            (aes(2), bound.clone()),
-            (
-                aes(1),
-                Model {
-                    name: "moved".into(),
-                    ..bound
-                },
-            ),
-        ] {
-            let db = db().await;
-            let problem = KeyProblem::WrongKey {
-                org: bad.org.clone(),
-                name: bad.name.clone(),
-            };
-            seed(&db, vec![row("alpha", "legacy", legacy("key")), bad]).await;
-            let before = stored(&db).await;
-            let (outcome, installed) =
-                boot_db(&db, mode, true, WrapFloor::O2w2, Some(vec![])).await;
-            assert_eq!(outcome.unwrap(), Err(problem.clone()));
-            assert_eq!(installed, Some(Err(problem)));
-            assert_eq!(stored(&db).await, before);
-        }
-    }
-
-    #[tokio::test]
-    async fn the_dek_and_its_secrets_survive_a_flagged_rewrap() {
-        let db = db().await;
+        let k = aes(1);
         let dek = random_bytes(64);
         let secret = encrypt_secret_value(&dek, "sk-provider-key").unwrap();
         seed(
@@ -1648,16 +1306,11 @@ mod tests {
             )],
         )
         .await;
-        let org = "rewrap_cache";
-        DEK_CACHE.insert(org.to_string(), Zeroizing::new(dek.clone()));
-        assert!(matches!(
-            flagged_boot(&db).await.migration,
-            MigrationOutcome::Migrated(_)
-        ));
-        assert_eq!(DEK_CACHE.get(org).unwrap().to_vec(), dek);
-        DEK_CACHE.remove(org);
+
+        boot_db(&db, aes(1)).await.0.unwrap().unwrap();
+        let data = &stored(&db).await[0].2;
         let after = BASE64_STANDARD
-            .decode(read(&stored(&db).await[0], WrapFloor::O2w2).unwrap())
+            .decode(read(&k, "o", DEFAULT_DEK_NAME, data).unwrap())
             .unwrap();
         assert_eq!(after, dek);
         assert_eq!(
@@ -1666,6 +1319,7 @@ mod tests {
         );
     }
 
+    // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     // Constants
     // -----------------------------------------------------------------------
@@ -1858,7 +1512,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stale_cached_dek_is_never_used_to_seal() {
+    async fn existing_dek_in_reads_the_live_row_not_the_cache() {
         if !booted_meta_store().await {
             return;
         }
@@ -1866,8 +1520,6 @@ mod tests {
         let live = get_or_create_dek(&org).await.unwrap();
         let stale = random_bytes(64);
         assert_ne!(stale, live);
-        DEK_CACHE.insert(org.clone(), Zeroizing::new(stale.clone()));
-        assert_eq!(get_dek(&org).await.unwrap(), live);
         DEK_CACHE.insert(org.clone(), Zeroizing::new(stale.clone()));
         let conn = get_orm_client_rw().await;
         assert_eq!(get_existing_dek_in(conn, &org).await.unwrap(), Some(live));
@@ -1890,10 +1542,7 @@ mod tests {
         let created = get_or_create_dek(&org).await;
         delete_by_org(&org).await.unwrap();
         assert!(existing.is_none());
-        assert!(matches!(
-            created,
-            Err(errors::Error::SecretStore(SecretErrorCode::DekNameTaken))
-        ));
+        assert!(created.unwrap_err().to_string().contains("user key named"));
     }
 
     #[tokio::test]
@@ -1944,8 +1593,7 @@ mod tests {
     fn dek_unwrap_refusals_never_echo_key_material() {
         let dek = "dek-canary-6f1c2a";
         let bound = bound_row("alpha", DEFAULT_DEK_NAME, dek);
-        let old = row("alpha", DEFAULT_DEK_NAME, aesenc(dek));
-        let user = row("alpha", "user", aesenc(dek));
+        let user = row("alpha", "user", sealed(&aes(1), dek));
         let moved = Model {
             org: "beta".into(),
             ..bound.clone()
@@ -1956,18 +1604,11 @@ mod tests {
         tampered[0] ^= 1;
         let tampered = format!("{WRAP_V2_PREFIX}{}", BASE64_STANDARD.encode(tampered));
         let failures = [
-            unwrap(&aes(2), WrapFloor::None, &WrapId::from(&bound), &bound.data),
-            unwrap(&aes(2), WrapFloor::O2w2, &WrapId::from(&bound), &bound.data),
-            unwrap(&aes(2), WrapFloor::None, &WrapId::from(&user), &user.data),
-            unwrap(&aes(1), WrapFloor::None, &WrapId::from(&bound), &tampered),
-            read(&moved, WrapFloor::None),
-            read(&old, WrapFloor::O2w2),
-            unwrap(
-                &MasterKeyMode::None,
-                WrapFloor::None,
-                &WrapId::from(&bound),
-                &bound.data,
-            ),
+            unwrap(&aes(2), &WrapId::from(&bound), &bound.data),
+            unwrap(&aes(2), &WrapId::from(&user), &user.data),
+            unwrap(&aes(1), &WrapId::from(&bound), &tampered),
+            unwrap(&aes(1), &WrapId::from(&moved), &moved.data),
+            unwrap(&MasterKeyMode::None, &WrapId::from(&bound), &bound.data),
         ];
         let forbidden = [
             dek.to_string(),
@@ -1976,7 +1617,7 @@ mod tests {
             BASE64_STANDARD.encode([2u8; 64]),
             bound.data.clone(),
             bound.data[WRAP_V2_PREFIX.len()..].to_string(),
-            old.data[SECRET_PREFIX.len()..].to_string(),
+            user.data[SECRET_PREFIX.len()..].to_string(),
         ];
         for failure in failures {
             let text = failure.unwrap_err().to_string();

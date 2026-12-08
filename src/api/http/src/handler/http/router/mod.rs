@@ -52,7 +52,7 @@ use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted}
 use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
     gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
-    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, security,
     service_accounts, service_identity, service_streams, service_versions, short_url,
     sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
     stream, synthetics, users,
@@ -673,7 +673,7 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
-    if paths_after_org(&segments).any(is_secret_store_family_write) {
+    if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
     if let Some(slack) = slack_path(&segments) {
@@ -689,13 +689,12 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
 }
 
-/// Store, agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
-fn is_secret_store_family_write(rest: &[&str]) -> bool {
+fn is_credential_family_write(rest: &[&str]) -> bool {
     match rest {
-        ["secrets", ..]
-        | ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
         | ["autoresolve", "runs", _, "steps", _, "result"]
         | ["ai", "toolsets", ..]
         | ["synthetics", "agent-tokens", ..]
@@ -719,7 +718,7 @@ fn is_secret_store_family_write(rest: &[&str]) -> bool {
 }
 
 // An org can itself be named `api`, so either slot may require redaction; a v2 path names its
-// org exactly as `org_from_path` does, so an org named `secrets` is not a store write.
+// org exactly as `org_from_path` does.
 #[cfg(any(feature = "enterprise", test))]
 fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
     let (own, prefixed) = match segments {
@@ -1961,6 +1960,7 @@ fn service_route_table() -> Router {
     let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
     router = router.merge(ai_factory_settings_routes());
+    router = router.merge(telemetry_advisor_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -2635,75 +2635,7 @@ fn service_route_table() -> Router {
         .route(
             "/{org_id}/service_identity/aliases/{alias_key}",
             put(service_identity::update_alias).delete(service_identity::delete_alias),
-        )
-        .route("/{org_id}/secrets", get(secrets::list).post(secrets::create))
-        .route("/{org_id}/secrets/status", get(secrets::status))
-        .route("/{org_id}/secrets/prescan", get(secrets::prescan))
-        .route(
-            "/{org_id}/secrets/backends",
-            get(secrets::backends::list_backends).post(secrets::backends::create_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}",
-            put(secrets::backends::update_backend).delete(secrets::backends::delete_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/credential",
-            put(secrets::backends::put_backend_credential),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/test",
-            post(secrets::backends::test_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/grants",
-            get(secrets::backends::get_backend_grants).put(secrets::backends::put_backend_grants),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity",
-            get(secrets::backends::get_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/trust_template",
-            get(secrets::backends::get_backend_trust_template),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
-            post(secrets::backends::rotate_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
-            put(secrets::backends::put_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/identity_jobs",
-            get(secrets::backends::list_identity_jobs),
-        )
-        .route(
-            "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-            post(secrets::backends::retry_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/_all/grants",
-            get(secrets::get_create_grants).put(secrets::put_create_grants),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}",
-            get(secrets::get).put(secrets::describe).delete(secrets::delete),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}/values/{env}",
-            put(secrets::put_value).delete(secrets::delete_value),
-        )
-        .route("/{org_id}/secrets/{secret_id}/policy", put(secrets::put_policy))
-        .route(
-            "/{org_id}/secrets/{secret_id}/grants",
-            get(secrets::get_grants).put(secrets::put_grants),
-        )
-        .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
-        .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
-        .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
-        .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
+        );
 
     #[cfg(feature = "enterprise")]
     {
@@ -2836,7 +2768,6 @@ fn service_route_table() -> Router {
             .route("/{org_id}/synthetics/agent-tokens", get(synthetics::list_agent_tokens).post(synthetics::create_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/rotate", post(synthetics::rotate_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/{name}", patch(synthetics::set_agent_token_enabled))
-            .route("/{org_id}/synthetics/agent-tokens/{name}/view", post(synthetics::view_agent_token))
             .route("/{org_id}/synthetics/locations/{id}", get(synthetics::get_location).put(synthetics::update_location).delete(synthetics::delete_location))
             .route("/{org_id}/synthetics/variables", get(synthetics::list_synthetics_variables).post(synthetics::create_synthetics_variable))
             .route("/{org_id}/synthetics/variables/{id}", put(synthetics::update_synthetics_variable).delete(synthetics::delete_synthetics_variable))
@@ -3237,6 +3168,18 @@ fn ai_factory_settings_routes() -> Router {
             get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
         )
         .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Both builds mount them so an OSS build answers 403, not 404.
+#[rustfmt::skip]
+fn telemetry_advisor_routes() -> Router {
+    use openobserve_api_management::request::telemetry_advisor;
+    Router::new()
+        .route(
+            "/{org_id}/advisor/config",
+            get(telemetry_advisor::get_advisor_config).put(telemetry_advisor::update_advisor_config),
+        )
+        .route("/{org_id}/advisor/run", post(telemetry_advisor::run_advisor))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -4708,6 +4651,18 @@ mod tests {
             (Method::POST, "org/workflows/test"),
         ] {
             assert!(!is_secret_write(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_keeps_normal_audit_handling() {
+        for path in [
+            "org/secrets/_around",
+            "api/org/secrets/_around",
+            "org/secrets/_json",
+        ] {
+            assert!(!is_secret_write(&Method::POST, path), "{path}");
+            assert_eq!(audited(Method::POST, path, r#"{"q":"x"}"#), r#"{"q":"x"}"#);
         }
     }
 
