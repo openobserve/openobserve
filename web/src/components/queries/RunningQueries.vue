@@ -268,7 +268,8 @@ const detailsFinished = computed(
 );
 const detailsNow = computed(() => (detailsFinished.value ? detailsLastSeen.value : now.value));
 
-watch(rows, (next) => {
+// Watch the fetch time too: an unchanged refetch keeps the same rows through structural sharing.
+watch([rows, now], ([next]) => {
   const fresh = details.value && next.find((row) => row.row_key === details.value?.row_key);
   if (!fresh) return;
 

@@ -349,6 +349,26 @@ describe("RunningQueries", () => {
     vi.restoreAllMocks();
   });
 
+  it("holds a finished query at the last fetch that listed it, even an unchanged one", async () => {
+    const first = list().props("now");
+    list().vm.$emit("open", (list().props("rows") as any[])[0]);
+    await flushPromises();
+    const unchanged = (await SearchService.get_running_queries("default")).data;
+
+    vi.mocked(SearchService.get_running_queries).mockResolvedValue({ data: unchanged } as any);
+    vi.spyOn(Date, "now").mockReturnValue(first + 30_000);
+    wrapper.findComponent(RunningQueriesRefresh).vm.$emit("refresh");
+    await flushPromises();
+
+    vi.mocked(SearchService.get_running_queries).mockResolvedValue({ data: { status: [] } } as any);
+    vi.spyOn(Date, "now").mockReturnValue(first + 60_000);
+    wrapper.findComponent(RunningQueriesRefresh).vm.$emit("refresh");
+    await flushPromises();
+
+    expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(first + 30_000);
+    vi.restoreAllMocks();
+  });
+
   it("measures durations at the last fetch, so they hold still between refreshes", async () => {
     const fetchedAt = list().props("now");
     vi.spyOn(Date, "now").mockReturnValue(fetchedAt + 60_000);
