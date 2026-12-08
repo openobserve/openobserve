@@ -1,3 +1,4 @@
+import { escapeRegExp } from "lodash-es";
 import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
 import functionValidation from "@/components/dashboards/addPanel/dynamicFunction/functionValidation.json";
 import { DEFAULT_CAST_TARGET_TYPE, isCastTargetType } from "@/utils/dashboard/castSuggestion";
@@ -14,6 +15,18 @@ import {
 
 // Builder y functions that stay per-row, so a raw-value chart can filter on them in WHERE.
 const ROW_SCALAR_FUNCTIONS = new Set<string | null>([null, "cast", "try_cast"]);
+
+// The SQL schema each stream type is read from; the backend reads enrichment tables as "enrich".
+const STREAM_TYPE_SCHEMA: Record<string, string> = {
+  logs: "logs",
+  metrics: "metrics",
+  traces: "traces",
+  enrichment_tables: "enrich",
+};
+
+const SCHEMA_STREAM_TYPE: Record<string, string> = Object.fromEntries(
+  Object.entries(STREAM_TYPE_SCHEMA).map(([streamType, schema]) => [schema, streamType]),
+);
 
 interface BuilderYField {
   type?: string;
@@ -153,7 +166,7 @@ export function buildSQLQueryFromInput(fields: any, defaultStream: any): string 
       : "";
 }
 
-function buildSQLJoinsFromInput(joins: any[], defaultStream: any): string {
+function buildSQLJoinsFromInput(joins: any[], defaultStream: any, streamType: string): string {
   if (!joins || joins.length === 0) {
     return ""; // No joins, return empty string
   }
@@ -203,7 +216,7 @@ function buildSQLJoinsFromInput(joins: any[], defaultStream: any): string {
 
     // Construct the JOIN SQL statement
     joinClauses.push(
-      `${joinType.toUpperCase()} JOIN "${stream}" AS ${streamAlias ?? defaultStream} ON ${joinConditionsSQL}`,
+      `${joinType.toUpperCase()}${joinHead(joinTable(join, streamType), streamAlias ?? defaultStream)}${joinConditionsSQL}`,
     );
   }
 
@@ -213,6 +226,46 @@ function buildSQLJoinsFromInput(joins: any[], defaultStream: any): string {
   }
 
   return joinClauses.join(" ");
+}
+
+// The search request carries only the panel's stream type, so a joined stream of another type names its own.
+function joinTable(join: any, streamType: string): string {
+  const ownType = joinStreamTypeOf(join, streamType);
+  return ownType && ownType !== streamType
+    ? `${STREAM_TYPE_SCHEMA[ownType] ?? ownType}."${join.stream}"`
+    : `"${join.stream}"`;
+}
+
+// The writer and the reader of a join share this text, so a saved query reads back what was written.
+function joinHead(table: string, alias: string): string {
+  return ` JOIN ${table} AS ${alias} ON `;
+}
+
+/** The stream type a join reads: its own when it has one, else the panel's. */
+export function joinStreamTypeOf(join: any, panelStreamType?: string): string | undefined {
+  return join?.streamType ?? panelStreamType;
+}
+
+/** The stream type behind a stream alias of `query`; no alias means the panel's own stream. */
+export function streamTypeOfAlias(query: any, streamAlias?: string | null): string | undefined {
+  const join = streamAlias
+    ? query?.joins?.find((it: any) => it?.streamAlias === streamAlias)
+    : undefined;
+  return joinStreamTypeOf(join, query?.fields?.stream_type);
+}
+
+/** Gives each join of a saved builder query the stream type its SQL names; the server's v8 Join keeps none. */
+export function restoreJoinStreamTypes(query: any): void {
+  if (!query?.query || query.customQuery) return;
+  const schemas = Object.keys(SCHEMA_STREAM_TYPE).join("|");
+  for (const join of query.joins ?? []) {
+    if (!join?.stream || join.streamType) continue;
+    const alias = escapeRegExp(join.streamAlias ?? query.fields?.stream);
+    // The SQL parser quotes every identifier when it rewrites a query (starter-pack renames do).
+    const head = joinHead(`"?(${schemas})"?\\."${escapeRegExp(join.stream)}"`, `"?${alias}"?`);
+    const schema = new RegExp(head).exec(query.query)?.[1];
+    if (schema) join.streamType = SCHEMA_STREAM_TYPE[schema];
+  }
 }
 
 /**
@@ -271,6 +324,7 @@ function buildChartQuery(config: {
   query += ` FROM "${stream}" ${buildSQLJoinsFromInput(
     queryData.joins,
     queryData?.joins?.length ? stream : "",
+    queryData.fields.stream_type,
   )}`;
 
   // WHERE clause
@@ -414,7 +468,7 @@ export function buildSQLChartQuery(config: {
   let query = `SELECT ${selectExpressions.join(", ")}`;
 
   // FROM clause with JOIN support
-  query += ` FROM "${stream}" ${buildSQLJoinsFromInput(queryData.joins, streamAlias)}`;
+  query += ` FROM "${stream}" ${buildSQLJoinsFromInput(queryData.joins, streamAlias, queryData.fields.stream_type)}`;
 
   // WHERE clause
   const whereClause = buildWhereClause(queryData.fields.filter.conditions, dashboardPanelData);
@@ -540,7 +594,7 @@ function buildBoxplotStatsQuery(queryData: any, dashboardPanelData: any): string
   );
 
   let query = `SELECT ${[categoryExpr, ...stats].filter(Boolean).join(", ")}`;
-  query += ` FROM ${quoteIdentifier(stream)} ${buildSQLJoinsFromInput(queryData.joins, streamAlias)}`;
+  query += ` FROM ${quoteIdentifier(stream)} ${buildSQLJoinsFromInput(queryData.joins, streamAlias, queryData.fields.stream_type)}`;
   query += buildWhereClause(queryData.fields.filter.conditions, dashboardPanelData);
   if (categoryExpr) {
     query += ` GROUP BY ${categoryAlias}`;
