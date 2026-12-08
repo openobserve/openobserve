@@ -35,6 +35,90 @@ async function ingestLogRows(page, stream, rows) {
   if (!(await waitForStreamData(page, stream, rows.length, 60000))) throw new Error(`${stream}: ${rows.length} rows not searchable after 60s`);
 }
 
+async function getDashboard(page, dashboardId, folder = 'default') {
+  const { status, body } = await dashboardApi(page, 'GET', `/api/${orgIdentifier()}/dashboards/${dashboardId}?folder=${folder}`);
+  if (status >= 400) throw new Error(`get dashboard ${status}: ${JSON.stringify(body)}`);
+  return body[`v${body.version}`] || body;
+}
+
+function histogramCountQuery(stream, where = '') {
+  return {
+    query: `SELECT histogram(_timestamp) as "x_axis_1", count(_timestamp) as "y_axis_1" FROM "${stream}" ${where} GROUP BY x_axis_1 ORDER BY x_axis_1 ASC`,
+    vrlFunctionQuery: '',
+    customQuery: true,
+    fields: {
+      stream,
+      stream_type: 'logs',
+      x: [{ label: 'Timestamp', alias: 'x_axis_1', column: '_timestamp', type: 'build', functionName: 'histogram', args: [], color: null }],
+      y: [{ label: 'Count', alias: 'y_axis_1', column: '_timestamp', type: 'build', functionName: 'count', args: [], color: null }],
+      z: [],
+      filter: { filterType: 'group', logicalOperator: 'AND', conditions: [] },
+    },
+    config: { promql_legend: '' },
+  };
+}
+
+// A panel saved by an older or newer build can carry a Display value this build does not offer.
+function unknownStateTimelineDisplayDashboard(title, stream, panelId) {
+  return {
+    version: 8,
+    title,
+    description: '',
+    variables: { list: [], showDynamicFilters: false },
+    tabs: [{
+      tabId: 'default',
+      name: 'Default',
+      panels: [{
+        id: panelId,
+        type: 'state-timeline',
+        title: 'state panel',
+        description: '',
+        queryType: 'sql',
+        config: { show_legends: true, state_timeline_display: 'grid' },
+        queries: [histogramCountQuery(stream)],
+        layout: { x: 0, y: 0, w: 48, h: 12, i: 1 },
+      }],
+    }],
+  };
+}
+
+// pv is scoped to the panel, tv to the default tab, gv is global: the control that must never change.
+function scopedVariablesDashboard(title, stream, panelId, panelTitle) {
+  const constant = (name, scope, extra) => ({
+    type: 'constant', name, label: name, value: 'info', options: [], multiSelect: false, hideOnDashboard: false, escapeSingleQuotes: true, scope, tabs: [], panels: [], ...extra,
+  });
+  return {
+    version: 8,
+    title,
+    description: '',
+    variables: {
+      list: [
+        constant('pv', 'panels', { panels: [panelId], tabs: ['default'] }),
+        constant('tv', 'tabs', { tabs: ['default'] }),
+        constant('gv', 'global', {}),
+      ],
+      showDynamicFilters: false,
+    },
+    tabs: [
+      {
+        tabId: 'default',
+        name: 'Default',
+        panels: [{
+          id: panelId,
+          type: 'line',
+          title: panelTitle,
+          description: '',
+          queryType: 'sql',
+          config: { show_legends: true },
+          queries: [histogramCountQuery(stream, `WHERE level = '$pv' AND level = '$tv'`)],
+          layout: { x: 0, y: 0, w: 48, h: 12, i: 1 },
+        }],
+      },
+      { tabId: 't2', name: 'Second', panels: [] },
+    ],
+  };
+}
+
 async function createDashboard(page, payload, folder = 'default') {
   const { status, body } = await dashboardApi(page, 'POST', `/api/${orgIdentifier()}/dashboards?folder=${folder}`, payload);
   if (status >= 400) throw new Error(`create dashboard ${status}: ${JSON.stringify(body)}`);
@@ -230,6 +314,9 @@ module.exports = {
   orgIdentifier,
   ingestLogRows,
   createDashboard,
+  getDashboard,
+  unknownStateTimelineDisplayDashboard,
+  scopedVariablesDashboard,
   deleteDashboard,
   deleteLogStream,
   deleteSeededTablePanel,

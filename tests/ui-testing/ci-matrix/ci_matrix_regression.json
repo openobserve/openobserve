@@ -33,7 +33,9 @@
       "logs-16941-no-fts-word-suggestions.spec.js",
       "logs-cell-menu-include-exclude.spec.js",
       "logs-drilldown-stream-switch.spec.js",
-      "logs-org-switch-mid-search.spec.js"
+      "logs-org-switch-mid-search.spec.js",
+      "logs-17209-explore-filter-leak.spec.js",
+      "logs-17656-sub-ten-second-histogram.spec.js"
     ],
     "disabled": []
   },
@@ -91,7 +93,9 @@
       "alerts-15951-destination-auth-header.spec.js",
       "alerts-ent3430-template-bulk-delete-hidden-row.spec.js",
       "alerts-template-kind-removal.spec.js",
-      "alerts-834-835-promql-editor.spec.js"
+      "alerts-834-835-promql-editor.spec.js",
+      "alerts-3566-import-tz-offset-and-zero-threshold.spec.js",
+      "alerts-3479-overview-box-filters.spec.js"
     ],
     "disabled": []
   },
@@ -104,6 +108,8 @@
       "dashboard-2188-gauge-edit-layout.spec.js",
       "dashboard-cache-browser-refresh.spec.js",
       "dashboard-save-validation-message-11283.spec.js",
+      "dashboard-16387-unknown-state-timeline-display.spec.js",
+      "dashboard-17055-scoped-variables-follow-panel.spec.js",
       "dashboard-14479-variable-name-prefix.spec.js",
       "dashboard-3127-shortcut-behind-drawer.spec.js",
       "dashboard-16395-go-to-logs-aggregate-where.spec.js",
