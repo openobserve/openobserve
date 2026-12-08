@@ -11,7 +11,6 @@ const {
   scopedVariablesDashboard,
 } = require('../../utils/dashboard-seed-api.js');
 
-
 test.describe('Scoped dashboard variables follow a duplicated or moved panel (OSS#17055)', { tag: ['@dashboards', '@regression', '@P2'] }, () => {
   test.describe.configure({ mode: 'serial' });
   const stamp = `${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
