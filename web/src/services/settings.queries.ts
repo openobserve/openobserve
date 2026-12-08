@@ -18,7 +18,10 @@ import settings from "./settings";
 import { settingKeys } from "./settings.querykeys";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 
-// Memory only: favourites and the home pin are rewritten whole, so a disk copy would drop what another device saved.
+/** Every setting of one category by key, as `GET settings/v2?category=` answers. */
+export type CategorySettings = Record<string, { setting_value?: unknown } | undefined>;
+
+// Memory only: favourites are rewritten whole, so a disk copy would drop what another device saved.
 export const settingQuery = (org: string, key: string, userId?: string) =>
   queryOptions({
     queryKey: settingKeys.one(org, key, userId),
@@ -28,6 +31,22 @@ export const settingQuery = (org: string, key: string, userId?: string) =>
       } catch (e: any) {
         // "Never set" is a normal state, and a 403 is permanent for the role; cache both as null so neither re-requests on every mount.
         if (e?.response?.status === 404 || e?.response?.status === 403) return null;
+        throw e;
+      }
+    },
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+// Memory only for the same reason: the Home pin list is rewritten whole.
+export const settingCategoryQuery = (org: string, category: string, userId?: string) =>
+  queryOptions({
+    queryKey: settingKeys.category(org, category, userId),
+    queryFn: async (): Promise<CategorySettings> => {
+      try {
+        return (await settings.listSettings(org, userId, category)).data ?? {};
+      } catch (e: any) {
+        // A 403 is permanent for the role, as in settingQuery.
+        if (e?.response?.status === 403) return {};
         throw e;
       }
     },

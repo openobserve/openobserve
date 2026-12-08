@@ -39,6 +39,7 @@ import commonService, { type Folder } from "../services/common";
 import { gt, type TranslateFn } from "@/types/i18n";
 import { findPanelById } from "./dashboard/findPanel";
 import { deletePanelDraftsFor } from "@/composables/dashboard/usePanelDraft";
+import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import { toRaw, type Ref } from "vue";
 import { dashboardSaveConflictState } from "@/composables/dashboard/dashboardSaveConflictState";
@@ -1436,6 +1437,12 @@ export const moveDashboardToAnotherFolder = async (
     store.state.selectedOrganization.identifier,
     dashboardIds,
     from,
+    to,
+  );
+  // The server moves only the legacy single Home pin, and the refreshes below can fail or outlive the page.
+  void useHomeDashboard(gt).moveHomeDashboards(
+    store.state.selectedOrganization.identifier,
+    dashboardIds,
     to,
   );
 

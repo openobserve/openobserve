@@ -89,6 +89,9 @@ vi.mock("../services/common", async (importOriginal) => {
   });
 });
 
+const homePins = vi.hoisted(() => ({ moveHomeDashboards: vi.fn() }));
+vi.mock("@/composables/useHomeDashboard", () => ({ useHomeDashboard: () => homePins }));
+
 vi.mock("./dashboard/convertDashboardSchemaVersion", () => ({
   CURRENT_DASHBOARD_SCHEMA_VERSION: 8,
   convertDashboardSchemaVersion: vi.fn((data) => data),
@@ -2364,6 +2367,23 @@ describe("Commons Utility Functions", () => {
         from,
         to,
       );
+    });
+
+    it("points the moved dashboards' Home pins at the new folder, even when the folder lists then fail to refresh", async () => {
+      vi.mocked(dashboardService.move_Dashboard).mockResolvedValue({} as never);
+      vi.mocked(dashboardService.list).mockRejectedValue(new Error("refresh failed"));
+
+      await moveDashboardToAnotherFolder(mockStore, ["d1"], "folder-1", "folder-2").catch(() => {});
+
+      expect(homePins.moveHomeDashboards).toHaveBeenCalledWith("test-org", ["d1"], "folder-2");
+    });
+
+    it("leaves the Home pins alone when the move fails", async () => {
+      vi.mocked(dashboardService.move_Dashboard).mockRejectedValue(new Error("move failed"));
+
+      await moveDashboardToAnotherFolder(mockStore, ["d1"], "folder-1", "folder-2").catch(() => {});
+
+      expect(homePins.moveHomeDashboards).not.toHaveBeenCalled();
     });
   });
 

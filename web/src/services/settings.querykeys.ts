@@ -26,4 +26,7 @@ export const settingKeys = {
   all: (org: string) => orgKey(org, "settings", "setting"),
   one: (org: string, key: string, userId?: string) =>
     orgKey(org, "settings", "setting", key, userId ?? "__org__"),
+  // An object segment, so no setting key can collide with it.
+  category: (org: string, category: string, userId?: string) =>
+    orgKey(org, "settings", "setting", { category }, userId ?? "__org__"),
 };
