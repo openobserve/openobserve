@@ -326,7 +326,7 @@ mod m20261231_000004_add_autoresolve_run_declined_by;
 mod m20261231_000005_create_security_entity_evaluations;
 mod m20261231_000006_move_system_templates_to_meta;
 mod m20261231_000007_create_advisor_tables;
-mod m20261231_000007_drop_old_secret_store;
+mod m20261231_000008_drop_old_secret_store;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1098,7 +1098,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
             Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
             Box::new(m20261231_000007_create_advisor_tables::Migration),
-            Box::new(m20261231_000007_drop_old_secret_store::Migration),
+            Box::new(m20261231_000008_drop_old_secret_store::Migration),
         ]
     }
 }
@@ -1277,7 +1277,7 @@ mod tests {
         (190, "m20261231_000005_create_security_entity_evaluations"),
         (191, "m20261231_000006_move_system_templates_to_meta"),
         (192, "m20261231_000007_create_advisor_tables"),
-        (193, "m20261231_000007_drop_old_secret_store"),
+        (193, "m20261231_000008_drop_old_secret_store"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1362,39 +1362,39 @@ mod tests {
             ),
             (
                 "m20261230_000001_create_org_secret_store",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000003_add_secret_store_columns",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000004_rename_llm_secrets",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000005_create_secret_backends",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000006_probe_token_partial_unique",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000008_add_autoresolve_step_sent_values",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261230_000009_drop_pre_upgrade_secret_store_kv",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261231_000002_drop_secret_backend_cache_ages",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261231_000006_move_system_templates_to_meta",
-                "m20261231_000007_drop_old_secret_store",
+                "m20261231_000008_drop_old_secret_store",
             ),
             (
                 "m20261224_000001_delete_cli_ai_toolsets",
