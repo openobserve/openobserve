@@ -2710,9 +2710,14 @@ async fn migrate_file_list_table(pool: &sqlx::Pool<Postgres>, table: &str) -> Re
     .execute(&mut *tx)
     .await?;
 
-    // 1b. Widen file column
+    // 1b. Widen file and account columns; ATTACH PARTITION needs the exact parent types
     sqlx::query(&format!(
-        "ALTER TABLE {table} ALTER COLUMN file TYPE VARCHAR(1024)"
+        "ALTER TABLE {table} ALTER COLUMN file TYPE VARCHAR({FILE_COLUMN_TARGET_WIDTH})"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(&format!(
+        "ALTER TABLE {table} ALTER COLUMN account TYPE VARCHAR({ACCOUNT_COLUMN_TARGET_WIDTH})"
     ))
     .execute(&mut *tx)
     .await?;
@@ -6170,6 +6175,113 @@ mod tests {
             );
             let rows: (i64, i64) = sqlx::query_as(&format!(
                 "SELECT COUNT(*), SUM(index_size)::BIGINT FROM {table}"
+            ))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(rows, (1, 13));
+        }
+        pool.close().await;
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        admin.close().await;
+    }
+
+    fn v040_file_list_ddl(table: &str) -> String {
+        format!(
+            r#"
+CREATE TABLE {table}
+(
+    id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account   VARCHAR(32)  not null,
+    org       VARCHAR(100) not null,
+    stream    VARCHAR(256) not null,
+    date      VARCHAR(16)  not null,
+    file      VARCHAR(1024) not null,
+    deleted   BOOLEAN default false not null,
+    flattened BOOLEAN default false not null,
+    min_ts    BIGINT not null,
+    max_ts    BIGINT not null,
+    records   BIGINT not null,
+    original_size   BIGINT not null,
+    compressed_size BIGINT not null,
+    index_size      BIGINT not null,
+    updated_at      BIGINT not null
+)"#
+        )
+    }
+
+    const V040_DUMP_STATS_DDL: &str = r#"
+CREATE TABLE file_list_dump_stats
+(
+    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    org             VARCHAR(100) not null,
+    stream          VARCHAR(256) not null,
+    date            VARCHAR(16) not null,
+    file            VARCHAR(512) not null,
+    file_num        BIGINT default 0 not null,
+    min_ts          BIGINT default 0 not null,
+    max_ts          BIGINT default 0 not null,
+    records         BIGINT default 0 not null,
+    original_size   BIGINT default 0 not null,
+    compressed_size BIGINT default 0 not null,
+    index_size      BIGINT default 0 not null
+)"#;
+
+    #[tokio::test]
+    #[ignore = "Requires an isolated PostgreSQL database with schema creation permission"]
+    async fn test_v040_tables_migrate_to_partitioned() {
+        let (admin, pool, schema) = mindex_test_schema().await;
+        for table in ["file_list", "file_list_history"] {
+            sqlx::query(&v040_file_list_ddl(table))
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(&format!(
+                "CREATE UNIQUE INDEX {table}_stream_file_idx ON {table} (stream, date, file)"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(&format!(
+                "INSERT INTO {table} (account, org, stream, date, file, min_ts, max_ts, records, original_size, compressed_size, index_size, updated_at) VALUES ('acct', 'org', 'org/logs/test', '2021/01/01/00', 'old.parquet', 1, 2, 5, 7, 11, 13, 19)"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(V040_DUMP_STATS_DDL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_legacy_mindex_row(&pool, "file_list_dump_stats", "old.parquet").await;
+
+        handle_partitioned_tables(&pool).await.unwrap();
+
+        for table in ["file_list", "file_list_history", "file_list_dump_stats"] {
+            assert_eq!(
+                get_table_relkind(&pool, table).await.unwrap().as_deref(),
+                Some("p")
+            );
+            let default_name = format!("{table}_default");
+            assert_eq!(
+                get_varchar_column_width(&pool, &default_name, "file")
+                    .await
+                    .unwrap(),
+                Some(FILE_COLUMN_TARGET_WIDTH)
+            );
+            if table != "file_list_dump_stats" {
+                assert_eq!(
+                    get_varchar_column_width(&pool, &default_name, "account")
+                        .await
+                        .unwrap(),
+                    Some(ACCOUNT_COLUMN_TARGET_WIDTH)
+                );
+            }
+            let rows: (i64, i64) = sqlx::query_as(&format!(
+                "SELECT COUNT(*), SUM(index_size)::BIGINT FROM {table} WHERE file = 'old.parquet'"
             ))
             .fetch_one(&pool)
             .await
