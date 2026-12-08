@@ -38,6 +38,12 @@ export interface TraceLocationsOutcome {
   streams: string[];
 }
 
+/** Options for a bulk resolve; a caller that passes none behaves as before. */
+export interface TraceLocateOptions {
+  /** Search this window only: no cached answer, no single-stream guess, ids in their own spelling. */
+  exact?: boolean;
+}
+
 /** Where a trace lives, and when it ran when the index could tell us. */
 export interface TraceLocation {
   stream: string;
@@ -219,7 +225,7 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
     signal?: AbortSignal,
   ): Promise<Record<string, string>> => {
     if (!streams.length || !traceIds.length || signal?.aborted) return {};
-    const idList = traceIds.map((id) => `'${id}'`).join(",");
+    const idList = traceIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(",");
     // DISTINCT is load-bearing: the probe scans span rows, and one trace's
     // spans would otherwise consume the whole limit, leaving sibling ids
     // unresolved (observed live).
@@ -373,7 +379,15 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
     outcome?: TraceLocationsOutcome,
     // Aborting stops the remaining time_range chunks and probes; the answer so far is returned.
     signal?: AbortSignal,
+    options?: TraceLocateOptions,
   ): Promise<Record<string, TraceLocation>> => {
+    const exact = Boolean(options?.exact);
+    // The index and the cache hold canonical ids, so an exact id in another spelling
+    // (UUID, X-Ray, short or upper-case hex) is probed verbatim and not cached.
+    const isCanonical = (id: string) => normalizeTraceId(id) === id;
+    const keep = (id: string, stream: string, range?: TraceTimeRange) => {
+      if (!exact || isCanonical(id)) record(id, stream, range);
+    };
     if (outcome) {
       outcome.failed = false;
       outcome.streams = [];
@@ -392,13 +406,13 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
       // A Set keeps the dedup linear for a session's thousands of ids.
       const queued = new Set<string>();
       for (const rawId of traceIds) {
-        const canonical = normalizeTraceId(rawId);
-        if (!canonical) continue;
-        const cached = cache().byTraceId[canonical];
-        if (cached) result[canonical] = cached;
-        else if (!queued.has(canonical)) {
-          queued.add(canonical);
-          toResolve.push(canonical);
+        const key = exact ? String(rawId ?? "").trim() : normalizeTraceId(rawId);
+        if (!key) continue;
+        const cached = exact ? undefined : cache().byTraceId[key];
+        if (cached) result[key] = cached;
+        else if (!queued.has(key)) {
+          queued.add(key);
+          toResolve.push(key);
         }
       }
       if (!toResolve.length) return result;
@@ -410,7 +424,7 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
         if (outcome) outcome.failed = true;
         return result;
       }
-      if (allStreams.length === 1) {
+      if (allStreams.length === 1 && !exact) {
         // The stream is already known; the lookup is for the range alone, so
         // an unanswered id still resolves to that stream.
         const ranges = indexEndpointAvailable
@@ -434,11 +448,13 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
       }
 
       // The index answers first; only what it could not cover is probed.
+      const indexable = exact ? toResolve.filter(isCanonical) : toResolve;
+      const unindexed = exact ? toResolve.filter((id) => !isCanonical(id)) : [];
       let pending = toResolve;
-      if (indexEndpointAvailable) {
+      if (indexEndpointAvailable && indexable.length) {
         const lookup = await lookupTraceLocations(
           allStreams,
-          toResolve,
+          indexable,
           startTimeUs,
           endTimeUs,
           undefined,
@@ -447,9 +463,9 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
         if (stopped()) return result;
         for (const [id, location] of Object.entries(lookup.found)) {
           result[id] = location;
-          record(id, location.stream, location.range);
+          keep(id, location.stream, location.range);
         }
-        pending = lookup.unanswered;
+        pending = [...lookup.unanswered, ...unindexed];
       }
       if (!pending.length || stopped()) return result;
 
@@ -466,7 +482,7 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
       if (stopped()) return result;
       for (const [id, stream] of Object.entries(step1)) {
         result[id] = { stream };
-        record(id, stream);
+        keep(id, stream);
       }
 
       // Step 2: only unresolved ids, only unprobed streams.
@@ -484,7 +500,7 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
         if (stopped()) return result;
         for (const [id, stream] of Object.entries(step2)) {
           result[id] = { stream };
-          record(id, stream);
+          keep(id, stream);
         }
       }
       return result;

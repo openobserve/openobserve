@@ -32,6 +32,21 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
+const mockResolveTraceLocationsBulk = vi.fn();
+const mockCancelTraceLocator = vi.fn();
+const mockGetStreams = vi.fn();
+
+vi.mock("@/composables/rum/useCorrelatedTracesStream", () => ({
+  default: () => ({
+    resolveTraceLocationsBulk: mockResolveTraceLocationsBulk,
+    cancel: mockCancelTraceLocator,
+  }),
+}));
+
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStreams: mockGetStreams }),
+}));
+
 // Mock composables
 vi.mock("@/composables/useNotifications", () => ({
   default: vi.fn(() => ({
@@ -92,16 +107,6 @@ vi.mock("@/services/stream", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), {
     default: {
       nameList: vi.fn(() => Promise.resolve({ data: { list: [] } })),
-    },
-  });
-});
-
-vi.mock("@/services/search", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), {
-    default: {
-      search: vi.fn(() => Promise.resolve({ data: { hits: [], total: 0, took: 0 } })),
-      get_traces: vi.fn(() => Promise.resolve({ data: { hits: [], total: 0 } })),
     },
   });
 });
@@ -1155,6 +1160,196 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       wrapper.vm.openTraceInNewWindow("t1");
       expect(open).not.toHaveBeenCalled();
       open.mockRestore();
+    });
+  });
+
+  describe("loadCorrelatedTraces by the record's trace id", () => {
+    const TRACE_ID = "01a250bd061b79628139f3e77b253d38";
+    const WITH_ID = { body: `query done [trace_id ${TRACE_ID}]` };
+    const UUID_ID = "550e8400-e29b-41d4-a716-446655440000";
+    const SPAN = { span_id: "s1", trace_id: TRACE_ID, start_time: 1e18 };
+
+    // `holds` lists the streams whose latest_stream and span reads find the trace.
+    const serveStreams = (holds: string[], spansFail = false) =>
+      mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) => {
+        const req = payload.queryReq;
+        if (payload.type === "traces" && req.filter?.startsWith("trace_id=")) {
+          if (holds.includes(req.stream_name)) {
+            const hit = { trace_id: "any", start_time: 1e18, end_time: 1e18 + 1e9 };
+            handlers.data(payload, { content: { results: { hits: [hit] } } });
+          }
+        } else if (payload.type === "search" && payload.pageType === "traces") {
+          if (spansFail) return handlers.error(payload, new Error("span read failed"));
+          const stream = /FROM "([^"]+)"/.exec(req.query.sql)?.[1] ?? "";
+          if (holds.includes(stream)) {
+            handlers.data(payload, {
+              type: "search_response_hits",
+              content: { results: { hits: [SPAN] } },
+            });
+          }
+        }
+        handlers.complete();
+      });
+
+    const locate = (stream: string | null, failed = false) =>
+      mockResolveTraceLocationsBulk.mockImplementation(
+        async (ids: string[], _s: number, _e: number, outcome: any) => {
+          if (outcome) outcome.failed = failed;
+          return stream ? { [ids[0]]: { stream } } : {};
+        },
+      );
+
+    const streamingCalls = (type: string) =>
+      mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0])
+        .filter((p: any) => p.type === type && (type === "traces" || p.pageType === "traces"));
+
+    beforeEach(() => {
+      mockFetchQueryDataWithHttpStream.mockReset();
+      mockResolveTraceLocationsBulk.mockReset();
+      mockGetStreams.mockReset();
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "otel" }] });
+    });
+
+    it.each([
+      {
+        name: "no correlated stream: reads the trace from the stream the locator finds",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "the correlated stream holds the id: it is read first, without the locator",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: ["traces", "otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "traces", error: false, locator: false },
+      },
+      {
+        name: "the correlated stream misses: a fresh search finds the trace in another stream",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "a UUID id is searched in the spelling it was extracted in",
+        traceId: UUID_ID,
+        traceStreams: [],
+        record: { trace_id: UUID_ID },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "an id padded with whitespace is trimmed before every search",
+        traceStreams: [],
+        record: { trace_id: ` ${TRACE_ID}\t` },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "found nowhere: falls back to the dimension list and its empty state",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        want: { mode: "dimension-based", stream: null, error: false, locator: true },
+      },
+      {
+        name: "a failed lookup shows the error state, not an empty one",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        locatorFails: true,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "a failed span read shows the error state, not an empty one",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansFail: true,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "no trace id in the record: dimension list, no lookup",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: { body: "no id here" },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "dimension-based", stream: null, error: false, locator: false },
+      },
+    ])("$name", async (row) => {
+      const id = row.traceId ?? TRACE_ID;
+      serveStreams(row.holds, row.spansFail);
+      locate(row.located, row.locatorFails);
+      wrapper = createWrapper({
+        externalActiveTab: "traces",
+        traceStreams: row.traceStreams,
+        availableDimensions: row.record,
+      });
+      await flushPromises();
+
+      const vm = wrapper.vm;
+      expect(vm.tracesLoading).toBe(false);
+      expect(vm.traceCorrelationMode).toBe(row.want.mode);
+      expect(Boolean(vm.tracesError)).toBe(row.want.error);
+      expect(vm.foundTraceStream).toBe(row.want.stream);
+      expect(mockResolveTraceLocationsBulk).toHaveBeenCalledTimes(row.want.locator ? 1 : 0);
+      if (row.want.locator) {
+        // Exact: no cached or guessed stream stands in for a search of this window.
+        const [ids, , , , , options] = mockResolveTraceLocationsBulk.mock.calls[0];
+        expect([ids, options]).toEqual([[id], { exact: true }]);
+      }
+      const details = wrapper.findComponent({ name: "TraceDetails" });
+      if (row.want.stream) {
+        expect(vm.traceSpanList).toEqual([SPAN]);
+        expect(details.attributes("stream-name-prop")).toBe(row.want.stream);
+        // Bounds come from latest_stream and spans from _search_stream, never the one-shot APIs.
+        const lookup = streamingCalls("traces").find(
+          (p: any) => p.queryReq.stream_name === row.want.stream,
+        );
+        expect(lookup.queryReq.filter).toBe(`trace_id='${id}'`);
+        const spans = streamingCalls("search").map((p: any) => p.queryReq.query.sql);
+        expect(spans).toContain(
+          `SELECT * FROM "${row.want.stream}" WHERE trace_id = '${id}' ORDER BY start_time`,
+        );
+      } else {
+        expect(details.exists()).toBe(false);
+      }
+      const emptyState = wrapper.find('[data-test="correlation-no-traces-state"]');
+      expect(emptyState.exists()).toBe(row.want.mode === "dimension-based");
+    });
+
+    it("drops the older load's answer when a newer load starts first", async () => {
+      serveStreams(["first", "second"]);
+      let answerFirst: (found: Record<string, { stream: string }>) => void = () => {};
+      mockResolveTraceLocationsBulk
+        .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+        .mockImplementationOnce(async (ids: string[]) => ({ [ids[0]]: { stream: "second" } }));
+      wrapper = createWrapper({ traceStreams: [], availableDimensions: WITH_ID });
+      await flushPromises();
+
+      const older = wrapper.vm.loadCorrelatedTraces();
+      await flushPromises();
+      await wrapper.vm.loadCorrelatedTraces();
+      answerFirst({ [TRACE_ID]: { stream: "first" } });
+      await older;
+      await flushPromises();
+
+      expect(wrapper.vm.foundTraceStream).toBe("second");
+      expect(wrapper.vm.tracesLoading).toBe(false);
+      expect(wrapper.vm.tracesError).toBeNull();
+      const readStreams = streamingCalls("traces").map((p: any) => p.queryReq.stream_name);
+      expect(readStreams).not.toContain("first");
     });
   });
 

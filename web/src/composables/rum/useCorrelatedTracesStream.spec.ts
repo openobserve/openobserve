@@ -75,13 +75,15 @@ vi.mock("vuex", () => ({
 const T1 = "01a034c1aabc72f78880daf6c9755cff";
 const T2 = "0badc0ffee0ddf00dd15ea5eba5eba11";
 const T3 = "01a038ddccc770b9bba3b2df20c12415";
+const UUID = "550e8400-e29b-41d4-a716-446655440000";
+const SHORT_HEX = "a1b2c3d4e5f60718";
 
 function streamOfSql(sql: string): string {
   return sql.match(/from "([^"]+)"/)?.[1] ?? "";
 }
 
 function idsOfSql(sql: string): string[] {
-  return [...sql.matchAll(/[0-9a-f]{32}/g)].map((m) => m[0]);
+  return [...sql.matchAll(/'([^']*)'/g)].map((m) => m[1]);
 }
 
 /**
@@ -292,6 +294,55 @@ describe("useCorrelatedTracesStream", () => {
       expect(mockStoreState.organizationData.correlatedTracesStreams.knownStreams).toContain(
         "checkout_traces",
       );
+    });
+
+    it.each([
+      {
+        name: "a cached answer is searched again in this window",
+        ids: [T1],
+        cached: { [T1]: "default" },
+        hits: { payments_traces: [T1] },
+        want: { [T1]: "payments_traces" },
+        indexed: true,
+      },
+      {
+        name: "the only readable stream is not assumed to hold the id",
+        streams: ["only_traces"],
+        ids: [T1],
+        hits: {},
+        want: {},
+        indexed: true,
+      },
+      {
+        name: "UUID, short and upper-case hex ids are probed as written, never via the index",
+        ids: [UUID, SHORT_HEX, T1.toUpperCase()],
+        hits: { checkout_traces: [UUID, SHORT_HEX], default: [T1.toUpperCase()] },
+        want: {
+          [UUID]: "checkout_traces",
+          [SHORT_HEX]: "checkout_traces",
+          [T1.toUpperCase()]: "default",
+        },
+        indexed: false,
+      },
+    ])("exact: $name", async (row) => {
+      if (row.streams)
+        mockGetStreams.mockResolvedValue({ list: row.streams.map((name) => ({ name })) });
+      const cache = mockStoreState.organizationData.correlatedTracesStreams;
+      for (const [id, stream] of Object.entries(row.cached ?? {})) cache.byTraceId[id] = { stream };
+      mockBatch(row.hits);
+      const { resolveTraceLocationsBulk } = useCorrelatedTracesStream(t);
+
+      const result = await resolveTraceLocationsBulk(row.ids, 1_000, 2_000, undefined, undefined, {
+        exact: true,
+      });
+
+      const streams = Object.fromEntries(Object.entries(result).map(([id, l]) => [id, l.stream]));
+      expect(streams).toEqual(row.want);
+      expect(mockGetTraceTimeRanges).toHaveBeenCalledTimes(row.indexed ? 1 : 0);
+      // Only canonical ids reach the shared cache, which other callers read by canonical id.
+      for (const id of Object.keys(row.want)) {
+        expect(id in cache.byTraceId).toBe(row.indexed);
+      }
     });
 
     it("merges already-cached ids without probing them", async () => {

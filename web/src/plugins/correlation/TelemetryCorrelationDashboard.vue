@@ -528,7 +528,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   mode="embedded"
                   :shortcuts-active="shortcutsActive"
                   :trace-id-prop="extractedTraceId || ''"
-                  :stream-name-prop="sortedTraceStreams[0] ? sortedTraceStreams[0].stream_name : ''"
+                  :stream-name-prop="foundTraceStream || ''"
                   :span-list-prop="traceSpanList"
                   :start-time-prop="computedTraceStartTime"
                   :end-time-prop="computedTraceEndTime"
@@ -1033,7 +1033,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               mode="embedded"
               :shortcuts-active="shortcutsActive"
               :trace-id-prop="extractedTraceId || ''"
-              :stream-name-prop="sortedTraceStreams[0] ? sortedTraceStreams[0].stream_name : ''"
+              :stream-name-prop="foundTraceStream || ''"
               :span-list-prop="traceSpanList"
               :start-time-prop="computedTraceStartTime"
               :end-time-prop="computedTraceEndTime"
@@ -1217,7 +1217,6 @@ import { enrichStreamsWithOverlap } from "@/utils/streamTimeOverlap";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { buildStreamFilterCondition, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
 import streamService from "@/services/stream";
-import searchService from "@/services/search";
 import { b64EncodeUnicode, getUUID } from "@/utils/zincutils";
 import { isEqual } from "lodash-es";
 import {
@@ -1229,6 +1228,10 @@ import {
 } from "@/composables/useMetricSubjectButtons";
 import { filterByIntent, pickDefaultIntent, type IntentId } from "@/utils/metrics/metricIntent";
 import useHttpStreaming from "@/composables/useStreamingSearch";
+import useStreams from "@/composables/useStreams";
+import useCorrelatedTracesStream, {
+  type TraceLocationsOutcome,
+} from "@/composables/rum/useCorrelatedTracesStream";
 import DimensionFiltersBar from "./DimensionFiltersBar.vue";
 import CorrelationEventHeader from "./CorrelationEventHeader.vue";
 import CorrelationNoDataGroup from "./CorrelationNoDataGroup.vue";
@@ -1355,13 +1358,20 @@ const { semanticGroups, loadSemanticGroups } = useServiceCorrelation();
 const chipSemanticGroups = computed(() => groupsForChips(semanticGroups.value, props.chipGroups));
 const { formatTracesMetaData } = useTraces();
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
+const { getStreams } = useStreams(t);
+const { resolveTraceLocationsBulk, cancel: cancelTraceLocator } = useCorrelatedTracesStream(t);
 
 // Track in-flight dimension-based trace stream so it can be cancelled on re-fetch
 let currentTracesStreamTraceId: string | null = null;
+// The newest traces load owns this; an older load whose controller was replaced writes nothing.
+let tracesLoadController: AbortController | null = null;
 
 // The in-flight traces stream outlives this component otherwise; cancel it on unmount.
 onUnmounted(() => {
   stopDataCheck();
+  tracesLoadController?.abort();
+  tracesLoadController = null;
+  cancelTraceLocator();
   if (currentTracesStreamTraceId) {
     cancelStreamQueryBasedOnRequestId({
       trace_id: currentTracesStreamTraceId,
@@ -1519,6 +1529,8 @@ let suppressNextStreamReload = false; // Set when a full reload is already sched
 const tracesLoading = ref(false);
 const tracesError = ref<string | null>(null);
 const extractedTraceId = ref<string | null>(null);
+// The stream the direct-mode trace was read from; the correlated stream need not hold it.
+const foundTraceStream = ref<string | null>(null);
 const traceCorrelationMode = ref<"direct" | "dimension-based" | null>(null);
 const traceSpanList = ref<any[]>([]);
 const tracesForDimensions = ref<any[]>([]); // Traces found via dimension-based correlation
@@ -3208,15 +3220,10 @@ const isValidTraceId = (value: string): boolean => {
 };
 
 /**
- * Fetch full trace details (all spans) for a specific trace_id
+ * Fetch full trace details (all spans) for a specific trace_id: the correlated stream first,
+ * then whichever other readable traces stream the locator finds it in.
  */
-const fetchTraceByTraceId = async (traceId: string) => {
-  if (!sortedTraceStreams.value.length) {
-    return null;
-  }
-
-  const streamName = sortedTraceStreams.value[0].stream_name;
-
+const fetchTraceByTraceId = async (traceId: string, signal: AbortSignal) => {
   // Use a wider time range when searching by specific trace_id
   // Since we have an exact trace_id, we can search across a larger window (24 hours before to now)
   // The log timestamp might not match the trace timestamp exactly
@@ -3227,53 +3234,122 @@ const fetchTraceByTraceId = async (traceId: string) => {
   const searchStartTime = Math.min(oneDayAgoMicros, props.timeRange.startTime);
   const searchEndTime = nowMicros; // Always search up to now
 
-  // First, get trace metadata to find time range
-  const traceMetaResponse = await searchService.get_traces({
-    org_identifier: currentOrgIdentifier.value,
-    start_time: searchStartTime,
-    end_time: searchEndTime,
-    filter: `trace_id=${quoteSqlLiteral(traceId)}`,
-    size: 1,
-    from: 0,
-    stream_name: streamName,
-  });
-
-  if (!traceMetaResponse.data?.hits?.length) {
-    return null;
+  const correlatedStream = sortedTraceStreams.value[0]?.stream_name;
+  if (correlatedStream) {
+    const trace = await fetchTraceInStream(
+      correlatedStream,
+      traceId,
+      searchStartTime,
+      searchEndTime,
+      signal,
+    );
+    if (trace) return trace;
   }
 
-  const traceMeta = traceMetaResponse.data.hits[0];
-  const traceStartTime = Math.floor(traceMeta.start_time / 1000) - 10000;
-  const traceEndTime = Math.ceil(traceMeta.end_time / 1000) + 10000;
-
-  // Now fetch all spans for this trace
-  const query = {
-    query: {
-      sql: b64EncodeUnicode(
-        `SELECT * FROM "${streamName}" WHERE trace_id = ${quoteSqlLiteral(traceId)} ORDER BY start_time`,
-      ),
-      start_time: traceStartTime,
-      end_time: traceEndTime,
-      from: 0,
-      size: 2500,
-    },
-    encoding: "base64",
-  };
-
-  const spansResponse = await searchService.search(
-    {
-      org_identifier: currentOrgIdentifier.value,
-      query: query,
-      page_type: "traces",
-    },
-    "ui",
-  );
-
-  return {
-    traceMeta,
-    spans: spansResponse.data?.hits || [],
-  };
+  const located = await locateTraceStream(traceId, searchStartTime, searchEndTime, signal);
+  if (!located || located === correlatedStream) return null;
+  return fetchTraceInStream(located, traceId, searchStartTime, searchEndTime, signal);
 };
+
+/** The readable traces stream holding `traceId`, or null when none does; a failed lookup rejects. */
+const locateTraceStream = async (
+  traceId: string,
+  startTime: number,
+  endTime: number,
+  signal: AbortSignal,
+): Promise<string | null> => {
+  const readable = (await getStreams("traces", false, false)) as { list?: unknown[] };
+  if (!readable?.list?.length) return null;
+  const outcome: TraceLocationsOutcome = { failed: false, streams: [] };
+  // Exact: a cached or guessed stream may not hold the trace in this window, and the id keeps its spelling.
+  const found = await resolveTraceLocationsBulk([traceId], startTime, endTime, outcome, signal, {
+    exact: true,
+  });
+  const location = found[traceId];
+  if (location) return location.stream;
+  // An absent id after a failed list, probe or index read is unknown, not missing.
+  if (outcome.failed) throw new Error(t("correlation.tracesErrorDetails"));
+  return null;
+};
+
+/** The trace's spans in `streamName`, read within the trace's own bounds; null when the stream lacks it. */
+const fetchTraceInStream = async (
+  streamName: string,
+  traceId: string,
+  startTime: number,
+  endTime: number,
+  signal: AbortSignal,
+) => {
+  const traceMeta = await fetchTraceMeta(streamName, traceId, startTime, endTime, signal);
+  if (!traceMeta) return null;
+  const spans = await streamTraceRows<any>({
+    org: currentOrgIdentifier.value,
+    sql: `SELECT * FROM "${streamName}" WHERE trace_id = ${quoteSqlLiteral(traceId)} ORDER BY start_time`,
+    startTime: Math.floor(traceMeta.start_time / 1000) - 10000,
+    endTime: Math.ceil(traceMeta.end_time / 1000) + 10000,
+    size: 2500,
+    signal,
+    keepPartial: true,
+  });
+  return spans.length ? { traceMeta, spans, stream: streamName } : null;
+};
+
+/** First `traces/latest_stream` row for `traceId` in `streamName`, or null; an error or abort rejects. */
+const fetchTraceMeta = (
+  streamName: string,
+  traceId: string,
+  startTime: number,
+  endTime: number,
+  signal: AbortSignal,
+): Promise<any | null> =>
+  new Promise((resolve, reject) => {
+    const requestId = getUUID().replace(/-/g, "");
+    let first: any = null;
+    const cancel = () => {
+      cancelStreamQueryBasedOnRequestId({
+        trace_id: requestId,
+        org_id: currentOrgIdentifier.value,
+      });
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    const done = () => signal.removeEventListener("abort", cancel);
+    Promise.resolve(
+      fetchQueryDataWithHttpStream(
+        {
+          queryReq: {
+            stream_name: streamName,
+            filter: `trace_id=${quoteSqlLiteral(traceId)}`,
+            start_time: startTime,
+            end_time: endTime,
+            from: 0,
+            size: 1,
+          },
+          type: "traces",
+          traceId: requestId,
+          org_id: currentOrgIdentifier.value,
+        },
+        {
+          data: (_: any, response: any) => {
+            first ??= response?.content?.results?.hits?.[0] ?? null;
+          },
+          error: (_: any, err: any) => {
+            done();
+            reject(err);
+          },
+          complete: () => {
+            done();
+            resolve(first);
+          },
+          reset: () => {},
+        },
+      ),
+    ).catch((err) => {
+      done();
+      reject(err);
+    });
+  });
 
 /**
  * Fetch traces via dimension-based correlation using HTTP streaming (/latest_stream)
@@ -3373,7 +3449,8 @@ const openTraceInNewWindow = (
   if (!targetTraceId) return;
 
   const org = store.state.selectedOrganization.identifier;
-  const traceStream = sortedTraceStreams.value[0]?.stream_name || "default";
+  const traceStream =
+    foundTraceStream.value || sortedTraceStreams.value[0]?.stream_name || "default";
   const logStream = sortedLogStreams.value[0]?.stream_name;
 
   const queryParams: any = {
@@ -3442,43 +3519,53 @@ const openTracesPage = () => {
  * Load correlated traces
  */
 const loadCorrelatedTraces = async () => {
-  if (tracesLoading.value) return;
+  tracesLoadController?.abort();
+  const controller = new AbortController();
+  tracesLoadController = controller;
+  const isCurrent = () => tracesLoadController === controller;
 
   tracesLoading.value = true;
   tracesError.value = null;
   extractedTraceId.value = null;
+  foundTraceStream.value = null;
   traceCorrelationMode.value = null;
   traceSpanList.value = [];
   tracesForDimensions.value = [];
 
   try {
     // Step 1: Try to extract trace_id from the log record
-    const traceId = extractTraceIdFromLog();
+    // isValidTraceId accepts padded values; every search must read the same trimmed id.
+    const traceId = extractTraceIdFromLog()?.trim() || null;
 
     if (traceId) {
       // Direct trace correlation - fetch full trace
       extractedTraceId.value = traceId;
       traceCorrelationMode.value = "direct";
 
-      const traceData = await fetchTraceByTraceId(traceId);
-      if (traceData && traceData.spans.length > 0) {
+      const traceData = await fetchTraceByTraceId(traceId, controller.signal);
+      if (!isCurrent()) return;
+      if (traceData) {
         traceSpanList.value = traceData.spans;
+        foundTraceStream.value = traceData.stream;
       } else {
         // Trace ID found but no spans - fall back to dimension-based
         traceCorrelationMode.value = "dimension-based";
-        tracesForDimensions.value = await fetchTracesByDimensions();
+        const traces = await fetchTracesByDimensions();
+        if (isCurrent()) tracesForDimensions.value = traces;
       }
     } else {
       // No trace_id found - use dimension-based correlation
       traceCorrelationMode.value = "dimension-based";
-      tracesForDimensions.value = await fetchTracesByDimensions();
+      const traces = await fetchTracesByDimensions();
+      if (isCurrent()) tracesForDimensions.value = traces;
     }
   } catch (err: any) {
-    const message: string = err.message || t("correlation.tracesError");
+    if (!isCurrent()) return;
+    const message: string = err?.message || t("correlation.tracesError");
     tracesError.value = message;
     showErrorNotification(raw(message));
   } finally {
-    tracesLoading.value = false;
+    if (isCurrent()) tracesLoading.value = false;
   }
 };
 
@@ -3491,6 +3578,14 @@ watch(
     }
   },
   { immediate: true },
+);
+
+// A record or range change mid-load restarts it, so the older answer never lands.
+watch(
+  () => JSON.stringify([props.availableDimensions, props.traceStreams, props.timeRange]),
+  () => {
+    if (tracesLoading.value) void loadCorrelatedTraces();
+  },
 );
 
 // Load dashboard when modal opens
