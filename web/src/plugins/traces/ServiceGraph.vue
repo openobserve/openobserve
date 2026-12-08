@@ -353,6 +353,8 @@ import {
   computed,
   watch,
   nextTick,
+  shallowRef,
+  markRaw,
   type PropType,
 } from "vue";
 import { useStore } from "vuex";
@@ -399,6 +401,11 @@ import ChartZoomControls from "@/components/traces/ChartZoomControls.vue";
 import useChartZoom from "@/composables/traces/useChartZoom";
 import { getEffectiveTimeRange } from "@/utils/date";
 import { useServicePanelRoute } from "./composables/useServicePanelRoute";
+import {
+  createHoverScheduler,
+  dedupeHoverEdges,
+  hoverLinks,
+} from "./composables/useGraphEdgeHover";
 
 export default defineComponent({
   name: "ServiceGraph",
@@ -536,7 +543,8 @@ export default defineComponent({
     const lastUpdated = ref("");
 
     // Node side panel state
-    const selectedNode = ref<any>(null);
+    // The clicked ECharts data item is only ever replaced, never edited in place.
+    const selectedNode = shallowRef<any>(null);
     const showSidePanel = ref(false);
     const panelRoute = useServicePanelRoute();
     // Stored relative start/end go stale, so "now" is resolved on each call.
@@ -586,12 +594,13 @@ export default defineComponent({
     );
     const availableStreams = ref<string[]>([]);
 
-    const graphData = ref<any>({
+    // Both are only ever replaced whole, so deep proxies over every node and edge buy nothing.
+    const graphData = shallowRef<any>({
       nodes: [],
       edges: [],
     });
 
-    const filteredGraphData = ref<any>({
+    const filteredGraphData = shallowRef<any>({
       nodes: [],
       edges: [],
     });
@@ -784,7 +793,7 @@ export default defineComponent({
     // rectangle-select and HIJACKS it away from the graph's `roam` pan — the
     // reason you couldn't move the graph left/right/up/down. This graph has no
     // dataZoom, so we turn that cursor mode OFF: once the chart exists, and again
-    // after each `finished` render (ChartRenderer re-arms it on every setOption).
+    // each time something arms it (ChartRenderer re-arms it on every setOption).
     const disablePanBlockingCursor = (chart: any) => {
       chart?.dispatchAction?.({
         type: "takeGlobalCursor",
@@ -792,15 +801,20 @@ export default defineComponent({
         dataZoomSelectActive: false,
       });
     };
-    const boundCursorClear = () => disablePanBlockingCursor(chartRendererRef.value?.chart);
+    // The action is a full chart update, so clearing on every `finished` render re-renders forever.
+    const onGlobalCursorTaken = (payload: any) => {
+      if (payload?.key === "dataZoomSelect" && payload.dataZoomSelectActive) {
+        disablePanBlockingCursor(chartRendererRef.value?.chart);
+      }
+    };
     watch(
       [chartKey, () => chartRendererRef.value?.chart],
       () => {
         const chart = chartRendererRef.value?.chart;
         if (!chart) return;
         disablePanBlockingCursor(chart);
-        chart.off?.("finished", boundCursorClear);
-        chart.on?.("finished", boundCursorClear);
+        chart.off?.("globalcursortaken", onGlobalCursorTaken);
+        chart.on?.("globalcursortaken", onGlobalCursorTaken);
       },
       { immediate: true, flush: "post" },
     );
@@ -879,6 +893,8 @@ export default defineComponent({
         lastChartOptions = null;
       }
 
+      // ChartRenderer deep-watches the options; a raw tree skips that walk, a new wrapper still triggers it.
+      if (newOptions.options) markRaw(newOptions.options);
       return {
         ...newOptions,
         // Always full-replace. ECharts cannot swap a series TYPE via a merge, so
@@ -954,27 +970,6 @@ export default defineComponent({
       },
     );
 
-    // Watch for stream filter changes and restore chart viewport
-    watch(
-      () => selectedStreamFilter.value,
-      async () => {
-        // Wait for chart to update with new data
-        await nextTick();
-        setTimeout(() => {
-          if (!chartRendererRef.value?.chart) {
-            return;
-          }
-
-          const chart = chartRendererRef.value.chart;
-
-          // Restore chart to default zoom/pan to fit all content
-          chart.dispatchAction({
-            type: "restore",
-          });
-        }, 500); // Longer delay to ensure chart has recalculated positions
-      },
-    );
-
     // --- Graph view: flowing edge animation on node hover ---
     //
     // ECharts' emphasis.lineStyle only fires on direct edge hover, NOT when a
@@ -984,49 +979,37 @@ export default defineComponent({
     //
     // We replicate the same edge deduplication used in convertServiceGraphToNetwork
     // so the links array index order matches ECharts' internal data array.
-    const updateEdgeStylesForHover = (hoveredNodeId: string | null) => {
+    let hoverEdgesFor: unknown = null;
+    let hoverEdges: any[] = [];
+    const dedupedHoverEdges = () => {
+      if (hoverEdgesFor !== filteredGraphData.value) {
+        hoverEdgesFor = filteredGraphData.value;
+        hoverEdges = dedupeHoverEdges(filteredGraphData.value.edges || []);
+      }
+      return hoverEdges;
+    };
+
+    const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
-      if (!chart) return;
+      if (!chart) return false;
 
       // Tree view: emphasis.focus:'relative' in the series config handles dimming natively.
       // No manual dispatch needed — ECharts triggers it on mouseover automatically.
-      if (resolvedVizType.value !== "graph") return;
-
-      const rawEdges: any[] = filteredGraphData.value.edges || [];
-
-      // Deduplicate exactly as convertServiceGraphToNetwork does
-      const edgeMap = new Map<string, any>();
-      rawEdges.forEach((edge: any) => {
-        const key = `${edge.from}|||${edge.to}`;
-        if (
-          !edgeMap.has(key) ||
-          (edge.total_requests || 0) > (edgeMap.get(key).total_requests || 0)
-        ) {
-          edgeMap.set(key, edge);
-        }
-      });
-
-      const updatedLinks = Array.from(edgeMap.values()).map((edge: any) => {
-        const isAdj =
-          hoveredNodeId !== null && (edge.from === hoveredNodeId || edge.to === hoveredNodeId);
-        return {
-          source: edge.from,
-          target: edge.to,
-          // Preserve tooltip suppression so ECharts merge doesn't re-enable native edge tooltip
-          tooltip: { show: false },
-          lineStyle: {
-            width: 4,
-            type: isAdj ? "dashed" : "solid",
-            opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : 0.6,
-          },
-        };
-      });
+      if (resolvedVizType.value !== "graph") return false;
 
       chart.setOption(
-        { series: [{ links: updatedLinks }] },
+        { series: [{ links: hoverLinks(dedupedHoverEdges(), hoveredNodeId) }] },
         { notMerge: false, lazyUpdate: false },
       );
+      return true;
     };
+
+    // ECharts fires mouseout and the next mouseover in one dispatch, so only the last state is applied.
+    const edgeHover = createHoverScheduler(applyEdgeStylesForHover);
+    const updateEdgeStylesForHover = (hoveredNodeId: string | null) =>
+      edgeHover.request(hoveredNodeId);
+    // A new option or a new chart instance redraws the original links.
+    watch([chartData, chartKey, () => chartRendererRef.value?.chart], () => edgeHover.reset());
 
     // --- Tree edge tooltip: show node tooltip when hovering edge lines ---
     let edgeTooltipCleanup: (() => void) | null = null;
@@ -1034,6 +1017,8 @@ export default defineComponent({
 
     const setupTreeEdgeTooltips = (chart: any) => {
       const zr = chart.getZr();
+      // Graph series store [x, y] layouts and draw no bezier curves, so the hit tests below never match there.
+      const isTreeView = resolvedVizType.value === "tree";
       let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
       // Custom tooltip element — node tooltips use innerHTML, edge tooltips use an ECharts mini chart
@@ -1132,6 +1117,19 @@ export default defineComponent({
           if (!series) return;
           const data = series.getData();
           const count = data.count();
+
+          if (!isTreeView) {
+            for (let i = 0; i < count; i++) {
+              const nodeEl = data.getItemGraphicEl(i);
+              if (nodeEl) {
+                edgesGroupEl = nodeEl.parent;
+                bezierEdges = [];
+                nodePositions = [];
+                return;
+              }
+            }
+            return;
+          }
 
           // Collect node layout positions + names + direction-aware value
           for (let i = 0; i < count; i++) {
@@ -1284,8 +1282,7 @@ export default defineComponent({
         resetToTextTooltip();
 
         // Always use node-level data for the tooltip — same source as border color
-        const nodes = graphData.value?.nodes || [];
-        const node = nodes.find((n: any) => (n.label || n.id) === nodeName);
+        const node = nodeByName().get(nodeName);
         if (!node) {
           tooltipEl.style.display = "none";
           return;
@@ -1339,16 +1336,67 @@ export default defineComponent({
         showStatsTooltip(mouseX, mouseY, parentName, childName);
       };
 
+      // The tooltip's content only depends on these, so an unchanged target just moves it.
+      let rendered: { key: string; data: unknown; dark: boolean; shown: boolean } | null = null;
       const hideTooltip = () => {
+        rendered = null;
         tooltipEl.style.display = "none";
         tooltipEl.style.pointerEvents = "none";
+      };
+
+      let nodesFor: unknown = null;
+      let nodesByName = new Map<string, any>();
+      // First node per name wins, as the linear search it replaces did.
+      const nodeByName = () => {
+        if (nodesFor !== graphData.value) {
+          nodesFor = graphData.value;
+          nodesByName = new Map();
+          for (const n of graphData.value?.nodes || []) {
+            const name = n.label || n.id;
+            if (!nodesByName.has(name)) nodesByName.set(name, n);
+          }
+        }
+        return nodesByName;
+      };
+
+      const showTarget = (key: string, mouseX: number, mouseY: number, render: () => void) => {
+        if (
+          rendered &&
+          rendered.key === key &&
+          rendered.data === graphData.value &&
+          rendered.dark === isDark.value
+        ) {
+          if (rendered.shown) positionTooltip(mouseX, mouseY);
+          return;
+        }
+        render();
+        rendered = {
+          key,
+          data: graphData.value,
+          dark: isDark.value,
+          shown: tooltipEl.style.display === "block",
+        };
       };
 
       let activeKey: string | null = null; // tracks current tooltip target
       const HIT_PIXELS = 12; // edge hit area in screen pixels
 
-      const onMouseMove = (e: any) => {
+      const scheduleHide = () => {
+        if (!hideTimer) {
+          hideTimer = setTimeout(() => {
+            activeKey = null;
+            hideTooltip();
+            hideTimer = null;
+          }, 100);
+        }
+      };
+
+      const hitTest = (e: any) => {
         if (!edgesGroupEl?.transformCoordToLocal) return;
+        if (!isTreeView) {
+          if (activeKey) scheduleHide();
+          return;
+        }
 
         // Convert mouse pixel coords → edges group local coords
         const [mx, my] = edgesGroupEl.transformCoordToLocal(e.offsetX, e.offsetY);
@@ -1379,7 +1427,10 @@ export default defineComponent({
           }
           const key = `node:${nearestNode.name}`;
           activeKey = key;
-          showNodeTooltip(e.offsetX, e.offsetY, nearestNode.name, nearestNode.value);
+          const { name, value } = nearestNode;
+          showTarget(`${key}:${value}`, e.offsetX, e.offsetY, () =>
+            showNodeTooltip(e.offsetX, e.offsetY, name, value),
+          );
           return;
         }
 
@@ -1402,19 +1453,33 @@ export default defineComponent({
           const edge = bezierEdges[bestIdx];
           const key = `edge:${edge.parentName}->${edge.childName}`;
           activeKey = key;
-          showEdgeTooltip(e.offsetX, e.offsetY, edge.parentName, edge.childName);
+          showTarget(key, e.offsetX, e.offsetY, () =>
+            showEdgeTooltip(e.offsetX, e.offsetY, edge.parentName, edge.childName),
+          );
         } else if (activeKey) {
-          if (!hideTimer) {
-            hideTimer = setTimeout(() => {
-              activeKey = null;
-              hideTooltip();
-              hideTimer = null;
-            }, 100);
-          }
+          scheduleHide();
         }
       };
 
+      // At most one hit test per frame: the first move runs at once, the latest of the rest on the next frame.
+      let moveFrame = 0;
+      let queuedMove: any = null;
+      const onMouseMove = (e: any) => {
+        if (moveFrame) {
+          queuedMove = e;
+          return;
+        }
+        hitTest(e);
+        moveFrame = requestAnimationFrame(() => {
+          moveFrame = 0;
+          const next = queuedMove;
+          queuedMove = null;
+          if (next) onMouseMove(next);
+        });
+      };
+
       const onGlobalOut = () => {
+        queuedMove = null;
         if (hideTimer) {
           clearTimeout(hideTimer);
           hideTimer = null;
@@ -1478,6 +1543,7 @@ export default defineComponent({
         chart.off("mouseover", onNodeMouseover);
         chart.off("mouseout", onNodeMouseout);
         chart.off("finished", debouncedBuild);
+        if (moveFrame) cancelAnimationFrame(moveFrame);
         if (buildTimer) clearTimeout(buildTimer);
         if (hideTimer) clearTimeout(hideTimer);
         tooltipEl.remove();
@@ -1570,6 +1636,7 @@ export default defineComponent({
     let unmounted = false;
     onBeforeUnmount(() => {
       unmounted = true;
+      edgeHover.dispose();
       // Clear any pending tooltip setup
       if (pendingTooltipSetup) {
         clearTimeout(pendingTooltipSetup);
@@ -1596,6 +1663,8 @@ export default defineComponent({
         props.agentEnv,
       ]);
     };
+    // Inputs of the last load that returned a graph, so a picker re-stamping the same window does not fetch twice.
+    let loadedInputs: string | null = null;
     const loadServiceGraph = async (): Promise<void> => {
       // A call made mid-load joins it; the load reruns only if its inputs moved meanwhile.
       if (loading.value) return;
@@ -1703,6 +1772,7 @@ export default defineComponent({
         // Apply filters and render
         applyFilters();
         lastRunAt.value = Date.now();
+        loadedInputs = inputs;
       } catch (err: any) {
         console.error("Failed to load service graph:", err);
 
@@ -1784,11 +1854,17 @@ export default defineComponent({
       },
     );
 
+    // An explicit refresh calls loadServiceGraph directly; a window change only reloads when the window moved.
+    const loadIfInputsChanged = () => {
+      if (!loading.value && loadInputsKey() === loadedInputs) return;
+      loadServiceGraph();
+    };
+
     // Watch shared datetime — reload when SearchBar changes time range
     watch(
       () => searchObj.data.datetime,
       () => {
-        loadServiceGraph();
+        loadIfInputsChanged();
       },
       { deep: true },
     );
@@ -1799,7 +1875,7 @@ export default defineComponent({
     watch(
       () => props.timeRange,
       () => {
-        if (props.timeRange) loadServiceGraph();
+        if (props.timeRange) loadIfInputsChanged();
       },
       { deep: true },
     );

@@ -1,0 +1,57 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`service graph golden output > N=20 > computeTreeLayout 1`] = `"61adb7ff4ab441b305ad4acc944102029dac72278e08aaf6655355e5ff6cf627 631"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToNetwork cached-position force 1`] = `"4ededf913a1c57ca3efe9a783941497e09d23ee8ef2250ea25dea503c1ad70b8 39312"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToNetwork force layout 1`] = `"f754ff8779e744e846593a637c9f1420a5b091a85fd83e4f6966aec7c1a8af68 39919"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToNetwork force layout 2`] = `"baf93b5187c75cba87e499b35a5b7c396cab7a17429391b9c7209d293bff4868 43783"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToNetwork layered variants 1`] = `"b5fd3ddb1b51cabfd7ebe4134ef13ddb5648d252bfefa3b65b9b231675f415ed 39911"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToNetwork layered variants 2`] = `"cec2b061e914bc62f664c2f2033bf41839064d356a6fcb29754ceb3df7bf5fe9 43542"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToTree variants 1`] = `"6edd7a47be9b989645d6f1372514c2418cd32f8bada8e3b649dc64da9989978b 34933"`;
+
+exports[`service graph golden output > N=20 > convertServiceGraphToTree variants 2`] = `"4701121edf5a3f1114e191a3e92500b50597aea3b919bcc77b256bc905aba7eb 38694"`;
+
+exports[`service graph golden output > N=200 > computeTreeLayout 1`] = `"a18c1bd2563df188e1bf2b2ddfd44afc6f1aefcaacb7097e6be4cb7ab6d68d3b 6586"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToNetwork cached-position force 1`] = `"bdf322d99a4563e277fc800173e36292f813caba8ccb7938daec817849678256 393775"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToNetwork force layout 1`] = `"2563f2b0dc8757e2631cfe85ce82b2cb02809e8d6d0aa494d46abd9fb5a2d445 400235"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToNetwork force layout 2`] = `"a06ca2c13ac62ccb4a13980ff140aed4705d4940af3855da7723c4fd75f1efc5 426729"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToNetwork layered variants 1`] = `"35421e18c36f9095f44c1ed379602172693341a9c886760bbb9c98400df16dcc 397676"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToNetwork layered variants 2`] = `"1bf8219a029ef6878e771354154cbc511d882059556825438b11312b72ac1ad2 423150"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToTree variants 1`] = `"ad91b3f0edc904f8d159526b47e0747ba8b737548651ca72d899729f5137f253 331938"`;
+
+exports[`service graph golden output > N=200 > convertServiceGraphToTree variants 2`] = `"62bf1409c8f428fd523fea2e1fdd71f530a5fd454e4e8caf948923e51a6dec9a 357487"`;
+
+exports[`service graph golden output > N=1000 > computeTreeLayout 1`] = `"53f9907ba5aea20e20a339ba74f1fc8010acdac658cab9f30b247805ef213a5b 34367"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToNetwork cached-position force 1`] = `"3bf7572d9a45f385a520b5f8542d8ac059de30b4c7ca997fa6ef5455612610a7 1983533"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToNetwork force layout 1`] = `"6a232f0bdbead4730e863843d97d5ecd344c6caf50e34c17e5a1a2262a14df8e 2014179"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToNetwork layered variants 1`] = `"e339b2d7ca4c9080176c0ec1ce35971b4bc09bb81faf270b0823199d863d7bab 2013776"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToNetwork layered variants 2`] = `"1896a0c0ec614adc8264e8cfda049168b87436ab8d8c5c83461d16ace9d66214 2132550"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToTree variants 1`] = `"f2389c179dbeafe8908d07104a6d83a01c5f23c7eb7176f7d5740fb535cd2200 1665748"`;
+
+exports[`service graph golden output > N=1000 > convertServiceGraphToTree variants 2`] = `"066fdc5015eedd9f9dcefe75762fbe8de0b90d6ea0a2e735e82c8a62ac2ed17b 1787253"`;
+
+exports[`service graph golden output > force layout with duplicate ids and a canvas smaller than its padding 1`] = `"9b944fc4d3596d570f3d47dffd8ada0d8984d5f3d2b9bc93db3876e6dfec1ea8 63541"`;
+
+exports[`service graph golden output > force layout with duplicate ids and a canvas smaller than its padding 2`] = `"89dc4cb97c8b792c4c2678fe83c7a7c5940e2cfc672fcdbf74372d9e046626e7 58842"`;
+
+exports[`service graph golden output > getServiceIconDataUrl over names, kinds, themes and rings 1`] = `"7ba1dd39c4738ddcc84de06e06f685d1897744148e99fddc280c24d6a0b50259 215113"`;
+
+exports[`service graph golden output > resolves theme tokens from the document the same way 1`] = `"26cf823b61b5036277b0f0472efac722a38ba1ec15f4a0ea6bb8dca76730ab4a 105879"`;
+
+exports[`service graph golden output > resolves theme tokens from the document the same way 2`] = `"70b33f5fad0ce7d46b9da9ca1d5460054d7cd0323242a604f885c44cf8b33408 122973"`;
