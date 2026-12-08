@@ -527,7 +527,8 @@ describe("where the collector runs is asked once, at the top", () => {
 describe("the role step", () => {
   it.each(TABS)("%s: creates the role, grants pg_monitor and the extension in one block", (tab) => {
     const prepare = visible(card, tab).find((s) => s.id === sid(tab, "prepare"))!;
-    expect(prepare.inputs!.map((i) => i.id)).toEqual(["user"]);
+    expect(prepare.inputs!.map((i) => i.id)).toEqual(["user", "database"]);
+    expect(prepare.inputs![1].helpKey).toBe("ingestion.setupCard.pgDatabaseHelp");
     for (const v of prepare.variants as RichCardStepVariant[]) {
       expect(v.code.raw).toContain("CREATE ROLE {user} WITH LOGIN PASSWORD 'change-me';");
       expect(v.code.raw).toContain("GRANT pg_monitor TO {user};");
@@ -542,7 +543,7 @@ describe("the role step", () => {
     const psql = visible(card, "self-hosted")
       .find((s) => s.id === "prepare")!
       .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
-    expect(psql.code.raw).toContain('psql -h {host} -p {port} -U postgres -c "');
+    expect(psql.code.raw).toContain('psql -h {host} -p {port} -U postgres -d {database} -c "');
     expect(psql.inputs!.map((i) => i.id)).toEqual(["host", "port"]);
     expect(psql.inputs![0].helpKey).toBe("ingestion.setupCard.pgHostIdentityHelp");
   });
@@ -556,12 +557,20 @@ describe("the role step", () => {
     expect(hostHelp("docker", "dockerHost")).toBe("ingestion.setupCard.pgDockerHostHelp");
   });
 
+  it.each(TABS)("%s: every shell runs the role and check SQL in the monitored database", (tab) => {
+    for (const base of ["prepare", "check"]) {
+      const step = visible(card, tab).find((s) => s.id === sid(tab, base))!;
+      const shell = (step.variants as RichCardStepVariant[]).find((v) => v.id !== "sql-client")!;
+      expect(shell.code.raw.split("\n")[0]).toMatch(/(-d |dbname=)\{database\}/);
+    }
+  });
+
   it("connects the managed tabs over TLS with the admin login", () => {
     const psql = visible(card, "rds")
       .find((s) => s.id === "prepare-rds")!
       .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
     expect(psql.code.raw).toContain(
-      'psql "host={rdsHost} port={port} dbname=postgres user={adminUser} sslmode=require"',
+      'psql "host={rdsHost} port={port} dbname={database} user={adminUser} sslmode=require"',
     );
     expect(psql.inputs!.map((i) => i.id)).toEqual(["rdsHost", "port", "adminUser"]);
   });
@@ -641,7 +650,7 @@ describe("the self-check runs in the same shell as the role step", () => {
     for (const id of ["prepare-kubernetes", "check-kubernetes"]) {
       const kubectl = variants(k8s.find((s) => s.id === id)!).find((v) => v.id === "kubectl")!;
       expect(kubectl.code.raw).toContain(
-        "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres",
+        "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres -d {database}",
       );
       expect(kubectl.inputs!.map((i) => i.id)).toEqual(["pgNamespace", "pgPod"]);
     }

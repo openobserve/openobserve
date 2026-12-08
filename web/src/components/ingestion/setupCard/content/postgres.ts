@@ -78,6 +78,14 @@ export const PG_USER_INPUT: RichCardInput = {
   helpKey: "ingestion.setupCard.pgUserHelp",
   width: "sm",
 };
+// CREATE EXTENSION is per database, so the role step must run in the one the collector will read.
+export const PG_DATABASE_INPUT: RichCardInput = {
+  id: "database",
+  labelKey: "ingestion.setupCard.dbmDatabaseLabel",
+  default: "postgres",
+  placeholder: raw("postgres"),
+  helpKey: "ingestion.setupCard.pgDatabaseHelp",
+};
 
 const PASSWORD_PLACEHOLDER = "change-me";
 const PG_WIN_LOG_PATH = "C:\\Program Files\\PostgreSQL\\16\\data\\log\\postgresql-*.log";
@@ -203,7 +211,7 @@ const managedShell = (
   label: raw("psql"),
   icon: terminalIcon,
   inputs: [...endpointInputs(h), ADMIN_USER_INPUT],
-  connect: `psql "host={${h.hostId}} port={port} dbname=postgres user={adminUser} sslmode=require"`,
+  connect: `psql "host={${h.hostId}} port={port} dbname={database} user={adminUser} sslmode=require"`,
   note,
 });
 
@@ -280,7 +288,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         label: raw("psql"),
         icon: tool.terminal,
         inputs: endpointInputs(selfConn),
-        connect: "psql -h {host} -p {port} -U postgres",
+        connect: "psql -h {host} -p {port} -U postgres -d {database}",
         note: t("ingestion.setupCard.postgresSuperuserNote"),
       },
       prepare: { descriptionKey: "ingestion.setupCard.pgPrepareDesc" },
@@ -319,7 +327,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         id: "docker",
         label: raw("Docker"),
         icon: tool.docker,
-        connect: "docker exec -i postgres psql -U postgres",
+        connect: "docker exec -i postgres psql -U postgres -d {database}",
       },
       prepare: { descriptionKey: "ingestion.setupCard.pgPrepareDesc" },
       checkSql: PG_DBM_CHECK_LOGGING_SQL,
@@ -366,7 +374,7 @@ ${pgLogSettingsDockerFlags()}`),
             helpKey: "ingestion.setupCard.k8sPgPodHelp",
           },
         ],
-        connect: "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres",
+        connect: "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres -d {database}",
       },
       prepare: { descriptionKey: "ingestion.setupCard.pgPrepareK8sDesc" },
       checkSql: PG_DBM_CHECK_SQL,
@@ -708,7 +716,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     descriptionKey: h.prepare.descriptionKey,
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
-    inputs: [PG_USER_INPUT],
+    inputs: [PG_USER_INPUT, PG_DATABASE_INPUT],
     variants: sqlVariants(h, PG_PREPARE_SQL),
     note: PREPARE_NOTE,
   });
@@ -801,15 +809,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     completeOn: "copy",
     variantGroup: "os",
     variantToggle: false,
-    inputs: [
-      ...endpointInputs(h),
-      {
-        id: "database",
-        labelKey: "ingestion.setupCard.dbmDatabaseLabel",
-        default: "postgres",
-        placeholder: raw("postgres"),
-      },
-    ],
+    inputs: [...endpointInputs(h), PG_DATABASE_INPUT],
     variants: logPathVariants(
       h,
       writeConfigVariants(
@@ -899,6 +899,10 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const verifyNote = raw(
     `${t("ingestion.setupCard.dbmEnterpriseTabsNote")} ${t("ingestion.setupCard.pgVerifyExplainNoise")}`,
   );
+  // Table and index stats carry no database column, so two cards on one server share one Table health view.
+  const verifyNetworkNote = raw(
+    `${verifyNote} ${t("ingestion.setupCard.pgVerifyTableHealthPerInstance")}`,
+  );
 
   return {
     provider: {
@@ -966,7 +970,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
         // No Deadlocks link: no log reaches these hosts, so the page would stay empty.
         pills: undefined,
         links: dbmLinks(false),
-        note: verifyNote,
+        note: verifyNetworkNote,
       },
     ],
     detect: {
