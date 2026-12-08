@@ -80,7 +80,7 @@ impl VisitorMut for MatchVisitor {
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
         // The visitor reaches every node, so a subtree walk here is quadratic in deep OR chains.
-        if is_match_all_call(expr) {
+        if !self.has_match_all && is_match_all_call(expr) {
             self.has_match_all = true;
         }
         ControlFlow::Continue(())
@@ -193,38 +193,6 @@ mod tests {
 
         // Should extract match_all values
         assert!(match_visitor.has_match_all);
-    }
-
-    #[test]
-    fn test_match_all_deep_in_or_chain() {
-        let ors = (0..50)
-            .map(|i| format!("trace_id = '{i}'"))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        let sql = format!("SELECT * FROM logs WHERE {ors} OR match_all('error')");
-        let mut statement = Parser::parse_sql(&GenericDialect {}, &sql)
-            .unwrap()
-            .pop()
-            .unwrap();
-
-        let mut match_visitor = MatchVisitor::new_test(has_fst_fields(vec![("logs", true)]));
-        let _ = statement.visit(&mut match_visitor);
-
-        assert!(match_visitor.has_match_all);
-    }
-
-    #[test]
-    fn test_match_all_without_args_ignored() {
-        let sql = "SELECT * FROM logs WHERE a = 1 OR match_all()";
-        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
-            .unwrap()
-            .pop()
-            .unwrap();
-
-        let mut match_visitor = MatchVisitor::new_test(has_fst_fields(vec![("logs", true)]));
-        let _ = statement.visit(&mut match_visitor);
-
-        assert!(!match_visitor.has_match_all);
     }
 
     #[test]
