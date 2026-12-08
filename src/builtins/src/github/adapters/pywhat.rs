@@ -361,11 +361,18 @@ mod tests {
 
     #[test]
     fn test_embedded_patterns_have_no_lookaround_or_backreference() {
-        // vectorscan rejects these too; the regex crate is a cheap stand-in for its syntax check
+        // vectorscan cannot compile these constructs, so such a pattern would never match
         for p in PyWhatAdapter::embedded_built_in_patterns() {
+            let unsupported = ["(?=", "(?!", "(?<=", "(?<!", "(?("]
+                .iter()
+                .any(|t| p.pattern.contains(t))
+                || p.pattern
+                    .as_bytes()
+                    .windows(2)
+                    .any(|w| w[0] == b'\\' && w[1].is_ascii_digit() && w[1] != b'0');
             assert!(
-                regex::Regex::new(&p.pattern).is_ok(),
-                "{} does not compile",
+                !unsupported,
+                "{} uses lookaround or a back-reference",
                 p.name
             );
         }
