@@ -93,6 +93,7 @@ pub mod oncall_overrides;
 pub mod oncall_ownership;
 pub mod oncall_phone_verifications;
 pub mod oncall_policies;
+pub mod oncall_push_devices;
 pub mod oncall_response_reports;
 pub mod oncall_responses;
 pub mod oncall_routing_config;

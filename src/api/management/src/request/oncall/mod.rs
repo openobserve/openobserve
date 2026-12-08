@@ -17,6 +17,7 @@
 
 #[cfg(any(feature = "enterprise", test))]
 mod ack_page;
+pub mod devices;
 
 use axum::{
     extract::{Path, Query},
@@ -5041,6 +5042,14 @@ fn own_contact(is_member: bool, caller: &str, subject: &str) -> bool {
     is_member && caller.eq_ignore_ascii_case(subject)
 }
 
+/// Refuses a contact body carrying a push token; only the app sets one (MD-8). [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn contact_body_refusal(body: &SetContactRequest) -> Option<&'static str> {
+    body.push_token
+        .is_some()
+        .then_some("push tokens are set by the mobile app")
+}
+
 /// `unverified` is the point: somebody who saved a number must not learn otherwise at 3am.
 #[cfg(feature = "enterprise")]
 fn contact_body(
@@ -5144,7 +5153,7 @@ pub async fn get_contact(
     request_body(content = SetContactRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Not a dialable number", content_type = "application/json", body = Object),
+        (status = 400, description = "Not a dialable number, or the body carries a push token", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "update"})),
@@ -5167,6 +5176,9 @@ pub async fn set_contact(
         if !own_contact(is_member, caller, &subject_email) {
             return MetaHttpResponse::forbidden("Forbidden");
         }
+        if let Some(refusal) = contact_body_refusal(&body) {
+            return MetaHttpResponse::bad_request(refusal);
+        }
         // An empty string clears: a stored "" would look like a number to anything reading it.
         let phone = match body.phone {
             None => None,
@@ -5183,7 +5195,7 @@ pub async fn set_contact(
         };
         let patch = ContactPatch {
             phone,
-            push_token: blank_to_none(body.push_token),
+            push_token: None,
             quiet_hours: blank_to_none(body.quiet_hours),
         };
         match infra::table::oncall_user_contacts::upsert(
@@ -7500,6 +7512,25 @@ mod tests {
                 own_contact(is_member, caller, subject),
                 want,
                 "member={is_member} caller={caller} subject={subject}"
+            );
+        }
+    }
+
+    /// MD-8: any `push_token`, a clear included, is refused; a body without one is unchanged.
+    #[test]
+    fn test_a_contact_body_carrying_a_push_token_is_refused() {
+        for (body, refused) in [
+            (r#"{"push_token":"tok"}"#, true),
+            (r#"{"push_token":null}"#, true),
+            (r#"{"phone":"+15550100199","push_token":""}"#, true),
+            (r#"{"phone":"+15550100199"}"#, false),
+            (r#"{"quiet_hours":null}"#, false),
+        ] {
+            let body: SetContactRequest = serde_json::from_str(body).unwrap();
+            assert_eq!(
+                contact_body_refusal(&body),
+                refused.then_some("push tokens are set by the mobile app"),
+                "{body:?}"
             );
         }
     }

@@ -328,6 +328,7 @@ mod m20261231_000006_move_system_templates_to_meta;
 mod m20261231_000007_create_advisor_tables;
 mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
+mod m20261231_000010_create_oncall_push_devices;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1111,6 +1112,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000007_create_advisor_tables::Migration),
             Box::new(m20261231_000008_drop_old_secret_store::Migration),
             Box::new(m20261231_000009_create_org_secrets::Migration),
+            Box::new(m20261231_000010_create_oncall_push_devices::Migration),
         ]
     }
 }
@@ -1291,6 +1293,7 @@ mod tests {
         (192, "m20261231_000007_create_advisor_tables"),
         (193, "m20261231_000008_drop_old_secret_store"),
         (194, "m20261231_000009_create_org_secrets"),
+        (195, "m20261231_000010_create_oncall_push_devices"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

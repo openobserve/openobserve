@@ -165,6 +165,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("oncall_overrides", DB),
     table("oncall_ownership_rules", DB),
     table("oncall_policies", DB),
+    table("oncall_push_devices", DB),
     table("oncall_response_events", DB),
     table("oncall_response_reports", DB),
     table("oncall_responses", DB),
