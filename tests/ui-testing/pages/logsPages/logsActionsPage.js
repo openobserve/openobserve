@@ -9,6 +9,7 @@ class LogsActionsPage {
     this.histogramChart = '[data-test="logs-search-result-bar-chart"]';
     this.histogramSkeleton = '[data-test="logs-search-histogram-skeleton"]';
     this.searchErrorState = '[data-test="logs-search-error-state"]';
+    this.streamSelectTrigger = '[data-test="log-search-index-list-select-stream-trigger"]';
   }
 
   getBackToLogsBtn() {
