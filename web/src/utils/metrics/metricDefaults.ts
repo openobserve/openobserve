@@ -772,6 +772,27 @@ export function computeStepSeconds(
   return Math.max(MIN_STEP_SECONDS, Math.ceil(range / points));
 }
 
+/** The query_range handler's `promql::MAX_DATA_POINTS`, not this module's card cap `MAX_DATA_POINTS`. */
+const PROMQL_SERVER_MAX_POINTS = 256;
+
+/** `promql::round_step` (src/promql/src/lib.rs), on a step in microseconds. */
+function roundPromqlStepMicros(step: number): number {
+  const second = 1_000_000;
+  const whole = step >= second ? step - (step % second) : step;
+  if (whole === 0) return 15 * second;
+  if (whole > 60 * second) return whole - (whole % (60 * second));
+  if (whole > 10 * second) return whole - (whole % (5 * second));
+  return whole;
+}
+
+/** The step, in seconds, the query_range handler picks when a request sends none. */
+export function defaultPromqlStepSeconds(rangeMicros: number): number {
+  // Integer division as in the handler, then its 1s MINIMAL_INTERVAL floor.
+  const range = Math.max(0, Number(rangeMicros) || 0);
+  const step = roundPromqlStepMicros(Math.trunc(range / PROMQL_SERVER_MAX_POINTS));
+  return Math.max(step, 1_000_000) / 1_000_000;
+}
+
 /** Cadences metrics are commonly exported at, in seconds; a measured interval snaps to the nearest. */
 const COMMON_EXPORT_INTERVALS = [1, 5, 10, 15, 30, 60, 120, 300, 600];
 
@@ -912,10 +933,10 @@ export function computeWidenedRateWindows(
  *
  * A panel is different. The dashboards already define `$__rate_interval`
  * (usePanelVariableSubstitution: `max(interval + scrape, 4 * scrape)`, where
- * `interval` is the range over the PANEL's pixel width), every PromQL query goes
+ * `interval` is the PANEL's step when it sets no Step Value), every PromQL query goes
  * through the substitution on its way to the backend, and the PromQL builder's
  * own `rate()` operation defaults to exactly this token. Hand over the variable
- * and let the panel resolve it against its own range and width.
+ * and let the panel resolve it against its own range and step.
  */
 export const PANEL_RATE_WINDOW = "$__rate_interval";
 
@@ -969,7 +990,7 @@ export function computePercentileWindow(
 /**
  * The percentile window to hand to a PANEL — the `$__rate_interval` counterpart
  * for `quantile_over_time`, resolved by usePanelVariableSubstitution against the
- * panel's own range and width. Same reasoning as `PANEL_RATE_WINDOW`.
+ * panel's own range and step. Same reasoning as `PANEL_RATE_WINDOW`.
  */
 export const PANEL_PERCENTILE_WINDOW = "$__percentile_interval";
 

@@ -1779,7 +1779,7 @@ export default defineComponent({
     const onSelect = (card: MetricCardModel) => {
       // Resolved for a PANEL, not for the card: the rate window goes over as
       // `$__rate_interval` rather than the concrete window the card charted, so
-      // the editor re-derives it against its own range and width. Otherwise the
+      // the editor re-derives it against its own range and step. Otherwise the
       // panel arrives frozen at whatever the range happened to be on the card —
       // and a 4-minute rate window sampled every 30 minutes on a 7-day view is
       // not a chart of anything.

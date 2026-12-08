@@ -67,7 +67,7 @@ export interface SeedOptions {
   requireBuilder?: boolean;
   /**
    * Defaults to `$__rate_interval` — this seed only ever lands in a PANEL, and a
-   * panel resolves the variable against its own range and width. A literal here
+   * panel resolves the variable against its own range and step. A literal here
    * would freeze the window at whatever the range happened to be when the metric
    * was picked.
    */

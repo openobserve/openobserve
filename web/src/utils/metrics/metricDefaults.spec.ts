@@ -33,6 +33,7 @@ import {
   computeRateWindow,
   computeStepSeconds,
   computeWidenedRateWindows,
+  defaultPromqlStepSeconds,
   formatPromDuration,
   getMetricDefaults,
   MAX_DATA_POINTS,
@@ -241,6 +242,37 @@ describe("rate window (PRD 6.4)", () => {
     expect(formatPromDuration(3660)).toBe("1h1m");
     expect(formatPromDuration(90)).toBe("1m30s");
     expect(formatPromDuration(86400)).toBe("1d");
+  });
+});
+
+describe("defaultPromqlStepSeconds (the query_range handler's step when none is sent)", () => {
+  const S = 1_000_000;
+
+  // The inputs of promql::round_step's own tests (src/promql/src/lib.rs), each times 256 points.
+  it.each([
+    [0, 15],
+    [5, 5],
+    [23, 20],
+    [90, 60],
+    [120, 120],
+  ])("rounds a %ss raw step like promql::round_step, to %ss", (rawStep, expected) => {
+    expect(defaultPromqlStepSeconds(rawStep * 256 * S)).toBe(expected);
+  });
+
+  it("raises a sub-second step to the handler's 1s minimum", () => {
+    expect(defaultPromqlStepSeconds(128 * S)).toBe(1);
+  });
+
+  // The live-step table in the public_dashboards/mod.rs tests, plus the issue's 7d case.
+  it.each([
+    [15 * 60 * S, 3],
+    [30 * 60 * S, 7],
+    [3_600 * S, 10],
+    [86_400 * S, 300],
+    [5_000 * S + 123_456, 15],
+    [7 * 86_400 * S, 2_340],
+  ])("gives a %sµs range the server's step of %ss", (rangeMicros, expected) => {
+    expect(defaultPromqlStepSeconds(rangeMicros)).toBe(expected);
   });
 });
 
