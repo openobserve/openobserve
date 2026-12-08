@@ -298,6 +298,7 @@ import {
   selectTokenToDelete,
   takeLoss,
   tokenAround,
+  heldEndedMention,
   typedMention,
   withoutTokens,
   type MentionLoss,
@@ -1125,6 +1126,7 @@ function detectMention(): void {
   const target = el();
   if (!target) return closeMention();
   const caret = target.selectionStart ?? 0;
+  endedMention = heldEndedMention(target.value, endedMention);
   const typed = typedMention(target.value, caret, stagedChips.value, endedMention);
   if (!typed) return closeMention();
   mentionAt.value = typed.at;

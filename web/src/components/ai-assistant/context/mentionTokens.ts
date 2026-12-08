@@ -129,6 +129,14 @@ export function tokenAround(
 }
 
 /** The `@query` before the caret, spaces and all; `ended` matched nothing, so a query grown from it stays shut. */
+/** The query that matched nothing while the text still holds it; once erased or sent, retyping opens the menu. */
+export function heldEndedMention(
+  text: string,
+  ended: Pick<TypedMention, "at" | "query"> | null,
+): Pick<TypedMention, "at" | "query"> | null {
+  return ended && text.startsWith(`@${ended.query}`, ended.at) ? ended : null;
+}
+
 export function typedMention(
   text: string,
   caret: number,

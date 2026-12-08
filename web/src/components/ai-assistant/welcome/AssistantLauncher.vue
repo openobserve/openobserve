@@ -258,6 +258,7 @@ import {
   selectTokenToDelete,
   takeLoss,
   tokenAround,
+  heldEndedMention,
   typedMention,
   withoutTokens,
   type MentionLoss,
@@ -559,6 +560,7 @@ function detectMention(): void {
   const target = input.value?.textarea;
   if (!target || !mentionsOn.value) return closeMention();
   const caret = target.selectionStart ?? 0;
+  endedMention = heldEndedMention(target.value, endedMention);
   const typed = typedMention(target.value, caret, mentionChips.value, endedMention);
   if (!typed) return closeMention();
   // The menu opens above as in the composer, unless the field sits too near the top to hold it.

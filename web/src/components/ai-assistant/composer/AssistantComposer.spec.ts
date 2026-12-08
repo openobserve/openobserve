@@ -1104,6 +1104,21 @@ describe("keys (`40` §1.4, CT-09)", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("forgets words that matched nothing once they are sent, so the same words later open the menu", async () => {
+    seedMentionGroups();
+    const { textarea, store, sid } = setup();
+    textarea().element.focus();
+    await type(textarea(), "why @checkout is");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+    store.state.sessions[sid].composer.text = "";
+    await type(textarea(), "");
+    seedMentionGroups(["checkout-issues"]);
+    await type(textarea(), "why @checkout is");
+    await settleMention();
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+  });
+
   it("moves to the first and last option on Home and End, keeping the menu open", async () => {
     seedMentionGroups(["checkout", "payments", "search"]);
     const { textarea } = setup();
