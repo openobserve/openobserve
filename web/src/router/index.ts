@@ -20,7 +20,8 @@ import { openobserveRum } from "@openobserve/browser-rum";
 import config from "@/aws-exports";
 import { buildDocumentTitle } from "@/utils/orgSwitcherList";
 import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
-import { noteNavigation } from "@/composables/assistant/pure";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { noteNavigation } from "@/composables/assistant/fullThreadRoute";
 
 import userCloudRoutes from "@/enterprise/composables/router";
 import userRoutes from "@/composables/shared/router";
