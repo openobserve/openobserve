@@ -428,17 +428,21 @@ export const getReferencedVariableNames = (
 };
 
 /**
- * Returns the non ad hoc variables whose placeholders appear in any of the panel queries.
+ * Returns the non ad hoc variables named in the panel's queries, formulas or Step Values.
  */
 export const getVariablesReferencedInQueries = (
   variables: any[] | undefined,
   queries: any[] | undefined,
+  panelConfig?: { step_value?: string | null } | null,
 ) => {
   if (!variables) return undefined;
   // ad hoc filters are not considered as dependent filters as they are globally applied
   const candidates = variables.filter((it: any) => it.type != "dynamic_filters");
   const referenced = getReferencedVariableNames(
-    (queries ?? []).flatMap((q: any) => [q?.query, q?.config?.formula]),
+    [
+      ...(queries ?? []).flatMap((q: any) => [q?.query, q?.config?.formula, q?.config?.step_value]),
+      panelConfig?.step_value,
+    ],
     candidates.map((it: any) => it.name),
   );
   return candidates.filter((it: any) => referenced.has(it.name));

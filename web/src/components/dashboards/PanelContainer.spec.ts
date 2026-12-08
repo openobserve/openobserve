@@ -1871,6 +1871,22 @@ describe("PanelContainer", () => {
       expect(wrapper.vm.variablesDataUpdated).toBe(true);
     });
 
+    it("detects a change of a variable used only in the panel's Step Value", async () => {
+      wrapper = createWrapper({
+        data: {
+          ...mockPanelData,
+          queryType: "promql",
+          config: { step_value: "$bucket" },
+          queries: [{ query: "rate(x[5m])", config: {} }],
+        },
+        variablesData: { values: [{ name: "bucket", value: "5m", type: "custom" }] },
+        currentVariablesData: { values: [{ name: "bucket", value: "1h", type: "custom" }] },
+      });
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.vm.variablesDataUpdated).toBe(true);
+    });
+
     it("should return false when no dependent variables", async () => {
       const variablesData = {
         values: [{ name: "otherVar", value: "value1", type: "constant" }],

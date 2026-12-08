@@ -2308,6 +2308,35 @@ describe("PanelSchemaRenderer", () => {
         expect(vi.mocked(convertPanelData).mock.calls.length).toBe(callsBefore);
       });
 
+      it("leaves a change to a variable only the panel's Step Value uses to the reload too", async () => {
+        const isFirstLoadSettled = ref(false);
+        const data = ref<any[]>([]);
+        vi.mocked(usePanelDataLoader).mockReturnValueOnce(
+          loaderWith({ isFirstLoadSettled, data }) as any,
+        );
+        wrapper = createWrapper({
+          variablesData: { values: [{ name: "bucket", value: "5m" }] },
+          panelSchema: {
+            ...defaultProps.panelSchema,
+            type: "custom_chart",
+            queryType: "promql",
+            customChartContent: "option = {}",
+            config: { step_value: "$bucket" },
+            queries: [{ query: "up", customQuery: true, fields: {}, config: {} }],
+          },
+        });
+        await flushPromises();
+        data.value = [{ resultType: "matrix", result: [] }];
+        isFirstLoadSettled.value = true;
+        await flushPromises();
+        const callsBefore = vi.mocked(convertPanelData).mock.calls.length;
+
+        await wrapper.setProps({ variablesData: { values: [{ name: "bucket", value: "1h" }] } });
+        await flushPromises();
+
+        expect(vi.mocked(convertPanelData).mock.calls.length).toBe(callsBefore);
+      });
+
       it("replays a run skipped during another panel's refresh once that refresh ends", async () => {
         const isFirstLoadSettled = ref(false);
         const data = ref<any[]>([]);

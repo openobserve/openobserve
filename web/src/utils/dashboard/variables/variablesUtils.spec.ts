@@ -799,6 +799,20 @@ describe("Variables Utils", () => {
         )?.map((v) => v.name),
       ).toEqual(["factor"]);
     });
+
+    it("includes variables used only in a query or panel Step Value", () => {
+      const variables = [
+        { name: "bucket", type: "custom" },
+        { name: "res", type: "custom" },
+      ];
+      expect(
+        getVariablesReferencedInQueries(
+          variables,
+          [{ query: "up", config: { step_value: "$bucket" } }],
+          { step_value: "${res}" },
+        )?.map((v) => v.name),
+      ).toEqual(["bucket", "res"]);
+    });
   });
 
   describe("processVariableContent with shared name prefixes", () => {
