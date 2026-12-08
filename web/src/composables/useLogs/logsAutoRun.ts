@@ -597,7 +597,7 @@ function createLogsAutoRun() {
   function isPanelScopeStale(): boolean {
     const surface = panelSurface();
     const loaded = surface ? panelScopes[surface] : undefined;
-    if (!loaded) return false;
+    if (!surface || !loaded) return false;
     return !samePanelScope(surface, readLogsSignature(searchObj()), loaded);
   }
 
