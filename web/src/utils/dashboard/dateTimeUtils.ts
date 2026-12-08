@@ -1,6 +1,44 @@
 import { gt } from "@/types/i18n";
 import { subtractRelativeTime } from "@/utils/date";
-import { fromZonedTime } from "date-fns-tz";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
+
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+
+// When the queries under one tooltip disagree on their starts, no shorter name is right for all of them.
+const FULL_TIME_FORMAT: BucketFormat = { precision: "second", clock: null, grid: null };
+
+type BucketPrecision = "day" | "minute" | "second";
+
+/** The zone the chart is drawn in, and the bucket zone's offset from UTC; a null offset reads days on the viewer's clock. */
+export type BucketClock = { viewerZone: string; bucketOffsetMs: number | null };
+
+/** A bucket width in ms, "months" for calendar buckets of varying length, or null when unknown. */
+export type BucketWidth = number | "months" | null;
+
+/** How a chart names its times: the parts kept, the clock it reads them on, and the real-time grid its starts sit on. */
+export type BucketFormat = {
+  precision: BucketPrecision;
+  clock: BucketClock | null;
+  grid: { widthMs: number; offsetMs: number } | null;
+};
+
+// A lone start at midnight may be one hourly bucket, so a day needs a known width or two starts.
+const bucketPrecision = (wallMs: number[], widthMs: BucketWidth): BucketPrecision => {
+  const fixedMs = typeof widthMs === "number" ? widthMs : null;
+  const fits = (unitMs: number) =>
+    wallMs.length > 0 &&
+    wallMs.every((ms) => ms % unitMs === 0) &&
+    (!fixedMs || fixedMs % unitMs === 0);
+  if (fits(DAY_MS) && (widthMs !== null || new Set(wallMs).size > 1)) return "day";
+  return fits(MINUTE_MS) ? "minute" : "second";
+};
+
+// Bucket starts sit on the bucket zone's clock; with no bucket offset that is the viewer's.
+const wallClockMs = (date: Date, clock: BucketClock | null): number =>
+  clock && clock.bucketOffsetMs !== null
+    ? fromZonedTime(date, clock.viewerZone).getTime() + clock.bucketOffsetMs
+    : chartClockMs(date);
 
 /**
  * Formats the given date into a string in the format "YY-MM-DD HH:MM:SS".
@@ -17,6 +55,63 @@ export const formatDate = (date: any) => {
   const seconds = String(date.getSeconds()).padStart(2, "0");
 
   return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+};
+
+/** A chart time's local fields show the viewer's clock; returns that clock as UTC ms. */
+export const chartClockMs = (x: Date | number | string): number => {
+  const date = new Date(x);
+  return date.getTime() - date.getTimezoneOffset() * MINUTE_MS;
+};
+
+/** Picks the parts that name every bucket start (`wallMs`: each start on `clock`, as UTC ms); `startMs` is one start's real instant. */
+export const bucketFormat = (
+  wallMs: number[],
+  widthMs: BucketWidth,
+  clock: BucketClock,
+  startMs: number,
+): BucketFormat => ({
+  precision: bucketPrecision(wallMs, widthMs),
+  clock,
+  grid:
+    typeof widthMs === "number" && wallMs.length > 0
+      ? { widthMs, offsetMs: ((startMs % widthMs) + widthMs) % widthMs }
+      : null,
+});
+
+/** The one format a tooltip over several queries can use: shortened only when all agree on the parts and the day's zone. */
+export const sharedBucketFormat = (formats: BucketFormat[]): BucketFormat => {
+  const [first] = formats;
+  const agree = (it: BucketFormat) =>
+    it.precision === first.precision && it.clock?.bucketOffsetMs === first.clock?.bucketOffsetMs;
+  if (!first || !formats.every(agree)) return FULL_TIME_FORMAT;
+  const sameGrid = (it: BucketFormat) =>
+    it.grid?.widthMs === first.grid?.widthMs && it.grid?.offsetMs === first.grid?.offsetMs;
+  return formats.every(sameGrid) ? first : { ...first, grid: null };
+};
+
+/** Formats any chart time with the parts its format keeps. */
+export const formatBucketTime = (format: BucketFormat, x: Date | number | string): string => {
+  const date = new Date(x);
+  if (format.precision === "second" || Number.isNaN(date.getTime())) return formatDate(date);
+  if (format.precision === "minute") return formatDate(date).slice(0, 16);
+  return new Date(wallClockMs(date, format.clock)).toISOString().slice(0, 10);
+};
+
+/** Names the bucket under the crosshair; a pointer that does not snap to a point is kept exact when the grid is unknown. */
+export const formatBucketPointer = (
+  format: BucketFormat,
+  x: Date | number | string,
+  snapped: boolean,
+): string => {
+  const date = new Date(x);
+  if (snapped) return formatBucketTime(format, date);
+  if (!format.grid || !format.clock || Number.isNaN(date.getTime())) return formatDate(date);
+  // A bar is centred on its start, and starts are evenly spaced in real time, not on a wall clock that DST shifts.
+  const { widthMs, offsetMs } = format.grid;
+  const { viewerZone } = format.clock;
+  const instantMs = fromZonedTime(date, viewerZone).getTime();
+  const nearestMs = Math.round((instantMs - offsetMs) / widthMs) * widthMs + offsetMs;
+  return formatBucketTime(format, toZonedTime(nearestMs, viewerZone));
 };
 
 // Check if the sample is time series
