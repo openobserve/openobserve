@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-for="item in items"
       :key="item"
       variant="ghost-muted"
-      size="xs"
+      size="chip"
       :icon-left="REPLY_ICON"
       :class="[ROW_CLASS, TOUCH_TARGET_CLASS]"
       data-test="assistant-follow-up"
@@ -43,8 +43,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 
 // A suggestion answers the turn above, so it reads as a reply, quieter than the answer itself.
 const REPLY_ICON: IconName = "subdirectory-arrow-right";
-const ROW_CLASS =
-  "h-auto! max-w-full min-w-0 py-0.5! ps-0! pe-1! font-normal! text-start text-text-secondary! hover:bg-transparent! hover:text-text-body! hover:underline underline-offset-2 focus-visible:text-text-body!";
+const ROW_CLASS = "max-w-full min-w-0 font-normal! text-start";
 
 defineProps<{ items: string[] }>();
 
