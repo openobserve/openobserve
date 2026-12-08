@@ -714,7 +714,7 @@ const retrieveAndStoreDashboardData = async (
   return ownDashboard(store, dashboardId);
 };
 
-export const updateDashboard = async (
+const putDashboard = async (
   store: any,
   org: any,
   dashboardId: any,
@@ -741,16 +741,37 @@ export const updateDashboard = async (
   );
   if (isObject) staleDashboardHashes.delete(toRaw(currentDashboardData));
   clearUnresolvedDashboardConflict(dashboardId);
+  return res;
+};
 
+const reloadSavedDashboard = async (
+  store: any,
+  dashboardId: any,
+  folderId: any,
+  onlyIfStillCached = false,
+) => {
   const apiResponse = await dashboardService.get_Dashboard(
     store.state.selectedOrganization.identifier,
     dashboardId,
     folderId,
   );
 
-  await retrieveAndStoreDashboardData(store, dashboardId, folderId, apiResponse);
+  // The store caches one dashboard, so storing this one would evict one opened during the save.
+  if (!onlyIfStillCached || ownDashboard(store, dashboardId))
+    await retrieveAndStoreDashboardData(store, dashboardId, folderId, apiResponse);
   await getAllDashboards(store, folderId, true);
+};
 
+export const updateDashboard = async (
+  store: any,
+  org: any,
+  dashboardId: any,
+  currentDashboardData: any,
+  folderId: any,
+  hash?: string,
+) => {
+  const res = await putDashboard(store, org, dashboardId, currentDashboardData, folderId, hash);
+  await reloadSavedDashboard(store, dashboardId, folderId);
   return res;
 };
 
@@ -1274,6 +1295,41 @@ export const editTab = async (
 
   // return updated tab
   return tab;
+};
+
+/** Rejects only when the save itself is refused; that puts the old title back, except on a 409. */
+export const renameDashboard = async (
+  store: any,
+  dashboardId: any,
+  folderId: any,
+  title: string,
+) => {
+  const folder = folderId ?? "default";
+  const org = store.state.selectedOrganization.identifier;
+  const warnReread = (error: any) =>
+    console.warn("Dashboard renamed, but re-reading it failed:", error);
+
+  // A dashboard no longer cached (another one opened since) is renamed on the server copy, leaving the cache alone.
+  if (!ownDashboard(store, dashboardId)) {
+    const latest = await fetchServerDashboard(store, dashboardId, folder);
+    await putDashboard(store, org, dashboardId, { ...latest.data, title }, folder, latest.hash);
+    await getAllDashboards(store, folder, true).catch(warnReread);
+    return;
+  }
+
+  const currentDashboardData = await getDashboard(store, dashboardId, folderId);
+  const previousTitle = currentDashboardData.title;
+  currentDashboardData.title = title;
+
+  try {
+    await putDashboard(store, org, dashboardId, currentDashboardData, folder);
+  } catch (error: any) {
+    // A conflict keeps the new title: the cached copy is the working copy the conflict dialog saves.
+    if (error?.response?.status !== 409) currentDashboardData.title = previousTitle;
+    throw error;
+  }
+  // The server already holds the new title, so a failed re-read leaves a stale cache, not a failed rename.
+  await reloadSavedDashboard(store, dashboardId, folder, true).catch(warnReread);
 };
 
 export const addTab = async (store: any, dashboardId: any, folderId: any, newTabData: any) => {

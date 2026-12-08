@@ -35,6 +35,7 @@ import {
   getTabId,
   deleteTab,
   editTab,
+  renameDashboard,
   addTab,
   movePanelToAnotherTab,
   getFoldersList,
@@ -1737,6 +1738,102 @@ describe("Commons Utility Functions", () => {
 
       expect(mockDashboard.tabs[0].name).toBe("Updated Tab Name");
       expect(result.name).toBe("Updated Tab Name");
+    });
+  });
+
+  describe("renameDashboard", () => {
+    it("saves the cached dashboard under the new title and keeps the rest", async () => {
+      const mockDashboard = {
+        title: "Old title",
+        description: "kept",
+        tabs: [{ tabId: "tab-1", name: "Tab 1", panels: [] }],
+      };
+      mockStore.state.organizationData.allDashboardData["dash-rename"] = mockDashboard;
+      serveDashboard(mockDashboard);
+      vi.mocked(dashboardService.list).mockResolvedValue({ data: { dashboards: [] } } as never);
+
+      await renameDashboard(mockStore, "dash-rename", "f1", "New title");
+
+      expect(dashboardService.save).toHaveBeenCalledWith(
+        "test-org",
+        "dash-rename",
+        expect.objectContaining({ title: "New title", description: "kept" }),
+        "f1",
+        undefined,
+      );
+    });
+
+    it("puts the old title back on the cached dashboard when the save is refused", async () => {
+      const mockDashboard = { title: "Old title", tabs: [] };
+      mockStore.state.organizationData.allDashboardData["dash-refused"] = mockDashboard;
+      const refused = { response: { status: 403 } };
+      vi.mocked(dashboardService.save).mockRejectedValueOnce(refused);
+
+      await expect(renameDashboard(mockStore, "dash-refused", "f1", "New title")).rejects.toBe(
+        refused,
+      );
+
+      expect(mockDashboard.title).toBe("Old title");
+    });
+
+    it("keeps the new title on the cached dashboard when the save conflicts", async () => {
+      const mockDashboard = { title: "Old title", tabs: [] };
+      mockStore.state.organizationData.allDashboardData["dash-conflict"] = mockDashboard;
+      const conflict = { response: { status: 409 } };
+      vi.mocked(dashboardService.save).mockRejectedValueOnce(conflict);
+
+      await expect(renameDashboard(mockStore, "dash-conflict", "f1", "New title")).rejects.toBe(
+        conflict,
+      );
+
+      expect(mockDashboard.title).toBe("New title");
+    });
+
+    it("counts the rename as saved when only the re-read after the save fails", async () => {
+      const mockDashboard = { title: "Old title", tabs: [] };
+      mockStore.state.organizationData.allDashboardData["dash-reread"] = mockDashboard;
+      vi.mocked(dashboardService.save).mockResolvedValueOnce({ data: {} } as never);
+      vi.mocked(dashboardService.get_Dashboard).mockRejectedValueOnce(new Error("network"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      await expect(
+        renameDashboard(mockStore, "dash-reread", "f1", "New title"),
+      ).resolves.toBeUndefined();
+
+      expect(mockDashboard.title).toBe("New title");
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it("renames a dashboard another one replaced in the cache on its server copy, and leaves the cache alone", async () => {
+      mockStore.state.organizationData.allDashboardData = {
+        "dash-open": { title: "Open", tabs: [] },
+      };
+      mockStore.state.organizationData.allDashboardListHash = { "dash-open": "50" };
+      vi.mocked(dashboardService.get_Dashboard).mockResolvedValueOnce({
+        data: {
+          version: 8,
+          v8: { version: 8, title: "Old title", description: "kept", tabs: [] },
+          hash: 7,
+        },
+      } as never);
+      vi.mocked(dashboardService.save).mockResolvedValueOnce({ data: {} } as never);
+      vi.mocked(dashboardService.list).mockResolvedValue({ data: { dashboards: [] } } as never);
+
+      await renameDashboard(mockStore, "dash-left", "f1", "New title");
+
+      expect(dashboardService.save).toHaveBeenCalledWith(
+        "test-org",
+        "dash-left",
+        expect.objectContaining({ title: "New title", description: "kept" }),
+        "f1",
+        "7",
+      );
+      expect(dashboardService.get_Dashboard).toHaveBeenCalledTimes(1);
+      const cacheWrites = mockStore.dispatch.mock.calls.filter(([name]: [string]) =>
+        ["setDashboardData", "setAllDashboardListHash"].includes(name),
+      );
+      expect(cacheWrites).toEqual([]);
     });
   });
 
