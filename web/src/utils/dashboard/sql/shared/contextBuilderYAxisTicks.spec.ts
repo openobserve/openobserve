@@ -119,6 +119,17 @@ describe("buildSQLContext y-axis ticks", () => {
     }
   });
 
+  it("reads float noise at a soft min as zero, not in exponent form", () => {
+    const rows = [
+      { t: "10:00", v: -2.7755575615628914e-17 },
+      { t: "10:01", v: 1 },
+    ];
+    const ctx: any = buildCtx(basePanel({ config: { decimals: 2, y_axis_min: 0 } }), rows);
+    expect(ctx.options.yAxis.min).toBe(-2.7755575615628914e-17);
+    expect(ctx.options.yAxis.axisLabel.formatter(-2.7755575615628914e-17)).toBe("0.00");
+    expect(ctx.options.yAxis.axisLabel.formatter(0.2)).toBe("0.20");
+  });
+
   it("measures one tick beyond the extent so a slightly-short estimate cannot under-reserve", () => {
     // max 790 predicts ticks up to 800; the safety tick also measures the
     // 1000 label, so the gap matches a chart whose extent truly reaches 1000
