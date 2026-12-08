@@ -1323,6 +1323,46 @@ describe("useTraces", () => {
       expect(clipboardArg).toContain("from=1000");
       expect(clipboardArg).toContain("to=9999");
     });
+
+    describe("service graph filters", () => {
+      const graphQuery = { sgHealth: "warning,critical", sgErrorsOnly: "true", sgSearch: "pay" };
+      const copiedQuery = (searchMode: string, query: Record<string, unknown> = graphQuery) => {
+        const saved = mockCurrentRoute.value;
+        mockCurrentRoute.value = { name: "traces", query: { ...query, other: "x" } };
+        try {
+          const { searchObj, copyTracesUrl, resetSearchObj } = useTraces();
+          resetSearchObj();
+          searchObj.meta.searchMode = searchMode as typeof searchObj.meta.searchMode;
+          vi.mocked(copyToClipboard).mockClear();
+          copyTracesUrl(t);
+          const copied = String(vi.mocked(copyToClipboard).mock.calls[0][0]);
+          return Object.fromEntries(new URL(copied).searchParams);
+        } finally {
+          mockCurrentRoute.value = saved;
+        }
+      };
+
+      it("keeps the graph's filters in a link copied from the service graph tab", () => {
+        const query = copiedQuery("service-graph");
+        expect(query).toMatchObject(graphQuery);
+        expect(query.tab).toBe("service-graph");
+      });
+
+      it("copies the filters the graph reads from repeated or invalid values", () => {
+        const query = copiedQuery("service-graph", {
+          sgHealth: ["critical,bogus,warning", "healthy"],
+          sgErrorsOnly: "yes",
+          sgSearch: ["db", "api"],
+        });
+        expect(query).toMatchObject({ sgHealth: "warning,critical", sgSearch: "db" });
+        expect(query).not.toHaveProperty("sgErrorsOnly");
+      });
+
+      it("leaves them out of a link copied from another tab", () => {
+        const query = copiedQuery("traces");
+        for (const key of Object.keys(graphQuery)) expect(query).not.toHaveProperty(key);
+      });
+    });
   });
 
   // -------------------------------------------------------------------------

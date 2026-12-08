@@ -15,22 +15,48 @@
 
 import type { LocationQueryRaw, RouteLocationNormalizedLoaded, Router } from "vue-router";
 
-// Where the last replace issued here is headed, until it settles.
+// Where the last write issued here is headed, until it settles.
 let pending: { path: string; query: LocationQueryRaw } | null = null;
 
-/** Builds on the in-flight replace's target query, since a new replace cancels it and the route still shows the old query. */
+/** Builds on the in-flight write's target query, since a new write cancels it and the route still shows the old query. */
 export function replaceRouteQuery(
   router: Router,
   route: RouteLocationNormalizedLoaded,
   update: (query: LocationQueryRaw) => LocationQueryRaw,
+): Promise<void> {
+  return writeRouteQuery(router, route, update, "replace");
+}
+
+/** Like `replaceRouteQuery`, but adds a history entry. */
+export function pushRouteQuery(
+  router: Router,
+  route: RouteLocationNormalizedLoaded,
+  update: (query: LocationQueryRaw) => LocationQueryRaw,
+): Promise<void> {
+  return writeRouteQuery(router, route, update, "push");
+}
+
+/** True while `route` is the landing of a write issued here, not Back, Forward or another writer. */
+export function isPendingRouteQuery(route: RouteLocationNormalizedLoaded): boolean {
+  return (
+    pending !== null &&
+    pending.path === route.path &&
+    queryKey(pending.query) === queryKey(route.query)
+  );
+}
+
+function writeRouteQuery(
+  router: Router,
+  route: RouteLocationNormalizedLoaded,
+  update: (query: LocationQueryRaw) => LocationQueryRaw,
+  mode: "replace" | "push",
 ): Promise<void> {
   const base = pending && pending.path === route.path ? pending.query : route.query;
   const query = update({ ...base });
   if (queryKey(query) === queryKey(base)) return Promise.resolve();
   const entry = { path: route.path, query };
   pending = entry;
-  return router
-    .replace({ query: entry.query })
+  return router[mode]({ query: entry.query })
     .then(
       () => {},
       () => {},

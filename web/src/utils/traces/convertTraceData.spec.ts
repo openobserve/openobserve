@@ -22,7 +22,14 @@ import {
   convertServiceGraphToNetwork,
   getServiceIconDataUrl,
   iconSvgForType,
+  SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES,
+  serviceGraphFocus,
+  serviceGraphFocusIds,
 } from "./convertTraceData";
+
+// Graph series take their overlap rule from a callback so roaming can pause it.
+const overlapLayout = (series: any) =>
+  typeof series.labelLayout === "function" ? series.labelLayout() : series.labelLayout;
 
 describe("convertTraceData", () => {
   describe("convertTraceData", () => {
@@ -394,7 +401,7 @@ describe("convertTraceData", () => {
       const hl = convertServiceGraphToTree(graphData as any, "horizontal", true, 700, true);
       const hlAgent = hl.options.series[0].data[0].children.find((c: any) => c.name === "planner");
       const hlSvg = decode(hlAgent.symbol);
-      expect(hlSvg).toContain("<animate "); // ping rings present
+      expect(hlSvg).toContain('r="35"'); // halo ring present
       expect(hlSvg).toContain('viewBox="0 0 104 104"'); // padded box
       // Highlighted agent symbol is larger than the plain one.
       expect(hlAgent.symbolSize).toBeGreaterThan(plainAgent.symbolSize);
@@ -434,7 +441,7 @@ describe("convertTraceData", () => {
       expect(result.options.series[0].orient).toBe("TB"); // vertical = TB
     });
 
-    it("uses layout:'none' with adaptive computed positions", () => {
+    it("uses the orthogonal layout ECharts actually applies, without unused node positions", () => {
       const graphData = {
         nodes: [{ id: "service-a", label: "Service A" }],
         edges: [],
@@ -443,9 +450,10 @@ describe("convertTraceData", () => {
 
       const result = convertServiceGraphToTree(graphData, layoutType);
 
-      // The tree now uses explicit computed positions (layout:'none') so labels
-      // never overlap — not ECharts' orthogonal auto-layout.
-      expect(result.options.series[0].layout).toBe("none");
+      // ECharts treats any tree layout other than "radial" as orthogonal and ignores item x/y.
+      expect(result.options.series[0].layout).toBe("orthogonal");
+      expect(result.options.series[0].data[0]).not.toHaveProperty("x");
+      expect(result.options.series[0].data[0]).not.toHaveProperty("y");
     });
 
     it("should handle empty graph data", () => {
@@ -540,7 +548,7 @@ describe("convertTraceData", () => {
       ]);
       const series = convertServiceGraphToTree({ nodes, edges }).options.series[0];
       expect(series.scaleLimit.max).toBeGreaterThan(4);
-      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(overlapLayout(series)).toEqual({ hideOverlap: true });
       expect(series.symbolSize).toBeLessThan(20);
     });
 
@@ -560,7 +568,7 @@ describe("convertTraceData", () => {
       const series = convertServiceGraphToTree({ nodes, edges }).options.series[0];
       // The first worker owns the DB leaf. The other 199 workers are leaves themselves.
       expect(series.scaleLimit.max).toBe(Math.ceil((32 * 200) / (700 * 0.92)));
-      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(overlapLayout(series)).toEqual({ hideOverlap: true });
     });
 
     it("allows zooming a dense tree far enough to separate adjacent symbols", () => {
@@ -571,9 +579,9 @@ describe("convertTraceData", () => {
       const zoom = series.scaleLimit.max;
       const rowPitch = (700 * 0.92 * zoom) / edges.length;
       const symbolSize = series.symbolSize * (1 + (zoom - 1) * series.nodeScaleRatio);
-      expect(series.data[0].itemStyle.shadowBlur).toBe(0);
+      expect(series.data[0].itemStyle).not.toHaveProperty("shadowBlur");
       expect(series.data[0].label.rich.name.fontSize).toBeGreaterThanOrEqual(11);
-      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(overlapLayout(series)).toEqual({ hideOverlap: true });
       expect(rowPitch).toBeGreaterThan(symbolSize);
       expect(symbolSize).toBeGreaterThan(series.symbolSize);
       const small = convertServiceGraphToTree({
@@ -711,7 +719,7 @@ describe("convertTraceData", () => {
       expect(series.data[0].symbolSize).toBeGreaterThan(series.data[1].symbolSize);
       expect(series.data[0].symbolSize).toBeLessThan(30);
       expect(series.nodeScaleRatio).toBeLessThan(1);
-      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(overlapLayout(series)).toEqual({ hideOverlap: true });
     });
 
     it.each([40, 500])(
@@ -730,7 +738,7 @@ describe("convertTraceData", () => {
         expect(new Set(series.data.map(({ x, y }) => `${x},${y}`)).size).toBe(count);
         expect(series.data[0].symbolSize).toBeLessThan(40);
         expect(series.nodeScaleRatio).toBeLessThan(1);
-        expect(series.labelLayout?.hideOverlap).toBe(true);
+        expect(overlapLayout(series)).toEqual({ hideOverlap: true });
         expect(series.scaleLimit.max).toBeGreaterThan(3);
       },
     );
@@ -762,7 +770,7 @@ describe("convertTraceData", () => {
         expect(leaf.label.position).toBe("right");
       }
       expect(series.nodeScaleRatio).toBeLessThan(1);
-      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(overlapLayout(series)).toEqual({ hideOverlap: true });
     });
 
     // Layered layout must preserve the agent hierarchy's DEPTH:
@@ -849,7 +857,7 @@ describe("convertTraceData", () => {
       expect(result.options.series[0].scaleLimit).toBeTruthy();
       expect(result.options.series[0].label.show).toBe(true);
       expect(result.options.series[0].draggable).toBe(false);
-      expect(result.options.series[0].focusNodeAdjacency).toBe(true);
+      expect(result.options.series[0].emphasis.focus).toBe("adjacency");
     });
 
     it("should handle empty network data", () => {
@@ -1029,7 +1037,7 @@ describe("convertTraceData", () => {
       expect(result.options.series[0].orient).toBe("TB");
     });
 
-    it("uses adaptive layout:none for any layout type", () => {
+    it("uses the orthogonal layout for any layout type", () => {
       const graphData = {
         nodes: [{ id: "node", label: "node", requests: 100, errors: 0, error_rate: 0 }],
         edges: [],
@@ -1037,8 +1045,7 @@ describe("convertTraceData", () => {
 
       const result = convertServiceGraphToTree(graphData, "radial");
 
-      // Adaptive computed layout (layout:'none'), not ECharts auto-layout.
-      expect(result.options.series[0].layout).toBe("none");
+      expect(result.options.series[0].layout).toBe("orthogonal");
     });
 
     it("should handle empty data gracefully", () => {
@@ -1174,29 +1181,20 @@ describe("convertTraceData", () => {
       expect(result.startsWith("data:image/svg+xml;base64,")).toBe(true);
     });
 
-    // Agent nodes carry an animated "radar ping" halo baked INTO their symbol
-    // SVG (SMIL <animate> rings), so the effect stays centred on the node and
-    // pans/zooms with it. These assertions lock that in — the halo drifting or
-    // disappearing is a regression, not a cosmetic tweak.
-    it("bakes animated radar-ping rings into the agent symbol", () => {
+    // Canvas draws symbols as still images, so the agent halo is a static ring, not SMIL.
+    it("bakes a static halo ring into the agent symbol", () => {
       const svg = decodeDataUrl(getServiceIconDataUrl("planner", false, "#22c55e", "agent"));
-      // Two staggered rings, each with r / opacity / stroke-width animations.
-      expect((svg.match(/<circle[^>]*opacity="0"/g) || []).length).toBe(2);
-      expect((svg.match(/<animate /g) || []).length).toBe(6);
-      expect(svg).toContain('attributeName="r"');
-      expect(svg).toContain('repeatCount="indefinite"');
-      // Indigo accent, outside the health palette.
-      expect(svg).toContain("#6366f1");
+      expect(svg).not.toContain("<animate");
+      expect(svg).toMatch(/<circle[^>]*r="35"[^>]*stroke="#6366f1"/);
     });
 
     it("centres the agent disc + rings in the padded viewBox (no clip)", () => {
       const svg = decodeDataUrl(getServiceIconDataUrl("planner", true, "#22c55e", "agent"));
-      // Padded box so the ring can expand without clipping; disc at its centre.
+      // Padded box so the halo fits without clipping; disc at its centre.
       expect(svg).toContain('viewBox="0 0 104 104"');
       expect(svg).toContain('cx="52" cy="52"');
-      // Max animated radius (46) must stay inside the half-box (52).
-      const maxR = Math.max(...[...svg.matchAll(/values="24;(\d+)"/g)].map((m) => Number(m[1])));
-      expect(maxR).toBeLessThanOrEqual(52);
+      const radii = [...svg.matchAll(/ r="([\d.]+)"/g)].map((m) => Number(m[1]));
+      expect(Math.max(...radii)).toBeLessThanOrEqual(50);
     });
 
     it("does NOT add ping rings or padding to non-agent nodes", () => {
@@ -1342,5 +1340,307 @@ describe("inferred dependency nodes draw a dashed ring", () => {
       const svg = decodeSymbol(getServiceIconDataUrl("redis", false, "#22c55e", t));
       expect(svg, t).not.toContain(DASH);
     }
+  });
+});
+
+describe("service graph rendering cost", () => {
+  const star = (count: number) => {
+    const nodes = Array.from({ length: count }, (_, i) => ({
+      id: `n${i}`,
+      label: `n${i}`,
+      requests: 10,
+      errors: 0,
+    }));
+    const edges = nodes.slice(1).map((node) => ({
+      from: "n0",
+      to: node.id,
+      total_requests: 10,
+      failed_requests: 0,
+    }));
+    return { nodes, edges };
+  };
+  const decode = (symbol: string) =>
+    atob(symbol.replace("image://", "").replace("data:image/svg+xml;base64,", ""));
+  const hasShadow = (value: unknown): boolean =>
+    JSON.stringify(value).includes("shadowBlur") || JSON.stringify(value).includes("shadowColor");
+
+  it("draws no glow in any node state, in either view", () => {
+    for (const count of [5, 150]) {
+      const graph = star(count);
+      expect(
+        hasShadow(convertServiceGraphToTree(graph, "horizontal", true, 700, false, "n1")),
+      ).toBe(false);
+      expect(
+        hasShadow(convertServiceGraphToNetwork(graph, "layered", undefined, true, "n1").options),
+      ).toBe(false);
+    }
+  });
+
+  it("puts shared edge styling on the series and keeps only curvature on bidirectional edges", () => {
+    const graph = star(4);
+    graph.edges.push({ from: "n1", to: "n0", total_requests: 1, failed_requests: 0 });
+    const series = convertServiceGraphToNetwork(graph, "layered", undefined, false).options
+      .series[0] as any;
+    expect(series.lineStyle).toMatchObject({ width: 4, type: "solid", opacity: 0.6 });
+    expect(series.edgeSymbol).toEqual(["none", "arrow"]);
+    expect(series.edgeSymbolSize).toEqual([0, 10]);
+    expect(series.emphasis.lineStyle).toMatchObject({ width: 4, opacity: 1 });
+    expect(series.tooltip).toEqual({ show: false });
+    expect(series.data.every((node: any) => node.tooltip.show)).toBe(true);
+    const curved = series.links.filter((link: any) => link.lineStyle);
+    expect(curved.map((link: any) => link.lineStyle.curveness).sort()).toEqual([-0.2, 0.2]);
+    for (const link of series.links) {
+      expect(Object.keys(link).sort()).toEqual(
+        link.lineStyle ? ["lineStyle", "source", "target", "value"] : ["source", "target", "value"],
+      );
+    }
+  });
+
+  it.each([
+    ["tree", "relative"],
+    ["graph", "adjacency"],
+  ])("keeps %s hover focus up to the limit and drops it above", (view, focus) => {
+    const build = (count: number) =>
+      (view === "tree"
+        ? convertServiceGraphToTree(star(count), "horizontal")
+        : convertServiceGraphToNetwork(star(count), "layered")
+      ).options.series[0] as any;
+    const small = build(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES);
+    const large = build(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES + 1);
+    expect(small.emphasis.focus).toBe(focus);
+    expect(large.emphasis.focus).toBe("none");
+    if (view === "graph") {
+      expect(small.emphasis.scale).toBe(true);
+      expect(large.emphasis.scale).toBe(false);
+    } else {
+      expect(small.data[0].emphasis.scale).toBe(true);
+      expect(large.data[0].emphasis.scale).toBe(false);
+    }
+  });
+
+  it("highlights a clicked node's neighbourhood on large graphs only", () => {
+    const graph = star(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES + 1);
+    graph.edges.push({ from: "n1", to: "n2", total_requests: 1, failed_requests: 0 });
+    const series = convertServiceGraphToNetwork(graph, "layered", undefined, false, "n1").options
+      .series[0] as any;
+    const opacity = (id: string) => series.data.find((node: any) => node.id === id).itemStyle;
+    expect(opacity("n1")).toBeUndefined();
+    expect(opacity("n0")).toBeUndefined();
+    expect(opacity("n2")).toBeUndefined();
+    expect(opacity("n3")).toEqual({ opacity: 0.25 });
+    const link = (from: string, to: string) =>
+      series.links.find((edge: any) => edge.source === from && edge.target === to);
+    expect(link("n0", "n1").lineStyle).toBeUndefined();
+    expect(link("n0", "n3").lineStyle).toEqual({ opacity: 0.1 });
+
+    const small = convertServiceGraphToNetwork(star(5), "layered", undefined, false, "n1").options
+      .series[0] as any;
+    expect(small.data.every((node: any) => !node.itemStyle)).toBe(true);
+  });
+
+  it("fades the tree outside the clicked node's parent and children on large graphs", () => {
+    const graph = star(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES + 1);
+    graph.nodes.push({ id: "leaf", label: "leaf", requests: 1, errors: 0 });
+    graph.edges.push({ from: "n1", to: "leaf", total_requests: 1, failed_requests: 0 });
+    const root = (
+      convertServiceGraphToTree(graph, "horizontal", true, 700, false, "n1").options
+        .series[0] as any
+    ).data[0];
+    const n1 = root.children.find((child: any) => child.id === "n1");
+    const n2 = root.children.find((child: any) => child.id === "n2");
+    expect(root.itemStyle.opacity).toBeUndefined();
+    expect(n1.itemStyle.opacity).toBeUndefined();
+    expect(n1.children[0].itemStyle.opacity).toBeUndefined();
+    expect(n1.lineStyle.opacity).toBeUndefined();
+    expect(n2.itemStyle.opacity).toBe(0.25);
+    expect(n2.lineStyle.opacity).toBe(0.1);
+  });
+
+  it.each(["tree", "graph"])(
+    "grows a hovered %s node through emphasis.scale alone, as before this change",
+    (view) => {
+      const series = (
+        view === "tree"
+          ? convertServiceGraphToTree(star(5), "horizontal")
+          : convertServiceGraphToNetwork(star(5), "layered")
+      ).options.series[0] as any;
+      const emphasis = view === "tree" ? series.data[0].emphasis : series.emphasis;
+      // ECharts reads only emphasis.scale; true grows a symbol by 1.1.
+      expect(emphasis.scale).toBe(true);
+      expect(emphasis).not.toHaveProperty("scaleSize");
+    },
+  );
+
+  it.each(["tree", "graph"])(
+    "leaves selection to the %s graph's own node states, so ECharts never moves it",
+    (view) => {
+      const series = (
+        view === "tree"
+          ? convertServiceGraphToTree(star(3), "horizontal")
+          : convertServiceGraphToNetwork(star(3), "layered")
+      ).options.series[0] as any;
+      expect(series.selectedMode).toBe(false);
+      expect(series.select).toBeUndefined();
+      expect(series.data[0].select).toBeUndefined();
+    },
+  );
+
+  it("bolds the selected tree node's name line and keeps its request line", () => {
+    const series = convertServiceGraphToTree(star(3), "horizontal").options.series[0] as any;
+    const root = series.data[0];
+    const focused = serviceGraphFocus(series, root.id, false).data[0];
+    expect(root.label.rich.name.fontWeight).toBe("600");
+    expect(focused.label.rich.name).toEqual({ ...root.label.rich.name, fontWeight: "bold" });
+    expect(focused.label.rich.requests).toEqual(root.label.rich.requests);
+  });
+
+  it("asks for bitmap icons only when the caller can swap them in", () => {
+    const icons = (rasterIcons?: boolean) => {
+      const graph = convertServiceGraphToNetwork(
+        star(3),
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        700,
+        false,
+        rasterIcons,
+      ).options.series[0] as any;
+      const tree = convertServiceGraphToTree(
+        star(3),
+        "horizontal",
+        false,
+        700,
+        false,
+        undefined,
+        rasterIcons,
+      ).options.series[0] as any;
+      return [...graph.data, tree.data[0]].map((node: any) => node.nodeIcon.raster);
+    };
+    expect(icons().every((raster) => raster === false)).toBe(true);
+    expect(icons(true).every((raster) => raster === true)).toBe(true);
+  });
+
+  describe("serviceGraphFocusIds", () => {
+    it("names the selection and its neighbours, and fades only above the hover limit", () => {
+      const small = convertServiceGraphToNetwork(star(5), "layered").options.series[0] as any;
+      expect(serviceGraphFocusIds(small, "n1")).toEqual({
+        selected: "n1",
+        neighbourhood: new Set(["n1", "n0"]),
+        fades: false,
+      });
+      const large = convertServiceGraphToNetwork(
+        star(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES + 1),
+        "layered",
+      ).options.series[0] as any;
+      expect(serviceGraphFocusIds(large, "n1").fades).toBe(true);
+      expect(serviceGraphFocusIds(large, "hidden")).toEqual({
+        selected: undefined,
+        neighbourhood: new Set(),
+        fades: false,
+      });
+    });
+  });
+
+  it("draws the selection as a ring inside the selected node's symbol", () => {
+    const series = convertServiceGraphToNetwork(star(3), "layered", undefined, false, "n1").options
+      .series[0] as any;
+    const ring = /r="26.75"[^>]*stroke="#3b82f6"/;
+    expect(decode(series.data.find((node: any) => node.id === "n1").symbol)).toMatch(ring);
+    expect(decode(series.data.find((node: any) => node.id === "n2").symbol)).not.toMatch(ring);
+  });
+
+  it("pauses the graph label overlap pass while roaming", () => {
+    const graph = star(40);
+    const { options, labelOverlap } = convertServiceGraphToNetwork(graph, "force");
+    const series = options.series[0] as any;
+    expect(labelOverlap).toBeDefined();
+    expect(series.labelLayout()).toEqual({ hideOverlap: true });
+    labelOverlap!.pause();
+    expect(series.labelLayout()).toEqual({});
+    labelOverlap!.resume();
+    expect(series.labelLayout()).toEqual({ hideOverlap: true });
+    expect(convertServiceGraphToNetwork(star(3), "layered").labelOverlap).toBeUndefined();
+  });
+
+  describe("serviceGraphFocus", () => {
+    const ring = /r="26.75"/;
+    const large = () => {
+      const graph = star(SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES + 1);
+      graph.edges.push({ from: "n1", to: "n2", total_requests: 1, failed_requests: 0 });
+      return graph;
+    };
+
+    it("restyles a graph from its unfocused series, leaving nothing of an earlier focus behind", () => {
+      const series = convertServiceGraphToNetwork(large(), "layered").options.series[0] as any;
+      const first = serviceGraphFocus(series, "n1", false);
+      const second = serviceGraphFocus(series, "n3", false);
+      const node = (data: any[], id: string) => data.find((n: any) => n.id === id);
+      expect(node(first.data, "n1").label.fontWeight).toBe("bold");
+      expect(decode(node(first.data, "n1").symbol)).toMatch(ring);
+      expect(node(first.data, "n4").itemStyle).toEqual({ opacity: 0.25 });
+      expect(node(second.data, "n1").label.fontWeight).toBe(500);
+      expect(decode(node(second.data, "n1").symbol)).not.toMatch(ring);
+      expect(node(second.data, "n1").itemStyle).toEqual({ opacity: 0.25 });
+      expect(node(second.data, "n3").itemStyle).toBeUndefined();
+      expect(node(second.data, "n4").label.opacity).toBe(0.25);
+      expect(second.links!.find((l: any) => l.target === "n3").lineStyle).toBeUndefined();
+      expect(series.data.every((n: any) => !n.itemStyle && n.label.fontWeight === 500)).toBe(true);
+    });
+
+    it.each(["tree", "graph"])("never fades the %s around a node that is not drawn", (view) => {
+      const series = (
+        view === "tree"
+          ? convertServiceGraphToTree(large(), "horizontal")
+          : convertServiceGraphToNetwork(large(), "layered")
+      ).options.series[0] as any;
+      const { data, links } = serviceGraphFocus(series, "hidden", false);
+      const nodes = view === "tree" ? [data[0], ...data[0].children] : data;
+      for (const node of nodes) {
+        expect(node.itemStyle?.opacity).toBeUndefined();
+        expect(node.selected).toBeUndefined();
+        expect(decode(node.symbol)).not.toMatch(ring);
+      }
+      if (links) expect(links.every((l: any) => !l.lineStyle?.opacity)).toBe(true);
+    });
+
+    it("leaves links out below the hover limit, so a click keeps the hover dashes", () => {
+      const series = convertServiceGraphToNetwork(star(5), "layered").options.series[0] as any;
+      expect(serviceGraphFocus(series, "n1", false)).not.toHaveProperty("links");
+    });
+  });
+
+  describe("icon raster size", () => {
+    it.each(["tree", "graph"])("sizes %s icons for the largest node at maximum zoom", (view) => {
+      const series = (
+        view === "tree"
+          ? convertServiceGraphToTree(star(4), "horizontal")
+          : convertServiceGraphToNetwork(star(4), "layered")
+      ).options.series[0] as any;
+      const growth = (series.scaleLimit.max - 1) * series.nodeScaleRatio + 1;
+      const nodes = view === "tree" ? [series.data[0], ...series.data[0].children] : series.data;
+      for (const node of nodes) {
+        const size = node.symbolSize ?? series.symbolSize;
+        expect(node.nodeIcon.screenPx).toBeCloseTo(size * growth);
+      }
+    });
+
+    it("gives a highlighted agent a larger bitmap than its neighbours", () => {
+      const graph = star(3);
+      (graph.nodes[1] as any).service_type = "agent";
+      const series = convertServiceGraphToNetwork(
+        graph,
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        700,
+        true,
+      ).options.series[0] as any;
+      const px = (id: string) => series.data.find((n: any) => n.id === id).nodeIcon.screenPx;
+      expect(px("n1")).toBeGreaterThan(px("n2") * 2);
+    });
   });
 });

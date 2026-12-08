@@ -1055,6 +1055,13 @@ export default defineComponent({
       },
     );
 
+    // The options last fully drawn, so the options watcher never draws them twice; a fresh instance has drawn nothing.
+    const NOT_DRAWN = Symbol("notDrawn");
+    let drawnOptions: unknown = NOT_DRAWN;
+    let rebuildPending = false;
+    // Mounted and not deactivated; a theme rebuild waiting a tick must not init a detached element.
+    let shown = false;
+
     // ECharts fixes the theme at init, so a theme change needs a fresh instance.
     const rebuildChart = (theme: "dark" | "light") => {
       cleanupChart();
@@ -1065,6 +1072,7 @@ export default defineComponent({
       syncPixelRatio();
       trackPointer();
       const options = props.data.options || {};
+      drawnOptions = props.data.options;
 
       // change color and background color of tooltip
       options.tooltip &&
@@ -1093,9 +1101,16 @@ export default defineComponent({
       chartInitialSetUp();
     };
 
+    // Callers often build new options for the new theme; one tick later a single rebuild draws them.
     watch(
       () => store.state.theme,
-      (newTheme) => rebuildChart(newTheme === "dark" ? "dark" : "light"),
+      async () => {
+        rebuildPending = true;
+        await nextTick();
+        rebuildPending = false;
+        if (!shown || !chartRef.value) return;
+        rebuildChart(isDark.value ? "dark" : "light");
+      },
     );
 
     const { pixelated: fractionalPixelRatio, sync: syncPixelRatio } = useChartPixelRatio(
@@ -1128,6 +1143,7 @@ export default defineComponent({
           });
           syncPixelRatio();
           trackPointer();
+          drawnOptions = props.data.options;
           chart?.setOption(chartOptions(props?.data?.options || {}), {
             lazyUpdate: true,
             notMerge: true,
@@ -1169,6 +1185,7 @@ export default defineComponent({
     };
 
     onMounted(async () => {
+      shown = true;
       try {
         await nextTick();
         await nextTick();
@@ -1191,6 +1208,7 @@ export default defineComponent({
           }
           observeContainerResize();
         }
+        drawnOptions = props.data.options;
         chart?.setOption(chartOptions(props?.data?.options || {}), {
           lazyUpdate: true,
           notMerge: true,
@@ -1205,6 +1223,7 @@ export default defineComponent({
       }
     });
     onUnmounted(() => {
+      shown = false;
       // Clean up event listeners
       window.removeEventListener("resize", windowResizeEventCallback);
 
@@ -1269,6 +1288,7 @@ export default defineComponent({
 
     //need to resize chart on activated
     onActivated(async () => {
+      shown = true;
       try {
         await nextTick();
         await nextTick();
@@ -1287,6 +1307,7 @@ export default defineComponent({
           syncPixelRatio();
           trackPointer();
         }
+        drawnOptions = props.data.options;
         chart?.setOption(chartOptions(props?.data?.options || {}), {
           lazyUpdate: true,
           notMerge: true,
@@ -1307,6 +1328,7 @@ export default defineComponent({
 
     // Clean up on deactivate
     onDeactivated(() => {
+      shown = false;
       cleanupChart();
     });
 
@@ -1337,11 +1359,14 @@ export default defineComponent({
       },
     );
 
+    // Callers redraw by passing a new options object; mutating options in place draws nothing.
     watch(
       () => props.data.options,
       async () => {
         try {
           await nextTick();
+          if (rebuildPending || props.data.options === drawnOptions) return;
+          drawnOptions = props.data.options;
           resizeToBox();
           try {
             chart?.setOption(chartOptions(props?.data?.options || {}), {
@@ -1366,7 +1391,6 @@ export default defineComponent({
           });
         }
       },
-      { deep: true },
     );
     return {
       chartRef,

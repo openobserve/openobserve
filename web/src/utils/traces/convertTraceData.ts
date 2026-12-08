@@ -7,7 +7,6 @@ import {
   type SimulationNodeDatum,
 } from "d3-force";
 import { toZonedTime } from "date-fns-tz";
-import { computeTreeLayout } from "./computeTreeLayout";
 import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
@@ -19,6 +18,7 @@ import {
 import { gt } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
+import { rasterIconUrl } from "./serviceIconRaster";
 export const convertTraceData = (props: any, timezone: string) => {
   const options: any = {
     backgroundColor: "transparent",
@@ -249,20 +249,50 @@ export const convertTraceServiceMapData = (
   return { options };
 };
 
-// The animated agent halo depends on SVG. Canvas avoids a DOM node for every shape on large graphs.
-export const serviceGraphRenderer = (nodeCount: number, agentHighlight: boolean) =>
-  !agentHighlight && nodeCount >= 200 ? "canvas" : "svg";
+// Above this size hover scaling and neighbour dimming repaint the whole graph on every move,
+// so a click highlights the neighbourhood instead.
+export const SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES = 100;
+
+/** Lets a roam handler skip the label overlap pass that ECharts reruns on every graph zoom tick. */
+export const createLabelOverlapGate = () => {
+  let paused = false;
+  return {
+    pause: () => {
+      paused = true;
+    },
+    resume: () => {
+      paused = false;
+    },
+    layout: () => (paused ? {} : { hideOverlap: true }),
+  };
+};
+
+export type LabelOverlapGate = ReturnType<typeof createLabelOverlapGate>;
 
 // Dense rows need to spread faster than the symbols. At maximum zoom the rows
 // are at least 32 pixels apart while symbols and text grow to twice their size.
-const serviceGraphZoom = (pitch: number, defaultMax: number, crowdedBelow = 20) => {
+const serviceGraphZoom = (
+  pitch: number,
+  defaultMax: number,
+  crowdedBelow = 20,
+  overlapGate?: LabelOverlapGate,
+) => {
   const max = Math.max(defaultMax, Math.ceil(32 / pitch));
+  const nodeScaleRatio = pitch < crowdedBelow ? 1 / (max - 1) : 1;
   return {
-    nodeScaleRatio: pitch < crowdedBelow ? 1 / (max - 1) : 1,
-    ...(pitch < crowdedBelow ? { labelLayout: { hideOverlap: true } } : {}),
+    nodeScaleRatio,
+    // ECharts grows a node by (zoom - 1) * nodeScaleRatio + 1; icons are rasterized for the largest.
+    maxNodeScale: (max - 1) * nodeScaleRatio + 1,
+    ...(pitch < crowdedBelow
+      ? { labelLayout: overlapGate ? overlapGate.layout : { hideOverlap: true } }
+      : {}),
     scaleLimit: { min: 0.4, max },
   };
 };
+
+// Click focus above the hover limit: everything outside the selected node's neighbourhood fades.
+export const FADED_NODE_OPACITY = 0.25;
+export const FADED_EDGE_OPACITY = 0.1;
 
 /**
  * Convert service graph data (nodes/edges) to ECharts tree format
@@ -276,13 +306,14 @@ export const convertServiceGraphToTree = (
   layoutType: string = "horizontal",
   isDarkMode: boolean = true,
   canvasHeight: number = 700,
-  // When true (Agent Graph page only), agents get the accent treatment:
-  // indigo disc tint + glyph, larger symbol, and the radar-ping halo. On the
-  // regular Service Graph tab this is false and agents render like any node.
+  // Agent Graph page only: agents get the accent tint, a larger symbol and the halo ring.
   agentHighlight: boolean = false,
+  selectedNodeId?: string,
+  // Bitmap icons only for a chart that swaps them in through onIconsRasterized.
+  rasterIcons: boolean = false,
 ) => {
   const nodesById = new Map(graphData.nodes.map((node) => [node.id, node]));
-  const useCanvas = serviceGraphRenderer(graphData.nodes.length, agentHighlight) === "canvas";
+  const hoverFocus = graphData.nodes.length <= SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES;
 
   // Build adjacency map for edges
   const edgesMap = new Map<string, any[]>();
@@ -293,36 +324,15 @@ export const convertServiceGraphToTree = (
     edgesMap.get(edge.from)!.push(edge);
   });
 
-  // Find all root nodes (nodes with no *real* incoming edge). The synthetic
-  // entry edge {from: null → entry service} must be excluded — otherwise the
-  // entry node looks parented, rootNodes comes back empty, buildTree never
-  // starts from it, and the whole hierarchy is built via the arbitrary-order
-  // fallback below, mis-placing children (e.g. an agent's model drawn under the
-  // wrong parent). Mirrors the same guard in computeTreeLayout.
+  // The synthetic entry edge (from null) is no parent; counting it would leave no roots
+  // and build the tree in arbitrary order, mis-placing children.
   const nodesWithIncoming = new Set(
     graphData.edges.filter((e: any) => e.from != null).map((e: any) => e.to),
   );
   const rootNodes = graphData.nodes.filter((n: any) => !nodesWithIncoming.has(n.id));
 
-  // Adaptive layout: compute explicit x/y per node so we can use ECharts
-  // `layout: 'none'`. Columns are sized by label width (no horizontal bleed) and
-  // rows by node count at a minimum height (no vertical crowding), so labels stay
-  // attached to their nodes and never overlap regardless of density.
-  const layoutPos = computeTreeLayout(
-    { nodes: graphData.nodes, edges: graphData.edges },
-    layoutType,
-  );
-
-  // ── Auto-shrink to fit ────────────────────────────────────────────────────
-  // ECharts `layout:'none'` fits the whole coordinate bounding box into the
-  // panel, so a tall tree (many leaf rows) gets compressed until labels collide.
-  // We can't stop the compression, so we scale the label font + node symbol
-  // DOWN to match it: the compressed vertical pitch is (panel height ÷ rows),
-  // and a label needs a bit less than that pitch to clear its neighbour.
-  // Number of leaf ROWS drives the height — count nodes with no children in the
-  // spanning tree (parents stack between their kids, so they don't add rows).
-  // Shared dependencies belong to their first caller. Count and render the
-  // same spanning forest so every other caller gets a leaf row when needed.
+  // The orthogonal layout squeezes every leaf row into the panel, so fonts and symbols shrink to
+  // the row pitch; rows are counted on the same spanning forest that is rendered.
   const childrenById = new Map<string, any[]>();
   let leafRows = 0;
   const visit = (nodeId: string): boolean => {
@@ -365,6 +375,19 @@ export const convertServiceGraphToTree = (
   const nodeSymbolSize = Math.max(8, Math.min(30, Math.round(avail)));
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
+  const { maxNodeScale, ...zoom } = serviceGraphZoom(pitch, 4);
+  const nameRich = {
+    fontSize: labelFontSize,
+    fontWeight: "600",
+    color: isDarkMode ? "#e4e7eb" : "#1f2937",
+    lineHeight: nameLineHeight,
+  };
+  const requestsRich = {
+    fontSize: reqFontSize,
+    fontWeight: "normal",
+    color: isDarkMode ? "#9ca3af" : "#6b7280",
+    lineHeight: reqLineHeight,
+  };
 
   const buildTree = (nodeId: string, incomingEdge: any = null): any => {
     const node = nodesById.get(nodeId);
@@ -392,27 +415,26 @@ export const convertServiceGraphToTree = (
     // Tree edges are always neutral gray — color belongs on node borders only
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
 
-    // Agent accent treatment (tint/size/ping) applies only when the Agent
-    // Graph page asks for it. Elsewhere an un-highlighted agent must render as a
-    // plain node, so we DOWNGRADE its kind to null before the icon builder —
-    // passing the raw "agent" type would re-trigger the accent regardless.
+    // Passing the raw "agent" kind would draw the accent even where it is not wanted.
     const isAgentNode = node.service_type === "agent" && agentHighlight;
     const iconServiceType =
       node.service_type === "agent" && !agentHighlight ? null : node.service_type;
 
-    // Reuse the same SVG icon as graph view (circle + service-type icon)
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
+    // The padded agent viewBox shrinks its disc by 56/104; the factor restores it, then enlarges it 1.3x.
+    const symbolSize = isAgentNode ? Math.round(nodeSymbolSize * 1.3 * (104 / 56)) : nodeSymbolSize;
 
     return {
       name: node.label || node.id,
       value: totalRequests,
-      symbol: iconDataUrl,
-      // Highlighted agents are the subject of the Agent Graph — render them
-      // ~30% larger so they read as the primary entities. Their symbol uses a
-      // padded 104-wide viewBox (vs 56) to give the radar-ping halo room to
-      // expand, so the disc occupies a smaller fraction of the box; the 104/56
-      // factor cancels that out and the ×1.3 on top is the visual emphasis.
-      symbolSize: isAgentNode ? Math.round(nodeSymbolSize * 1.3 * (104 / 56)) : nodeSymbolSize,
+      // The same circle + service-type icon as graph view; serviceGraphFocus draws it.
+      nodeIcon: {
+        name: node.id,
+        borderColor,
+        serviceType: iconServiceType,
+        screenPx: symbolSize * maxNodeScale,
+        raster: rasterIcons,
+      },
+      symbolSize,
       lineStyle: {
         color: edgeColor,
         width: 2,
@@ -421,37 +443,9 @@ export const convertServiceGraphToTree = (
         color: isDarkMode ? "#1a1f2e" : "#ffffff",
         borderColor: borderColor,
         borderWidth: 4,
-        // Neutral drop shadow for every node. Agents no longer carry a static
-        // indigo glow — their emphasis is the animated radar-ping halo baked
-        // into the symbol (highlighted mode only).
-        shadowBlur: useCanvas ? 0 : 10,
-        shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.3)" : "rgba(0, 0, 0, 0.1)",
-        shadowOffsetX: 0,
-        shadowOffsetY: 0,
       },
       emphasis: {
-        scale: true,
-        scaleSize: 1.15,
-        itemStyle: {
-          shadowBlur: 20,
-          shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.5)" : "rgba(0, 0, 0, 0.3)",
-        },
-        label: {
-          show: true,
-          fontSize: 12,
-          fontWeight: "bold",
-        },
-      },
-      select: {
-        // Persistent selection styling - matches graph view
-        itemStyle: {
-          borderColor: borderColor,
-          borderWidth: 5,
-          shadowBlur: 45,
-          shadowColor: "rgba(59, 130, 246, 0.9)", // Prominent blue glow for selected
-          shadowOffsetX: 0,
-          shadowOffsetY: 0,
-        },
+        scale: hoverFocus,
         label: {
           show: true,
           fontSize: 12,
@@ -473,27 +467,11 @@ export const convertServiceGraphToTree = (
               })}}`
             : `{name|${params.name}}`;
         },
-        rich: {
-          // Both lines auto-shrink with the row pitch so the two-line label
-          // never overruns into the next node (see the sizing block above).
-          name: {
-            fontSize: labelFontSize,
-            fontWeight: "600",
-            color: isDarkMode ? "#e4e7eb" : "#1f2937",
-            lineHeight: nameLineHeight,
-          },
-          requests: {
-            fontSize: reqFontSize,
-            fontWeight: "normal",
-            color: isDarkMode ? "#9ca3af" : "#6b7280",
-            lineHeight: reqLineHeight,
-          },
-        },
+        // Both lines auto-shrink with the row pitch so the two-line label
+        // never overruns into the next node (see the sizing block above).
+        rich: { name: nameRich, requests: requestsRich },
       },
       children: children.length > 0 ? children : undefined,
-      // Explicit position from the adaptive layout (used with layout:'none').
-      x: layoutPos.get(node.id)?.x,
-      y: layoutPos.get(node.id)?.y,
       // Carry identity so click handlers can detect collapsed boundary nodes
       // (name is the display label, not the id).
       id: node.id,
@@ -503,42 +481,6 @@ export const convertServiceGraphToTree = (
   };
 
   const treeData = roots.map((node) => buildTree(node.id));
-
-  // If still no tree data, create a flat structure
-  if (treeData.length === 0 && graphData.nodes.length > 0) {
-    return {
-      backgroundColor: "transparent", // Make chart background transparent to match graph view
-      tooltip: { show: true, trigger: "item", hideDelay: 0, enterable: false },
-      series: [
-        {
-          type: "tree",
-          data: graphData.nodes.map((node: any) => ({
-            name: node.label || node.id,
-            value: 0,
-            symbolSize: Math.max(40, Math.min(80, Math.log10((node.requests || 0) + 1) * 20)),
-            itemStyle: {
-              color: isDarkMode ? "#1a1f2e" : "#ffffff",
-              borderColor: "#9E9E9E",
-              borderWidth: 4,
-              shadowBlur: 10,
-              shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.3)" : "rgba(0, 0, 0, 0.1)",
-            },
-          })),
-          layout: "orthogonal",
-          orient: layoutType === "vertical" ? "TB" : "LR",
-          initialTreeDepth: -1,
-          symbolSize: 50,
-          roam: true, // Pan + bounded wheel-zoom
-          scaleLimit: { min: 0.4, max: 4 },
-          selectedMode: "single", // Enable single node selection
-          label: {
-            position: "inside",
-            fontSize: 11,
-          },
-        },
-      ],
-    };
-  }
 
   // ECharts tree needs a single root - create virtual root if multiple trees
   const finalTreeData =
@@ -568,10 +510,7 @@ export const convertServiceGraphToTree = (
       {
         type: "tree",
         data: finalTreeData,
-        // Adaptive layout: we compute explicit x/y per node (see
-        // computeTreeLayout) so labels never overlap. layout:'none' makes ECharts
-        // honor those positions; orthogonal would recompute and ignore them.
-        layout: "none",
+        layout: "orthogonal",
         orient: layoutType === "vertical" ? "TB" : "LR",
         left: layoutType === "vertical" ? "2%" : "3%",
         right: layoutType === "vertical" ? "2%" : "20%",
@@ -585,8 +524,9 @@ export const convertServiceGraphToTree = (
         // to extremes (the "erratic" feel), and wheel zoom centers on the cursor
         // so you can focus an area. The +/- buttons drive the same zoom.
         roam: true,
-        ...serviceGraphZoom(pitch, 4),
-        selectedMode: "single",
+        ...zoom,
+        // The selection ring and bold name are node states the graph draws, so ECharts selects nothing.
+        selectedMode: false,
         label: {
           position: layoutType === "vertical" ? "bottom" : "right",
           distance: labelDistance,
@@ -602,7 +542,7 @@ export const convertServiceGraphToTree = (
           },
         },
         emphasis: {
-          focus: "relative", // dims nodes not connected to the hovered node
+          focus: hoverFocus ? "relative" : "none",
         },
         blur: {
           itemStyle: { opacity: 0.15 },
@@ -615,6 +555,10 @@ export const convertServiceGraphToTree = (
       },
     ],
   };
+  Object.assign(
+    options.series[0],
+    serviceGraphFocus(options.series[0], selectedNodeId, isDarkMode),
+  );
 
   return { options, positions: null };
 };
@@ -1114,6 +1058,7 @@ export function getServiceIconDataUrl(
   borderColor: string,
   serviceType?: string | null,
   dashedRing = false,
+  selected = false,
 ): string {
   // Agents are the SUBJECT of the agent graph, so they get an accent treatment
   // that makes them the primary read WITHOUT touching the health border
@@ -1125,9 +1070,11 @@ export function getServiceIconDataUrl(
   // Agent accent = indigo design tokens (deliberately outside the health
   // palette). Resolved from the token layer at runtime because the value is
   // baked into an SVG data-URI where `var(--…)` can't be used.
-  const AGENT_ACCENT = isDark
-    ? cssToken("--color-indigo-300", "#a5b4fc")
-    : cssToken("--color-indigo-500", "#6366f1");
+  const AGENT_ACCENT = !isAgent
+    ? ""
+    : isDark
+      ? cssToken("--color-indigo-300", "#a5b4fc")
+      : cssToken("--color-indigo-500", "#6366f1");
   const iconColor = isAgent ? AGENT_ACCENT : isDark ? "#e4e7eb" : "#374151";
   const bgColor = isAgent
     ? isDark
@@ -1147,50 +1094,23 @@ export function getServiceIconDataUrl(
   const matched = SERVICE_ICON_RULES.find(({ regex }) => regex.test(n));
   const icon = authoritative ?? (matched ? matched.svg : SERVER_ICON_SVG);
 
-  // Agent nodes get an animated "radar ping" halo: concentric rings that expand
-  // out from the disc and fade — the "getting encircled" effect that makes
-  // agents the living focal point of the graph. We bake it into the node's own
-  // symbol SVG (rather than an ECharts `graphic` overlay) so it is ALWAYS
-  // centered on the node and pans/zooms with it — the overlay approach drifted
-  // because `graphic` lives outside the roam-transformed series group. The graph
-  // uses the SVG renderer (render-type="svg"), so SMIL <animate> runs natively.
-  //
-  // Geometry: agents use a padded viewBox (-24..80, 104 wide) so a ring can
-  // expand to r≈46 without clipping while the disc stays r=24 at centre (52,52).
-  // Non-agents keep the tight 56×56 box (disc r=24 at 28,28). Because the disc's
-  // fraction of the box differs, the agent symbolSize is bumped ×~1.86 at the
-  // call sites so the disc renders at the same pixel size as its neighbours.
+  // Agents use a padded 104-wide viewBox so their halo ring fits around the r=24 disc;
+  // the call sites scale agent symbols by 104/56 so the disc matches its neighbours.
   const cx = isAgent ? 52 : 28;
   const cy = isAgent ? 52 : 28;
   const viewBox = isAgent ? "0 0 104 104" : "0 0 56 56";
   const iconTx = isAgent ? 40 : 16; // icon 24×24 top-left so it centres on disc
 
-  // Two staggered rings → a continuous ripple rather than a single strobe.
-  // stroke is the indigo agent accent; opacity + radius animate in lockstep.
-  const pingRings = isAgent
-    ? [0, 1]
-        .map((k) => {
-          const begin = `${k * 1.3}s`;
-          return (
-            `<circle cx="${cx}" cy="${cy}" r="24" fill="none" ` +
-            `stroke="${AGENT_ACCENT}" stroke-width="2.5" opacity="0">` +
-            `<animate attributeName="r" values="24;46" dur="2.6s" ` +
-            `begin="${begin}" repeatCount="indefinite" ` +
-            `calcMode="spline" keySplines="0.25 0.1 0.25 1" keyTimes="0;1"/>` +
-            `<animate attributeName="opacity" values="0.55;0" dur="2.6s" ` +
-            `begin="${begin}" repeatCount="indefinite"/>` +
-            `<animate attributeName="stroke-width" values="2.5;0.5" dur="2.6s" ` +
-            `begin="${begin}" repeatCount="indefinite"/>` +
-            `</circle>`
-          );
-        })
-        .join("")
+  // A static halo: canvas draws symbols as still images, so an animated one would freeze.
+  const halo = isAgent
+    ? `<circle cx="${cx}" cy="${cy}" r="35" fill="none" stroke="${AGENT_ACCENT}" stroke-width="2" opacity="0.4"/>`
     : "";
 
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">` +
-    pingRings +
+    halo +
     `<circle cx="${cx}" cy="${cy}" r="24" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"${dashedRing ? ' stroke-dasharray="6 4" pathLength="150"' : ""}/>` +
+    selectionRing(cx, cy, selected) +
     `<g transform="translate(${iconTx},${iconTx})" fill="none" stroke="${iconColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
     icon +
     `</g></svg>`;
@@ -1206,7 +1126,7 @@ export function getServiceIconDataUrl(
  * look oversized next to its neighbours. The logo is embedded via <image> in the
  * same 24×24 inset region as the icons, preserveAspectRatio-contained.
  */
-function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
+function getModelLogoDataUrl(logoUrl: string, borderColor: string, selected: boolean): string {
   // Brand marks are drawn on a WHITE inner disc regardless of theme: vendor
   // logos are authored for a light ground (many are a dark/mono mark on
   // transparent), so on a dark node background they'd vanish. The white disc
@@ -1218,6 +1138,7 @@ function getModelLogoDataUrl(logoUrl: string, borderColor: string): string {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">` +
     `<defs><clipPath id="c"><circle cx="28" cy="28" r="22"/></clipPath></defs>` +
     `<circle cx="28" cy="28" r="24" fill="#ffffff" stroke="${borderColor}" stroke-width="4"/>` +
+    selectionRing(28, 28, selected) +
     `<image href="${logoUrl}" x="11" y="11" width="34" height="34" ` +
     `preserveAspectRatio="xMidYMid meet" clip-path="url(#c)"/>` +
     `</svg>`;
@@ -1229,6 +1150,7 @@ function getServiceIconSvg(
   isDark: boolean,
   borderColor: string,
   serviceType?: string | null,
+  selected = false,
 ): string {
   // Model nodes: prefer the provider's brand logo (OpenAI / Anthropic / Gemini
   // …) so the provider mix reads at a glance, composed into the same frame as
@@ -1239,14 +1161,21 @@ function getServiceIconSvg(
     // the correct one regardless of the app theme.
     const vendorLogo = resolveModelVendorLogo(name, false);
     if (vendorLogo) {
-      return `image://${getModelLogoDataUrl(vendorLogo, borderColor)}`;
+      return getModelLogoDataUrl(vendorLogo, borderColor, selected);
     }
   }
   const t = serviceType ?? "";
   // Graph nodes carry no real-service flag: an empty type or "service" (a collapsed service group) is instrumented.
   const kind = classifyEntity(t === "" || t === "service", t);
   const isInferredDependency = ["datastore", "queue", "external", "rpc"].includes(kind);
-  return `image://${getServiceIconDataUrl(name, isDark, borderColor, serviceType, isInferredDependency)}`;
+  return getServiceIconDataUrl(
+    name,
+    isDark,
+    borderColor,
+    serviceType,
+    isInferredDependency,
+    selected,
+  );
 }
 
 /**
@@ -1275,6 +1204,22 @@ export function getSpanTechIconDataUrl(name: string, isDark: boolean): string | 
 
 export const MAX_NETWORK_NODE_SYMBOL_SIZE = 110;
 
+/** What a service graph node's icon is drawn from; `screenPx` is its size at maximum zoom. */
+export interface ServiceGraphNodeIcon {
+  name: string;
+  borderColor: string;
+  serviceType: string | null | undefined;
+  screenPx: number;
+  raster?: boolean;
+}
+
+/** The focus a selection draws: the selected node, its neighbours, and whether the rest fades. */
+export interface ServiceGraphFocusIds {
+  selected: string | undefined;
+  neighbourhood: ReadonlySet<string>;
+  fades: boolean;
+}
+
 /**
  * Convert service graph data to ECharts Graph format (force-directed network)
  */
@@ -1286,9 +1231,11 @@ export const convertServiceGraphToNetwork = (
   selectedNodeId?: string,
   canvasWidth: number = 1200,
   canvasHeight: number = 700,
-  // Agent accent treatment (tint/size/ping) — Agent Graph page only. See
+  // Agent accent treatment (tint/size/halo) — Agent Graph page only. See
   // convertServiceGraphToTree for the rationale.
   agentHighlight: boolean = false,
+  // Bitmap icons only for a chart that swaps them in through onIconsRasterized.
+  rasterIcons: boolean = false,
 ) => {
   // Graph view supports 'force' (organic) and 'layered' (directed left→right,
   // dependencies pinned as terminal leaves). Tree layouts ('horizontal',
@@ -1420,22 +1367,13 @@ export const convertServiceGraphToNetwork = (
       70,
       Math.min(MAX_NETWORK_NODE_SYMBOL_SIZE, Math.log10(metrics.requests + 1) * 28),
     );
-    // Agent accent treatment (tint/size/ping) applies only when the Agent
-    // Graph page asks for it; elsewhere an un-highlighted agent renders like any
-    // other node — downgrade its kind to null so the icon builder skips the
-    // accent (passing raw "agent" would re-trigger it).
+    // Passing the raw "agent" kind would draw the accent even where it is not wanted.
     const isAgentNode = node.service_type === "agent" && agentHighlight;
     const iconServiceType =
       node.service_type === "agent" && !agentHighlight ? null : node.service_type;
 
-    // Highlighted agents render ~30% larger so they read as the primary
-    // entities. The 104/56 factor compensates for the agent symbol's padded
-    // viewBox (see getServiceIconDataUrl) so the disc stays ≈1.3× a neighbour
-    // while its radar-ping halo has room to expand.
+    // The padded agent viewBox shrinks its disc by 56/104; the factor restores it, then enlarges it 1.3x.
     const symbolSize = isAgentNode ? Math.round(baseSymbolSize * 1.3 * (104 / 56)) : baseSymbolSize;
-
-    // SVG symbol: circle with health-colored border + service-type icon
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
 
     // Use cached position if available
     const cachedPos = cachedPositions?.get(node.id);
@@ -1448,29 +1386,18 @@ export const convertServiceGraphToNetwork = (
       value: metrics.requests,
       errors: metrics.errors,
       error_rate: errorRate,
-      symbol: iconDataUrl,
+      // Circle with health-coloured border + service-type icon; serviceGraphFocus draws it.
+      nodeIcon: {
+        name: node.id,
+        borderColor,
+        serviceType: iconServiceType,
+        screenPx: 0,
+        raster: rasterIcons,
+      },
       symbolSize,
-      // itemStyle opacity is needed for emphasis.focus adjacency dimming to work
-      // on images. Agents no longer carry a static indigo glow — their emphasis
-      // is the animated radar-ping halo baked into the symbol (highlight mode).
-      itemStyle: { opacity: 1 },
-      label: { show: true },
-      emphasis: {
-        scale: true,
-        scaleSize: 1.12,
-        label: {
-          show: true,
-          fontWeight: "bold",
-          fontSize: 13,
-        },
-      },
-      select: {
-        label: {
-          show: true,
-          fontWeight: "bold",
-        },
-      },
+      // Edges hide the series tooltip, so each node turns its own back on.
       tooltip: {
+        show: true,
         formatter: `
           <strong>${escapeHtml(node.label || node.id)}</strong><br/>
           ${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
@@ -1569,38 +1496,17 @@ export const convertServiceGraphToNetwork = (
     }
   });
 
+  const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
+  const hoverFocus = validNodes.length <= SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES;
+
+  // Shared edge styling lives on the series; an edge carries only what differs from it.
   const edges = Array.from(edgeMap.entries()).map(([edgeKey, edge]: [string, any]) => {
-    // Get the assigned curvature for this edge
     const curveness = edgeCurvature.get(edgeKey) || 0;
-
-    const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
-
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
-      // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
-      tooltip: { show: false },
-      symbol: ["none", "arrow"],
-      symbolSize: [0, 10],
-      lineStyle: {
-        width: 4,
-        color: edgeColor,
-        curveness: curveness,
-        type: "solid", // solid by default — no animation at rest
-        opacity: 0.6,
-      },
-      label: {
-        show: false,
-      },
-      emphasis: {
-        lineStyle: {
-          type: "solid",
-          width: 4,
-          opacity: 1,
-          color: edgeColor,
-        },
-      },
+      ...(curveness ? { lineStyle: { curveness } } : {}),
     };
   });
 
@@ -1663,6 +1569,17 @@ export const convertServiceGraphToNetwork = (
 
   // Use "none" layout when we have fixed positions (D3-force computed or cached)
   const layoutMode = "none";
+  const labelOverlap = createLabelOverlapGate();
+  const { maxNodeScale, ...zoom } = denseForce
+    ? // Local gaps in force clusters can be much smaller than the average pitch.
+      serviceGraphZoom(
+        tightestPitch,
+        Math.max(5, Math.ceil(72 / tightestPitch)),
+        largestSymbol,
+        labelOverlap,
+      )
+    : serviceGraphZoom(tightestPitch, 3, undefined, labelOverlap);
+  for (const node of nodes) node.nodeIcon.screenPx = node.symbolSize * maxNodeScale;
 
   const options = {
     backgroundColor: "transparent", // Make chart background transparent
@@ -1689,48 +1606,102 @@ export const convertServiceGraphToNetwork = (
         links: edges,
         // Pan + bounded wheel-zoom (scaleLimit below tames the extremes).
         roam: true,
-        ...(denseForce
-          ? // Local gaps in force clusters can be much smaller than the average pitch.
-            serviceGraphZoom(
-              tightestPitch,
-              Math.max(5, Math.ceil(72 / tightestPitch)),
-              largestSymbol,
-            )
-          : serviceGraphZoom(tightestPitch, 3)),
+        ...zoom,
         draggable: false,
-        focusNodeAdjacency: true,
-        selectedMode: "single", // Enable single node selection
+        // ECharts' single selection moves to a clicked edge; the graph draws the node selection itself.
+        selectedMode: false,
         animationDurationUpdate: 200,
         animationEasingUpdate: "cubicOut",
+        tooltip: { show: false },
         label: {
           show: true,
           formatter: (params: any) => params.data.name,
         },
+        // Opacity 1 lets adjacency focus dim image symbols.
+        itemStyle: { opacity: 1 },
         emphasis: {
-          focus: "adjacency",
-          scale: true,
-          scaleSize: 1.15,
+          focus: hoverFocus ? "adjacency" : "none",
+          scale: hoverFocus,
           label: {
             show: true,
             fontSize: 13,
             fontWeight: "bold",
           },
-          itemStyle: {
-            shadowBlur: 20,
-            shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.5)" : "rgba(0, 0, 0, 0.3)",
+          lineStyle: {
+            type: "solid",
+            width: 4,
+            opacity: 1,
+            color: edgeColor,
           },
         },
         lineStyle: {
+          width: 4,
+          color: edgeColor,
           type: "solid",
           opacity: 0.6,
         },
         edgeSymbol: ["none", "arrow"],
-        edgeSymbolSize: [0, 15],
+        edgeSymbolSize: [0, 10],
       },
     ],
   };
+  Object.assign(
+    options.series[0],
+    serviceGraphFocus(options.series[0], selectedNodeId, isDarkMode),
+  );
 
-  return { options };
+  return { options, labelOverlap: "labelLayout" in zoom ? labelOverlap : undefined };
+};
+
+// Series data drawing `selectedId` as selected; above the hover limit the rest of the graph fades.
+// `series` is a converter's own series, whose nodes carry `nodeIcon`.
+export const serviceGraphFocus = (
+  series: { type: string; data: any[]; links?: any[] },
+  selectedId: string | undefined,
+  isDarkMode: boolean,
+): { data: any[]; links?: any[] } => {
+  const focus = serviceGraphFocusIds(series, selectedId);
+  return series.type === "tree"
+    ? { data: treeFocus(series.data, focus, isDarkMode) }
+    : graphFocus(series.data, series.links ?? [], focus, isDarkMode);
+};
+
+/** Focus of `selectedId` in a converter's series; a node that is not drawn focuses nothing. */
+export const serviceGraphFocusIds = (
+  series: { type: string; data: any[]; links?: any[] },
+  selectedId: string | undefined,
+): ServiceGraphFocusIds => {
+  const neighbourhood =
+    selectedId === undefined
+      ? null
+      : series.type === "tree"
+        ? treeNeighbourhood(series.data, null, selectedId)
+        : series.data.some((node) => node.id === selectedId)
+          ? graphNeighbourhood(selectedId, series.links ?? [])
+          : null;
+  if (!neighbourhood) return { selected: undefined, neighbourhood: new Set(), fades: false };
+  const count = series.type === "tree" ? countTreeNodes(series.data) : series.data.length;
+  return {
+    selected: selectedId,
+    neighbourhood,
+    fades: count > SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES,
+  };
+};
+
+/** The image a node draws, with the selection ring when selected. */
+export const serviceGraphNodeImage = (
+  icon: ServiceGraphNodeIcon,
+  isDarkMode: boolean,
+  selected: boolean,
+): string => {
+  const svg = getServiceIconSvg(
+    icon.name,
+    isDarkMode,
+    icon.borderColor,
+    icon.serviceType,
+    selected,
+  );
+  return icon.raster ? rasterIconUrl(svg, icon.screenPx) : svg;
 };
 
 // Dark-mode red/orange/yellow come from tokens; the greens and light-mode values are the legacy palette with no exact token.
@@ -1743,6 +1714,109 @@ const nodeBorderColor = (health: ServiceHealthStatus, isDarkMode: boolean): stri
     return isDarkMode ? cssToken("--color-amber-400", "#fbbf24") : "#faad14";
   return isDarkMode ? "#10b981" : "#52c41a";
 };
+
+// Image symbols ignore itemStyle borders, so a selected node carries its ring in the symbol.
+const selectionRing = (cx: number, cy: number, selected: boolean) =>
+  selected
+    ? `<circle cx="${cx}" cy="${cy}" r="26.75" fill="none" stroke="${cssToken("--color-blue-500", "#3b82f6")}" stroke-width="2.5"/>`
+    : "";
+
+const nodeSymbol = (icon: ServiceGraphNodeIcon, isDarkMode: boolean, selected: boolean) =>
+  `image://${serviceGraphNodeImage(icon, isDarkMode, selected)}`;
+
+const graphFocus = (nodes: any[], links: any[], focus: ServiceGraphFocusIds, isDark: boolean) => {
+  const { selected, neighbourhood, fades } = focus;
+  const faded = (id: string) => fades && !neighbourhood.has(id);
+  const data = nodes.map((node) => ({
+    ...node,
+    symbol: nodeSymbol(node.nodeIcon, isDark, node.id === selected),
+    ...(node.id === selected ? { label: boldNameLabel(node.label) } : {}),
+    ...(faded(node.id)
+      ? {
+          itemStyle: { opacity: FADED_NODE_OPACITY },
+          label: { ...node.label, opacity: FADED_NODE_OPACITY },
+        }
+      : {}),
+  }));
+  // Below the hover limit links never fade, and resending them would undo the hover dashes.
+  if (nodes.length <= SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES) return { data };
+  return {
+    data,
+    links: links.map((link) =>
+      fades && link.source !== selected && link.target !== selected
+        ? { ...link, lineStyle: { ...link.lineStyle, opacity: FADED_EDGE_OPACITY } }
+        : link,
+    ),
+  };
+};
+
+// ECharts selects nothing in these series, so the selected name is bolded in its own label.
+const boldNameLabel = (label: any) =>
+  label?.rich?.name
+    ? { ...label, rich: { ...label.rich, name: { ...label.rich.name, fontWeight: "bold" } } }
+    : { ...label, fontWeight: "bold" };
+
+const graphNeighbourhood = (selectedId: string, links: any[]) => {
+  const ids = new Set([selectedId]);
+  for (const link of links) {
+    if (link.source === selectedId) ids.add(link.target);
+    if (link.target === selectedId) ids.add(link.source);
+  }
+  return ids;
+};
+
+// Tree focus is the selected node, its parent and its children in the rendered spanning tree.
+const treeFocus = (roots: any[], focus: ServiceGraphFocusIds, isDark: boolean): any[] => {
+  const { selected, neighbourhood, fades } = focus;
+  const decorate = (node: any, parent: any): any => {
+    const children = node.children?.map((child: any) => decorate(child, node));
+    if (node.isVirtualRoot) return { ...node, children };
+    const faded = fades && !neighbourhood.has(node.id);
+    // Edges from the invisible root stay hidden.
+    const edgeFaded =
+      fades && parent && !parent.isVirtualRoot && (faded || !neighbourhood.has(parent.id));
+    return {
+      ...node,
+      symbol: nodeSymbol(node.nodeIcon, isDark, node.id === selected),
+      ...(node.id === selected ? { label: boldNameLabel(node.label) } : {}),
+      ...(faded
+        ? {
+            itemStyle: { ...node.itemStyle, opacity: FADED_NODE_OPACITY },
+            label: { ...node.label, opacity: FADED_NODE_OPACITY },
+          }
+        : {}),
+      ...(edgeFaded ? { lineStyle: { ...node.lineStyle, opacity: FADED_EDGE_OPACITY } } : {}),
+      children,
+    };
+  };
+  return roots.map((root) => decorate(root, null));
+};
+
+const treeNeighbourhood = (
+  nodes: any[],
+  parent: any,
+  selectedId: string | undefined,
+): Set<string> | null => {
+  for (const node of nodes) {
+    if (node.id === selectedId && !node.isVirtualRoot) {
+      const ids = new Set<string>([
+        node.id,
+        ...(node.children ?? []).map((child: any) => child.id),
+      ]);
+      if (parent && !parent.isVirtualRoot) ids.add(parent.id);
+      return ids;
+    }
+    const found = treeNeighbourhood(node.children ?? [], node, selectedId);
+    if (found) return found;
+  }
+  return null;
+};
+
+const countTreeNodes = (nodes: any[]): number =>
+  nodes.reduce(
+    (sum, node) => sum + (node.isVirtualRoot ? 0 : 1) + countTreeNodes(node.children ?? []),
+    0,
+  );
 
 const formatNumber = (num: number) => {
   if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";

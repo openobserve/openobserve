@@ -524,6 +524,7 @@ import { computed } from "vue";
 import useStreams from "@/composables/useStreams";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { applyFilterTerm } from "@/utils/traces/filterUtils";
+import { SERVICE_GRAPH_FILTER_QUERY_KEYS } from "@/utils/traces/serviceGraphFilterQuery";
 import {
   isRequiredCondition,
   mergeFilterTerm,
@@ -3428,14 +3429,19 @@ watch(
   () => searchObj.meta.searchMode,
   (mode) => {
     if (!canWriteTracesUrl()) return;
+    const current = router.currentRoute.value.query;
+    // Graph filters live only in the URL, so another tab must not carry them along.
+    const graphKeys = mode === "service-graph" ? [] : SERVICE_GRAPH_FILTER_QUERY_KEYS;
     if (
-      router.currentRoute.value.query.tab === mode &&
-      router.currentRoute.value.query.search_mode === undefined
+      current.tab === mode &&
+      current.search_mode === undefined &&
+      graphKeys.every((key) => current[key] === undefined)
     ) {
       return;
     }
-    const query = withoutClosedDrillDown({ ...router.currentRoute.value.query });
+    const query = withoutClosedDrillDown({ ...current });
     delete query.search_mode;
+    for (const key of graphKeys) delete query[key];
     query.tab = mode;
     router.replace({ query });
   },

@@ -1,6 +1,7 @@
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { serviceKey } from "@/utils/serviceCount";
+import { pushRouteQuery, replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
 import {
   queryText,
   withoutKeys,
@@ -53,22 +54,25 @@ export function useServicePanelRoute() {
     return nodes.find((node) => named(node, false)) ?? nodes.find((node) => named(node, true));
   }
   function open(service: string, where: string, tab = "operations", kind = "", system?: string) {
-    return router.push({
-      query: {
-        ...withoutKeys(route.query, [...panelKeys, ...compareKeys]),
-        panel: tab,
-        panelSvc: service,
-        panelWhere: where,
-        ...(kind ? { [PANEL_KIND_KEY]: kind } : {}),
-        ...(kind && system !== undefined ? { [PANEL_SYSTEM_KEY]: system } : {}),
-      },
-    });
+    return pushRouteQuery(router, route, (query) => ({
+      ...withoutKeys(query, [...panelKeys, ...compareKeys]),
+      panel: tab,
+      panelSvc: service,
+      panelWhere: where,
+      ...(kind ? { [PANEL_KIND_KEY]: kind } : {}),
+      ...(kind && system !== undefined ? { [PANEL_SYSTEM_KEY]: system } : {}),
+    }));
   }
+  // Writes build on any query still in flight, so a filter written in the same tick keeps its keys.
   function close() {
-    return router.replace({ query: withoutKeys(route.query, panelKeys) });
+    return replaceRouteQuery(router, route, (query) => withoutKeys(query, panelKeys));
   }
   function update(where: string, tab: string) {
-    return router.replace({ query: { ...route.query, panel: tab, panelWhere: where } });
+    return replaceRouteQuery(router, route, (query) => ({
+      ...query,
+      panel: tab,
+      panelWhere: where,
+    }));
   }
   return { state, owns, find, open, close, update };
 }

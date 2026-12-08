@@ -216,8 +216,9 @@ vi.mock("vue-router", async () => {
     ...actual,
     useRoute: () => ({ query: routeQuery }),
     useRouter: () => ({
-      push: mockRouterPush,
-      replace: mockRouterReplace,
+      // A real router always returns a promise, whatever a test's implementation returns.
+      push: (...args: unknown[]) => Promise.resolve(mockRouterPush(...args)),
+      replace: (...args: unknown[]) => Promise.resolve(mockRouterReplace(...args)),
       currentRoute: routerState.currentRoute,
     }),
   };

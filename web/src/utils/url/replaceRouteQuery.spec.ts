@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 
-import { replaceRouteQuery } from "./replaceRouteQuery";
+import { isPendingRouteQuery, pushRouteQuery, replaceRouteQuery } from "./replaceRouteQuery";
 
 let router: Router;
 
@@ -77,6 +77,26 @@ describe("replaceRouteQuery", () => {
     await push;
     expect(replace).not.toHaveBeenCalled();
     expect(route().query).toEqual({ org: "team1" });
+  });
+
+  it("pushes on top of a replace in flight, so the new entry keeps its params", async () => {
+    const inFlight = writePeriod("3d");
+    await pushRouteQuery(router, route(), (q) => ({ ...q, panel: "ops" }));
+    await inFlight;
+    expect(route().query).toEqual({ org: "default", period: "3d", stream: "old", panel: "ops" });
+    router.back();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(route().query).toEqual({ org: "default", period: "6h", stream: "old" });
+  });
+
+  it("tells its own landing apart from any other navigation", async () => {
+    const landings: boolean[] = [];
+    router.afterEach((to) => {
+      landings.push(isPendingRouteQuery(to));
+    });
+    await writePeriod("3d");
+    await router.replace({ query: { org: "default" } });
+    expect(landings).toEqual([true, false]);
   });
 
   it("still replaces when the update changes a param", async () => {

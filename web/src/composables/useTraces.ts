@@ -34,6 +34,10 @@ import { isLeavingRoute } from "@/utils/pendingNavigation";
 import { copyAnomalyLinkParams } from "@/utils/alerts/anomalyLinkParams";
 import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 import {
+  readServiceGraphFilterQuery,
+  writeServiceGraphFilterQuery,
+} from "@/utils/traces/serviceGraphFilterQuery";
+import {
   DEFAULT_TRACE_SEARCH_MODE,
   type MetricsRangeFilter,
 } from "@/ts/interfaces/traces/trace.types";
@@ -450,8 +454,17 @@ const useTraces = () => {
     Object.assign(query, listUrlState());
     copyAnomalyLinkParams(router.currentRoute.value.query, query);
     if (getShareLink) Object.assign(query, drillDownLinkState());
+    Object.assign(query, serviceGraphFilterState());
 
     return query;
+  }
+
+  // The service graph keeps its filters only in the URL, so links and searches on that tab carry them.
+  function serviceGraphFilterState(): LocationQueryRaw {
+    if (searchObj.meta.searchMode !== "service-graph") return {};
+    // The graph reads these keys the same way, so the link reopens exactly what is shown.
+    const filters = readServiceGraphFilterQuery(router.currentRoute.value.query);
+    return writeServiceGraphFilterQuery({}, filters);
   }
 
   // Drill down keeps its state only in the traces route's drilldown* keys, so a link must carry them to reopen it.

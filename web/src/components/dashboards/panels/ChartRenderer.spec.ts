@@ -14,7 +14,7 @@
 
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { KeepAlive, defineComponent, h, ref } from "vue";
+import { KeepAlive, defineComponent, h, reactive, ref } from "vue";
 import ChartRenderer from "./ChartRenderer.vue";
 import i18n from "@/locales";
 import { raw } from "@/types/i18n";
@@ -335,6 +335,63 @@ describe("ChartRenderer", () => {
       expect(store.state.theme).toBe("light");
     });
 
+    it("draws a theme switch once, with the options its caller rebuilt for the new theme", async () => {
+      await flushPromises();
+      const echarts = await import("echarts/core");
+      // Every init returns the same mock chart, so draws are counted from here on.
+      const chart = vi.mocked(echarts.init).mock.results.at(-1)?.value;
+      const inits = vi.mocked(echarts.init).mock.calls.length;
+      const fullDraws = () =>
+        vi.mocked(chart.setOption).mock.calls.filter(([, opts]: any[]) => opts?.notMerge);
+      const before = fullDraws().length;
+
+      const options = { ...mockChartData.options, series: [{ type: "line", data: [[9, 9]] }] };
+      store.state.theme = "dark";
+      await wrapper.setProps({ data: { ...mockChartData, options } });
+      await flushPromises();
+
+      expect(vi.mocked(echarts.init).mock.calls.length).toBe(inits + 1);
+      expect(fullDraws()).toHaveLength(before + 1);
+      expect(fullDraws().at(-1)?.[0]).toMatchObject({ series: [{ data: [[9, 9]] }] });
+    });
+
+    it("never rebuilds a chart unmounted or deactivated while its theme switch waits a tick", async () => {
+      const echarts = await import("echarts/core");
+      const inits = () => vi.mocked(echarts.init).mock.calls.length;
+      const before = inits();
+      store.state.theme = "dark";
+      wrapper.unmount();
+      wrapper = undefined;
+      await flushPromises();
+      expect(inits()).toBe(before);
+
+      const shown = ref(true);
+      const kept = mount(
+        defineComponent({
+          setup: () => () =>
+            h(KeepAlive, null, [
+              shown.value
+                ? h(ChartRenderer, { data: mockChartData, renderType: "canvas", height: "100%" })
+                : h("div"),
+            ]),
+        }),
+        {
+          global: {
+            plugins: [i18n],
+            provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+          },
+        },
+      );
+      await flushPromises();
+      shown.value = false;
+      await flushPromises();
+      const whileHidden = inits();
+      store.state.theme = "light";
+      await flushPromises();
+      expect(inits()).toBe(whileHidden);
+      kept.unmount();
+    });
+
     it("should cleanup chart on theme change", async () => {
       const echarts = await import("echarts/core");
       const initialCallCount = vi.mocked(echarts.init).mock.calls.length;
@@ -362,6 +419,73 @@ describe("ChartRenderer", () => {
       await flushPromises();
 
       expect(wrapper.props("data")).toEqual(newData);
+    });
+
+    it("redraws when the options object is replaced, not when only its wrapper is", async () => {
+      await flushPromises();
+      const echarts = await import("echarts/core");
+      const chart = vi.mocked(echarts.init).mock.results.at(-1)?.value;
+      const fullDraws = () =>
+        vi.mocked(chart.setOption).mock.calls.filter(([, opts]: any[]) => opts?.notMerge).length;
+      const before = fullDraws();
+
+      await wrapper.setProps({ data: { ...wrapper.props("data") } });
+      await flushPromises();
+      expect(fullDraws()).toBe(before);
+
+      const options = { ...mockChartData.options, series: [{ type: "line", data: [[1, 2]] }] };
+      await wrapper.setProps({ data: { ...mockChartData, options } });
+      await flushPromises();
+      expect(fullDraws()).toBe(before + 1);
+      const lastFull = vi
+        .mocked(chart.setOption)
+        .mock.calls.filter(([, opts]: any[]) => opts?.notMerge)
+        .at(-1)?.[0];
+      expect(lastFull).toMatchObject({ series: [{ data: [[1, 2]] }] });
+    });
+
+    it("draws nothing when a caller mutates reactive options in place", async () => {
+      await flushPromises();
+      const echarts = await import("echarts/core");
+      const chart = vi.mocked(echarts.init).mock.results.at(-1)?.value;
+      const fullDraws = () =>
+        vi.mocked(chart.setOption).mock.calls.filter(([, opts]: any[]) => opts?.notMerge).length;
+      // Counts reads of the series data, which a deep watch would walk on every mutation.
+      let reads = 0;
+      const points = [[1, 2]];
+      const options = reactive({
+        ...mockChartData.options,
+        series: [
+          {
+            type: "line",
+            get data() {
+              reads++;
+              return points;
+            },
+          },
+        ],
+      });
+      await wrapper.setProps({ data: { ...mockChartData, options } });
+      await flushPromises();
+      const before = fullDraws();
+      const readsBefore = reads;
+      options.series[0].type = "bar";
+      await flushPromises();
+      expect(fullDraws()).toBe(before);
+      expect(reads).toBe(readsBefore);
+    });
+
+    it("clears a chart drawn at mount when its options go away", async () => {
+      const echarts = await import("echarts/core");
+      const chart = vi.mocked(echarts.init).mock.results.at(-1)?.value;
+      vi.mocked(chart.setOption).mockClear();
+      await wrapper.setProps({ data: {} });
+      await flushPromises();
+      const full = vi
+        .mocked(chart.setOption)
+        .mock.calls.filter(([, opts]: any[]) => opts?.notMerge);
+      expect(full).toHaveLength(1);
+      expect(full[0][0]).not.toHaveProperty("series");
     });
 
     it("should handle time series data correctly", () => {

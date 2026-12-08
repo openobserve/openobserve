@@ -15,9 +15,22 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { defineComponent, h, nextTick, reactive } from "vue";
+import { defineComponent, h, KeepAlive, nextTick, reactive, ref, watch } from "vue";
+import * as echarts from "echarts";
+import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import ServiceGraph from "./ServiceGraph.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import i18n from "@/locales";
+import {
+  findSeriesNode,
+  restoreFocusLabels,
+  showFocusLabels,
+} from "@/utils/traces/serviceGraphSelection";
+
+// Labels measure alike in every run, so overlap hiding picks the same winners.
+(echarts as any).setPlatformAPI({
+  measureText: (text: string) => ({ width: text === "国" ? 12 : String(text ?? "").length * 7 }),
+});
 
 // Stub for the in-house ODialog that mirrors its public surface
 // (v-model:open + click:primary/secondary emits). Renders default slot when
@@ -80,6 +93,27 @@ const mockSearchObj = reactive({
   },
 });
 
+const iconListeners = vi.hoisted(() => new Set<() => void>());
+// SVG URL -> the bitmap URL a test says has landed.
+const landedRasters = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/utils/traces/serviceIconRaster", () => ({
+  rasterIconUrl: (url: string) => landedRasters.get(url) ?? url,
+  onIconsRasterized: (listener: () => void) => {
+    iconListeners.add(listener);
+    return () => iconListeners.delete(listener);
+  },
+}));
+
+// The real focus pass, observable from tests.
+vi.mock("@/utils/traces/serviceGraphSelection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/traces/serviceGraphSelection")>();
+  return {
+    ...actual,
+    restoreFocusLabels: vi.fn(actual.restoreFocusLabels),
+    showFocusLabels: vi.fn(actual.showFocusLabels),
+  };
+});
+
 // Mock dependencies
 vi.mock("@/services/service_graph", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -102,13 +136,21 @@ vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: mockSearchObj }),
 }));
 
-vi.mock("vue-router", () => ({
-  useRoute: () => mockRoute,
-  useRouter: () => ({
-    push: mockRouterPush,
-    replace: mockRouterReplace,
-  }),
-}));
+// Tests that need Back and Forward install a real router here; the rest use the mocks.
+const realRouter = vi.hoisted(() => ({ current: null as Router | null }));
+vi.mock("vue-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("vue-router")>();
+  return {
+    ...actual,
+    useRoute: () => (realRouter.current ? actual.useRoute() : mockRoute),
+    useRouter: () =>
+      realRouter.current ?? {
+        // A real router always settles, whatever a test's implementation returns.
+        push: (...args: unknown[]) => Promise.resolve(mockRouterPush(...args)),
+        replace: (...args: unknown[]) => Promise.resolve(mockRouterReplace(...args)),
+      },
+  };
+});
 
 // fetchDatabaseEdges (called inside loadServiceGraph) hits streamService.schema
 // and searchService.search. Mock them so the call completes quickly without real
@@ -205,13 +247,17 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     },
   };
 
-  const createWrapper = (storeOverrides = {}, props = {}) => {
+  const createWrapper = (
+    storeOverrides = {},
+    props = {},
+    { component = ServiceGraph as any, plugins = [] as any[] } = {},
+  ) => {
     mockStore = createMockStore(storeOverrides);
 
-    return mount(ServiceGraph, {
+    return mount(component, {
       props,
       global: {
-        plugins: [i18n],
+        plugins: [i18n, ...plugins],
         mocks: {
           $store: mockStore,
         },
@@ -233,6 +279,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRouterPush.mockReset();
+    mockRouterReplace.mockReset();
     mockRoute.query = {};
     // Clear persisted stream filter so localStorage does not bleed between tests.
     // Without this, a previous test that wrote "stream2" to localStorage causes
@@ -1134,18 +1182,86 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       },
     );
 
-    it("replaces the old ECharts tree when filters remove or restore branches", async () => {
+    it("clears the old ECharts tree in place when filters remove or restore branches", async () => {
       wrapper = createWrapper();
       await flushPromises();
-      const chart = () => wrapper.get('[data-test="service-graph-chart"]').element;
-      const original = chart();
+      const element = () => wrapper.get('[data-test="service-graph-chart"]').element;
+      const original = element();
+      const keyBefore = wrapper.vm.chartKey;
+      const chart = { clear: vi.fn() };
+      wrapper.vm.chartRendererRef = { chart };
       await legend("critical").trigger("click");
-      const filtered = chart();
-      expect(filtered).not.toBe(original);
+      expect(chart.clear).toHaveBeenCalledTimes(1);
+      // The template ref rebinds to the stub on re-render.
+      wrapper.vm.chartRendererRef = { chart };
       await legend("clear").trigger("click");
-      expect(chart()).not.toBe(filtered);
+      expect(chart.clear).toHaveBeenCalledTimes(2);
+      expect(wrapper.vm.chartKey).toBe(keyBefore);
+      expect(element()).toBe(original);
     });
 
+    it.each(["tree", "graph"])(
+      "keeps the chosen %s layout mode while filtering",
+      async (vizType) => {
+        vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+          data: {
+            nodes: [
+              { id: "caller", error_rate: 20 },
+              { id: "db1", service_type: "database", error_rate: 20 },
+              { id: "db2", service_type: "database", error_rate: 20 },
+              { id: "ok" },
+            ],
+            edges: [
+              { from: "caller", to: "db1" },
+              { from: "caller", to: "db2" },
+              { from: "caller", to: "ok" },
+            ],
+          },
+        } as any);
+        wrapper = createWrapper({}, { vizType });
+        await flushPromises();
+        wrapper.vm.setCollapseMode("collapsed");
+        await legend("critical").trigger("click");
+        expect(wrapper.vm.collapseMode).toBe("collapsed");
+        expect(visibleIds()).toEqual(["caller", "__group_database__caller"]);
+      },
+    );
+
+    it("filters without remounting or rebuilding the chart instance", async () => {
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const keyBefore = wrapper.vm.chartKey;
+      const dataBefore = wrapper.vm.chartData;
+      await legend("critical").trigger("click");
+      wrapper.vm.setSearchFilter("service");
+      await legend("clear").trigger("click");
+      expect(wrapper.vm.chartKey).toBe(keyBefore);
+      expect(wrapper.vm.chartData).not.toBe(dataBefore);
+    });
+
+    it("clears every filter with a single filter pass", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.setSearchFilter("service-a");
+      wrapper.vm.toggleKindVisibility("database");
+      await legend("critical").trigger("click");
+      const hidden = wrapper.vm.hiddenKinds;
+      const passes: unknown[] = [];
+      const stop = watch(
+        () => wrapper.vm.filteredGraphData,
+        (value) => passes.push(value),
+        { flush: "sync" },
+      );
+      wrapper.vm.clearFilters();
+      await flushPromises();
+      stop();
+      expect(passes).toHaveLength(1);
+      expect(wrapper.vm.hiddenKinds).not.toBe(hidden);
+      expect(wrapper.vm.hiddenKinds.size).toBe(0);
+      expect(wrapper.vm.selectedHealth).toEqual([]);
+      expect(wrapper.vm.errorsOnly).toBe(false);
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(2);
+    });
     it("keeps individual matches through search and collapse, and recovers from an empty filter", async () => {
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
         data: {
@@ -1169,6 +1285,578 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.hiddenKinds.size).toBe(0);
       expect(visibleIds()).toEqual(["caller", "__group_database__caller"]);
       expect(wrapper.find('[data-test="service-graph-no-matches"]').exists()).toBe(false);
+    });
+  });
+
+  describe("Node icons and selection", () => {
+    const decode = (symbol: string) =>
+      atob(symbol.replace("image://", "").replace("data:image/svg+xml;base64,", ""));
+    const realChart = () =>
+      echarts.init(null as any, null, { renderer: "svg", ssr: true, width: 1200, height: 700 });
+    const nodeLabel = (chart: any, id: string) => {
+      const data = chart.getModel().getSeriesByIndex(0).getData();
+      for (let i = 0; i < data.count(); i++) {
+        if (data.getRawDataItem(i)?.id === id)
+          return data.getItemGraphicEl(i).getSymbolPath().getTextContent();
+      }
+    };
+
+    const symbolPath = (chart: any, id: string) => {
+      const data = chart.getModel().getSeriesByIndex(0).getData();
+      for (let i = 0; i < data.count(); i++) {
+        if (data.getRawDataItem(i)?.id === id) return data.getItemGraphicEl(i).getSymbolPath();
+      }
+    };
+
+    it("swaps rasterized icons into the drawn chart without a setOption, and stops listening on unmount", async () => {
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const chart = realChart();
+      try {
+        chart.setOption(wrapper.vm.chartData.options, { notMerge: true });
+        chart.renderToSVGString();
+        const setOption = vi.spyOn(chart, "setOption");
+        wrapper.vm.chartRendererRef = { chart };
+        const before = wrapper.vm.chartData;
+        const svgOf = (id: string) =>
+          findSeriesNode(before.options.series[0].data, id)!.symbol.replace("image://", "");
+        landedRasters.set(svgOf("service-a"), "blob:service-a");
+        expect(iconListeners.size).toBe(1);
+        for (const listener of iconListeners) listener();
+        await nextTick();
+        expect(wrapper.vm.chartData).toBe(before);
+        expect(setOption).not.toHaveBeenCalled();
+        expect(symbolPath(chart, "service-a").style.image).toBe("blob:service-a");
+        // Nodes that share an icon share its bitmap.
+        expect(symbolPath(chart, "service-b").style.image).toBe(
+          landedRasters.get(svgOf("service-b")) ?? svgOf("service-b"),
+        );
+        wrapper.unmount();
+        expect(iconListeners.size).toBe(0);
+      } finally {
+        landedRasters.clear();
+        chart.dispose();
+      }
+    });
+
+    it.each(["tree", "graph"])(
+      "keeps the user's %s zoom on click and rings the node with its label shown, without a setOption",
+      async (vizType) => {
+        wrapper = createWrapper({}, { vizType });
+        await flushPromises();
+        const chart = realChart();
+        try {
+          chart.setOption(wrapper.vm.chartData.options, { notMerge: true });
+          chart.renderToSVGString();
+          wrapper.vm.chartRendererRef = { chart };
+          const series = () => chart.getModel().getSeriesByIndex(0) as any;
+          chart.dispatchAction({
+            type: `${vizType}Roam`,
+            seriesIndex: 0,
+            zoom: 1.5,
+            originX: 600,
+            originY: 350,
+          });
+          expect(series().option.zoom).toBeCloseTo(1.5);
+          const setOption = vi.spyOn(chart, "setOption");
+          const options = wrapper.vm.chartData;
+          const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+          wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+          await nextTick();
+          expect(wrapper.vm.chartData).toBe(options);
+          expect(setOption).not.toHaveBeenCalled();
+          expect(series().option.zoom).toBeCloseTo(1.5);
+          const path = symbolPath(chart, "service-a");
+          expect(path.currentStates).toContain("sgRing");
+          expect(decode(path.style.image)).toContain('r="26.75"');
+          expect(nodeLabel(chart, "service-a").ignore).toBe(false);
+          // The template ref rebinds to the stub on re-render.
+          wrapper.vm.chartRendererRef = { chart };
+          wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+          await nextTick();
+          expect(path.currentStates).not.toContain("sgRing");
+          expect(decode(path.style.image)).not.toContain('r="26.75"');
+          expect(series().option.zoom).toBeCloseTo(1.5);
+          expect(setOption).not.toHaveBeenCalled();
+        } finally {
+          chart.dispose();
+        }
+      },
+    );
+
+    it.each(["tree", "graph"])(
+      "deselects the %s node when the empty canvas is clicked, but not when a pan ends",
+      async (vizType) => {
+        mockRouterPush.mockImplementation(({ query }: { query: Record<string, string> }) => {
+          mockRoute.query = query;
+        });
+        mockRouterReplace.mockImplementation(({ query }: { query: Record<string, string> }) => {
+          mockRoute.query = query;
+        });
+        wrapper = createWrapper({}, { vizType });
+        await flushPromises();
+        // The canvas listeners need a chart with a DOM.
+        const chart = echarts.init(document.createElement("div"), null, {
+          renderer: "svg",
+          width: 1200,
+          height: 700,
+        });
+        try {
+          chart.setOption(wrapper.vm.chartData.options, { notMerge: true });
+          wrapper.vm.chartRendererRef = { chart };
+          await nextTick();
+          wrapper.vm.onChartFinished();
+          const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+          wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+          await flushPromises();
+          expect(mockRoute.query).toMatchObject({ panelSvc: "service-a" });
+          // The template ref rebinds to the stub on re-render, which drops the canvas listeners.
+          wrapper.vm.chartRendererRef = { chart };
+          await nextTick();
+          wrapper.vm.onChartFinished();
+          const zr = chart.getZr();
+          const press = (x: number, y: number) =>
+            zr.trigger("mousedown", { offsetX: x, offsetY: y });
+          const click = (x: number, y: number, target?: unknown) =>
+            zr.trigger("click", { offsetX: x, offsetY: y, target });
+          press(5, 5);
+          click(5, 5, symbolPath(chart, "service-b"));
+          press(5, 5);
+          click(60, 5);
+          await flushPromises();
+          expect(wrapper.vm.selectedNode?.id).toBe("service-a");
+          expect(symbolPath(chart, "service-a").currentStates).toContain("sgRing");
+          // A pan that comes back to where it started still ends in a click.
+          press(5, 5);
+          const drag = (x: number) =>
+            zr.trigger("mousemove", {
+              offsetX: x,
+              offsetY: 5,
+              event: { buttons: 1, preventDefault: () => {}, stopPropagation: () => {} },
+            });
+          drag(50);
+          drag(6);
+          click(6, 5);
+          await flushPromises();
+          expect(wrapper.vm.selectedNode?.id).toBe("service-a");
+          press(5, 5);
+          click(6, 5);
+          await flushPromises();
+          expect(wrapper.vm.selectedNode).toBeNull();
+          expect(wrapper.vm.showSidePanel).toBe(false);
+          expect(mockRoute.query).not.toHaveProperty("panelSvc");
+          expect(symbolPath(chart, "service-a").currentStates).not.toContain("sgRing");
+        } finally {
+          chart.dispose();
+        }
+      },
+    );
+
+    describe("a selection the graph stops drawing", () => {
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 320));
+      beforeEach(() => {
+        const follow = ({ query }: { query: Record<string, string> }) => {
+          mockRoute.query = query;
+        };
+        mockRouterPush.mockImplementation(follow);
+        mockRouterReplace.mockImplementation(follow);
+      });
+      const select = async (id: string) => {
+        const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === id);
+        wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+        await flushPromises();
+        expect(wrapper.vm.showSidePanel).toBe(true);
+      };
+      const expectClosed = async () => {
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        expect(mockRoute.query).not.toHaveProperty("panelSvc");
+        await settle();
+        expect(wrapper.vm.selectedNode).toBeNull();
+      };
+
+      it("closes for good when a filter hides the node, so clearing it does not reopen the panel", async () => {
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        await select("service-a");
+        await wrapper.get('[data-test="sg-legend-critical"]').trigger("click");
+        await flushPromises();
+        await expectClosed();
+        await wrapper.get('[data-test="sg-legend-clear"]').trigger("click");
+        await flushPromises();
+        expect(wrapper.vm.showSidePanel).toBe(false);
+      });
+
+      it("closes when Back leaves the panel entry", async () => {
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        await select("service-a");
+        mockRoute.query = {};
+        await flushPromises();
+        await expectClosed();
+      });
+
+      const withDatabase = () =>
+        vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+          data: {
+            nodes: [
+              { id: "caller" },
+              { id: "db1", service_type: "database" },
+              { id: "db2", service_type: "database" },
+            ],
+            edges: [
+              { from: "caller", to: "db1" },
+              { from: "caller", to: "db2" },
+            ],
+          },
+        } as any);
+
+      it("closes instead of moving to a namesake when a filter hides the selected spelling", async () => {
+        vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+          data: {
+            nodes: [
+              { id: "checkout", error_rate: 20 },
+              { id: "Checkout", error_rate: 0 },
+            ],
+            edges: [{ from: "checkout", to: "Checkout" }],
+          },
+        } as any);
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        await select("checkout");
+        expect(mockRoute.query).toMatchObject({ panelSvc: "checkout" });
+        await wrapper.get('[data-test="sg-legend-healthy"]').trigger("click");
+        await flushPromises();
+        expect(wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id)).toEqual(["Checkout"]);
+        await expectClosed();
+      });
+
+      it("closes when Show types hides the node's kind", async () => {
+        withDatabase();
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        wrapper.vm.setCollapseMode("expanded");
+        await select("db1");
+        wrapper.vm.toggleKindVisibility("database");
+        await flushPromises();
+        await expectClosed();
+      });
+
+      it("closes when the node folds into a collapsed group", async () => {
+        withDatabase();
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        wrapper.vm.setCollapseMode("expanded");
+        await select("db1");
+        wrapper.vm.setCollapseMode("collapsed");
+        await flushPromises();
+        await expectClosed();
+      });
+    });
+
+    it("counts matched entities against the whole inventory, whatever the collapse state", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+        data: {
+          nodes: [
+            { id: "caller", error_rate: 20 },
+            { id: "db1", service_type: "database", error_rate: 20 },
+            { id: "db2", service_type: "database", error_rate: 20 },
+            { id: "ok" },
+          ],
+          edges: [
+            { from: "caller", to: "db1" },
+            { from: "caller", to: "db2" },
+            { from: "caller", to: "ok" },
+          ],
+        },
+      } as any);
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const chip = () => wrapper.get('[data-test="service-graph-entity-count"]').text();
+      wrapper.vm.setCollapseMode("collapsed");
+      await wrapper.get('[data-test="sg-legend-critical"]').trigger("click");
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(2);
+      expect(chip()).toContain("3 / 4");
+      wrapper.vm.setCollapseMode("expanded");
+      await nextTick();
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(3);
+      expect(chip()).toContain("3 / 4");
+    });
+  });
+
+  // A real router on /traces with a second page, for history and page changes.
+  const withRouter = async (run: (router: Router) => Promise<void>) => {
+    const page = { render: () => null };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/traces", component: page },
+        { path: "/logs", component: page },
+      ],
+    });
+    realRouter.current = router;
+    try {
+      await router.push("/traces");
+      await run(router);
+    } finally {
+      realRouter.current = null;
+    }
+  };
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 320));
+
+  describe("Filters in the URL", () => {
+    const lastQuery = () => mockRouterReplace.mock.calls.at(-1)?.[0]?.query;
+
+    it("keeps a filter that hides the open panel's node, writing both in one query", async () => {
+      await withRouter(async (router) => {
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+        wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+        await flushPromises();
+        expect(router.currentRoute.value.query).toMatchObject({ panelSvc: "service-a" });
+        await wrapper.get('[data-test="sg-legend-critical"]').trigger("click");
+        await flushPromises();
+        expect(router.currentRoute.value.query).toEqual({ sgHealth: "critical" });
+        expect(wrapper.vm.showSidePanel).toBe(false);
+      });
+    });
+
+    it("restores valid filters from the URL and drops invalid values", async () => {
+      mockRoute.query = {
+        sgHealth: "critical,bogus,critical",
+        sgErrorsOnly: "yes",
+        sgSearch: " service-a ",
+        stream: "default",
+      };
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.selectedHealth).toEqual(["critical"]);
+      expect(wrapper.vm.errorsOnly).toBe(false);
+      expect(wrapper.vm.searchFilter).toBe("service-a");
+      expect(lastQuery()).toEqual({
+        sgHealth: "critical",
+        sgSearch: "service-a",
+        stream: "default",
+      });
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(0);
+    });
+
+    it("writes filter changes to the URL with replace and removes them when cleared", async () => {
+      mockRoute.query = { stream: "default" };
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(mockRouterReplace).not.toHaveBeenCalled();
+      await wrapper.get('[data-test="sg-legend-errors-only"]').trigger("click");
+      await wrapper.get('[data-test="sg-legend-warning"]').trigger("click");
+      await flushPromises();
+      expect(lastQuery()).toEqual({ stream: "default", sgHealth: "warning", sgErrorsOnly: "true" });
+      expect(mockRouterPush).not.toHaveBeenCalled();
+      mockRoute.query = lastQuery();
+      wrapper.vm.clearFilters();
+      await flushPromises();
+      expect(lastQuery()).toEqual({ stream: "default" });
+    });
+
+    it("rewrites invalid values the graph dropped, even when the filters already match", async () => {
+      mockRoute.query = { sgHealth: "healthy" };
+      wrapper = createWrapper();
+      await flushPromises();
+      mockRouterReplace.mockClear();
+      mockRoute.query = { sgHealth: "healthy,bogus", stream: "default" };
+      await flushPromises();
+      expect(lastQuery()).toEqual({ sgHealth: "healthy", stream: "default" });
+    });
+
+    it("reads a repeated key by its first value, the same way the link copy does", async () => {
+      mockRoute.query = { sgSearch: "db,api" };
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.searchFilter).toBe("db,api");
+      mockRoute.query = { sgSearch: ["db", "api"] } as any;
+      await flushPromises();
+      expect(wrapper.vm.searchFilter).toBe("db");
+      expect(wrapper.vm.searchInput).toBe("db");
+      expect(lastQuery()).toEqual({ sgSearch: "db" });
+    });
+
+    it("follows Back and Forward through filter and panel history entries", async () => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { render: () => null } }],
+      });
+      realRouter.current = router;
+      try {
+        await router.push("/");
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+        wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+        await flushPromises();
+        await wrapper.get('[data-test="sg-legend-errors-only"]').trigger("click");
+        await flushPromises();
+        expect(router.currentRoute.value.query).toMatchObject({
+          panelSvc: "service-a",
+          sgErrorsOnly: "true",
+        });
+        const replaced = vi.spyOn(router, "replace");
+
+        router.back();
+        await flushPromises();
+        expect(router.currentRoute.value.query.sgErrorsOnly).toBeUndefined();
+        expect(wrapper.vm.errorsOnly).toBe(false);
+        expect(wrapper.vm.showSidePanel).toBe(false);
+
+        router.forward();
+        await flushPromises();
+        expect(wrapper.vm.errorsOnly).toBe(true);
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        expect(replaced).not.toHaveBeenCalled();
+      } finally {
+        realRouter.current = null;
+      }
+    });
+  });
+
+  describe("Search box", () => {
+    const type = (value: string) =>
+      wrapper
+        .get('[data-test="service-graph-search-input"]')
+        .findComponent(OSearchInput)
+        .vm.$emit("update:modelValue", value);
+
+    it("applies a search once typing pauses and never rebuilds for the same text again", async () => {
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const passes: unknown[] = [];
+      const stop = watch(
+        () => wrapper.vm.filteredGraphData,
+        (value) => passes.push(value),
+        { flush: "sync" },
+      );
+      vi.useFakeTimers();
+      try {
+        type("service");
+        expect(passes).toHaveLength(0);
+        vi.advanceTimersByTime(300);
+        expect(passes).toHaveLength(1);
+        // A blur or a re-typed value repeats the text the graph already shows.
+        type("service");
+        type("service ");
+        vi.advanceTimersByTime(300);
+        expect(passes).toHaveLength(1);
+        type("");
+        expect(passes).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+        stop();
+      }
+    });
+
+    it("keeps a typed search through the graph's own health write and commits both", async () => {
+      await withRouter(async (router) => {
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        type("service-a");
+        await wrapper.get('[data-test="sg-legend-degraded"]').trigger("click");
+        await flushPromises();
+        expect(wrapper.vm.searchInput).toBe("service-a");
+        await pause();
+        await flushPromises();
+        expect(router.currentRoute.value.query).toEqual({
+          sgHealth: "degraded",
+          sgSearch: "service-a",
+        });
+        expect(wrapper.vm.searchFilter).toBe("service-a");
+      });
+    });
+
+    it("writes a typed search into the entry it was typed on before a node click pushes the panel", async () => {
+      await withRouter(async (router) => {
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        type("service");
+        const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+        wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+        await flushPromises();
+        expect(router.currentRoute.value.query).toMatchObject({
+          panelSvc: "service-a",
+          sgSearch: "service",
+        });
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        router.back();
+        await flushPromises();
+        expect(router.currentRoute.value.query).toEqual({ sgSearch: "service" });
+      });
+    });
+
+    it("drops a pending search on Back between entries with the same filters", async () => {
+      await withRouter(async (router) => {
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        const node = wrapper.vm.graphData.nodes.find((n: any) => n.id === "service-a");
+        wrapper.vm.handleNodeClick({ dataType: "node", data: node });
+        await flushPromises();
+        type("abandoned");
+        router.back();
+        await flushPromises();
+        expect(wrapper.vm.searchInput).toBe("");
+        await pause();
+        await flushPromises();
+        expect(router.currentRoute.value.query).toEqual({});
+        expect(wrapper.vm.searchFilter).toBe("");
+      });
+    });
+
+    it("never writes a pending search or panel change into another page's URL", async () => {
+      await withRouter(async (router) => {
+        wrapper = createWrapper({}, { vizType: "graph" }, { plugins: [router] });
+        await flushPromises();
+        type("service-a");
+        await router.push("/logs?panel=operations&panelSvc=ghost");
+        await pause();
+        await flushPromises();
+        expect(router.currentRoute.value.fullPath).toBe("/logs?panel=operations&panelSvc=ghost");
+      });
+    });
+
+    it("drops a pending search when the cached graph is deactivated", async () => {
+      const shown = ref(true);
+      const Host = defineComponent({
+        setup: () => () =>
+          h(KeepAlive, null, [shown.value ? h(ServiceGraph, { vizType: "graph" }) : h("div")]),
+      });
+      wrapper = createWrapper({}, {}, { component: Host });
+      await flushPromises();
+      wrapper
+        .findComponent(ServiceGraph)
+        .get('[data-test="service-graph-search-input"]')
+        .findComponent(OSearchInput)
+        .vm.$emit("update:modelValue", "service-a");
+      shown.value = false;
+      await nextTick();
+      await pause();
+      await flushPromises();
+      const written = mockRouterReplace.mock.calls.map(([arg]) => arg?.query?.sgSearch);
+      expect(written).not.toContain("service-a");
+    });
+
+    it("drops a search still waiting for its pause when Back changes the URL", async () => {
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        type("abandoned");
+        mockRoute.query = { sgHealth: "critical" };
+        await nextTick();
+        vi.advanceTimersByTime(300);
+        expect(wrapper.vm.searchFilter).toBe("");
+        expect(wrapper.vm.searchInput).toBe("");
+        expect(wrapper.vm.selectedHealth).toEqual(["critical"]);
+        const written = mockRouterReplace.mock.calls.map(([arg]) => arg?.query?.sgSearch);
+        expect(written).not.toContain("abandoned");
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -1710,8 +2398,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       // Component reads visualizationType from searchObj.meta — confirm it's accessible
       expect(wrapper.vm.searchObj.meta.serviceGraphVisualizationType).toBe("tree");
-      // chartData series uses adaptive layout:none for tree
-      expect(wrapper.vm.chartData.options.series[0].layout).toBe("none");
+      expect(wrapper.vm.chartData.options.series[0].layout).toBe("orthogonal");
     });
 
     it("should handle tree mode with empty graph data", async () => {
@@ -1781,7 +2468,8 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       renderer.vm.$emit("finished");
       expect(chart.dispatchAction).not.toHaveBeenCalled();
       expect(data.getItemLayout).toHaveBeenCalledTimes(2);
-      const move = zr.on.mock.calls.find(([event]) => event === "mousemove")![1];
+      // The tree tooltip's move handler comes after the pan tracker's.
+      const move = zr.on.mock.calls.findLast(([event]) => event === "mousemove")![1];
       move({ offsetX: 100, offsetY: 0, event: { buttons: 1 } });
       expect(group.transformCoordToLocal).not.toHaveBeenCalled();
       move({ offsetX: 100, offsetY: 0, event: { buttons: 0 } });
@@ -1809,7 +2497,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(dom.children).toHaveLength(0);
     });
 
-    it("uses canvas for large graphs while preserving animated SVG agent highlights", async () => {
+    it("renders on canvas at every size, including the Agent Graph", async () => {
       const nodes = Array.from({ length: 250 }, (_, i) => ({ id: String(i), label: String(i) }));
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
         data: { nodes, edges: [] },
@@ -1819,15 +2507,250 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       const renderer = () => wrapper.getComponent({ name: "ChartRenderer" }).props("renderType");
       expect(renderer()).toBe("canvas");
       await wrapper.setProps({ agentHighlight: true });
-      expect(renderer()).toBe("svg");
-      await wrapper.setProps({ agentHighlight: false });
-      wrapper.vm.searchFilter = "249";
-      wrapper.vm.applyFilters();
+      expect(renderer()).toBe("canvas");
+      wrapper.vm.setSearchFilter("249");
       await nextTick();
-      expect(renderer()).toBe("svg");
+      expect(renderer()).toBe("canvas");
     });
 
-    it("uses native adjacency emphasis without replacing links on large graph hover", async () => {
+    it("restyles hovered links from the rendered options, keeping their curvature", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: {
+          nodes: [{ id: "a" }, { id: "b" }, { id: "c" }],
+          edges: [
+            { from: "a", to: "b" },
+            { from: "b", to: "a" },
+            { from: "b", to: "c" },
+          ],
+        },
+      } as any);
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const zr = { on: vi.fn(), off: vi.fn() };
+      const chart = {
+        getDom: () => document.createElement("div"),
+        getZr: () => zr,
+        on: vi.fn(),
+        off: vi.fn(),
+        setOption: vi.fn(),
+      };
+      wrapper.vm.chartRendererRef = { chart };
+      wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+      const over = chart.on.mock.calls.filter(([event]) => event === "mouseover");
+      for (const [, handler] of over) handler({ dataType: "node", data: { id: "c" } });
+      const links = chart.setOption.mock.calls.at(-1)[0].series[0].links;
+      const style = (from: string, to: string) =>
+        links.find((link: any) => link.source === from && link.target === to).lineStyle;
+      expect(style("b", "c")).toMatchObject({ type: "dashed", opacity: 1 });
+      expect(style("a", "b")).toMatchObject({ type: "solid", opacity: 0.15 });
+      expect(Math.abs(style("a", "b").curveness)).toBe(0.2);
+    });
+
+    it("pauses graph label overlap while zooming and settles it once the wheel stops", async () => {
+      const nodes = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, requests: 1 }));
+      const edges = nodes.slice(1).map((n) => ({ from: "n0", to: n.id }));
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: { nodes, edges },
+      } as any);
+      mockSearchObj.meta.serviceGraphLayoutType = "force";
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const zr = { on: vi.fn(), off: vi.fn() };
+      const chart = {
+        getDom: () => document.createElement("div"),
+        getZr: () => zr,
+        on: vi.fn(),
+        off: vi.fn(),
+        setOption: vi.fn(),
+        updateLabelLayout: vi.fn(),
+      };
+      wrapper.vm.chartRendererRef = { chart };
+      vi.useFakeTimers();
+      try {
+        wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+        const roam = chart.on.mock.calls.find(([event]) => event === "graphroam")?.[1];
+        const layout = wrapper.vm.chartData.options.series[0].labelLayout;
+        expect(layout()).toEqual({ hideOverlap: true });
+        roam({ zoom: 1.2 });
+        roam({ zoom: 1.2 });
+        expect(layout()).toEqual({});
+        expect(chart.updateLabelLayout).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(100);
+        expect(layout()).toEqual({ hideOverlap: true });
+        expect(chart.updateLabelLayout).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    describe("label overlap during graph zoom", () => {
+      const denseGraph = () => {
+        const nodes = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, requests: 1 }));
+        const edges = nodes.slice(1).map((n) => ({ from: "n0", to: n.id }));
+        vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+          data: { nodes, edges },
+        } as any);
+        mockSearchObj.meta.serviceGraphLayoutType = "force";
+      };
+      const mockChart = () => ({
+        getDom: () => document.createElement("div"),
+        getZr: () => ({ on: vi.fn(), off: vi.fn() }),
+        on: vi.fn(),
+        off: vi.fn(),
+        setOption: vi.fn(),
+        dispatchAction: vi.fn(),
+        updateLabelLayout: vi.fn(),
+        isDisposed: vi.fn(() => false),
+      });
+      const roamOf = (chart: ReturnType<typeof mockChart>) =>
+        chart.on.mock.calls.find(([event]) => event === "graphroam")![1];
+
+      it("pauses overlap hiding through ECharts' own roam action and settles it after", async () => {
+        denseGraph();
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        const chart = echarts.init(null as any, null, {
+          renderer: "svg",
+          ssr: true,
+          width: 1200,
+          height: 700,
+        });
+        vi.useFakeTimers();
+        try {
+          const series = wrapper.vm.chartData.options.series[0];
+          const layout = vi.fn(series.labelLayout);
+          chart.setOption({
+            ...wrapper.vm.chartData.options,
+            series: [{ ...series, labelLayout: layout }],
+          });
+          // SSR charts have no DOM for the hover tooltip to attach to.
+          vi.spyOn(chart, "getDom").mockReturnValue(document.createElement("div"));
+          wrapper.vm.chartRendererRef = { chart };
+          wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+          const relayout = vi.spyOn(chart, "updateLabelLayout");
+          const zoom = () =>
+            chart.dispatchAction({
+              type: "graphRoam",
+              seriesIndex: 0,
+              zoom: 1.1,
+              originX: 600,
+              originY: 350,
+            });
+          zoom();
+          layout.mockClear();
+          zoom();
+          expect(layout).toHaveBeenCalled();
+          expect(layout.mock.results.every(({ value }) => Object.keys(value).length === 0)).toBe(
+            true,
+          );
+          expect(relayout).not.toHaveBeenCalled();
+          vi.advanceTimersByTime(100);
+          expect(relayout).toHaveBeenCalledTimes(1);
+          expect(layout.mock.results.at(-1)?.value).toEqual({ hideOverlap: true });
+        } finally {
+          vi.useRealTimers();
+          chart.dispose();
+        }
+      });
+
+      it("pauses the gate of the current options after a rebuild that keeps the chart", async () => {
+        denseGraph();
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        const chart = mockChart();
+        wrapper.vm.chartRendererRef = { chart };
+        wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+        await wrapper.setProps({ agentHighlight: true });
+        const layout = wrapper.vm.chartData.options.series[0].labelLayout;
+        vi.useFakeTimers();
+        try {
+          roamOf(chart)({ zoom: 1.2 });
+          expect(layout()).toEqual({});
+          vi.advanceTimersByTime(100);
+          expect(layout()).toEqual({ hideOverlap: true });
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("re-runs the focus label pass after zoom on a sparse graph with no overlap gate", async () => {
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        expect(wrapper.vm.chartData.labelOverlap).toBeUndefined();
+        const chart = mockChart();
+        wrapper.vm.chartRendererRef = { chart };
+        wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+        vi.mocked(restoreFocusLabels).mockClear();
+        vi.mocked(showFocusLabels).mockClear();
+        vi.useFakeTimers();
+        try {
+          roamOf(chart)({ zoom: 1.5 });
+          expect(showFocusLabels).not.toHaveBeenCalled();
+          vi.advanceTimersByTime(100);
+          expect(restoreFocusLabels).toHaveBeenCalledTimes(1);
+          expect(showFocusLabels).toHaveBeenCalledTimes(1);
+          expect(chart.updateLabelLayout).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("keeps the labels the focus pass hid across a resize, so the next pass puts them back", async () => {
+        wrapper = createWrapper({}, { vizType: "graph" });
+        await flushPromises();
+        const chart = { ...mockChart(), getWidth: vi.fn(() => 800), getHeight: () => 600 };
+        wrapper.vm.chartRendererRef = { chart };
+        const label = { attr: vi.fn() };
+        vi.mocked(showFocusLabels).mockImplementationOnce((_chart, _focus, labels) => {
+          labels.hidden.add(label);
+        });
+        const emitFinished = () =>
+          wrapper.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+        emitFinished();
+        chart.getWidth.mockReturnValue(900);
+        emitFinished();
+        expect(label.attr).toHaveBeenCalledWith("ignore", false);
+      });
+
+      it("drops pending label work when the chart is deactivated or disposed", async () => {
+        denseGraph();
+        const shown = ref(true);
+        const Host = defineComponent({
+          setup: () => () =>
+            h(KeepAlive, null, [shown.value ? h(ServiceGraph, { vizType: "graph" }) : h("div")]),
+        });
+        wrapper = createWrapper({}, {}, { component: Host });
+        await flushPromises();
+        const graph = wrapper.findComponent(ServiceGraph);
+        const emitFinished = () =>
+          graph.getComponent({ name: "ChartRenderer" }).vm.$emit("finished");
+        vi.useFakeTimers();
+        try {
+          const chart = mockChart();
+          (graph.vm as any).chartRendererRef = { chart };
+          emitFinished();
+          roamOf(chart)({ zoom: 1.2 });
+          shown.value = false;
+          await nextTick();
+          vi.advanceTimersByTime(100);
+          expect(chart.updateLabelLayout).not.toHaveBeenCalled();
+
+          shown.value = true;
+          await nextTick();
+          const next = mockChart();
+          (graph.vm as any).chartRendererRef = { chart: next };
+          emitFinished();
+          roamOf(next)({ zoom: 1.2 });
+          next.isDisposed.mockReturnValue(true);
+          vi.advanceTimersByTime(100);
+          expect(next.updateLabelLayout).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it("leaves large graph hover to the click focus, without dimming or replacing links", async () => {
       const nodes = Array.from({ length: 201 }, (_, i) => ({
         id: String(i),
         label: String(i),
@@ -1853,7 +2776,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       };
       wrapper.vm.chartRendererRef = { chart };
       renderer.vm.$emit("finished");
-      expect(wrapper.vm.chartData.options.series[0].emphasis.focus).toBe("adjacency");
+      expect(wrapper.vm.chartData.options.series[0].emphasis.focus).toBe("none");
       const handlers = chart.on.mock.calls.filter(([event]) => event === "mouseover");
       expect(handlers.length).toBeGreaterThan(0);
       for (const [, handler] of handlers) handler({ dataType: "node", data: nodes[0] });
@@ -1947,14 +2870,14 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       consoleWarn.mockRestore();
     });
 
-    it("should use adaptive layout:none in tree mode", async () => {
+    it("should use the orthogonal layout in tree mode", async () => {
       // beforeEach sets visualizationType = "tree" on mockSearchObj.meta
       wrapper = createWrapper();
       await flushPromises();
 
       const chartData = wrapper.vm.chartData;
       expect(chartData.options).toBeDefined();
-      expect(chartData.options.series[0].layout).toBe("none");
+      expect(chartData.options.series[0].layout).toBe("orthogonal");
     });
 
     it("should set tree bounds for horizontal layout", async () => {

@@ -26,11 +26,10 @@
       <!-- Search input (hidden when a parent renders it in its own toolbar). -->
       <div v-if="!hideSearchInput" data-test="service-graph-search-input">
         <OSearchInput
-          v-model="searchFilter"
+          :model-value="searchInput"
           class="w-56! max-lg:w-40!"
           :placeholder="t('traces.serviceGraph.searchPlaceholder')"
-          :debounce="300"
-          @update:model-value="applyFilters"
+          @update:model-value="onSearchInput"
           clearable
         />
       </div>
@@ -60,15 +59,16 @@
             size="xs"
             :aria-pressed="errorsOnly"
             :active="errorsOnly"
-            @click="errorsOnly = !errorsOnly"
+            @click="setErrorsOnly(!errorsOnly)"
           >
             {{ t("traces.serviceGraph.errorsOnly") }}
           </OButton>
           <OToggleGroup
-            v-model="selectedHealth"
+            :model-value="selectedHealth"
             type="multiple"
             :aria-label="t('traces.serviceGraph.borderColorMetric')"
             class="max-w-full overflow-x-auto"
+            @update:model-value="setSelectedHealth"
           >
             <OToggleGroupItem
               v-for="level in healthLevels"
@@ -127,11 +127,7 @@
               icon-right="expand-more"
             >
               <span v-if="lastRunAt !== null" class="text-text-secondary font-bold tabular-nums">
-                {{
-                  hasErrorFilter
-                    ? `${filteredGraphData.nodes.length} / ${totalEntities}`
-                    : totalEntities
-                }}
+                {{ hasErrorFilter ? `${matchedNodes.length} / ${totalEntities}` : totalEntities }}
               </span>
               <span class="text-text-body ms-1">{{ t("traces.serviceGraph.entities") }}</span>
             </OButton>
@@ -186,8 +182,7 @@
               {{ t("traces.serviceGraph.layout") }}
             </div>
             <OToggleGroup
-              :model-value="effectiveCollapseMode"
-              :disabled="hasErrorFilter"
+              :model-value="collapseMode"
               class="w-full"
               @update:model-value="(v) => setCollapseMode(v as 'auto' | 'expanded' | 'collapsed')"
             >
@@ -313,14 +308,16 @@
               />
             </div>
             <div v-else ref="graphContainerRef" class="relative h-full overflow-hidden">
+              <!-- The chart options read the container size, so building them before it mounts converts twice. -->
               <ChartRenderer
+                v-if="graphContainerRef"
                 ref="chartRendererRef"
                 data-test="service-graph-chart"
                 :data="chartData"
-                :key="`${chartKey}-${renderType}`"
-                :render-type="renderType"
+                :key="chartKey"
                 :select-data-zoom="false"
                 @finished="onChartFinished"
+                @painted="onChartFinished"
                 class="h-full"
                 @click="handleNodeClick"
               />
@@ -389,13 +386,18 @@
 import {
   defineComponent,
   ref,
+  shallowRef,
+  markRaw,
   onMounted,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   computed,
   watch,
   nextTick,
   type PropType,
 } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { debounce } from "lodash-es";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
@@ -407,13 +409,32 @@ import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
-  serviceGraphRenderer,
+  serviceGraphFocusIds,
+  serviceGraphNodeImage,
+  SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES,
+  type LabelOverlapGate,
+  type ServiceGraphFocusIds,
 } from "@/utils/traces/convertTraceData";
+import { onIconsRasterized } from "@/utils/traces/serviceIconRaster";
+import {
+  drawServiceGraphFocus,
+  NO_FOCUS,
+  restoreFocusLabels,
+  showFocusLabels,
+  swapNodeImages,
+  type FocusLabels,
+} from "@/utils/traces/serviceGraphSelection";
+import { isPendingRouteQuery, replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
 import {
   serviceHealthFromErrorRate,
   serviceNodeErrorRate,
   type ServiceHealthStatus,
 } from "@/utils/traces/serviceHealth";
+import {
+  readServiceGraphFilterQuery,
+  toHealthLevels,
+  writeServiceGraphFilterQuery,
+} from "@/utils/traces/serviceGraphFilterQuery";
 import {
   applyGraphCollapse,
   GROUP_PREFIX,
@@ -500,10 +521,7 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
-    // Agent-node highlighting (indigo tint, larger size, radar-ping halo) is a
-    // treatment for the dedicated Agent Graph page ONLY. On the regular Service
-    // Graph tab agents are rendered like any other node. The Agent Graph page
-    // sets this true; every other mount leaves it false.
+    // Only the Agent Graph page tints, enlarges and rings agents; elsewhere they look like any node.
     agentHighlight: {
       type: Boolean,
       default: false,
@@ -592,7 +610,16 @@ export default defineComponent({
     // Node side panel state
     const selectedNode = ref<any>(null);
     const showSidePanel = ref(false);
+    // The selection outlives the panel's close animation, unless another node opens it meanwhile.
+    const hideSidePanel = () => {
+      showSidePanel.value = false;
+      setTimeout(() => {
+        if (!showSidePanel.value) selectedNode.value = null;
+      }, 300);
+    };
     const panelRoute = useServicePanelRoute();
+    // The node whose panel entry is still being pushed.
+    let openingId: string | undefined;
     // Stored relative start/end go stale, so "now" is resolved on each call.
     const effectiveTimeRange = () =>
       props.timeRange && props.timeRange.startTime && props.timeRange.endTime
@@ -604,9 +631,19 @@ export default defineComponent({
     const chartRendererRef = ref<any>(null);
     const graphContainerRef = ref<HTMLElement | null>(null);
 
-    const searchFilter = ref("");
-    const selectedHealth = ref<ServiceHealthStatus[]>([]);
-    const errorsOnly = ref(false);
+    const route = useRoute();
+    const router = useRouter();
+    // A cached graph keeps its watchers, so it reads and writes the URL only while shown on its own page.
+    const graphPath = route.path;
+    const active = ref(true);
+    const onGraphRoute = () => active.value && route.path === graphPath;
+    // A shared or reloaded link reopens with the same filters; invalid values are dropped.
+    const urlFilters = readServiceGraphFilterQuery(route.query);
+    const searchFilter = ref(urlFilters.search);
+    // What the search box shows; it reaches searchFilter once typing pauses.
+    const searchInput = ref(urlFilters.search);
+    const selectedHealth = ref<ServiceHealthStatus[]>(urlFilters.health);
+    const errorsOnly = ref(urlFilters.errorsOnly);
     const hasErrorFilter = computed(() => errorsOnly.value || selectedHealth.value.length > 0);
 
     // Stream filter — an external `streamFilter` prop (Agent Graph page) wins;
@@ -643,26 +680,38 @@ export default defineComponent({
     );
     const availableStreams = ref<string[]>([]);
 
-    const graphData = ref<any>({
+    // Replaced wholesale on every load or filter, so deep reactivity only adds proxy cost.
+    const graphData = shallowRef<any>({
       nodes: [],
       edges: [],
     });
 
-    const filteredGraphData = ref<any>({
+    const filteredGraphData = shallowRef<any>({
       nodes: [],
       edges: [],
     });
 
-    // A refreshed deep link arrives before the graph nodes load, so the panel opens once its node appears.
+    // Services that pass the health, error and search filters, before collapse folds any of them.
+    const matchedNodes = shallowRef<GNode[]>([]);
+
+    // The panel follows the URL and the drawn graph: a deep link opens once its node loads, and Back,
+    // a filter, a hidden kind or a collapsed group that removes the node closes it.
     watch(
-      () => [panelRoute.state.value, graphData.value.nodes] as const,
-      ([state, nodes]) => {
-        if (!state.open) {
-          showSidePanel.value = false;
+      () => [panelRoute.state.value, filteredGraphData.value, active.value] as const,
+      ([state, drawn]) => {
+        if (!onGraphRoute()) return;
+        // The exact spelling wins over a folded one, so a hidden node never hands its panel to a namesake.
+        const named = state.open ? panelRoute.find(graphData.value.nodes as GNode[]) : undefined;
+        const node = named && (drawn.nodes as GNode[]).some((n) => n.id === named.id) && named;
+        if (!node) {
+          // Dropping the key keeps a later filter change from reopening a panel the user saw close.
+          if (state.open && graphData.value.nodes.length) void panelRoute.close();
+          // A clicked node waits here for its panel entry to land.
+          if (selectedNode.value && (state.open || openingId !== selectedNode.value.id))
+            hideSidePanel();
           return;
         }
-        const node = panelRoute.find(nodes);
-        if (node && (!showSidePanel.value || selectedNode.value?.id !== node.id)) {
+        if (!showSidePanel.value || selectedNode.value?.id !== node.id) {
           selectedNode.value = node;
           showSidePanel.value = true;
         }
@@ -675,10 +724,6 @@ export default defineComponent({
     // overview stays readable. Users can drill into a kind, hide a kind, or
     // override the mode. Services are never collapsed.
     const collapseMode = ref<"auto" | "expanded" | "collapsed">("auto");
-    // A group average can hide the individual errors the user selected.
-    const effectiveCollapseMode = computed(() =>
-      hasErrorFilter.value ? "expanded" : collapseMode.value,
-    );
     const collapseThreshold = ref(40);
     // Per-KIND expand (whole-kind drill-in, e.g. from a future "expand all
     // externals" control) and per-GROUP expand (one caller's boundary, by its
@@ -831,51 +876,23 @@ export default defineComponent({
 
     const { chartKey, zoomIn, zoomOut, fitToScreen } = useChartZoom(
       () => chartRendererRef.value?.chart,
-      () => {
-        lastChartOptions = null;
-      },
-    );
-
-    // Non-reactive memo to prevent unnecessary recreation for graph view.
-    // Kept as a plain variable so writes are not reactive side effects.
-    let lastChartOptions: { key: number; data: any } | null = null;
-
-    const renderType = computed(() =>
-      serviceGraphRenderer(filteredGraphData.value.nodes.length, props.agentHighlight),
     );
 
     const chartData = computed(() => {
       if (!filteredGraphData.value.nodes.length) {
-        return { options: {}, notMerge: true };
+        return {
+          options: {} as any,
+          notMerge: true,
+          labelOverlap: undefined,
+        };
       }
 
       const vizType = resolvedVizType.value;
       const layoutType = resolvedLayoutType.value;
+      // Fit-to-screen bumps chartKey; re-reading the container size there re-fits a resized panel.
+      void chartKey.value;
 
-      // Don't use cache if filters are active (search filter)
-      const hasActiveFilters = searchFilter.value?.trim();
-
-      // Use cached options if chartKey hasn't changed (prevents double rendering)
-      // BUT only if no filters are active and no new baselines have arrived
-      if (
-        vizType === "graph" &&
-        lastChartOptions &&
-        chartKey.value === lastChartOptions.key &&
-        !hasActiveFilters
-      ) {
-        return {
-          options: lastChartOptions.data.options,
-          // Full-replace even on a cache hit: graph uses fixed node positions,
-          // so replacing re-renders at the same coordinates (no jump) while
-          // never leaving a stale wrong-type series behind. Consistent with the
-          // fresh-compute path below.
-          notMerge: true,
-          lazyUpdate: true,
-          silent: true,
-        };
-      }
-
-      const newOptions =
+      const newOptions: { options: any; labelOverlap?: LabelOverlapGate } =
         vizType === "tree"
           ? convertServiceGraphToTree(
               filteredGraphData.value,
@@ -885,8 +902,10 @@ export default defineComponent({
               // label font + node size to the fit-to-view compression, keeping
               // labels from overlapping on tall (many-leaf) graphs.
               graphContainerRef.value?.clientHeight || 700,
-              // Agent highlighting (tint/size/ping) only on the Agent Graph page.
+              // Agent highlighting (tint/size/halo) only on the Agent Graph page.
               props.agentHighlight,
+              undefined,
+              true,
             )
           : convertServiceGraphToNetwork(
               filteredGraphData.value,
@@ -898,96 +917,59 @@ export default defineComponent({
               undefined,
               graphContainerRef.value?.clientWidth || 1200,
               graphContainerRef.value?.clientHeight || 700,
-              // Agent highlighting (tint/size/ping) only on the Agent Graph page.
+              // Agent highlighting (tint/size/halo) only on the Agent Graph page.
               props.agentHighlight,
+              true,
             );
 
-      // Cache the options for graph view
-      // BUT only if no filters are active (to avoid caching filtered states)
-      if (vizType === "graph" && !hasActiveFilters) {
-        lastChartOptions = {
-          key: chartKey.value,
-          data: newOptions,
-        };
-      } else if (hasActiveFilters) {
-        // Clear cache when filtering to ensure fresh render on filter removal
-        lastChartOptions = null;
-      }
-
       return {
-        ...newOptions,
-        // Always full-replace. ECharts cannot swap a series TYPE via a merge, so
-        // a merge leaves the previous `tree` series in place and Graph View
-        // renders blank after a tree→graph switch. Both views use fixed node
-        // positions (tree: computeTreeLayout; graph: layered layout with explicit
-        // x/y), so a replace re-renders at the same coordinates — no zoom/pan
-        // jump — while guaranteeing the series swaps.
+        // Read-only for ECharts; markRaw keeps Vue from walking thousands of nodes.
+        options: markRaw(newOptions.options),
+        labelOverlap: newOptions.labelOverlap,
+        // A merge cannot swap the series type (tree <-> graph), so a rebuild replaces the options.
         notMerge: true,
         lazyUpdate: true, // Prevent viewport reset when only styles change
         silent: true, // Disable animations during update to prevent position jumps
       };
     });
 
-    // Use ECharts select action to persistently highlight selected node
-    watch(
-      () => selectedNode.value?.id,
-      async (newId, oldId) => {
-        await nextTick();
+    // The selection is drawn on the live chart's elements, never into the options, so a click
+    // restyles only the nodes and edges whose focus changes and keeps the user's pan and zoom.
+    let drawnFocus: ServiceGraphFocusIds = NO_FOCUS;
+    // The series data drawnFocus is on; dropped with the chart, so a cached graph keeps no disposed chart alive.
+    let focusData: object | undefined;
+    const focusLabels: FocusLabels = { hidden: new Set(), shown: new Set() };
 
-        if (!chartRendererRef.value?.chart) {
-          return;
-        }
+    const liveChart = () => {
+      const chart = chartRendererRef.value?.chart;
+      return chart && !chart.isDisposed?.() ? chart : undefined;
+    };
 
-        const chart = chartRendererRef.value.chart;
+    const drawFocus = () => {
+      const chart = liveChart();
+      const series = chartData.value.options.series?.[0];
+      if (!chart || !series) return;
+      const seriesData = chart.getModel?.()?.getSeriesByIndex(0)?.getData();
+      // ECharts may reuse elements, focus states included, across new data, so then all are restyled.
+      const fresh = !seriesData || focusData !== seriesData;
+      const next = serviceGraphFocusIds(series, selectedNode.value?.id);
+      drawServiceGraphFocus(chart, fresh ? undefined : drawnFocus, next, (item) =>
+        serviceGraphNodeImage(item.nodeIcon, isDark.value, true),
+      );
+      drawnFocus = next;
+      focusData = seriesData;
+      showFocusLabels(chart, next, focusLabels);
+    };
 
-        // Unselect the old node (if any)
-        if (oldId) {
-          chart.dispatchAction({
-            type: "unselect",
-            seriesIndex: 0,
-            name: oldId,
-          });
-        }
-
-        // Select the new node (if any)
-        if (newId) {
-          chart.dispatchAction({
-            type: "select",
-            seriesIndex: 0,
-            name: newId,
-          });
-        }
-      },
-      { flush: "post" },
-    );
-
-    // Watch for theme changes and re-apply selection
-    watch(
-      () => store.state.theme,
-      async () => {
-        // Increment chartKey to force regeneration with new theme colors
-        chartKey.value++;
-
-        // Save the current selected node ID (in case it changes during the delay)
-        const nodeIdToReselect = selectedNode.value?.id;
-
-        // Use setTimeout to wait for chart to be fully regenerated after theme change
-        setTimeout(() => {
-          if (!chartRendererRef.value?.chart || !nodeIdToReselect) {
-            return;
-          }
-
-          const chart = chartRendererRef.value.chart;
-
-          // Re-apply node selection
-          chart.dispatchAction({
-            type: "select",
-            seriesIndex: 0,
-            name: nodeIdToReselect,
-          });
-        }, 500); // 500ms delay to ensure chart has fully regenerated
-      },
-    );
+    watch(() => selectedNode.value?.id as string | undefined, drawFocus);
+    // New bitmaps replace only the images of the nodes that use them, keeping the user's pan and zoom.
+    const stopIconListener = onIconsRasterized(() => {
+      const chart = liveChart();
+      if (!chart) return;
+      swapNodeImages(chart, drawnFocus.selected, (item, selected) =>
+        serviceGraphNodeImage(item.nodeIcon, isDark.value, selected),
+      );
+    });
 
     // Watch for stream filter changes and restore chart viewport
     watch(
@@ -1010,53 +992,25 @@ export default defineComponent({
       },
     );
 
-    // --- Graph view: flowing edge animation on node hover ---
-    //
-    // ECharts' emphasis.lineStyle only fires on direct edge hover, NOT when a
-    // connected node is hovered. We handle it explicitly: on node mouseover we
-    // call setOption to switch adjacent edges to dashed (→ CSS animation fires),
-    // on mouseout we restore them to solid.
-    //
-    // We replicate the same edge deduplication used in convertServiceGraphToNetwork
-    // so the links array index order matches ECharts' internal data array.
+    // ECharts' emphasis.lineStyle fires on direct edge hover only, never for a hovered node,
+    // so node hover dashes the adjacent links itself.
     const updateEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
       if (!chart) return;
 
       // Tree view: emphasis.focus:'relative' in the series config handles dimming natively.
-      // No manual dispatch needed — ECharts triggers it on mouseover automatically.
       if (resolvedVizType.value !== "graph") return;
+      if (filteredGraphData.value.nodes.length > SERVICE_GRAPH_HOVER_FOCUS_MAX_NODES) return;
 
-      const rawEdges: any[] = filteredGraphData.value.edges || [];
-      // Native adjacency emphasis already highlights the neighborhood without rebuilding every link.
-      if (
-        rawEdges.length > collapseThreshold.value ||
-        filteredGraphData.value.nodes.length > collapseThreshold.value
-      )
-        return;
-
-      // Deduplicate exactly as convertServiceGraphToNetwork does
-      const edgeMap = new Map<string, any>();
-      rawEdges.forEach((edge: any) => {
-        const key = `${edge.from}|||${edge.to}`;
-        if (
-          !edgeMap.has(key) ||
-          (edge.total_requests || 0) > (edgeMap.get(key).total_requests || 0)
-        ) {
-          edgeMap.set(key, edge);
-        }
-      });
-
-      const updatedLinks = Array.from(edgeMap.values()).map((edge: any) => {
+      const links: any[] = chartData.value.options.series?.[0]?.links ?? [];
+      const updatedLinks = links.map((link) => {
         const isAdj =
-          hoveredNodeId !== null && (edge.from === hoveredNodeId || edge.to === hoveredNodeId);
+          hoveredNodeId !== null &&
+          (link.source === hoveredNodeId || link.target === hoveredNodeId);
         return {
-          source: edge.from,
-          target: edge.to,
-          // Preserve tooltip suppression so ECharts merge doesn't re-enable native edge tooltip
-          tooltip: { show: false },
+          ...link,
           lineStyle: {
-            width: 4,
+            ...link.lineStyle,
             type: isAdj ? "dashed" : "solid",
             opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : 0.6,
           },
@@ -1148,16 +1102,6 @@ export default defineComponent({
           if (parentName && childName) bezierEdges.push({ shape: el.shape, childName, parentName });
         }
       }
-
-      // NOTE: the agent "radar ping" halo is NOT drawn here. It is baked into
-      // each agent node's own symbol SVG (see getServiceIconDataUrl) as native
-      // SMIL <animate> rings — the graph renders in SVG mode, so they animate.
-      // Doing it in the symbol (rather than an ECharts `graphic` overlay) keeps
-      // the halo perfectly centred on the node and moving/zooming with it; the
-      // overlay approach drifted because `graphic` lives outside the roam
-      // (pan/zoom) transform applied to the series group.
-
-      // Use imported helper functions for testability
 
       // Position and show the tooltip at mouse coords
       const positionTooltip = (mouseX: number, mouseY: number) => {
@@ -1355,12 +1299,46 @@ export default defineComponent({
         hideTooltip();
       };
 
-      // ECharts updates overlapping labels automatically on graph zoom, but skips tree zoom.
-      const refreshLabels = debounce(() => chart.updateLabelLayout(), 100);
-      const onTreeRoam = (event: { zoom?: number }) => {
-        if (event.zoom) refreshLabels();
+      // Tree zoom never relayouts labels and graph zoom does it every tick, so both settle
+      // label overlap once the wheel stops. The gate is read per event: a rebuild replaces it.
+      const labelOverlap = (): LabelOverlapGate | undefined => chartData.value.labelOverlap;
+      const hidesOverlap = data ? !!data.hostModel.get("labelLayout")?.hideOverlap : false;
+      const refreshLabels = debounce(() => {
+        const gate = labelOverlap();
+        gate?.resume();
+        if (chart.isDisposed?.()) return;
+        // Labels the focus pass hid come back first, or a sparse chart would keep them hidden.
+        restoreFocusLabels(focusLabels);
+        if (gate || hidesOverlap) chart.updateLabelLayout();
+        showFocusLabels(chart, drawnFocus, focusLabels);
+      }, 100);
+      const onRoam = (event: { zoom?: number }) => {
+        if (!event.zoom) return;
+        labelOverlap()?.pause();
+        refreshLabels();
       };
-      if (data?.hostModel.get("labelLayout")?.hideOverlap) chart.on("treeroam", onTreeRoam);
+      chart.on(data ? "treeroam" : "graphroam", onRoam);
+      // A click that ends a pan never deselects, even when the pan came back to where it started.
+      let pressedAt: [number, number] | undefined;
+      let panned = false;
+      const onPress = (e: any) => {
+        pressedAt = [e.offsetX, e.offsetY];
+        panned = false;
+      };
+      const onDrag = (e: any) => {
+        if (pressedAt && Math.hypot(e.offsetX - pressedAt[0], e.offsetY - pressedAt[1]) >= 3)
+          panned = true;
+      };
+      const onBlankClick = (e: any) => {
+        onDrag(e);
+        const blank = !e.target && !panned;
+        pressedAt = undefined;
+        panned = false;
+        if (blank) deselectNode();
+      };
+      zr.on("mousedown", onPress);
+      zr.on("mousemove", onDrag);
+      zr.on("click", onBlankClick);
       if (data) zr.on("mousemove", onMouseMove);
       zr.on("globalout", onGlobalOut);
       zr.on("mousewheel", onGlobalOut);
@@ -1411,8 +1389,15 @@ export default defineComponent({
       chart.on("mouseout", onNodeMouseout);
 
       return () => {
-        chart.off("treeroam", onTreeRoam);
         refreshLabels.cancel();
+        labelOverlap()?.resume();
+        if (hideTimer) clearTimeout(hideTimer);
+        tooltipEl.remove();
+        if (chart.isDisposed?.()) return;
+        chart.off(data ? "treeroam" : "graphroam", onRoam);
+        zr.off("mousedown", onPress);
+        zr.off("mousemove", onDrag);
+        zr.off("click", onBlankClick);
         if (data) zr.off("mousemove", onMouseMove);
         zr.off("globalout", onGlobalOut);
         zr.off("mousewheel", onGlobalOut);
@@ -1421,8 +1406,6 @@ export default defineComponent({
         chart.off("mouseout", onEChartsEdgeMouseout);
         chart.off("mouseover", onNodeMouseover);
         chart.off("mouseout", onNodeMouseout);
-        if (hideTimer) clearTimeout(hideTimer);
-        tooltipEl.remove();
       };
     };
 
@@ -1437,35 +1420,52 @@ export default defineComponent({
       edgeTooltipCleanup = undefined;
       tooltipChart = tooltipData = undefined;
     };
-
-    const onChartFinished = () => {
-      const chart = chartRendererRef.value?.chart;
-      if (!chart || !filteredGraphData.value.nodes.length) return;
-      const data =
-        resolvedVizType.value === "tree" ? chart.getModel()?.getSeriesByIndex(0)?.getData() : null;
-      const width = chart.getWidth?.();
-      const height = chart.getHeight?.();
-      if (
-        chart === tooltipChart &&
-        data === tooltipData &&
-        width === tooltipWidth &&
-        height === tooltipHeight
-      )
-        return;
-
+    // Puts back the labels the focus pass changed before their chart or data goes.
+    const releaseFocus = () => {
       clearTooltips();
-      edgeTooltipCleanup = setupTreeEdgeTooltips(chart, data);
-      tooltipChart = chart;
-      tooltipData = data;
-      tooltipWidth = width;
-      tooltipHeight = height;
+      restoreFocusLabels(focusLabels);
+      focusData = undefined;
     };
 
-    watch([chartRendererRef, filteredGraphData], clearTooltips);
+    const onChartFinished = () => {
+      const chart = liveChart();
+      if (!chart || !filteredGraphData.value.nodes.length) return;
+      const seriesData = chart.getModel?.()?.getSeriesByIndex(0)?.getData();
+      const data = resolvedVizType.value === "tree" ? seriesData : null;
+      const width = chart.getWidth?.();
+      const height = chart.getHeight?.();
+      const resized = width !== tooltipWidth || height !== tooltipHeight;
+      if (chart !== tooltipChart || data !== tooltipData || resized) {
+        clearTooltips();
+        edgeTooltipCleanup = setupTreeEdgeTooltips(chart, data);
+        tooltipChart = chart;
+        tooltipData = data;
+        tooltipWidth = width;
+        tooltipHeight = height;
+      }
+      // Every render with new data or a new size re-runs overlap hiding, so the focus is redrawn.
+      if (focusData !== seriesData) drawFocus();
+      else if (resized) showFocusLabels(chart, drawnFocus, focusLabels);
+    };
+
+    watch([chartRendererRef, filteredGraphData], releaseFocus);
+    // ChartRenderer disposes its chart on deactivation, so pending label and search work must not outlive it.
+    onDeactivated(() => {
+      active.value = false;
+      applySearch.cancel();
+      releaseFocus();
+    });
+    onActivated(() => {
+      if (active.value) return;
+      active.value = true;
+      if (route.path === graphPath) followRoute(false);
+    });
     let unmounted = false;
     onBeforeUnmount(() => {
       unmounted = true;
-      clearTooltips();
+      applySearch.cancel();
+      releaseFocus();
+      stopIconListener();
     });
 
     // A relative range keys on its period, so re-stamping "now" alone never forces a second load.
@@ -1491,8 +1491,6 @@ export default defineComponent({
       loading.value = true;
       error.value = null;
 
-      // Clear cache to force chart regeneration with fresh data
-      lastChartOptions = null;
       chartKey.value++;
       try {
         const orgId = store.state.selectedOrganization.identifier;
@@ -1542,11 +1540,8 @@ export default defineComponent({
             connection_type: e.connection_type ?? undefined,
           }));
 
-        // Deterministic order. The backend does not guarantee node/edge order,
-        // and the layouts (computeTreeLayout Y-slots, computeForceLayout seed)
-        // are order-sensitive — so without this, the SAME topology renders a
-        // DIFFERENT graph each fetch. Sort nodes by id and edges by (from,to) so
-        // an identical topology always produces an identical graph.
+        // The backend does not guarantee order and every layout is order-sensitive, so sorting keeps
+        // an identical topology from rendering as a different graph on each fetch.
         nodes.sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
         edges.sort((a: any, b: any) => {
           const f = String(a.from ?? "").localeCompare(String(b.from ?? ""));
@@ -1619,9 +1614,10 @@ export default defineComponent({
     };
 
     const applyFilters = () => {
-      // ECharts can retain stale edges when a filtered tree loses branches, even with notMerge.
-      if (!loading.value && resolvedVizType.value === "tree") chartKey.value++;
-      lastChartOptions = null;
+      // ECharts can retain stale edges when a filtered tree loses branches, even with notMerge;
+      // clearing drops the old tree in place, without remounting the chart.
+      if (!loading.value && resolvedVizType.value === "tree")
+        chartRendererRef.value?.chart?.clear();
       let nodes: GNode[] = graphData.value.nodes;
       let edges: GEdge[] = graphData.value.edges;
 
@@ -1655,13 +1651,14 @@ export default defineComponent({
         ]);
         nodes = nodes.filter((n) => usedNodeIds.has(n.id));
       }
+      matchedNodes.value = nodes;
 
       // Adaptive collapse: fold large dependency fan-outs into boundary nodes,
       // drop hidden kinds, honoring the current mode/expand/hide state.
       filteredGraphData.value = applyGraphCollapse(
         { nodes, edges },
         {
-          mode: effectiveCollapseMode.value,
+          mode: collapseMode.value,
           expandedKinds: expandedKinds.value,
           expandedGroups: expandedGroups.value,
           hiddenKinds: hiddenKinds.value,
@@ -1670,31 +1667,91 @@ export default defineComponent({
       );
     };
 
-    watch([errorsOnly, selectedHealth], applyFilters);
+    const setErrorsOnly = (value: boolean) => {
+      errorsOnly.value = value;
+      applyFilters();
+    };
+
+    const setSelectedHealth = (value: unknown) => {
+      selectedHealth.value = toHealthLevels(value);
+      applyFilters();
+    };
 
     const clearErrorFilter = () => {
       errorsOnly.value = false;
       selectedHealth.value = [];
+      applyFilters();
+    };
+
+    // Applies a search once its effective text changes, so a repeated value never rebuilds the graph.
+    const commitSearch = (value: string): Promise<void> | undefined => {
+      applySearch.cancel();
+      searchInput.value = value;
+      if (value.trim() === searchFilter.value.trim()) return undefined;
+      searchFilter.value = value;
+      applyFilters();
+      return writeFilterQuery();
+    };
+    const applySearch = debounce(commitSearch, 300);
+    const onSearchInput = (value: string | number | null | undefined) => {
+      searchInput.value = String(value ?? "");
+      if (searchInput.value) applySearch(searchInput.value);
+      else commitSearch("");
     };
 
     const clearFilters = () => {
-      searchFilter.value = "";
-      hiddenKinds.value.clear();
-      clearErrorFilter();
+      applySearch.cancel();
+      searchInput.value = searchFilter.value = "";
+      hiddenKinds.value = new Set();
+      errorsOnly.value = false;
+      selectedHealth.value = [];
+      applyFilters();
     };
 
-    // Watch resolved viz/layout state changes (SearchBar toolbar for the Traces
-    // Service Graph tab, or the Agent Graph page's own selector via props).
+    const writeFilterQuery = (): Promise<void> | undefined => {
+      if (!onGraphRoute()) return undefined;
+      return replaceRouteQuery(router, route, (query) =>
+        writeServiceGraphFilterQuery(query, {
+          health: selectedHealth.value,
+          errorsOnly: errorsOnly.value,
+          search: searchFilter.value,
+        }),
+      );
+    };
+    watch([selectedHealth, errorsOnly, searchFilter], writeFilterQuery, { immediate: true });
+
+    // The graph follows the URL that Back, Forward or another writer leaves.
+    const followRoute = (own: boolean) => {
+      const next = readServiceGraphFilterQuery(route.query);
+      // Invalid or repeated values are rewritten to the form the graph shows.
+      void replaceRouteQuery(router, route, (query) => writeServiceGraphFilterQuery(query, next));
+      if (!own) {
+        // A search still waiting for its pause belongs to the entry the user left.
+        applySearch.cancel();
+        searchInput.value =
+          searchFilter.value.trim() === next.search ? searchFilter.value : next.search;
+      }
+      if (
+        next.errorsOnly === errorsOnly.value &&
+        next.search === searchFilter.value.trim() &&
+        next.health.join() === selectedHealth.value.join()
+      )
+        return;
+      errorsOnly.value = next.errorsOnly;
+      searchFilter.value = next.search;
+      selectedHealth.value = next.health;
+      applyFilters();
+    };
     watch(
-      () => resolvedVizType.value,
+      () => route.query,
       () => {
-        // Only clear the cache — do NOT bump chartKey (that would recreate the
-        // ChartRenderer and replay the tree expand animation). The clean series
-        // swap comes from chartData rendering with notMerge:true (full replace),
-        // which lets a `type:"tree"` series be replaced by a `type:"graph"` one
-        // (and vice-versa) — a merge cannot swap series types.
-        lastChartOptions = null;
+        // A write through replaceRouteQuery keeps a typed draft; Back, Forward and other navigation drop it,
+        // even to equal filters.
+        if (onGraphRoute()) followRoute(isPendingRouteQuery(route));
+        else applySearch.cancel();
       },
+      // Synchronous, so a local edit made later in the same tick is never overwritten by this URL.
+      { flush: "sync" },
     );
 
     watch(
@@ -1780,18 +1837,9 @@ export default defineComponent({
       if (params.dataType === "node" && params.data) {
         // Check if clicking the same node - if so, close the panel
         if (selectedNode.value && selectedNode.value.id === params.data.id) {
-          if (panelRoute.state.value.open) void panelRoute.close();
-          showSidePanel.value = false;
-          selectedNode.value = null;
+          deselectNode();
         } else {
-          selectedNode.value = params.data;
-          showSidePanel.value = true;
-          void panelRoute.open(
-            params.data.name || params.data.label || params.data.id,
-            params.data.where_key || "",
-            "operations",
-            params.data.service_type || "",
-          );
+          void openPanel(params.data);
         }
       }
       // For tree visualization, check if it's a tree node
@@ -1804,18 +1852,9 @@ export default defineComponent({
         if (nodeData) {
           // Check if clicking the same node - if so, close the panel
           if (selectedNode.value && selectedNode.value.id === nodeData.id) {
-            if (panelRoute.state.value.open) void panelRoute.close();
-            showSidePanel.value = false;
-            selectedNode.value = null;
+            deselectNode();
           } else {
-            selectedNode.value = nodeData;
-            showSidePanel.value = true;
-            void panelRoute.open(
-              nodeData.name || nodeData.label || nodeData.id,
-              nodeData.where_key || "",
-              "operations",
-              nodeData.service_type || "",
-            );
+            void openPanel(nodeData);
           }
         } else {
           console.warn("[ServiceGraph] Could not find node data for:", params.data.name);
@@ -1823,13 +1862,36 @@ export default defineComponent({
       }
     };
 
-    const handleCloseSidePanel = () => {
+    const openPanel = async (node: any) => {
+      selectedNode.value = node;
+      showSidePanel.value = true;
+      const id = node.id;
+      openingId = id;
+      try {
+        // A typed search lands in the entry it was typed on, before the panel entry is pushed.
+        await applySearch.flush();
+        if (selectedNode.value?.id !== id) return;
+        await panelRoute.open(
+          node.name || node.label || node.id,
+          node.where_key || "",
+          "operations",
+          node.service_type || "",
+        );
+      } finally {
+        if (openingId === id) openingId = undefined;
+      }
+    };
+
+    // Clicking the selected node again or the empty canvas drops the selection and its panel.
+    const deselectNode = () => {
       if (panelRoute.state.value.open) void panelRoute.close();
       showSidePanel.value = false;
-      // Don't clear selectedNode immediately to allow smooth close animation
-      setTimeout(() => {
-        selectedNode.value = null;
-      }, 300);
+      selectedNode.value = null;
+    };
+
+    const handleCloseSidePanel = () => {
+      if (panelRoute.state.value.open) void panelRoute.close();
+      hideSidePanel();
     };
 
     onMounted(async () => {
@@ -1847,7 +1909,8 @@ export default defineComponent({
       lastRunAt,
       onStreamFilterChange,
       setSearchFilter: (v: string) => {
-        searchFilter.value = v;
+        applySearch.cancel();
+        searchInput.value = searchFilter.value = v;
         applyFilters();
       },
     });
@@ -1861,6 +1924,7 @@ export default defineComponent({
       error,
       graphData,
       filteredGraphData,
+      matchedNodes,
       kindCounts,
       totalEntities,
       kindRows,
@@ -1871,14 +1935,17 @@ export default defineComponent({
       hasErrorFilter,
       clearErrorFilter,
       clearFilters,
+      setErrorsOnly,
+      setSelectedHealth,
       stats,
       showSettings,
       lastUpdated,
       searchFilter,
+      searchInput,
+      onSearchInput,
       selectedStreamFilter,
       availableStreams,
       chartData,
-      renderType,
       chartKey,
       chartRendererRef,
       graphContainerRef,
@@ -1892,7 +1959,6 @@ export default defineComponent({
       resetSettings,
       // Adaptive collapse
       collapseMode,
-      effectiveCollapseMode,
       collapseThreshold,
       expandedKinds,
       expandedGroups,
@@ -1913,25 +1979,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<!-- Flowing edge animation — non-scoped so it reaches inside ECharts SVG output -->
-<style scoped>
-/* keep(lib-override:echarts): dashed edge paths are rendered inside ECharts'
-   SVG DOM (no scope id, reached via :deep), animated by a keyframe that must
-   travel with the rule. ECharts may expose stroke-dasharray as an attribute or
-   an inline style depending on version — both are covered. */
-@keyframes sg-edge-flow {
-  from {
-    stroke-dashoffset: 14;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.graph-container :deep(svg path[stroke-dasharray]),
-.graph-container :deep(svg path[style*="stroke-dasharray"]) {
-  animation: sg-edge-flow 0.5s linear infinite;
-  animation-fill-mode: both;
-}
-</style>
