@@ -203,7 +203,11 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 189: add autoresolve_runs.declined_by.
 // 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
 // 191: move the system templates from the default org to _meta.
-pub const DB_SCHEMA_VERSION: u64 = 192;
+// 192: create the Telemetry Advisor tables.
+// 193: drop the old secret store tables and columns incl. organizations.org_incarnation;
+// rename `credential_values` back to `llm_secrets`.
+// 194: create org_secrets and org_secret_backends, the secret store tables.
+pub const DB_SCHEMA_VERSION: u64 = 194;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -548,11 +552,6 @@ pub const LEGACY_EXT_AUTH_SALT: &str = "openobserve";
 
 pub fn get_config() -> Arc<Config> {
     CONFIG.load().clone()
-}
-
-pub fn secret_store_auth_modes() -> Vec<crate::meta::secret_store::external::AuthMode> {
-    parse_secret_store_auth_modes(&get_config().common.secret_store_auth_modes)
-        .expect("secret store auth modes validated at config load")
 }
 
 pub fn refresh_config() -> Result<(), anyhow::Error> {
@@ -2367,60 +2366,6 @@ pub struct Common {
         help = "Queue backend: nats or memory. Unset resolves to memory in local mode and nats in cluster mode."
     )]
     pub queue_store: String,
-    #[env_config(
-        name = "O2_SECRET_STORE_REFS_ENABLED",
-        default = false,
-        help = "Enable secret store references."
-    )]
-    pub secret_store_refs_enabled: bool,
-    #[env_config(
-        name = "O2_SECRET_STORE_IGNORE_RELEASE_FLOOR",
-        default = false,
-        help = "Testing only: treats every node as meeting the store release floor so non-release builds can latch. Never set in production. Must be set on every node."
-    )]
-    pub secret_store_ignore_release_floor: bool,
-    #[env_config(
-        name = "O2_SECRET_STORE_RECOVERY_DAYS",
-        default = 30,
-        help = "Number of days a deleted secret remains recoverable (1 to 90)."
-    )]
-    pub secret_store_recovery_days: i64,
-    #[env_config(
-        name = "O2_SECRET_STORE_REGION",
-        default = "",
-        help = "Region for secret store identities (1 to 24 lowercase letters, digits, or hyphens)."
-    )]
-    pub secret_store_region: String,
-    #[env_config(
-        name = "O2_SECRET_STORE_AUTH_MODES",
-        default = "static",
-        help = "Authentication modes allowed for external secret backends: static only. mapped and region_issuer are not available in this release."
-    )]
-    pub secret_store_auth_modes: String,
-    #[env_config(
-        name = "O2_SECRET_BACKEND_PRIVATE_CIDRS",
-        default = "",
-        help = "Comma-separated IPv4 or IPv6 CIDRs allowed for private secret backend connections."
-    )]
-    pub secret_backend_private_cidrs: String,
-    #[env_config(
-        name = "O2_SECRET_BACKEND_CLUSTER_CIDRS",
-        default = "",
-        help = "Comma-separated IPv4 or IPv6 CIDRs of this cluster's pod and service networks; secret backend connections to them are always refused."
-    )]
-    pub secret_backend_cluster_cidrs: String,
-    #[env_config(
-        name = "O2_CIPHER_MIGRATE_WRAPS",
-        default = false,
-        help = "Migrate legacy cipher key wraps to o2w2 at startup when a master key is configured."
-    )]
-    pub cipher_migrate_wraps: bool,
-    #[env_config(
-        name = "O2_CIPHER_WRAP_FLOOR",
-        default = "",
-        help = "Set to o2w2 to write row-bound wraps and require them for system keys when a master key is configured."
-    )]
-    pub cipher_wrap_floor: String,
     #[env_config(name = "ZO_META_STORE", default = "")]
     pub meta_store: String,
     #[env_config(name = "ZO_META_POSTGRES_DSN", default = "")]
@@ -4706,72 +4651,7 @@ fn check_route_config(cfg: &Config) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-fn parse_secret_store_auth_modes(
-    value: &str,
-) -> anyhow::Result<Vec<crate::meta::secret_store::external::AuthMode>> {
-    value
-        .split(',')
-        .map(|mode| {
-            mode.trim().parse().map_err(|_| {
-                anyhow::anyhow!("O2_SECRET_STORE_AUTH_MODES requires static, mapped, or region_issuer; got {mode:?}")
-            })
-        })
-        .collect()
-}
-
-fn valid_secret_backend_cidr(cidr: &str) -> bool {
-    let Some((address, prefix)) = cidr.split_once('/') else {
-        return false;
-    };
-    let Ok(address) = address.parse::<std::net::IpAddr>() else {
-        return false;
-    };
-    prefix.bytes().all(|b| b.is_ascii_digit())
-        && prefix
-            .parse::<u8>()
-            .is_ok_and(|n| n <= if address.is_ipv4() { 32 } else { 128 })
-}
-
 fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
-    if !(1..=90).contains(&cfg.common.secret_store_recovery_days) {
-        return Err(anyhow::anyhow!(
-            "O2_SECRET_STORE_RECOVERY_DAYS must be within 1..=90, got {}",
-            cfg.common.secret_store_recovery_days
-        ));
-    }
-    if !cfg.common.secret_store_region.is_empty()
-        && !crate::meta::secret_store::external::validate_region(&cfg.common.secret_store_region)
-    {
-        anyhow::bail!("O2_SECRET_STORE_REGION must be empty or match [a-z0-9-]{{1,24}}");
-    }
-    if parse_secret_store_auth_modes(&cfg.common.secret_store_auth_modes)?
-        .into_iter()
-        .any(|mode| mode != crate::meta::secret_store::external::AuthMode::Static)
-    {
-        anyhow::bail!(
-            "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static"
-        );
-    }
-    if !cfg.common.secret_backend_private_cidrs.is_empty() {
-        for cidr in cfg.common.secret_backend_private_cidrs.split(',') {
-            if !valid_secret_backend_cidr(cidr.trim()) {
-                anyhow::bail!("O2_SECRET_BACKEND_PRIVATE_CIDRS contains an invalid CIDR: {cidr}");
-            }
-        }
-    }
-    if !cfg.common.secret_backend_cluster_cidrs.is_empty() {
-        for cidr in cfg.common.secret_backend_cluster_cidrs.split(',') {
-            if !valid_secret_backend_cidr(cidr.trim()) {
-                anyhow::bail!("O2_SECRET_BACKEND_CLUSTER_CIDRS contains an invalid CIDR: {cidr}");
-            }
-        }
-    }
-    if !matches!(cfg.common.cipher_wrap_floor.as_str(), "" | "o2w2") {
-        return Err(anyhow::anyhow!(
-            "O2_CIPHER_WRAP_FLOOR must be empty or o2w2"
-        ));
-    }
-
     if cfg.limit.file_push_interval == 0 {
         cfg.limit.file_push_interval = 60;
     }
@@ -7295,107 +7175,6 @@ mod tests {
         cfg.common.feature_bloom_filter_extra_fields = "trace_id".to_string();
         check_common_config(&mut cfg).unwrap();
         assert_eq!(cfg.common.feature_bloom_filter_extra_fields, "trace_id");
-    }
-
-    #[test]
-    fn secret_store_defaults_pass_validation() {
-        let mut cfg = Config::init().unwrap();
-        check_common_config(&mut cfg).unwrap();
-        assert!(!cfg.common.secret_store_refs_enabled);
-        assert!(!cfg.common.secret_store_ignore_release_floor);
-        assert_eq!(cfg.common.secret_store_recovery_days, 30);
-        assert_eq!(cfg.common.secret_store_region, "");
-        assert_eq!(cfg.common.secret_store_auth_modes, "static");
-        assert_eq!(cfg.common.secret_backend_private_cidrs, "");
-        assert_eq!(cfg.common.secret_backend_cluster_cidrs, "");
-    }
-
-    #[test]
-    fn external_secret_store_settings_validate_at_load() {
-        let unavailable_modes = "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static";
-        for (region, modes, cidrs, invalid_setting) in [
-            ("west-2", "static", "10.0.0.0/8, fd00::/8", None),
-            ("West", "static", "", Some("O2_SECRET_STORE_REGION")),
-            ("", "other", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "mapped,", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "mapped", "", Some(unavailable_modes)),
-            ("", "region_issuer", "", Some(unavailable_modes)),
-            ("", "static,mapped", "", Some(unavailable_modes)),
-            (
-                "",
-                "static",
-                "10.0.0.0/33",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-            (
-                "",
-                "static",
-                "::1/129",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-            (
-                "",
-                "static",
-                "localhost",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-        ] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_store_region = region.to_owned();
-            cfg.common.secret_store_auth_modes = modes.to_owned();
-            cfg.common.secret_backend_private_cidrs = cidrs.to_owned();
-            let result = check_common_config(&mut cfg);
-            match invalid_setting {
-                Some(setting) => assert!(result.unwrap_err().to_string().contains(setting)),
-                None => result.unwrap(),
-            }
-        }
-    }
-
-    #[test]
-    fn cluster_cidr_exclusions_validate_at_load() {
-        for (cidrs, valid) in [
-            ("", true),
-            ("10.96.0.0/12, fd10::/108", true),
-            ("10.96.0.0/33", false),
-            ("pods", false),
-        ] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_backend_cluster_cidrs = cidrs.to_owned();
-            let result = check_common_config(&mut cfg);
-            if valid {
-                result.unwrap();
-            } else {
-                assert!(
-                    result
-                        .unwrap_err()
-                        .to_string()
-                        .contains("O2_SECRET_BACKEND_CLUSTER_CIDRS")
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn cipher_wrap_defaults_and_floor_validation() {
-        let mut cfg = Config::init().unwrap();
-        assert!(!cfg.common.cipher_migrate_wraps);
-        assert_eq!(cfg.common.cipher_wrap_floor, "");
-        cfg.common.cipher_wrap_floor = "AESenc".to_string();
-        let err = check_common_config(&mut cfg).unwrap_err();
-        assert!(err.to_string().contains("O2_CIPHER_WRAP_FLOOR"));
-        cfg.common.cipher_wrap_floor = "o2w2".to_string();
-        check_common_config(&mut cfg).unwrap();
-    }
-
-    #[test]
-    fn secret_store_recovery_days_bounds() {
-        for (days, valid) in [(0, false), (1, true), (90, true), (91, false)] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_store_recovery_days = days;
-            assert_eq!(check_common_config(&mut cfg).is_ok(), valid, "days={days}");
-        }
     }
 
     #[test]

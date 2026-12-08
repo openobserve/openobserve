@@ -15,7 +15,6 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import users from "@/services/users";
-import { orgUsersQuietQuery } from "@/services/users.queries";
 import http from "@/services/http";
 import analytics from "@/services/product_analytics";
 
@@ -227,19 +226,8 @@ describe("Users Service", () => {
 
       const result = await users.orgUsers(mockOrgId);
 
-      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/users`, undefined);
+      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/users`);
       expect(result).toEqual(mockOrgUsers);
-    });
-
-    it("reads the list for the caller's role without a forbidden toast", async () => {
-      mockHttp.mockReturnValue({
-        get: vi.fn().mockResolvedValue({ data: { data: [{ email: "a@b.io" }] } }),
-      } as any);
-      const rows = await (orgUsersQuietQuery(mockOrgId).queryFn as () => Promise<unknown>)();
-      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/users`, {
-        silentForbidden: true,
-      });
-      expect(rows).toEqual([{ email: "a@b.io" }]);
     });
   });
 
