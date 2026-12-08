@@ -433,7 +433,8 @@ export const addPanel = async (
 
   // find tab from tabId
   const tab = getTabDataFromTabId(currentDashboard, tabId);
-  if (!tab) return;
+  // The tab may have been discarded by a conflict reload or deleted by a teammate.
+  if (!tab) throw new Error(gt("dashboard.panelDraft.tabMissingOnSave"));
 
   if (!tab.panels) {
     tab.panels = [];

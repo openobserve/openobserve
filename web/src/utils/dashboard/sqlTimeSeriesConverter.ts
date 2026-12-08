@@ -22,6 +22,7 @@ import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
 import { stackTotalRows } from "./stackTotals";
+import { sqlHistogramHasTimeZone, wallClockToChartDate } from "./histogramTimeZone";
 
 type TimeAxisValue = Date | number;
 
@@ -98,6 +99,9 @@ export const applyAutoSQLTimeSeries = (
       // if yes then return to convert into other timezone
       // if no then create new datetime object and get in milliseconds using getTime method
       const timeStringCache: any = {};
+      const zonedHistogram =
+        (field?.args?.[2]?.value !== undefined && field?.args?.[2]?.value !== null) ||
+        sqlHistogramHasTimeZone(panelSchema.queries[0].query);
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
         if (field) {
@@ -107,12 +111,14 @@ export const applyAutoSQLTimeSeries = (
             if (timeStringCache[xKey]) {
               x = timeStringCache[xKey];
             } else {
+              const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
               // need to consider time range gap
-              x = toZonedTime(
-                new Date(options.xAxis[0].data[index] + "Z").getTime() +
-                  (metadata?.queries[0]?.timeRangeGap.seconds ?? 0),
-                store.state.timezone,
-              );
+              x = zonedHistogram
+                ? wallClockToChartDate(options.xAxis[0].data[index], gap)
+                : toZonedTime(
+                    new Date(options.xAxis[0].data[index] + "Z").getTime() + gap,
+                    store.state.timezone,
+                  );
               timeStringCache[xKey] = x;
             }
             return [x, it ?? null];
@@ -345,16 +351,19 @@ export const applyCustomSQLTimeSeries = (
     const isTimeStampData = isTimeStamp(sample, null);
 
     if (isTimeSeriesData || isTimeStampData) {
+      const zonedHistogram = sqlHistogramHasTimeZone(panelSchema.queries[0].query);
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
         if (isTimeSeriesData) {
+          const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
           seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
             // need to consider time range gap
-            toZonedTime(
-              new Date(options.xAxis[0].data[index] + "Z").getTime() +
-                (metadata?.queries[0]?.timeRangeGap.seconds ?? 0),
-              store.state.timezone,
-            ),
+            zonedHistogram
+              ? wallClockToChartDate(options.xAxis[0].data[index], gap)
+              : toZonedTime(
+                  new Date(options.xAxis[0].data[index] + "Z").getTime() + gap,
+                  store.state.timezone,
+                ),
             it ?? null,
           ]);
         } else if (isTimeStampData) {

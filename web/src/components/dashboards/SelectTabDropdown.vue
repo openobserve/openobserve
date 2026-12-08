@@ -61,6 +61,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { getDashboard } from "@/utils/commons";
 import { useLoading } from "@/composables/useLoading";
+import { onDashboardConflictResolved } from "@/composables/dashboard/useDashboardSaveConflict";
 
 export default defineComponent({
   name: "SelectTabDropdown",
@@ -124,6 +125,15 @@ export default defineComponent({
 
     onActivated(() => {
       getTabList.execute();
+    });
+
+    // Reload drops tabs that only existed in the discarded working copy; keep the pick if it survived.
+    onDashboardConflictResolved(async (dashboardId) => {
+      if (dashboardId !== props.dashboardId) return;
+      const current = selectedTab.value;
+      await getTabList.execute();
+      if (tabList.value?.some((tab: { value: string }) => tab.value === current))
+        selectedTab.value = current;
     });
 
     // get all tabs based on selected dashboardId

@@ -246,6 +246,7 @@ import {
   lookupValueMappingFull,
 } from "@/utils/dashboard/tableConfigUtils";
 import { copyToClipboard } from "@/utils/clipboard";
+import { guardFormula } from "@/utils/csvFormulaGuard";
 import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { useStore } from "vuex";
 import type { TableExport, TableExportColumn } from "@/composables/dashboard/usePanelActions";
@@ -771,7 +772,7 @@ export default defineComponent({
               // Missing cells take the displayed column's text so NULL and "" export as they display.
               const format = isMissingCell(raw) ? displayFormat(key) : undefined;
               const val = format ? format(raw, row) : raw;
-              return `"${String(val ?? "").replace(/"/g, '""')}"`;
+              return `"${guardFormula(val ?? "").replace(/"/g, '""')}"`;
             })
             .join(","),
         ),

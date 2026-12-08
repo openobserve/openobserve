@@ -19,6 +19,7 @@ import { ref } from "vue";
 import { gt } from "@/types/i18n";
 import { usePanelDrilldown } from "./usePanelDrilldown";
 import { filtersWhere } from "@/utils/dashboard/chartPointExplore";
+import { OTHERS_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
 
 const appConfig = vi.hoisted(() => ({ isEnterprise: "false" }));
 vi.mock("@/aws-exports", () => ({ default: appConfig }));
@@ -1263,6 +1264,85 @@ describe("usePanelDrilldown point menu", () => {
       deps.panelSchema.value.queries = [q];
       await api.explorePoint({ ...lineClick, seriesIndex: 0 });
       expect(String(api.pointExplore.value?.logs.detail)).toBe("00:05–00:10 · service=cart");
+    });
+  });
+
+  describe("issue #17437: View logs says when the panel filter is not applied", () => {
+    const NOTE = "panel filter not applied";
+    const customDeps = (sql: string) => {
+      const deps = makeDeps();
+      (deps.panelSchema.value.queries[0] as any).customQuery = true;
+      deps.panelSchema.value.queries[0].query = sql;
+      deps.metadata.value = { queries: [{ query: sql }] } as any;
+      return deps;
+    };
+    const logsDetail = async (deps: ReturnType<typeof makeDeps>) => {
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      expect(api.pointExplore.value?.logs.state).toBe("enabled");
+      return String(api.pointExplore.value?.logs.detail);
+    };
+    const schemaWhere = (where: string) =>
+      resultSchemaMock.mockResolvedValue({ data: { where_clause: where, where_by_stream: {} } });
+
+    it.each([
+      [
+        "a CTE",
+        `WITH t AS (SELECT * FROM "app" WHERE env = 'prod') SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM t GROUP BY x_axis_1, breakdown_1`,
+      ],
+      [
+        "a subquery",
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') GROUP BY x_axis_1, breakdown_1`,
+      ],
+      [
+        "a UNION",
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1 UNION ALL SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'dev' GROUP BY x_axis_1, breakdown_1`,
+      ],
+    ])("notes it on %s panel, whose WHERE result_schema leaves empty", async (_, sql) => {
+      schemaWhere("");
+      expect(await logsDetail(customDeps(sql))).toContain(NOTE);
+      expect(resultSchemaMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("notes it when the result_schema lookup fails", async () => {
+      resultSchemaMock.mockRejectedValue(new Error("boom"));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    it("applies a plain query's WHERE with no note, and the drawer reads it from the cache", async () => {
+      schemaWhere("env = 'prod'");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toBe("00:05–00:10 · service=cart");
+      await lastApi.ensureDrilldownSchema(0, true, 0);
+      expect(lastApi.panelBaseWhere.value).toBe("env = 'prod'");
+      expect(resultSchemaMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("parses a plain query as plain even when result_schema returns no WHERE", async () => {
+      schemaWhere("");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).not.toContain(NOTE);
+    });
+
+    it("skips the lookup and the note for a query with no WHERE", async () => {
+      expect(await logsDetail(makeDeps())).not.toContain(NOTE);
+      expect(resultSchemaMock).not.toHaveBeenCalled();
+    });
+
+    it("notes the top-N 'others' segment as series not filtered", async () => {
+      const deps = makeDeps();
+      deps.panelData.value.options.series[0].originalSeriesName = OTHERS_BREAKDOWN_VALUE;
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint({ ...lineClick, seriesName: OTHERS_BREAKDOWN_VALUE });
+      expect(api.pointExplore.value?.target.filters).toEqual([]);
+      expect(String(api.pointExplore.value?.logs.detail)).toContain("series not filtered");
     });
   });
 });

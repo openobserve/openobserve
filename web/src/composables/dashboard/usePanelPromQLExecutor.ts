@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { markRaw } from "vue";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
@@ -153,6 +154,8 @@ export const usePanelPromQLExecutor = (ctx: {
       const queryResults: any[] = [];
       const queryMetadata: any[] = [];
       const completedQueries = new Set<number>(); // Track completed streams
+      // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
+      let anyStreamCutShort = false;
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -407,15 +410,16 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
                 }
               };
 
-              const handlePromQLComplete = () => {
+              const handlePromQLComplete = (_payload: unknown, end?: StreamEnd) => {
                 if (isSuperseded()) {
                   removeTraceId(traceId);
                   return;
                 }
+                if (end?.partial === true) anyStreamCutShort = true;
                 // Mark this query as completed
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -462,10 +466,9 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
 
-                  // Save to cache after all queries complete
-                  saveCurrentStateToCache();
+                  if (!anyStreamCutShort) saveCurrentStateToCache();
                 }
               };
 

@@ -8219,7 +8219,8 @@
       "panelDot": "Unsaved changes in this browser",
       "panelActionsDot": "Panel actions · unsaved draft",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
-      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again."
+      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again.",
+      "tabMissingOnSave": "This tab no longer exists on the dashboard. Pick another tab and try again."
     },
     "sortByClear": "Clear sorting",
     "sortByAsc": "Sort ascending",
@@ -22734,7 +22735,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Select * query is not supported for visualization.",
-      "fixErrorsAndRetry": "There are some errors, please fix them and try again"
+      "fixErrorsAndRetry": "There are some errors, please fix them and try again",
+      "histogramQueryUnavailable": "This chart can't be added yet. Switch to Logs, run the search, then add it from Visualize."
     },
     "buildQueryPage": {
       "validationErrors": "There are some errors, please fix them and try again",

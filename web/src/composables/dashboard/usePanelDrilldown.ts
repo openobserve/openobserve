@@ -945,6 +945,33 @@ export function usePanelDrilldown({
     return Array.isArray(from) && from.length > 1;
   };
 
+  // result_schema gives no WHERE for a CTE, subquery or set operation; only a plain SELECT's is kept.
+  const plainSelect = async (sql: string): Promise<boolean> => {
+    if (!parser) await importSqlParser();
+    const ast = parseSelectColumns(sql);
+    if (!ast) return false;
+    const from = ast.from;
+    return (
+      !ast.with &&
+      !ast._next &&
+      !ast.set_op &&
+      Array.isArray(from) &&
+      from.length === 1 &&
+      !from[0]?.expr
+    );
+  };
+
+  // A logs panel's WHERE comes from result_schema, which a failed lookup or a non-plain query leaves empty.
+  const logsPanelFilterDropped = async (queryIndex: number, resultIndex: number) => {
+    const sql = executedQuery(queryIndex, resultIndex);
+    if (!HAS_WHERE.test(sql)) return false;
+    await ensureDrilldownSchema(queryIndex, true, resultIndex);
+    if (schemaFailed) return true;
+    if (panelBaseWhere.value || !panelSchema.value?.queries?.[queryIndex]?.customQuery)
+      return false;
+    return !(await plainSelect(sql));
+  };
+
   // result_schema gives a panel WHERE for logs streams only; a metrics or traces panel's comes from its
   // own SQL, and only from one plain SELECT on one stream, where it names that stream's columns.
   const panelSqlWhere = async (
@@ -1060,7 +1087,11 @@ export function usePanelDrilldown({
     detail: licenseLocks.lockedReason(feature),
   });
 
-  const logsItem = (target: PointTarget, joinsStreams: boolean): PointExploreItem => {
+  const logsItem = (
+    target: PointTarget,
+    joinsStreams: boolean,
+    filterDropped: boolean,
+  ): PointExploreItem => {
     const availability = logsAvailability({
       queryType: panelSchema.value?.queryType,
       streamType: target.streamType,
@@ -1071,7 +1102,8 @@ export function usePanelDrilldown({
     });
     if (availability.kind === "locked") return lockedItem(availability.feature);
     if (availability.kind === "blocked") return hiddenItem;
-    return { state: "enabled", detail: pointDetail(target) };
+    const extra = filterDropped ? [t("panel.pointExplore.panelFilterNotApplied")] : [];
+    return { state: "enabled", detail: pointDetail(target, extra) };
   };
 
   const correlationEnabled = () =>
@@ -1320,8 +1352,13 @@ export function usePanelDrilldown({
       target.panelWhere = await panelSqlWhere(queryIndex, resultIndex);
     }
     const joinsStreams = !isPromql && (await queryJoinsStreams(queryIndex, resultIndex));
+    const filterDropped =
+      !isPromql &&
+      !joinsStreams &&
+      target.streamType === "logs" &&
+      (await logsPanelFilterDropped(queryIndex, resultIndex));
     if (request !== pointRequest) return false;
-    const logs = logsItem(target, joinsStreams);
+    const logs = logsItem(target, joinsStreams, filterDropped);
     const traces = tracesItem(target);
     // A metrics chart whose metric cannot be named has no stream to open.
     const metrics =
@@ -2034,9 +2071,11 @@ export function usePanelDrilldown({
   // Keyed by executed query string (not index) so identical queries share one fetch.
   const schemaCache = new Map<string, DrilldownSchema>();
   const schemaInFlight = new Map<string, Promise<void>>();
+  let schemaFailed = false;
 
   // Reflect a resolved schema onto the shared refs the consumers read.
-  const applyDrilldownSchema = (s: DrilldownSchema) => {
+  const applyDrilldownSchema = (s: DrilldownSchema, failed = false) => {
+    schemaFailed = failed;
     crossLinksData.value = s.crossLinks;
     panelBaseWhere.value = s.baseWhere;
     panelWhereByStream.value = s.whereByStream;
@@ -2117,7 +2156,7 @@ export function usePanelDrilldown({
         schemaCache.set(cacheKey, schema);
         applyDrilldownSchema(schema);
       } catch {
-        applyDrilldownSchema(EMPTY_SCHEMA);
+        applyDrilldownSchema(EMPTY_SCHEMA, true);
       } finally {
         schemaInFlight.delete(cacheKey);
       }
@@ -2177,6 +2216,8 @@ export function usePanelDrilldown({
     ensureDrilldownSchema,
   };
 }
+
+const HAS_WHERE = /\bwhere\b/i;
 
 const SIGNAL_PAGES = new Set(["logs", "metrics", "traces"]);
 

@@ -193,12 +193,59 @@ describe("multi-query category merge", () => {
     expect(html).toContain("<strong>Total (Query 2) : 30.00</strong>");
   });
 
-  it("bar: keeps the alphabetical category order", async () => {
+  it("bar: keeps query 1's category order and appends query 2's new categories", async () => {
     expect(await run("bar", twoQueries())).toMatchObject({
-      categories: ["a", "b", "c"],
+      categories: ["b", "a", "c"],
       data: [
-        [1, 2, null],
-        [10, null, 30],
+        [2, 1, null],
+        [null, 10, 30],
+      ],
+    });
+  });
+
+  it("bar: numeric-looking categories keep the query's ORDER BY, not text order", async () => {
+    const ordered = [
+      [
+        { cat: "9", v1: 1 },
+        { cat: "2", v1: 2 },
+        { cat: "10", v1: 3 },
+        { cat: "100", v1: 4 },
+      ],
+      [
+        { cat: "10", v2: 30 },
+        { cat: "2", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", ordered)).toMatchObject({
+      categories: ["9", "2", "10", "100"],
+      data: [
+        [1, 2, 3, 4],
+        [null, 20, 30, null],
+      ],
+    });
+  });
+
+  it("bar on time buckets: merges both queries chronologically", async () => {
+    const timeRows = [
+      [
+        { cat: "2024-01-01T01:00:00", v1: 1 },
+        { cat: "2024-01-01T03:00:00", v1: 3 },
+      ],
+      [
+        { cat: "2024-01-01T00:00:00", v2: 10 },
+        { cat: "2024-01-01T02:00:00", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", timeRows)).toMatchObject({
+      categories: [
+        "2024-01-01T00:00:00",
+        "2024-01-01T01:00:00",
+        "2024-01-01T02:00:00",
+        "2024-01-01T03:00:00",
+      ],
+      data: [
+        [null, 1, null, 3],
+        [10, null, 20, null],
       ],
     });
   });

@@ -954,3 +954,70 @@ describe("formulas and hidden queries", () => {
     expect(payloads.map((p: any) => p.queryReq.query)).toEqual(["y"]);
   });
 });
+
+describe("a PromQL stream cut short before [[DONE]]", () => {
+  const end = (partial: boolean) => ({ type: "end", traceId: "mock-trace-id", partial });
+  const run = async (queries: { query: string; config: object }[]) => {
+    const { ctx, state, panelSchema, fetchQueryDataWithHttpStream, saveCurrentStateToCache } =
+      makeCtx();
+    panelSchema.value.queries = queries;
+    type StreamHandlers = {
+      complete: (payload: unknown, end: unknown) => void;
+      error: (payload: unknown, error: unknown) => void;
+    };
+    const streams: StreamHandlers[] = [];
+    fetchQueryDataWithHttpStream.mockImplementation(
+      (_payload: unknown, handlers: StreamHandlers) => {
+        streams.push(handlers);
+      },
+    );
+    await usePanelPromQLExecutor(ctx).executePromQL(0, 300_000_000, null);
+    return { state, streams, saveCurrentStateToCache };
+  };
+
+  it.each([
+    { partial: true, saves: 0 },
+    { partial: false, saves: 1 },
+  ])("single query: partial=$partial", async ({ partial, saves }) => {
+    const { state, streams, saveCurrentStateToCache } = await run([{ query: "up", config: {} }]);
+
+    streams[0].complete({}, end(partial));
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(partial);
+    expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+  });
+
+  it.each([
+    { name: "the first cut, the last complete", cut: [true, false], saves: 0 },
+    { name: "the first complete, the last cut", cut: [false, true], saves: 0 },
+    { name: "both complete", cut: [false, false], saves: 1 },
+  ])("two queries: $name", async ({ cut, saves }) => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].complete({}, end(cut[0]));
+    expect(state.loading).toBe(true);
+    streams[1].complete({}, end(cut[1]));
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(cut.includes(true));
+    expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+  });
+
+  it("keeps the panel partial when the last stream errors after another was cut", async () => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].complete({}, end(true));
+    streams[1].error({}, { content: { message: "boom" } });
+
+    expect(state.loading).toBe(false);
+    expect(state.isPartialData).toBe(true);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+});

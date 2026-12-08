@@ -766,12 +766,17 @@ export const convertMultiSQLData = async (
       xData.forEach((v: any) => mergedXAxisSet.add(v));
     });
 
-    // Horizontal charts keep query 1's row order, which can be its ORDER BY stack-total order.
-    const mergedXAxis = isHorizontal
-      ? Array.from(mergedXAxisSet)
-      : Array.from(mergedXAxisSet).sort((a: any, b: any) =>
+    // Categories keep query 1's ORDER BY order; only time buckets from later queries need re-sorting into place.
+    const unionXAxis = Array.from(mergedXAxisSet);
+    const isTimeAxis =
+      !isHorizontal &&
+      unionXAxis.length > 0 &&
+      (isTimeSeries(unionXAxis) || isTimeStamp(unionXAxis, null));
+    const mergedXAxis = isTimeAxis
+      ? unionXAxis.sort((a: any, b: any) =>
           typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
-        );
+        )
+      : unionXAxis;
 
     // Optimization: skip reindexing if merged === original Q1 xAxis
     const q1Unchanged =
