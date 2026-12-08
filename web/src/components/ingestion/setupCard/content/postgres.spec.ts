@@ -103,7 +103,6 @@ describe("the Postgres card has one tab per hosting", () => {
     const expected = [
       sid(tab, "prepare"),
       sid(tab, "params"),
-      ...(tab === "azure" ? AZURE_LOG_STEPS : []),
       ...(LOG_TABS.includes(tab) ? ["dbm-auto-explain"] : []),
       sid(tab, "check"),
       ...(auto ? [sid(tab, "quick-install")] : []),
@@ -112,9 +111,25 @@ describe("the Postgres card has one tab per hosting", () => {
       sid(tab, "run"),
       ...(LOG_TABS.includes(tab) ? [sid(tab, "run-service")] : []),
       "verify",
+      // The ARM pipeline is its own route, so it follows the collector's verify step rather than the parameters.
+      ...(tab === "azure" ? AZURE_LOG_STEPS : []),
       VERIFY_LOG_TABS.includes(tab) ? "verify-dbm" : "verify-dbm-network",
     ];
     expect(ids(tab)).toEqual(expected);
+  });
+
+  it.each(TABS)("%s: groups every step under a section, collector apart from the rest", (tab) => {
+    const steps = visible(card, tab);
+    for (const s of steps) expect(s.sectionKey, `${s.id} needs a section`).toBeDefined();
+    const runs = steps
+      .map((s) => s.sectionKey)
+      .filter((key, i, all) => i === 0 || all[i - 1] !== key);
+    expect(runs).toEqual([
+      "ingestion.setupCard.pgSectionPrepare",
+      "ingestion.setupCard.pgSectionCollector",
+      ...(tab === "azure" ? ["ingestion.setupCard.pgSectionAzureLogs"] : []),
+      "ingestion.setupCard.pgSectionVerify",
+    ]);
   });
 
   it("gives every step a unique id", () => {
@@ -742,8 +757,9 @@ describe("Azure ships its server log through Diagnostic Settings", () => {
       expect(ids(tab)).not.toEqual(expect.arrayContaining(AZURE_LOG_STEPS));
     }
     const order = ids("azure");
-    expect(order.indexOf("azure-logs-params")).toBe(order.indexOf("params-azure") + 1);
+    expect(order.indexOf("azure-logs-params")).toBe(order.indexOf("verify") + 1);
     expect(order.indexOf("azure-logs-deploy")).toBe(order.indexOf("azure-logs-params") + 1);
+    expect(order.indexOf("verify-dbm")).toBe(order.indexOf("azure-logs-deploy") + 1);
     expect(params.collapsed).toBe(true);
     expect(deploy.collapsed).toBe(true);
   });

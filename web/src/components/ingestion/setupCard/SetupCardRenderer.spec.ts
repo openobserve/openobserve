@@ -1882,6 +1882,108 @@ describe("SetupCardRenderer — requireAll gating (VMware install step)", () => 
   });
 });
 
+describe("SetupCardRenderer — step sections", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const SECTIONED: RichCardContent = {
+    provider: { id: "demo-sections", name: "Demo", tagline: "A demo.", logo: "", tone: "#000" },
+    hostings: [
+      { id: "self", label: "Self-hosted" },
+      { id: "azure", label: "Azure" },
+    ],
+    setupModes: [
+      { id: "auto", label: "Automatic" },
+      { id: "manual", label: "Manual" },
+    ],
+    steps: [
+      { id: "role", section: "Prepare", completeOn: "copy", code: { lang: "sql", raw: "GRANT" } },
+      { id: "params", section: "Prepare", completeOn: "copy", code: { lang: "ini", raw: "x=1" } },
+      {
+        id: "quick",
+        section: "Collector",
+        mode: "auto",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "install" },
+      },
+      {
+        id: "run",
+        section: "Collector",
+        mode: "manual",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "run" },
+      },
+      {
+        id: "pipeline",
+        section: "Azure pipeline",
+        hostings: ["azure"],
+        completeOn: "copy",
+        code: { lang: "bash", raw: "az deployment" },
+      },
+      { id: "verify", section: "Verify", completeOn: "detect", detectionAnchor: true },
+    ],
+    detect: { streamType: "metrics", match: "keyword", streamName: "demo", filter: "" },
+  };
+
+  const mountSectioned = (content: RichCardContent = SECTIONED) =>
+    mount(SetupCardRenderer, {
+      props: { content, subs: SUBS },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+  const dividers = () =>
+    wrapper.findAll('[data-test^="ai-step-section-"]').map((d) => d.attributes("data-test"));
+  const pickMode = async (id: string) => {
+    wrapper
+      .find('[data-test="ai-setup-mode-tabs"]')
+      .findComponent(OToggleGroup)
+      .vm.$emit("update:modelValue", id);
+    await flushPromises();
+  };
+
+  it("shows one divider per run of equal sections among the visible steps", () => {
+    wrapper = mountSectioned();
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-quick",
+      "ai-step-section-verify",
+    ]);
+    expect(wrapper.find('[data-test="ai-step-section-quick"]').text()).toContain("Collector");
+  });
+
+  it("re-derives the dividers when the tab or the mode changes which steps are visible", async () => {
+    wrapper = mountSectioned();
+    await wrapper.find('[data-test="setup-card-hosting-azure"]').trigger("mousedown");
+    await flushPromises();
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-quick",
+      "ai-step-section-pipeline",
+      "ai-step-section-verify",
+    ]);
+    await pickMode("manual");
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-run",
+      "ai-step-section-pipeline",
+      "ai-step-section-verify",
+    ]);
+  });
+
+  it("renders no divider on a card whose steps declare no section", () => {
+    const plain: RichCardContent = {
+      ...SECTIONED,
+      steps: SECTIONED.steps.map(({ section: _section, ...s }) => s),
+    };
+    wrapper = mountSectioned(plain);
+    expect(dividers()).toEqual([]);
+  });
+});
+
 describe("SetupCardRenderer — step links", () => {
   let wrapper: VueWrapper<any>;
 

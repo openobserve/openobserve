@@ -59,6 +59,24 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await expect(card.hostingDesc).not.toBeEmpty();
   });
 
+  test('P0: the Azure tab separates the collector from the ARM-template pipeline with sections', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate({ query: { hosting: 'azure' } });
+    await card.expectHostingSelected('azure');
+    // Automatic is the default, so the collector section opens on the one-command installer.
+    const sections = card.sections();
+    await expect(sections).toHaveCount(4);
+    const ids = await sections.evaluateAll((els) => els.map((el) => el.getAttribute('data-test')));
+    expect(ids).toEqual([
+      'ai-step-section-prepare-azure',
+      'ai-step-section-quick-install-azure',
+      'ai-step-section-azure-logs-params',
+      'ai-step-section-verify-dbm',
+    ]);
+    await expect(sections.nth(2)).toContainText('no collector needed');
+  });
+
   test('P0: self-hosted shows the log-file steps and the Auto/Manual toggle', {
     tag: ['@dbm', '@ingestion', '@P0', '@all'],
   }, async () => {

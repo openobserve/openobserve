@@ -693,6 +693,12 @@ const collectorMachines = (t: TranslateFn): RichCardMachine[] =>
           ],
   );
 
+// Section labels: the collector and the Azure ARM pipeline are different mechanisms and must read as such.
+const SECTION_PREPARE = "ingestion.setupCard.pgSectionPrepare" as const;
+const SECTION_COLLECTOR = "ingestion.setupCard.pgSectionCollector" as const;
+const SECTION_AZURE_LOGS = "ingestion.setupCard.pgSectionAzureLogs" as const;
+const SECTION_VERIFY = "ingestion.setupCard.pgSectionVerify" as const;
+
 export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
   const H = hostings(t);
   const logTabs = H.filter((h) => h.logPath).map((h) => h.id);
@@ -720,6 +726,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const prepareStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "prepare"),
     hostings: only(h),
+    sectionKey: SECTION_PREPARE,
     titleKey: "ingestion.setupCard.pgPrepareTitle",
     descriptionKey: h.prepare.descriptionKey,
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
@@ -732,6 +739,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const checkStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "check"),
     hostings: only(h),
+    sectionKey: SECTION_PREPARE,
     titleKey: "ingestion.setupCard.pgCheckTitle",
     descriptionKey: h.logPath
       ? "ingestion.setupCard.pgCheckLogsDesc"
@@ -744,6 +752,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const paramsStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "params"),
     hostings: only(h),
+    sectionKey: SECTION_PREPARE,
     titleKey: "ingestion.setupCard.pgParamsTitle",
     descriptionKey: h.params.descriptionKey,
     chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
@@ -785,6 +794,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       ...step,
       id: stepId(h, "quick-install"),
       hostings: only(h),
+      sectionKey: SECTION_COLLECTOR,
       // install.sh connects with sslmode=require; where the card itself expects no SSL, the user must know before copying.
       ...(h.sslmode === "disable"
         ? { descriptionKey: "ingestion.setupCard.pgQuickInstallSslDesc" as const }
@@ -800,6 +810,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       ...collectorInstallStep(t, DBM_CONTRIB_VERSION, containers(h)),
       id: stepId(h, "install"),
       hostings: only(h),
+      sectionKey: SECTION_COLLECTOR,
       // The platform is chosen at the top of the card now, so the shared "pick your platform" line would point at nothing.
       descriptionKey: "ingestion.setupCard.pgCollectorInstallDesc",
     });
@@ -807,6 +818,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const configureStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "configure"),
     hostings: only(h),
+    sectionKey: SECTION_COLLECTOR,
     mode: "manual",
     titleKey: "ingestion.setupCard.configureCollectorTitle",
     descriptionKey: h.logPath
@@ -864,6 +876,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const runStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "run"),
     hostings: only(h),
+    sectionKey: SECTION_COLLECTOR,
     mode: "manual",
     titleKey: "ingestion.setupCard.runCollectorTitle",
     descriptionKey: "ingestion.setupCard.pgRunDesc",
@@ -878,6 +891,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const runServiceStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "run-service"),
     hostings: only(h),
+    sectionKey: SECTION_COLLECTOR,
     mode: "manual",
     titleKey: "ingestion.setupCard.pgRunServiceTitle",
     descriptionKey: "ingestion.setupCard.pgRunServiceDesc",
@@ -898,6 +912,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     {
       id: "azure-logs-params",
       hostings: ["azure"],
+      sectionKey: SECTION_AZURE_LOGS,
       titleKey: "ingestion.setupCard.pgAzureLogsParamsTitle",
       descriptionKey: "ingestion.setupCard.pgAzureLogsParamsDesc",
       chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
@@ -908,6 +923,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     {
       id: "azure-logs-deploy",
       hostings: ["azure"],
+      sectionKey: SECTION_AZURE_LOGS,
       titleKey: "ingestion.setupCard.pgAzureLogsDeployTitle",
       descriptionKey: "ingestion.setupCard.pgAzureLogsDeployDesc",
       chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
@@ -971,11 +987,11 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     steps: [
       ...H.map(prepareStep),
       ...H.map(paramsStep),
-      ...azureLogsSteps,
       // Sits with the parameters because both edit postgresql.conf and share one restart.
       {
         id: "dbm-auto-explain",
         hostings: logTabs,
+        sectionKey: SECTION_PREPARE,
         titleKey: "ingestion.setupCard.dbmPgAutoExplainTitle",
         descriptionKey: "ingestion.setupCard.dbmPgAutoExplainDesc",
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
@@ -992,6 +1008,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       ...H.filter((h) => h.logPath).map(runServiceStep),
       {
         id: "verify",
+        sectionKey: SECTION_COLLECTOR,
         titleKey: "ingestion.setupCard.verifyDataTitle",
         descriptionKey: "ingestion.setupCard.verifyPostgresqlMetricsDesc",
         chip: { kind: "traces", labelKey: "ingestion.setupCard.chipMetrics" },
@@ -1006,9 +1023,12 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
           t("ingestion.setupCard.pillBlocksRead"),
         ],
       },
+      // After the collector's own verify step: the pipeline is a separate, optional route, not a collector step.
+      ...azureLogsSteps,
       {
         ...verifyDbm,
         hostings: verifyLogTabs,
+        sectionKey: SECTION_VERIFY,
         titleKey: "ingestion.setupCard.pgVerifyLogTitle",
         pills: undefined,
         links: dbmLinks(true),
@@ -1018,6 +1038,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
         ...verifyDbm,
         id: "verify-dbm-network",
         hostings: verifyNetworkTabs,
+        sectionKey: SECTION_VERIFY,
         titleKey: "ingestion.setupCard.pgVerifyNetworkTitle",
         descriptionKey: "ingestion.setupCard.dbmVerifyNetworkDesc",
         // No Deadlocks link: no log reaches these hosts, so the page would stay empty.

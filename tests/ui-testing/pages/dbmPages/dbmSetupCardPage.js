@@ -51,6 +51,11 @@ export class DbmSetupCardPage {
     return this.page.locator(`[data-test="ai-step-link-${id}"]`);
   }
 
+  /** Every section divider on the card, in document order; each carries the id of the step it precedes. */
+  sections() {
+    return this.page.locator('[data-test^="ai-step-section-"]');
+  }
+
   /** The check step carries per-tab ids like every other step; its first variant is the hosting's shell. */
   checkStep(tab) {
     return this.step(tab, 'check');

@@ -310,6 +310,14 @@ export interface RichCardStep {
   collapsed?: boolean;
   /** The card's data check does not prove this step: tracing, on a card that checks for logs. */
   notProvenByDetect?: boolean;
+  /**
+   * Labelled divider rendered above this step when its section differs from the
+   * previous visible step's. Purely visual: numbering runs through sections.
+   * Omit when `sectionKey` is set.
+   */
+  section?: I18nText;
+  /** i18n key for the section label, translated by the renderer. */
+  sectionKey?: I18nKey;
 }
 
 export interface RichCardDetect {
