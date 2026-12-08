@@ -8498,6 +8498,8 @@
     "homePinUnavailable": "This dashboard is no longer available and was removed from Home.",
     "homeDashboardSetFailed": "Couldn't set the home dashboard",
     "homeDashboardRemoveFailed": "Couldn't remove the home dashboard",
+    "homePinLimitReached": "Home holds up to {count} pinned dashboards. Unpin one to pin another.",
+    "pinnedDashboards": "Pinned dashboards",
     "setAsHomeDesc": "Show this dashboard on the home page for everyone in the org",
     "moreOptionsSettingsDraft": "More options, unsaved settings draft",
     "favorites": "Favorites",
