@@ -1162,6 +1162,14 @@ function onTokenHover(token: ComposerTokenHover | null): void {
   showTokenCard(token ?? caretToken());
 }
 
+// Leaving the card closes it as leaving its token does, unless the pointer or the caret is on a token again.
+watch(
+  () => (liveSid.value ? composerUi(liveSid.value).tokenCardHovered : false),
+  (over, was) => {
+    if (was && !over) showTokenCard(pointerToken ?? caretToken());
+  },
+);
+
 function caretToken(): ComposerTokenHover | null {
   const field = el();
   if (!field || document.activeElement !== field || field.selectionStart !== field.selectionEnd)

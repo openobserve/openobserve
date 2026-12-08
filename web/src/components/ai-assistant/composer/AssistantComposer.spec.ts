@@ -15,7 +15,7 @@
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { h } from "vue";
+import { h, nextTick } from "vue";
 
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -1339,7 +1339,7 @@ describe("inline mention tokens", () => {
       expect(composerUi(sid).tokenCard).toBeNull();
     });
 
-    it("stays open while the pointer is on the card itself", async () => {
+    it("stays open while the pointer is on the card itself, and closes a moment after it leaves", async () => {
       const { wrapper, textarea, sid } = await picked();
       vi.useFakeTimers();
       const token = wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]');
@@ -1348,9 +1348,14 @@ describe("inline mention tokens", () => {
       ] as unknown as DOMRectList);
       field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
       composerUi(sid).tokenCardHovered = true;
+      await nextTick();
       field(textarea()).dispatchEvent(new MouseEvent("pointerleave"));
       vi.advanceTimersByTime(300);
       expect(composerUi(sid).tokenCard).not.toBeNull();
+      composerUi(sid).tokenCardHovered = false;
+      await nextTick();
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
     });
 
     it("opens with the caret on the token, and closes when the caret moves off it", async () => {

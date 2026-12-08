@@ -572,6 +572,20 @@ describe("AssistantLauncher", () => {
         return ctx;
       }
 
+      it("stays open while the pointer is on the card, and closes a moment after it leaves", async () => {
+        const { wrapper } = await hovered("alpha");
+        vi.useFakeTimers();
+        const card = wrapper.findComponent({ name: "AssistantChipPopover" });
+        card.vm.$emit("card-pointer", true);
+        field(wrapper).dispatchEvent(new MouseEvent("pointerleave"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(popover("popover")).not.toBeNull();
+        card.vm.$emit("card-pointer", false);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(popover("popover")).toBeNull();
+        vi.useRealTimers();
+      });
+
       it("opens on the token under the pointer, and Remove takes only that token out of the line", async () => {
         const { wrapper } = await hovered("alpha");
         expect(popover("popover")).not.toBeNull();

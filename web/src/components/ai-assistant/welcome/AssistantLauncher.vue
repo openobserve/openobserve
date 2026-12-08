@@ -654,8 +654,10 @@ function onTokenHover(token: ComposerTokenHover | null): void {
   showCard(token ?? caretToken());
 }
 
+// Leaving the card closes it as leaving its token does, unless the pointer or the caret is on a token again.
 function onCardPointer(over: boolean): void {
   cardHovered = over;
+  if (!over) showCard(pointerToken ?? caretToken());
 }
 
 function closeCard(): void {
