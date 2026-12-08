@@ -961,15 +961,15 @@ export function usePanelDrilldown({
     );
   };
 
-  // A logs panel's WHERE comes from result_schema, which a failed lookup or a non-plain query leaves empty.
+  // A logs panel's WHERE comes from result_schema, which a failed lookup, a non-plain query or an unparsed SELECT leaves incomplete.
   const logsPanelFilterDropped = async (queryIndex: number, resultIndex: number) => {
     const sql = executedQuery(queryIndex, resultIndex);
     if (!HAS_WHERE.test(sql)) return false;
     await ensureDrilldownSchema(queryIndex, true, resultIndex);
     if (schemaFailed) return true;
-    if (panelBaseWhere.value || !panelSchema.value?.queries?.[queryIndex]?.customQuery)
-      return false;
-    return !(await plainSelect(sql));
+    if (!panelSchema.value?.queries?.[queryIndex]?.customQuery) return false;
+    if (!(await plainSelect(sql))) return true;
+    return topLevelWherePredicate(sql).count > 0 && !panelBaseWhere.value;
   };
 
   // result_schema gives a panel WHERE for logs streams only; a metrics or traces panel's comes from its
@@ -1352,13 +1352,8 @@ export function usePanelDrilldown({
       target.panelWhere = await panelSqlWhere(queryIndex, resultIndex);
     }
     const joinsStreams = !isPromql && (await queryJoinsStreams(queryIndex, resultIndex));
-    const filterDropped =
-      !isPromql &&
-      !joinsStreams &&
-      target.streamType === "logs" &&
-      (await logsPanelFilterDropped(queryIndex, resultIndex));
     if (request !== pointRequest) return false;
-    const logs = logsItem(target, joinsStreams, filterDropped);
+    const logs = logsItem(target, joinsStreams, false);
     const traces = tracesItem(target);
     // A metrics chart whose metric cannot be named has no stream to open.
     const metrics =
@@ -1381,7 +1376,18 @@ export function usePanelDrilldown({
       metricsTarget: metrics.state === "enabled" ? { stream: target.stream, ...direct } : null,
     };
     if (traces.state === "pending" || metrics.state === "pending") correlatePoint(request, target);
+    if (logs.state === "enabled" && !isPromql && !joinsStreams && target.streamType === "logs") {
+      noteDroppedFilter(request, target);
+    }
     return true;
+  };
+
+  // The result_schema lookup runs after the menu has opened, so it never delays it.
+  const noteDroppedFilter = async (request: number, target: PointTarget) => {
+    const dropped = await logsPanelFilterDropped(target.queryIndex, target.resultIndex);
+    const explore = pointExplore.value;
+    if (!dropped || request !== pointRequest || !explore) return;
+    pointExplore.value = { ...explore, logs: logsItem(target, false, true) };
   };
 
   const onChartClick = async (params: any, ...args: any) => {

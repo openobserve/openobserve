@@ -32,6 +32,19 @@ describe("guardFormula", () => {
     expect(guardFormula(val)).toBe(expected);
   });
 
+  it("guards an array cell whose text is a formula", () => {
+    expect(guardFormula(['=HYPERLINK("http://x")'])).toBe(`'=HYPERLINK("http://x")`);
+  });
+
+  it.each([
+    [{ a: 1 }, "[object Object]"],
+    [[-5], "-5"],
+    [true, "true"],
+    [-5n, "-5"],
+  ])("leaves the %s cell's text unchanged", (val, expected) => {
+    expect(guardFormula(val)).toBe(expected);
+  });
+
   it("guards a blank cell that starts with a tab", () => {
     expect(guardFormula("\t")).toBe("'\t");
   });

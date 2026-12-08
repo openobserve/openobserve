@@ -905,6 +905,18 @@ describe("TableRenderer", () => {
       ]);
     });
 
+    it("guards an array cell whose text is a formula", () => {
+      const data = {
+        columns: [{ name: "links", label: "Links", field: "links" }],
+        rows: [{ links: ['=HYPERLINK("http://x")'] }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[1]).toBe('"\'=HYPERLINK(""http://x"")"');
+    });
+
     it("guards a column header a spreadsheet would run as a formula", () => {
       const data = {
         columns: [

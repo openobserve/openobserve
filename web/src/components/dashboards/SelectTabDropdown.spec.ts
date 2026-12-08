@@ -282,6 +282,28 @@ describe("SelectTabDropdown", () => {
       expect(wrapper.vm.selectedTab).toBe("tab2");
     });
 
+    it("reruns the tab fetch when one was already running at the conflict", async () => {
+      withTabs("tab1", "discarded");
+      const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
+      await flushPromises();
+
+      let release: (value: unknown) => void = () => undefined;
+      vi.mocked(getDashboard).mockReturnValueOnce(new Promise((done) => (release = done)));
+      wrapper.vm.getTabList.execute();
+      withTabs("tab1");
+      resolve("dash1");
+      await flushPromises();
+      release({
+        tabs: [
+          { name: "tab1", tabId: "tab1" },
+          { name: "discarded", tabId: "discarded" },
+        ],
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.tabList.map((tab: { value: string }) => tab.value)).toEqual(["tab1"]);
+    });
+
     it("ignores a conflict on another dashboard", async () => {
       mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
       await flushPromises();

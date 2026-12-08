@@ -13,12 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { toZonedTime } from "date-fns-tz";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 
-const countTopLevelArgs = (sql: string, openParenIdx: number): number => {
+const topLevelArgs = (sql: string, openParenIdx: number): string[] => {
   let depth = 0;
-  let args = 1;
   let quote: string | null = null;
+  let argStart = openParenIdx + 1;
+  const args: string[] = [];
   for (let i = openParenIdx; i < sql.length; i++) {
     const ch = sql[i];
     if (quote !== null) {
@@ -29,23 +30,65 @@ const countTopLevelArgs = (sql: string, openParenIdx: number): number => {
     else if (ch === "(") depth++;
     else if (ch === ")") {
       depth--;
-      if (depth === 0) return args;
-    } else if (ch === "," && depth === 1) args++;
+      if (depth === 0) {
+        args.push(sql.slice(argStart, i));
+        return args;
+      }
+    } else if (ch === "," && depth === 1) {
+      args.push(sql.slice(argStart, i));
+      argStart = i + 1;
+    }
   }
+  args.push(sql.slice(argStart));
   return args;
 };
 
-/** True when a `histogram(field, interval, time_zone)` call buckets in an explicit zone. */
-export const sqlHistogramHasTimeZone = (sql: unknown): boolean => {
-  if (typeof sql !== "string") return false;
+const isKnownTimeZone = (zone: string): boolean => {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const literalTimeZone = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const zone = value
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
+  return zone !== "" && isKnownTimeZone(zone) ? zone : null;
+};
+
+/** The explicit zone of the first `histogram(field, interval, time_zone)` call, or null when it buckets in UTC. */
+export const sqlHistogramTimeZone = (sql: unknown): string | null => {
+  if (typeof sql !== "string") return null;
   const pattern = /\bhistogram\s*\(/gi;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(sql)) !== null) {
-    if (countTopLevelArgs(sql, match.index + match[0].length - 1) >= 3) return true;
+    const args = topLevelArgs(sql, match.index + match[0].length - 1);
+    if (args.length >= 3) return literalTimeZone(args[2]);
   }
-  return false;
+  return null;
 };
 
-/** The server already returns zoned buckets as wall-clock keys, so they are drawn as-is instead of shifted from UTC. */
-export const wallClockToChartDate = (key: string, offsetMs: number): Date =>
-  toZonedTime(new Date(key + "Z").getTime() + offsetMs, "UTC");
+/** True when a `histogram(field, interval, time_zone)` call buckets in an explicit zone. */
+export const sqlHistogramHasTimeZone = (sql: unknown): boolean =>
+  sqlHistogramTimeZone(sql) !== null;
+
+/** A builder histogram's zone argument, falling back to the zone named in its generated SQL. */
+export const histogramTimeZone = (zoneArg: unknown, sql: unknown): string | null =>
+  literalTimeZone(zoneArg) ?? sqlHistogramTimeZone(sql);
+
+/** A zoned bucket key is wall-clock time in its own zone, so it is placed at its real instant and shown in the viewer's zone like the axis. */
+export const histogramKeyToChartDate = (
+  key: string,
+  bucketZone: string | null,
+  viewerZone: string,
+  offsetMs: number,
+): Date => {
+  const instantMs =
+    bucketZone === null ? new Date(key + "Z").getTime() : fromZonedTime(key, bucketZone).getTime();
+  return toZonedTime(instantMs + offsetMs, viewerZone);
+};

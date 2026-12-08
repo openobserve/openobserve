@@ -1279,6 +1279,7 @@ describe("usePanelDrilldown point menu", () => {
     const logsDetail = async (deps: ReturnType<typeof makeDeps>) => {
       const api = (lastApi = usePanelDrilldown(deps as any));
       await api.explorePoint(lineClick);
+      await flushPromises();
       expect(api.pointExplore.value?.logs.state).toBe("enabled");
       return String(api.pointExplore.value?.logs.detail);
     };
@@ -1323,12 +1324,35 @@ describe("usePanelDrilldown point menu", () => {
       expect(resultSchemaMock).toHaveBeenCalledTimes(1);
     });
 
-    it("parses a plain query as plain even when result_schema returns no WHERE", async () => {
+    it("notes it when result_schema returns no WHERE for a plain query that has one", async () => {
       schemaWhere("");
       const deps = customDeps(
         `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
       );
-      expect(await logsDetail(deps)).not.toContain(NOTE);
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    it("notes a subquery's inner WHERE even when result_schema returns the outer one", async () => {
+      schemaWhere("level = 'error'");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') WHERE level = 'error' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    it("opens the menu before the result_schema lookup settles, then adds the note", async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      resultSchemaMock.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') GROUP BY x_axis_1, breakdown_1`,
+      );
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      expect(menuOpen(deps)).toBe(true);
+      expect(String(api.pointExplore.value?.logs.detail)).not.toContain(NOTE);
+      settle({ data: { where_clause: "", where_by_stream: {} } });
+      await flushPromises();
+      expect(String(api.pointExplore.value?.logs.detail)).toContain(NOTE);
     });
 
     it("skips the lookup and the note for a query with no WHERE", async () => {

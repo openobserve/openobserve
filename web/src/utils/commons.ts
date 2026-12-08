@@ -383,6 +383,10 @@ export const addPanel = async (
 
   const currentDashboard = await getDashboard(store, dashboardId, folderId);
 
+  // The tab may have been discarded by a conflict reload or deleted by a teammate.
+  const tab = getTabDataFromTabId(currentDashboard, tabId);
+  if (!tab) throw new Error(gt("dashboard.panelDraft.tabMissingOnSave"));
+
   // Add new variables first (from Add Panel session)
   if (newVariables && newVariables.length > 0) {
     if (!currentDashboard.variables) {
@@ -430,11 +434,6 @@ export const addPanel = async (
       }
     });
   }
-
-  // find tab from tabId
-  const tab = getTabDataFromTabId(currentDashboard, tabId);
-  // The tab may have been discarded by a conflict reload or deleted by a teammate.
-  if (!tab) throw new Error(gt("dashboard.panelDraft.tabMissingOnSave"));
 
   if (!tab.panels) {
     tab.panels = [];

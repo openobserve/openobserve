@@ -1007,6 +1007,19 @@ describe("a PromQL stream cut short before [[DONE]]", () => {
     expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
   });
 
+  it("skips the cache when one stream failed and the last one completes", async () => {
+    const { state, streams, saveCurrentStateToCache } = await run([
+      { query: "up", config: {} },
+      { query: "down", config: {} },
+    ]);
+
+    streams[0].error({}, { content: { message: "boom" } });
+    streams[1].complete({}, end(false));
+
+    expect(state.loading).toBe(false);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+
   it("keeps the panel partial when the last stream errors after another was cut", async () => {
     const { state, streams, saveCurrentStateToCache } = await run([
       { query: "up", config: {} },

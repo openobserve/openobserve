@@ -225,6 +225,34 @@ describe("multi-query category merge", () => {
     });
   });
 
+  const rows = (key: string, cats: unknown[]) => cats.map((cat, i) => ({ cat, [key]: i + 1 }));
+
+  it.each([
+    ["status codes", [200, 500], [200, 404, 500], [200, 404, 500]],
+    ["numbers", [1, 3, 5], [2, 4], [1, 2, 3, 4, 5]],
+    ["descending numbers", [5, 3, 1], [4], [5, 4, 3, 1]],
+    [
+      "dates",
+      ["2024-01-01", "2024-01-03"],
+      ["2024-01-02"],
+      ["2024-01-01", "2024-01-02", "2024-01-03"],
+    ],
+    [
+      "epoch ms",
+      [1704067200000, 1704240000000],
+      [1704153600000],
+      [1704067200000, 1704153600000, 1704240000000],
+    ],
+  ])("bar: query 2's %s join query 1's sorted order in place", async (_, q1, q2, expected) => {
+    const { categories } = await run("bar", [rows("v1", q1), rows("v2", q2)]);
+    expect(categories.map(String)).toEqual(expected.map(String));
+  });
+
+  it("bar: a non-monotonic string order is kept, with query 2's extras last", async () => {
+    const { categories } = await run("bar", [rows("v1", ["c", "a", "b"]), rows("v2", ["d", "a"])]);
+    expect(categories).toEqual(["c", "a", "b", "d"]);
+  });
+
   it("bar on time buckets: merges both queries chronologically", async () => {
     const timeRows = [
       [

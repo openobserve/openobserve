@@ -156,6 +156,8 @@ export const usePanelPromQLExecutor = (ctx: {
       const completedQueries = new Set<number>(); // Track completed streams
       // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
       let anyStreamCutShort = false;
+      // A failed stream leaves its series out, so the panel must not be cached as whole.
+      let anyStreamFailed = false;
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -390,6 +392,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   removeTraceId(traceId);
                   return;
                 }
+                anyStreamFailed = true;
                 // Mark this query as completed (even with error)
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -468,7 +471,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   state.isOperationCancelled = false;
                   state.isPartialData = anyStreamCutShort;
 
-                  if (!anyStreamCutShort) saveCurrentStateToCache();
+                  if (!anyStreamCutShort && !anyStreamFailed) saveCurrentStateToCache();
                 }
               };
 

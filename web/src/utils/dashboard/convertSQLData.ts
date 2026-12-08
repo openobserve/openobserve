@@ -346,6 +346,41 @@ const mergeSeriesLimits = (
   };
 };
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+
+const numericKey = (v: unknown): number | null => {
+  if (typeof v !== "number" && typeof v !== "string") return null;
+  if (typeof v === "string" && v.trim() === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const dateKey = (v: unknown): number | null => {
+  if (typeof v !== "string" || !ISO_DATE.test(v)) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+// Later queries' categories join query 1's order in place when that order is a sort, else they trail it.
+const sortedLikeFirstQuery = (
+  union: unknown[],
+  firstQuery: unknown[],
+  isEmptyBucket: (v: unknown) => boolean,
+): unknown[] => {
+  const filled = union.filter((v) => !isEmptyBucket(v));
+  const key = [numericKey, dateKey].find((k) => filled.every((v) => k(v) !== null));
+  if (!key || firstQuery.length < 2) return union;
+  const keys = firstQuery.map((v) => key(v) as number);
+  const rising = keys.every((k, i) => i === 0 || keys[i - 1] <= k);
+  const falling = keys.every((k, i) => i === 0 || keys[i - 1] >= k);
+  if (!rising && !falling) return union;
+  const sign = rising ? 1 : -1;
+  return [
+    ...filled.sort((a, b) => sign * ((key(a) as number) - (key(b) as number))),
+    ...union.filter(isEmptyBucket),
+  ];
+};
+
 export const convertMultiSQLData = async (
   panelSchema: any,
   searchQueryData: any,
@@ -784,7 +819,13 @@ export const convertMultiSQLData = async (
           ),
           ...unionXAxis.filter(isEmptyBucket),
         ]
-      : unionXAxis;
+      : isHorizontal
+        ? unionXAxis
+        : sortedLikeFirstQuery(
+            unionXAxis,
+            originalXAxes[0].filter((v: unknown) => !isEmptyBucket(v)),
+            isEmptyBucket,
+          );
 
     // Optimization: skip reindexing if merged === original Q1 xAxis
     const q1Unchanged =

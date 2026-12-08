@@ -16,9 +16,11 @@
 // A spreadsheet runs a cell starting with one of these as a formula.
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
 
-/** Prefixes a quote to a text cell a spreadsheet would run as a formula; numbers and numeric text stay as they are. */
+const UNGUARDED_TYPES = new Set(["number", "bigint", "boolean"]);
+
+/** Prefixes a quote to a cell whose text a spreadsheet would run as a formula; numbers and numeric text stay as they are. */
 export const guardFormula = (val: unknown): string => {
   const str = String(val);
-  if (typeof val !== "string" || !FORMULA_TRIGGER.test(str)) return str;
+  if (UNGUARDED_TYPES.has(typeof val) || !FORMULA_TRIGGER.test(str)) return str;
   return str.trim() !== "" && Number.isFinite(Number(str)) ? str : `'${str}`;
 };

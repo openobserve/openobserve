@@ -19,7 +19,7 @@ import {
   applyAutoSQLTimeSeries,
   applyCustomSQLTimeSeries,
 } from "@/utils/dashboard/sqlTimeSeriesConverter";
-import { sqlHistogramHasTimeZone } from "@/utils/dashboard/histogramTimeZone";
+import { sqlHistogramHasTimeZone, sqlHistogramTimeZone } from "@/utils/dashboard/histogramTimeZone";
 
 const DAY_KEYS = ["2025-10-29T00:00:00", "2025-10-30T00:00:00"];
 
@@ -59,6 +59,9 @@ const panel = (customQuery: boolean, query: string) => ({
 
 const metadata = { queries: [{ timeRangeGap: { seconds: 0 } }] };
 
+const UTC_HOUR_SQL =
+  "SELECT histogram(_timestamp, '1 hour', 'UTC') AS x_axis_1, count(*) FROM \"logs\" GROUP BY x_axis_1";
+
 const labels = (
   apply: typeof applyAutoSQLTimeSeries,
   customQuery: boolean,
@@ -88,8 +91,25 @@ describe.each([
     ]);
   });
 
-  it("labels the zoned bucket the same in the UTC view", () => {
-    expect(labels(apply, customQuery, ZONED_SQL, "UTC")).toEqual(["10-29 00:00", "10-30 00:00"]);
+  it("shows a New York day bucket at its UTC instant in the UTC view", () => {
+    expect(labels(apply, customQuery, ZONED_SQL, "UTC")).toEqual(["10-29 04:00", "10-30 04:00"]);
+  });
+
+  it("places a UTC-zoned bucket inside the New York axis range", () => {
+    const opts = options();
+    const startUs = Date.UTC(2025, 9, 29) * 1000;
+    const endUs = Date.UTC(2025, 9, 31) * 1000;
+    apply(
+      opts,
+      panel(customQuery, UTC_HOUR_SQL),
+      store("America/New_York"),
+      { queries: [{ timeRangeGap: { seconds: 0 }, startTime: startUs, endTime: endUs }] },
+      { value: null },
+    );
+    const xs = opts.series[0].data.map((point: unknown) => (point as [Date, number])[0].getTime());
+    const axis = opts.xAxis[0] as unknown as { min: Date; max: Date };
+    expect(xs.every((x: number) => x >= axis.min.getTime() && x <= axis.max.getTime())).toBe(true);
+    expect(format(new Date(xs[0]), "MM-dd HH:mm")).toBe("10-28 20:00");
   });
 
   it("still converts a histogram without a time zone into the viewer's zone", () => {
@@ -97,6 +117,34 @@ describe.each([
       "10-28 20:00",
       "10-29 20:00",
     ]);
+  });
+});
+
+describe("builder histogram time zone argument", () => {
+  it("reads the zone from the field's third argument", () => {
+    const opts = options();
+    const schema = panel(false, PLAIN_SQL);
+    schema.queries[0].fields.x[0].args.push(
+      { type: "histogramInterval", value: "1 day" } as never,
+      { type: "string", value: "America/New_York" } as never,
+    );
+    applyAutoSQLTimeSeries(opts, schema, store("UTC"), metadata, { value: null });
+    expect(
+      opts.series[0].data.map((point: unknown) =>
+        format((point as [Date, number])[0], "MM-dd HH:mm"),
+      ),
+    ).toEqual(["10-29 04:00", "10-30 04:00"]);
+  });
+});
+
+describe("sqlHistogramTimeZone", () => {
+  it.each([
+    ["histogram(_timestamp, '1 day', 'America/New_York')", "America/New_York"],
+    ["histogram(coalesce(a, b), '1 hour', 'UTC')", "UTC"],
+    ["histogram(_timestamp, '1 day')", null],
+    ["histogram(_timestamp, '1 day', 'Not/AZone')", null],
+  ])("%s -> %s", (sql, expected) => {
+    expect(sqlHistogramTimeZone(sql)).toBe(expected);
   });
 });
 

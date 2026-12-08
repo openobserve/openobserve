@@ -183,8 +183,8 @@ export const usePanelSQLExecutor = (ctx: {
 
   // A query without its own stream type runs against the first query's stream type.
   const streamTypeOfQuery = (panelQueryIndex: number): string =>
-    panelSchema.value.queries?.[panelQueryIndex]?.fields?.stream_type ??
-    panelSchema.value.queries?.[0]?.fields?.stream_type ??
+    panelSchema.value.queries?.[panelQueryIndex]?.fields?.stream_type ||
+    panelSchema.value.queries?.[0]?.fields?.stream_type ||
     "logs";
 
   const getDataThroughStreaming = async (
@@ -1152,13 +1152,18 @@ export const usePanelSQLExecutor = (ctx: {
       // The backend numbers query_index within this request, so map it back to the panel-wide slot.
       const toStateIndex = (localIndex: number) => group.indexes[localIndex] ?? localIndex;
       let currentQueryIndexInStream: number | null = null;
-      // Track chunking direction per query index
       const chunkingLeftToRight: Map<number, boolean> = new Map();
       let groupFinished = false;
       const markGroupFinished = () => {
         if (groupFinished) return;
         groupFinished = true;
         pendingGroups--;
+        // A failed or cut stream sends no final progress, which would hold the combined bar back.
+        groupProgress[groupIndex] = 100;
+        if (pendingGroups > 0) {
+          state.loadingProgressPercentage =
+            groupProgress.reduce((sum, percent) => sum + percent, 0) / groupProgress.length;
+        }
       };
       const finishRunIfLastGroup = (cutShort = false) => {
         if (cutShort && !groupFinished) anyGroupCutShort = true;
@@ -1216,7 +1221,6 @@ export const usePanelSQLExecutor = (ctx: {
                 state.resultMetaData[queryIndex] = [];
               }
 
-              // Detect chunking direction from first metadata entry
               if (state.resultMetaData[queryIndex].length === 0) {
                 const metaContent = {
                   ...(response?.content ?? {}),
@@ -1316,6 +1320,7 @@ export const usePanelSQLExecutor = (ctx: {
             handleSearchError(errorPayload, errorResponse);
             // Another stream type is still streaming into this panel.
             if (pendingGroups > 0) state.loading = true;
+            if (pendingGroups === 0) state.isPartialData = anyGroupCutShort;
           },
           complete: async (_payload: unknown, end?: StreamEnd) => {
             finishRunIfLastGroup(end?.partial === true);
