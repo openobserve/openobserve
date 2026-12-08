@@ -193,6 +193,12 @@ describe("resolveTab", () => {
       );
     });
 
+    it("recommended – ingestFromVmware", () => {
+      expect(resolveTab("recommended", "ingestFromVmware", "ingestFromKubernetes")).toBe(
+        "ingestFromVmware",
+      );
+    });
+
     it("security – falco", () => {
       expect(resolveTab("security", "falco", "falco")).toBe("falco");
     });
@@ -473,8 +479,8 @@ describe("ROUTE_TAB_MAPS", () => {
       expect(Object.keys(ROUTE_TAB_MAPS.others)).toHaveLength(4);
     });
 
-    it("recommended has 11 entries", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.recommended)).toHaveLength(11);
+    it("recommended has 12 entries", () => {
+      expect(Object.keys(ROUTE_TAB_MAPS.recommended)).toHaveLength(12);
     });
 
     it("security has 7 entries", () => {
