@@ -580,6 +580,24 @@ describe("AddPanel drafts and Save and keep editing", () => {
       expect(q('[data-test="dashboard-panel-draft-changed-on-server"]')).toBeNull();
     });
 
+    it("does not warn over a join stream type the server does not keep (#9945)", async () => {
+      const withJoin = (join: Record<string, unknown>) => {
+        const panel: any = serverPanel();
+        panel.queries[0].joins = [
+          { stream: "cpu", streamAlias: "stream_0", joinType: "left", conditions: [], ...join },
+        ];
+        return panel;
+      };
+      vi.mocked(getPanel).mockResolvedValue(withJoin({}));
+      // Save and stay takes the editor's panel as the base, and its join holds the type read from the SQL.
+      seedDraft(editScope, { basePanel: withJoin({ streamType: "metrics" }) });
+      nav.route = routeWith({ panelId: "p1" });
+      wrapper = await mountEditor();
+
+      expect(restoreDialog()).not.toBeNull();
+      expect(q('[data-test="dashboard-panel-draft-changed-on-server"]')).toBeNull();
+    });
+
     it("discards the draft of a panel that no longer exists, with a toast", async () => {
       seedDraft(editScope);
       vi.mocked(getPanel).mockResolvedValue(undefined as any);

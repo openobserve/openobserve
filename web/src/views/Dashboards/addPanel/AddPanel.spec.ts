@@ -140,9 +140,10 @@ vi.mock("@/aws-exports", () => ({
   default: {},
 }));
 
-vi.mock("lodash-es", () => ({
+vi.mock("lodash-es", async () => ({
   debounce: vi.fn((fn) => fn),
   isEqual: vi.fn(),
+  escapeRegExp: (await vi.importActual<typeof import("lodash-es")>("lodash-es")).escapeRegExp,
 }));
 
 const mockOpenConflict = vi.fn();
@@ -1279,6 +1280,58 @@ describe("AddPanel.vue", () => {
         () => true,
       );
       expect(errors).not.toContain("dashboard.utils.unsupportedConfigValue");
+    });
+
+    it("gives a cross-type join back the stream type its saved SQL names (#9945)", async () => {
+      const join = (stream: string, streamAlias: string) => ({
+        stream,
+        streamAlias,
+        joinType: "left",
+        conditions: [
+          {
+            leftField: { streamAlias: "", field: "host" },
+            rightField: { streamAlias, field: "host" },
+            logicalOperator: "AND",
+            operation: "=",
+          },
+        ],
+      });
+      // As the server returns it: the v8 Join has no stream type, only the SQL names it.
+      const saved = {
+        id: "p1",
+        title: "Joined",
+        type: "line",
+        queryType: "sql",
+        config: {},
+        queries: [
+          {
+            query:
+              'SELECT avg(stream_0.value) as "y_axis_1" FROM "app_logs" LEFT JOIN metrics."cpu" AS stream_0 ON app_logs.host = stream_0.host LEFT JOIN "more_logs" AS stream_1 ON app_logs.host = stream_1.host',
+            customQuery: false,
+            fields: { stream: "app_logs", stream_type: "logs" },
+            joins: [join("cpu", "stream_0"), join("more_logs", "stream_1")],
+            config: {},
+          },
+        ],
+      };
+      vi.mocked(getPanel).mockResolvedValue(saved as any);
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({ title: "d", tabs: [] });
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await flushPromises();
+
+      const [cpu, sameType] = wrapper.vm.dashboardPanelData.data.queries[0].joins;
+      expect(cpu.streamType).toBe("metrics");
+      expect(sameType).toEqual(join("more_logs", "stream_1"));
     });
   });
 
