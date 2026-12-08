@@ -11224,7 +11224,7 @@
       },
       "incident": {
         "title": "Zbadaj problemy",
-        "description": "Alerty wskazujące przyczynę źródłową na podstawie logów i trace.",
+        "description": "Pierwotna przyczyna alertów w logach i trace.",
         "prompt": "Pomóż mi zbadać incydent"
       },
       "dashboard": {
@@ -11234,7 +11234,7 @@
       },
       "alert": {
         "title": "Utwórz alert",
-        "description": "Alerty i potoki VRL uruchamiane podczas pozyskiwania danych.",
+        "description": "Alerty i potoki VRL w czasie ingestii.",
         "prompt": "Pomóż mi utworzyć alert lub potok"
       }
     },

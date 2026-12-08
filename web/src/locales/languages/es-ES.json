@@ -11234,7 +11234,7 @@
       },
       "alert": {
         "title": "Crear una alerta",
-        "description": "Alertas y pipelines de VRL en el momento de la ingesta.",
+        "description": "Alertas y pipelines VRL en la ingesta.",
         "prompt": "Ayúdame a crear una alerta"
       }
     },

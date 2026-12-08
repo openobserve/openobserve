@@ -11219,7 +11219,7 @@
     "capabilities": {
       "query": {
         "title": "Écrire une requête",
-        "description": "SQL ou PromQL pour les logs, les traces ou les métriques.",
+        "description": "SQL ou PromQL pour les logs, traces ou métriques.",
         "prompt": "Aidez-moi à rédiger une requête"
       },
       "incident": {

@@ -11234,7 +11234,7 @@
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Uyarılar ve veri alımı sırasında çalışan VRL işlem hatları.",
+        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },
