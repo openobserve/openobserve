@@ -30,44 +30,75 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="w-full min-w-0">
       <slot />
     </div>
-    <i18n-t
-      :keypath="keypath"
-      tag="p"
-      class="text-text-secondary max-w-152 px-2 text-center text-sm leading-6 max-md:text-xs max-md:leading-5"
-      data-test="assistant-home-tagline"
-    >
-      <template #product>
-        <span
-          class="bg-gradient-brand-ribbon bg-clip-text font-semibold text-transparent"
-          data-test="assistant-home-tagline-product"
-          >{{ t("brand.autobot") }}</span
-        >
-      </template>
-      <template #sql>
-        <code :class="[LANG_CHIP_CLASS, 'bg-lang-sql-bg text-lang-sql-text']">{{
-          raw("SQL")
-        }}</code>
-      </template>
-      <template #vrl>
-        <code :class="[LANG_CHIP_CLASS, 'bg-lang-vrl-bg text-lang-vrl-text']">{{
-          raw("VRL")
-        }}</code>
-      </template>
-      <template #promql>
-        <code :class="[LANG_CHIP_CLASS, 'bg-lang-promql-bg text-lang-promql-text']">{{
-          raw("PromQL")
-        }}</code>
-      </template>
-    </i18n-t>
+    <!-- Both taglines share one cell, so switching agents keeps the taller one's height and nothing below moves -->
+    <div class="grid max-w-152 px-2">
+      <i18n-t
+        v-for="line in lines"
+        :key="line.keypath"
+        :keypath="line.keypath"
+        tag="p"
+        :class="[
+          'text-text-secondary col-start-1 row-start-1 text-center text-sm leading-6 max-md:text-xs max-md:leading-5',
+          line.reserve && 'invisible',
+        ]"
+        :aria-hidden="line.reserve || undefined"
+        :data-test="line.reserve ? 'assistant-home-tagline-reserve' : 'assistant-home-tagline'"
+      >
+        <template #product>
+          <span
+            class="bg-gradient-brand-ribbon bg-clip-text font-semibold text-transparent"
+            data-test="assistant-home-tagline-product"
+            >{{ line.product ?? t("brand.autobot") }}</span
+          >
+        </template>
+        <template #sql>
+          <code :class="[LANG_CHIP_CLASS, 'bg-lang-sql-bg text-lang-sql-text']">{{
+            raw("SQL")
+          }}</code>
+        </template>
+        <template #vrl>
+          <code :class="[LANG_CHIP_CLASS, 'bg-lang-vrl-bg text-lang-vrl-text']">{{
+            raw("VRL")
+          }}</code>
+        </template>
+        <template #promql>
+          <code :class="[LANG_CHIP_CLASS, 'bg-lang-promql-bg text-lang-promql-text']">{{
+            raw("PromQL")
+          }}</code>
+        </template>
+      </i18n-t>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { raw, useI18nTyped } from "@/types/i18n";
+import { computed } from "vue";
+
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 const LANG_CHIP_CLASS = "rounded-default px-1.5 py-0.5 font-mono text-xs font-semibold";
 
-const { keypath = "assistant.welcome.tagline" } = defineProps<{ keypath?: string }>();
+interface Tagline {
+  keypath: string;
+  /** The agent named in the tagline's `{product}` slot; the main assistant when unset. */
+  product?: I18nText;
+}
+
+const {
+  keypath = "assistant.welcome.tagline",
+  product,
+  reserve,
+} = defineProps<{
+  keypath?: string;
+  product?: I18nText;
+  /** The tagline a switch can bring in; drawn hidden so the hero keeps one height. */
+  reserve?: Tagline;
+}>();
+
+const lines = computed(() => [
+  { keypath, product, reserve: false },
+  ...(reserve ? [{ ...reserve, reserve: true }] : []),
+]);
 
 const { t } = useI18nTyped();
 </script>

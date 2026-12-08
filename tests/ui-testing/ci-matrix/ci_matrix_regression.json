@@ -206,7 +206,9 @@
       "home-16634-oss-overview-no-anomaly.spec.js",
       "home-16699-pinned-dashboard-variable-refresh.spec.js",
       "oss-enterprise-url-upgrade-screen-16461.spec.js",
-      "oss-locked-feature-hover-16805.spec.js"
+      "oss-locked-feature-hover-16805.spec.js",
+      "org-switcher-ent1898-long-name-keeps-id.spec.js",
+      "datetime-3782-relative-range-clamp-msg.spec.js"
     ],
     "disabled": []
   },

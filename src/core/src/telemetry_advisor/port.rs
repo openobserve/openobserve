@@ -1,0 +1,213 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The enterprise run's reads and writes, which need search, the writer and the saved objects.
+
+use config::{
+    META_ORG_ID,
+    meta::{
+        search::SearchEventType,
+        self_reporting::usage::USAGE_STREAM,
+        stream::StreamType,
+        telemetry_advisor::{ANALYSED_STREAM_TYPES, SELF_SEARCH_FILTER, is_product_owned_stream},
+    },
+};
+use o2_enterprise::enterprise::telemetry_advisor::{
+    AdvisorPort, HistoryChunk, HistoryRow, Inventory, SavedObject, SavedQuery, StreamEntry,
+};
+use serde_json::Value;
+
+use crate::{
+    ingestion::feature_writer::{self, GrpcTransport, WriterToken},
+    metrics::usage::{SavedObjectQuery, org_object_queries},
+    self_reporting::search::get_usage_as,
+};
+
+/// A chunk keeps this many distinct texts; the searches past it are counted, not parsed.
+const HISTORY_TEXTS_PER_CHUNK: usize = 10_000;
+
+pub struct CoreAdvisorPort {
+    token: WriterToken,
+}
+
+impl CoreAdvisorPort {
+    pub fn new(token: WriterToken) -> Self {
+        Self { token }
+    }
+}
+
+#[async_trait::async_trait]
+impl AdvisorPort for CoreAdvisorPort {
+    async fn streams(&self, org: &str) -> Result<Vec<StreamEntry>, anyhow::Error> {
+        let mut entries = Vec::new();
+        for stream_type in ANALYSED_STREAM_TYPES {
+            let mut names = crate::db::schema::list_streams_from_cache(org, stream_type).await;
+            names.sort_unstable();
+            for name in names {
+                if is_product_owned_stream(org, &name) {
+                    continue;
+                }
+                let inventory = inventory(org, &name, stream_type)
+                    .await
+                    .map_err(|e| e.to_string());
+                entries.push(StreamEntry {
+                    stream_type,
+                    name,
+                    inventory,
+                });
+            }
+        }
+        Ok(entries)
+    }
+
+    async fn history_floor(&self) -> Result<Option<i64>, anyhow::Error> {
+        let stats =
+            infra::cache::stats::get_stream_stats(META_ORG_ID, USAGE_STREAM, StreamType::Logs);
+        Ok((stats.doc_time_min > 0).then_some(stats.doc_time_min))
+    }
+
+    async fn read_history(
+        &self,
+        org: &str,
+        start: i64,
+        end: i64,
+    ) -> Result<HistoryChunk, anyhow::Error> {
+        let usage = infra::schema::get_cache(META_ORG_ID, USAGE_STREAM, StreamType::Logs).await?;
+        // A usage stream no typed search has reached has no column to filter on, nor Advisor rows.
+        let own = if usage.contains_field("search_type") {
+            format!(" AND {SELF_SEARCH_FILTER}")
+        } else {
+            String::new()
+        };
+        let searches = format!(
+            "FROM \"{USAGE_STREAM}\" WHERE org_id = '{}' AND event = 'Search'{own}",
+            org.replace('\'', "''")
+        );
+        let texts = format!(
+            "SELECT request_body AS text, stream_type, stream_name, COUNT(*) AS queries {searches} GROUP BY request_body, stream_type, stream_name ORDER BY queries DESC LIMIT {HISTORY_TEXTS_PER_CHUNK}"
+        );
+        let advisor = SearchEventType::TelemetryAdvisor;
+        let rows = get_usage_as(texts, start, end, true, advisor).await?;
+        let total = get_usage_as(
+            format!("SELECT COUNT(*) AS total {searches}"),
+            start,
+            end,
+            true,
+            advisor,
+        )
+        .await?
+        .first()
+        .and_then(|row| row["total"].as_u64())
+        .unwrap_or(0);
+        Ok(HistoryChunk {
+            rows: rows.iter().filter_map(history_row).collect(),
+            total,
+        })
+    }
+
+    async fn saved_objects(&self, org: &str) -> Result<Vec<SavedObject>, anyhow::Error> {
+        Ok(org_object_queries(org)
+            .await?
+            .into_iter()
+            .map(|object| SavedObject {
+                kind: object.kind,
+                id: object.id,
+                name: object.name,
+                folder_id: object.folder_id,
+                queries: object.queries.into_iter().map(saved_query).collect(),
+            })
+            .collect())
+    }
+
+    async fn read_rows(
+        &self,
+        org: &str,
+        stream: &'static str,
+        sql: String,
+        columns: &[&str],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<Value>, anyhow::Error> {
+        super::read_rows(org, stream, sql, columns, start, end).await
+    }
+
+    async fn write(
+        &self,
+        _org: &str,
+        stream: &'static str,
+        rows: Vec<Value>,
+    ) -> Result<(), anyhow::Error> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let data = serde_json::to_vec(&rows)?;
+        feature_writer::write(&GrpcTransport, &self.token, stream, data).await?;
+        Ok(())
+    }
+
+    async fn set_history(&self, org: &str, from: i64, to: i64) -> Result<(), anyhow::Error> {
+        let conn = infra::db::get_orm_client_rw().await;
+        infra::table::advisor_configs::set_history(conn, org, from, to).await?;
+        Ok(())
+    }
+}
+
+async fn inventory(
+    org: &str,
+    name: &str,
+    stream_type: StreamType,
+) -> Result<Inventory, anyhow::Error> {
+    let schema = infra::schema::get_cache(org, name, stream_type).await?;
+    let settings = infra::schema::get_settings(org, name, stream_type)
+        .await
+        .map(|settings| (*settings).clone())
+        .unwrap_or_default();
+    Ok(Inventory {
+        stats: infra::cache::stats::get_stream_stats(org, name, stream_type),
+        settings,
+        fields: schema
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| field.name().to_string())
+            .collect(),
+    })
+}
+
+fn history_row(row: &Value) -> Option<HistoryRow> {
+    Some(HistoryRow {
+        text: row["text"].as_str()?.to_string(),
+        stream_type: StreamType::from(row["stream_type"].as_str().unwrap_or_default()),
+        stream_names: row["stream_name"].as_str().unwrap_or_default().to_string(),
+        queries: row["queries"].as_u64()?,
+    })
+}
+
+fn saved_query(query: SavedObjectQuery) -> SavedQuery {
+    match query {
+        SavedObjectQuery::Sql { sql, default_type } => SavedQuery::Sql {
+            sql,
+            default_type: StreamType::from(default_type.as_str()),
+        },
+        SavedObjectQuery::PromQl(text) => SavedQuery::PromQl(text),
+        SavedObjectQuery::Stream {
+            stream_type,
+            stream,
+        } => SavedQuery::Stream {
+            stream_type: StreamType::from(stream_type.as_str()),
+            stream,
+        },
+    }
+}

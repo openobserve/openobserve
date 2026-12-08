@@ -24,34 +24,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="truncate">{{ t("traces.latencyHeatmap.title") }}</span>
         <TracesRedCaptionInfo v-if="caption?.length" panel="duration" :lines="caption" />
       </span>
-      <LatencyHeatmapColorToggle v-model="colorBy" />
-      <ODropdown v-if="!sqlMode" side="bottom" align="end">
-        <template #trigger>
-          <OButton
-            :aria-label="t('traces.redActions.durationActions')"
-            variant="ghost"
-            size="icon"
-            class="shrink-0"
-            data-test="traces-duration-actions-btn"
+      <span class="flex shrink-0 items-center gap-2">
+        <LatencyHeatmapColorToggle v-model="colorBy" />
+        <ODropdown v-if="!sqlMode" side="bottom" align="end">
+          <template #trigger>
+            <OButton
+              :aria-label="t('traces.redActions.durationActions')"
+              variant="ghost"
+              size="icon"
+              class="shrink-0"
+              data-test="traces-duration-actions-btn"
+            >
+              <OIcon name="more-vert" size="sm" />
+            </OButton>
+          </template>
+          <ODropdownItem
+            data-test="traces-duration-create-alert"
+            icon-left="shield-alert-outline"
+            @select="emit('create-alert')"
           >
-            <OIcon name="more-vert" size="sm" />
-          </OButton>
-        </template>
-        <ODropdownItem
-          data-test="traces-duration-create-alert"
-          icon-left="shield-alert-outline"
-          @select="emit('create-alert')"
-        >
-          {{ t("dashboard.panelContainer.exploreCreateAlert") }}
-        </ODropdownItem>
-        <ODropdownItem
-          data-test="traces-duration-add-to-dashboard"
-          icon-left="dashboard"
-          @select="emit('add-to-dashboard')"
-        >
-          {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
-        </ODropdownItem>
-      </ODropdown>
+            {{ t("dashboard.panelContainer.exploreCreateAlert") }}
+          </ODropdownItem>
+          <ODropdownItem
+            data-test="traces-duration-add-to-dashboard"
+            icon-left="dashboard"
+            @select="emit('add-to-dashboard')"
+          >
+            {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
+          </ODropdownItem>
+        </ODropdown>
+      </span>
     </PanelBar>
     <div
       class="relative min-h-0 flex-1"
@@ -91,7 +93,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :title="t('traces.latencyHeatmap.noData')"
         :backdrop="false"
         data-test="traces-latency-heatmap-no-data"
-        class="h-full"
+        class="absolute! inset-0 !min-h-0 !p-2"
       />
       <!-- ChartRenderer escape hatch (ui-architect "Charts / graphs", fixed-grid case): empty cells kept and index → bucket box mapping, which the heatmap converter cannot do -->
       <ChartRenderer

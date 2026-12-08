@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Detaya inmeyi başlatmak için bir sorgu çalıştırın",
     "drillDownRunDescription": "Detaya inme, aramanızın olayları genelinde boyut değerlerini karşılaştırır. Yüklemek için bir sorgu çalıştırın.",
     "patternsLogsOnly": "Desenler yalnızca günlük akışları için kullanılabilir",
+    "timechartLogsOnly": "Zaman grafiği yalnızca günlük akışları için kullanılabilir",
     "buildQuery": "İnşa",
     "nlpModeDisabledForVisualization": "Birden çok akışla görselleştirme sırasında Doğal Dil modu devre dışı bırakılamaz",
     "transformType": "Dönüştürme Türü",
@@ -1903,7 +1904,6 @@
     "errorCopyingLink": "Bağlantıyı kopyalarken hata oluştu.",
     "errorShorteningLink": "Bağlantı kısaltılırken hata oluştu.",
     "webUrlNotConfigured": "Paylaş URL, ZO_WEB_URL yöneticiniz tarafından yapılandırılana kadar devre dışı bırakılır.",
-    "enableSqlOrSelectStream": "Lütfen SQL modunu etkinleştirin veya görselleştirmek için tek bir akış seçin",
     "queryEmptyToVisualize": "Sorgu boş, lütfen görselleştirmek için sorgu yazın",
     "multipleSqlNotAllowed": "Birden çok SQL sorgusunun görselleştirilmesine izin verilmez",
     "aggregationFieldsNeedAlias": "Toplama fonksiyonlarını kullanan alanların görselleştirilmesi için takma adları olmalıdır.",
@@ -2140,7 +2140,7 @@
     "synthetic": "Sentetikler",
     "experience": "Deneyim",
     "slos": "SLO'lar",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Güvenilirlik",
     "onCall": "Nöbet",
     "response": "Yanıt",
@@ -4182,7 +4182,7 @@
           "note": "Vakaları verimli bir şekilde izleyin ve yönetin"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Otomatik SRE işlemleri ve içgörüleri"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "BMC'de kendinden imzalı bir sertifika var. Kendinden imzalı sertifika seçeneğiyle (veya aygıt dosyasında insecure_skip_verify ile) yeniden çalıştırın ya da BMC'nin CA'sını toplayıcının güven deposuna ekleyin.",
     "redfishTroubleTimeoutQ": "Bir BMC zaman aşımına uğruyor veya bağlantıyı reddediyor",
     "redfishTroubleTimeoutA": "BMC adresine toplayıcıdan erişilebildiğini ve aralarında HTTPS bağlantısına (başka bir port ayarlamadıysanız 443 numaralı port) izin verildiğini doğrulayın.",
-    "redfishUninstallLabel": "Redfish toplayıcısını kaldır"
+    "redfishUninstallLabel": "Redfish toplayıcısını kaldır",
+    "vmwareTagline": "vCenter Server veya bağımsız bir ESXi ana bilgisayarından CPU, bellek, veri deposu ve VM metrikleri, ayrıca OpenTelemetry Collector ile toplanan isteğe bağlı ESXi syslog'u.",
+    "vmwareRuntime": "Linux, Docker veya Kubernetes",
+    "vmwareDashboardBadge": "vSphere gösterge panosu",
+    "vmwareInstallTitle": "vSphere toplayıcısını kur",
+    "vmwareInstallDesc": "Toplayıcının nerede çalışacağını seçin, vCenter adresinizi ve **Salt okunur** yetkili bir kullanıcı girin, ardından oluşturduğu **tek komutu** çalıştırın. Komut parolayı sorar.",
+    "vmwareVcenterLabel": "vCenter adresi",
+    "vmwareVcenterHelp": "Bir vCenter Server veya bağımsız bir ESXi ana bilgisayarı, örneğin https://vcenter.example.com. Bağımsız bir ESXi ana bilgisayarı küme veya vSAN metriği sağlamaz.",
+    "vmwareUsernameLabel": "Kullanıcı adı",
+    "vmwareUsernameHelp": "vCenter Server, küme ve bunların altındaki her şey üzerinde yerleşik Salt okunur rolüne sahip bir kullanıcı.",
+    "vmwareLoginRequired": "Komutu görmek için vCenter adresini ve kullanıcı adını girin.",
+    "vmwareVerifiedVariant": "Güvenilen sertifika",
+    "vmwareSelfSignedVariant": "Kendinden imzalı sertifika",
+    "vmwareSelfSignedNote": "vCenter TLS sertifikasının doğrulanmasını atlar; böylece oturum açma, o adreste yanıt veren her neyse ona gider. Yalnızca güvendiğiniz bir ağda kullanın.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` hizmeti olarak kurar ve TCP 1514 bağlantı noktasında ESXi syslog'u dinler; bağlantı noktasını değiştirmek için `--syslog-port` veya kapatmak için `--no-syslog` kullanın. Özel bir CA için `--ca-file <path>` ekleyin. Parola istemini atlamak için `VCENTER_PASSWORD` değişkenini dışa aktarın ve `sudo --preserve-env=VCENTER_PASSWORD ./install.sh` komutunu çalıştırın.",
+    "vmwareDockerInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` kapsayıcısı olarak çalıştırır ve TCP 1514 bağlantı noktasında ESXi syslog'u dinler; bağlantı noktasını değiştirmek için `--syslog-port` veya kapatmak için `--no-syslog` kullanın. Özel bir CA için `--ca-file <path>` ekleyin. Parola istemini atlamak için önce `VCENTER_PASSWORD` değişkenini dışa aktarın.",
+    "vmwareK8sInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` ad alanına uygular. Bir terminalde çalıştırın: komut parolayı sorar veya önce `VCENTER_PASSWORD` değişkenini dışa aktardıysanız onu okur. Oluşturulan yapılandırma, secret bu değeri tuttuğunda silinir.",
+    "vmwareManualHint": "Toplayıcı yapılandırmasını kendiniz yazmayı mı tercih edersiniz? Bunun yerine [Manuel](#manual) kurulumu kullanın.",
+    "vmwareConfigTitle": "Toplayıcı yapılandırmasını yazın",
+    "vmwareConfigDesc": "Bunu `config.yaml` olarak kaydedin. vCenter adresini ve vCenter Server, küme ve bunların altındaki her şey üzerinde **Salt okunur** rolüne sahip bir kullanıcıyı ayarlayın.",
+    "vmwareConfigNote": "Toplayıcı 0.166.0 veya üstünü gerektirir: eski sürümler, kullanıcı yerleşik Salt okunur rolüne sahip olduğunda her toplama işleminde yeniden oturum açar ve bu da vCenter oturumlarının sızmasına neden olur. Sertifikalar varsayılan olarak doğrulanır; kendinden imzalı bir sertifika için `insecure_skip_verify: true` ayarlayın veya `ca_file` değerini CA'nıza yönlendirin. ESXi syslog'u iletmiyorsanız `syslog` alıcısını ve günlükler işlem hattını kaldırın.",
+    "vmwareRunDesc": "Toplayıcıyı önceki adımdaki yapılandırmayla başlatın. Parola `VCENTER_PASSWORD` değişkeninden gelir, asla dosyadan gelmez.",
+    "vmwareRunNote": "Parolayı istemde yazmak, kabuk geçmişinize girmesini önler.",
+    "vmwareSyslogTitle": "ESXi syslog'unu iletin (isteğe bağlı)",
+    "vmwareSyslogDesc": "Bunları, günlüklerini toplayıcının syslog bağlantı noktasına göndermek için her ESXi ana bilgisayarında çalıştırın. `<collector>` yerine toplayıcının adresini yazın ve başka bir bağlantı noktası ayarladıysanız `1514` değerini değiştirin (bu, ESXi 8.0 U2b veya üstünü gerektirir). `--loghost`, ana bilgisayarın tüm uzak günlük ana bilgisayarları listesinin yerini alır; bu nedenle önce `esxcli system syslog config get` komutunu çalıştırın ve mevcut hedefleri bununla birlikte virgülle ayırarak geçirin.",
+    "vmwareSyslogNote": "RFC 5424 çıktısı ESXi 8.0 veya üstünü gerektirir; ESXi 7 yalnızca RFC 3164 gönderir. UDP'den kaçının çünkü ESXi, UDP syslog iletilerini 480 baytla sınırlar. Günlükler `vmware_syslog` akışına düşer.",
+    "vmwareVerifyDesc": "Yoklanan metrikler ilk toplamadan sonra `vcenter_*` akışları olarak gelir. Bunlar geldiğinde **VMware vSphere** gösterge panosunu Varsayılan klasörünüze ekleriz.",
+    "vmwareVerifyNote": "Bazı disk metrikleri daha yüksek bir vCenter istatistik düzeyi gerektirir: ana bilgisayar disk gecikmesi (düzey 2 ortalama, düzey 3 maksimum), ana bilgisayar disk aktarım hızı (düzey 4) ve VM disk gecikmesi ortalaması ve aktarım hızı (düzey 2).",
+    "pillVmwareHostCpu": "Ana bilgisayar CPU",
+    "pillVmwareHostMemory": "Ana bilgisayar belleği",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM belleği",
+    "pillVmwareDatastores": "Veri depoları",
+    "vmwareOpenDashboard": "vSphere gösterge panosunu aç",
+    "vmwareFixTitle": "Toplayıcı günlüğünü kontrol edin",
+    "vmwareFixBody": "Günlük; başarısız bir vCenter oturum açma işlemini, bir TLS doğrulama hatasını, erişilemeyen bir adresi ve OpenObserve'a gönderme sırasında oluşan herhangi bir hatayı belirtir.",
+    "vmwareTroubleAuthQ": "Günlükte \"Cannot complete login\" yazıyor",
+    "vmwareTroubleAuthA": "Kullanıcı adı veya parola yanlış ya da kullanıcının vCenter Server üzerinde Salt okunur rolü yok. Etki alanı dahil tam kullanıcı adını kullanın.",
+    "vmwareTroubleCertQ": "Günlükte \"certificate signed by unknown authority\" yazıyor",
+    "vmwareTroubleCertA": "vCenter'da kendinden imzalı bir sertifika var. Kendinden imzalı sertifika seçeneğiyle yeniden çalıştırın veya `--ca-file` (`ca_file` yapılandırmada) ile CA'nıza güvenin.",
+    "vmwareTroubleSessionsQ": "vCenter, toplayıcıdan gelen çok sayıda oturum gösteriyor",
+    "vmwareTroubleSessionsA": "0.166.0'dan eski toplayıcılar, kullanıcı yerleşik Salt okunur rolüne sahip olduğunda her toplama işleminde yeniden oturum açar. 0.166.0 veya üstüne yükseltin.",
+    "vmwareTroubleDiskQ": "Bazı disk metrikleri eksik",
+    "vmwareTroubleDiskA": "Daha yüksek bir vCenter istatistik düzeyi gerektirirler: ana bilgisayar disk gecikmesi ortalaması (düzey 2) ve maksimumu (düzey 3), ana bilgisayar disk aktarım hızı (düzey 4), VM disk gecikmesi ortalaması ve aktarım hızı (düzey 2).",
+    "vmwareTroubleSyslogQ": "ESXi günlükleri gelmiyor",
+    "vmwareTroubleSyslogA": "Ana bilgisayarın toplayıcının TCP syslog bağlantı noktasına erişebildiğini ve güvenlik duvarı kuralının `esxcli network firewall ruleset set -r syslog -e true` ile etkinleştirildiğini kontrol edin. ESXi 7 yalnızca RFC 3164 gönderir; ESXi 8.0 veya üstünü kullanın.",
+    "vmwareUninstallLabel": "vSphere toplayıcısını kaldır"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "Taslağı sakla",
       "addPanelDot": "Panel ekle · kaydedilmemiş taslak",
       "panelDot": "Bu tarayıcıda kaydedilmemiş değişiklikler var",
-      "panelActionsDot": "Panel işlemleri · kaydedilmemiş taslak",
+      "panelActionsDot": "{title} için işlemler · kaydedilmemiş taslak",
       "keepFailed": "Bu tarayıcının depolama alanı dolu veya kullanılamıyor olduğundan taslak saklanamadı. Paneli kaydedin veya değişikliklerinizi atın.",
-      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin."
+      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin.",
+      "tabMissingOnSave": "Bu sekme artık gösterge panosunda mevcut değil. Başka bir sekme seçip tekrar deneyin."
     },
     "sortByClear": "Sıralamayı temizle",
     "sortByAsc": "Artan sırala",
@@ -9495,12 +9543,15 @@
     "nodeGraphShowEdgeLabels": "Kenar değerlerini göster",
     "alertListFolder": "Klasör",
     "alertListAllFolders": "Tüm klasörler",
+    "alertListFolderUnavailable": "Kullanılamayan klasör ({id})",
+    "alertListFolderUnavailableHint": "Bu klasör artık mevcut değil veya ona erişiminiz yok. Başka bir klasör ya da Tüm klasörler seçin.",
+    "alertListPanelFolderUnavailable": "Bu panelin klasörü artık mevcut değil veya ona erişiminiz yok",
     "alertListState": "Durumlar",
     "alertListStatePlaceholder": "Tüm durumlar",
     "alertListSort": "Sıralama ölçütü",
     "alertListSortState": "Durum",
     "alertListSortName": "Ad",
-    "alertListSortTime": "Son tetiklenme",
+    "alertListSortLastSatisfied": "Son karşılanma",
     "alertListMax": "En fazla uyarı",
     "alertListEmpty": "Bu panelin filtreleriyle eşleşen uyarı yok",
     "flameGraphStackField": "Yığın alanı",
@@ -10099,7 +10150,9 @@
       "exitAnnotationsMode": "Açıklama Modundan Çık",
       "addAnnotations": "Açıklama Ekle",
       "dependentAdhocVariableWarning": "Bazı dinamik değişkenler uygulanmadı çünkü alan sorgunun akışında mevcut değil. Bu paneli oluşturmak için çalıştırılan değişkenler ve sorguların tüm ayrıntılarını görmek için Sorgu Denetçisi'ni açın.",
-      "refreshCacheReload": "Önbelleği Yenile ve Yeniden Yükle",
+      "refreshCacheReload": "Önbelleği yenile ve yeniden yükle",
+      "editPanel": "Paneli düzenle",
+      "actionsFor": "{title} için işlemler",
       "exploreCreateAlert": "Uyarı oluştur",
       "exploreAddToDashboard": "Gösterge panosuna ekle",
       "redirectingToLogs": "Günlük sayfasına yönlendiriliyor",
@@ -10145,6 +10198,17 @@
       "skippedRowsBody": "{count} satırın kaynağı veya hedefi yok ya da değeri pozitif bir sayı değil; bu nedenle çizilmedi. | {count} satırın kaynağı veya hedefi yok ya da değeri pozitif bir sayı değil; bu nedenle çizilmedi.",
       "treemapSkippedRowsBody": "{count} satırın boyutu pozitif bir sayı değil, bu yüzden çizilmiyor ve toplamlara dahil edilmiyor. | {count} satırın boyutu pozitif bir sayı değil, bu yüzden çizilmiyor ve toplamlara dahil edilmiyor.",
       "funnelSkippedRowsBody": "{count} satırda eksik, sayı olmayan veya negatif bir değer var, bu nedenle çizilmiyor. | {count} satırda eksik, sayı olmayan veya negatif bir değer var, bu nedenle çizilmiyor.",
+      "flameGraphSkippedRowsBody": "{count} satırın \"{stackField}\" alanında yığın yok veya \"{valueField}\" alanında pozitif bir sayı yok; bu nedenle çizilmiyor ve toplama dahil edilmiyor. | {count} satırın \"{stackField}\" alanında yığın yok veya \"{valueField}\" alanında pozitif bir sayı yok; bu nedenle çizilmiyor ve toplama dahil edilmiyor.",
+      "flameGraphSkippedRowsCountBody": "{count} satırın \"{stackField}\" alanında yığın yok; bu nedenle çizilmiyor ve toplama dahil edilmiyor. | {count} satırın \"{stackField}\" alanında yığın yok; bu nedenle çizilmiyor ve toplama dahil edilmiyor.",
+      "flameGraphNoStackBody": "Hiçbir sütunda katlanmış yığınlar (çerçevelerin \";\" ile birleştirilmesi) bulunmuyor; bu nedenle {count} satır çizilmiyor. Panel yapılandırmasında yığın alanını ayarlayın. | Hiçbir sütunda katlanmış yığınlar (çerçevelerin \";\" ile birleştirilmesi) bulunmuyor; bu nedenle {count} satır çizilmiyor. Panel yapılandırmasında yığın alanını ayarlayın.",
+      "flameGraphCappedTitle": "Yığınlar satır sınırında kesildi",
+      "flameGraphTopStacksChip": "İlk {count} yığın | İlk {count} yığın",
+      "flameGraphTopStacksBody": "Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunu sayıyor. | Sorgu satır sınırına ulaştı; bu nedenle yalnızca ilk {count} yığın çiziliyor ve toplam yalnızca bunları sayıyor.",
+      "flameGraphQueryOrderStacksChip": "Sorgu sırasına göre {count} yığın | Sorgu sırasına göre {count} yığın",
+      "flameGraphQueryOrderStacksBody": "Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunu sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın. | Sorgu, değere göre en büyükten küçüğe sıralanmadan satır sınırına ulaştı; bu nedenle {count} yığın sorgunun kendi sırasına göre çiziliyor, en büyüğü eksik olabilir ve toplam yalnızca bunları sayıyor. En büyüğünü korumak için değere göre en büyükten küçüğe sıralayın.",
+      "boxplotCappedChip": "Örneklenmiş istatistikler",
+      "boxplotCappedTitle": "Yalnızca ilk satırlardan alınan istatistikler",
+      "boxplotCappedBody": "İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir. | İstatistikler, sorgunun döndürdüğü yalnızca ilk {count} satırı kullanır. Builder modu tam istatistikler verir.",
       "ignoredQueriesChip": "{count} sorgu çizilmedi | {count} sorgu çizilmedi",
       "ignoredQueriesTitle": "Çizilmeyen sorgular",
       "ignoredQueriesBody": "Bu grafik yalnızca ilk görünür sorgusunu çizer, bu nedenle {count} başka sorgu dışarıda bırakılır. | Bu grafik yalnızca ilk görünür sorgusunu çizer, bu nedenle {count} başka sorgu dışarıda bırakılır.",
@@ -10407,6 +10471,7 @@
       "invalidVariableDependency": "Geçersiz bağımlılık: {child}, {parent} öğesine bağımlı olamaz",
       "nestedArgPath": "{field} → Arg {index}",
       "seriesLimitWarningCounts": "Grafiği hızlı tutmak için {total} serinin {shown} tanesi gösteriliyor",
+      "querySeriesName": "{name} (Sorgu {index})",
       "heatmapRowsCapped": "Isı haritası hücre sınırında kalmak için {total} satırın {shown} tanesi gösteriliyor",
       "heatmapColumnsCapped": "Isı haritası hücre sınırında kalmak için {totalColumns} sütunun son {shownColumns} tanesi ve {totalRows} satırın {shownRows} tanesi gösteriliyor",
       "heatmapDuplicateCells": "Yinelenen (x, y) satırları bulundu: {count}; etkilenen her hücre ilk satırın değerini gösterir",
@@ -10710,14 +10775,14 @@
     "refreshPanel": "Paneli Yenile",
     "refreshToApplyVariables": "En son değişken değişikliklerini uygulamak için yenileyin",
     "refresh": "Yenile",
-    "editLayout": "Düzeni Düzenle",
+    "editLayout": "Düzeni düzenle",
     "duplicate": "Çoğalt",
-    "deletePanel": "Paneli Sil",
-    "queryInspector": "Sorgu Denetçisi",
+    "deletePanel": "Paneli sil",
+    "queryInspector": "Sorgu denetçisi",
     "downloadAsCSV": "CSV olarak indir",
     "downloadAsJSON": "JSON olarak indir",
-    "goToLogs": "Günlüklere Git",
-    "moveToAnotherTab": "Başka Sekmeye Taşı",
+    "goToLogs": "Günlüklere git",
+    "moveToAnotherTab": "Başka bir sekmeye taşı",
     "deletePanelTitle": "Paneli Sil",
     "deletePanelMessage": "{name} panelini silmek istediğinizden emin misiniz?",
     "movePanelTitle": "Paneli Başka Bir Sekmeye Taşı",
@@ -10938,8 +11003,7 @@
       "openAlert": "Uyarıyı aç",
       "creditsUsedUp": "Yapay zeka kredileri tükendi, bu nedenle hiçbir şey gönderilmedi",
       "firstRun": {
-        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin",
-        "note": "Ana Sayfa, bir hizmet veri gönderdiğinde kendiliğinden dolar: Şimdi ve uyarı olmayan Sorunlar. Bunu oluşturmak yapay zeka gerektirmez."
+        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11203,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "Sorgu yaz",
-        "description": "Günlükler, izler, RUM için SQL veya metrikler için PromQL.",
+        "description": "Günlükler, izler veya metrikler için SQL ya da PromQL.",
         "prompt": "Bir sorgu yazmama yardım et"
       },
       "incident": {
         "title": "Sorunları araştır",
-        "description": "Günlükler, izler ve uyarılar arasında kök neden analizi — ör. \"gateway-5xx neden tetiklendi?\"",
+        "description": "Günlükler ve izler genelinde kök neden uyarıları.",
         "prompt": "Bir vakayı araştırmama yardım et"
       },
       "dashboard": {
         "title": "Gösterge panosu oluştur",
-        "description": "Bir konudan — örn. “K8s düğüm durumu: CPU, bellek, yeniden başlatmalar”. Ayrıca paneller oluşturur.",
+        "description": "Bir konudan gösterge panoları ve paneller.",
         "prompt": "Bir gösterge panosu veya panel oluşturmama yardım et"
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Eşik veya zamanlanmış uyarılar ve alım zamanı VRL işlem hatları.",
+        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },
@@ -11770,7 +11834,7 @@
       }
     },
     "dismiss": {
-      "button": "Yoksay…",
+      "button": "Yoksay",
       "title": "{alert} için bulguyu yoksay",
       "alertFallback": "bu uyarı",
       "scopeUntil": "{org} içindeki herkes için {date} tarihine kadar gizlenir, ardından hâlâ başarısız olursa yeniden gösterilir. Adınız ve gerekçenizle kaydedilir. Yoksayılanlar bölümünden geri alabilirsiniz.",
@@ -12624,6 +12688,7 @@
     "edit": "Düzenle",
     "clone": "Uyarıyı klonla",
     "search": "Uyarı ara",
+    "tagFilter": "Etikete göre filtrele",
     "name": "İsim",
     "addConditions": "Koşulları Ekle",
     "addCondition": "Koşul Ekle",
@@ -12942,6 +13007,8 @@
       "loadingCorrelatedTraces": "İlişkili izler yükleniyor...",
       "disambiguationChangedMessage": "Bu vaka oluşturulduktan sonra hizmet keşfi yapılandırması (belirsizlik giderme alanları) değiştirildi.",
       "noActivityYet": "Henüz etkinlik yok",
+      "noActiveDescription": "Bu kuruluştaki tüm vakalar çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
+      "noActiveLoadedDescription": "En son {count} vakanın tümü çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
       "eventsAndCommentsAppearHere": "Olaylar ve yorumlar burada görünecek",
       "scrollToTop": "En üste kaydır",
       "scrollToBottom": "En alta kaydır",
@@ -13061,9 +13128,9 @@
       "rawPayloadError": "Bu uyarı için ham veri yüklenemedi",
       "externalSourceTooltip": "Harici uyarı kaynakları tarafından tetiklendi",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Boyutlar",
-      "correlatedBySemanticGroups": "Boyutlar",
-      "correlatedByAlertId": "Uyarı ID",
+      "correlatedByServiceDiscovery": "Aynı hizmet",
+      "correlatedBySemanticGroups": "Ortak etiketler",
+      "correlatedByAlertId": "Aynı uyarı",
       "errorLoading": "Vakalar yüklenemedi",
       "statusUpdated": "Vaka durumu güncellendi",
       "statusUpdateFailed": "Vaka durumu güncellenemedi",
@@ -13427,7 +13494,14 @@
         "justNow": "az önce",
         "minuteAgo": "{count} dakika önce | {count} dakika önce",
         "hourAgo": "{count} saat önce | {count} saat önce",
-        "dayAgo": "{count} gün önce | {count} gün önce"
+        "dayAgo": "{count} gün önce | {count} gün önce",
+        "runSteps": "{badge} · {count} adım | {badge} · {count} adım",
+        "runAnalyzed": "Vaka analiz edildi",
+        "runAnalyzedAgain": "Vaka yeniden analiz edildi",
+        "runAnalyzing": "Vaka analiz ediliyor",
+        "runReplaced": "Daha yeni bir analizle değiştirildi",
+        "showSteps": "Adımları göster",
+        "hideSteps": "Adımları gizle"
       },
       "byAssistant": "Vaka analizi · {product} tarafından",
       "rcaLight": {
@@ -13722,7 +13796,12 @@
       "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
       "linkedCase": "Bağlı vaka | {n} bağlı vaka",
       "linkedCaseUnavailable": "Vaka kullanılamıyor",
-      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı",
+      "correlatedByFinding": "AutoObserve bulgusu",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Akış türü",
+      "findingStreamName": "Akış adı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14274,14 +14353,6 @@
       "servicenowAssignmentGroupHelp": "Vakaların atanacağı grup (ör. IT Operasyonları)",
       "servicenowResolutionCode": "Çözüm kodu (isteğe bağlı)",
       "servicenowResolutionCodeHelp": "ServiceNow örneğinizde geçerli bir çözüm koduyla eşleşmelidir. OpenObserve vakayı çözdüğünde kullanılır. Varsayılan olarak Solved (Permanently) olur.",
-      "servicenowSignIn": "OpenObserve nasıl oturum açar",
-      "servicenowSignInBasic": "Kullanıcı adı ve parola",
-      "servicenowSignInApiKey": "API anahtarı",
-      "servicenowPickSecret": "Bir gizli değer seçin",
-      "servicenowSecretHelp": "Gizli değerler ve değişkenler bölümünden bir gizli değer seçin. Değeri burada hiçbir zaman gösterilmez.",
-      "servicenowSecretRequired": "Bir gizli değer seçin.",
-      "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
-      "servicenowPlainPassword": "Parola düz metin olarak saklanır. Korumak için bir gizli değer seçin.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",
@@ -14330,8 +14401,7 @@
       "jiraLabelsMissing": "{project} içindeki {issueType} için oluşturma ekranında Labels alanı yok. OpenObserve'un biletlerini bulması için bu alana ihtiyacı var. Jira yöneticinizden bu alanı eklemesini isteyin.",
       "jiraBehavior": "Kurtarma bir yorum ekler ve bileti kapatmaz.",
       "jiraTestCreated": "{key} oluşturuldu. Jira'da silebilirsiniz.",
-      "jiraOpenIssue": "Jira'da Aç",
-      "jiraSetupNeedsLiteralToken": "Çalıştırılmadı: kurulum, elle girilmiş bir token gerektiriyor. Kurulumu elle girilmiş bir token ile çalıştırın, ardından token'ı bir gizli değere dönüştürün. {code}"
+      "jiraOpenIssue": "Jira'da Aç"
     },
     "lastRun": "Son çalıştırma: {time}",
     "retryTraining": "Modeli yeniden eğitin ve tespiti yeniden çalıştırın",
@@ -14650,7 +14720,7 @@
         "noResults": "Sorgunuz sonuç döndürmedi — uyarı yalnızca eşleşen veri göründüğünde tetiklenecek.",
         "savedFunctionCopied": "Fonksiyon gövdesi uyarıya kopyalandı. Kaydedilen fonksiyonda sonradan yapılan düzenlemeler bu uyarıya uygulanmayacaktır.",
         "panelVariablesFixed": "Gösterge panosu değişkenleri {variables} mevcut değerleriyle değiştirildi. Uyarı bu değerleri korur ve gösterge panosundaki sonraki değişiklikleri takip etmez.",
-        "unsupportedPanelType": "\"{type}\" panel türünün uyarı verebileceği satır sayısı yok; kaydetmeden önce sorguyu kontrol edin.",
+        "unsupportedPanelType": "{type} panellerinde uyarı verilecek bir satır sayısı yok; kaydetmeden önce sorguyu kontrol edin.",
         "unresolvedQuery": "Sorgu, bir uyarının çalıştırabileceği bir şeye dönüştürülemedi.",
         "noStream": "Hiçbir akış seçilmedi, bu yüzden uyarı verilecek bir şey yok.",
         "emptyQuery": "Uyarı oluşturmak için bir sorgu yok.",
@@ -15391,7 +15461,12 @@
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
       "open": "Security'de düzenle"
-    }
+    },
+    "noAlertsThisFolder": "Bu klasörde uyarı yok",
+    "noAlertsThisFolderDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı eklemek için filtreyi temizleyin.",
+    "noAlertsThisFolderAddDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı ekleyin.",
+    "searchAllFoldersAction": "Tüm klasörlerde ara",
+    "tileNoAlerts": "Burada sayılacak uyarı yok"
   },
   "alert_dependencies": {
     "actionOpen": "Aç",
@@ -18747,6 +18822,7 @@
       "compareEntryHint": "Bu aracının iki sürümünü yan yana karşılaştırın",
       "failedToLoad": "İçgörüler yüklenemedi",
       "retry": "Yeniden Dene",
+      "cancelledDescription": "Sonuç yüklenmedi. Insights verilerini yüklemek için yenileyin.",
       "noAgentsInRange": "Bu Aralıkta Aracı Yok",
       "noAgentsDescription": "Seçili zaman aralığında hiçbir GenAI ajanı algılanmadı. Daha geniş bir aralık deneyin, Akış sekmesine geçin veya Ajan Eşlemesi'ni yapılandırın.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -19216,12 +19292,6 @@
     "resynced": "Diğer bölgelere {count} güncelleme gönderildi",
     "resyncFailed": "Yapay zeka ayarları yeniden eşitlenemedi",
     "skillContent": "Beceri tanımı (Markdown)",
-    "secrets": {
-      "automationLabel": "Otomasyonlara izin ver (kök neden analizi, vaka tetikleyicileri)",
-      "automationAudit": "Her otomasyon çalıştırması bir {event} denetim olayı yazar.",
-      "automationNeedsManage": "Bu araç setindeki her gizli değer için yönetme izni gerekir (eksik: {names}).",
-      "headerPicker": "Gizli değeri {index} başlığına ekle"
-    },
     "mcpUrlInvalid": "Uç nokta URL'si geçerli bir http:// veya https:// URL'si olmalıdır"
   },
   "cipherKey": {
@@ -20326,7 +20396,14 @@
       "quality": {
         "issue": "Sorun",
         "multiple": "Birden Fazla",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (sağlıklı {operator} {threshold})",
+        "namedIssue": "{name}: {value} (sağlıklı: {rule})",
+        "failingScores": "Başarısız puanlar",
+        "failingCount": "{count} başarısız",
+        "failingScoresLabel": "{count} başarısız puan: {names} | {count} başarısız puan: {names}",
+        "openEvaluator": "Değerlendirici izini aç",
+        "openNamedEvaluator": "{name} için değerlendirici izini aç"
       },
       "inQueue": {
         "none": "Sıraya Alınmadı",
@@ -20865,6 +20942,7 @@
     "datasets": {
       "searchPlaceholder": "Veri Setlerinde Ara...",
       "newButton": "Yeni Veri Seti",
+      "importButton": "Veri Kümesi İçe Aktar",
       "loadError": "Veri setleri yüklenemedi",
       "columns": {
         "name": "Ad",
@@ -20888,10 +20966,19 @@
       "deleteMessage": "{name} veri kümesini ve tüm öğelerini silmek istiyor musunuz? Bu işlem geri alınamaz.",
       "deleteSuccess": "Veri seti silindi",
       "deleteError": "Veri seti silinemedi",
+      "import": {
+        "title": "Veri Kümesi İçe Aktar",
+        "submit": "İçe Aktar",
+        "itemsError": "Veri kümesi oluşturuldu ancak CSV içe aktarımı başarısız oldu. Yeniden denemek için Öğeleri İçe Aktar'ı kullanın.",
+        "errors": {
+          "file": "İçe aktarılacak bir CSV dosyası seçin"
+        }
+      },
       "create": {
         "title": "Yeni Veri Seti",
         "errors": {
-          "name": "Ad gerekli"
+          "name": "Ad gerekli",
+          "nameInUse": "Bu adı zaten başka bir veri kümesi kullanıyor"
         },
         "nameLabel": "Ad",
         "namePlaceholder": "ör. Destek Yanıt Kalitesi",
@@ -22717,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * sorgusu görselleştirme için desteklenmiyor.",
-      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin."
+      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",
+      "histogramQueryUnavailable": "Bu grafik henüz eklenemiyor. Günlükler'e geçin, aramayı çalıştırın ve ardından Görselleştir'den ekleyin."
     },
     "buildQueryPage": {
       "validationErrors": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",
@@ -22825,7 +22913,7 @@
       "noFunctionDefinition": "Fonksiyon tanımı bulunamadı.",
       "noStreamSaveView": "Görünümü kaydetmek için kullanılabilir akış yok.",
       "viewAppliedSuccess": "{name} görünümü başarıyla uygulandı.",
-      "viewAppliedRangeShortened": "{name} görünümü uygulandı. Zaman aralığı, bu akış için maksimum sorgu aralığı olan kaydedilmiş aralığın son {hours} saatine kısaltıldı.",
+      "viewAppliedRangeShortened": "{name} görünümü uygulandı. Zaman aralığı, bu akış için maksimum sorgu aralığı olan kayıtlı aralığın son {hours} saatiyle kısaltıldı. | {name} görünümü uygulandı. Zaman aralığı, bu akış için maksimum sorgu aralığı olan kayıtlı aralığın son {hours} saatiyle kısaltıldı.",
       "errorApplyingSavedView": "Kaydedilmiş görünüm uygulanırken hata.",
       "provideValidViewName": "Lütfen geçerli bir görünüm adı sağlayın.",
       "errorSavingView": "Görünüm kaydedilirken hata: {e}",
@@ -27326,7 +27414,7 @@
       "containerUnknown": "bilinmiyor",
       "containerTip": "{name} · {state} · {restarts} yeniden başlatma · {image}",
       "viewMap": "Harita",
-      "viewDependencies": "Bağımlılıklar",
+      "viewDependencies": "eBPF akışları",
       "viewNodes": "Nodes",
       "viewPods": "Pods",
       "viewDeployments": "Deployments",
@@ -27638,7 +27726,7 @@
       "drawerRevisions": "Dağıtım revizyonları",
       "drawerJobs": "İşler",
       "mapTitle": "Harita",
-      "depsTitle": "Bağımlılıklar",
+      "depsTitle": "eBPF akışları",
       "depsCount": "{count} bağlantı | {count} bağlantı",
       "depsSearch": "İş yüklerinde ara",
       "depsShowSystem": "Sistem ad alanları",
@@ -31183,7 +31271,9 @@
         "analyzed": "Analiz tamamlandı",
         "analysisFailed": "Analiz durdu",
         "by": "{user} tarafından",
-        "now": "Şimdi"
+        "now": "Şimdi",
+        "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
+        "runsFirstLast": "ilk: {first}, son: {last}"
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -31223,7 +31313,8 @@
         "irregular": "{stream}, olağan bir düzey için fazla düzensiz.",
         "noData": "AutoObserve'un {stream} için henüz geçmişi yok, bu yüzden olağan bir düzeyi yok.",
         "approximate": "Olağan düzey yaklaşıktır: geçmişinin bir kısmı eksik."
-      }
+      },
+      "copyId": "ID'yi kopyala"
     }
   },
   "autoobserveLive": {
@@ -31393,7 +31484,8 @@
         "alertNotifyFailedNoCounts": "{monitor} tetiklendi ve bildirimleri başarısız oldu.",
         "alertStreamGone": "{monitor} sürekli başarısız oluyor çünkü akışı mevcut değil",
         "alertFieldGone": "{monitor} sürekli başarısız oluyor çünkü kullandığı bir alan mevcut değil",
-        "other": "Bu sayfanın henüz gösteremediği bir şey buldum"
+        "other": "Bu sayfanın henüz gösteremediği bir şey buldum",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31408,7 +31500,7 @@
       "neverFired": "Hiç tetiklenmedi",
       "lastFired": "Son tetiklenme: {time}",
       "accept": "Kabul et",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
       "dismissed": "Bu önizlemede yoksayıldı; hiçbir şey gönderilmedi",
       "loading": "Öneriler yükleniyor",
@@ -34401,7 +34493,7 @@
     "actions": {
       "openInLogs": "Günlükler'de Aç",
       "openInCalibration": "Uyarı Kalibrasyonu'nda Aç",
-      "dismiss": "Yoksay…"
+      "dismiss": "Yoksay"
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -34701,7 +34793,7 @@
       "openInCalibration": "Uyarı Kalibrasyonu'nda aç",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Yöneticilere sor",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "markIntendedReport": "Amaçlanan rapor olarak işaretle",
       "reviewAndMarkIntendedReports": "İncele ve amaçlanan raporlar olarak işaretle",
       "undo": "Geri al",
@@ -35754,6 +35846,7 @@
     "offline": "Çevrimdışısınız. Son ziyaretler kullanılabilir.",
     "sourceUnavailable": "Bu kaynak türü şu anda kullanılamıyor",
     "emptyHelp": "Kaynak aramak için ad veya kimlik girin",
+    "askAutobot": "@:{'brand.autobot'} ürününe sor: {question}",
     "globalShortcut": "Genel aramayı aç",
     "trigger": "Ara veya git…",
     "allTypes": "Tümü",
@@ -35878,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
       "docs": "Araç kümeleri nasıl çalışır",
+      "addToolset": "Araç seti ekle",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
@@ -36284,6 +36378,7 @@
     "greeting": "Neyi incelemeliyiz?",
     "greetingNamed": "Neyi incelemeliyiz, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Ben {product}. Bir uyarıyı, vakayı veya hata artışını günlükleriniz, izleriniz ve metriklerinizdeki kaynağına kadar izleyebilirim.",
     "placeholder": "Neyin ters gittiğini açıklayın veya bir uyarı ya da vaka bağlantısı yapıştırın",
     "cards": {
       "whyAlertFired": {
@@ -36331,6 +36426,8 @@
       "undoUnconfirmed": "Geri alma gönderildi ancak sonucu doğrulanamadı.",
       "undoing": "Geri alınıyor…",
       "undone": "Geri alındı · {name} geri yüklendi",
+      "undoneCreate": "Geri alındı · {name} silindi",
+      "undoneMark": "Geri alındı",
       "you": "siz"
     },
     "announce": {
@@ -36347,7 +36444,7 @@
       "closedRunning": "{product} kapatıldı. Arka planda yanıtlamaya devam ediyor.",
       "floated": "{title} artık yüzen bir pencere.",
       "madeRoom": "{title} yer açmak için tepsiye taşındı.",
-      "minimised": "{title} tepsiye küçültüldü.",
+      "minimised": "{title} sistem tepsisine küçültüldü.",
       "moveCancelled": "Taşıma iptal edildi.",
       "moveStarted": "{title} taşınıyor. Ok tuşları taşır. Enter yerleştirir, Escape eski yerine koyar.",
       "narrower": "Daha dar.",
@@ -36481,8 +36578,19 @@
         "tool": "{tool} için her zaman"
       },
       "seconds": "{count} saniye | {count} saniye",
+      "summary": {
+        "after": "Sonra",
+        "disabled": "Devre dışı",
+        "enabled": "Etkin",
+        "gone": "{org} içindeki herkes için silinir; geri alınamaz",
+        "goneNoOrg": "Herkes için silinir; geri alınamaz",
+        "now": "Şimdi",
+        "object": "{entity} {name}",
+        "what": "Ne"
+      },
       "verb": {
         "create": "{entity} oluştur",
+        "delete": "{entity} öğesini sil",
         "pause": "{entity} öğesini duraklat",
         "resume": "{entity} öğesini devam ettir",
         "update": "{entity} öğesini güncelle"
@@ -36619,9 +36727,10 @@
     },
     "claim": {
       "name": "Kanıt {n}, {step}",
-      "notAvailable": "Kanıt bu görünümde kullanılamıyor",
-      "citation": "Atıf {n}, sorgu {n}, {rows}",
-      "range": "{from} ile {to} arasındaki atıflar"
+      "sourceName": "Kaynak {n}: {title}",
+      "sourceRange": "Kaynaklar {from}–{to}",
+      "sources": "Kaynaklar",
+      "sourcesCount": "Kaynaklar ({count})"
     },
     "client": {
       "copyManually": "Kopyalanamadı. Metni seçip kopyalayın.",
@@ -36650,7 +36759,9 @@
           "dashboards": "Gösterge panoları",
           "pipelines": "İşlem hatları",
           "streams": "Akışlar",
-          "agents": "Ajanlar"
+          "agents": "Ajanlar",
+          "page": "Bu sayfada",
+          "recent": "Son kullanılanlar"
         },
         "kind": {
           "alerts": "uyarılar",
@@ -36658,7 +36769,6 @@
           "pipelines": "işlem hatları",
           "streams": "akışlar"
         },
-        "noAccess": "{kind} için erişim yok",
         "optionName": "{group}, {label}",
         "pageTime": "Sayfa zamanı",
         "retry": "{kind} yüklenemedi · Yeniden dene",
@@ -36704,6 +36814,8 @@
       "followUpAt": "Takip sorusu sorun · bağlam eklemek için {'@'}",
       "queued": "{count} sırada",
       "promptCap": "Mesaj sınırına ulaşıldı · {max} karakter",
+      "promptCount": "{count} / {max} karakter",
+      "promptOver": "{over} karakter fazla. Göndermek için kısaltın. | {over} karakter fazla. Göndermek için kısaltın.",
       "queuedEdit": "Düzenle",
       "steerPlaceholder": "Bu çalıştırmayı yönlendir",
       "strip": {
@@ -36724,8 +36836,11 @@
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
         "runningQueues": "Yanıt sürüyor · Enter kuyruğa alır",
-        "escToStop": "Durdurmak için Esc tuşuna tekrar basın"
+        "escToStop": "Durdurmak için Esc tuşuna tekrar basın",
+        "editing": "{n}. mesaj düzenleniyor"
       },
+      "editHelper": "{n}. mesaj düzenleniyor. Gönder onu yeni bir mesaj olarak ekler, İptal ise taslağınızı geri getirir.",
+      "queueLabel": "Mesajı kuyruğa al",
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
       "queue": {
@@ -36959,6 +37074,7 @@
       "addLogRow": "Sohbete günlük satırı ekle",
       "addPanel": "Sohbete panel ekle",
       "addPreviewRow": "Sohbete önizleme satırı ekle",
+      "addQuery": "Sohbete sorgu ekle",
       "addRecord": "Sohbete günlük satırı ekle",
       "addSeries": "Sohbete seri ekle",
       "addSpan": "Sohbete span ekle",
@@ -37011,6 +37127,7 @@
       "title": {
         "dependency": "Bağımlılık · {name}",
         "emptyResult": "Boş sonuçlar · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Veri alımını kur",
         "setUpTracing": "İzlemeyi kur"
       },
@@ -37453,7 +37570,7 @@
       "announceFailed": "Yanıt başarısız: {title}.",
       "announceNeedsYou": "{product} size ihtiyaç duyuyor: {title}.",
       "announceReady": "Yanıt hazır: {title}.",
-      "announceWorkingElsewhere": "Başka bir sekmede yanıtlanıyor: {title}.",
+      "announceWorkingElsewhere": "Başka bir oturumda yanıtlanıyor: {title}.",
       "answeringName": "{product}, yanıtlıyor",
       "answeringNameOpen": "{product}, yanıtlıyor, açık",
       "enterpriseName": "{product}, Enterprise ve Cloud özelliği",
@@ -37530,7 +37647,7 @@
       "deleted": "Sohbet silindi",
       "details": "Ayrıntılar",
       "download": "İndir",
-      "exportMarkdown": "Markdown olarak dışa aktar",
+      "downloadAs": "{format} indir",
       "downloadAll": "Tümünü indir",
       "downloadFailed": "İndirme oluşturulamadı",
       "downloaded": "İndirildi",
@@ -37730,6 +37847,7 @@
       "firstVersion": "Bu ilk sürüm",
       "imageRemoved": "Harici bir sitedeki görsel kaldırıldı",
       "latestVersion": "Bu en son sürüm",
+      "loadingAnswer": "Yanıt yükleniyor",
       "meta": "{who} · {time}",
       "more": "Diğer işlemler",
       "nextVersion": "Sonraki sürüm",
@@ -37737,6 +37855,8 @@
       "openImage": "{name} görselini aç",
       "previousVersion": "Önceki sürüm",
       "regenerate": "Yeniden oluştur",
+      "showLess": "Daha az göster",
+      "showMore": "Daha fazla göster",
       "tableName": "Tablo",
       "versionName": "Sürüm {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37753,7 +37873,18 @@
       "branchTitle": "{title} sohbetinin dalı",
       "branchedFrom": "Dallandırıldığı sohbet",
       "branchFailed": "Bu sohbet dallandırılamadı",
-      "newTag": "Yeni"
+      "newTag": "Yeni",
+      "helpful": "Faydalı",
+      "notHelpful": "Faydalı değil",
+      "notHelpfulBecause": "Faydalı değil: {reason}",
+      "whatWentWrong": "Sorun neydi?",
+      "feedbackFailed": "Geri bildiriminiz kaydedilemedi. Tekrar deneyin.",
+      "feedbackReason": {
+        "wrongData": "Yanlış veri",
+        "wrongQuery": "Yanlış sorgu",
+        "tooSlow": "Çok yavaş",
+        "other": "Diğer"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37826,7 +37957,8 @@
       "run": "Çalıştır",
       "running": "Çalışıyor… · {n} sn",
       "stop": "Durdur",
-      "openAll": "Tümü için {explorer} içinde aç: {count}"
+      "openAll": "Tümü için {explorer} içinde aç: {count}",
+      "openRange": "{explorer} içinde aç · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37904,6 +38036,7 @@
       "managerTitle": "Paylaşılan bağlantılar",
       "never": "Hiçbir zaman",
       "noStoredMessages": "Bu sohbetin henüz kaydedilmiş iletisi yok, bu nedenle paylaşılamaz.",
+      "turnedOffForOrg": "Kuruluşunuz bu tür bağlantıyı kapattı.",
       "notSavedBlocked": "Bu sohbetin son yanıtı kaydedilmediği için henüz paylaşılamaz.",
       "nothingToShare": "Önce bir mesaj gönderin",
       "offline": "Çevrimdışısınız",
@@ -38006,8 +38139,8 @@
       "updated": "Yeni mesajlarla güncellendi"
     },
     "shell": {
-      "answeringElsewhere": "Başka bir sekmede yanıtlıyor",
-      "answeringElsewherePolling": "Hâlâ başka bir sekmede yanıtlıyor",
+      "answeringElsewhere": "Başka bir oturumda yanıtlanıyor",
+      "answeringElsewherePolling": "Hâlâ başka bir oturumda yanıtlanıyor",
       "answeringHerePolling": "Hâlâ yanıtlıyor",
       "approvalElsewhere": "Başka bir sekmede onayınız bekleniyor",
       "approvalNotAnswerableHere": "Başka bir sekmede onayınız bekleniyor",
@@ -38168,7 +38301,17 @@
       "streams": "{count} akış | {count} akış",
       "summary": "{count} adım | {count} adım",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor"
+      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor",
+      "work": {
+        "listed": "akışlar listelendi",
+        "schema": "{stream} için şema okundu",
+        "schemas": "{count} şema okundu | {count} şema okundu",
+        "queries": "{count} sorgu çalıştırıldı | {count} sorgu çalıştırıldı",
+        "commands": "{count} komut çalıştırıldı | {count} komut çalıştırıldı",
+        "changes": "{count} değişiklik yapıldı | {count} değişiklik yapıldı",
+        "tools": "{count} araç kullanıldı | {count} araç kullanıldı",
+        "failed": "{count} adım başarısız oldu | {count} adım başarısız oldu"
+      }
     },
     "strip": {
       "review": "İnceleme isteği",
@@ -38176,7 +38319,6 @@
       "reviewLabel": "İncele"
     },
     "thread": {
-      "delete": "Sohbeti sil",
       "download": "İndir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38192,7 +38334,6 @@
       "windowsFull": "Yeni bir sohbet başlatmak için bir sohbeti kapatın",
       "newChatTitle": "Yeni sohbet",
       "notSaved": "Kaydedilmedi",
-      "pin": "Sabitle",
       "rename": "Yeniden adlandır",
       "renameFailed": "Sohbet yeniden adlandırılamadı",
       "renameLabel": "Sohbet başlığı",
@@ -38201,7 +38342,6 @@
       "thisChat": "Bu sohbet",
       "renaming": "Yeniden adlandırılıyor…",
       "titleCounter": "{count}/200",
-      "unpin": "Sabitlemeyi kaldır",
       "allChats": "Tüm sohbetler",
       "moreChats": "{count} tane daha",
       "noOtherChats": "Henüz başka sohbet yok",
@@ -38320,7 +38460,7 @@
       "done": "Tamamlandı",
       "elapsedMinutes": "{m} dk {s} sn",
       "elapsedSeconds": "{n} sn",
-      "elsewhere": "Başka bir sekmede yanıtlanıyor",
+      "elsewhere": "Başka bir oturumda yanıtlanıyor",
       "messageRestored": "Mesajınız geri yüklendi",
       "moreRunning": "{label} ve {count} tane daha",
       "noResponse": "{n} sn boyunca yanıt yok",
@@ -38358,7 +38498,8 @@
       "dataAge": "{age} önceki veri",
       "rerun": "Yeniden çalıştır",
       "stoppedAfter": "{n} adımdan sonra durduruldu, tamamlanmadı | {n} adımdan sonra durduruldu, tamamlanmadı",
-      "stoppedIncomplete": "Durduruldu, tamamlanmadı"
+      "stoppedIncomplete": "Durduruldu, tamamlanmadı",
+      "stoppedElsewhere": "Başka bir oturumdan durduruldu"
     },
     "voice": {
       "allowTitle": "Mikrofona izin ver",
@@ -38412,6 +38553,7 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
         "askInWindow": "Yüzen pencerede sor"
       },
@@ -38616,6 +38758,7 @@
       "summary": "Özet istemi",
       "full": "Tüm konuşma",
       "generating": "Özet oluşturuluyor…",
+      "preparing": "Sohbet hazırlanıyor…",
       "partial": "{total} turdan son {used} tanesi özetlendi",
       "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
       "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
@@ -38644,7 +38787,8 @@
       "incident": "Olay",
       "details": "Ayrıntılar",
       "repeated": "×{count}",
-      "repeatedName": "{count} kez üst üste"
+      "repeatedName": "{count} kez üst üste",
+      "noSteps": "Bu yanıt için adım yok"
     }
   },
   "llmObservability": {
@@ -39171,454 +39315,6 @@
       }
     }
   },
-  "secrets": {
-    "title": "Gizli değerler ve değişkenler",
-    "navDesc": "Hedeflerin, kontrollerin ve araç setlerinin adıyla başvurduğu kimlik bilgileri ve değerler",
-    "newSecret": "Yeni gizli değer",
-    "newVariable": "Yeni değişken",
-    "tabSecrets": "Gizli değerler",
-    "tabVariables": "Değişkenler",
-    "backends": {
-      "title": "Arka uçlar",
-      "connectBackend": "Arka uç bağla",
-      "emptyTitle": "Değerleri kendi deponuzda tutun",
-      "emptyDesc": "OpenObserve bir işaretçi saklar ve değeri gerektiğinde getirir. Hiçbir şey kopyalanmaz.",
-      "providerHint": "Bulut kimliği kullanılabilir olana kadar statik kimlik bilgisi",
-      "laterRelease": "Sonraki bir sürümde gelecek",
-      "staticBadge": "Statik kimlik bilgisi",
-      "notSecret": "Gizli değil",
-      "colProvider": "Sağlayıcı",
-      "colSignIn": "Oturum açma",
-      "colStatus": "Durum",
-      "colSecrets": "Gizli değerler",
-      "providers": {
-        "aws": "AWS Secrets Manager",
-        "gcp": "GCP Secret Manager",
-        "azure": "Azure Key Vault"
-      },
-      "status": {
-        "ready": "Hazır",
-        "pending": "Test bekliyor"
-      },
-      "signIn": {
-        "accessKey": "Erişim anahtarı",
-        "serviceAccountKey": "Hizmet hesabı anahtarı",
-        "clientSecret": "İstemci gizli anahtarı",
-        "identity": "OpenObserve kimliği"
-      },
-      "partitions": {
-        "aws": "AWS",
-        "awsCn": "AWS Çin"
-      },
-      "clouds": {
-        "global": "Global",
-        "usGov": "US Gov",
-        "china": "Çin"
-      },
-      "form": {
-        "connect": "{provider} bağla",
-        "name": "Ad",
-        "nameInvalid": "Küçük harf, rakam, - veya _ kullanın (en fazla 128 karakter).",
-        "signIn": "Oturum açma yöntemi",
-        "region": "Bölge",
-        "regionInvalid": "Bir AWS bölgesi girin, örneğin us-east-1.",
-        "partition": "Bölüm",
-        "account": "Hesap Kimliği",
-        "accountInvalid": "12 haneli AWS hesap kimliğini girin.",
-        "accessKeyId": "Erişim anahtarı kimliği",
-        "secretAccessKey": "Gizli erişim anahtarı",
-        "projectId": "Proje Kimliği",
-        "keyFile": "Hizmet hesabı anahtarı",
-        "keyFilePlaceholder": "Anahtar dosyasını yapıştırın (JSON)",
-        "tenantId": "Kiracı Kimliği",
-        "tenantHint": "GUID veya alan adı.",
-        "tenantInvalid": "Bir kiracı GUID'si veya alan adı girin.",
-        "cloud": "Bulut",
-        "clientId": "İstemci Kimliği",
-        "clientSecret": "İstemci gizli anahtarı",
-        "vaultUrl": "Vault URL",
-        "vaultCloudMismatch": "Bu Vault, seçilenden farklı bir Azure bulutunda. azure_cloud_mismatch",
-        "credentialPlaceholder": "Anahtarı yapıştırın",
-        "credentialRequired": "Kimlik bilgisini girin.",
-        "credentialHint": "Şifrelenmiş olarak saklanır, bir daha asla gösterilmez.",
-        "gcpTokenEndpointIgnored": "Şifrelenmiş olarak saklanır, bir daha asla gösterilmez. Anahtarın token uç noktası yok sayılır; OpenObserve her zaman Google'ınkini kullanır.",
-        "prefixes": "İzin verilen yol önekleri",
-        "prefixesHint": "OpenObserve yalnızca bu önekler altındaki gizli değerleri okuyabilir.",
-        "prefixRequired": "En az bir önek ekleyin.",
-        "required": "Gerekli.",
-        "saved": "{name} kaydedildi. Bağlantıyı test et'i çalıştırın: arka uç, test geçtikten sonra hizmet verir.",
-        "failed": "Arka uç kaydedilemedi"
-      },
-      "test": {
-        "title": "Bağlantıyı test et",
-        "locator": "Gizli değeri test et",
-        "locatorHint": "İzin verilen bir önek altında olmalıdır. GCP: projects/…/secrets/…/versions/…; Azure: gizli değer adı.",
-        "run": "Bağlantıyı test et",
-        "passed": "Geçti",
-        "failed": "Başarısız",
-        "servesAfter": "Yalnızca sonuç kodu gösterilir; değer asla gösterilmez."
-      },
-      "identity": {
-        "title": "Hesabınızda OpenObserve'a güvenin",
-        "roles": "OpenObserve rolleri",
-        "current": "Mevcut",
-        "next": "Sonraki",
-        "externalId": "Harici Kimlik",
-        "rotationPending": "Rotasyon beklemede. Her arka uç Bağlantıyı test et'i geçene kadar iki role de güvenin."
-      }
-    },
-    "fgaOffBanner": "İnce taneli erişim (OpenFGA) kapalı. Gizli değerleri yalnızca kuruluş yöneticileri oluşturabilir, kullanabilir veya yönetebilir.",
-    "prescanBanner": "{count} tüketici alanı, hiç bağlanmamış gizli değer veya değişken referans metni içeriyor. Yeniden kaydedilene kadar başarısız olur. | {count} tüketici alanı, hiç bağlanmamış gizli değer veya değişken referans metni içeriyor. Yeniden kaydedilene kadar başarısız olurlar.",
-    "prescanRow": "{type} {name} · {field} · {token}",
-    "view": "Görüntüle",
-    "hide": "Gizle",
-    "searchPlaceholder": "Ada göre ara",
-    "showDeleted": "Silinenleri göster",
-    "emptyTitle": "Henüz gizli bilgi yok",
-    "emptyVariablesTitle": "Henüz değişken yok",
-    "emptyHiddenTitle": "Görebileceğiniz gizli bilgi yok",
-    "emptyHiddenVariablesTitle": "Görebileceğiniz değişken yok",
-    "emptyDescNoCreate": "Erişiminizin olmadığı gizli bilgiler ve değişkenler gizlenir. Erişim veya oluşturma izni için kuruluş yöneticinizden isteyin.",
-    "emptyDesc": "Bir kimlik bilgisini bir kez saklayın ve hedeflerde, kontrollerde ve araç setlerinde adıyla kullanın. Değerler yalnızca yazılabilir: kaydedildikten sonra yöneticiler dahil hiç kimse geri okuyamaz.",
-    "emptyDescFgaOff": "Bir kimlik bilgisini bir kez saklayın ve hedeflerde, kontrollerde ve araç setlerinde adıyla kullanın.",
-    "sourceLocal": "Yerel",
-    "sourceExternal": "Harici",
-    "sourceMixed": "Yerel ve harici",
-    "external": {
-      "source": "Değer kaynağı",
-      "backend": "Arka uç",
-      "locator": "Gizli bilgi yolu",
-      "locatorHint": "Arka ucun değeri tuttuğu yer. Arka ucun izin verilen öneklerinden birinin altında olmalıdır.",
-      "version": "Sürüm",
-      "latest": "En son",
-      "stage": "Aşama",
-      "versionId": "Sürüm kimliği",
-      "jsonKey": "JSON anahtarı",
-      "jsonKeyHint": "Tüm değeri kullanmak için boş bırakın.",
-      "backendRequired": "Bir arka uç seçin.",
-      "locatorRequired": "Gizli bilgi yolunu girin.",
-      "versionRequired": "Aşama veya sürüm kimliğini girin."
-    },
-    "colName": "Ad",
-    "colAllowedFor": "İzin verilenler",
-    "colValues": "Değerler",
-    "colValue": "Değer",
-    "colHostPin": "Ana bilgisayar sabitlemesi",
-    "colInUse": "Kullanımda",
-    "colActions": "İşlemler",
-    "orgEnv": "Kuruluş",
-    "envUnset": "{env} ayarlanmamış",
-    "consumerTypes": {
-      "alertDestination": "Uyarı hedefi",
-      "pipelineDestination": "İşlem hattı hedefi",
-      "syntheticsCheck": "Sentetik kontrol",
-      "aiToolset": "Yapay zeka araç seti"
-    },
-    "allowedAll": {
-      "alertDestination": "Tüm uyarı hedefleri",
-      "pipelineDestination": "Tüm işlem hattı hedefleri",
-      "syntheticsCheck": "Tüm sentetik kontroller",
-      "aiToolset": "Tüm yapay zeka araç setleri"
-    },
-    "allowedCount": {
-      "alertDestination": "{count} uyarı hedefi | {count} uyarı hedefi",
-      "pipelineDestination": "{count} işlem hattı hedefi | {count} işlem hattı hedefi",
-      "syntheticsCheck": "{count} sentetik kontrol | {count} sentetik kontrol",
-      "aiToolset": "{count} yapay zeka araç seti | {count} yapay zeka araç seti"
-    },
-    "badges": {
-      "notPinned": "Sabitlenmemiş · henüz kullanılamaz",
-      "legacyNoPin": "Eski · sabitleme yok",
-      "anyHost": "Herhangi bir ana bilgisayar",
-      "privateLocations": "Özel konumlar",
-      "privateLocationsLegacy": "Özel konumlar · eski",
-      "deleted": "Silindi",
-      "conflict": "Çakışma",
-      "reason": "Neden: {reason}"
-    },
-    "none": "yok",
-    "drawer": {
-      "values": "Değerler",
-      "policy": "Kimler kullanabilir",
-      "usage": "Kullanım",
-      "audit": "Denetim",
-      "more": "Diğer eylemler",
-      "subtitleSecret": "Gizli bilgi · kimlik {id}",
-      "subtitleVariable": "Değişken · kimlik {id}",
-      "access": "Erişim"
-    },
-    "values": {
-      "setBy": "Ayarlı · {when} tarihinde {who} tarafından güncellendi",
-      "setNoDetail": "Ayarlı",
-      "usesOrg": "Kuruluş değerini kullanır",
-      "notSet": "Ayarlanmadı",
-      "replace": "Değiştir",
-      "addValue": "Değer ekle",
-      "setValue": "Değer ayarla",
-      "removeOverride": "Geçersiz kılmayı kaldır",
-      "newOrgValue": "Yeni kuruluş değeri",
-      "newEnvValue": "Yeni {env} değeri",
-      "typeNewValue": "Yeni değeri yazın",
-      "writeOnlyHint": "Yalnızca yazılabilir. Kaydedildikten sonra yöneticiler dahil hiç kimse okuyamaz.",
-      "valueRequired": "Bir değer yazın",
-      "addOverride": "Geçersiz kılma ekle",
-      "pickEnv": "Bir ortam seçin",
-      "envHint": "Ortam değerlerini yalnızca sentetik kontroller kullanır; diğer tüketiciler kuruluş değerini kullanır.",
-      "saved": "Değer kaydedildi. Sonraki gönderim bunu kullanır.",
-      "saveFailed": "Değer kaydedilemedi"
-    },
-    "policy": {
-      "modeAll": "Bu türün tamamı",
-      "modeSelected": "Yalnızca seçilenler",
-      "pickConsumers": "Tüketicileri seçin",
-      "consumerGone": "Silinmiş tüketici ({id})",
-      "pickOneType": "En az bir tüketici türü seçin",
-      "pickOneConsumer": "En az bir tüketici ekleyin veya bu türün tamamına izin verin",
-      "hostPin": "Ana bilgisayar sabitlemesi",
-      "onlyTheseHosts": "Yalnızca bu ana bilgisayarlar",
-      "allowAnyHost": "Her ana bilgisayara izin ver",
-      "hostsPlaceholder": "Bir ana bilgisayar, ana bilgisayar:port veya *.sonek ekleyin",
-      "hostsHint": "https üzerinden bir ana bilgisayar, ana bilgisayar:port veya *.sonek (belirtilmezse port 443). Yalnızca * kullanılamaz. Bu gizli bilginin dahil olduğu her istek sabitlenmiş bir ana bilgisayarı hedeflemelidir.",
-      "hostsRequired": "En az bir ana bilgisayar ekleyin",
-      "hostInvalid": "Bir ana bilgisayar yalnızca * olamaz veya boşluk içeremez",
-      "reason": "Neden",
-      "reasonHint": "Adınız ve zamanla kaydedilir, rozetin yanında gösterilir ve denetim izine yazılır.",
-      "reasonRequired": "Bir neden belirtin",
-      "anyHostWarning": "Bir tüketicinin işaret ettiği herhangi bir ana bilgisayar bu gizli bilgiyi alabilir. Bunu yalnızca yönetim erişimi sahipleri ayarlayabilir veya bir tüketiciye bağlayabilir ve bu denetlenir.",
-      "redirectsRefused": "Yönlendirmeler her sabitleme ayarında reddedilir.",
-      "privateLocations": "Özel konumlardaki kontrollerin bu gizli bilgiyi kullanmasına izin ver",
-      "privateLocationsHint": "Müşteri tarafından çalıştırılan bir aracı değeri alır. Oradaki her çözümleme denetlenir.",
-      "privateLocationsLegacy": "Yükseltmeden önce bu gizli bilgiyi okuyan özel konumlardaki kontroller çalışmaya devam eder; bu açılana kadar oradaki yeni bağlamalar reddedilir.",
-      "nowFailing": "{count} tüketici bu değişiklikten sonra başarısız olacak: {names}. | {count} tüketici bu değişiklikten sonra başarısız olacak: {names}.",
-      "saveAnyway": "Yine de kaydet",
-      "needsManageAccess": "Yönetme erişimi gerekiyor",
-      "saved": "İlke kaydedildi. Bir sonraki gönderimde geçerli olur.",
-      "saveFailed": "İlke kaydedilemedi"
-    },
-    "usage": {
-      "anyHostBanner": "Herhangi bir ana bilgisayar. Neden: {reason}",
-      "privateLocationsBanner": "Özel konumlara izin verildi. Neden: {reason}",
-      "emptyTitle": "Henüz kullanılmadı",
-      "emptyDesc": "Bu adı bağlayan hedefler, kontroller ve araç setleri burada görünür.",
-      "ok": "Tamam",
-      "spelledAs": "Eski yazımı {old}, şimdi {name}"
-    },
-    "audit": {
-      "where": "Bu gizli anahtar için değer yazma, bağlama, yetkilendirme ve ilke değişiklikleri kuruluş denetim izinde yer alır.",
-      "noValues": "Hiçbir denetim olayı bir değer taşımaz. Denetim akışını şununla filtreleyin:"
-    },
-    "create": {
-      "name": "Ad",
-      "nameHint": "Hedeflerde, kontrollerde ve araç setlerinde adıyla kullanılır. Büyük/küçük harfe duyarlıdır.",
-      "nameInvalid": "Harf, rakam ve alt çizgi kullanın; harf veya alt çizgiyle başlayın",
-      "value": "Değer",
-      "valuePlaceholder": "Değeri yapıştırın veya yazın",
-      "description": "Açıklama",
-      "whoCanUse": "Kimler kullanabilir",
-      "rolesUse": "Kullanma yetkisi olan roller",
-      "rolesManage": "Yönetme yetkisi olan roller",
-      "hostsHint": "İlk kullanımdan önce gereklidir. Boş bırakırsanız ilk hedef kendi ana bilgisayarını önceden doldurur; o zamana kadar gizli anahtar kullanılamaz.",
-      "envHint": "Ortam değerlerini kaydettikten sonra ekleyin.",
-      "createSecret": "Gizli anahtar oluştur",
-      "createVariable": "Değişken oluştur",
-      "created": "{name} oluşturuldu",
-      "failed": "Oluşturulamadı",
-      "forbidden": "Burada gizli anahtar veya değişken oluşturamazsınız. Kuruluş yöneticisinden oluşturma yetkisi isteyin.",
-      "fgaOffNotice": "İnce taneli erişim (OpenFGA) kapalıyken gizli anahtarları yalnızca kuruluş yöneticileri kullanabilir."
-    },
-    "lifecycle": {
-      "rename": "Yeniden adlandır",
-      "delete": "Sil",
-      "restore": "Geri yükle",
-      "purgeNow": "Şimdi kalıcı olarak sil",
-      "deleteTitle": "{name} silinsin mi?",
-      "deleteConfirm": "Sil",
-      "deleteInUse": "Bu tüketiciler göndermeyi hemen durdurur:",
-      "deleteRestoreHint": "30 gün boyunca geri yükleyebilirsiniz. Ad, kalıcı olarak silinene kadar ayrılmış kalır.",
-      "deleteForce": "{count} tüketici kullanıyor olsa da sil | {count} tüketici kullanıyor olsa da sil",
-      "deleteForceRequired": "Tüketicilerin başarısız olacağını onaylayın",
-      "deleted": "{name} silindi",
-      "deleteFailed": "Silinemedi",
-      "deletedBanner": "Silindi. 30 gün sonra kalıcı olarak silinir; ad o zamana kadar ayrılmış kalır. | Silindi. 30 gün sonra kalıcı olarak silinir; ad o zamana kadar ayrılmış kalır. {count} tüketici başarısız durumda. | Silindi. 30 gün sonra kalıcı olarak silinir; ad o zamana kadar ayrılmış kalır. {count} tüketici başarısız durumda.",
-      "restored": "{name} geri yüklendi",
-      "restoreFailed": "Geri yüklenemedi",
-      "conflictBanner": "Bu ad çakışıyor. Çözülene kadar onu kullanan gönderimler başarısız olur.",
-      "purgeTitle": "{name} kalıcı olarak silinsin mi?",
-      "purgeConfirm": "Kalıcı olarak sil",
-      "purgeBody": "Değeri siler. Geri yüklenemez; ad serbest kalır.",
-      "purgeRecreateHint": "Biri bu adı yeniden oluşturursa, erişimi olmayan yeni bir gizli anahtar olur ve biri onları yeniden bağlayana kadar eski tüketiciler başarısız kalmaya devam eder.",
-      "purgeTypeLabel": "Onaylamak için adı yazın",
-      "purgeTypeName": "Tam adı yazın",
-      "purged": "Kalıcı olarak silindi: {name}",
-      "purgeFailed": "Kalıcı olarak silinemedi",
-      "renameTitle": "{name} öğesini yeniden adlandır",
-      "renameConfirm": "Yeniden adlandır",
-      "newName": "Yeni ad",
-      "renameHint": "Mevcut kullanımlar çalışmaya devam eder. Yeni veya değiştirilen kayıtlar {ref} adresini 30 gün boyunca kullanabilir.",
-      "renameSame": "Farklı bir ad seçin",
-      "renamed": "Yeniden adlandırıldı",
-      "renameFailed": "Yeniden adlandırılamadı"
-    },
-    "errorCard": {
-      "notSent": "Gönderilmedi: gizli bilgi {name}: {reason} Bir gizli bilgi sahibine danışın."
-    },
-    "errors": {
-      "pinOverrideReasonRequired": "Herhangi bir ana bilgisayara izin vermek için bir neden gerekir.",
-      "privateLocationsReasonRequired": "Özel konumlara izin vermek için bir neden gerekir.",
-      "pinHostsEmpty": "Sabitlemeye en az bir ana bilgisayar ekleyin.",
-      "pinEntryInvalid": "Sabitlenen ana bilgisayar geçersiz: bir ana bilgisayar, host:port veya *.sonek kullanın. Joker karakter için sahip olduğunuz bir alan adı gerekir; *.com veya *.co.uk olamaz.",
-      "nameTaken": "Bu ad zaten kullanılıyor veya hâlâ ayrılmış durumda.",
-      "nameInvalid": "Bu ad geçerli değil.",
-      "inUse": "Tüketiciler hâlâ kullanıyor.",
-      "notDeleted": "Yalnızca silinmiş bir gizli bilgi kalıcı olarak silinebilir. Önce onu silin.",
-      "variableFeedsConsumer": "Bu değişken, kullanamadığınız bir gizli bilgiyi gönderen tüketicileri besler. O gizli bilgi üzerinde kullanma yetkisi olan birinden değiştirmesini isteyin.",
-      "recoveryExpired": "Artık geri yüklenemez.",
-      "gateClosed": "Depo henüz her düğümde hazır değil. Yükseltme tamamlandıktan sonra tekrar deneyin.",
-      "storeDisabled": "Gizli bilgi deposu bu kümede kullanılamıyor. Kuruluş yöneticisinden yardım isteyin.",
-      "policyChanged": "Bu ilkeyi başka biri değiştirdi. Yeniden açıp tekrar deneyin.",
-      "accessRequired": "Bu gizli bilgi üzerinde yönetme erişimine sahip olmalısınız.",
-      "deleted": "Silindi.",
-      "missing": "Artık mevcut değil.",
-      "unbound": "Gizli bilgi deposu açık değilken kaydedildi, bu nedenle referansları hiç bağlanmadı. Açıp yeniden kaydedin.",
-      "consumerNotAllowed": "Bu tüketicinin onu kullanmasına izin verilmiyor.",
-      "allowedConsumersEmpty": "Bu gizli bilgiyi kullanabilecek en az bir tüketici türü seçin.",
-      "pinMismatch": "İstek, sabitlemenin dışındaki bir ana bilgisayarı hedef alıyor.",
-      "pinRequired": "Henüz ana bilgisayar sabitlemesi yok.",
-      "unset": "Değeri yok.",
-      "deliveryStale": "Bir değer bu alanda kullanılamaz; örneğin satır sonu içeren başlık değeri ya da tüketicinin yeniden kaydedilmesi gerekir.",
-      "fgaDisabled": "İnce taneli erişim kapalı.",
-      "privateLocationRefused": "Özel konumlara gönderilemez: sahibi, özel konumlardaki kontrollerin onu kullanmasına izin vermemiş. Hiçbir şey kaydedilmedi.",
-      "slotValueRequired": "Kaydedilmedi: değeri yeniden yazın. Saklanan bir değer başka bir alana taşınamaz veya okunabilir hâle gelemez.",
-      "slotOnHostChange": "Kaydedilmedi: kontrole ait salt yazılabilir değerler yazıldığından beri kontrolün ana bilgisayarı veya konumları değişti. Bunları yeniden yazın.",
-      "duplicateSlot": "Kaydedilmedi: iki girdi aynı adı paylaşıyor. Başlık ve çerez adları benzersiz olmalıdır.",
-      "refNotAllowed": "Gizli bilgi ve değişken referansları bu alanda kullanılamaz.",
-      "kindMismatch": "Bir değişken referansı bir gizli bilgiyi belirtiyor. Bunun yerine onu gizli bilgi olarak referans gösterin.",
-      "refsTooLarge": "Bir alan çok fazla gizli bilgi referansı içeriyor veya bunların değerleri toplamda çok büyük.",
-      "valueTooLarge": "Değer çok büyük. Sınır 64 KiB'tir."
-    },
-    "notReadyBanner": "Gizli bilgiler ve değişkenler hazırlanıyor (küme yükseltmesi sürüyor). Yeni kullanımlar hazır olana kadar bekler.",
-    "refsOffBanner": "Gizli bilgi deposu bu kümede etkin değil. Bir yönetici {flag} ile etkinleştirebilir.",
-    "superClusterBanner": "Gizli bilgi deposu henüz süper küme dağıtımlarında kullanılamıyor.",
-    "fgaModeMismatchBanner": "Düğümler izin ({permissionMode}) modu konusunda anlaşmıyor. Bir yöneticiden bunu uyumlu hâle getirmesini isteyin.",
-    "access": {
-      "role": "Rol",
-      "see": "Görüntüle",
-      "use": "Kullan",
-      "manage": "Yönet",
-      "manageAccess": "Erişimi yönet",
-      "adminsAlways": "Kuruluş yöneticileri · her zaman",
-      "addRole": "Rol ekle",
-      "pickRole": "Bir rol seç",
-      "removeRole": "Rolü kaldır",
-      "hint": "Haklar yalnızca rollere verilir, asla bireysel kullanıcılara verilmez. Kullan, görmeyi içermez. Bir rol vermek, o rolün üyeliğini yöneten kişiye güvenmek demektir.",
-      "tooLarge": "Tek seferde çok fazla değişiklik var. Her düzenlemede en fazla {limit} rol değişikliği kaydedin.",
-      "audited": "Değişiklikler denetlenir",
-      "saved": "Erişim kaydedildi",
-      "saveFailed": "Erişim kaydedilemedi",
-      "unapplied": "Bazı yetkiler uygulanmadı: izin servisi bunları onaylamadı. Yeniden denemek için tekrar kaydedin.",
-      "changedElsewhere": "Bu gizli değerin erişimini başka biri değiştirdi. Değişikliği görmek için yeniden yükleyin, ardından kendi değişikliğinizi yeniden yapın.",
-      "reload": "Yeniden yükle",
-      "fgaOffHint": "Rollere göre hak vermek için OpenFGA'yı etkinleştirin.",
-      "forbiddenTitle": "Kimin erişimi olduğunu göremezsiniz",
-      "forbiddenDesc": "Bu gizli değerde erişim yönetimi yetkisi olan birine sorun."
-    },
-    "createGrants": {
-      "title": "Gizli değerleri kimler oluşturabilir",
-      "hint": "Oluşturanlar, oluşturdukları üzerinde hiçbir hak elde etmez.",
-      "saved": "Oluşturma erişimi kaydedildi",
-      "forbidden": "Gizli değerleri kimlerin oluşturabileceğini yalnızca kuruluş yöneticileri değiştirebilir."
-    },
-    "rootStatus": {
-      "title": "Gizli değer deposu durumu",
-      "navDesc": "Tüm dağıtım için geçit, düğüm seviyeleri ve şifreleme geçişi",
-      "rootOnly": "Gizli değer deposu durumunu yalnızca root görebilir.",
-      "gateClosed": "Kapalı",
-      "gateWritable": "Yazılabilir",
-      "gateLatched": "Kilitli",
-      "nodesBehind": "{count} düğüm depo sürümünden eski veya ref'leri kapalı; wrap geçişinden önce yükseltmeyi tamamlayın. | {count} düğüm depo sürümünden eski veya ref'leri kapalı; wrap geçişinden önce yükseltmeyi tamamlayın.",
-      "unprefixedRows": "Öneksiz cipher satırları",
-      "aesencRows": "AESenc sistem satırları",
-      "aesencValue": "{count} · son bayraklı önyükleme tarafından temizlendi",
-      "wrapFloor": "Wrap alt sınırı",
-      "wrapMigration": "Wrap geçişi",
-      "wrapSteps": "1. Her düğümü yükseltin · 2. Bayraklı önyükleme · 3. Her düğümde alt sınırı ayarlayın · 4. Son bayraklı önyükleme",
-      "node": "Düğüm",
-      "level": "Seviye",
-      "refsEnabled": "Ref'ler etkin",
-      "fgaMode": "FGA modu",
-      "yes": "Evet",
-      "no": "Hayır"
-    },
-    "picker": {
-      "title": "Gizli değerler ve değişkenler",
-      "open": "Gizli değer veya değişken ekle",
-      "search": "Gizli değerleri ve değişkenleri ara",
-      "secretsHere": "Burada kullanabileceğiniz gizli değerler",
-      "pinned": "Sabitlenmiş",
-      "pinOnFirstUse": "İlk kullanımda sabitle",
-      "notAllowed": "Burada izin verilmiyor",
-      "notAllowedReason": "Bu gizli değerin izin listesi bu tüketiciyi içermiyor.",
-      "anyHostNeedsManageAccess": "Bu gizli değer herhangi bir ana bilgisayara gidebildiğinden, onu bağlamak için kullanma yetkisinin yanı sıra erişim yönetimi yetkisi de gerekir.",
-      "needsManage": "Yönetim erişimi gerekir: ajan bu değeri açık metin olarak alır.",
-      "hiddenHint": "Bazı gizli değerler gizlenmiş olabilir",
-      "empty": "Burada kullanabileceğiniz gizli değer yok",
-      "emptyFgaOff": "İnce taneli erişim kapalıyken gizli değerleri yalnızca kuruluş yöneticileri kullanabilir"
-    },
-    "consumer": {
-      "bindCheckFailed": "Seçilen gizli değer kontrol edilemedi, bu nedenle hiçbir şey kaydedilmedi. Tekrar deneyin.",
-      "needsPin": "{name} için ana bilgisayar sabitlemesi gerekir",
-      "required": "Gerekli",
-      "pinTo": "Şuraya sabitle",
-      "pinSuggested": "Bu URL'den önerildi. Bu gizli değerin yer aldığı her istek, sabitlenmiş bir ana bilgisayarı hedeflemelidir.",
-      "askToPin": "{name} için henüz ana bilgisayar sabitlemesi yok. Yönetim erişimi olan birinden bunu {hosts} adresine sabitlemesini isteyin; o zamana kadar bu kaydetme reddedilir.",
-      "thisSecret": "bu gizli değer",
-      "pinRequired": "Kaydedilmedi: {name} için henüz ana bilgisayar sabitlemesi yok. Yönetim erişimi olan birinden bunu {hosts} adresine sabitlemesini isteyin.",
-      "accessRequired": "Kaydedilmedi: {name} için burada kullanımın yanı sıra yönetim erişimi de gerekir. Yönetim erişimi olan birine sorun veya sabitlenmiş bir gizli değer seçin.",
-      "pinMismatch": "Kaydedilmedi: {name} başka ana bilgisayarlara sabitlenmiş. Bu URL'yi sabitlenmiş bir ana bilgisayara yönlendirin veya yönetim erişimi olan birinden sabitlemeyi değiştirmesini isteyin.",
-      "refusedWith": "Kaydedilmedi: {name}. {reason}",
-      "saveThenTest": "Kaydedin, sonra test edin.",
-      "kindMismatch": "Kaydedilmedi: {name} bir gizli değer, değişken değil. Bunun yerine {ref} yazın.",
-      "delivered": "İletildi (HTTP {status})",
-      "deliveredNoStatus": "İletildi",
-      "failed": "Başarısız: {reason}",
-      "notAllowedYet": "{name} burada henüz izinli değil",
-      "allowThis": "Burada kullanıma izin ver",
-      "askToAllow": "{name} burada izinli değil. Yönetim erişimi olan birinden buna izin vermesini isteyin; o zamana kadar bu kaydetme reddedilir."
-    },
-    "colUpdated": "Güncellendi",
-    "checkFields": {
-      "secure": "Güvenli",
-      "secureOffHint": "Güvenli ayarını kapatmak yeni bir değer gerektirir.",
-      "keptHint": "Yalnızca yazılabilir. Değiştirmediğiniz sürece kaydetmede korunur.",
-      "keptPlaceholder": "Olduğu gibi korunur; değiştirmek için yazın",
-      "secureOffNeedsValue": "Güvenli ayarını kapatmak için yeni bir değer yazın; korunan değer okunabilir hale getirilemez.",
-      "renameNeedsValue": "Bu değişkeni yeniden adlandırmak için değeri tekrar yazın.",
-      "cookieRenameNeedsValue": "Bu çerezin adını veya etki alanını değiştirmek için değeri tekrar yazın.",
-      "captureOff": "Gizli değerler veya yalnızca yazılabilir kimlik bilgileri kullanan kontroller için ekran görüntüleri ve izler kapalıdır.",
-      "urlSecret": "{name} bir gizli değer. Çalıştırma sonuçlarında göründüğü için gizli değerler URL'ye konulamaz. Bir başlık kullanın. {code}",
-      "urlSecureVariable": "{name} yalnızca yazılabilir. Çalıştırma sonuçlarında göründüğü için yalnızca yazılabilir değerler URL'ye konulamaz. Bir başlık kullanın. {code}",
-      "urlSecretBrowser": "{name} bir gizli değer. Çalıştırma sonuçlarında göründüğü için gizli değerler URL'ye konulamaz. Bunu bir adım değerine veya çereze koyun. {code}",
-      "urlSecureVariableBrowser": "{name} yalnızca yazılabilir. Çalıştırma sonuçlarında göründüğü için yalnızca yazılabilir değerler URL'ye konulamaz. Bunu bir adım değerine veya çereze koyun. {code}",
-      "browserSecrets": "Tarayıcı gizli değerleri",
-      "removeBrowserSecret": "Tarayıcı gizli değerini kaldır: {name}",
-      "cookieSecureAlways": "Gizli değer içeren bir çerez için her zaman açık"
-    },
-    "runner": {
-      "noticeWithDeadline": "Bozulacak ajanlar: {agents} runner_contract=1 içermiyor, bu nedenle gizli değerler veya kayıtlı parolalar, token'lar ve çerezler kullanan kontrolleri çalıştıramıyor. {deadline} tarihine kadar {version} veya üstüne yükseltin. Diğer kontrolleri çalışmaya devam eder. | Bozulacak ajanlar: {agents} runner_contract=1 içermiyorlar, bu nedenle gizli değerler veya kayıtlı parolalar, token'lar ve çerezler kullanan kontrolleri çalıştıramıyorlar. {deadline} tarihine kadar {version} veya üstüne yükseltin. Diğer kontrolleri çalışmaya devam eder.",
-      "notice": "Bozulacak ajanlar: {agents} runner_contract=1 içermiyor, bu nedenle gizli değerler veya kayıtlı parolalar, token'lar ve çerezler kullanan kontrolleri çalıştıramıyor. {version} veya üstüne yükseltin. Diğer kontrolleri çalışmaya devam eder. | Bozulacak ajanlar: {agents} runner_contract=1 içermiyorlar, bu nedenle gizli değerler veya kayıtlı parolalar, token'lar ve çerezler kullanan kontrolleri çalıştıramıyorlar. {version} veya üstüne yükseltin. Diğer kontrolleri çalışmaya devam eder.",
-      "publicNotice": "Genel konumlar, genel çalıştırıcılar {version} veya üstüne yükseltilene kadar satır içi kimlik bilgileriyle kontrolleri çalıştırmayı durduracak. Özel konumlar etkilenmez.",
-      "publicNoticeWithDeadline": "Genel konumlar, {deadline} tarihinden sonra genel çalıştırıcılar {version} veya üstüne yükseltilene kadar satır içi kimlik bilgileriyle kontrolleri çalıştırmayı durduracak. Özel konumlar etkilenmez.",
-      "tokenLabel": "Ajan token'ı",
-      "insertToken": "Token'ı ekle",
-      "newToken": "Yeni token",
-      "shownFor": "Token, komutta 30 saniye boyunca görünür. Her görüntüleme denetim izinde kaydedilir.",
-      "askAdmin": "Bir kuruluş yöneticisinden ajan token'ı isteyin (Ayarlar › Sentetikler › Ajan token'ları).",
-      "rotateRequired": "Döndürme gerekli",
-      "rotateHint": "Bu token, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Ajan token'larında döndürün ve yeni token'ı ajana yükleyin.",
-      "rotateBanner": "{count} ajan token'ı, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Gizli değerler etkinleştirildiğinde, bunu kullanan ajanlar gizli değerler veya yalnızca yazılabilir kimlik bilgileriyle kontrolleri çalıştıramaz. Döndürün ve ajanlarını güncelleyin. | {count} ajan token'ı, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Gizli değerler etkinleştirildiğinde, bunları kullanan ajanlar gizli değerler veya yalnızca yazılabilir kimlik bilgileriyle kontrolleri çalıştıramaz. Her token'ı döndürün ve ajanlarını güncelleyin.",
-      "viewFailed": "Token gösterilemedi"
-    }
-  },
   "drillDown": {
     "atLeast": "≥ {value}",
     "atMost": "≤ {value}",
@@ -39794,7 +39490,7 @@
     "revokeAll": "Tüm bağlantıları iptal et",
     "revokeAllOk": "Tümünü iptal et",
     "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
-    "revokeAllHint": "{org} içindeki tüm uygulamaların bağlantısını her bölgede keser. Erişim token'ları ve kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+    "revokeAllHint": "Her bölgede {org} içindeki her uygulamanın bağlantısını keser. Uygulamaların token'ları anında çalışmayı durdurur; hizmet hesabı token'ları ve kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
     "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
     "myApps": {
       "menuItem": "Bağlı uygulamalar",
@@ -39838,7 +39534,7 @@
     },
     "policy": {
       "mcpAccess": "MCP erişimi",
-      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve erişim token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve hizmet hesabı token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
       "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
       "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
       "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",

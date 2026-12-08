@@ -1714,15 +1714,20 @@ describe("IncidentRCAAnalysis", () => {
         expect(events).toHaveLength(1);
         const [payload] = events[0];
         expect(Object.keys(payload).sort()).toEqual(
-          ["autoSend", "chipName", "context", "newChat", "query"].sort(),
+          ["agent", "autoSend", "chipName", "context", "newChat", "query"].sort(),
         );
         expect(payload.newChat).toBe(true);
         expect(payload.autoSend).toBe(false);
         // The chip names the run as the selector does.
         const runLabel = byTest(wrapper, "rca-run-selector-label").text();
         expect(payload.chipName).toBe(`Analysis · ${runLabel}`);
-        // No incident or run keys: they would route the chat to the RCA agent.
-        expect(payload.context).toEqual({ currentPage: "incidents", org_id: "default" });
+        // An Investigator chat on the incident; no run keys.
+        expect(payload.agent).toBe("sre");
+        expect(payload.context).toEqual({
+          currentPage: "incidents",
+          org_id: "default",
+          incident_id: "inc-1",
+        });
         expect(payload.query).toContain("inc-1 (checkout 5xx)");
         expect(payload.query).toContain("run-1");
         expect(payload.query.endsWith("Memory leak in the payment service.")).toBe(true);

@@ -798,6 +798,46 @@ describe("convertTraceData", () => {
       expect(result.options.series[0].data[0].children).toHaveLength(2);
     });
 
+    it("hides the edges from the virtual root to each top-level root, in every state", () => {
+      const graphData = {
+        nodes: [
+          { id: "root1", label: "root1", requests: 100, errors: 0, error_rate: 0 },
+          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
+          { id: "root2", label: "root2", requests: 50, errors: 0, error_rate: 0 },
+        ],
+        edges: [{ from: "root1", to: "child", total_requests: 50, failed_requests: 0 }],
+      };
+
+      const result = convertServiceGraphToTree(graphData, "horizontal");
+      const roots = result.options.series[0].data[0].children;
+
+      expect(roots).toHaveLength(2);
+      for (const root of roots) {
+        expect(root.lineStyle.opacity).toBe(0);
+        expect(root.lineStyle.width).toBe(2);
+        expect(root.blur.lineStyle.opacity).toBe(0);
+      }
+      const child = roots.find((r: any) => r.name === "root1").children[0];
+      expect(child.lineStyle.opacity).toBeUndefined();
+      expect(child.blur).toBeUndefined();
+    });
+
+    it("keeps the edges of a single-root tree visible", () => {
+      const graphData = {
+        nodes: [
+          { id: "root", label: "root", requests: 100, errors: 0, error_rate: 0 },
+          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
+        ],
+        edges: [{ from: "root", to: "child", total_requests: 50, failed_requests: 0 }],
+      };
+
+      const result = convertServiceGraphToTree(graphData, "horizontal");
+      const root = result.options.series[0].data[0];
+
+      expect(root.lineStyle.opacity).toBeUndefined();
+      expect(root.children[0].lineStyle.opacity).toBeUndefined();
+    });
+
     it("should handle cycles by tracking visited nodes", () => {
       const graphData = {
         nodes: [

@@ -21,15 +21,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     side="top"
     align="start"
     :collision-padding="8"
+    :collision-boundary="panel"
     :z-index="zIndex"
     :aria-label="chip.label"
-    content-class="flex w-[min(24rem,calc(100vw-1.5rem))] max-h-[min(28rem,70vh)] flex-col overflow-y-auto p-3"
+    content-class="flex w-[min(24rem,calc(100vw-1.5rem))] max-w-(--reka-popper-available-width) max-h-[min(28rem,70vh)] flex-col overflow-y-auto p-3"
     @pointer-down-outside="focusReturn.onPointerDownOutside"
     @update:open="(value) => (value ? emit('update:open', true) : close())"
+    @open-auto-focus="(event: Event) => passive && event.preventDefault()"
   >
     <div
       ref="body"
       data-test="assistant-chip-popover"
+      :data-passive="passive ? '' : undefined"
+      @pointerenter="emit('card-pointer', true)"
+      @pointerleave="emit('card-pointer', false)"
       data-dd-privacy="mask"
       data-assistant-surface
       class="flex min-w-0 flex-col gap-2"
@@ -160,6 +165,8 @@ export interface AssistantChipPopoverProps {
   imageSrc?: string;
   /** "Open in Logs": shown when the chip names something the explorer can open. */
   openLabel?: I18nText | null;
+  /** Shown while the pointer or caret is on a token: it never takes focus from the field. */
+  passive?: boolean;
 }
 
 export interface AssistantChipPopoverEmits {
@@ -174,6 +181,8 @@ export interface AssistantChipPopoverEmits {
   (e: "open-source"): void;
   /** A Pasted text chip goes back into the message as plain text (D4 §3.9). */
   (e: "paste-inline"): void;
+  /** The pointer entered (`true`) or left the card. */
+  (e: "card-pointer", over: boolean): void;
 }
 </script>
 
@@ -212,6 +221,7 @@ const props = withDefaults(defineProps<AssistantChipPopoverProps>(), {
   readonly: false,
   imageSrc: undefined,
   openLabel: null,
+  passive: false,
 });
 
 const emit = defineEmits<AssistantChipPopoverEmits>();
@@ -220,15 +230,17 @@ const { t } = useI18nTyped();
 const body = ref<HTMLElement | null>(null);
 const zIndex = usePopoverZIndex();
 const focusReturn = useAnchorFocusReturn(() => props.anchor);
+// A side panel or a window is narrower than the page, so the popover stays within the chat it belongs to.
+const panel = computed(() => props.anchor?.closest("[data-assistant-root]") ?? null);
 
 function close(): void {
-  focusReturn.onClose();
+  if (!props.passive) focusReturn.onClose();
   emit("update:open", false);
 }
 
 // The body mounts with the open popover; focus then lands on the first action, not a scroll box.
 watch(body, async (el, _old, onCleanup) => {
-  if (!el) return;
+  if (!el || props.passive) return;
   el.addEventListener("keydown", onTab);
   onCleanup(() => el.removeEventListener("keydown", onTab));
   await nextTick();

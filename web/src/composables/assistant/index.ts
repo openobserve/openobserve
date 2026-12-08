@@ -115,6 +115,7 @@ export {
   NAV_RAIL_REM,
   SIDEBAR_MIN_REM,
   UNDO_WINDOW_MS,
+  headerLightOf,
   isRunning,
   openWindowsOf,
   sessionView,
@@ -145,6 +146,8 @@ export {
 export type { DropTarget, PageArea, ResizeEdge, WindowRect } from "./windows";
 export {
   readRecall,
+  readRecentMentions,
+  pushRecentMention,
   readHints,
   readSidebar,
   markHintSeen,
@@ -152,6 +155,8 @@ export {
   writeHome,
   readVoiceOptIn,
   writeVoiceOptIn,
+  readApprovalDetailsOpen,
+  writeApprovalDetailsOpen,
   watchPrefs,
   isLauncherDismissed,
   launcherDismissalVersion,

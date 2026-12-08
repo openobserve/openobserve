@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { createStore } from "vuex";
 
-import { assistantWalkthroughKey, turnAnnotationKey } from "@/composables/assistant/pure";
+import { assistantWalkthroughKey } from "@/composables/assistant/pure";
 import { createWalkthroughHost } from "@/composables/assistant/walkthrough";
 
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -110,41 +110,51 @@ describe("AssistantQueriesGroup", () => {
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
   });
 
-  it("shows one closed line counting the queries, their window only inside the open trail", async () => {
+  it("shows one closed line saying what was done, their window only inside the open trail", async () => {
     const { wrapper } = mountGroup([query("a", "default"), query("b", "default")]);
     const line = wrapper.get('[data-test="assistant-queries-line"]');
-    expect(line.text()).toBe("2 queries");
+    expect(line.text()).toBe("Ran 2 queries");
     expect(line.attributes("aria-expanded")).toBe("false");
     expect(line.classes().some((name) => name.startsWith("bg-surface-accent"))).toBe(false);
     expect(line.attributes("aria-controls")).toBeUndefined();
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
-    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
-      /^Evaluated \d\d:\d\d–\d\d:\d\d$/,
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 08:13–08:28 UTC",
     );
   });
 
-  it("puts the answer's own line end below the count, and renders it alone when no step ran", () => {
-    const slots = { "line-end": '<span data-test="end">Copy</span>' };
-    const { wrapper } = mountGroup([query("a", "default")]);
-    expect(wrapper.find('[data-test="end"]').exists()).toBe(false);
-    const withEnd = mount(AssistantQueriesGroup, {
-      props: { message: message([query("a", "default")]) },
-      slots,
-      global: { plugins: [fakeRouter([])] },
+  it("names the zone once above the rows, and an open row's window only when it differs", async () => {
+    const earlier = query("b", "default");
+    earlier.callArgs = { ...earlier.callArgs, start_time: (FROM - 3_600_000) * 1000 };
+    const { wrapper } = mountGroup([query("a", "default"), earlier]);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 07:13–08:28 UTC",
+    );
+    for (const id of ["a", "b"])
+      await wrapper.get(`[data-test="assistant-queries-row-${id}"] button`).trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-body-a"]').text()).toContain("08:13–08:28");
+    expect(wrapper.get('[data-test="assistant-queries-body-b"]').text()).not.toMatch(/\d\d:\d\d/);
+    expect(wrapper.get('[data-test="assistant-queries-rows"]').text().match(/UTC/g)).toHaveLength(
+      1,
+    );
+  });
+
+  it("adds the answer's recorded duration to the line, and renders nothing when no step ran", () => {
+    const timed = message([schema, query("a", "default")]);
+    timed.contentBlocks!.push({ type: "footer", footer: { durationMs: 4_200 } } as ContentBlock);
+    const evidence = fakeEvidence();
+    const wrapper = mount(AssistantQueriesGroup, {
+      props: { message: timed, turn: evidence.turn() },
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
     });
-    const head = withEnd.get('[data-test="assistant-queries-line"]').element;
-    const end = withEnd.get('[data-test="end"]').element;
-    expect(head.parentElement!.contains(end)).toBe(false);
-    expect(head.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const alone = mount(AssistantQueriesGroup, {
-      props: { message: message([]) },
-      slots,
-      global: { plugins: [fakeRouter([])] },
-    });
-    expect(alone.find('[data-test="end"]').exists()).toBe(true);
-    expect(alone.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
-    expect(alone.get('[data-test="assistant-queries-group"]').attributes("role")).toBeUndefined();
+    expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe(
+      "Read the default schema and ran 1 query · 2 steps · 4 s",
+    );
+    expect(wrapper.get('[data-test="assistant-queries-group"]').attributes("aria-label")).toBe(
+      "Read the default schema and ran 1 query · 2 steps · 4 s",
+    );
     expect(mountGroup([]).wrapper.find('[data-test="assistant-queries-group"]').exists()).toBe(
       false,
     );
@@ -266,7 +276,9 @@ describe("AssistantQueriesGroup", () => {
     const { wrapper } = mountGroup([schema, query("a", "default")]);
     await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
     expect(wrapper.find('[data-test="assistant-queries-row-s1"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe("2 steps");
+    expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe(
+      "Read the default schema and ran 1 query · 2 steps",
+    );
   });
 
   it("folds every schema read into one row and counts the rows it opens to", async () => {
@@ -277,7 +289,9 @@ describe("AssistantQueriesGroup", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].text()).toContain("Read schema for default, other");
     expect(rows[0].find('[data-step-header="s2"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe("2 steps");
+    expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe(
+      "Read 2 schemas and ran 1 query · 2 steps",
+    );
   });
 
   it("counts and numbers the rows 1..n, the same rows the walkthrough pane lists", async () => {
@@ -285,7 +299,7 @@ describe("AssistantQueriesGroup", () => {
     const list = [query("a", "default"), schema, second, query("b", "default"), query("c", "x")];
     const { wrapper } = mountGroup(list);
     const line = wrapper.get('[data-test="assistant-queries-line"]');
-    expect(line.text()).toBe("4 steps");
+    expect(line.text()).toBe("Read 2 schemas and ran 3 queries · 4 steps");
     await line.trigger("click");
     const numbers = (w: { findAll: typeof wrapper.findAll }) =>
       w.findAll('[data-test="assistant-step-n"]').map((n) => n.text());
@@ -398,26 +412,11 @@ describe("AssistantQueriesGroup", () => {
     expect(docked.host.dispatch).not.toHaveBeenCalled();
   });
 
-  it("offers the wider window on the line after an empty default window, and only the click sends", async () => {
-    const empty: ContentBlock = {
-      ...query("a", "default"),
-      summary: { count: 0, took: 1 } as never,
-      result: { hits: [], total: 0 },
-    };
-    const { wrapper, host, sid } = mountGroup([empty], {}, (evidence) =>
-      evidence.store.annotate(evidence.sid, turnAnnotationKey("t1", "window"), {
-        homeDefaultWindow: true,
-      }),
-    );
-    const offer = wrapper.get('[data-test="assistant-rerun-wider"]');
-    expect(host.dispatch).not.toHaveBeenCalled();
-    await offer.trigger("click");
-    expect(host.dispatch).toHaveBeenCalledWith(sid, { kind: "rerun_wider", turnId: "t1" });
-  });
-
-  it("shows only a count when the owner hid the steps", () => {
+  it("shows nothing but a count when the owner hid the steps", () => {
     const hidden = mountGroup([query("a", "default")], {}, undefined, { hiddenByOwner: true });
-    expect(hidden.wrapper.find('[data-test="assistant-trail-hidden"]').exists()).toBe(true);
+    expect(hidden.wrapper.get('[data-test="assistant-trail-hidden"]').text()).toBe(
+      "1 step hidden by the owner",
+    );
     expect(hidden.wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
   });
 });

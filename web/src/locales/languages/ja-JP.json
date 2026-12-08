@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "ドリルダウンを開始するにはクエリを実行してください",
     "drillDownRunDescription": "ドリルダウンは検索のイベント全体でディメンション値を比較します。読み込むにはクエリを実行してください。",
     "patternsLogsOnly": "パターンはログストリームでのみ利用できます",
+    "timechartLogsOnly": "タイムチャートはログストリームでのみ利用できます",
     "buildQuery": "ビルド",
     "nlpModeDisabledForVisualization": "複数のストリームを含むビジュアライゼーションでは、自然言語モードを無効にすることはできません",
     "transformType": "変換タイプ",
@@ -1903,7 +1904,6 @@
     "errorCopyingLink": "リンクをコピー中にエラーが発生しました。",
     "errorShorteningLink": "リンクを短縮中にエラーが発生しました。",
     "webUrlNotConfigured": "共有 URL は、管理者が ZO_WEB_URL を設定するまで無効になっています。",
-    "enableSqlOrSelectStream": "SQL モードを有効にするか、視覚化するストリームを 1 つ選択してください",
     "queryEmptyToVisualize": "クエリが空です。視覚化するにはクエリを書いてください",
     "multipleSqlNotAllowed": "複数の SQL クエリは表示できません",
     "aggregationFieldsNeedAlias": "集計関数を使用するフィールドには、視覚化するためのエイリアスが必要です。",
@@ -2140,7 +2140,7 @@
     "synthetic": "合成モニタリング",
     "experience": "エクスペリエンス",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "信頼性",
     "onCall": "オンコール",
     "response": "対応",
@@ -4182,7 +4182,7 @@
           "note": "インシデントの効率的な追跡と管理"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "自動化されたSRE運用と洞察"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "BMC が自己署名証明書を使用しています。自己署名証明書オプション（またはデバイスファイルの insecure_skip_verify）を指定して再実行するか、BMC の CA をコレクターのトラストストアに追加してください。",
     "redfishTroubleTimeoutQ": "BMC がタイムアウトするか、接続を拒否する場合",
     "redfishTroubleTimeoutA": "コレクターから BMC のアドレスに到達できること、および両者間で HTTPS（別のポートを設定していない限り 443 番）が許可されていることを確認してください。",
-    "redfishUninstallLabel": "Redfish コレクターを削除する"
+    "redfishUninstallLabel": "Redfish コレクターを削除する",
+    "vmwareTagline": "vCenter Server またはスタンドアロン ESXi ホストから CPU、メモリ、データストア、VM のメトリクスを収集し、必要に応じて ESXi syslog も OpenTelemetry Collector で収集します。",
+    "vmwareRuntime": "Linux、Docker、Kubernetes",
+    "vmwareDashboardBadge": "vSphere ダッシュボード",
+    "vmwareInstallTitle": "vSphere コレクターをインストール",
+    "vmwareInstallDesc": "コレクターを実行する場所を選択し、vCenter アドレスと **読み取り専用** ユーザーを入力して、生成される **単一のコマンド** を実行します。コマンドはパスワードを要求します。",
+    "vmwareVcenterLabel": "vCenter アドレス",
+    "vmwareVcenterHelp": "vCenter Server またはスタンドアロン ESXi ホスト（例: https://vcenter.example.com）。スタンドアロン ESXi ホストではクラスタや vSAN のメトリクスは取得できません。",
+    "vmwareUsernameLabel": "ユーザー名",
+    "vmwareUsernameHelp": "vCenter Server、クラスタ、およびその配下すべてに対して組み込みの読み取り専用ロールを持つユーザー。",
+    "vmwareLoginRequired": "vCenter アドレスとユーザー名を入力すると、コマンドが表示されます。",
+    "vmwareVerifiedVariant": "信頼された証明書",
+    "vmwareSelfSignedVariant": "自己署名証明書",
+    "vmwareSelfSignedNote": "vCenter の TLS 証明書の検証をスキップするため、ログインはそのアドレスで応答する任意の相手に対して行われます。信頼できるネットワークでのみ使用してください。",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "コレクター 0.166.0 を `openobserve-vmware` サービスとしてインストールし、TCP ポート 1514 で ESXi syslog を待ち受けます。ポートを変更するには `--syslog-port` を、無効にするには `--no-syslog` を使用します。プライベート CA の場合は `--ca-file <path>` を追加します。パスワードの入力をスキップするには、`VCENTER_PASSWORD` をエクスポートして `sudo --preserve-env=VCENTER_PASSWORD ./install.sh` を実行します。",
+    "vmwareDockerInstallNote": "コレクター 0.166.0 を `openobserve-vmware` コンテナとして実行し、TCP ポート 1514 で ESXi syslog を待ち受けます。ポートを変更するには `--syslog-port` を、無効にするには `--no-syslog` を使用します。プライベート CA の場合は `--ca-file <path>` を追加します。パスワードの入力をスキップするには、先に `VCENTER_PASSWORD` をエクスポートしてください。",
+    "vmwareK8sInstallNote": "コレクター 0.166.0 を `openobserve-vmware` 名前空間に適用します。ターミナルで実行してください。コマンドはパスワードを要求するか、事前にエクスポートしていれば `VCENTER_PASSWORD` を読み取ります。生成された設定は、シークレットに格納されると削除されます。",
+    "vmwareManualHint": "コレクター設定を自分で記述したい場合は、代わりに [手動](#manual) セットアップを使用してください。",
+    "vmwareConfigTitle": "コレクター設定を記述する",
+    "vmwareConfigDesc": "これを `config.yaml` として保存します。vCenter アドレスと、vCenter Server、クラスタ、およびその配下すべてに対して **読み取り専用** ロールを持つユーザーを設定します。",
+    "vmwareConfigNote": "コレクター 0.166.0 以降が必要です。以前のバージョンでは、ユーザーが組み込みの読み取り専用ロールを持っている場合、スクレイプのたびに再ログインし、vCenter セッションがリークします。証明書はデフォルトで検証されます。自己署名証明書の場合は `insecure_skip_verify: true` を設定するか、`ca_file` を CA に指定してください。ESXi syslog を転送しない場合は、`syslog` レシーバーとログパイプラインを削除してください。",
+    "vmwareRunDesc": "前の手順の設定でコレクターを起動します。パスワードは `VCENTER_PASSWORD` から取得し、ファイルからは取得しません。",
+    "vmwareRunNote": "プロンプトでパスワードを入力すると、シェル履歴に残りません。",
+    "vmwareSyslogTitle": "ESXi syslog を転送（オプション）",
+    "vmwareSyslogDesc": "各 ESXi ホストでこれらを実行し、そのログをコレクターの syslog ポートに送信します。`<collector>` はコレクターのアドレスに置き換え、別のポートを設定した場合は `1514` を変更します（ESXi 8.0 U2b 以降が必要です）。`--loghost` はホストのリモートログホスト一覧全体を置き換えるため、先に `esxcli system syslog config get` を実行し、既存のターゲットと今回のターゲットをカンマ区切りでまとめて指定してください。",
+    "vmwareSyslogNote": "RFC 5424 出力には ESXi 8.0 以降が必要です。ESXi 7 は RFC 3164 のみを送信します。ESXi は UDP syslog メッセージを 480 バイトに制限するため、UDP は避けてください。ログは `vmware_syslog` ストリームに格納されます。",
+    "vmwareVerifyDesc": "初回収集後、ポーリングされたメトリクスは `vcenter_*` ストリームとして格納されます。到着すると、**VMware vSphere** ダッシュボードをデフォルトフォルダーに追加します。",
+    "vmwareVerifyNote": "一部のディスクメトリクスには、より高い vCenter 統計レベルが必要です。ホストのディスクレイテンシ（平均はレベル 2、最大はレベル 3）、ホストのディスクスループット（レベル 4）、VM のディスクレイテンシ平均とスループット（レベル 2）です。",
+    "pillVmwareHostCpu": "ホスト CPU",
+    "pillVmwareHostMemory": "ホストメモリ",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM メモリ",
+    "pillVmwareDatastores": "データストア",
+    "vmwareOpenDashboard": "vSphere ダッシュボードを開く",
+    "vmwareFixTitle": "コレクターログを確認",
+    "vmwareFixBody": "ログには、vCenter ログインの失敗、TLS 検証エラー、到達できないアドレス、および OpenObserve への送信エラーが記録されます。",
+    "vmwareTroubleAuthQ": "ログに「Cannot complete login」と表示される",
+    "vmwareTroubleAuthA": "ユーザー名またはパスワードが間違っているか、ユーザーに vCenter Server の読み取り専用ロールがありません。ドメインを含む完全なユーザー名を使用してください。",
+    "vmwareTroubleCertQ": "ログに「certificate signed by unknown authority」と表示される",
+    "vmwareTroubleCertA": "vCenter が自己署名証明書を使用しています。自己署名証明書オプションを付けて再実行するか、`--ca-file`（設定では `ca_file`）で CA を信頼してください。",
+    "vmwareTroubleSessionsQ": "vCenter にコレクターからのセッションが多数表示される",
+    "vmwareTroubleSessionsA": "0.166.0 より前のコレクターでは、ユーザーが組み込みの読み取り専用ロールを持っている場合、スクレイプのたびに再ログインします。0.166.0 以降にアップグレードしてください。",
+    "vmwareTroubleDiskQ": "一部のディスクメトリクスが欠落している",
+    "vmwareTroubleDiskA": "これらには、より高い vCenter 統計レベルが必要です。ホストのディスクレイテンシ平均（レベル 2）と最大（レベル 3）、ホストのディスクスループット（レベル 4）、VM のディスクレイテンシ平均とスループット（レベル 2）です。",
+    "vmwareTroubleSyslogQ": "ESXi ログが届かない",
+    "vmwareTroubleSyslogA": "ホストがコレクターの TCP syslog ポートに到達できること、および `esxcli network firewall ruleset set -r syslog -e true` でファイアウォールルールが有効になっていることを確認してください。ESXi 7 は RFC 3164 のみを送信します。ESXi 8.0 以降を使用してください。",
+    "vmwareUninstallLabel": "vSphere コレクターを削除"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "下書きを残す",
       "addPanelDot": "パネルを追加 · 未保存の下書き",
       "panelDot": "このブラウザーに未保存の変更があります",
-      "panelActionsDot": "パネルの操作 · 未保存の下書き",
+      "panelActionsDot": "{title} の操作 · 未保存の下書き",
       "keepFailed": "このブラウザーのストレージがいっぱいか利用できないため、下書きを残せませんでした。パネルを保存するか、変更を破棄してください。",
-      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。"
+      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。",
+      "tabMissingOnSave": "このタブはダッシュボードに存在しなくなりました。別のタブを選択して再試行してください。"
     },
     "sortByClear": "並べ替えを解除",
     "sortByAsc": "昇順で並べ替え",
@@ -9495,12 +9543,15 @@
     "nodeGraphShowEdgeLabels": "エッジの値を表示",
     "alertListFolder": "フォルダー",
     "alertListAllFolders": "すべてのフォルダー",
+    "alertListFolderUnavailable": "利用できないフォルダー ({id})",
+    "alertListFolderUnavailableHint": "このフォルダーは存在しないか、アクセス権がありません。別のフォルダーまたは「すべてのフォルダー」を選択してください。",
+    "alertListPanelFolderUnavailable": "このパネルのフォルダーは存在しないか、アクセス権がありません",
     "alertListState": "状態",
     "alertListStatePlaceholder": "すべての状態",
     "alertListSort": "並べ替え",
     "alertListSortState": "状態",
     "alertListSortName": "名前",
-    "alertListSortTime": "最終トリガー",
+    "alertListSortLastSatisfied": "最終充足",
     "alertListMax": "最大アラート数",
     "alertListEmpty": "このパネルのフィルターに一致するアラートはありません",
     "flameGraphStackField": "スタックフィールド",
@@ -10100,6 +10151,8 @@
       "addAnnotations": "注釈を追加",
       "dependentAdhocVariableWarning": "一部の動的変数が適用されていません。フィールドがクエリのストリームに存在しないためです。このパネルをレンダリングするために実行された変数とクエリの詳細は、クエリインスペクタを開いて確認してください。",
       "refreshCacheReload": "キャッシュを更新して再読み込み",
+      "editPanel": "パネルを編集",
+      "actionsFor": "{title} の操作",
       "exploreCreateAlert": "アラートを作成",
       "exploreAddToDashboard": "ダッシュボードに追加",
       "redirectingToLogs": "ログページにリダイレクト中",
@@ -10145,6 +10198,17 @@
       "skippedRowsBody": "{count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。 | {count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。",
       "treemapSkippedRowsBody": "{count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。 | {count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。",
       "funnelSkippedRowsBody": "{count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。 | {count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。",
+      "flameGraphSkippedRowsBody": "{count} 行には \"{stackField}\" にスタックがないか、\"{valueField}\" に正の数がないため、描画も合計への計上もされません。 | {count} 行には \"{stackField}\" にスタックがないか、\"{valueField}\" に正の数がないため、描画も合計への計上もされません。",
+      "flameGraphSkippedRowsCountBody": "{count} 行には \"{stackField}\" にスタックがないため、描画も合計への計上もされません。 | {count} 行には \"{stackField}\" にスタックがないため、描画も合計への計上もされません。",
+      "flameGraphNoStackBody": "折りたたみスタック（フレームを \";\" で連結）を持つ列がないため、{count} 行は描画されません。パネル設定でスタックフィールドを設定してください。 | 折りたたみスタック（フレームを \";\" で連結）を持つ列がないため、{count} 行は描画されません。パネル設定でスタックフィールドを設定してください。",
+      "flameGraphCappedTitle": "行数上限でスタックが切り捨てられました",
+      "flameGraphTopStacksChip": "上位 {count} スタック | 上位 {count} スタック",
+      "flameGraphTopStacksBody": "クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。 | クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。",
+      "flameGraphQueryOrderStacksChip": "クエリ順の {count} スタック | クエリ順の {count} スタック",
+      "flameGraphQueryOrderStacksBody": "クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。 | クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。",
+      "boxplotCappedChip": "サンプリング統計",
+      "boxplotCappedTitle": "先頭の行のみに基づく統計",
+      "boxplotCappedBody": "統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。 | 統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。",
       "ignoredQueriesChip": "{count} 件のクエリが未描画 | {count} 件のクエリが未描画",
       "ignoredQueriesTitle": "描画されていないクエリ",
       "ignoredQueriesBody": "このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。 | このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。",
@@ -10407,6 +10471,7 @@
       "invalidVariableDependency": "無効な依存関係: {child} は {parent} に依存できません。",
       "nestedArgPath": "{field} → 引数 {index}",
       "seriesLimitWarningCounts": "チャートを高速に保つため、{total} シリーズ中 {shown} を表示しています",
+      "querySeriesName": "{name} (クエリ {index})",
       "heatmapRowsCapped": "ヒートマップのセル上限内に収めるため、{total} 行中 {shown} 行を表示しています",
       "heatmapColumnsCapped": "ヒートマップのセル上限内に収めるため、{totalColumns} 列中最後の {shownColumns} 列と、{totalRows} 行中 {shownRows} 行を表示しています",
       "heatmapDuplicateCells": "重複する (x, y) 行が見つかりました: {count}。影響を受ける各セルには最初の行の値が表示されます",
@@ -10713,11 +10778,11 @@
     "editLayout": "レイアウトを編集",
     "duplicate": "複製",
     "deletePanel": "パネルを削除",
-    "queryInspector": "クエリ・インスペクター",
+    "queryInspector": "クエリインスペクター",
     "downloadAsCSV": "CSV としてダウンロード",
     "downloadAsJSON": "JSON としてダウンロード",
-    "goToLogs": "ログに移動",
-    "moveToAnotherTab": "別のタブに移動",
+    "goToLogs": "ログへ移動",
+    "moveToAnotherTab": "別のタブへ移動",
     "deletePanelTitle": "パネルを削除",
     "deletePanelMessage": "{name} パネルを削除してもよろしいですか？",
     "movePanelTitle": "パネルを別のタブに移動",
@@ -10938,8 +11003,7 @@
       "openAlert": "アラートを開く",
       "creditsUsedUp": "AI クレジットを使い切ったため、何も送信されませんでした",
       "firstRun": {
-        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう",
-        "note": "サービスがデータを送信すると、ホームは自動的に埋まります。「現在」と、アラートのない「問題」です。表示の構築に AI は使用しません。"
+        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11203,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、RUM向けのSQL、またはメトリクス向けのPromQL。",
+        "description": "ログ、トレース、メトリクス向けの SQL または PromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログ、トレース、アラートにわたる根本原因分析 — 例: 「gateway-5xx が発火したのはなぜ?」",
+        "description": "ログとトレースを横断してアラートの根本原因を特定。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックから — 例:「K8s ノードの状態:CPU、メモリ、再起動」パネルも作成します。",
+        "description": "トピックからダッシュボードとパネルを生成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "しきい値またはスケジュールされたアラート、および取り込み時間の VRL パイプライン。",
+        "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },
@@ -11770,7 +11834,7 @@
       }
     },
     "dismiss": {
-      "button": "非表示にする…",
+      "button": "閉じる",
       "title": "{alert} の検出結果を非表示にする",
       "alertFallback": "このアラート",
       "scopeUntil": "{org} の全員に対して {date} まで非表示になります。その後、まだ失敗している場合は再び表示されます。あなたの名前と理由が記録されます。非表示済みから元に戻せます。",
@@ -12624,6 +12688,7 @@
     "edit": "編集",
     "clone": "アラートを複製",
     "search": "アラートを検索",
+    "tagFilter": "タグで絞り込み",
     "name": "名前",
     "addConditions": "条件を追加",
     "addCondition": "条件を追加",
@@ -12942,6 +13007,8 @@
       "loadingCorrelatedTraces": "関連トレースを読み込み中...",
       "disambiguationChangedMessage": "このインシデントの作成後に、サービスディスカバリ設定（曖昧性解消フィールド）が変更されました。",
       "noActivityYet": "まだアクティビティがありません",
+      "noActiveDescription": "この組織のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
+      "noActiveLoadedDescription": "最新の {count} 件のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
@@ -13061,9 +13128,9 @@
       "rawPayloadError": "このアラートの生ペイロードを読み込めませんでした",
       "externalSourceTooltip": "外部アラートソースによってトリガーされました",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "ディメンション",
-      "correlatedBySemanticGroups": "ディメンション",
-      "correlatedByAlertId": "アラートID",
+      "correlatedByServiceDiscovery": "同じサービス",
+      "correlatedBySemanticGroups": "共有ラベル",
+      "correlatedByAlertId": "同じアラート",
       "errorLoading": "インシデントを読み込めませんでした",
       "statusUpdated": "インシデントステータスが更新されました",
       "statusUpdateFailed": "インシデントステータスの更新に失敗しました",
@@ -13427,7 +13494,14 @@
         "justNow": "たった今",
         "minuteAgo": "{count}分前 | {count}分前",
         "hourAgo": "{count}時間前 | {count}時間前",
-        "dayAgo": "{count}日前 | {count}日前"
+        "dayAgo": "{count}日前 | {count}日前",
+        "runSteps": "{badge} · {count} ステップ | {badge} · {count} ステップ",
+        "runAnalyzed": "インシデントを分析しました",
+        "runAnalyzedAgain": "インシデントを再分析しました",
+        "runAnalyzing": "インシデントを分析中",
+        "runReplaced": "新しい分析に置き換えられました",
+        "showSteps": "ステップを表示",
+        "hideSteps": "ステップを非表示"
       },
       "byAssistant": "インシデント分析 · {product} による",
       "rcaLight": {
@@ -13722,7 +13796,12 @@
       "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
       "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
       "linkedCaseUnavailable": "ケースは利用できません",
-      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました",
+      "correlatedByFinding": "AutoObserve の検出結果",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "ストリームタイプ",
+      "findingStreamName": "ストリーム名"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14274,14 +14353,6 @@
       "servicenowAssignmentGroupHelp": "インシデントを割り当てるグループ (例: IT運用)",
       "servicenowResolutionCode": "解決コード（任意）",
       "servicenowResolutionCodeHelp": "ServiceNow インスタンスの有効な解決コードと一致する必要があります。OpenObserve がインシデントを解決するときに使用されます。デフォルトは Solved (Permanently) です。",
-      "servicenowSignIn": "OpenObserve のサインイン方法",
-      "servicenowSignInBasic": "ユーザー名とパスワード",
-      "servicenowSignInApiKey": "API キー",
-      "servicenowPickSecret": "シークレットを選択",
-      "servicenowSecretHelp": "シークレットと変数からシークレットを選択してください。その値はここには表示されません。",
-      "servicenowSecretRequired": "シークレットを選択してください。",
-      "servicenowUsernameColon": "ユーザー名にコロン（:）は使用できません。",
-      "servicenowPlainPassword": "パスワードは平文で保存されます。保護するにはシークレットを選択してください。",
       "usernameRequired": "ユーザー名は必須です",
       "passwordRequired": "パスワードは必須です",
       "emailRecipients": "受信者メールアドレス",
@@ -14330,8 +14401,7 @@
       "jiraLabelsMissing": "{project} の {issueType} の作成画面にラベルフィールドがありません。OpenObserve がチケットを検索するために必要です。Jira 管理者に追加を依頼してください。",
       "jiraBehavior": "復旧時はコメントを追加するだけで、チケットはクローズしません。",
       "jiraTestCreated": "{key} を作成しました。Jira で削除できます。",
-      "jiraOpenIssue": "Jira で開く",
-      "jiraSetupNeedsLiteralToken": "未実行: セットアップには直接入力したトークンが必要です。直接入力したトークンでセットアップを実行し、その後トークンをシークレットに切り替えてください。{code}"
+      "jiraOpenIssue": "Jira で開く"
     },
     "lastRun": "最終実行: {time}",
     "retryTraining": "モデルを再トレーニングして検知を再実行",
@@ -14650,7 +14720,7 @@
         "noResults": "クエリは結果を返しませんでした — 一致するデータが表示されるまでアラートは発火しません。",
         "savedFunctionCopied": "関数本体はアラートにコピーされました。保存された関数への後からの編集はアラートに適用されません。",
         "panelVariablesFixed": "ダッシュボード変数 {variables} は現在の値に置き換えられました。アラートはその値を保持し、以降のダッシュボードの変更には追従しません。",
-        "unsupportedPanelType": "「{type}」パネルタイプにはアラート対象の行数がありません。保存前にクエリを確認してください。",
+        "unsupportedPanelType": "{type} パネルにはアラートの対象となる行数がないため、保存前にクエリを確認してください。",
         "unresolvedQuery": "クエリをアラートが実行できる形式に解決できませんでした。",
         "noStream": "ストリームが選択されていないため、アラート対象がありません。",
         "emptyQuery": "アラートを作成するためのクエリがありません。",
@@ -15391,7 +15461,12 @@
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
       "open": "セキュリティで編集"
-    }
+    },
+    "noAlertsThisFolder": "このフォルダーにアラートはありません",
+    "noAlertsThisFolderDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、フィルターをクリアしてここにアラートを追加してください。",
+    "noAlertsThisFolderAddDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、ここにアラートを追加してください。",
+    "searchAllFoldersAction": "すべてのフォルダーを検索",
+    "tileNoAlerts": "ここにはカウントするアラートがありません"
   },
   "alert_dependencies": {
     "actionOpen": "開く",
@@ -18747,6 +18822,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
+      "cancelledDescription": "結果が読み込まれていません。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -19216,12 +19292,6 @@
     "resynced": "他のリージョンに {count} 件の更新を送信しました",
     "resyncFailed": "AI 設定を再同期できませんでした",
     "skillContent": "スキル定義 (マークダウン)",
-    "secrets": {
-      "automationLabel": "自動化を許可 (根本原因分析、インシデントトリガー)",
-      "automationAudit": "自動化を実行するたびに {event} 監査イベントが書き込まれます。",
-      "automationNeedsManage": "このツールセット内のすべてのシークレットに対する manage 権限が必要です (不足: {names})。",
-      "headerPicker": "ヘッダー {index} にシークレットを挿入"
-    },
     "mcpUrlInvalid": "エンドポイント URL は有効な http:// または https:// の URL である必要があります"
   },
   "cipherKey": {
@@ -20326,7 +20396,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "複数",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (正常 {operator} {threshold})",
+        "namedIssue": "{name}: {value} (正常: {rule})",
+        "failingScores": "失敗スコア",
+        "failingCount": "{count} 件が失敗",
+        "failingScoresLabel": "{count} 件の失敗スコア: {names} | {count} 件の失敗スコア: {names}",
+        "openEvaluator": "評価器のトレースを開く",
+        "openNamedEvaluator": "{name} の評価器トレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20865,6 +20942,7 @@
     "datasets": {
       "searchPlaceholder": "データセットを検索...",
       "newButton": "新しいデータセット",
+      "importButton": "データセットをインポート",
       "loadError": "データセットの読み込みに失敗しました",
       "columns": {
         "name": "名前",
@@ -20888,10 +20966,19 @@
       "deleteMessage": "{name} データセットとそのすべての項目を削除しますか？この操作は元に戻せません。",
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
+      "import": {
+        "title": "データセットをインポート",
+        "submit": "インポート",
+        "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。再試行するには「アイテムをインポート」を使用してください。",
+        "errors": {
+          "file": "インポートする CSV ファイルを選択してください"
+        }
+      },
       "create": {
         "title": "新しいデータセット",
         "errors": {
-          "name": "名前は必須です"
+          "name": "名前は必須です",
+          "nameInUse": "この名前は別のデータセットで既に使用されています"
         },
         "nameLabel": "名前",
         "namePlaceholder": "例: サポート返信の品質",
@@ -22717,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * クエリは可視化でサポートされていません。",
-      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。"
+      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。",
+      "histogramQueryUnavailable": "このチャートはまだ追加できません。ログに切り替えて検索を実行してから、可視化から追加してください。"
     },
     "buildQueryPage": {
       "validationErrors": "いくつかのエラーがあります。修正して再試行してください。",
@@ -22825,7 +22913,7 @@
       "noFunctionDefinition": "関数定義が見つかりません。",
       "noStreamSaveView": "ビューを保存するためのストリームがありません。",
       "viewAppliedSuccess": "{name} ビューが正常に適用されました。",
-      "viewAppliedRangeShortened": "{name} ビューを適用しました。時間範囲は保存された範囲の直近 {hours} 時間に短縮されました。これはこのストリームでクエリできる最大範囲です。",
+      "viewAppliedRangeShortened": "{name} ビューを適用しました。時間範囲は、このストリームの最大クエリ範囲である保存範囲の直近 {hours} 時間に短縮されました。 | {name} ビューを適用しました。時間範囲は、このストリームの最大クエリ範囲である保存範囲の直近 {hours} 時間に短縮されました。",
       "errorApplyingSavedView": "保存されたビューの適用中にエラーが発生しました。",
       "provideValidViewName": "有効なビュー名を入力してください。",
       "errorSavingView": "ビューの保存中にエラー: {e}",
@@ -27326,7 +27414,7 @@
       "containerUnknown": "不明",
       "containerTip": "{name} · {state} · 再起動 {restarts} 回 · {image}",
       "viewMap": "マップ",
-      "viewDependencies": "依存関係",
+      "viewDependencies": "eBPF フロー",
       "viewNodes": "ノード",
       "viewPods": "Pod",
       "viewDeployments": "Deployment",
@@ -27638,7 +27726,7 @@
       "drawerRevisions": "デプロイリビジョン",
       "drawerJobs": "ジョブ",
       "mapTitle": "マップ",
-      "depsTitle": "依存関係",
+      "depsTitle": "eBPF フロー",
       "depsCount": "{count} 件の接続 | {count} 件の接続",
       "depsSearch": "ワークロードを検索",
       "depsShowSystem": "システム名前空間",
@@ -31183,7 +31271,9 @@
         "analyzed": "分析完了",
         "analysisFailed": "分析停止",
         "by": "{user} による",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完了 · {count} 回の実行 | 分析完了 · {count} 回の実行",
+        "runsFirstLast": "最初: {first}、最後: {last}"
       },
       "unfold": {
         "back": "データを再送信中",
@@ -31223,7 +31313,8 @@
         "irregular": "{stream} は変動が大きすぎて通常の水準を定められません。",
         "noData": "AutoObserve には {stream} の履歴がまだないため、通常の水準はありません。",
         "approximate": "通常の水準は概算です。履歴の一部が欠けています。"
-      }
+      },
+      "copyId": "ID をコピー"
     }
   },
   "autoobserveLive": {
@@ -31393,7 +31484,8 @@
         "alertNotifyFailedNoCounts": "{monitor} が発火し、通知が失敗しました。",
         "alertStreamGone": "{monitor} はストリームが存在しないため失敗し続けています",
         "alertFieldGone": "{monitor} は使用するフィールドが存在しないため失敗し続けています",
-        "other": "このページではまだ表示できないものを検出しました"
+        "other": "このページではまだ表示できないものを検出しました",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31408,7 +31500,7 @@
       "neverFired": "未発火",
       "lastFired": "最終発火 {time}",
       "accept": "採用",
-      "dismiss": "却下…",
+      "dismiss": "閉じる",
       "accepted": "このプレビューで採用しました。何も送信されていません",
       "dismissed": "このプレビューで却下しました。何も送信されていません",
       "loading": "提案を読み込み中",
@@ -34401,7 +34493,7 @@
     "actions": {
       "openInLogs": "ログで開く",
       "openInCalibration": "アラートキャリブレーションで開く",
-      "dismiss": "非表示…"
+      "dismiss": "閉じる"
     },
     "note": {
       "reviewQuery": "アラートエディターをクエリの箇所で開きます。保存するまで何も保存されません。",
@@ -34701,7 +34793,7 @@
       "openInCalibration": "アラートキャリブレーションで開く",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "管理者に問い合わせる",
-      "dismiss": "非表示…",
+      "dismiss": "閉じる",
       "markIntendedReport": "意図したレポートとしてマーク",
       "reviewAndMarkIntendedReports": "レポートを確認して意図したものとしてマーク",
       "undo": "元に戻す",
@@ -35754,6 +35846,7 @@
     "offline": "オフラインです。最近のアクセスは表示できます。",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
+    "askAutobot": "@:{'brand.autobot'} に質問: {question}",
     "globalShortcut": "グローバル検索を開く",
     "trigger": "検索またはジャンプ…",
     "allTypes": "すべて",
@@ -35878,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
       "docs": "ツールセットの仕組み",
+      "addToolset": "ツールセットを追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -36284,6 +36378,7 @@
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "{product}です。アラート、インシデント、エラーの急増を、ログ、トレース、メトリクスから原因までたどることができます。",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
     "cards": {
       "whyAlertFired": {
@@ -36331,6 +36426,8 @@
       "undoUnconfirmed": "元に戻す操作は送信されましたが、結果を確認できませんでした。",
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
+      "undoneCreate": "元に戻しました · {name} を削除しました",
+      "undoneMark": "元に戻しました",
       "you": "あなた"
     },
     "announce": {
@@ -36481,8 +36578,19 @@
         "tool": "{tool} では常に"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "実行後",
+        "disabled": "無効",
+        "enabled": "有効",
+        "gone": "{org} の全員から削除されます。元に戻せません",
+        "goneNoOrg": "全員から削除されます。元に戻せません",
+        "now": "現在",
+        "object": "{entity} {name}",
+        "what": "対象"
+      },
       "verb": {
         "create": "{entity} を作成",
+        "delete": "{entity} を削除",
         "pause": "{entity} を一時停止",
         "resume": "{entity} を再開",
         "update": "{entity} を更新"
@@ -36619,9 +36727,10 @@
     },
     "claim": {
       "name": "根拠 {n}、{step}",
-      "notAvailable": "このビューでは根拠を利用できません",
-      "citation": "引用 {n}、クエリ {n}、{rows}",
-      "range": "引用 {from} から {to}"
+      "sourceName": "出典 {n}: {title}",
+      "sourceRange": "出典 {from}〜{to}",
+      "sources": "出典",
+      "sourcesCount": "出典（{count}）"
     },
     "client": {
       "copyManually": "コピーできませんでした。テキストを選択してコピーしてください。",
@@ -36650,7 +36759,9 @@
           "dashboards": "ダッシュボード",
           "pipelines": "パイプライン",
           "streams": "ストリーム",
-          "agents": "エージェント"
+          "agents": "エージェント",
+          "page": "このページ",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "アラート",
@@ -36658,7 +36769,6 @@
           "pipelines": "パイプライン",
           "streams": "ストリーム"
         },
-        "noAccess": "{kind} へのアクセス権がありません",
         "optionName": "{group}、{label}",
         "pageTime": "ページの時刻",
         "retry": "{kind} を読み込めませんでした · 再試行",
@@ -36704,6 +36814,8 @@
       "followUpAt": "追加で質問 · {'@'} でコンテキストを追加",
       "queued": "{count} 件キュー済み",
       "promptCap": "メッセージの上限に達しました · {max} 文字",
+      "promptCount": "{count} / {max} 文字",
+      "promptOver": "{over} 文字超過しています。短くしてから送信してください。 | {over} 文字超過しています。短くしてから送信してください。",
       "queuedEdit": "編集",
       "steerPlaceholder": "この実行を誘導",
       "strip": {
@@ -36724,8 +36836,11 @@
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
         "runningQueues": "回答を実行中 · Enter でキューに追加",
-        "escToStop": "停止するには Esc を再度押してください"
+        "escToStop": "停止するには Esc を再度押してください",
+        "editing": "メッセージ {n} を編集中"
       },
+      "editHelper": "メッセージ {n} を編集中です。送信すると新しいメッセージとして追加され、キャンセルすると下書きに戻ります。",
+      "queueLabel": "メッセージをキューに追加",
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
       "queue": {
@@ -36959,6 +37074,7 @@
       "addLogRow": "ログ行をチャットに追加",
       "addPanel": "パネルをチャットに追加",
       "addPreviewRow": "プレビュー行をチャットに追加",
+      "addQuery": "クエリをチャットに追加",
       "addRecord": "ログ行をチャットに追加",
       "addSeries": "シリーズをチャットに追加",
       "addSpan": "スパンをチャットに追加",
@@ -37011,6 +37127,7 @@
       "title": {
         "dependency": "依存関係 · {name}",
         "emptyResult": "結果なし · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "取り込みを設定",
         "setUpTracing": "トレースを設定"
       },
@@ -37453,7 +37570,7 @@
       "announceFailed": "回答に失敗しました: {title}。",
       "announceNeedsYou": "{product} が対応を求めています: {title}。",
       "announceReady": "回答の準備ができました: {title}。",
-      "announceWorkingElsewhere": "別のタブで回答中: {title}。",
+      "announceWorkingElsewhere": "別のセッションで回答中: {title}。",
       "answeringName": "{product}、回答中",
       "answeringNameOpen": "{product}、回答中、開いています",
       "enterpriseName": "{product}、Enterprise および Cloud の機能",
@@ -37530,7 +37647,7 @@
       "deleted": "チャットを削除しました",
       "details": "詳細",
       "download": "ダウンロード",
-      "exportMarkdown": "Markdown をエクスポート",
+      "downloadAs": "{format} をダウンロード",
       "downloadAll": "すべてをダウンロード",
       "downloadFailed": "ダウンロードを作成できませんでした",
       "downloaded": "ダウンロードしました",
@@ -37730,6 +37847,7 @@
       "firstVersion": "これは最初のバージョンです",
       "imageRemoved": "外部サイトの画像は削除されました",
       "latestVersion": "これは最新バージョンです",
+      "loadingAnswer": "回答を読み込み中",
       "meta": "{who} · {time}",
       "more": "その他の操作",
       "nextVersion": "次のバージョン",
@@ -37737,6 +37855,8 @@
       "openImage": "画像 {name} を開く",
       "previousVersion": "前のバージョン",
       "regenerate": "再生成",
+      "showLess": "表示を減らす",
+      "showMore": "さらに表示",
       "tableName": "テーブル",
       "versionName": "バージョン {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37753,7 +37873,18 @@
       "branchTitle": "{title} の分岐",
       "branchedFrom": "分岐元",
       "branchFailed": "このチャットを分岐できませんでした",
-      "newTag": "新規"
+      "newTag": "新規",
+      "helpful": "役に立った",
+      "notHelpful": "役に立たなかった",
+      "notHelpfulBecause": "役に立たなかった: {reason}",
+      "whatWentWrong": "何が問題でしたか?",
+      "feedbackFailed": "フィードバックを保存できませんでした。もう一度お試しください。",
+      "feedbackReason": {
+        "wrongData": "データが間違っている",
+        "wrongQuery": "クエリが間違っている",
+        "tooSlow": "遅すぎる",
+        "other": "その他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37826,7 +37957,8 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37904,6 +38036,7 @@
       "managerTitle": "共有リンク",
       "never": "なし",
       "noStoredMessages": "このチャットには保存されたメッセージがないため、共有できません。",
+      "turnedOffForOrg": "組織でこの種類のリンクがオフになっています。",
       "notSavedBlocked": "このチャットの最新の回答が保存されていないため、まだ共有できません。",
       "nothingToShare": "先にメッセージを送信してください",
       "offline": "オフラインです",
@@ -38006,8 +38139,8 @@
       "updated": "新しいメッセージで更新されました"
     },
     "shell": {
-      "answeringElsewhere": "別のタブで回答中",
-      "answeringElsewherePolling": "別のタブで引き続き回答中",
+      "answeringElsewhere": "別のセッションで回答中",
+      "answeringElsewherePolling": "引き続き別のセッションで回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38168,7 +38301,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",
@@ -38176,7 +38319,6 @@
       "reviewLabel": "レビュー"
     },
     "thread": {
-      "delete": "チャットを削除",
       "download": "ダウンロード",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38192,7 +38334,6 @@
       "windowsFull": "新しいチャットを開始するにはチャットを閉じてください",
       "newChatTitle": "新規チャット",
       "notSaved": "未保存",
-      "pin": "ピン留め",
       "rename": "名前を変更",
       "renameFailed": "チャットの名前を変更できませんでした",
       "renameLabel": "チャットタイトル",
@@ -38201,7 +38342,6 @@
       "thisChat": "このチャット",
       "renaming": "名前を変更中…",
       "titleCounter": "{count}/200",
-      "unpin": "ピン留めを解除",
       "allChats": "すべてのチャット",
       "moreChats": "他 {count} 件",
       "noOtherChats": "他のチャットはまだありません",
@@ -38320,7 +38460,7 @@
       "done": "完了",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "別のタブで回答中",
+      "elsewhere": "別のセッションで回答中",
       "messageRestored": "メッセージを復元しました",
       "moreRunning": "{label} と他 {count} 件",
       "noResponse": "{n} 秒間応答がありません",
@@ -38358,7 +38498,8 @@
       "dataAge": "{age}前のデータ",
       "rerun": "再実行",
       "stoppedAfter": "{n} ステップで停止、不完全 | {n} ステップで停止、不完全",
-      "stoppedIncomplete": "停止、不完全"
+      "stoppedIncomplete": "停止、不完全",
+      "stoppedElsewhere": "別のセッションで停止"
     },
     "voice": {
       "allowTitle": "マイクを許可",
@@ -38412,6 +38553,7 @@
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
+        "recentChatName": "{title}、{detail}",
         "askEmpty": "質問を入力するか、画像を添付して質問してください",
         "askInWindow": "フローティングウィンドウで質問"
       },
@@ -38616,6 +38758,7 @@
       "summary": "要約プロンプト",
       "full": "会話全体",
       "generating": "要約を生成中…",
+      "preparing": "会話を準備中…",
       "partial": "{total} 件中最新 {used} 件のターンを要約しました",
       "partialCut": "最新のターンの一部を要約しました。全体を含めるには長すぎます",
       "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
@@ -38644,7 +38787,8 @@
       "incident": "インシデント",
       "details": "詳細",
       "repeated": "×{count}",
-      "repeatedName": "{count} 回連続"
+      "repeatedName": "{count} 回連続",
+      "noSteps": "この回答にはステップがありません"
     }
   },
   "llmObservability": {
@@ -39171,454 +39315,6 @@
       }
     }
   },
-  "secrets": {
-    "title": "シークレットと変数",
-    "navDesc": "宛先、チェック、ツールセットが名前で参照する認証情報と値",
-    "newSecret": "新規シークレット",
-    "newVariable": "新規変数",
-    "tabSecrets": "シークレット",
-    "tabVariables": "変数",
-    "backends": {
-      "title": "バックエンド",
-      "connectBackend": "バックエンドを接続",
-      "emptyTitle": "値を自社のストアに保持",
-      "emptyDesc": "OpenObserve はポインターを保存し、必要時に値を取得します。何もコピーされません。",
-      "providerHint": "クラウド ID が利用可能になるまでの静的認証情報",
-      "laterRelease": "今後のリリースで提供予定",
-      "staticBadge": "静的認証情報",
-      "notSecret": "シークレットではない",
-      "colProvider": "プロバイダー",
-      "colSignIn": "サインイン",
-      "colStatus": "ステータス",
-      "colSecrets": "シークレット",
-      "providers": {
-        "aws": "AWS Secrets Manager",
-        "gcp": "GCP Secret Manager",
-        "azure": "Azure Key Vault"
-      },
-      "status": {
-        "ready": "準備完了",
-        "pending": "テスト待ち"
-      },
-      "signIn": {
-        "accessKey": "アクセスキー",
-        "serviceAccountKey": "サービスアカウントキー",
-        "clientSecret": "クライアントシークレット",
-        "identity": "OpenObserve アイデンティティ"
-      },
-      "partitions": {
-        "aws": "AWS",
-        "awsCn": "AWS 中国"
-      },
-      "clouds": {
-        "global": "グローバル",
-        "usGov": "US Gov",
-        "china": "中国"
-      },
-      "form": {
-        "connect": "{provider} を接続",
-        "name": "名前",
-        "nameInvalid": "小文字の英字、数字、-、_ を使用してください（最大128文字）。",
-        "signIn": "サインイン方法",
-        "region": "リージョン",
-        "regionInvalid": "AWS リージョンを入力してください（例: us-east-1）。",
-        "partition": "パーティション",
-        "account": "アカウント ID",
-        "accountInvalid": "12桁の AWS アカウント ID を入力してください。",
-        "accessKeyId": "アクセスキー ID",
-        "secretAccessKey": "シークレットアクセスキー",
-        "projectId": "プロジェクト ID",
-        "keyFile": "サービスアカウントキー",
-        "keyFilePlaceholder": "キーファイル（JSON）を貼り付けてください",
-        "tenantId": "テナント ID",
-        "tenantHint": "GUID またはドメイン。",
-        "tenantInvalid": "テナント GUID またはドメイン名を入力してください。",
-        "cloud": "クラウド",
-        "clientId": "クライアント ID",
-        "clientSecret": "クライアントシークレット",
-        "vaultUrl": "Vault URL",
-        "vaultCloudMismatch": "この Vault は、選択した Azure クラウドとは異なる Azure クラウドにあります。azure_cloud_mismatch",
-        "credentialPlaceholder": "キーを貼り付けてください",
-        "credentialRequired": "認証情報を入力してください。",
-        "credentialHint": "暗号化して保存され、再表示されることはありません。",
-        "gcpTokenEndpointIgnored": "暗号化して保存され、再表示されることはありません。キーのトークンエンドポイントは無視され、OpenObserve は常に Google のエンドポイントを使用します。",
-        "prefixes": "許可するパスプレフィックス",
-        "prefixesHint": "OpenObserve はこれらのプレフィックス配下のシークレットのみ読み取れます。",
-        "prefixRequired": "プレフィックスを少なくとも1つ追加してください。",
-        "required": "必須です。",
-        "saved": "{name} を保存しました。接続テストを実行してください。バックエンドはテストに合格すると利用可能になります。",
-        "failed": "バックエンドを保存できませんでした"
-      },
-      "test": {
-        "title": "接続テスト",
-        "locator": "テスト対象のシークレット",
-        "locatorHint": "許可されたプレフィックス配下にある必要があります。GCP: projects/…/secrets/…/versions/…、Azure: シークレット名。",
-        "run": "接続テスト",
-        "passed": "成功",
-        "failed": "失敗",
-        "servesAfter": "表示されるのは結果コードのみで、値は表示されません。"
-      },
-      "identity": {
-        "title": "ご利用のアカウントで OpenObserve を信頼する",
-        "roles": "OpenObserve のロール",
-        "current": "現在",
-        "next": "次",
-        "externalId": "外部 ID",
-        "rotationPending": "ローテーション保留中。すべてのバックエンドが接続テストに合格するまで、両方のロールを信頼してください。"
-      }
-    },
-    "fgaOffBanner": "きめ細かなアクセス制御（OpenFGA）が無効です。シークレットの作成、使用、管理は組織管理者のみが実行できます。",
-    "prescanBanner": "{count} 個のコンシューマーフィールドに、バインドされていないシークレットまたは変数参照テキストが含まれています。再度保存するまで失敗します。 | {count} 個のコンシューマーフィールドに、バインドされていないシークレットまたは変数参照テキストが含まれています。再度保存するまで失敗します。",
-    "prescanRow": "{type} {name} · {field} · {token}",
-    "view": "表示",
-    "hide": "非表示",
-    "searchPlaceholder": "名前で検索",
-    "showDeleted": "削除済みを表示",
-    "emptyTitle": "シークレットはまだありません",
-    "emptyVariablesTitle": "変数はまだありません",
-    "emptyHiddenTitle": "表示できるシークレットはありません",
-    "emptyHiddenVariablesTitle": "表示できる変数はありません",
-    "emptyDescNoCreate": "アクセス権のないシークレットと変数は非表示です。組織の管理者にアクセスまたは作成権限を依頼してください。",
-    "emptyDesc": "認証情報を一度保存すれば、宛先、チェック、ツールセットで名前で参照できます。値は書き込み専用です。一度保存すると、管理者でも読み戻すことはできません。",
-    "emptyDescFgaOff": "認証情報を一度保存すれば、宛先、チェック、ツールセットで名前で参照できます。",
-    "sourceLocal": "ローカル",
-    "sourceExternal": "外部",
-    "sourceMixed": "ローカルと外部",
-    "external": {
-      "source": "値のソース",
-      "backend": "バックエンド",
-      "locator": "シークレットパス",
-      "locatorHint": "バックエンドが値を保持する場所。バックエンドの許可されたプレフィックスのいずれかの下にある必要があります。",
-      "version": "バージョン",
-      "latest": "最新",
-      "stage": "ステージ",
-      "versionId": "バージョン ID",
-      "jsonKey": "JSON キー",
-      "jsonKeyHint": "空欄にすると値全体を使用します。",
-      "backendRequired": "バックエンドを選択してください。",
-      "locatorRequired": "シークレットパスを入力してください。",
-      "versionRequired": "ステージまたはバージョン ID を入力してください。"
-    },
-    "colName": "名前",
-    "colAllowedFor": "許可対象",
-    "colValues": "値",
-    "colValue": "値",
-    "colHostPin": "ホストピン",
-    "colInUse": "使用中",
-    "colActions": "アクション",
-    "orgEnv": "組織",
-    "envUnset": "{env} 未設定",
-    "consumerTypes": {
-      "alertDestination": "アラート宛先",
-      "pipelineDestination": "パイプライン宛先",
-      "syntheticsCheck": "合成モニタリングチェック",
-      "aiToolset": "AI ツールセット"
-    },
-    "allowedAll": {
-      "alertDestination": "すべてのアラート宛先",
-      "pipelineDestination": "すべてのパイプライン宛先",
-      "syntheticsCheck": "すべての合成モニタリングチェック",
-      "aiToolset": "すべての AI ツールセット"
-    },
-    "allowedCount": {
-      "alertDestination": "{count} アラート宛先 | {count} アラート宛先",
-      "pipelineDestination": "{count} パイプライン宛先 | {count} パイプライン宛先",
-      "syntheticsCheck": "{count} 合成モニタリングチェック | {count} 合成モニタリングチェック",
-      "aiToolset": "{count} AI ツールセット | {count} AI ツールセット"
-    },
-    "badges": {
-      "notPinned": "未ピン · まだ使用できません",
-      "legacyNoPin": "レガシー · ピンなし",
-      "anyHost": "任意のホスト",
-      "privateLocations": "プライベートロケーション",
-      "privateLocationsLegacy": "プライベートロケーション · レガシー",
-      "deleted": "削除済み",
-      "conflict": "競合",
-      "reason": "理由: {reason}"
-    },
-    "none": "なし",
-    "drawer": {
-      "values": "値",
-      "policy": "使用できるユーザー",
-      "usage": "使用状況",
-      "audit": "監査",
-      "more": "その他のアクション",
-      "subtitleSecret": "シークレット · ID {id}",
-      "subtitleVariable": "変数 · ID {id}",
-      "access": "アクセス"
-    },
-    "values": {
-      "setBy": "設定済み · {when} に {who} が更新",
-      "setNoDetail": "設定済み",
-      "usesOrg": "組織の値を使用",
-      "notSet": "未設定",
-      "replace": "置き換え",
-      "addValue": "値を追加",
-      "setValue": "値を設定",
-      "removeOverride": "オーバーライドを削除",
-      "newOrgValue": "新しい組織の値",
-      "newEnvValue": "新しい {env} の値",
-      "typeNewValue": "新しい値を入力",
-      "writeOnlyHint": "書き込み専用です。保存後は管理者を含め誰も読み戻せません。",
-      "valueRequired": "値を入力してください",
-      "addOverride": "オーバーライドを追加",
-      "pickEnv": "環境を選択",
-      "envHint": "環境の値を使用するのは合成モニタリングのチェックのみです。その他の利用元は組織の値を使用します。",
-      "saved": "値を保存しました。次回の送信で使用されます。",
-      "saveFailed": "値を保存できませんでした"
-    },
-    "policy": {
-      "modeAll": "このタイプすべて",
-      "modeSelected": "選択したもののみ",
-      "pickConsumers": "利用元を選択",
-      "consumerGone": "削除された利用元 ({id})",
-      "pickOneType": "利用元タイプを少なくとも 1 つ選択してください",
-      "pickOneConsumer": "利用元を少なくとも 1 つ追加するか、このタイプすべてを許可してください",
-      "hostPin": "ホストの固定",
-      "onlyTheseHosts": "これらのホストのみ",
-      "allowAnyHost": "任意のホストを許可",
-      "hostsPlaceholder": "ホスト、host:port、または *.suffix を追加",
-      "hostsHint": "ホスト、host:port、または *.suffix を https 経由で指定します（指定がない場合のポートは 443）。* のみの指定は許可されません。このシークレットが含まれるすべてのリクエストは、固定されたホストを対象とする必要があります。",
-      "hostsRequired": "ホストを少なくとも 1 つ追加してください",
-      "hostInvalid": "ホストは * のみにしたり、スペースを含めたりすることはできません",
-      "reason": "理由",
-      "reasonHint": "あなたの名前と時刻とともに保存され、バッジの横に表示され、監査証跡に記録されます。",
-      "reasonRequired": "理由を入力してください",
-      "anyHostWarning": "利用元が指定するどのホストでもこのシークレットを受け取れます。これを設定したり利用元にバインドしたりできるのは管理アクセス権を持つユーザーのみで、監査されます。",
-      "redirectsRefused": "どの固定設定でもリダイレクトは拒否されます。",
-      "privateLocations": "プライベートロケーションのチェックでこのシークレットを使用できるようにする",
-      "privateLocationsHint": "顧客が実行するエージェントが値を受け取ります。そこでの解決操作はすべて監査されます。",
-      "privateLocationsLegacy": "アップグレード前にこのシークレットを読み取っていたプライベートロケーションのチェックは引き続き実行されます。これが有効になるまで、そこでの新しいバインドは拒否されます。",
-      "nowFailing": "{count} 件の利用元がこの変更後に失敗します: {names}。 | {count} 件の利用元がこの変更後に失敗します: {names}。",
-      "saveAnyway": "それでも保存",
-      "needsManageAccess": "管理アクセスが必要",
-      "saved": "ポリシーを保存しました。次回の送信から適用されます。",
-      "saveFailed": "ポリシーを保存できませんでした"
-    },
-    "usage": {
-      "anyHostBanner": "任意のホスト。理由: {reason}",
-      "privateLocationsBanner": "プライベートロケーションが許可されています。理由: {reason}",
-      "emptyTitle": "まだ使用されていません",
-      "emptyDesc": "この名前をバインドする宛先、チェック、ツールセットがここに表示されます。",
-      "ok": "OK",
-      "spelledAs": "旧表記 {old}、現在 {name}"
-    },
-    "audit": {
-      "where": "このシークレットの値の書き込み、バインド、付与、ポリシー変更は組織の監査証跡に記録されています。",
-      "noValues": "値を含む監査イベントはありません。監査ストリームを次の条件でフィルターしてください:"
-    },
-    "create": {
-      "name": "名前",
-      "nameHint": "宛先、チェック、ツールセットで名前によって使用されます。大文字と小文字が区別されます。",
-      "nameInvalid": "英字、数字、アンダースコアを使用し、先頭は英字またはアンダースコアにしてください",
-      "value": "値",
-      "valuePlaceholder": "値を貼り付けるか入力してください",
-      "description": "説明",
-      "whoCanUse": "使用できるユーザー",
-      "rolesUse": "使用権限を持つロール",
-      "rolesManage": "管理権限を持つロール",
-      "hostsHint": "初回使用前に必要です。空のままにすると、最初の宛先が自身のホストを事前入力します。それまではシークレットを使用できません。",
-      "envHint": "保存後に環境値を追加してください。",
-      "createSecret": "シークレットを作成",
-      "createVariable": "変数を作成",
-      "created": "{name} を作成しました",
-      "failed": "作成できませんでした",
-      "forbidden": "ここではシークレットまたは変数を作成できません。組織管理者に作成権限を依頼してください。",
-      "fgaOffNotice": "きめ細かいアクセス (OpenFGA) がオフの間は、組織管理者のみがシークレットを使用できます。"
-    },
-    "lifecycle": {
-      "rename": "名前を変更",
-      "delete": "削除",
-      "restore": "復元",
-      "purgeNow": "今すぐ完全削除",
-      "deleteTitle": "{name} を削除しますか?",
-      "deleteConfirm": "削除",
-      "deleteInUse": "これらの利用元は直ちに送信を停止します:",
-      "deleteRestoreHint": "30日間は復元できます。完全削除されるまで名前は予約されたままです。",
-      "deleteForce": "{count} 件の利用元が使用中でも削除 | {count} 件の利用元が使用中でも削除",
-      "deleteForceRequired": "利用元が失敗することを確認",
-      "deleted": "{name} を削除しました",
-      "deleteFailed": "削除できませんでした",
-      "deletedBanner": "削除しました。30日後に完全削除されます。それまでは名前は予約されたままです。 | 削除しました。30日後に完全削除されます。それまでは名前は予約されたままです。{count} 件の利用元が失敗しています。 | 削除しました。30日後に完全削除されます。それまでは名前は予約されたままです。{count} 件の利用元が失敗しています。",
-      "restored": "{name} を復元しました",
-      "restoreFailed": "復元できませんでした",
-      "conflictBanner": "この名前は競合しています。解決されるまで、これを使用する送信は失敗します。",
-      "purgeTitle": "{name} を完全削除しますか?",
-      "purgeConfirm": "完全削除",
-      "purgeBody": "値を削除します。復元できません。名前は解放されます。",
-      "purgeRecreateHint": "誰かがこの名前を再度作成すると、アクセス権のない新しいシークレットになり、誰かが再バインドするまで古い利用元は失敗し続けます。",
-      "purgeTypeLabel": "確認のため名前を入力",
-      "purgeTypeName": "正確な名前を入力",
-      "purged": "{name} をパージしました",
-      "purgeFailed": "パージできませんでした",
-      "renameTitle": "{name} の名前を変更",
-      "renameConfirm": "名前を変更",
-      "newName": "新しい名前",
-      "renameHint": "既存の利用は引き続き機能します。新規または変更した保存では、{ref} を 30 日間使用できます。",
-      "renameSame": "別の名前を選択してください",
-      "renamed": "名前を変更しました",
-      "renameFailed": "名前を変更できませんでした"
-    },
-    "errorCard": {
-      "notSent": "未送信: シークレット {name}: {reason} シークレットの所有者に確認してください。"
-    },
-    "errors": {
-      "pinOverrideReasonRequired": "任意のホストを許可するには理由が必要です。",
-      "privateLocationsReasonRequired": "プライベートロケーションを許可するには理由が必要です。",
-      "pinHostsEmpty": "ピンにホストを少なくとも 1 つ追加してください。",
-      "pinEntryInvalid": "ピン設定されたホストが無効です。host、host:port、または *.suffix を使用してください。ワイルドカードには所有するドメインが必要で、*.com や *.co.uk は使用できません。",
-      "nameTaken": "その名前はすでに使われているか、まだ予約されています。",
-      "nameInvalid": "その名前は無効です。",
-      "inUse": "コンシューマーがまだ使用しています。",
-      "notDeleted": "パージできるのは削除済みのシークレットのみです。先に削除してください。",
-      "variableFeedsConsumer": "この変数は、使用権限のないシークレットを送信するコンシューマーに渡されています。そのシークレットの使用権限を持つ人に変更を依頼してください。",
-      "recoveryExpired": "もう復元できません。",
-      "gateClosed": "ストアはまだすべてのノードで準備できていません。アップグレード完了後に再試行してください。",
-      "storeDisabled": "このクラスターではシークレットストアを利用できません。組織の管理者に問い合わせてください。",
-      "policyChanged": "他のユーザーがこのポリシーを変更しました。開き直して再試行してください。",
-      "accessRequired": "このシークレットの管理アクセス権限が必要です。",
-      "deleted": "削除されました。",
-      "missing": "もう存在しません。",
-      "unbound": "シークレットストアが有効になる前に保存されたため、参照がバインドされていません。開いて再度保存してください。",
-      "consumerNotAllowed": "このコンシューマーはこれを使用できません。",
-      "allowedConsumersEmpty": "このシークレットを使用できるコンシューマータイプを少なくとも 1 つ選択してください。",
-      "pinMismatch": "リクエストの対象ホストがピンの範囲外です。",
-      "pinRequired": "ホストピンがまだ設定されていません。",
-      "unset": "値がありません。",
-      "deliveryStale": "このフィールドでは値を使用できません。例: 改行を含むヘッダー値。または、コンシューマーを再保存する必要があります。",
-      "fgaDisabled": "きめ細かいアクセス制御はオフです。",
-      "privateLocationRefused": "プライベートロケーションでは使用できません。所有者がプライベートロケーション上のチェックによる使用を許可していません。何も保存されませんでした。",
-      "slotValueRequired": "保存されませんでした: 値を再入力してください。保持された値を別のフィールドに移動したり、読み取り可能にしたりすることはできません。",
-      "slotOnHostChange": "保存されませんでした: 書き込み専用の値が入力された後に、チェックのホストまたはロケーションが変更されました。もう一度入力してください。",
-      "duplicateSlot": "保存されませんでした: 2 つのエントリが同じ名前を使用しています。ヘッダー名と Cookie 名は一意である必要があります。",
-      "refNotAllowed": "このフィールドではシークレットと変数の参照を使用できません。",
-      "kindMismatch": "変数参照がシークレットを指しています。代わりにシークレットとして参照してください。",
-      "refsTooLarge": "フィールドにシークレット参照が多すぎるか、それらの値を合わせたサイズが大きすぎます。",
-      "valueTooLarge": "値が大きすぎます。上限は 64 KiB です。"
-    },
-    "notReadyBanner": "シークレットと変数は準備中です（クラスターアップグレード中）。新規の使用は準備が完了するまで待機します。",
-    "refsOffBanner": "このクラスターではシークレットストアが有効になっていません。管理者は {flag} で有効にできます。",
-    "superClusterBanner": "スーパークラスター展開では、シークレットストアはまだ利用できません。",
-    "fgaModeMismatchBanner": "ノード間で権限モード（{permissionMode}）の設定が一致していません。管理者に設定を揃えるよう依頼してください。",
-    "access": {
-      "role": "ロール",
-      "see": "表示",
-      "use": "使用",
-      "manage": "管理",
-      "manageAccess": "アクセス管理",
-      "adminsAlways": "組織管理者 · 常に",
-      "addRole": "ロールを追加",
-      "pickRole": "ロールを選択",
-      "removeRole": "ロールを外す",
-      "hint": "権限はロールにのみ付与され、個々のユーザーには決して付与されません。使用権には閲覧権は含まれません。ロールを付与すると、そのメンバーシップを管理する者を信頼することになります。",
-      "tooLarge": "一度に変更が多すぎます。1回の編集につき最大 {limit} 件のロール変更を保存してください。",
-      "audited": "変更は監査対象です",
-      "saved": "アクセスを保存しました",
-      "saveFailed": "アクセスを保存できませんでした",
-      "unapplied": "一部の付与が適用されませんでした。権限サービスがそれらを確認しませんでした。再試行するにはもう一度保存してください。",
-      "changedElsewhere": "他の誰かがこのシークレットへのアクセスを変更しました。再読み込みして変更内容を確認し、もう一度あなたの変更を行ってください。",
-      "reload": "再読み込み",
-      "fgaOffHint": "ロールで権限を付与するには OpenFGA を有効にしてください。",
-      "forbiddenTitle": "アクセス権を持つ人を表示できません",
-      "forbiddenDesc": "このシークレットのアクセス管理権限を持つ人に依頼してください。"
-    },
-    "createGrants": {
-      "title": "シークレットを作成できる人",
-      "hint": "作成者は作成したシークレットに対する権限を得ません。",
-      "saved": "作成権限を保存しました",
-      "forbidden": "シークレットを作成できる人を変更できるのは組織管理者のみです。"
-    },
-    "rootStatus": {
-      "title": "シークレットストアのステータス",
-      "navDesc": "デプロイメント全体のゲート、ノードレベル、暗号移行",
-      "rootOnly": "シークレットストアのステータスを表示できるのは root のみです。",
-      "gateClosed": "閉鎖",
-      "gateWritable": "書き込み可能",
-      "gateLatched": "ラッチ済み",
-      "nodesBehind": "{count} ノードがストアリリースより古いか、refs がオフです。ラップ移行の前にアップグレードを完了してください。 | {count} ノードがストアリリースより古いか、refs がオフです。ラップ移行の前にアップグレードを完了してください。",
-      "unprefixedRows": "プレフィックスなしの暗号行",
-      "aesencRows": "AESenc システム行",
-      "aesencValue": "{count} · 最後のフラグ付き起動でクリアされます",
-      "wrapFloor": "ラップフロア",
-      "wrapMigration": "ラップ移行",
-      "wrapSteps": "1. すべてのノードをアップグレード · 2. フラグ付き起動 · 3. すべてのノードでフロアを設定 · 4. 最後のフラグ付き起動",
-      "node": "ノード",
-      "level": "レベル",
-      "refsEnabled": "refs 有効",
-      "fgaMode": "FGA モード",
-      "yes": "はい",
-      "no": "いいえ"
-    },
-    "picker": {
-      "title": "シークレットと変数",
-      "open": "シークレットまたは変数を挿入",
-      "search": "シークレットと変数を検索",
-      "secretsHere": "ここで使用できるシークレット",
-      "pinned": "ピン留め済み",
-      "pinOnFirstUse": "初回使用時にピン留め",
-      "notAllowed": "ここでは許可されていません",
-      "notAllowedReason": "このシークレットの許可リストにこの利用元は含まれていません。",
-      "anyHostNeedsManageAccess": "このシークレットは任意のホストに送信できるため、バインドするには使用権限に加えてアクセス管理権限も必要です。",
-      "needsManage": "管理権限が必要: エージェントはこの値を平文で受け取ります。",
-      "hiddenHint": "一部のシークレットは非表示になっている場合があります",
-      "empty": "ここで使用できるシークレットはありません",
-      "emptyFgaOff": "細かいアクセス制御がオフの間は、組織の管理者のみがシークレットを使用できます"
-    },
-    "consumer": {
-      "bindCheckFailed": "選択したシークレットを確認できなかったため、何も保存されませんでした。もう一度お試しください。",
-      "needsPin": "{name} にはホストのピン留めが必要です",
-      "required": "必須",
-      "pinTo": "ピン留め先",
-      "pinSuggested": "この URL から提案されています。このシークレットを含むすべてのリクエストは、ピン留めされたホストを対象にする必要があります。",
-      "askToPin": "{name} はまだホストにピン留めされていません。管理アクセスを持つユーザーに {hosts} へのピン留めを依頼してください。それまではこの保存は拒否されます。",
-      "thisSecret": "このシークレット",
-      "pinRequired": "保存されませんでした: {name} はまだホストにピン留めされていません。管理アクセスを持つユーザーに {hosts} へのピン留めを依頼してください。",
-      "accessRequired": "保存されませんでした: {name} はここでの使用に加えて管理アクセスも必要です。管理アクセスを持つユーザーに依頼するか、ピン留め済みのシークレットを選択してください。",
-      "pinMismatch": "保存されませんでした: {name} は他のホストにピン留めされています。この URL をピン留めされたホストに向けるか、管理アクセスを持つユーザーにピンの変更を依頼してください。",
-      "refusedWith": "保存されませんでした: {name}。{reason}",
-      "saveThenTest": "保存してからテストしてください。",
-      "kindMismatch": "保存されませんでした: {name} はシークレットであり、変数ではありません。代わりに {ref} を記述してください。",
-      "delivered": "配信済み (HTTP {status})",
-      "deliveredNoStatus": "配信済み",
-      "failed": "失敗: {reason}",
-      "notAllowedYet": "{name} はまだここでは許可されていません",
-      "allowThis": "ここでの使用を許可",
-      "askToAllow": "{name} はここでは許可されていません。管理アクセスを持つユーザーに許可を依頼してください。それまではこの保存は拒否されます。"
-    },
-    "colUpdated": "更新済み",
-    "checkFields": {
-      "secure": "セキュア",
-      "secureOffHint": "セキュアをオフにするには新しい値が必要です。",
-      "keptHint": "書き込み専用。置き換えない限り保存時も保持されます。",
-      "keptPlaceholder": "そのまま保持されます。入力すると置き換わります",
-      "secureOffNeedsValue": "セキュアをオフにするには新しい値を入力してください。保持された値を読み取り可能にすることはできません。",
-      "renameNeedsValue": "この変数の名前を変更するには、値を再入力してください。",
-      "cookieRenameNeedsValue": "この Cookie の名前またはドメインを変更するには、値を再入力してください。",
-      "captureOff": "シークレットまたは書き込み専用の認証情報を使用するチェックでは、スクリーンショットとトレースはオフになります。",
-      "urlSecret": "{name} はシークレットです。実行結果に表示されるため、シークレットは URL に含められません。ヘッダーを使用してください。{code}",
-      "urlSecureVariable": "{name} は書き込み専用です。実行結果に表示されるため、書き込み専用の値は URL に含められません。ヘッダーを使用してください。{code}",
-      "urlSecretBrowser": "{name} はシークレットです。実行結果に表示されるため、シークレットは URL に含められません。ステップの値または Cookie に設定してください。{code}",
-      "urlSecureVariableBrowser": "{name} は書き込み専用です。実行結果に表示されるため、書き込み専用の値は URL に含められません。ステップの値または Cookie に設定してください。{code}",
-      "browserSecrets": "ブラウザのシークレット",
-      "removeBrowserSecret": "ブラウザのシークレット {name} を削除",
-      "cookieSecureAlways": "シークレットを含む Cookie では常にオン"
-    },
-    "runner": {
-      "noticeWithDeadline": "動作しなくなるエージェント: {agents} には runner_contract=1 がないため、シークレットや保存されたパスワード、トークン、Cookie を使用するチェックを実行できません。{deadline} までに {version} 以降へアップグレードしてください。その他のチェックは引き続き実行されます。 | 動作しなくなるエージェント: {agents} には runner_contract=1 がないため、シークレットや保存されたパスワード、トークン、Cookie を使用するチェックを実行できません。{deadline} までに {version} 以降へアップグレードしてください。その他のチェックは引き続き実行されます。",
-      "notice": "動作しなくなるエージェント: {agents} には runner_contract=1 がないため、シークレットや保存されたパスワード、トークン、Cookie を使用するチェックを実行できません。{version} 以降へアップグレードしてください。その他のチェックは引き続き実行されます。 | 動作しなくなるエージェント: {agents} には runner_contract=1 がないため、シークレットや保存されたパスワード、トークン、Cookie を使用するチェックを実行できません。{version} 以降へアップグレードしてください。その他のチェックは引き続き実行されます。",
-      "publicNotice": "パブリックランナーが {version} 以降にアップグレードされるまで、パブリックロケーションではインライン認証情報を含むチェックの実行が停止されます。プライベートロケーションには影響しません。",
-      "publicNoticeWithDeadline": "{deadline} 以降、パブリックランナーが {version} 以降にアップグレードされるまで、パブリックロケーションではインライン認証情報を含むチェックの実行が停止されます。プライベートロケーションには影響しません。",
-      "tokenLabel": "エージェントトークン",
-      "insertToken": "トークンを挿入",
-      "newToken": "新しいトークン",
-      "shownFor": "トークンはコマンド内に 30 秒間表示されます。表示のたびに監査証跡に記録されます。",
-      "askAdmin": "組織の管理者にエージェントトークンを依頼してください (設定 › 合成モニタリング › エージェントトークン)。",
-      "rotateRequired": "ローテーションが必要",
-      "rotateHint": "このトークンは、エージェントトークンが管理者専用になる前に作成されました。エージェントトークンでローテーションし、新しいトークンをエージェントにインストールしてください。",
-      "rotateBanner": "{count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。 | {count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。",
-      "viewFailed": "トークンを表示できませんでした"
-    }
-  },
   "drillDown": {
     "atLeast": "≥ {value}",
     "atMost": "≤ {value}",
@@ -39794,7 +39490,7 @@
     "revokeAll": "すべての接続を取り消す",
     "revokeAllOk": "すべて取り消す",
     "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
-    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アクセストークンとユーザー自身のサインイン済みセッションは引き続き機能します。",
+    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アプリのトークンは即座に使用できなくなりますが、サービスアカウントのトークンとユーザー自身のサインインセッションは引き続き有効です。",
     "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
     "myApps": {
       "menuItem": "接続済みアプリ",
@@ -39838,7 +39534,7 @@
     },
     "policy": {
       "mcpAccess": "MCP アクセス",
-      "mcpAccessOff": "オフ: この組織では、接続済みのアプリとアクセストークンが MCP で機能しなくなります。ユーザー自身のサインイン済みセッションは引き続き機能します。",
+      "mcpAccessOff": "オフ: この組織では、接続済みアプリとサービスアカウントのトークンが MCP で使用できなくなります。ユーザー自身のサインインセッションは引き続き有効です。",
       "mcpAccessIsOff": "この組織では MCP がオフになっています。",
       "localApps": "ユーザーのコンピューター上のアプリ",
       "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",

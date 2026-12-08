@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn the_fixture_is_byte_identical_to_the_pinned_copy() {
-        let hash = config::meta::secret_store::digest::sha256_hex(HANDOFF_FIXTURE.as_bytes());
+        let hash = sha256::digest(HANDOFF_FIXTURE);
         assert_eq!(hash, HANDOFF_FIXTURE_SHA256);
     }
 

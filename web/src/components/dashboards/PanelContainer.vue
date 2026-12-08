@@ -421,8 +421,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               :aria-label="
                 showDraftDot
-                  ? t('dashboard.panelDraft.panelActionsDot')
-                  : t('dashboard.moreActions')
+                  ? t('dashboard.panelDraft.panelActionsDot', { title: menuTitle })
+                  : t('dashboard.panelContainer.actionsFor', { title: menuTitle })
               "
               variant="ghost"
               size="icon"
@@ -446,7 +446,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             shortcut-id="panelEdit"
           >
             <template #icon-left><OIcon name="edit" size="sm" /></template>
-            {{ t("panel.editPanel") }}
+            {{ t("dashboard.panelContainer.editPanel") }}
             <template v-if="showDraftDot" #icon-right>
               <OTooltip :content="t('dashboard.panelDraft.panelDot')" side="right">
                 <span
@@ -620,6 +620,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @sankey-notice-update="handleSankeyNoticeUpdate"
         @treemap-notice-update="handleTreemapNoticeUpdate"
         @funnel-notice-update="handleFunnelNoticeUpdate"
+        @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
+        @boxplot-notice-update="handleBoxplotNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -636,7 +638,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="PanleSchemaRendererRef"
         :allowAnnotationsAdd="!props.injectedPanelData"
         :allowDrilldown="!props.injectedPanelData"
-        :allowPointExplore="!props.injectedPanelData"
+        :allowPointExplore="!!props.allowPointExplore"
         :allowAlertCreation="allowAlertCreation"
         @show-legends="showLegendsDialog = true"
         :showLegendsButton="props.showLegendsButton"
@@ -859,6 +861,7 @@ export default defineComponent({
     "dashboardName",
     "folderName",
     "allowAlertCreation",
+    "allowPointExplore",
     "panelVariablesConfig",
     "simplifiedPanelView",
     "shouldRefreshWithoutCache",
@@ -907,6 +910,8 @@ export default defineComponent({
       context: () => ({ tabId: props.tabId, panelId: props.data?.id }),
     });
     const panelFileName = computed(() => toPanelFileName(panelTitle.value));
+    // Every panel has a ⋮, so its name carries the title a screen reader tells them apart by.
+    const menuTitle = computed(() => panelTitle.value.trim() || t("panel.namePlaceholder"));
     // A runtime stamp from embedding pages (the traces Rate unit); stored dashboards never carry it.
     const titleMeta = computed(() => props.data?.config?.title_meta as string | undefined);
     // The header-end info button is hidden in the simplified view, so its description sits by the title.
@@ -1092,6 +1097,8 @@ export default defineComponent({
       sankeyNotice,
       treemapNotice,
       funnelNotice,
+      flameGraphNotice,
+      boxplotNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1101,6 +1108,8 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
+      handleBoxplotNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1195,6 +1204,10 @@ export default defineComponent({
         !!treemapNotice.value?.ignoredQueries ||
         !!funnelNotice.value?.skippedRows ||
         !!funnelNotice.value?.ignoredQueries ||
+        !!flameGraphNotice.value?.skippedRows ||
+        !!flameGraphNotice.value?.ignoredQueries ||
+        (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
+        (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1719,6 +1732,7 @@ export default defineComponent({
       titleMeta,
       showInlineDescription,
       panelFileName,
+      menuTitle,
       alertDisabledReason,
       canCreateAlert,
       onEditPanel,
@@ -1786,6 +1800,8 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
+      handleBoxplotNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

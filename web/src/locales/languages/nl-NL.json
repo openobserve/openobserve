@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Voer een query uit om Drill down te starten",
     "drillDownRunDescription": "Drill down vergelijkt dimensiewaarden over de gebeurtenissen van je zoekopdracht. Voer een query uit om ze te laden.",
     "patternsLogsOnly": "Patronen zijn alleen beschikbaar voor logs-streams",
+    "timechartLogsOnly": "Tijdgrafiek is alleen beschikbaar voor logs-streams",
     "buildQuery": "Bouwen",
     "nlpModeDisabledForVisualization": "De modus Natural Language kan niet worden uitgeschakeld tijdens visualisatie met meerdere streams",
     "transformType": "Transformatietype",
@@ -1903,7 +1904,6 @@
     "errorCopyingLink": "Fout tijdens het kopiëren van de link.",
     "errorShorteningLink": "Fout bij het inkorten van de link.",
     "webUrlNotConfigured": "Share-URL is uitgeschakeld totdat ZO_WEB_URL is geconfigureerd door uw beheerder.",
-    "enableSqlOrSelectStream": "Schakel de SQL-modus in of selecteer een enkele stream om te visualiseren",
     "queryEmptyToVisualize": "Zoekopdracht is leeg, schrijf een vraag om deze te visualiseren",
     "multipleSqlNotAllowed": "Meerdere SQL-query's mogen niet worden gevisualiseerd",
     "aggregationFieldsNeedAlias": "Velden die aggregatiefuncties gebruiken, moeten aliassen hebben om ze te kunnen visualiseren.",
@@ -2140,7 +2140,7 @@
     "synthetic": "Synthetics",
     "experience": "Ervaring",
     "slos": "SLO's",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Betrouwbaarheid",
     "onCall": "Piket",
     "response": "Reactie",
@@ -4182,7 +4182,7 @@
           "note": "Incidenten efficiënt volgen en beheren"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Geautomatiseerde SRE-activiteiten en -inzichten"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "De BMC heeft een zelfondertekend certificaat. Voer de opdracht opnieuw uit met de optie Zelfondertekend certificaat (of insecure_skip_verify in het apparatenbestand), of voeg de CA van de BMC toe aan de truststore van de collector.",
     "redfishTroubleTimeoutQ": "Een BMC krijgt een time-out of weigert de verbinding",
     "redfishTroubleTimeoutA": "Controleer of het BMC-adres bereikbaar is vanaf de collector en of HTTPS (poort 443, tenzij je een andere hebt ingesteld) tussen beide is toegestaan.",
-    "redfishUninstallLabel": "Verwijder de Redfish-collector"
+    "redfishUninstallLabel": "Verwijder de Redfish-collector",
+    "vmwareTagline": "CPU-, geheugen-, datastore- en VM-metrieken van vCenter Server of een zelfstandige ESXi-host, plus optionele ESXi-syslog, verzameld met de OpenTelemetry Collector.",
+    "vmwareRuntime": "Linux, Docker of Kubernetes",
+    "vmwareDashboardBadge": "vSphere-dashboard",
+    "vmwareInstallTitle": "Installeer de vSphere-collector",
+    "vmwareInstallDesc": "Kies waar de collector draait, voer je vCenter-adres en de naam van een gebruiker met de rol **Read-only** in, en voer vervolgens de **ene opdracht** uit die wordt gegenereerd. De opdracht vraagt om het wachtwoord.",
+    "vmwareVcenterLabel": "vCenter-adres",
+    "vmwareVcenterHelp": "Een vCenter Server of een zelfstandige ESXi-host, bijvoorbeeld https://vcenter.example.com. Een zelfstandige ESXi-host levert geen cluster- of vSAN-metrieken.",
+    "vmwareUsernameLabel": "Gebruikersnaam",
+    "vmwareUsernameHelp": "Een gebruiker met de ingebouwde rol Read-only op de vCenter Server, het cluster en alles daaronder.",
+    "vmwareLoginRequired": "Voer het vCenter-adres en de gebruikersnaam in om de opdracht te zien.",
+    "vmwareVerifiedVariant": "Vertrouwd certificaat",
+    "vmwareSelfSignedVariant": "Zelfondertekend certificaat",
+    "vmwareSelfSignedNote": "Slaat de verificatie van het vCenter TLS-certificaat over, zodat de aanmelding terechtkomt bij alles wat op dat adres antwoordt. Gebruik dit alleen op een netwerk dat je vertrouwt.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Installeert collector 0.166.0 als de service `openobserve-vmware` en luistert naar ESXi-syslog op TCP-poort 1514; gebruik `--syslog-port` om de poort te wijzigen of `--no-syslog` om dit uit te schakelen. Voeg voor een private CA `--ca-file <path>` toe. Als je de wachtwoordprompt wilt overslaan, exporteer je `VCENTER_PASSWORD` en voer je `sudo --preserve-env=VCENTER_PASSWORD ./install.sh` uit.",
+    "vmwareDockerInstallNote": "Voert collector 0.166.0 uit als de container `openobserve-vmware` en luistert naar ESXi-syslog op TCP-poort 1514; gebruik `--syslog-port` om de poort te wijzigen of `--no-syslog` om dit uit te schakelen. Voeg voor een private CA `--ca-file <path>` toe. Exporteer eerst `VCENTER_PASSWORD` om de wachtwoordprompt over te slaan.",
+    "vmwareK8sInstallNote": "Past collector 0.166.0 toe op de namespace `openobserve-vmware`. Voer dit uit in een terminal: de opdracht vraagt om het wachtwoord of leest `VCENTER_PASSWORD` als je dit eerst exporteert. De gegenereerde configuratie wordt verwijderd zodra het secret deze bevat.",
+    "vmwareManualHint": "Wil je de collectorconfiguratie liever zelf schrijven? Gebruik dan in plaats daarvan de [handmatige](#manual) configuratie.",
+    "vmwareConfigTitle": "Schrijf de collectorconfiguratie",
+    "vmwareConfigDesc": "Sla dit op als `config.yaml`. Stel het vCenter-adres in en een gebruiker met de rol **Read-only** op de vCenter Server, het cluster en alles daaronder.",
+    "vmwareConfigNote": "Vereist collector 0.166.0 of later: oudere versies melden zich bij elke scrape opnieuw aan wanneer de gebruiker de ingebouwde rol Read-only heeft, waardoor vCenter-sessies weglekken. Certificaten worden standaard geverifieerd; stel voor een zelfondertekend certificaat `insecure_skip_verify: true` in, of wijs `ca_file` naar je CA. Verwijder de `syslog`-receiver en de logs-pipeline als je geen ESXi-syslog doorstuurt.",
+    "vmwareRunDesc": "Start de collector met de configuratie uit de vorige stap. Het wachtwoord komt uit `VCENTER_PASSWORD`, nooit uit het bestand.",
+    "vmwareRunNote": "Door het wachtwoord bij de prompt te typen, blijft het buiten je shellgeschiedenis.",
+    "vmwareSyslogTitle": "ESXi-syslog doorsturen (optioneel)",
+    "vmwareSyslogDesc": "Voer deze op elke ESXi-host uit om de logs naar de syslog-poort van de collector te sturen. Vervang `<collector>` door het adres van de collector en wijzig `1514` als je een andere poort hebt ingesteld (dat vereist ESXi 8.0 U2b of later). `--loghost` vervangt de volledige lijst met externe loghosts van de host, dus voer eerst `esxcli system syslog config get` uit en geef de bestaande doelen en deze samen door, gescheiden door komma's.",
+    "vmwareSyslogNote": "RFC 5424-uitvoer vereist ESXi 8.0 of later; ESXi 7 verzendt alleen RFC 3164. Vermijd UDP, omdat ESXi UDP-syslogberichten beperkt tot 480 bytes. Logs komen terecht in de stream `vmware_syslog`.",
+    "vmwareVerifyDesc": "Opgevraagde metrieken verschijnen na de eerste verzameling als `vcenter_*`-streams. Zodra ze binnenkomen, voegen we het **VMware vSphere**-dashboard toe aan je map Default.",
+    "vmwareVerifyNote": "Sommige schijfmetrieken vereisen een hoger vCenter-statistiekniveau: schijflatentie van de host (niveau 2 gemiddelde, niveau 3 maximum), schijfdoorvoer van de host (niveau 4), en gemiddelde schijflatentie en schijfdoorvoer van VM's (niveau 2).",
+    "pillVmwareHostCpu": "Host-CPU",
+    "pillVmwareHostMemory": "Hostgeheugen",
+    "pillVmwareVmCpu": "VM-CPU",
+    "pillVmwareVmMemory": "VM-geheugen",
+    "pillVmwareDatastores": "Datastores",
+    "vmwareOpenDashboard": "vSphere-dashboard openen",
+    "vmwareFixTitle": "Controleer de collectorlog",
+    "vmwareFixBody": "De log vermeldt een mislukte vCenter-aanmelding, een TLS-verificatiefout, een onbereikbaar adres en elke fout bij het verzenden naar OpenObserve.",
+    "vmwareTroubleAuthQ": "In de log staat \"Cannot complete login\"",
+    "vmwareTroubleAuthA": "De gebruikersnaam of het wachtwoord is onjuist, of de gebruiker mist de rol Read-only op de vCenter Server. Gebruik de volledige gebruikersnaam, inclusief het domein.",
+    "vmwareTroubleCertQ": "In de log staat \"certificate signed by unknown authority\"",
+    "vmwareTroubleCertA": "vCenter heeft een zelfondertekend certificaat. Voer de opdracht opnieuw uit met de optie Zelfondertekend certificaat, of vertrouw je CA met `--ca-file` (`ca_file` in de configuratie).",
+    "vmwareTroubleSessionsQ": "vCenter toont veel sessies van de collector",
+    "vmwareTroubleSessionsA": "Collectors ouder dan 0.166.0 melden zich bij elke scrape opnieuw aan wanneer de gebruiker de ingebouwde rol Read-only heeft. Upgrade naar 0.166.0 of later.",
+    "vmwareTroubleDiskQ": "Sommige schijfmetrieken ontbreken",
+    "vmwareTroubleDiskA": "Deze vereisen een hoger vCenter-statistiekniveau: gemiddelde schijflatentie van de host (niveau 2) en maximum (niveau 3), schijfdoorvoer van de host (niveau 4), gemiddelde schijflatentie en schijfdoorvoer van VM's (niveau 2).",
+    "vmwareTroubleSyslogQ": "Er komen geen ESXi-logs binnen",
+    "vmwareTroubleSyslogA": "Controleer of de host de TCP-syslogpoort van de collector kan bereiken en of de firewallregel is ingeschakeld met `esxcli network firewall ruleset set -r syslog -e true`. ESXi 7 verzendt alleen RFC 3164; gebruik ESXi 8.0 of later.",
+    "vmwareUninstallLabel": "vSphere-collector verwijderen"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "Concept bewaren",
       "addPanelDot": "Paneel toevoegen · niet-opgeslagen concept",
       "panelDot": "Niet-opgeslagen wijzigingen in deze browser",
-      "panelActionsDot": "Paneelacties · niet-opgeslagen concept",
+      "panelActionsDot": "Acties voor {title} · niet-opgeslagen concept",
       "keepFailed": "Het concept kon niet worden bewaard omdat de opslag van deze browser vol of niet beschikbaar is. Sla het paneel op of verwijder je wijzigingen.",
-      "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe."
+      "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe.",
+      "tabMissingOnSave": "Dit tabblad bestaat niet meer op het dashboard. Kies een ander tabblad en probeer het opnieuw."
     },
     "sortByClear": "Sortering wissen",
     "sortByAsc": "Oplopend sorteren",
@@ -9495,12 +9543,15 @@
     "nodeGraphShowEdgeLabels": "Waarden van verbindingen tonen",
     "alertListFolder": "Map",
     "alertListAllFolders": "Alle mappen",
+    "alertListFolderUnavailable": "Map niet beschikbaar ({id})",
+    "alertListFolderUnavailableHint": "Deze map bestaat niet meer of je hebt er geen toegang toe. Kies een andere map of Alle mappen.",
+    "alertListPanelFolderUnavailable": "De map van dit paneel bestaat niet meer of je hebt er geen toegang toe",
     "alertListState": "Statussen",
     "alertListStatePlaceholder": "Alle statussen",
     "alertListSort": "Sorteren op",
     "alertListSortState": "Status",
     "alertListSortName": "Naam",
-    "alertListSortTime": "Laatst geactiveerd",
+    "alertListSortLastSatisfied": "Laatst voldaan",
     "alertListMax": "Maximaal aantal waarschuwingen",
     "alertListEmpty": "Geen waarschuwingen komen overeen met de filters van dit paneel",
     "flameGraphStackField": "Stackveld",
@@ -10099,7 +10150,9 @@
       "exitAnnotationsMode": "Annotatiemodus verlaten",
       "addAnnotations": "Annotaties toevoegen",
       "dependentAdhocVariableWarning": "Sommige dynamische variabelen zijn niet toegepast omdat het veld niet aanwezig is in de stream van de query. Open de Query-inspecteur om alle details van de variabelen en uitgevoerde queries te zien die dit paneel renderen.",
-      "refreshCacheReload": "Cache vernieuwen & herladen",
+      "refreshCacheReload": "Cache vernieuwen en herladen",
+      "editPanel": "Paneel bewerken",
+      "actionsFor": "Acties voor {title}",
       "exploreCreateAlert": "Alarm aanmaken",
       "exploreAddToDashboard": "Toevoegen aan dashboard",
       "redirectingToLogs": "Doorverwijzen naar logpagina",
@@ -10145,6 +10198,17 @@
       "skippedRowsBody": "{count} rij heeft geen bron of doel, of een waarde die geen positief getal is, en wordt daarom niet getekend. | {count} rijen hebben geen bron of doel, of een waarde die geen positief getal is, en worden daarom niet getekend.",
       "treemapSkippedRowsBody": "{count} rij heeft een grootte die geen positief getal is, dus wordt niet getekend of meegeteld in de totalen. | {count} rijen hebben een grootte die geen positief getal is, dus worden niet getekend of meegeteld in de totalen.",
       "funnelSkippedRowsBody": "{count} rij heeft een waarde die ontbreekt, geen getal is of negatief is, dus wordt niet weergegeven. | {count} rijen hebben een waarde die ontbreekt, geen getal is of negatief is, dus worden niet weergegeven.",
+      "flameGraphSkippedRowsBody": "{count} rij heeft geen stack in \"{stackField}\" of geen positief getal in \"{valueField}\", dus wordt niet getekend of meegeteld in het totaal. | {count} rijen hebben geen stack in \"{stackField}\" of geen positief getal in \"{valueField}\", dus worden niet getekend of meegeteld in het totaal.",
+      "flameGraphSkippedRowsCountBody": "{count} rij heeft geen stack in \"{stackField}\", dus wordt niet getekend of meegeteld in het totaal. | {count} rijen hebben geen stack in \"{stackField}\", dus worden niet getekend of meegeteld in het totaal.",
+      "flameGraphNoStackBody": "Geen enkele kolom bevat gevouwen stacks (frames samengevoegd met \";\"), dus {count} rij wordt niet getekend. Stel het stackveld in bij de paneelconfiguratie. | Geen enkele kolom bevat gevouwen stacks (frames samengevoegd met \";\"), dus {count} rijen worden niet getekend. Stel het stackveld in bij de paneelconfiguratie.",
+      "flameGraphCappedTitle": "Stacks afgekapt bij de rijlimiet",
+      "flameGraphTopStacksChip": "Top {count} stack | Top {count} stacks",
+      "flameGraphTopStacksBody": "De query heeft de rijlimiet bereikt, dus alleen de top {count} stack wordt getekend en het totaal telt alleen die stack. | De query heeft de rijlimiet bereikt, dus alleen de top {count} stacks worden getekend en het totaal telt alleen die stacks.",
+      "flameGraphQueryOrderStacksChip": "{count} stack in queryvolgorde | {count} stacks in queryvolgorde",
+      "flameGraphQueryOrderStacksBody": "De query heeft de rijlimiet bereikt zonder op waarde te sorteren, grootste eerst, dus {count} stack wordt in de volgorde van de query getekend, de grootste kan ontbreken en het totaal telt alleen die stack. Sorteer op waarde, grootste eerst, om de grootste te behouden. | De query heeft de rijlimiet bereikt zonder op waarde te sorteren, grootste eerst, dus {count} stacks worden in de volgorde van de query getekend, de grootste kan ontbreken en het totaal telt alleen die stacks. Sorteer op waarde, grootste eerst, om de grootste te behouden.",
+      "boxplotCappedChip": "Steekproefstatistieken",
+      "boxplotCappedTitle": "Statistieken alleen van de eerste rijen",
+      "boxplotCappedBody": "Statistieken gebruiken alleen de eerste {count} rij die de query heeft opgeleverd. De builder-modus geeft exacte statistieken. | Statistieken gebruiken alleen de eerste {count} rijen die de query heeft opgeleverd. De builder-modus geeft exacte statistieken.",
       "ignoredQueriesChip": "{count} query niet weergegeven | {count} query's niet weergegeven",
       "ignoredQueriesTitle": "Query's niet weergegeven",
       "ignoredQueriesBody": "Deze grafiek geeft alleen de eerste zichtbare query weer, dus {count} andere query wordt weggelaten. | Deze grafiek geeft alleen de eerste zichtbare query weer, dus {count} andere query's worden weggelaten.",
@@ -10407,6 +10471,7 @@
       "invalidVariableDependency": "Ongeldige afhankelijkheid: {child} kan niet afhankelijk zijn van {parent}",
       "nestedArgPath": "{field} → Argument {index}",
       "seriesLimitWarningCounts": "Toont {shown} van {total} reeksen om de grafiek snel te houden",
+      "querySeriesName": "{name} (Query {index})",
       "heatmapRowsCapped": "{shown} van {total} rijen weergegeven om binnen de heatmap-cellimiet te blijven.",
       "heatmapColumnsCapped": "De laatste {shownColumns} van {totalColumns} kolommen en {shownRows} van {totalRows} rijen worden getoond om binnen de heatmap-cellimiet te blijven.",
       "heatmapDuplicateCells": "Dubbele (x, y)-rijen gevonden: {count}; elke getroffen cel toont de waarde van de eerste rij.",
@@ -10710,14 +10775,14 @@
     "refreshPanel": "Paneel vernieuwen",
     "refreshToApplyVariables": "Vernieuwen om de laatste variabele wijzigingen toe te passen",
     "refresh": "Vernieuwen",
-    "editLayout": "Lay-out bewerken",
+    "editLayout": "Indeling bewerken",
     "duplicate": "Duplicaat",
     "deletePanel": "Paneel verwijderen",
-    "queryInspector": "Inspecteur voor zoekopdrachten",
+    "queryInspector": "Query-inspecteur",
     "downloadAsCSV": "Downloaden als CSV",
     "downloadAsJSON": "Downloaden als JSON",
-    "goToLogs": "Ga naar de logs",
-    "moveToAnotherTab": "Naar een ander tabblad verplaatsen",
+    "goToLogs": "Ga naar logs",
+    "moveToAnotherTab": "Verplaats naar een ander tabblad",
     "deletePanelTitle": "Paneel verwijderen",
     "deletePanelMessage": "Weet je zeker dat je het paneel {name} wilt verwijderen?",
     "movePanelTitle": "Paneel naar een ander tabblad verplaatsen",
@@ -10938,8 +11003,7 @@
       "openAlert": "Alarm openen",
       "creditsUsedUp": "AI-credits zijn op, dus er is niets verzonden",
       "firstRun": {
-        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces",
-        "note": "Home vult zich vanzelf aan zodra een service gegevens verstuurt: Nu en Problemen zonder alarm. Het opbouwen ervan gebruikt geen AI."
+        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11203,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "Schrijf een query",
-        "description": "SQL voor logs, traces, RUM, of PromQL voor metrieken.",
+        "description": "SQL of PromQL voor logs, traces of metrieken.",
         "prompt": "Help me een vraag te schrijven"
       },
       "incident": {
         "title": "Onderzoek problemen",
-        "description": "Bepaal de hoofdoorzaak via logs, traces en alarmen — bijv. \"Waarom ging gateway-5xx af?\"",
+        "description": "Alarmen met oorzaakanalyse in logs en traces.",
         "prompt": "Help me incidenten te onderzoeken"
       },
       "dashboard": {
         "title": "Bouw een dashboard",
-        "description": "Uit een onderwerp — bijvoorbeeld „K8s node health: CPU, memory, herstarts”. Creëert ook panelen.",
+        "description": "Dashboards en panelen op basis van een onderwerp.",
         "prompt": "Help me een dashboard of paneel te bouwen"
       },
       "alert": {
         "title": "Maak een alarm",
-        "description": "Drempel- of geplande alarmen en VRL-pipelines die tijdens de ingestie worden uitgevoerd.",
+        "description": "Alarmen en VRL-pipelines tijdens ingestie.",
         "prompt": "Help me een alarm of pipeline aan te maken"
       }
     },
@@ -11770,7 +11834,7 @@
       }
     },
     "dismiss": {
-      "button": "Negeren…",
+      "button": "Sluiten",
       "title": "Bevinding negeren voor {alert}",
       "alertFallback": "dit alarm",
       "scopeUntil": "Verborgen voor iedereen in {org} tot {date}, daarna weer getoond als het nog steeds faalt. Vastgelegd met je naam en reden. Ongedaan maken via Genegeerd.",
@@ -12624,6 +12688,7 @@
     "edit": "Bewerken",
     "clone": "Alarm klonen",
     "search": "Alarm zoeken",
+    "tagFilter": "Filteren op label",
     "name": "Naam",
     "addConditions": "Voorwaarden toevoegen",
     "addCondition": "Conditie toevoegen",
@@ -12942,6 +13007,8 @@
       "loadingCorrelatedTraces": "Gecorreleerde traces laden...",
       "disambiguationChangedMessage": "De service discovery-configuratie (disambiguatievelden) is gewijzigd nadat dit incident is aangemaakt.",
       "noActivityYet": "Nog geen activiteit",
+      "noActiveDescription": "Elk incident in deze organisatie is opgelost. Kies Opgelost of Alles om ze te zien.",
+      "noActiveLoadedDescription": "De laatste {count} incidenten zijn allemaal opgelost. Kies Opgelost of Alles om ze te zien.",
       "eventsAndCommentsAppearHere": "Gebeurtenissen en opmerkingen verschijnen hier",
       "scrollToTop": "Naar boven scrollen",
       "scrollToBottom": "Naar beneden scrollen",
@@ -13061,9 +13128,9 @@
       "rawPayloadError": "Kan de ruwe payload voor dit alarm niet laden",
       "externalSourceTooltip": "Geactiveerd door externe alertbron(nen)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensies",
-      "correlatedBySemanticGroups": "Dimensies",
-      "correlatedByAlertId": "Alarm-ID",
+      "correlatedByServiceDiscovery": "Zelfde service",
+      "correlatedBySemanticGroups": "Gedeelde labels",
+      "correlatedByAlertId": "Zelfde alarm",
       "errorLoading": "Het laden van incidenten is mislukt",
       "statusUpdated": "Incidentstatus bijgewerkt",
       "statusUpdateFailed": "Het bijwerken van de incidentstatus is mislukt",
@@ -13427,7 +13494,14 @@
         "justNow": "zojuist",
         "minuteAgo": "{count} minuut geleden | {count} minuten geleden",
         "hourAgo": "{count} uur geleden | {count} uur geleden",
-        "dayAgo": "{count} dag geleden | {count} dagen geleden"
+        "dayAgo": "{count} dag geleden | {count} dagen geleden",
+        "runSteps": "{badge} · {count} stap | {badge} · {count} stappen",
+        "runAnalyzed": "Incident geanalyseerd",
+        "runAnalyzedAgain": "Incident opnieuw geanalyseerd",
+        "runAnalyzing": "Incident wordt geanalyseerd",
+        "runReplaced": "Vervangen door een nieuwere analyse",
+        "showSteps": "Stappen tonen",
+        "hideSteps": "Stappen verbergen"
       },
       "byAssistant": "Incidentanalyse · door {product}",
       "rcaLight": {
@@ -13722,7 +13796,12 @@
       "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil",
       "linkedCase": "Gekoppelde case | {n} gekoppelde cases",
       "linkedCaseUnavailable": "Case niet beschikbaar",
-      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases"
+      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases",
+      "correlatedByFinding": "AutoObserve-bevinding",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Streamtype",
+      "findingStreamName": "Streamnaam"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14274,14 +14353,6 @@
       "servicenowAssignmentGroupHelp": "Groep waaraan incidenten worden toegewezen (bijv., IT Operations)",
       "servicenowResolutionCode": "Oplossingscode (optioneel)",
       "servicenowResolutionCodeHelp": "Moet overeenkomen met een geldige oplossingscode op uw ServiceNow-exemplaar. Wordt gebruikt wanneer OpenObserve het incident oplost. Standaard is Solved (Permanently).",
-      "servicenowSignIn": "Hoe OpenObserve inlogt",
-      "servicenowSignInBasic": "Gebruikersnaam en wachtwoord",
-      "servicenowSignInApiKey": "API-sleutel",
-      "servicenowPickSecret": "Kies een geheim",
-      "servicenowSecretHelp": "Kies een geheim uit Geheimen en variabelen. De waarde ervan wordt hier nooit getoond.",
-      "servicenowSecretRequired": "Kies een geheim.",
-      "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
-      "servicenowPlainPassword": "Het wachtwoord wordt als platte tekst opgeslagen. Kies een geheim om het te beschermen.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -14330,8 +14401,7 @@
       "jiraLabelsMissing": "Het veld Labels staat niet op het aanmaakscherm voor {issueType} in {project}. OpenObserve heeft dit nodig om de eigen tickets te vinden. Vraag je Jira-beheerder om het toe te voegen.",
       "jiraBehavior": "Bij herstel wordt een opmerking toegevoegd en wordt het ticket niet gesloten.",
       "jiraTestCreated": "{key} aangemaakt. Je kunt het in Jira verwijderen.",
-      "jiraOpenIssue": "Openen in Jira",
-      "jiraSetupNeedsLiteralToken": "Niet uitgevoerd: de configuratie vereist een getypt token. Voer de configuratie uit met een getypt token en zet het token daarna om naar een secret. {code}"
+      "jiraOpenIssue": "Openen in Jira"
     },
     "lastRun": "Laatste uitvoering: {time}",
     "retryTraining": "Model opnieuw trainen en detectie opnieuw uitvoeren",
@@ -14650,7 +14720,7 @@
         "noResults": "Je query heeft geen resultaten opgeleverd — het alarm wordt alleen geactiveerd zodra overeenkomende gegevens verschijnen.",
         "savedFunctionCopied": "De functie-inhoud is naar het alarm gekopieerd. Latere wijzigingen aan de opgeslagen functie worden niet toegepast.",
         "panelVariablesFixed": "De dashboardvariabelen {variables} zijn vervangen door hun huidige waarden. Het alarm behoudt die waarden en volgt latere wijzigingen op het dashboard niet.",
-        "unsupportedPanelType": "Het paneeltype \"{type}\" heeft geen rijtelling om op te waarschuwen; controleer de query voordat je opslaat.",
+        "unsupportedPanelType": "{type}-panelen hebben geen rijaantal om op te alarmeren; controleer de query voordat je opslaat.",
         "unresolvedQuery": "De query kon niet worden omgezet in iets waarop een alarm kan draaien.",
         "noStream": "Er is geen stream geselecteerd, dus er is niets om op te waarschuwen.",
         "emptyQuery": "Er is geen query om een alarm van te maken.",
@@ -15391,7 +15461,12 @@
     "siemDetection": {
       "notice": "Dit alarm is een Security-detectie. De query wordt gecompileerd uit de Sigma-regel, dus regel, stream en schema bewerk je in Security, zodat regel en query gelijk blijven.",
       "open": "Bewerken in Security"
-    }
+    },
+    "noAlertsThisFolder": "Geen alarmen in deze map",
+    "noAlertsThisFolderDescription": "Deze map heeft nog geen alarmen. Doorzoek alle mappen of wis het filter om er hier een toe te voegen.",
+    "noAlertsThisFolderAddDescription": "Deze map heeft nog geen alarmen. Doorzoek alle mappen of voeg er hier een toe.",
+    "searchAllFoldersAction": "Alle mappen doorzoeken",
+    "tileNoAlerts": "Geen alarmen om hier te tellen"
   },
   "alert_dependencies": {
     "actionOpen": "Openen",
@@ -18747,6 +18822,7 @@
       "compareEntryHint": "Vergelijk twee versies van deze agent naast elkaar",
       "failedToLoad": "Inzichten laden mislukt",
       "retry": "Opnieuw proberen",
+      "cancelledDescription": "Er zijn geen resultaten geladen. Vernieuw om Insights te laden.",
       "noAgentsInRange": "Geen agenten in dit bereik",
       "noAgentsDescription": "Er zijn geen GenAI-agenten gedetecteerd voor het geselecteerde tijdvenster. Probeer een breder bereik, schakel over naar het Stream-tabblad of configureer agenttoewijzing in de instellingen.",
       "viewByStream": "Bekijk op stream",
@@ -19216,12 +19292,6 @@
     "resynced": "{count} updates naar de andere regio's verzonden",
     "resyncFailed": "Kon AI-instellingen niet opnieuw synchroniseren",
     "skillContent": "Definitie van vaardigheden (Markdown)",
-    "secrets": {
-      "automationLabel": "Automatiseringen toestaan (root cause-analyse, incidenttriggers)",
-      "automationAudit": "Elke uitvoering van een automatisering schrijft een {event}-auditgebeurtenis.",
-      "automationNeedsManage": "Vereist beheerrechten op elk secret in deze toolset (ontbreekt: {names}).",
-      "headerPicker": "Voeg een secret toe aan header {index}"
-    },
     "mcpUrlInvalid": "De endpoint-URL moet een geldige http://- of https://-URL zijn"
   },
   "cipherKey": {
@@ -20326,7 +20396,14 @@
       "quality": {
         "issue": "Probleem",
         "multiple": "Meerdere",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (gezond {operator} {threshold})",
+        "namedIssue": "{name}: {value} (gezond: {rule})",
+        "failingScores": "Mislukte scores",
+        "failingCount": "{count} mislukt",
+        "failingScoresLabel": "{count} mislukte score: {names} | {count} mislukte scores: {names}",
+        "openEvaluator": "Evaluatortrace openen",
+        "openNamedEvaluator": "Evaluatortrace openen voor {name}"
       },
       "inQueue": {
         "none": "Niet in de wachtrij",
@@ -20865,6 +20942,7 @@
     "datasets": {
       "searchPlaceholder": "Zoek datasets...",
       "newButton": "Nieuwe dataset",
+      "importButton": "Dataset importeren",
       "loadError": "Kan datasets niet laden",
       "columns": {
         "name": "Naam",
@@ -20888,10 +20966,19 @@
       "deleteMessage": "De dataset {name} en alle items ervan verwijderen? Dit kan niet ongedaan worden gemaakt.",
       "deleteSuccess": "Dataset verwijderd",
       "deleteError": "Dataset verwijderen mislukt",
+      "import": {
+        "title": "Dataset importeren",
+        "submit": "Importeren",
+        "itemsError": "Dataset aangemaakt, maar de CSV-import is mislukt. Gebruik Items importeren om het opnieuw te proberen.",
+        "errors": {
+          "file": "Kies een CSV-bestand om te importeren"
+        }
+      },
       "create": {
         "title": "Nieuwe dataset",
         "errors": {
-          "name": "Naam is verplicht"
+          "name": "Naam is verplicht",
+          "nameInUse": "Een andere dataset gebruikt deze naam al"
         },
         "nameLabel": "Naam",
         "namePlaceholder": "bijv. Kwaliteit van ondersteuningsantwoorden",
@@ -22717,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Select *-query wordt niet ondersteund voor visualisatie.",
-      "fixErrorsAndRetry": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw"
+      "fixErrorsAndRetry": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw",
+      "histogramQueryUnavailable": "Deze grafiek kan nog niet worden toegevoegd. Schakel over naar logs, voer de zoekopdracht uit en voeg de grafiek daarna toe via Visualiseren."
     },
     "buildQueryPage": {
       "validationErrors": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw",
@@ -22825,7 +22913,7 @@
       "noFunctionDefinition": "Geen functiedefinitie gevonden.",
       "noStreamSaveView": "Geen stream beschikbaar om weergave op te slaan.",
       "viewAppliedSuccess": "{name}-weergave succesvol toegepast.",
-      "viewAppliedRangeShortened": "{name}-weergave toegepast. Het tijdbereik is ingekort tot de laatste {hours} uur van het opgeslagen bereik, het maximale querybereik voor deze stream.",
+      "viewAppliedRangeShortened": "Weergave {name} toegepast. Het tijdsbereik is ingekort tot het laatste {hours} uur van het opgeslagen bereik, het maximale querybereik voor deze stream. | Weergave {name} toegepast. Het tijdsbereik is ingekort tot de laatste {hours} uur van het opgeslagen bereik, het maximale querybereik voor deze stream.",
       "errorApplyingSavedView": "Fout bij toepassen van opgeslagen weergave.",
       "provideValidViewName": "Geef een geldige weergavenaam op.",
       "errorSavingView": "Fout bij opslaan van weergave: {e}",
@@ -27326,7 +27414,7 @@
       "containerUnknown": "onbekend",
       "containerTip": "{name} · {state} · {restarts} herstarts · {image}",
       "viewMap": "Kaart",
-      "viewDependencies": "Afhankelijkheden",
+      "viewDependencies": "eBPF-flows",
       "viewNodes": "Knooppunten",
       "viewPods": "Pods",
       "viewDeployments": "Deployments",
@@ -27638,7 +27726,7 @@
       "drawerRevisions": "Deploy-revisies",
       "drawerJobs": "Jobs",
       "mapTitle": "Kaart",
-      "depsTitle": "Afhankelijkheden",
+      "depsTitle": "eBPF-flows",
       "depsCount": "{count} verbinding | {count} verbindingen",
       "depsSearch": "Workloads zoeken",
       "depsShowSystem": "Systeemnaamruimten",
@@ -31183,7 +31271,9 @@
         "analyzed": "Analyse voltooid",
         "analysisFailed": "Analyse gestopt",
         "by": "door {user}",
-        "now": "Nu"
+        "now": "Nu",
+        "analyzedRuns": "Analyse voltooid · {count} uitvoering | Analyse voltooid · {count} uitvoeringen",
+        "runsFirstLast": "eerste om {first}, laatste om {last}"
       },
       "unfold": {
         "back": "Verzendt weer gegevens",
@@ -31223,7 +31313,8 @@
         "irregular": "{stream} is te onregelmatig voor een gebruikelijk niveau.",
         "noData": "AutoObserve heeft nog geen geschiedenis voor {stream}, dus die heeft geen gebruikelijk niveau.",
         "approximate": "Het gebruikelijke niveau is bij benadering: een deel van de geschiedenis ontbreekt."
-      }
+      },
+      "copyId": "ID kopiëren"
     }
   },
   "autoobserveLive": {
@@ -31393,7 +31484,8 @@
         "alertNotifyFailedNoCounts": "{monitor} is afgegaan en de meldingen zijn mislukt.",
         "alertStreamGone": "{monitor} faalt steeds omdat de stream niet bestaat",
         "alertFieldGone": "{monitor} faalt steeds omdat een veld dat het gebruikt niet bestaat",
-        "other": "Ik heb iets gevonden dat deze pagina nog niet kan tonen"
+        "other": "Ik heb iets gevonden dat deze pagina nog niet kan tonen",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31408,7 +31500,7 @@
       "neverFired": "Nooit afgegaan",
       "lastFired": "Laatst afgegaan {time}",
       "accept": "Accepteren",
-      "dismiss": "Negeren…",
+      "dismiss": "Negeren",
       "accepted": "Geaccepteerd in deze preview; er is niets verzonden",
       "dismissed": "Genegeerd in deze preview; er is niets verzonden",
       "loading": "Suggesties laden",
@@ -34401,7 +34493,7 @@
     "actions": {
       "openInLogs": "Openen in Logs",
       "openInCalibration": "Openen in Alarmkalibratie",
-      "dismiss": "Negeren…"
+      "dismiss": "Sluiten"
     },
     "note": {
       "reviewQuery": "Opent de alarmeditor bij de query. Er wordt niets opgeslagen tot je opslaat.",
@@ -34701,7 +34793,7 @@
       "openInCalibration": "Openen in Alarmkalibratie",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Vraag beheerders",
-      "dismiss": "Negeren…",
+      "dismiss": "Sluiten",
       "markIntendedReport": "Markeren als bedoeld rapport",
       "reviewAndMarkIntendedReports": "Beoordelen en als bedoelde rapporten markeren",
       "undo": "Ongedaan maken",
@@ -35754,6 +35846,7 @@
     "offline": "Offline. Recente bezoeken blijven beschikbaar.",
     "sourceUnavailable": "Dit brontype is niet beschikbaar",
     "emptyHelp": "Voer een naam of ID in",
+    "askAutobot": "Vraag @:{'brand.autobot'}: {question}",
     "globalShortcut": "Globaal zoeken openen",
     "trigger": "Zoeken of ga naar…",
     "allTypes": "Alle",
@@ -35878,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "Een MCP is een toolset die AutoResolve verbindt met een systeem, zoals een cluster of een codehost, zodat AutoResolve het kan lezen en er wijzigingen in kan aanbrengen.",
       "docs": "Hoe toolsets werken",
+      "addToolset": "Een toolset toevoegen",
       "chooseOne": "Kies ten minste één MCP.",
       "upTo": "Maximaal {mcps}",
       "noneYouCanUse": "Geen MCP's die je kunt gebruiken. Vraag een beheerder om toegang in IAM › Rollen.",
@@ -36284,6 +36378,7 @@
     "greeting": "Wat moeten we onderzoeken?",
     "greetingNamed": "Wat moeten we onderzoeken, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Ik ben {product}. Ik kan een alarm, incident of foutpiek herleiden tot de oorzaak in je logs, traces en metrieken.",
     "placeholder": "Beschrijf wat er misging, of plak een link naar een alarm of incident",
     "cards": {
       "whyAlertFired": {
@@ -36331,6 +36426,8 @@
       "undoUnconfirmed": "Ongedaan maken is verzonden, maar het resultaat kon niet worden bevestigd.",
       "undoing": "Ongedaan maken…",
       "undone": "Ongedaan gemaakt · {name} hersteld",
+      "undoneCreate": "Ongedaan gemaakt · {name} verwijderd",
+      "undoneMark": "Ongedaan gemaakt",
       "you": "jij"
     },
     "announce": {
@@ -36347,7 +36444,7 @@
       "closedRunning": "{product} gesloten. Antwoordt nog op de achtergrond.",
       "floated": "{title} is nu een zwevend venster.",
       "madeRoom": "{title} is naar de lade verplaatst om ruimte te maken.",
-      "minimised": "{title} is geminimaliseerd naar de lade.",
+      "minimised": "{title} is geminimaliseerd naar het systeemvak.",
       "moveCancelled": "Verplaatsen geannuleerd.",
       "moveStarted": "Bezig met verplaatsen van {title}. Met de pijltjestoetsen verplaats je het. Enter plaatst het, Escape zet het terug.",
       "narrower": "Nauwer.",
@@ -36481,8 +36578,19 @@
         "tool": "Altijd voor {tool}"
       },
       "seconds": "{count} seconde | {count} seconden",
+      "summary": {
+        "after": "Daarna",
+        "disabled": "Uitgeschakeld",
+        "enabled": "Ingeschakeld",
+        "gone": "Weg voor iedereen in {org}; kan niet ongedaan worden gemaakt",
+        "goneNoOrg": "Weg voor iedereen; kan niet ongedaan worden gemaakt",
+        "now": "Nu",
+        "object": "{entity} {name}",
+        "what": "Wat"
+      },
       "verb": {
         "create": "{entity} aanmaken",
+        "delete": "{entity} verwijderen",
         "pause": "{entity} pauzeren",
         "resume": "{entity} hervatten",
         "update": "{entity} bijwerken"
@@ -36619,9 +36727,10 @@
     },
     "claim": {
       "name": "Bewijs {n}, {step}",
-      "notAvailable": "Bewijs niet beschikbaar in deze weergave",
-      "citation": "Citaat {n}, query {n}, {rows}",
-      "range": "Citaten {from} tot {to}"
+      "sourceName": "Bron {n}: {title}",
+      "sourceRange": "Bronnen {from} tot {to}",
+      "sources": "Bronnen",
+      "sourcesCount": "Bronnen ({count})"
     },
     "client": {
       "copyManually": "Kopiëren is mislukt. Selecteer de tekst en kopieer deze.",
@@ -36650,7 +36759,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Op deze pagina",
+          "recent": "Recent"
         },
         "kind": {
           "alerts": "alarmen",
@@ -36658,7 +36769,6 @@
           "pipelines": "pipelines",
           "streams": "streams"
         },
-        "noAccess": "Geen toegang tot {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Paginatijd",
         "retry": "Kon {kind} niet laden · Opnieuw proberen",
@@ -36704,6 +36814,8 @@
       "followUpAt": "Stel een vervolgvraag · {'@'} om context toe te voegen",
       "queued": "{count} in wachtrij",
       "promptCap": "Berichtlimiet bereikt · {max} tekens",
+      "promptCount": "{count} van {max} tekens",
+      "promptOver": "{over} teken te lang. Maak het korter om te verzenden. | {over} tekens te lang. Maak het korter om te verzenden.",
       "queuedEdit": "Bewerken",
       "steerPlaceholder": "Deze run bijsturen",
       "strip": {
@@ -36724,8 +36836,11 @@
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
         "runningQueues": "Antwoord loopt · Enter zet in wachtrij",
-        "escToStop": "Druk nogmaals op Esc om te stoppen"
+        "escToStop": "Druk nogmaals op Esc om te stoppen",
+        "editing": "Bericht {n} bewerken"
       },
+      "editHelper": "Je bewerkt bericht {n}. Verzenden voegt het toe als een nieuw bericht en Annuleren herstelt je concept.",
+      "queueLabel": "Bericht in wachtrij plaatsen",
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
       "queue": {
@@ -36959,6 +37074,7 @@
       "addLogRow": "Logregel aan chat toevoegen",
       "addPanel": "Paneel aan chat toevoegen",
       "addPreviewRow": "Voorbeeldregel aan chat toevoegen",
+      "addQuery": "Query aan chat toevoegen",
       "addRecord": "Logregel aan chat toevoegen",
       "addSeries": "Reeks aan chat toevoegen",
       "addSpan": "Span aan chat toevoegen",
@@ -37011,6 +37127,7 @@
       "title": {
         "dependency": "Afhankelijkheid · {name}",
         "emptyResult": "Lege resultaten · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Ingestie instellen",
         "setUpTracing": "Tracing instellen"
       },
@@ -37453,7 +37570,7 @@
       "announceFailed": "Antwoord mislukt: {title}.",
       "announceNeedsYou": "{product} heeft je nodig: {title}.",
       "announceReady": "Antwoord gereed: {title}.",
-      "announceWorkingElsewhere": "Bezig met antwoorden in een ander tabblad: {title}.",
+      "announceWorkingElsewhere": "Bezig met antwoorden in een andere sessie: {title}.",
       "answeringName": "{product}, antwoordt",
       "answeringNameOpen": "{product}, antwoordt, open",
       "enterpriseName": "{product}, Enterprise- en Cloud-functie",
@@ -37530,7 +37647,7 @@
       "deleted": "Chat verwijderd",
       "details": "Details",
       "download": "Downloaden",
-      "exportMarkdown": "Markdown exporteren",
+      "downloadAs": "Downloaden als {format}",
       "downloadAll": "Alles downloaden",
       "downloadFailed": "Kon de download niet samenstellen",
       "downloaded": "Gedownload",
@@ -37730,6 +37847,7 @@
       "firstVersion": "Dit is de eerste versie",
       "imageRemoved": "Afbeelding van een externe site verwijderd",
       "latestVersion": "Dit is de nieuwste versie",
+      "loadingAnswer": "Antwoord laden",
       "meta": "{who} · {time}",
       "more": "Meer acties",
       "nextVersion": "Volgende versie",
@@ -37737,6 +37855,8 @@
       "openImage": "Afbeelding {name} openen",
       "previousVersion": "Vorige versie",
       "regenerate": "Opnieuw genereren",
+      "showLess": "Minder tonen",
+      "showMore": "Meer tonen",
       "tableName": "Tabel",
       "versionName": "Versie {n} van {count}",
       "versionOf": "{n} van {count}",
@@ -37753,7 +37873,18 @@
       "branchTitle": "Vertakking van {title}",
       "branchedFrom": "Vertakt vanaf",
       "branchFailed": "Kon deze chat niet vertakken",
-      "newTag": "Nieuw"
+      "newTag": "Nieuw",
+      "helpful": "Nuttig",
+      "notHelpful": "Niet nuttig",
+      "notHelpfulBecause": "Niet nuttig: {reason}",
+      "whatWentWrong": "Wat ging er mis?",
+      "feedbackFailed": "Kon je feedback niet opslaan. Probeer het opnieuw.",
+      "feedbackReason": {
+        "wrongData": "Verkeerde gegevens",
+        "wrongQuery": "Verkeerde query",
+        "tooSlow": "Te traag",
+        "other": "Anders"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37826,7 +37957,8 @@
       "run": "Uitvoeren",
       "running": "Bezig… · {n} s",
       "stop": "Stoppen",
-      "openAll": "Openen in {explorer} voor alle {count}"
+      "openAll": "Openen in {explorer} voor alle {count}",
+      "openRange": "Openen in {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37904,6 +38036,7 @@
       "managerTitle": "Gedeelde links",
       "never": "Nooit",
       "noStoredMessages": "Deze chat heeft nog geen opgeslagen berichten, dus kan niet worden gedeeld.",
+      "turnedOffForOrg": "Je organisatie heeft dit soort link uitgeschakeld.",
       "notSavedBlocked": "Het nieuwste antwoord van deze chat is niet opgeslagen, dus kan nog niet worden gedeeld.",
       "nothingToShare": "Stuur eerst een bericht",
       "offline": "Je bent offline",
@@ -38006,8 +38139,8 @@
       "updated": "Bijgewerkt met nieuwe berichten"
     },
     "shell": {
-      "answeringElsewhere": "Antwoordt in een ander tabblad",
-      "answeringElsewherePolling": "Antwoordt nog in een ander tabblad",
+      "answeringElsewhere": "Bezig met antwoorden in een andere sessie",
+      "answeringElsewherePolling": "Nog steeds bezig met antwoorden in een andere sessie",
       "answeringHerePolling": "Antwoordt nog",
       "approvalElsewhere": "Wacht op je goedkeuring in een ander tabblad",
       "approvalNotAnswerableHere": "Wacht op je goedkeuring in een ander tabblad",
@@ -38168,7 +38301,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} stap | {count} stappen",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven"
+      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven",
+      "work": {
+        "listed": "streams weergegeven",
+        "schema": "schema van {stream} gelezen",
+        "schemas": "{count} schema gelezen | {count} schema's gelezen",
+        "queries": "{count} query uitgevoerd | {count} query's uitgevoerd",
+        "commands": "{count} opdracht uitgevoerd | {count} opdrachten uitgevoerd",
+        "changes": "{count} wijziging aangebracht | {count} wijzigingen aangebracht",
+        "tools": "{count} tool gebruikt | {count} tools gebruikt",
+        "failed": "{count} stap mislukt | {count} stappen mislukt"
+      }
     },
     "strip": {
       "review": "Beoordelingsverzoek",
@@ -38176,7 +38319,6 @@
       "reviewLabel": "Beoordelen"
     },
     "thread": {
-      "delete": "Chat verwijderen",
       "download": "Downloaden",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38192,7 +38334,6 @@
       "windowsFull": "Sluit een chat om een nieuwe te starten",
       "newChatTitle": "Nieuwe chat",
       "notSaved": "Niet opgeslagen",
-      "pin": "Vastzetten",
       "rename": "Hernoemen",
       "renameFailed": "Kan de chat niet hernoemen",
       "renameLabel": "Chattitel",
@@ -38201,7 +38342,6 @@
       "thisChat": "Deze chat",
       "renaming": "Hernoemen…",
       "titleCounter": "{count}/200",
-      "unpin": "Losmaken",
       "allChats": "Alle chats",
       "moreChats": "{count} meer",
       "noOtherChats": "Nog geen andere chats",
@@ -38320,7 +38460,7 @@
       "done": "Klaar",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Antwoordt in een ander tabblad",
+      "elsewhere": "Bezig met antwoorden in een andere sessie",
       "messageRestored": "Je bericht is hersteld",
       "moreRunning": "{label} en nog {count}",
       "noResponse": "Geen reactie gedurende {n} s",
@@ -38358,7 +38498,8 @@
       "dataAge": "Gegevens van {age} geleden",
       "rerun": "Opnieuw uitvoeren",
       "stoppedAfter": "Gestopt na {n} stap, onvolledig | Gestopt na {n} stappen, onvolledig",
-      "stoppedIncomplete": "Gestopt, onvolledig"
+      "stoppedIncomplete": "Gestopt, onvolledig",
+      "stoppedElsewhere": "Gestopt vanuit een andere sessie"
     },
     "voice": {
       "allowTitle": "Microfoon toestaan",
@@ -38412,6 +38553,7 @@
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen",
         "askInWindow": "Vragen in een zwevend venster"
       },
@@ -38616,6 +38758,7 @@
       "summary": "Samenvattingsprompt",
       "full": "Volledig gesprek",
       "generating": "Samenvatting maken…",
+      "preparing": "Gesprek voorbereiden…",
       "partial": "Laatste {used} van {total} beurten samengevat",
       "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
       "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
@@ -38644,7 +38787,8 @@
       "incident": "Incident",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count} keer op rij"
+      "repeatedName": "{count} keer op rij",
+      "noSteps": "Geen stappen voor dit antwoord"
     }
   },
   "llmObservability": {
@@ -39171,454 +39315,6 @@
       }
     }
   },
-  "secrets": {
-    "title": "Geheimen en variabelen",
-    "navDesc": "Inloggegevens en waarden die bestemmingen, controles en toolsets op naam gebruiken",
-    "newSecret": "Nieuw geheim",
-    "newVariable": "Nieuwe variabele",
-    "tabSecrets": "Geheimen",
-    "tabVariables": "Variabelen",
-    "backends": {
-      "title": "Backends",
-      "connectBackend": "Backend verbinden",
-      "emptyTitle": "Houd waarden in je eigen opslag",
-      "emptyDesc": "OpenObserve slaat een pointer op en haalt de waarde op wanneer die nodig is. Er wordt niets gekopieerd.",
-      "providerHint": "Statische inloggegevens tot cloudidentiteit beschikbaar is",
-      "laterRelease": "Komt in een latere release",
-      "staticBadge": "Statische inloggegevens",
-      "notSecret": "Niet geheim",
-      "colProvider": "Provider",
-      "colSignIn": "Aanmelding",
-      "colStatus": "Status",
-      "colSecrets": "Geheimen",
-      "providers": {
-        "aws": "AWS Secrets Manager",
-        "gcp": "GCP Secret Manager",
-        "azure": "Azure Key Vault"
-      },
-      "status": {
-        "ready": "Gereed",
-        "pending": "Wacht op test"
-      },
-      "signIn": {
-        "accessKey": "Toegangssleutel",
-        "serviceAccountKey": "Serviceaccountsleutel",
-        "clientSecret": "Clientgeheim",
-        "identity": "OpenObserve-identiteit"
-      },
-      "partitions": {
-        "aws": "AWS",
-        "awsCn": "AWS China"
-      },
-      "clouds": {
-        "global": "Globaal",
-        "usGov": "US Gov",
-        "china": "China"
-      },
-      "form": {
-        "connect": "Verbind {provider}",
-        "name": "Naam",
-        "nameInvalid": "Gebruik kleine letters, cijfers, - of _ (maximaal 128 tekens).",
-        "signIn": "Aanmeldmethode",
-        "region": "Regio",
-        "regionInvalid": "Voer een AWS-regio in, bijvoorbeeld us-east-1.",
-        "partition": "Partitie",
-        "account": "Account-ID",
-        "accountInvalid": "Voer de 12-cijferige AWS-account-ID in.",
-        "accessKeyId": "Toegangssleutel-ID",
-        "secretAccessKey": "Geheime toegangssleutel",
-        "projectId": "Project-ID",
-        "keyFile": "Sleutel van serviceaccount",
-        "keyFilePlaceholder": "Plak het sleutelbestand (JSON)",
-        "tenantId": "Tenant-ID",
-        "tenantHint": "GUID of domein.",
-        "tenantInvalid": "Voer een tenant-GUID of een domeinnaam in.",
-        "cloud": "Cloud",
-        "clientId": "Client-ID",
-        "clientSecret": "Clientgeheim",
-        "vaultUrl": "Vault-URL",
-        "vaultCloudMismatch": "Deze vault staat in een andere Azure-cloud dan de gekozen cloud. azure_cloud_mismatch",
-        "credentialPlaceholder": "Plak de sleutel",
-        "credentialRequired": "Voer de inloggegevens in.",
-        "credentialHint": "Versleuteld opgeslagen, wordt nooit meer getoond.",
-        "gcpTokenEndpointIgnored": "Versleuteld opgeslagen, wordt nooit meer getoond. Het token-endpoint van de sleutel wordt genegeerd; OpenObserve gebruikt altijd dat van Google.",
-        "prefixes": "Toegestane padprefixen",
-        "prefixesHint": "OpenObserve kan alleen secrets onder deze prefixen lezen.",
-        "prefixRequired": "Voeg minstens één prefix toe.",
-        "required": "Verplicht.",
-        "saved": "Opgeslagen {name}. Voer Verbinding testen uit: de backend doet pas dienst nadat de test slaagt.",
-        "failed": "Kon de backend niet opslaan"
-      },
-      "test": {
-        "title": "Verbinding testen",
-        "locator": "Testgeheim",
-        "locatorHint": "Moet onder een toegestaan prefix vallen. GCP: projects/…/secrets/…/versions/…; Azure: naam van het geheim.",
-        "run": "Verbinding testen",
-        "passed": "Geslaagd",
-        "failed": "Mislukt",
-        "servesAfter": "Alleen de resultaatcode wordt getoond; de waarde nooit."
-      },
-      "identity": {
-        "title": "Vertrouw OpenObserve in je account",
-        "roles": "OpenObserve-rollen",
-        "current": "Huidig",
-        "next": "Volgend",
-        "externalId": "Externe ID",
-        "rotationPending": "Rotatie in behandeling. Vertrouw beide rollen totdat elke backend de test Verbinding testen doorstaat."
-      }
-    },
-    "fgaOffBanner": "Fijnmazige toegang (OpenFGA) is uitgeschakeld. Alleen org-beheerders kunnen secrets aanmaken, gebruiken of beheren.",
-    "prescanBanner": "{count} consumentenveld bevat tekst van een secret- of variabelereferentie die nooit is gebonden. Het blijft mislukken totdat het opnieuw wordt opgeslagen. | {count} consumentenvelden bevatten tekst van een secret- of variabelereferentie die nooit is gebonden. Ze blijven mislukken totdat ze opnieuw worden opgeslagen.",
-    "prescanRow": "{type} {name} · {field} · {token}",
-    "view": "Weergeven",
-    "hide": "Verbergen",
-    "searchPlaceholder": "Zoeken op naam",
-    "showDeleted": "Toon verwijderde",
-    "emptyTitle": "Nog geen geheimen",
-    "emptyVariablesTitle": "Nog geen variabelen",
-    "emptyHiddenTitle": "Geen geheimen die je kunt zien",
-    "emptyHiddenVariablesTitle": "Geen variabelen die je kunt zien",
-    "emptyDescNoCreate": "Geheimen en variabelen waar je geen toegang toe hebt, zijn verborgen. Vraag een org-beheerder om toegang of een machtiging om ze aan te maken.",
-    "emptyDesc": "Sla een toegangsgegeven één keer op en gebruik het op naam in bestemmingen, checks en toolsets. Waarden zijn alleen-schrijven: na opslaan kan niemand ze teruglezen, zelfs beheerders niet.",
-    "emptyDescFgaOff": "Sla een toegangsgegeven één keer op en gebruik het op naam in bestemmingen, checks en toolsets.",
-    "sourceLocal": "Lokaal",
-    "sourceExternal": "Extern",
-    "sourceMixed": "Lokaal en extern",
-    "external": {
-      "source": "Waardebron",
-      "backend": "Backend",
-      "locator": "Geheimpad",
-      "locatorHint": "Waar de backend de waarde bewaart. Deze moet onder een van de toegestane prefixen van de backend vallen.",
-      "version": "Versie",
-      "latest": "Laatste",
-      "stage": "Stage",
-      "versionId": "Versie-ID",
-      "jsonKey": "JSON-sleutel",
-      "jsonKeyHint": "Laat leeg om de volledige waarde te gebruiken.",
-      "backendRequired": "Kies een backend.",
-      "locatorRequired": "Voer het geheimpad in.",
-      "versionRequired": "Voer de stage of versie-ID in."
-    },
-    "colName": "Naam",
-    "colAllowedFor": "Toegestaan voor",
-    "colValues": "Waarden",
-    "colValue": "Waarde",
-    "colHostPin": "Host-pin",
-    "colInUse": "In gebruik",
-    "colActions": "Acties",
-    "orgEnv": "Org",
-    "envUnset": "{env} niet ingesteld",
-    "consumerTypes": {
-      "alertDestination": "Alarmbestemming",
-      "pipelineDestination": "Pipelinebestemming",
-      "syntheticsCheck": "Synthetics-check",
-      "aiToolset": "AI-toolset"
-    },
-    "allowedAll": {
-      "alertDestination": "Alle alarmbestemmingen",
-      "pipelineDestination": "Alle pipelinebestemmingen",
-      "syntheticsCheck": "Alle Synthetics-checks",
-      "aiToolset": "Alle AI-toolsets"
-    },
-    "allowedCount": {
-      "alertDestination": "{count} alarmbestemming | {count} alarmbestemmingen",
-      "pipelineDestination": "{count} pipelinebestemming | {count} pipelinebestemmingen",
-      "syntheticsCheck": "{count} Synthetics-check | {count} Synthetics-checks",
-      "aiToolset": "{count} AI-toolset | {count} AI-toolsets"
-    },
-    "badges": {
-      "notPinned": "Niet vastgezet · nog niet te gebruiken",
-      "legacyNoPin": "Verouderd · geen pin",
-      "anyHost": "Elke host",
-      "privateLocations": "Privélocaties",
-      "privateLocationsLegacy": "Privélocaties · verouderd",
-      "deleted": "Verwijderd",
-      "conflict": "Conflict",
-      "reason": "Reden: {reason}"
-    },
-    "none": "geen",
-    "drawer": {
-      "values": "Waarden",
-      "policy": "Wie mag het gebruiken",
-      "usage": "Gebruik",
-      "audit": "Audit",
-      "more": "Meer acties",
-      "subtitleSecret": "Geheim · id {id}",
-      "subtitleVariable": "Variabele · id {id}",
-      "access": "Toegang"
-    },
-    "values": {
-      "setBy": "Ingesteld · bijgewerkt {when} door {who}",
-      "setNoDetail": "Ingesteld",
-      "usesOrg": "Gebruikt de organisatiewaarde",
-      "notSet": "Niet ingesteld",
-      "replace": "Vervangen",
-      "addValue": "Waarde toevoegen",
-      "setValue": "Waarde instellen",
-      "removeOverride": "Overschrijving verwijderen",
-      "newOrgValue": "Nieuwe organisatiewaarde",
-      "newEnvValue": "Nieuwe waarde voor {env}",
-      "typeNewValue": "Voer de nieuwe waarde in",
-      "writeOnlyHint": "Alleen schrijven. Na opslaan kan niemand het teruglezen, ook beheerders niet.",
-      "valueRequired": "Voer een waarde in",
-      "addOverride": "Overschrijving toevoegen",
-      "pickEnv": "Kies een omgeving",
-      "envHint": "Alleen Synthetics-checks gebruiken omgevingswaarden; andere afnemers gebruiken de organisatiewaarde.",
-      "saved": "Waarde opgeslagen. De volgende verzending gebruikt deze.",
-      "saveFailed": "Kon de waarde niet opslaan"
-    },
-    "policy": {
-      "modeAll": "Alle van dit type",
-      "modeSelected": "Alleen geselecteerde",
-      "pickConsumers": "Kies afnemers",
-      "consumerGone": "Verwijderde afnemer ({id})",
-      "pickOneType": "Kies minstens één type afnemer",
-      "pickOneConsumer": "Voeg minstens één afnemer toe, of sta alle van dit type toe",
-      "hostPin": "Host-pin",
-      "onlyTheseHosts": "Alleen deze hosts",
-      "allowAnyHost": "Elke host toestaan",
-      "hostsPlaceholder": "Voeg een host, host:port of *.suffix toe",
-      "hostsHint": "Een host, host:port of *.suffix, via https (poort 443 tenzij opgegeven). Een kale * is niet toegestaan. Elk verzoek waarin dit geheim meegaat, moet naar een vastgezette host gaan.",
-      "hostsRequired": "Voeg minstens één host toe",
-      "hostInvalid": "Een host mag geen kale * zijn of spaties bevatten",
-      "reason": "Reden",
-      "reasonHint": "Opgeslagen met je naam en tijd, getoond naast de badge en vastgelegd in het auditlog.",
-      "reasonRequired": "Geef een reden",
-      "anyHostWarning": "Elke host waar een afnemer naar wijst, kan dit geheim ontvangen. Alleen houders van beheertoegang kunnen dit instellen of aan een afnemer koppelen, en dit wordt geaudit.",
-      "redirectsRefused": "Redirects worden bij elke pininstelling geweigerd.",
-      "privateLocations": "Sta toe dat checks op privélocaties dit geheim gebruiken",
-      "privateLocationsHint": "Een agent die door de klant wordt beheerd, ontvangt de waarde. Elke keer dat daar een waarde wordt opgehaald, wordt geaudit.",
-      "privateLocationsLegacy": "Checks op privélocaties die dit geheim vóór de upgrade lazen, blijven draaien; nieuwe koppelingen daar worden geweigerd totdat dit aan staat.",
-      "nowFailing": "{count} afnemer zal na deze wijziging falen: {names}. | {count} afnemers zullen na deze wijziging falen: {names}.",
-      "saveAnyway": "Toch opslaan",
-      "needsManageAccess": "Vereist beheertoegang",
-      "saved": "Beleid opgeslagen. Geldt voor de volgende verzending.",
-      "saveFailed": "Kon het beleid niet opslaan"
-    },
-    "usage": {
-      "anyHostBanner": "Elke host. Reden: {reason}",
-      "privateLocationsBanner": "Privélocaties toegestaan. Reden: {reason}",
-      "emptyTitle": "Nog niet gebruikt",
-      "emptyDesc": "Bestemmingen, checks en toolsets die deze naam binden, verschijnen hier.",
-      "ok": "OK",
-      "spelledAs": "Geschreven als {old}, nu {name}"
-    },
-    "audit": {
-      "where": "Waarden schrijven, koppelen, toekennen en beleidswijzigingen voor dit geheim staan in de audittrail van de organisatie.",
-      "noValues": "Geen enkele auditgebeurtenis bevat een waarde. Filter de auditstream met:"
-    },
-    "create": {
-      "name": "Naam",
-      "nameHint": "Wordt op naam gebruikt in bestemmingen, checks en toolsets. Hoofdlettergevoelig.",
-      "nameInvalid": "Gebruik letters, cijfers en underscores, beginnend met een letter of underscore",
-      "value": "Waarde",
-      "valuePlaceholder": "Plak of typ de waarde",
-      "description": "Beschrijving",
-      "whoCanUse": "Wie kan het gebruiken",
-      "rolesUse": "Rollen met gebruik",
-      "rolesManage": "Rollen met beheer",
-      "hostsHint": "Vereist vóór het eerste gebruik. Als je dit leeg laat, vult de eerste bestemming automatisch de eigen host in; tot die tijd kan het geheim niet worden gebruikt.",
-      "envHint": "Voeg omgevingswaarden toe na het opslaan.",
-      "createSecret": "Geheim aanmaken",
-      "createVariable": "Variabele aanmaken",
-      "created": "{name} aangemaakt",
-      "failed": "Kon het niet aanmaken",
-      "forbidden": "Je kunt hier geen geheimen of variabelen aanmaken. Vraag een organisatiebeheerder om een aanmaakmachtiging.",
-      "fgaOffNotice": "Alleen organisatiebeheerders kunnen geheimen gebruiken zolang fijnmazige toegang (OpenFGA) uit staat."
-    },
-    "lifecycle": {
-      "rename": "Naam wijzigen",
-      "delete": "Verwijderen",
-      "restore": "Herstellen",
-      "purgeNow": "Nu definitief verwijderen",
-      "deleteTitle": "{name} verwijderen?",
-      "deleteConfirm": "Verwijderen",
-      "deleteInUse": "Deze afnemers stoppen onmiddellijk met verzenden:",
-      "deleteRestoreHint": "Je kunt het 30 dagen herstellen. De naam blijft gereserveerd totdat deze definitief wordt verwijderd.",
-      "deleteForce": "Verwijderen ondanks dat {count} afnemer het gebruikt | Verwijderen ondanks dat {count} afnemers het gebruiken",
-      "deleteForceRequired": "Bevestig dat afnemers gaan falen",
-      "deleted": "{name} verwijderd",
-      "deleteFailed": "Kon het niet verwijderen",
-      "deletedBanner": "Verwijderd. Het wordt na 30 dagen definitief verwijderd; de naam blijft tot dan gereserveerd. | Verwijderd. Het wordt na 30 dagen definitief verwijderd; de naam blijft tot dan gereserveerd. {count} afnemer faalt. | Verwijderd. Het wordt na 30 dagen definitief verwijderd; de naam blijft tot dan gereserveerd. {count} afnemers falen.",
-      "restored": "{name} hersteld",
-      "restoreFailed": "Kon het niet herstellen",
-      "conflictBanner": "Deze naam is in conflict. Verzendingen die hem gebruiken falen totdat het is opgelost.",
-      "purgeTitle": "{name} definitief verwijderen?",
-      "purgeConfirm": "Definitief verwijderen",
-      "purgeBody": "Verwijdert de waarde. Deze kan niet worden hersteld; de naam komt vrij.",
-      "purgeRecreateHint": "Als iemand deze naam opnieuw aanmaakt, is het een nieuw geheim zonder toegang, en blijven oude afnemers falen totdat iemand ze opnieuw koppelt.",
-      "purgeTypeLabel": "Typ de naam om te bevestigen",
-      "purgeTypeName": "Typ de exacte naam",
-      "purged": "Definitief gewist: {name}",
-      "purgeFailed": "Definitief wissen mislukt",
-      "renameTitle": "Naam van {name} wijzigen",
-      "renameConfirm": "Naam wijzigen",
-      "newName": "Nieuwe naam",
-      "renameHint": "Bestaande toepassingen blijven werken. Nieuwe of gewijzigde opgeslagen configuraties kunnen {ref} nog 30 dagen gebruiken.",
-      "renameSame": "Kies een andere naam",
-      "renamed": "Naam gewijzigd",
-      "renameFailed": "Naam wijzigen mislukt"
-    },
-    "errorCard": {
-      "notSent": "Niet verzonden: geheim {name}: {reason} Vraag het aan een eigenaar van het geheim."
-    },
-    "errors": {
-      "pinOverrideReasonRequired": "Voor het toestaan van elke host is een reden nodig.",
-      "privateLocationsReasonRequired": "Voor het toestaan van privélocaties is een reden nodig.",
-      "pinHostsEmpty": "Voeg minstens één host toe aan de pin.",
-      "pinEntryInvalid": "Een vastgezette host is ongeldig: gebruik een host, host:port of *.suffix. Een wildcard vereist een domein dat je bezit, niet *.com of *.co.uk.",
-      "nameTaken": "Die naam is al in gebruik of nog gereserveerd.",
-      "nameInvalid": "Die naam is ongeldig.",
-      "inUse": "Afnemers gebruiken het nog.",
-      "notDeleted": "Alleen een verwijderd geheim kan definitief worden gewist. Verwijder het eerst.",
-      "variableFeedsConsumer": "Deze variabele voedt afnemers die een geheim versturen dat je niet kunt gebruiken. Vraag iemand met gebruiksrechten op dat geheim om het te wijzigen.",
-      "recoveryExpired": "Het kan niet meer worden hersteld.",
-      "gateClosed": "De geheimenopslag is nog niet op elk knooppunt gereed. Probeer het opnieuw nadat de upgrade is voltooid.",
-      "storeDisabled": "De geheimenopslag is niet beschikbaar op dit cluster. Vraag een organisatiebeheerder om hulp.",
-      "policyChanged": "Iemand anders heeft dit beleid gewijzigd. Open het opnieuw en probeer het nog eens.",
-      "accessRequired": "Je hebt beheertoegang tot dit geheim nodig.",
-      "deleted": "Het is verwijderd.",
-      "missing": "Het bestaat niet meer.",
-      "unbound": "Het is opgeslagen voordat de geheimenopslag was ingeschakeld, dus de verwijzingen ervan zijn nooit gebonden. Open het en sla het opnieuw op.",
-      "consumerNotAllowed": "Deze afnemer mag het niet gebruiken.",
-      "allowedConsumersEmpty": "Kies minstens één type afnemer dat dit geheim mag gebruiken.",
-      "pinMismatch": "Het verzoek is gericht op een host buiten de pin.",
-      "pinRequired": "Het heeft nog geen hostpin.",
-      "unset": "Het heeft geen waarde.",
-      "deliveryStale": "Een waarde kan niet in dit veld worden gebruikt, bijvoorbeeld een headerwaarde met een regelafbreking, of de afnemer moet opnieuw worden opgeslagen.",
-      "fgaDisabled": "Fijnmazige toegang is uitgeschakeld.",
-      "privateLocationRefused": "Het kan niet naar privélocaties: de eigenaar heeft niet toegestaan dat checks op privélocaties het gebruiken. Er is niets opgeslagen.",
-      "slotValueRequired": "Niet opgeslagen: typ de waarde opnieuw. Een behouden waarde kan niet naar een ander veld worden verplaatst of leesbaar worden.",
-      "slotOnHostChange": "Niet opgeslagen: de host of locaties van de check zijn gewijzigd sinds de alleen-schrijfbare waarden zijn ingevoerd. Typ ze opnieuw.",
-      "duplicateSlot": "Niet opgeslagen: twee vermeldingen delen een naam. Headernamen en cookienamen moeten uniek zijn.",
-      "refNotAllowed": "Verwijzingen naar geheimen en variabelen kunnen niet in dit veld worden gebruikt.",
-      "kindMismatch": "Een variabeleverwijzing verwijst naar een geheim. Verwijs er in plaats daarvan naar als geheim.",
-      "refsTooLarge": "Een veld bevat te veel verwijzingen naar geheimen, of hun waarden zijn samen te groot.",
-      "valueTooLarge": "De waarde is te groot. De limiet is 64 KiB."
-    },
-    "notReadyBanner": "Geheimen en variabelen wordt voorbereid (clusterupgrade loopt). Nieuwe toepassingen wachten tot het gereed is.",
-    "refsOffBanner": "De geheimenopslag is niet ingeschakeld op dit cluster. Een beheerder kan hem inschakelen met {flag}.",
-    "superClusterBanner": "De geheimenopslag is nog niet beschikbaar in supercluster-implementaties.",
-    "fgaModeMismatchBanner": "Knooppunten zijn het niet eens over de machtigingsmodus ({permissionMode}). Vraag een beheerder om die af te stemmen.",
-    "access": {
-      "role": "Rol",
-      "see": "Bekijken",
-      "use": "Gebruiken",
-      "manage": "Beheren",
-      "manageAccess": "Toegang beheren",
-      "adminsAlways": "Org-beheerders · altijd",
-      "addRole": "Rol toevoegen",
-      "pickRole": "Kies een rol",
-      "removeRole": "Rol verwijderen",
-      "hint": "Rechten gaan alleen naar rollen, nooit naar afzonderlijke gebruikers. Gebruiken omvat niet zien. Een rol toekennen betekent vertrouwen op wie het lidmaatschap ervan beheert.",
-      "tooLarge": "Te veel wijzigingen tegelijk. Sla maximaal {limit} rolwijzigingen per bewerking op.",
-      "audited": "Wijzigingen worden geaudit",
-      "saved": "Toegang opgeslagen",
-      "saveFailed": "Kon toegang niet opslaan",
-      "unapplied": "Sommige toekenningen zijn niet toegepast: de permissieservice heeft ze niet bevestigd. Sla opnieuw op om het te proberen.",
-      "changedElsewhere": "Iemand anders heeft de toegang tot dit geheim gewijzigd. Herlaad om de wijziging te zien en breng daarna je eigen wijziging opnieuw aan.",
-      "reload": "Herladen",
-      "fgaOffHint": "Schakel OpenFGA in om rechten per rol toe te kennen.",
-      "forbiddenTitle": "Je kunt niet zien wie toegang heeft",
-      "forbiddenDesc": "Vraag het aan iemand met beheertoegang tot dit geheim."
-    },
-    "createGrants": {
-      "title": "Wie geheimen kan aanmaken",
-      "hint": "Aanmakers krijgen geen rechten op wat ze aanmaken.",
-      "saved": "Aanmaaktoegang opgeslagen",
-      "forbidden": "Alleen org-beheerders kunnen wijzigen wie geheimen aanmaakt."
-    },
-    "rootStatus": {
-      "title": "Status van geheimenopslag",
-      "navDesc": "Gate, node-niveaus en cijfermigratie voor de hele deployment",
-      "rootOnly": "Alleen root kan de status van de geheimenopslag zien.",
-      "gateClosed": "Gesloten",
-      "gateWritable": "Beschrijfbaar",
-      "gateLatched": "Vergrendeld",
-      "nodesBehind": "{count} node is ouder dan de store-release of heeft refs uit; voltooi de upgrade vóór de wrap-migratie. | {count} nodes zijn ouder dan de store-release of hebben refs uit; voltooi de upgrade vóór de wrap-migratie.",
-      "unprefixedRows": "Cijferrijen zonder prefix",
-      "aesencRows": "AESenc-systeemrijen",
-      "aesencValue": "{count} · gewist door de laatste gemarkeerde boot",
-      "wrapFloor": "Wrap-ondergrens",
-      "wrapMigration": "Wrap-migratie",
-      "wrapSteps": "1. Upgrade elke node · 2. Gemarkeerde boot · 3. Stel de ondergrens in op elke node · 4. Laatste gemarkeerde boot",
-      "node": "Node",
-      "level": "Niveau",
-      "refsEnabled": "Refs ingeschakeld",
-      "fgaMode": "FGA-modus",
-      "yes": "Ja",
-      "no": "Nee"
-    },
-    "picker": {
-      "title": "Geheimen en variabelen",
-      "open": "Voeg een geheim of variabele in",
-      "search": "Zoek geheimen en variabelen",
-      "secretsHere": "Geheimen die je hier kunt gebruiken",
-      "pinned": "Vastgezet",
-      "pinOnFirstUse": "Vastzetten bij eerste gebruik",
-      "notAllowed": "Hier niet toegestaan",
-      "notAllowedReason": "De toegestane lijst van dit geheim bevat deze consumer niet.",
-      "anyHostNeedsManageAccess": "Dit geheim kan naar elke host, dus het binden ervan vereist zowel beheertoegang als gebruiksrecht.",
-      "needsManage": "Vereist beheertoegang: de agent ontvangt deze waarde onversleuteld.",
-      "hiddenHint": "Sommige geheimen kunnen verborgen zijn",
-      "empty": "Geen geheimen die je hier kunt gebruiken",
-      "emptyFgaOff": "Alleen org-beheerders kunnen geheimen gebruiken zolang fijnmazige toegang uit staat"
-    },
-    "consumer": {
-      "bindCheckFailed": "Het gekozen geheim kon niet worden gecontroleerd, dus er is niets opgeslagen. Probeer het opnieuw.",
-      "needsPin": "{name} heeft een host-pin nodig",
-      "required": "Vereist",
-      "pinTo": "Vastzetten aan",
-      "pinSuggested": "Voorgesteld op basis van deze URL. Elke aanvraag waarin dit geheim terechtkomt, moet naar een vastgezette host gaan.",
-      "askToPin": "{name} heeft nog geen host-pin. Vraag iemand met beheertoegang om deze aan {hosts} vast te zetten; tot die tijd wordt het opslaan geweigerd.",
-      "thisSecret": "dit geheim",
-      "pinRequired": "Niet opgeslagen: {name} heeft nog geen host-pin. Vraag iemand met beheertoegang om deze aan {hosts} vast te zetten.",
-      "accessRequired": "Niet opgeslagen: {name} vereist zowel beheertoegang als gebruiksrecht hier. Vraag iemand met beheertoegang, of kies een vastgezet geheim.",
-      "pinMismatch": "Niet opgeslagen: {name} is aan andere hosts vastgezet. Laat deze URL naar een vastgezette host wijzen, of vraag iemand met beheertoegang om de pin te wijzigen.",
-      "refusedWith": "Niet opgeslagen: {name}. {reason}",
-      "saveThenTest": "Opslaan en dan testen.",
-      "kindMismatch": "Niet opgeslagen: {name} is een geheim, geen variabele. Schrijf in plaats daarvan {ref}.",
-      "delivered": "Bezorgd (HTTP {status})",
-      "deliveredNoStatus": "Bezorgd",
-      "failed": "Mislukt: {reason}",
-      "notAllowedYet": "{name} is hier nog niet toegestaan",
-      "allowThis": "Gebruik hier toestaan",
-      "askToAllow": "{name} is hier niet toegestaan. Vraag iemand met beheertoegang om het toe te staan; tot die tijd wordt het opslaan geweigerd."
-    },
-    "colUpdated": "Bijgewerkt",
-    "checkFields": {
-      "secure": "Beveiligd",
-      "secureOffHint": "Beveiligd uitschakelen vereist een nieuwe waarde.",
-      "keptHint": "Alleen-schrijfbaar. Blijft behouden bij opslaan tenzij je het vervangt.",
-      "keptPlaceholder": "Blijft ongewijzigd; typ om te vervangen",
-      "secureOffNeedsValue": "Typ een nieuwe waarde om Beveiligd uit te schakelen; de behouden waarde kan niet leesbaar worden.",
-      "renameNeedsValue": "Typ de waarde opnieuw om deze variabele te hernoemen.",
-      "cookieRenameNeedsValue": "Typ de waarde opnieuw om de naam of het domein van deze cookie te wijzigen.",
-      "captureOff": "Schermafbeeldingen en traces zijn uitgeschakeld voor checks die geheimen of alleen-schrijfreferenties gebruiken.",
-      "urlSecret": "{name} is een geheim. Geheimen kunnen niet in een URL, omdat runresultaten het laten zien. Gebruik een header. {code}",
-      "urlSecureVariable": "{name} is alleen-schrijfbaar. Alleen-schrijfbare waarden kunnen niet in een URL, omdat runresultaten ze laten zien. Gebruik een header. {code}",
-      "urlSecretBrowser": "{name} is een geheim. Geheimen kunnen niet in een URL, omdat runresultaten het laten zien. Zet het in een stapwaarde of cookie. {code}",
-      "urlSecureVariableBrowser": "{name} is alleen-schrijfbaar. Alleen-schrijfbare waarden kunnen niet in een URL, omdat runresultaten ze laten zien. Zet ze in een stapwaarde of cookie. {code}",
-      "browserSecrets": "Browsergeheimen",
-      "removeBrowserSecret": "Browsergeheim {name} verwijderen",
-      "cookieSecureAlways": "Altijd aan voor een cookie met een geheim"
-    },
-    "runner": {
-      "noticeWithDeadline": "Agents die zullen uitvallen: {agents} heeft geen runner_contract=1, dus kan geen checks uitvoeren die geheimen of opgeslagen wachtwoorden, tokens en cookies gebruiken. Upgrade naar {version} of later vóór {deadline}. De overige checks ervan blijven draaien. | Agents die zullen uitvallen: {agents} hebben geen runner_contract=1, dus kunnen geen checks uitvoeren die geheimen of opgeslagen wachtwoorden, tokens en cookies gebruiken. Upgrade naar {version} of later vóór {deadline}. Hun overige checks blijven draaien.",
-      "notice": "Agents die zullen uitvallen: {agents} heeft geen runner_contract=1, dus kan geen checks uitvoeren die geheimen of opgeslagen wachtwoorden, tokens en cookies gebruiken. Upgrade naar {version} of later. De overige checks ervan blijven draaien. | Agents die zullen uitvallen: {agents} hebben geen runner_contract=1, dus kunnen geen checks uitvoeren die geheimen of opgeslagen wachtwoorden, tokens en cookies gebruiken. Upgrade naar {version} of later. Hun overige checks blijven draaien.",
-      "publicNotice": "Openbare locaties stoppen met het uitvoeren van checks met inline-referenties totdat openbare runners zijn geüpgraded naar {version} of later. Privélocaties worden niet beïnvloed.",
-      "publicNoticeWithDeadline": "Openbare locaties stoppen na {deadline} met het uitvoeren van checks met inline-referenties totdat openbare runners zijn geüpgraded naar {version} of later. Privélocaties worden niet beïnvloed.",
-      "tokenLabel": "Agenttoken",
-      "insertToken": "Token invoegen",
-      "newToken": "Nieuw token",
-      "shownFor": "Het token is 30 seconden zichtbaar in de opdracht. Elke keer dat je het bekijkt, wordt vastgelegd in het auditspoor.",
-      "askAdmin": "Vraag een org-beheerder om een agenttoken (Instellingen › Synthetics › Agenttokens).",
-      "rotateRequired": "Rotatie vereist",
-      "rotateHint": "Dit token is aangemaakt voordat agenttokens alleen voor beheerders waren. Roteer het in Agenttokens en installeer het nieuwe token op de agent.",
-      "rotateBanner": "{count} agenttoken is aangemaakt voordat agenttokens alleen voor beheerders waren. Zodra geheimen zijn ingeschakeld, kunnen agents die het gebruiken geen checks uitvoeren met geheimen of alleen-schrijfreferenties. Roteer het en werk de bijbehorende agents bij. | {count} agenttokens zijn aangemaakt voordat agenttokens alleen voor beheerders waren. Zodra geheimen zijn ingeschakeld, kunnen agents die ze gebruiken geen checks uitvoeren met geheimen of alleen-schrijfreferenties. Roteer elk token en werk de bijbehorende agents bij.",
-      "viewFailed": "Kan het token niet weergeven"
-    }
-  },
   "drillDown": {
     "atLeast": "≥ {value}",
     "atMost": "≤ {value}",
@@ -39794,7 +39490,7 @@
     "revokeAll": "Alle verbindingen intrekken",
     "revokeAllOk": "Alles intrekken",
     "revokeAllConfirm": "Alle MCP-verbindingen in {org} intrekken? Mensen verbinden hun apps opnieuw om ze te blijven gebruiken. Dit geldt in elke regio.",
-    "revokeAllHint": "Verbreekt de verbinding met elke app in {org}, in elke regio. Toegangstokens en de eigen aangemelde sessies van gebruikers blijven werken.",
+    "revokeAllHint": "Verbindt elke app in {org} los, in elke regio. Tokens van apps werken direct niet meer; tokens van serviceaccounts en de eigen aangemelde sessies van gebruikers blijven werken.",
     "revokeAllFailed": "Kon de verbindingen niet intrekken. Probeer het opnieuw.",
     "myApps": {
       "menuItem": "Verbonden apps",
@@ -39838,7 +39534,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-toegang",
-      "mcpAccessOff": "Uit: verbonden apps en toegangstokens werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
+      "mcpAccessOff": "Uit: verbonden apps en tokens van serviceaccounts werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
       "mcpAccessIsOff": "MCP is uitgeschakeld voor deze organisatie.",
       "localApps": "Apps op de computers van gebruikers",
       "localAppsOff": "Uit: apps die op de computers van gebruikers draaien, zoals coding agents, kunnen geen verbinding maken.",

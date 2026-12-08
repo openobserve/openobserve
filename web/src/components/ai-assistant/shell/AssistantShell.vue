@@ -58,11 +58,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :dock-host="host?.id"
           />
           <AssistantIconButton
-            v-if="fullMinimisable"
+            v-if="minimisable"
             :label="t('assistant.window.minimise')"
             :icon="assistantGlyph.minimise"
             data-test="assistant-shell-minimise"
-            @click="minimiseFull"
+            @click="minimise"
           />
           <slot name="container-actions" />
           <AssistantIconButton
@@ -150,6 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="memoryShown && showTitle && state !== 'loading'"
         v-model:open="memoryOpen"
         :anchor="chrome"
+        @close-auto-focus="returnMemoryFocus"
       />
     </div>
 
@@ -508,7 +509,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
           </p>
-          <!-- With B-06 reporting down, the gate replaces the composer -->
+          <!-- With B-06 reporting down, the gate replaces the composer of an empty chat -->
           <AssistantGateState
             v-if="composerLocked"
             reason="unhealthy"
@@ -809,7 +810,7 @@ import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
-import { flyIntoTab } from "./minimiseMotion";
+import { flyIntoTab, MINIMISED_TAB_SELECTOR } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { closeLockedPanel, useLockedPanel, useOpeningMotion } from "./shellHelpers";
 import { leaveFullThreadRoute } from "./useAssistantPlaces";
@@ -926,7 +927,14 @@ const notice = computed(() => {
       : ("signed_out" as const);
   return capability.gate.value === "unhealthy" && !b06.value ? ("unhealthy" as const) : null;
 });
-const composerLocked = computed(() => capability.gate.value === "unhealthy" && b06.value);
+// A chat with a conversation of its own says the outage in its turns, Retry included; only an empty one gets the gate.
+const ownConversation = computed(
+  () =>
+    !!session.value && (session.value.messages.length > 0 || session.value.turn.state !== "idle"),
+);
+const composerLocked = computed(
+  () => capability.gate.value === "unhealthy" && b06.value && !ownConversation.value,
+);
 const unknownNotice = computed(() => capability.unknownNotice.value);
 
 const container = computed<Container>(() => {
@@ -963,10 +971,10 @@ const readingWidth = computed(() =>
 // A phone keeps it at the bottom, in thumb reach.
 const centered = computed(() => props.placement === "full" && state.value === "empty");
 // The full page's log scrolls under its composer, so one scrollbar runs the pane's whole height.
-// A full-page chat minimises into the same rail as a window, once it has something to keep.
-const fullMinimisable = computed(
+// A full-page or side-panel chat minimises into the same rail as a window, once it has something to keep.
+const minimisable = computed(
   () =>
-    props.placement === "full" &&
+    (props.placement === "full" || (props.placement === "sidebar" && !props.sheet)) &&
     lgUp.value &&
     state.value === "conversation" &&
     store.state.shell.windows.length < MAX_FLOATING_CHATS,
@@ -1901,18 +1909,21 @@ function newChat(): void {
   trackAssistant("ai_composer_cleared", { reason: "new_chat", undone: false });
 }
 
-// The chat flies into the tab, then the page starts over and the chat it left becomes a minimised window.
-let minimisingFull = false;
-async function minimiseFull(): Promise<void> {
+// The chat flies into the tab and becomes a minimised window; the full page starts over, the side panel closes.
+let minimising = false;
+async function minimise(): Promise<void> {
   const sid = activeSid.value;
-  if (!sid || minimisingFull) return;
-  minimisingFull = true;
+  if (!sid || minimising) return;
+  minimising = true;
   const flight = paneCovers.value ? await flyIntoTab(paneCovers.value) : null;
-  newChat();
+  if (props.placement === "full") newChat();
   if (store.floatChat(sid, { focus: "none" }).ok) store.minimiseWindow(sid, "button");
   await nextTick();
   flight?.release();
-  minimisingFull = false;
+  minimising = false;
+  // The closed panel took the focused button with it, so focus follows the chat into the tray.
+  if (props.placement === "sidebar")
+    document.querySelector<HTMLElement>(MINIMISED_TAB_SELECTOR)?.focus();
 }
 
 // A window's New opens its own window and minimises this one; the primary container's goes through the store's active chat.
@@ -2154,14 +2165,14 @@ watch(lower, (el, _was, onCleanup) => {
   });
 });
 
-// Memory opens from a menu item, so its popover has no trigger to hand focus back to.
-watch(memoryOpen, (open) => {
-  if (open) return;
-  setTimeout(() => {
-    const at = document.activeElement;
-    if (!at || at === document.body) threadHeader.value?.focusChats();
-  });
-});
+// Memory opens from a menu item, so its popover has no trigger: focus left in it or dropped goes back to the menu.
+function returnMemoryFocus(event: Event): void {
+  const at = document.activeElement;
+  const content = event.target instanceof Node ? event.target : null;
+  if (at && at !== document.body && !content?.contains(at)) return;
+  event.preventDefault();
+  threadHeader.value?.focusActions();
+}
 
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(

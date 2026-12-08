@@ -205,7 +205,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     },
   };
 
-  const createWrapper = (storeOverrides = {}, props = {}) => {
+  const createWrapper = (storeOverrides = {}, props = {}, stubs = {}) => {
     mockStore = createMockStore(storeOverrides);
 
     return mount(ServiceGraph, {
@@ -226,6 +226,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           ServiceGraphNoDataState: {
             template: '<div data-test="service-graph-no-data-state" />',
           },
+          ...stubs,
         },
       },
     });
@@ -1788,6 +1789,128 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       const series = wrapper.vm.chartData.options.series[0];
       expect(series.label.position).toBe("right");
+    });
+
+    describe("hover over the rendered tree", () => {
+      type Node = { name: string; x: number; y: number };
+      type Curve = { x1: number; y1: number; x2: number; y2: number; opacity: number };
+
+      // A stand-in for the ECharts tree: node elements share a group with the curve group.
+      const makeTreeChart = (state: { nodes: Node[]; curves: Curve[] }) => {
+        const handlers: Record<string, Array<(e?: any) => void>> = {};
+        const zrHandlers: Record<string, (e: any) => void> = {};
+        const identity = (x: number, y: number) => [x, y];
+        const dom = document.createElement("div");
+        const curveGroup = {
+          type: "group",
+          children: () =>
+            state.curves.map((c) => ({
+              type: "bezier-curve",
+              shape: {
+                x1: c.x1,
+                y1: c.y1,
+                x2: c.x2,
+                y2: c.y2,
+                cpx1: c.x1,
+                cpy1: c.y1,
+                cpx2: c.x2,
+                cpy2: c.y2,
+              },
+              style: { opacity: c.opacity },
+            })),
+          transformCoordToLocal: identity,
+        };
+        const seriesGroup: any = { type: "group", transformCoordToLocal: identity };
+        const nodeEl = { type: "group", parent: seriesGroup };
+        seriesGroup.children = () => (state.curves.length ? [nodeEl, curveGroup] : [nodeEl]);
+        const data = {
+          count: () => state.nodes.length,
+          getItemLayout: (i: number) => state.nodes[i],
+          getName: (i: number) => state.nodes[i].name,
+          get: () => 1000,
+          getItemGraphicEl: () => nodeEl,
+        };
+        const chart = {
+          getZr: () => ({
+            on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
+            off: vi.fn(),
+            storage: { getRoots: () => [] },
+          }),
+          getDom: () => dom,
+          getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
+          on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
+          off: vi.fn(),
+          dispatchAction: vi.fn(),
+        };
+        const fire = (name: string) => (handlers[name] || []).forEach((fn) => fn());
+        const hover = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
+        return { chart, dom, fire, hover };
+      };
+
+      const mountWithChart = async ({ chart, dom }: ReturnType<typeof makeTreeChart>) => {
+        wrapper = createWrapper(
+          {},
+          {},
+          {
+            ChartRenderer: defineComponent({
+              setup(_, { expose }) {
+                expose({ chart });
+                return () => h("div");
+              },
+            }),
+          },
+        );
+        await flushPromises();
+        wrapper.vm.chartKey++;
+        await flushPromises();
+        await new Promise((r) => setTimeout(r, 400));
+        return dom.lastElementChild as HTMLElement;
+      };
+
+      it("shows the node tooltip when every line is a hidden wrapper line", async () => {
+        const tree = makeTreeChart({
+          nodes: [
+            { name: "Services", x: 0, y: 200 },
+            { name: "service-a", x: 200, y: 100 },
+            { name: "service-b", x: 200, y: 300 },
+          ],
+          curves: [
+            { x1: 0, y1: 200, x2: 200, y2: 100, opacity: 0 },
+            { x1: 0, y1: 200, x2: 200, y2: 300, opacity: 0 },
+          ],
+        });
+        const tooltip = await mountWithChart(tree);
+
+        tree.hover(200, 100);
+
+        expect(tooltip.style.display).toBe("block");
+        expect(tooltip.innerHTML).toContain("service-a");
+      });
+
+      it("drops the old line cache when the new tree has no lines", async () => {
+        const state = {
+          nodes: [
+            { name: "service-a", x: 0, y: 100 },
+            { name: "service-b", x: 400, y: 100 },
+          ],
+          curves: [{ x1: 0, y1: 100, x2: 400, y2: 100, opacity: 1 }],
+        };
+        const tree = makeTreeChart(state);
+        const tooltip = await mountWithChart(tree);
+        tree.hover(200, 100);
+        expect(tooltip.style.display).toBe("block");
+        tree.hover(200, 500);
+        await new Promise((r) => setTimeout(r, 150));
+        expect(tooltip.style.display).toBe("none");
+
+        state.nodes = [{ name: "service-a", x: 0, y: 100 }];
+        state.curves = [];
+        tree.fire("finished");
+        await new Promise((r) => setTimeout(r, 250));
+        tree.hover(200, 100);
+
+        expect(tooltip.style.display).toBe("none");
+      });
     });
   });
 

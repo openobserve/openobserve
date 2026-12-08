@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Execute uma consulta para iniciar o detalhamento",
     "drillDownRunDescription": "O detalhamento compara os valores das dimensões entre os eventos da sua pesquisa. Execute uma consulta para os carregar.",
     "patternsLogsOnly": "Os padrões estão disponíveis apenas para streams de logs",
+    "timechartLogsOnly": "O gráfico temporal está disponível apenas para streams de logs",
     "buildQuery": "Visualizar",
     "nlpModeDisabledForVisualization": "O modo de linguagem natural não pode ser desativado durante a visualização com vários streams",
     "transformType": "Tipo de transformação",
@@ -1903,7 +1904,6 @@
     "errorCopyingLink": "Erro ao copiar o link.",
     "errorShorteningLink": "Erro ao encurtar o link.",
     "webUrlNotConfigured": "O URL de partilha está desativado até que ZO_WEB_URL seja configurado pelo administrador.",
-    "enableSqlOrSelectStream": "Ative o modo SQL ou selecione um único stream para visualizar",
     "queryEmptyToVisualize": "A consulta está vazia; escreva a consulta para visualizar",
     "multipleSqlNotAllowed": "Várias consultas SQL não podem ser visualizadas",
     "aggregationFieldsNeedAlias": "Os campos que usam funções de agregação devem ter aliases para serem visualizados.",
@@ -2140,7 +2140,7 @@
     "synthetic": "Sintéticos",
     "experience": "Experiência",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Fiabilidade",
     "onCall": "Piquete",
     "response": "Resposta",
@@ -4182,7 +4182,7 @@
           "note": "Acompanhe e gira incidentes com eficiência"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Operações e insights automatizados de SRE"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "O BMC tem um certificado autoassinado. Execute novamente com a opção Certificado autoassinado (ou insecure_skip_verify no ficheiro de dispositivos), ou adicione a CA do BMC ao armazenamento de confiança do coletor.",
     "redfishTroubleTimeoutQ": "Um BMC excede o tempo limite ou recusa a ligação",
     "redfishTroubleTimeoutA": "Verifique se o endereço do BMC é acessível a partir do coletor e se o HTTPS (porta 443, a menos que defina outra) é permitido entre ambos.",
-    "redfishUninstallLabel": "Remover o coletor Redfish"
+    "redfishUninstallLabel": "Remover o coletor Redfish",
+    "vmwareTagline": "Métricas de CPU, memória, datastore e VM a partir do vCenter Server ou de um host ESXi autónomo, mais syslog ESXi opcional, recolhidas com o OpenTelemetry Collector.",
+    "vmwareRuntime": "Linux, Docker ou Kubernetes",
+    "vmwareDashboardBadge": "Dashboard vSphere",
+    "vmwareInstallTitle": "Instalar o coletor vSphere",
+    "vmwareInstallDesc": "Escolha onde o coletor é executado, introduza o endereço do vCenter e um utilizador **Read-only** e, em seguida, execute o **único comando** que é gerado. O comando pede a palavra-passe.",
+    "vmwareVcenterLabel": "Endereço do vCenter",
+    "vmwareVcenterHelp": "Um vCenter Server ou um host ESXi autónomo, por exemplo https://vcenter.example.com. Um host ESXi autónomo não fornece métricas de cluster ou vSAN.",
+    "vmwareUsernameLabel": "Nome de utilizador",
+    "vmwareUsernameHelp": "Um utilizador com a função Read-only incorporada no vCenter Server, no cluster e em tudo o que está abaixo.",
+    "vmwareLoginRequired": "Introduza o endereço do vCenter e o nome de utilizador para ver o comando.",
+    "vmwareVerifiedVariant": "Certificado fidedigno",
+    "vmwareSelfSignedVariant": "Certificado autoassinado",
+    "vmwareSelfSignedNote": "Ignora a verificação do certificado TLS do vCenter, pelo que o início de sessão é feito para quem responder nesse endereço. Utilize-o apenas numa rede em que confia.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Instala o coletor 0.166.0 como o serviço `openobserve-vmware` e escuta o syslog ESXi no porto TCP 1514; utilize `--syslog-port` para alterar o porto ou `--no-syslog` para o desativar. Para uma CA privada, adicione `--ca-file <path>`. Para ignorar o pedido de palavra-passe, exporte `VCENTER_PASSWORD` e execute `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`.",
+    "vmwareDockerInstallNote": "Executa o coletor 0.166.0 como o contentor `openobserve-vmware` e escuta o syslog ESXi no porto TCP 1514; utilize `--syslog-port` para alterar o porto ou `--no-syslog` para o desativar. Para uma CA privada, adicione `--ca-file <path>`. Para ignorar o pedido de palavra-passe, exporte primeiro `VCENTER_PASSWORD`.",
+    "vmwareK8sInstallNote": "Aplica o coletor 0.166.0 ao namespace `openobserve-vmware`. Execute-o num terminal: o comando pede a palavra-passe ou lê `VCENTER_PASSWORD` se a exportar primeiro. A configuração gerada é eliminada assim que o segredo a contiver.",
+    "vmwareManualHint": "Prefere escrever a configuração do coletor? Utilize antes a configuração [Manual](#manual).",
+    "vmwareConfigTitle": "Escrever a configuração do coletor",
+    "vmwareConfigDesc": "Guarde isto como `config.yaml`. Defina o endereço do vCenter e um utilizador com a função **Read-only** no vCenter Server, no cluster e em tudo o que está abaixo.",
+    "vmwareConfigNote": "Requer o coletor 0.166.0 ou posterior: as versões anteriores iniciam sessão novamente em cada recolha quando o utilizador tem a função Read-only incorporada, o que deixa escapar sessões do vCenter. Os certificados são verificados por predefinição; para um autoassinado, defina `insecure_skip_verify: true` ou aponte `ca_file` para a sua CA. Remova o recetor `syslog` e o pipeline de logs se não encaminhar o syslog ESXi.",
+    "vmwareRunDesc": "Inicie o coletor com a configuração do passo anterior. A palavra-passe vem de `VCENTER_PASSWORD`, nunca do ficheiro.",
+    "vmwareRunNote": "Introduzir a palavra-passe no pedido mantém-na fora do histórico da shell.",
+    "vmwareSyslogTitle": "Encaminhar o syslog ESXi (opcional)",
+    "vmwareSyslogDesc": "Execute estes comandos em cada host ESXi para enviar os respetivos logs para o porto de syslog do coletor. Substitua `<collector>` pelo endereço do coletor e altere `1514` se tiver definido outro porto (o que requer ESXi 8.0 U2b ou posterior). `--loghost` substitui toda a lista de hosts de logs remotos do host, por isso execute primeiro `esxcli system syslog config get` e indique os destinos existentes e este em conjunto, separados por vírgulas.",
+    "vmwareSyslogNote": "A saída RFC 5424 requer ESXi 8.0 ou posterior; o ESXi 7 envia apenas RFC 3164. Evite UDP, uma vez que o ESXi limita as mensagens de syslog UDP a 480 bytes. Os logs chegam ao stream `vmware_syslog`.",
+    "vmwareVerifyDesc": "As métricas recolhidas por polling chegam como streams `vcenter_*` após a primeira recolha. Quando chegarem, adicionamos o dashboard **VMware vSphere** à sua pasta Predefinição.",
+    "vmwareVerifyNote": "Algumas métricas de disco requerem um nível de estatísticas do vCenter mais elevado: latência de disco do host (média de nível 2, máximo de nível 3), débito de disco do host (nível 4) e latência média e débito de disco da VM (nível 2).",
+    "pillVmwareHostCpu": "CPU do host",
+    "pillVmwareHostMemory": "Memória do host",
+    "pillVmwareVmCpu": "CPU da VM",
+    "pillVmwareVmMemory": "Memória da VM",
+    "pillVmwareDatastores": "Datastores",
+    "vmwareOpenDashboard": "Abrir dashboard vSphere",
+    "vmwareFixTitle": "Verifique o log do coletor",
+    "vmwareFixBody": "O log indica um início de sessão no vCenter falhado, um erro de verificação TLS, um endereço inacessível e qualquer erro ao enviar para o OpenObserve.",
+    "vmwareTroubleAuthQ": "O log indica «Cannot complete login»",
+    "vmwareTroubleAuthA": "O nome de utilizador ou a palavra-passe estão errados, ou o utilizador não tem a função Read-only no vCenter Server. Utilize o nome de utilizador completo, incluindo o domínio.",
+    "vmwareTroubleCertQ": "O log indica «certificate signed by unknown authority»",
+    "vmwareTroubleCertA": "O vCenter tem um certificado autoassinado. Volte a executar com a opção Certificado autoassinado ou confie na sua CA com `--ca-file` (`ca_file` na configuração).",
+    "vmwareTroubleSessionsQ": "O vCenter mostra muitas sessões do coletor",
+    "vmwareTroubleSessionsA": "Os coletores anteriores a 0.166.0 iniciam sessão novamente em cada recolha quando o utilizador tem a função Read-only incorporada. Atualize para 0.166.0 ou posterior.",
+    "vmwareTroubleDiskQ": "Algumas métricas de disco estão em falta",
+    "vmwareTroubleDiskA": "Requerem um nível de estatísticas do vCenter mais elevado: latência de disco do host média (nível 2) e máxima (nível 3), débito de disco do host (nível 4), latência média e débito de disco da VM (nível 2).",
+    "vmwareTroubleSyslogQ": "Não chegam logs do ESXi",
+    "vmwareTroubleSyslogA": "Verifique se o host consegue alcançar o porto TCP de syslog do coletor e se a regra da firewall está ativada com `esxcli network firewall ruleset set -r syslog -e true`. O ESXi 7 envia apenas RFC 3164; utilize ESXi 8.0 ou posterior.",
+    "vmwareUninstallLabel": "Remover o coletor vSphere"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "Manter rascunho",
       "addPanelDot": "Adicionar painel · rascunho não guardado",
       "panelDot": "Alterações não guardadas neste navegador",
-      "panelActionsDot": "Ações do painel · rascunho não guardado",
+      "panelActionsDot": "Ações para {title} · rascunho não guardado",
       "keepFailed": "Não foi possível manter o rascunho porque o armazenamento deste navegador está cheio ou indisponível. Guarde o painel ou descarte as alterações.",
-      "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente."
+      "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente.",
+      "tabMissingOnSave": "Este separador já não existe no dashboard. Escolha outro separador e tente novamente."
     },
     "sortByClear": "Limpar ordenação",
     "sortByAsc": "Ordenar em ordem crescente",
@@ -9495,12 +9543,15 @@
     "nodeGraphShowEdgeLabels": "Mostrar valores das ligações",
     "alertListFolder": "Pasta",
     "alertListAllFolders": "Todas as pastas",
+    "alertListFolderUnavailable": "Pasta indisponível ({id})",
+    "alertListFolderUnavailableHint": "Esta pasta já não existe ou não tem acesso a ela. Escolha outra pasta ou Todas as pastas.",
+    "alertListPanelFolderUnavailable": "A pasta deste painel já não existe ou não tem acesso a ela",
     "alertListState": "Estados",
     "alertListStatePlaceholder": "Todos os estados",
     "alertListSort": "Ordenar por",
     "alertListSortState": "Estado",
     "alertListSortName": "Nome",
-    "alertListSortTime": "Último disparo",
+    "alertListSortLastSatisfied": "Última vez satisfeito",
     "alertListMax": "Máximo de alertas",
     "alertListEmpty": "Nenhum alerta corresponde aos filtros deste painel",
     "flameGraphStackField": "Campo da pilha",
@@ -10099,7 +10150,9 @@
       "exitAnnotationsMode": "Sair do Modo de Anotações",
       "addAnnotations": "Adicionar Anotações",
       "dependentAdhocVariableWarning": "Algumas variáveis dinâmicas não foram aplicadas porque o campo não está presente no stream da consulta. Abra o Inspetor de Consultas para ver todos os detalhes das variáveis e consultas executadas para renderizar este painel",
-      "refreshCacheReload": "Atualizar Cache e Recarregar",
+      "refreshCacheReload": "Atualizar cache e recarregar",
+      "editPanel": "Editar painel",
+      "actionsFor": "Ações para {title}",
       "exploreCreateAlert": "Criar alerta",
       "exploreAddToDashboard": "Adicionar ao dashboard",
       "redirectingToLogs": "A redirecionar para a página de logs",
@@ -10145,6 +10198,17 @@
       "skippedRowsBody": "{count} linha não tem origem ou destino, ou tem um valor que não é um número positivo, pelo que não é desenhada. | {count} linhas não têm origem ou destino, ou têm um valor que não é um número positivo, pelo que não são desenhadas.",
       "treemapSkippedRowsBody": "{count} linha tem um tamanho que não é um número positivo, por isso não é desenhada nem contada nos totais. | {count} linhas têm um tamanho que não é um número positivo, por isso não são desenhadas nem contadas nos totais.",
       "funnelSkippedRowsBody": "{count} linha tem um valor em falta, não numérico ou negativo, pelo que não é representada. | {count} linhas têm um valor em falta, não numérico ou negativo, pelo que não são representadas.",
+      "flameGraphSkippedRowsBody": "{count} linha não tem stack em \"{stackField}\" nem um número positivo em \"{valueField}\", pelo que não é desenhada nem contabilizada no total. | {count} linhas não têm stack em \"{stackField}\" nem um número positivo em \"{valueField}\", pelo que não são desenhadas nem contabilizadas no total.",
+      "flameGraphSkippedRowsCountBody": "{count} linha não tem stack em \"{stackField}\", pelo que não é desenhada nem contabilizada no total. | {count} linhas não têm stack em \"{stackField}\", pelo que não são desenhadas nem contabilizadas no total.",
+      "flameGraphNoStackBody": "Nenhuma coluna contém stacks dobradas (frames unidos por \";\"), pelo que {count} linha não é desenhada. Defina o campo de stack na configuração do painel. | Nenhuma coluna contém stacks dobradas (frames unidos por \";\"), pelo que {count} linhas não são desenhadas. Defina o campo de stack na configuração do painel.",
+      "flameGraphCappedTitle": "Stacks cortadas no limite de linhas",
+      "flameGraphTopStacksChip": "{count} stack principal | {count} stacks principais",
+      "flameGraphTopStacksBody": "A consulta atingiu o limite de linhas, pelo que apenas {count} stack principal é desenhada e o total conta apenas essa. | A consulta atingiu o limite de linhas, pelo que apenas {count} stacks principais são desenhadas e o total conta apenas essas.",
+      "flameGraphQueryOrderStacksChip": "{count} stack pela ordem da consulta | {count} stacks pela ordem da consulta",
+      "flameGraphQueryOrderStacksBody": "A consulta atingiu o limite de linhas sem ordenar por valor, do maior para o menor, pelo que {count} stack é desenhada pela ordem da consulta, a maior pode faltar e o total conta apenas essa. Ordene por valor, do maior para o menor, para manter a maior. | A consulta atingiu o limite de linhas sem ordenar por valor, do maior para o menor, pelo que {count} stacks são desenhadas pela ordem da consulta, a maior pode faltar e o total conta apenas essas. Ordene por valor, do maior para o menor, para manter a maior.",
+      "boxplotCappedChip": "Estatísticas amostradas",
+      "boxplotCappedTitle": "Estatísticas apenas das primeiras linhas",
+      "boxplotCappedBody": "As estatísticas utilizam apenas a primeira {count} linha devolvida pela consulta. O modo Builder fornece estatísticas exatas. | As estatísticas utilizam apenas as primeiras {count} linhas devolvidas pela consulta. O modo Builder fornece estatísticas exatas.",
       "ignoredQueriesChip": "{count} consulta não representada | {count} consultas não representadas",
       "ignoredQueriesTitle": "Consultas não representadas",
       "ignoredQueriesBody": "Este gráfico representa apenas a sua primeira consulta visível, pelo que {count} outra consulta fica de fora. | Este gráfico representa apenas a sua primeira consulta visível, pelo que {count} outras consultas ficam de fora.",
@@ -10407,6 +10471,7 @@
       "invalidVariableDependency": "Dependência inválida: {child} não pode depender de {parent}",
       "nestedArgPath": "{field} → Argumento {index}",
       "seriesLimitWarningCounts": "A mostrar {shown} de {total} séries para manter o gráfico rápido",
+      "querySeriesName": "{name} (Consulta {index})",
       "heatmapRowsCapped": "A mostrar {shown} de {total} linhas para não exceder o limite de células do mapa de calor",
       "heatmapColumnsCapped": "A mostrar as últimas {shownColumns} de {totalColumns} colunas e {shownRows} de {totalRows} linhas para não exceder o limite de células do mapa de calor",
       "heatmapDuplicateCells": "Encontradas {count} linhas (x, y) duplicadas; cada célula afetada mostra o valor da primeira linha",
@@ -10710,7 +10775,7 @@
     "refreshPanel": "Atualizar painel",
     "refreshToApplyVariables": "Atualize para aplicar as alterações de variáveis mais recentes",
     "refresh": "Atualizar",
-    "editLayout": "Editar layout",
+    "editLayout": "Editar disposição",
     "duplicate": "Duplicar",
     "deletePanel": "Eliminar painel",
     "queryInspector": "Inspetor de consultas",
@@ -10938,8 +11003,7 @@
       "openAlert": "Abrir alerta",
       "creditsUsedUp": "Os créditos de IA estão esgotados, por isso nada foi enviado",
       "firstRun": {
-        "title": "Ainda sem dados · envie os seus primeiros logs, métricas ou traces",
-        "note": "O Início preenche-se sozinho quando um serviço envia dados: Agora e Problemas sem alerta. A sua criação não usa IA."
+        "title": "Ainda sem dados · envie os seus primeiros logs, métricas ou traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11203,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "Escrever uma consulta",
-        "description": "SQL para logs, traces, RUM, ou PromQL para métricas.",
+        "description": "SQL ou PromQL para logs, traces ou métricas.",
         "prompt": "Ajude-me a escrever uma consulta"
       },
       "incident": {
         "title": "Investigar problemas",
-        "description": "Causa raiz entre logs, traces e alertas — por exemplo, \"Porque é que o gateway-5xx disparou?\"",
+        "description": "Alertas de causa raiz em logs e traces.",
         "prompt": "Ajude-me a investigar um incidente"
       },
       "dashboard": {
         "title": "Criar um dashboard",
-        "description": "De um tópico — por exemplo, “Estado do nó K8s: CPU, memória, reinícios”. Também cria painéis.",
+        "description": "Dashboards e painéis a partir de um tópico.",
         "prompt": "Ajude-me a criar um dashboard ou um painel"
       },
       "alert": {
         "title": "Criar um alerta",
-        "description": "Alertas de limite ou programados e pipelines de VRL no momento da ingestão.",
+        "description": "Alertas e pipelines VRL no momento da ingestão.",
         "prompt": "Ajude-me a criar um alerta ou pipeline"
       }
     },
@@ -11770,7 +11834,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorar…",
+      "button": "Ignorar",
       "title": "Ignorar constatação em {alert}",
       "alertFallback": "este alerta",
       "scopeUntil": "Oculta para todos em {org} até {date}; depois, volta a ser apresentada se continuar a falhar. Registada com o seu nome e motivo. Anule em Ignoradas.",
@@ -12624,6 +12688,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Pesquisar alertas",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nome",
     "addConditions": "Adicionar condições",
     "addCondition": "Adicionar condição",
@@ -12942,6 +13007,8 @@
       "loadingCorrelatedTraces": "A carregar traces correlacionados...",
       "disambiguationChangedMessage": "A configuração de descoberta de serviços (campos de desambiguação) foi alterada após a criação deste incidente.",
       "noActivityYet": "Ainda sem atividade",
+      "noActiveDescription": "Todos os incidentes nesta organização estão resolvidos. Escolha Resolvidos ou Todos para os ver.",
+      "noActiveLoadedDescription": "Os últimos {count} incidentes estão todos resolvidos. Escolha Resolvidos ou Todos para os ver.",
       "eventsAndCommentsAppearHere": "Eventos e comentários aparecerão aqui",
       "scrollToTop": "Deslocar para o topo",
       "scrollToBottom": "Deslocar para o fim",
@@ -13061,9 +13128,9 @@
       "rawPayloadError": "Falha ao carregar o payload bruto deste alerta",
       "externalSourceTooltip": "Acionado por fonte(s) de alerta externa(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensões",
-      "correlatedBySemanticGroups": "Dimensões",
-      "correlatedByAlertId": "ID do Alerta",
+      "correlatedByServiceDiscovery": "Mesmo serviço",
+      "correlatedBySemanticGroups": "Etiquetas partilhadas",
+      "correlatedByAlertId": "Mesmo alerta",
       "errorLoading": "Falha ao carregar incidentes",
       "statusUpdated": "Estado do incidente atualizado",
       "statusUpdateFailed": "Falha ao atualizar o estado do incidente",
@@ -13427,7 +13494,14 @@
         "justNow": "agora mesmo",
         "minuteAgo": "há {count} minuto | há {count} minutos",
         "hourAgo": "há {count} hora | há {count} horas",
-        "dayAgo": "há {count} dia | há {count} dias"
+        "dayAgo": "há {count} dia | há {count} dias",
+        "runSteps": "{badge} · {count} passo | {badge} · {count} passos",
+        "runAnalyzed": "Analisou o incidente",
+        "runAnalyzedAgain": "Analisou novamente o incidente",
+        "runAnalyzing": "A analisar o incidente",
+        "runReplaced": "Substituído por uma análise mais recente",
+        "showSteps": "Mostrar passos",
+        "hideSteps": "Ocultar passos"
       },
       "byAssistant": "Análise do incidente · por {product}",
       "rcaLight": {
@@ -13722,7 +13796,12 @@
       "liveQuietSome": "{quiet} de {total} alerta em silêncio agora | {quiet} de {total} alertas em silêncio agora",
       "linkedCase": "Caso associado | {n} casos associados",
       "linkedCaseUnavailable": "Caso indisponível",
-      "linkedCaseTip": "Escalado a partir de {n} casos de segurança"
+      "linkedCaseTip": "Escalado a partir de {n} casos de segurança",
+      "correlatedByFinding": "Descoberta do AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Tipo de stream",
+      "findingStreamName": "Nome do stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14274,14 +14353,6 @@
       "servicenowAssignmentGroupHelp": "Grupo para atribuir incidentes (p. ex.: Operações de TI)",
       "servicenowResolutionCode": "Código de resolução (opcional)",
       "servicenowResolutionCodeHelp": "Deve corresponder a um código de resolução válido na sua instância do ServiceNow. Usado quando o OpenObserve resolve o incidente. A predefinição é Solved (Permanently).",
-      "servicenowSignIn": "Como o OpenObserve inicia sessão",
-      "servicenowSignInBasic": "Nome de utilizador e palavra-passe",
-      "servicenowSignInApiKey": "Chave de API",
-      "servicenowPickSecret": "Selecione um segredo",
-      "servicenowSecretHelp": "Selecione um segredo em Segredos e variáveis. O respetivo valor nunca é mostrado aqui.",
-      "servicenowSecretRequired": "Selecione um segredo.",
-      "servicenowUsernameColon": "O nome de utilizador não pode conter dois pontos (:).",
-      "servicenowPlainPassword": "A palavra-passe é armazenada em texto simples. Selecione um segredo para a proteger.",
       "usernameRequired": "Nome de utilizador é obrigatório",
       "passwordRequired": "Palavra-passe é obrigatória",
       "emailRecipients": "Endereços de e-mail do destinatário",
@@ -14330,8 +14401,7 @@
       "jiraLabelsMissing": "O campo Labels não está no ecrã de criação de {issueType} em {project}. O OpenObserve precisa dele para encontrar os seus tickets. Peça ao administrador do Jira para o adicionar.",
       "jiraBehavior": "A recuperação adiciona um comentário e não fecha o ticket.",
       "jiraTestCreated": "Criado {key}. Pode eliminá-lo no Jira.",
-      "jiraOpenIssue": "Abrir no Jira",
-      "jiraSetupNeedsLiteralToken": "Não executado: a configuração requer um token introduzido manualmente. Execute a configuração com um token introduzido manualmente e, em seguida, altere o token para um segredo. {code}"
+      "jiraOpenIssue": "Abrir no Jira"
     },
     "lastRun": "Última execução: {time}",
     "retryTraining": "Treinar novamente o modelo e reexecutar a deteção",
@@ -14650,7 +14720,7 @@
         "noResults": "A sua consulta não devolveu resultados — o alerta só disparará quando aparecerem dados correspondentes.",
         "savedFunctionCopied": "O corpo da função foi copiado para o alerta. Edições posteriores à função guardada não lhe serão aplicadas.",
         "panelVariablesFixed": "As variáveis do dashboard {variables} foram substituídas pelos seus valores atuais. O alerta mantém esses valores e não acompanha alterações posteriores no dashboard.",
-        "unsupportedPanelType": "O painel do tipo \"{type}\" não tem contagem de linhas para alertar; verifique a consulta antes de guardar.",
+        "unsupportedPanelType": "Os painéis do tipo {type} não têm contagem de linhas para alertar; verifique a consulta antes de guardar.",
         "unresolvedQuery": "A consulta não pôde ser resolvida em algo que um alerta possa executar.",
         "noStream": "Nenhum stream está selecionado, portanto não há nada para alertar.",
         "emptyQuery": "Não há consulta para criar um alerta.",
@@ -15391,7 +15461,12 @@
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
       "open": "Editar em Segurança"
-    }
+    },
+    "noAlertsThisFolder": "Sem alertas nesta pasta",
+    "noAlertsThisFolderDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou limpe o filtro para adicionar um aqui.",
+    "noAlertsThisFolderAddDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou adicione um aqui.",
+    "searchAllFoldersAction": "Pesquisar em todas as pastas",
+    "tileNoAlerts": "Sem alertas para contar aqui"
   },
   "alert_dependencies": {
     "actionOpen": "Abrir",
@@ -18747,6 +18822,7 @@
       "compareEntryHint": "Compare duas versões deste agente lado a lado",
       "failedToLoad": "Falha ao carregar Insights",
       "retry": "Tentar novamente",
+      "cancelledDescription": "Não foram carregados resultados. Atualize para carregar os Insights.",
       "noAgentsInRange": "Nenhum Agente Neste Intervalo",
       "noAgentsDescription": "Nenhum agente GenAI foi detetado para o período selecionado. Tente um intervalo maior, mude para o separador Stream ou configure o mapeamento de agentes nas definições.",
       "viewByStream": "Visualizar por Stream",
@@ -19216,12 +19292,6 @@
     "resynced": "Enviadas {count} atualizações para as outras regiões",
     "resyncFailed": "Não foi possível ressincronizar as definições de IA",
     "skillContent": "Definição de competência (Markdown)",
-    "secrets": {
-      "automationLabel": "Permitir automatizações (análise de causa raiz, acionadores de incidentes)",
-      "automationAudit": "Cada execução de automatização regista um evento de auditoria {event}.",
-      "automationNeedsManage": "Requer permissão de gestão em todos os segredos deste conjunto de ferramentas (em falta: {names}).",
-      "headerPicker": "Inserir um segredo no cabeçalho {index}"
-    },
     "mcpUrlInvalid": "O URL do endpoint tem de ser um URL http:// ou https:// válido"
   },
   "cipherKey": {
@@ -20326,7 +20396,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Múltiplo",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (saudável {operator} {threshold})",
+        "namedIssue": "{name}: {value} (saudável: {rule})",
+        "failingScores": "Pontuações com falha",
+        "failingCount": "{count} com falha",
+        "failingScoresLabel": "{count} pontuação com falha: {names} | {count} pontuações com falha: {names}",
+        "openEvaluator": "Abrir trace do avaliador",
+        "openNamedEvaluator": "Abrir trace do avaliador de {name}"
       },
       "inQueue": {
         "none": "Não Enfileirado",
@@ -20865,6 +20942,7 @@
     "datasets": {
       "searchPlaceholder": "Pesquisar Datasets...",
       "newButton": "Novo Dataset",
+      "importButton": "Importar conjunto de dados",
       "loadError": "Falha ao carregar datasets",
       "columns": {
         "name": "Nome",
@@ -20888,10 +20966,19 @@
       "deleteMessage": "Eliminar o conjunto de dados {name} e todos os seus itens? Esta ação não pode ser anulada.",
       "deleteSuccess": "Dataset eliminado",
       "deleteError": "Falha ao eliminar dataset",
+      "import": {
+        "title": "Importar conjunto de dados",
+        "submit": "Importar",
+        "itemsError": "Conjunto de dados criado, mas a importação do CSV falhou. Utilize Importar itens para tentar novamente.",
+        "errors": {
+          "file": "Escolha um ficheiro CSV para importar"
+        }
+      },
       "create": {
         "title": "Novo Dataset",
         "errors": {
-          "name": "O nome é obrigatório"
+          "name": "O nome é obrigatório",
+          "nameInUse": "Já existe outro conjunto de dados com este nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "ex.: Qualidade da Resposta de Suporte",
@@ -22717,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Consulta Select * não é suportada para visualização.",
-      "fixErrorsAndRetry": "Há alguns erros, corrija-os e tente novamente"
+      "fixErrorsAndRetry": "Há alguns erros, corrija-os e tente novamente",
+      "histogramQueryUnavailable": "Este gráfico ainda não pode ser adicionado. Mude para Logs, execute a pesquisa e depois adicione-o a partir de Visualizar."
     },
     "buildQueryPage": {
       "validationErrors": "Há alguns erros, corrija-os e tente novamente",
@@ -22825,7 +22913,7 @@
       "noFunctionDefinition": "Nenhuma definição de função encontrada.",
       "noStreamSaveView": "Nenhum stream disponível para guardar a visualização.",
       "viewAppliedSuccess": "Visualização {name} aplicada com sucesso.",
-      "viewAppliedRangeShortened": "Vista {name} aplicada. O intervalo de tempo foi reduzido para as últimas {hours} horas do intervalo guardado, o intervalo máximo de consulta para este stream.",
+      "viewAppliedRangeShortened": "{name} vista aplicada. O intervalo de tempo foi encurtado para a última {hours} hora do intervalo guardado, o intervalo máximo de consulta para este stream. | {name} vista aplicada. O intervalo de tempo foi encurtado para as últimas {hours} horas do intervalo guardado, o intervalo máximo de consulta para este stream.",
       "errorApplyingSavedView": "Erro ao aplicar a visualização guardada.",
       "provideValidViewName": "Forneça um nome de visualização válido.",
       "errorSavingView": "Erro ao guardar visualização: {e}",
@@ -27326,7 +27414,7 @@
       "containerUnknown": "desconhecido",
       "containerTip": "{name} · {state} · {restarts} reinicializações · {image}",
       "viewMap": "Mapa",
-      "viewDependencies": "Dependências",
+      "viewDependencies": "Fluxos eBPF",
       "viewNodes": "Nós",
       "viewPods": "Pods",
       "viewDeployments": "Deployments",
@@ -27638,7 +27726,7 @@
       "drawerRevisions": "Revisões de implementação",
       "drawerJobs": "Jobs",
       "mapTitle": "Mapa",
-      "depsTitle": "Dependências",
+      "depsTitle": "Fluxos eBPF",
       "depsCount": "{count} ligação | {count} ligações",
       "depsSearch": "Pesquisar cargas de trabalho",
       "depsShowSystem": "Namespaces de sistema",
@@ -31183,7 +31271,9 @@
         "analyzed": "Análise concluída",
         "analysisFailed": "Análise interrompida",
         "by": "por {user}",
-        "now": "Agora"
+        "now": "Agora",
+        "analyzedRuns": "Análise concluída · {count} execução | Análise concluída · {count} execuções",
+        "runsFirstLast": "primeira às {first}, última às {last}"
       },
       "unfold": {
         "back": "A enviar dados novamente",
@@ -31223,7 +31313,8 @@
         "irregular": "{stream} é demasiado irregular para ter um nível habitual.",
         "noData": "O AutoObserve ainda não tem histórico de {stream}, por isso não tem nível habitual.",
         "approximate": "O nível habitual é aproximado: falta parte do seu histórico."
-      }
+      },
+      "copyId": "Copiar ID"
     }
   },
   "autoobserveLive": {
@@ -31393,7 +31484,8 @@
         "alertNotifyFailedNoCounts": "{monitor} disparou e as suas notificações falharam.",
         "alertStreamGone": "{monitor} continua a falhar porque o seu stream não existe",
         "alertFieldGone": "{monitor} continua a falhar porque um campo que utiliza não existe",
-        "other": "Encontrei algo que esta página ainda não consegue mostrar"
+        "other": "Encontrei algo que esta página ainda não consegue mostrar",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31408,7 +31500,7 @@
       "neverFired": "Nunca disparou",
       "lastFired": "Último disparo {time}",
       "accept": "Aceitar",
-      "dismiss": "Dispensar…",
+      "dismiss": "Ignorar",
       "accepted": "Aceite nesta pré-visualização; nada foi enviado",
       "dismissed": "Dispensada nesta pré-visualização; nada foi enviado",
       "loading": "A carregar sugestões",
@@ -34401,7 +34493,7 @@
     "actions": {
       "openInLogs": "Abrir em Logs",
       "openInCalibration": "Abrir na Calibração de alertas",
-      "dismiss": "Dispensar…"
+      "dismiss": "Ignorar"
     },
     "note": {
       "reviewQuery": "Abre o editor de alertas na consulta. Nada é guardado até guardar.",
@@ -34701,7 +34793,7 @@
       "openInCalibration": "Abrir em Calibração de alertas",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Perguntar aos administradores",
-      "dismiss": "Ignorar…",
+      "dismiss": "Ignorar",
       "markIntendedReport": "Marcar como relatório intencional",
       "reviewAndMarkIntendedReports": "Rever e marcar como relatórios intencionais",
       "undo": "Desfazer",
@@ -35754,6 +35846,7 @@
     "offline": "Sem ligação. As visitas recentes continuam disponíveis.",
     "sourceUnavailable": "Este tipo de recurso está indisponível",
     "emptyHelp": "Introduza um nome ou ID para pesquisar",
+    "askAutobot": "Perguntar ao @:{'brand.autobot'}: {question}",
     "globalShortcut": "Abrir pesquisa global",
     "trigger": "Pesquisar ou ir para…",
     "allTypes": "Todos",
@@ -35878,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
       "docs": "Como funcionam os conjuntos de ferramentas",
+      "addToolset": "Adicionar um conjunto de ferramentas",
       "chooseOne": "Escolha pelo menos um MCP.",
       "upTo": "Até {mcps}",
       "noneYouCanUse": "Não há MCPs que possa utilizar. Peça acesso a um administrador em IAM › Funções.",
@@ -36284,6 +36378,7 @@
     "greeting": "O que devemos investigar?",
     "greetingNamed": "O que devemos investigar, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Sou o {product}. Consigo rastrear um alerta, um incidente ou um pico de erros até à respetiva causa nos seus logs, traces e métricas.",
     "placeholder": "Descreva o que correu mal ou cole uma ligação de alerta ou incidente",
     "cards": {
       "whyAlertFired": {
@@ -36331,6 +36426,8 @@
       "undoUnconfirmed": "O pedido de desfazer foi enviado, mas não foi possível confirmar o resultado.",
       "undoing": "A desfazer…",
       "undone": "Desfeito · {name} restaurado",
+      "undoneCreate": "Desfeito · {name} eliminado",
+      "undoneMark": "Desfeito",
       "you": "você"
     },
     "announce": {
@@ -36481,8 +36578,19 @@
         "tool": "Sempre para {tool}"
       },
       "seconds": "{count} segundo | {count} segundos",
+      "summary": {
+        "after": "Depois",
+        "disabled": "Desativado",
+        "enabled": "Ativado",
+        "gone": "Desaparece para todos em {org}; não pode ser anulado",
+        "goneNoOrg": "Desaparece para todos; não pode ser anulado",
+        "now": "Agora",
+        "object": "{entity} {name}",
+        "what": "O quê"
+      },
       "verb": {
         "create": "Criar {entity}",
+        "delete": "Eliminar {entity}",
         "pause": "Pausar {entity}",
         "resume": "Retomar {entity}",
         "update": "Atualizar {entity}"
@@ -36619,9 +36727,10 @@
     },
     "claim": {
       "name": "Evidência {n}, {step}",
-      "notAvailable": "Evidência não disponível nesta vista",
-      "citation": "Citação {n}, consulta {n}, {rows}",
-      "range": "Citações {from} a {to}"
+      "sourceName": "Fonte {n}: {title}",
+      "sourceRange": "Fontes {from} a {to}",
+      "sources": "Fontes",
+      "sourcesCount": "Fontes ({count})"
     },
     "client": {
       "copyManually": "Não foi possível copiar. Selecione o texto e copie-o.",
@@ -36650,7 +36759,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agentes"
+          "agents": "Agentes",
+          "page": "Nesta página",
+          "recent": "Recentes"
         },
         "kind": {
           "alerts": "alertas",
@@ -36658,7 +36769,6 @@
           "pipelines": "pipelines",
           "streams": "streams"
         },
-        "noAccess": "Sem acesso a {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Hora da página",
         "retry": "Não foi possível carregar {kind} · Tentar novamente",
@@ -36704,6 +36814,8 @@
       "followUpAt": "Faça uma pergunta de seguimento · {'@'} para adicionar contexto",
       "queued": "{count} em fila",
       "promptCap": "Limite de mensagens atingido · {max} caracteres",
+      "promptCount": "{count} de {max} caracteres",
+      "promptOver": "{over} carácter a mais. Encurte-a para enviar. | {over} caracteres a mais. Encurte-a para enviar.",
       "queuedEdit": "Editar",
       "steerPlaceholder": "Orientar esta execução",
       "strip": {
@@ -36724,8 +36836,11 @@
         "busyFor": "Ocupado · envie novamente em {s} s",
         "pasteInline": "Colar na mensagem",
         "runningQueues": "Resposta em curso · Enter adiciona à fila",
-        "escToStop": "Prima Esc novamente para parar"
+        "escToStop": "Prima Esc novamente para parar",
+        "editing": "A editar a mensagem {n}"
       },
+      "editHelper": "A editar a mensagem {n}. Enviar adiciona-a como uma nova mensagem e Cancelar recupera o seu rascunho.",
+      "queueLabel": "Colocar mensagem em fila",
       "queuedSentence": "A sua próxima mensagem é enviada quando esta resposta terminar.",
       "queuedAlreadySentence": "Já existe uma mensagem em fila.",
       "queue": {
@@ -36959,6 +37074,7 @@
       "addLogRow": "Adicionar linha de log ao chat",
       "addPanel": "Adicionar painel ao chat",
       "addPreviewRow": "Adicionar linha de pré-visualização ao chat",
+      "addQuery": "Adicionar consulta ao chat",
       "addRecord": "Adicionar linha de log ao chat",
       "addSeries": "Adicionar série ao chat",
       "addSpan": "Adicionar span ao chat",
@@ -37011,6 +37127,7 @@
       "title": {
         "dependency": "Dependência · {name}",
         "emptyResult": "Sem resultados · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configurar ingestão",
         "setUpTracing": "Configurar tracing"
       },
@@ -37453,7 +37570,7 @@
       "announceFailed": "Resposta falhou: {title}.",
       "announceNeedsYou": "{product} precisa de si: {title}.",
       "announceReady": "Resposta pronta: {title}.",
-      "announceWorkingElsewhere": "A responder noutro separador: {title}.",
+      "announceWorkingElsewhere": "A responder noutra sessão: {title}.",
       "answeringName": "{product}, a responder",
       "answeringNameOpen": "{product}, a responder, aberto",
       "enterpriseName": "{product}, funcionalidade Enterprise e Cloud",
@@ -37530,7 +37647,7 @@
       "deleted": "Conversa eliminada",
       "details": "Detalhes",
       "download": "Transferir",
-      "exportMarkdown": "Exportar Markdown",
+      "downloadAs": "Transferir {format}",
       "downloadAll": "Transferir tudo",
       "downloadFailed": "Não foi possível preparar a transferência",
       "downloaded": "Transferido",
@@ -37730,6 +37847,7 @@
       "firstVersion": "Esta é a primeira versão",
       "imageRemoved": "Imagem de um site externo removida",
       "latestVersion": "Esta é a versão mais recente",
+      "loadingAnswer": "A carregar resposta",
       "meta": "{who} · {time}",
       "more": "Mais ações",
       "nextVersion": "Versão seguinte",
@@ -37737,6 +37855,8 @@
       "openImage": "Abrir imagem {name}",
       "previousVersion": "Versão anterior",
       "regenerate": "Regenerar",
+      "showLess": "Mostrar menos",
+      "showMore": "Mostrar mais",
       "tableName": "Tabela",
       "versionName": "Versão {n} de {count}",
       "versionOf": "{n} de {count}",
@@ -37753,7 +37873,18 @@
       "branchTitle": "Ramificação de {title}",
       "branchedFrom": "Ramificado a partir de",
       "branchFailed": "Não foi possível ramificar esta conversa",
-      "newTag": "Novo"
+      "newTag": "Novo",
+      "helpful": "Útil",
+      "notHelpful": "Não é útil",
+      "notHelpfulBecause": "Não é útil: {reason}",
+      "whatWentWrong": "O que correu mal?",
+      "feedbackFailed": "Não foi possível guardar o seu feedback. Tente novamente.",
+      "feedbackReason": {
+        "wrongData": "Dados errados",
+        "wrongQuery": "Consulta errada",
+        "tooSlow": "Demasiado lento",
+        "other": "Outro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37826,7 +37957,8 @@
       "run": "Executar",
       "running": "Em execução… · {n} s",
       "stop": "Parar",
-      "openAll": "Abrir em {explorer} para todos ({count})"
+      "openAll": "Abrir em {explorer} para todos ({count})",
+      "openRange": "Abrir em {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37904,6 +38036,7 @@
       "managerTitle": "Links partilhados",
       "never": "Nunca",
       "noStoredMessages": "Esta conversa ainda não tem mensagens guardadas, pelo que não pode ser partilhada.",
+      "turnedOffForOrg": "A sua organização desativou este tipo de ligação.",
       "notSavedBlocked": "A resposta mais recente desta conversa não está guardada, pelo que ainda não pode ser partilhada.",
       "nothingToShare": "Envie primeiro uma mensagem",
       "offline": "Está offline",
@@ -38006,8 +38139,8 @@
       "updated": "Atualizado com novas mensagens"
     },
     "shell": {
-      "answeringElsewhere": "A responder noutro separador",
-      "answeringElsewherePolling": "Ainda a responder noutro separador",
+      "answeringElsewhere": "A responder noutra sessão",
+      "answeringElsewherePolling": "Ainda a responder noutra sessão",
       "answeringHerePolling": "Ainda a responder",
       "approvalElsewhere": "A aguardar a sua aprovação noutro separador",
       "approvalNotAnswerableHere": "A aguardar a sua aprovação noutro separador",
@@ -38168,7 +38301,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} passo | {count} passos",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas"
+      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas",
+      "work": {
+        "listed": "listou streams",
+        "schema": "leu o esquema de {stream}",
+        "schemas": "leu {count} esquema | leu {count} esquemas",
+        "queries": "executou {count} consulta | executou {count} consultas",
+        "commands": "executou {count} comando | executou {count} comandos",
+        "changes": "fez {count} alteração | fez {count} alterações",
+        "tools": "usou {count} ferramenta | usou {count} ferramentas",
+        "failed": "{count} passo falhou | {count} passos falharam"
+      }
     },
     "strip": {
       "review": "Pedido de revisão",
@@ -38176,7 +38319,6 @@
       "reviewLabel": "Rever"
     },
     "thread": {
-      "delete": "Eliminar conversa",
       "download": "Transferir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38192,7 +38334,6 @@
       "windowsFull": "Feche uma conversa para iniciar outra",
       "newChatTitle": "Nova conversa",
       "notSaved": "Não guardada",
-      "pin": "Afixar",
       "rename": "Renomear",
       "renameFailed": "Não foi possível mudar o nome da conversa",
       "renameLabel": "Título da conversa",
@@ -38201,7 +38342,6 @@
       "thisChat": "Esta conversa",
       "renaming": "A alterar o nome…",
       "titleCounter": "{count}/200",
-      "unpin": "Desafixar",
       "allChats": "Todas as conversas",
       "moreChats": "mais {count}",
       "noOtherChats": "Ainda não existem outras conversas",
@@ -38320,7 +38460,7 @@
       "done": "Concluído",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "A responder noutro separador",
+      "elsewhere": "A responder noutra sessão",
       "messageRestored": "A sua mensagem foi restaurada",
       "moreRunning": "{label} e mais {count}",
       "noResponse": "Sem resposta há {n} s",
@@ -38358,7 +38498,8 @@
       "dataAge": "Dados de há {age}",
       "rerun": "Executar novamente",
       "stoppedAfter": "Parado após {n} passo, incompleto | Parado após {n} passos, incompleto",
-      "stoppedIncomplete": "Parado, incompleto"
+      "stoppedIncomplete": "Parado, incompleto",
+      "stoppedElsewhere": "Parado noutra sessão"
     },
     "voice": {
       "allowTitle": "Permitir o microfone",
@@ -38412,6 +38553,7 @@
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
         "askInWindow": "Perguntar numa janela flutuante"
       },
@@ -38616,6 +38758,7 @@
       "summary": "Prompt de resumo",
       "full": "Conversa completa",
       "generating": "A gerar resumo…",
+      "preparing": "A preparar a conversa…",
       "partial": "Resumidas as últimas {used} de {total} interações",
       "partialCut": "Foi resumida parte do turno mais recente; é demasiado longo para ser incluído na íntegra",
       "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
@@ -38644,7 +38787,8 @@
       "incident": "Incidente",
       "details": "Detalhes",
       "repeated": "×{count}",
-      "repeatedName": "{count} vezes seguidas"
+      "repeatedName": "{count} vezes seguidas",
+      "noSteps": "Sem passos para esta resposta"
     }
   },
   "llmObservability": {
@@ -39171,454 +39315,6 @@
       }
     }
   },
-  "secrets": {
-    "title": "Segredos e variáveis",
-    "navDesc": "Credenciais e valores que os destinos, as verificações e os conjuntos de ferramentas usam por nome",
-    "newSecret": "Novo segredo",
-    "newVariable": "Nova variável",
-    "tabSecrets": "Segredos",
-    "tabVariables": "Variáveis",
-    "backends": {
-      "title": "Backends",
-      "connectBackend": "Ligar backend",
-      "emptyTitle": "Manter os valores no seu próprio armazenamento",
-      "emptyDesc": "O OpenObserve guarda um ponteiro e obtém o valor quando é necessário. Nada é copiado.",
-      "providerHint": "Credencial estática até a identidade na cloud estar disponível",
-      "laterRelease": "Disponível numa versão futura",
-      "staticBadge": "Credencial estática",
-      "notSecret": "Não é segredo",
-      "colProvider": "Fornecedor",
-      "colSignIn": "Autenticação",
-      "colStatus": "Estado",
-      "colSecrets": "Segredos",
-      "providers": {
-        "aws": "AWS Secrets Manager",
-        "gcp": "GCP Secret Manager",
-        "azure": "Azure Key Vault"
-      },
-      "status": {
-        "ready": "Pronto",
-        "pending": "Teste pendente"
-      },
-      "signIn": {
-        "accessKey": "Chave de acesso",
-        "serviceAccountKey": "Chave da conta de serviço",
-        "clientSecret": "Segredo do cliente",
-        "identity": "Identidade OpenObserve"
-      },
-      "partitions": {
-        "aws": "AWS",
-        "awsCn": "AWS China"
-      },
-      "clouds": {
-        "global": "Global",
-        "usGov": "US Gov",
-        "china": "China"
-      },
-      "form": {
-        "connect": "Ligar {provider}",
-        "name": "Nome",
-        "nameInvalid": "Utilize letras minúsculas, dígitos, - ou _ (até 128 caracteres).",
-        "signIn": "Método de início de sessão",
-        "region": "Região",
-        "regionInvalid": "Introduza uma região AWS, por exemplo us-east-1.",
-        "partition": "Partição",
-        "account": "ID da conta",
-        "accountInvalid": "Introduza o ID de conta AWS de 12 dígitos.",
-        "accessKeyId": "ID da chave de acesso",
-        "secretAccessKey": "Chave de acesso secreta",
-        "projectId": "ID do projeto",
-        "keyFile": "Chave da conta de serviço",
-        "keyFilePlaceholder": "Cole o ficheiro de chave (JSON)",
-        "tenantId": "ID do inquilino",
-        "tenantHint": "GUID ou domínio.",
-        "tenantInvalid": "Introduza um GUID de inquilino ou um nome de domínio.",
-        "cloud": "Nuvem",
-        "clientId": "ID do cliente",
-        "clientSecret": "Segredo do cliente",
-        "vaultUrl": "URL do cofre",
-        "vaultCloudMismatch": "Este cofre está noutra nuvem Azure diferente da escolhida. azure_cloud_mismatch",
-        "credentialPlaceholder": "Cole a chave",
-        "credentialRequired": "Introduza a credencial.",
-        "credentialHint": "Armazenada encriptada, nunca será mostrada novamente.",
-        "gcpTokenEndpointIgnored": "Armazenada encriptada, nunca será mostrada novamente. O endpoint de token da chave é ignorado; o OpenObserve utiliza sempre o da Google.",
-        "prefixes": "Prefixos de caminho permitidos",
-        "prefixesHint": "O OpenObserve só pode ler segredos sob estes prefixos.",
-        "prefixRequired": "Adicione pelo menos um prefixo.",
-        "required": "Obrigatório.",
-        "saved": "Guardado {name}. Execute Testar ligação: o backend só serve depois de esta passar.",
-        "failed": "Não foi possível guardar o backend"
-      },
-      "test": {
-        "title": "Testar ligação",
-        "locator": "Segredo de teste",
-        "locatorHint": "Tem de estar sob um prefixo permitido. GCP: projects/…/secrets/…/versions/…; Azure: nome do segredo.",
-        "run": "Testar ligação",
-        "passed": "Passou",
-        "failed": "Falhou",
-        "servesAfter": "Só é mostrado o código de resultado; o valor nunca."
-      },
-      "identity": {
-        "title": "Confie no OpenObserve na sua conta",
-        "roles": "Funções do OpenObserve",
-        "current": "Atual",
-        "next": "Seguinte",
-        "externalId": "ID externo",
-        "rotationPending": "Rotação pendente. Confie em ambas as funções até todos os backends passarem em Testar ligação."
-      }
-    },
-    "fgaOffBanner": "O acesso detalhado (OpenFGA) está desativado. Apenas os administradores da organização podem criar, utilizar ou gerir segredos.",
-    "prescanBanner": "{count} campo de consumidor contém texto de referência a segredo ou variável que nunca foi associado. Falha até ser guardado novamente. | {count} campos de consumidor contêm texto de referência a segredo ou variável que nunca foi associado. Falham até serem guardados novamente.",
-    "prescanRow": "{type} {name} · {field} · {token}",
-    "view": "Ver",
-    "hide": "Ocultar",
-    "searchPlaceholder": "Pesquisar por nome",
-    "showDeleted": "Mostrar eliminados",
-    "emptyTitle": "Ainda não existem segredos",
-    "emptyVariablesTitle": "Ainda não existem variáveis",
-    "emptyHiddenTitle": "Nenhum segredo visível para si",
-    "emptyHiddenVariablesTitle": "Nenhuma variável visível para si",
-    "emptyDescNoCreate": "Os segredos e variáveis a que não tem acesso estão ocultos. Peça a um administrador da organização acesso ou permissão de criação.",
-    "emptyDesc": "Guarde uma credencial uma vez e utilize-a pelo nome em destinos, verificações e conjuntos de ferramentas. Os valores são apenas de escrita: depois de guardados, ninguém os consegue ler, nem mesmo os administradores.",
-    "emptyDescFgaOff": "Guarde uma credencial uma vez e utilize-a pelo nome em destinos, verificações e conjuntos de ferramentas.",
-    "sourceLocal": "Local",
-    "sourceExternal": "Externo",
-    "sourceMixed": "Local e externo",
-    "external": {
-      "source": "Origem do valor",
-      "backend": "Backend",
-      "locator": "Caminho do segredo",
-      "locatorHint": "Onde o backend guarda o valor. Tem de estar sob um dos prefixos permitidos do backend.",
-      "version": "Versão",
-      "latest": "Mais recente",
-      "stage": "Fase",
-      "versionId": "ID da versão",
-      "jsonKey": "Chave JSON",
-      "jsonKeyHint": "Deixe em branco para utilizar o valor completo.",
-      "backendRequired": "Escolha um backend.",
-      "locatorRequired": "Introduza o caminho do segredo.",
-      "versionRequired": "Introduza a fase ou o ID da versão."
-    },
-    "colName": "Nome",
-    "colAllowedFor": "Permitido para",
-    "colValues": "Valores",
-    "colValue": "Valor",
-    "colHostPin": "Fixação ao host",
-    "colInUse": "Em utilização",
-    "colActions": "Ações",
-    "orgEnv": "Org.",
-    "envUnset": "{env} não definido",
-    "consumerTypes": {
-      "alertDestination": "Destino de alerta",
-      "pipelineDestination": "Destino de pipeline",
-      "syntheticsCheck": "Verificação de sintéticos",
-      "aiToolset": "Conjunto de ferramentas de IA"
-    },
-    "allowedAll": {
-      "alertDestination": "Todos os destinos de alerta",
-      "pipelineDestination": "Todos os destinos de pipeline",
-      "syntheticsCheck": "Todas as verificações de sintéticos",
-      "aiToolset": "Todos os conjuntos de ferramentas de IA"
-    },
-    "allowedCount": {
-      "alertDestination": "{count} destino de alerta | {count} destinos de alerta",
-      "pipelineDestination": "{count} destino de pipeline | {count} destinos de pipeline",
-      "syntheticsCheck": "{count} verificação de sintéticos | {count} verificações de sintéticos",
-      "aiToolset": "{count} conjunto de ferramentas de IA | {count} conjuntos de ferramentas de IA"
-    },
-    "badges": {
-      "notPinned": "Não fixado · ainda não pode ser utilizado",
-      "legacyNoPin": "Legado · sem fixação",
-      "anyHost": "Qualquer host",
-      "privateLocations": "Localizações privadas",
-      "privateLocationsLegacy": "Localizações privadas · legado",
-      "deleted": "Eliminado",
-      "conflict": "Conflito",
-      "reason": "Motivo: {reason}"
-    },
-    "none": "nenhum",
-    "drawer": {
-      "values": "Valores",
-      "policy": "Quem o pode utilizar",
-      "usage": "Utilização",
-      "audit": "Auditoria",
-      "more": "Mais ações",
-      "subtitleSecret": "Segredo · id {id}",
-      "subtitleVariable": "Variável · id {id}",
-      "access": "Acesso"
-    },
-    "values": {
-      "setBy": "Definido · atualizado {when} por {who}",
-      "setNoDetail": "Definido",
-      "usesOrg": "Utiliza o valor da organização",
-      "notSet": "Não definido",
-      "replace": "Substituir",
-      "addValue": "Adicionar valor",
-      "setValue": "Definir valor",
-      "removeOverride": "Remover substituição",
-      "newOrgValue": "Novo valor da organização",
-      "newEnvValue": "Novo valor de {env}",
-      "typeNewValue": "Introduza o novo valor",
-      "writeOnlyHint": "Apenas de escrita. Ninguém o pode ler depois de guardar, incluindo os administradores.",
-      "valueRequired": "Introduza um valor",
-      "addOverride": "Adicionar substituição",
-      "pickEnv": "Escolha um ambiente",
-      "envHint": "Apenas as verificações sintéticas utilizam valores de ambiente; os restantes consumidores utilizam o valor da organização.",
-      "saved": "Valor guardado. O próximo envio utiliza-o.",
-      "saveFailed": "Não foi possível guardar o valor"
-    },
-    "policy": {
-      "modeAll": "Todos deste tipo",
-      "modeSelected": "Apenas os selecionados",
-      "pickConsumers": "Escolher consumidores",
-      "consumerGone": "Consumidor eliminado ({id})",
-      "pickOneType": "Escolha pelo menos um tipo de consumidor",
-      "pickOneConsumer": "Adicione pelo menos um consumidor ou permita todos deste tipo",
-      "hostPin": "Fixação de host",
-      "onlyTheseHosts": "Apenas estes hosts",
-      "allowAnyHost": "Permitir qualquer host",
-      "hostsPlaceholder": "Adicione um host, host:port ou *.suffix",
-      "hostsHint": "Um host, host:port ou *.suffix, através de https (porta 443, salvo indicação em contrário). Não é permitido um * isolado. Todos os pedidos em que este segredo é utilizado têm de ter como destino um host fixado.",
-      "hostsRequired": "Adicione pelo menos um host",
-      "hostInvalid": "Um host não pode ser um * isolado nem conter espaços",
-      "reason": "Motivo",
-      "reasonHint": "Guardado com o seu nome e a hora, apresentado junto ao distintivo e registado no registo de auditoria.",
-      "reasonRequired": "Indique um motivo",
-      "anyHostWarning": "Qualquer host para o qual um consumidor aponte pode receber este segredo. Apenas os detentores de acesso de gestão o podem definir ou associar a um consumidor, e é auditado.",
-      "redirectsRefused": "Os redirecionamentos são recusados com qualquer configuração de fixação de host.",
-      "privateLocations": "Permitir que as verificações em localizações privadas utilizem este segredo",
-      "privateLocationsHint": "Um agente executado pelo cliente recebe o valor. Cada resolução aí é auditada.",
-      "privateLocationsLegacy": "As verificações em localizações privadas que leem este segredo antes da atualização continuam a ser executadas; novas associações aí são recusadas até que esta opção esteja ativa.",
-      "nowFailing": "{count} consumidor falhará após esta alteração: {names}. | {count} consumidores falharão após esta alteração: {names}.",
-      "saveAnyway": "Guardar mesmo assim",
-      "needsManageAccess": "Requer acesso de gestão",
-      "saved": "Política guardada. Aplica-se ao próximo envio.",
-      "saveFailed": "Não foi possível guardar a política"
-    },
-    "usage": {
-      "anyHostBanner": "Qualquer host. Motivo: {reason}",
-      "privateLocationsBanner": "Localizações privadas permitidas. Motivo: {reason}",
-      "emptyTitle": "Ainda não utilizado",
-      "emptyDesc": "Os destinos, verificações e conjuntos de ferramentas que associam este nome aparecem aqui.",
-      "ok": "OK",
-      "spelledAs": "Escrito {old}, agora {name}"
-    },
-    "audit": {
-      "where": "As escritas de valores, associações, concessões e alterações de política deste segredo ficam no registo de auditoria da organização.",
-      "noValues": "Nenhum evento de auditoria contém um valor. Filtre o stream de auditoria com:"
-    },
-    "create": {
-      "name": "Nome",
-      "nameHint": "Utilizado pelo nome em destinos, verificações e conjuntos de ferramentas. Sensível a maiúsculas e minúsculas.",
-      "nameInvalid": "Utilize letras, dígitos e underscores, começando por uma letra ou underscore",
-      "value": "Valor",
-      "valuePlaceholder": "Cole ou escreva o valor",
-      "description": "Descrição",
-      "whoCanUse": "Quem pode utilizá-lo",
-      "rolesUse": "Funções com utilização",
-      "rolesManage": "Funções com gestão",
-      "hostsHint": "Obrigatório antes da primeira utilização. Se ficar vazio, o primeiro destino pré-preenche o seu próprio host; até lá, o segredo não pode ser utilizado.",
-      "envHint": "Adicione valores de ambiente depois de guardar.",
-      "createSecret": "Criar segredo",
-      "createVariable": "Criar variável",
-      "created": "Criado {name}",
-      "failed": "Não foi possível criar",
-      "forbidden": "Não pode criar segredos ou variáveis aqui. Peça a um administrador da organização uma concessão de criação.",
-      "fgaOffNotice": "Apenas os administradores da organização podem utilizar segredos enquanto o acesso granular (OpenFGA) estiver desativado."
-    },
-    "lifecycle": {
-      "rename": "Mudar o nome",
-      "delete": "Eliminar",
-      "restore": "Restaurar",
-      "purgeNow": "Eliminar definitivamente agora",
-      "deleteTitle": "Eliminar {name}?",
-      "deleteConfirm": "Eliminar",
-      "deleteInUse": "Estes consumidores deixam de enviar imediatamente:",
-      "deleteRestoreHint": "Pode restaurá-lo durante 30 dias. O nome fica reservado até ser eliminado definitivamente.",
-      "deleteForce": "Eliminar mesmo que {count} consumidor o utilize | Eliminar mesmo que {count} consumidores o utilizem",
-      "deleteForceRequired": "Confirme que os consumidores vão falhar",
-      "deleted": "Eliminado {name}",
-      "deleteFailed": "Não foi possível eliminar",
-      "deletedBanner": "Eliminado. É eliminado definitivamente após 30 dias; o nome fica reservado até lá. | Eliminado. É eliminado definitivamente após 30 dias; o nome fica reservado até lá. {count} consumidor está a falhar. | Eliminado. É eliminado definitivamente após 30 dias; o nome fica reservado até lá. {count} consumidores estão a falhar.",
-      "restored": "Restaurado {name}",
-      "restoreFailed": "Não foi possível restaurar",
-      "conflictBanner": "Este nome está em conflito. Os envios que o utilizam falham até ser resolvido.",
-      "purgeTitle": "Eliminar definitivamente {name}?",
-      "purgeConfirm": "Eliminar definitivamente",
-      "purgeBody": "Elimina o valor. Não pode ser restaurado; o nome fica livre.",
-      "purgeRecreateHint": "Se alguém criar este nome novamente, será um novo segredo sem acesso, e os consumidores antigos continuam a falhar até alguém os voltar a associar.",
-      "purgeTypeLabel": "Introduza o nome para confirmar",
-      "purgeTypeName": "Introduza o nome exato",
-      "purged": "Purgado {name}",
-      "purgeFailed": "Não foi possível purgá-lo",
-      "renameTitle": "Mudar o nome de {name}",
-      "renameConfirm": "Mudar o nome",
-      "newName": "Novo nome",
-      "renameHint": "As utilizações existentes continuam a funcionar. As novas gravações ou gravações alteradas podem usar {ref} durante 30 dias.",
-      "renameSame": "Escolha um nome diferente",
-      "renamed": "Nome alterado",
-      "renameFailed": "Não foi possível mudar o nome"
-    },
-    "errorCard": {
-      "notSent": "Não enviado: segredo {name}: {reason} Peça a um proprietário do segredo."
-    },
-    "errors": {
-      "pinOverrideReasonRequired": "Permitir qualquer host requer um motivo.",
-      "privateLocationsReasonRequired": "Permitir localizações privadas requer um motivo.",
-      "pinHostsEmpty": "Adicione pelo menos um host à fixação.",
-      "pinEntryInvalid": "Um host fixado não é válido: use um host, host:port ou *.suffix. Um wildcard precisa de um domínio que lhe pertença, não *.com ou *.co.uk.",
-      "nameTaken": "Esse nome já está ocupado ou ainda está reservado.",
-      "nameInvalid": "Esse nome não é válido.",
-      "inUse": "Os consumidores ainda o utilizam.",
-      "notDeleted": "Só um segredo eliminado pode ser purgado. Elimine-o primeiro.",
-      "variableFeedsConsumer": "Esta variável alimenta consumidores que enviam um segredo que não pode utilizar. Peça a alguém com permissão de utilização desse segredo que o altere.",
-      "recoveryExpired": "Já não pode ser restaurado.",
-      "gateClosed": "O armazenamento ainda não está pronto em todos os nós. Tente novamente depois de a atualização terminar.",
-      "storeDisabled": "O armazenamento de segredos não está disponível neste cluster. Peça ajuda a um administrador da organização.",
-      "policyChanged": "Outra pessoa alterou esta política. Reabra-a e tente novamente.",
-      "accessRequired": "Precisa de acesso de gestão a este segredo.",
-      "deleted": "Foi eliminado.",
-      "missing": "Já não existe.",
-      "unbound": "Foi guardado antes de o armazenamento de segredos estar ativado, por isso as suas referências nunca foram vinculadas. Abra-o e guarde-o novamente.",
-      "consumerNotAllowed": "Este consumidor não tem permissão para o utilizar.",
-      "allowedConsumersEmpty": "Escolha pelo menos um tipo de consumidor que possa utilizar este segredo.",
-      "pinMismatch": "O pedido destina-se a um host fora da fixação.",
-      "pinRequired": "Ainda não tem uma fixação de host.",
-      "unset": "Não tem valor.",
-      "deliveryStale": "Um valor não pode ser utilizado neste campo, por exemplo, um valor de cabeçalho com uma quebra de linha, ou o consumidor tem de ser guardado novamente.",
-      "fgaDisabled": "O acesso granular está desativado.",
-      "privateLocationRefused": "Não pode ser enviado para localizações privadas: o proprietário não permitiu que as verificações em localizações privadas o utilizem. Nada foi guardado.",
-      "slotValueRequired": "Não guardado: introduza novamente o valor. Um valor mantido não pode passar para outro campo nem tornar-se legível.",
-      "slotOnHostChange": "Não guardado: o host ou as localizações da verificação foram alterados desde que foram introduzidos os seus valores apenas de escrita. Introduza-os novamente.",
-      "duplicateSlot": "Não guardado: duas entradas partilham um nome. Os nomes dos cabeçalhos e dos cookies têm de ser únicos.",
-      "refNotAllowed": "As referências a segredos e variáveis não podem ser utilizadas neste campo.",
-      "kindMismatch": "Uma referência a variável identifica um segredo. Referencie-o como segredo.",
-      "refsTooLarge": "Um campo contém demasiadas referências a segredos, ou os respetivos valores, em conjunto, são demasiado grandes.",
-      "valueTooLarge": "O valor é demasiado grande. O limite é 64 KiB."
-    },
-    "notReadyBanner": "A funcionalidade Segredos e variáveis está a preparar-se (atualização do cluster em curso). As novas utilizações aguardam até estar disponível.",
-    "refsOffBanner": "O armazenamento de segredos não está ativado neste cluster. Um administrador pode ativá-lo com {flag}.",
-    "superClusterBanner": "O armazenamento de segredos ainda não está disponível em implementações de super-cluster.",
-    "fgaModeMismatchBanner": "Os nós não estão de acordo quanto ao modo de permissão ({permissionMode}). Peça a um administrador que o alinhe.",
-    "access": {
-      "role": "Função",
-      "see": "Ver",
-      "use": "Utilizar",
-      "manage": "Gerir",
-      "manageAccess": "Gerir acesso",
-      "adminsAlways": "Administradores da organização · sempre",
-      "addRole": "Adicionar função",
-      "pickRole": "Escolher uma função",
-      "removeRole": "Remover função",
-      "hint": "Os direitos são atribuídos apenas a funções, nunca a utilizadores individuais. Utilizar não inclui ver. Conceder uma função significa confiar em quem administra os seus membros.",
-      "tooLarge": "Demasiadas alterações de uma só vez. Guarde no máximo {limit} alterações de funções por edição.",
-      "audited": "As alterações são auditadas",
-      "saved": "Acesso guardado",
-      "saveFailed": "Não foi possível guardar o acesso",
-      "unapplied": "Algumas concessões não foram aplicadas: o serviço de permissões não as confirmou. Volte a guardar para tentar novamente.",
-      "changedElsewhere": "Outra pessoa alterou o acesso a este segredo. Recarregue para ver a alteração e depois volte a fazer a sua.",
-      "reload": "Recarregar",
-      "fgaOffHint": "Ative o OpenFGA para conceder direitos por função.",
-      "forbiddenTitle": "Não pode ver quem tem acesso",
-      "forbiddenDesc": "Pergunte a alguém com acesso de gestão a este segredo."
-    },
-    "createGrants": {
-      "title": "Quem pode criar segredos",
-      "hint": "Os criadores não têm direitos sobre o que criam.",
-      "saved": "Acesso de criação guardado",
-      "forbidden": "Apenas os administradores da organização podem alterar quem cria segredos."
-    },
-    "rootStatus": {
-      "title": "Estado do armazenamento de segredos",
-      "navDesc": "Gate, níveis dos nós e migração de cifras para toda a implementação",
-      "rootOnly": "Apenas o root pode ver o estado do armazenamento de segredos.",
-      "gateClosed": "Fechado",
-      "gateWritable": "Gravável",
-      "gateLatched": "Retido",
-      "nodesBehind": "{count} nó tem uma versão mais antiga do que a do armazenamento ou tem as referências desativadas; conclua a atualização antes da migração de encapsulamento. | {count} nós têm uma versão mais antiga do que a do armazenamento ou têm as referências desativadas; conclua a atualização antes da migração de encapsulamento.",
-      "unprefixedRows": "Linhas de cifra sem prefixo",
-      "aesencRows": "Linhas de sistema AESenc",
-      "aesencValue": "{count} · eliminadas pelo arranque final sinalizado",
-      "wrapFloor": "Limiar de encapsulamento",
-      "wrapMigration": "Migração de encapsulamento",
-      "wrapSteps": "1. Atualize todos os nós · 2. Arranque sinalizado · 3. Defina o limiar em todos os nós · 4. Arranque final sinalizado",
-      "node": "Nó",
-      "level": "Nível",
-      "refsEnabled": "Referências ativadas",
-      "fgaMode": "Modo FGA",
-      "yes": "Sim",
-      "no": "Não"
-    },
-    "picker": {
-      "title": "Segredos e variáveis",
-      "open": "Inserir um segredo ou variável",
-      "search": "Pesquisar segredos e variáveis",
-      "secretsHere": "Segredos que pode utilizar aqui",
-      "pinned": "Fixados",
-      "pinOnFirstUse": "Fixar no primeiro uso",
-      "notAllowed": "Não permitido aqui",
-      "notAllowedReason": "A lista de autorizações deste segredo não inclui este consumidor.",
-      "anyHostNeedsManageAccess": "Este segredo pode ir para qualquer host, por isso associá-lo requer acesso de gestão e também a permissão de utilização.",
-      "needsManage": "Requer gestão: o agente recebe este valor em claro.",
-      "hiddenHint": "Alguns segredos podem estar ocultos",
-      "empty": "Não há segredos que possa utilizar aqui",
-      "emptyFgaOff": "Só os administradores da organização podem utilizar segredos enquanto o acesso granular estiver desativado"
-    },
-    "consumer": {
-      "bindCheckFailed": "Não foi possível verificar o segredo selecionado, pelo que nada foi guardado. Tente novamente.",
-      "needsPin": "{name} requer uma fixação de host",
-      "required": "Obrigatório",
-      "pinTo": "Fixar a",
-      "pinSuggested": "Sugerido a partir deste URL. Todos os pedidos em que este segredo seja incluído têm de ser direcionados a um host fixado.",
-      "askToPin": "{name} ainda não tem fixação de host. Peça a um titular de acesso de gestão que o fixe a {hosts}; até lá, esta gravação é recusada.",
-      "thisSecret": "este segredo",
-      "pinRequired": "Não guardado: {name} ainda não tem fixação de host. Peça a um titular de acesso de gestão que o fixe a {hosts}.",
-      "accessRequired": "Não guardado: {name} requer acesso de gestão e também permissão de utilização aqui. Peça a um titular de acesso de gestão ou escolha um segredo fixado.",
-      "pinMismatch": "Não guardado: {name} está fixado a outros hosts. Aponte este URL para um host fixado ou peça a um titular de acesso de gestão que altere a fixação.",
-      "refusedWith": "Não guardado: {name}. {reason}",
-      "saveThenTest": "Guarde e teste em seguida.",
-      "kindMismatch": "Não guardado: {name} é um segredo, não uma variável. Escreva {ref} em vez disso.",
-      "delivered": "Entregue (HTTP {status})",
-      "deliveredNoStatus": "Entregue",
-      "failed": "Falhou: {reason}",
-      "notAllowedYet": "{name} ainda não é permitido aqui",
-      "allowThis": "Permitir utilização aqui",
-      "askToAllow": "{name} não é permitido aqui. Peça a um titular de acesso de gestão que o permita; até lá, esta gravação é recusada."
-    },
-    "colUpdated": "Atualizado",
-    "checkFields": {
-      "secure": "Seguro",
-      "secureOffHint": "Desativar Seguro requer um novo valor.",
-      "keptHint": "Apenas de escrita. Mantido ao guardar, a menos que o substitua.",
-      "keptPlaceholder": "Mantido como está; escreva para substituir",
-      "secureOffNeedsValue": "Escreva um novo valor para desativar Seguro; o valor mantido não pode ficar legível.",
-      "renameNeedsValue": "Escreva novamente o valor para renomear esta variável.",
-      "cookieRenameNeedsValue": "Escreva novamente o valor para alterar o nome ou o domínio deste cookie.",
-      "captureOff": "As capturas de ecrã e os traces estão desativados para verificações que utilizem segredos ou credenciais apenas de escrita.",
-      "urlSecret": "{name} é um segredo. Os segredos não podem ser incluídos num URL, porque os resultados das execuções o mostram. Utilize um cabeçalho. {code}",
-      "urlSecureVariable": "{name} é apenas de escrita. Os valores apenas de escrita não podem ser incluídos num URL, porque os resultados das execuções o mostram. Utilize um cabeçalho. {code}",
-      "urlSecretBrowser": "{name} é um segredo. Os segredos não podem ser incluídos num URL, porque os resultados das execuções o mostram. Coloque-o num valor de passo ou num cookie. {code}",
-      "urlSecureVariableBrowser": "{name} é apenas de escrita. Os valores apenas de escrita não podem ser incluídos num URL, porque os resultados das execuções o mostram. Coloque-os num valor de passo ou num cookie. {code}",
-      "browserSecrets": "Segredos do navegador",
-      "removeBrowserSecret": "Remover segredo do navegador {name}",
-      "cookieSecureAlways": "Sempre ativo para um cookie com um segredo"
-    },
-    "runner": {
-      "noticeWithDeadline": "Agentes que vão deixar de funcionar: {agents} não tem runner_contract=1, pelo que não consegue executar verificações que utilizem segredos ou palavras-passe, tokens e cookies guardados. Atualize para {version} ou uma versão posterior até {deadline}. As suas outras verificações continuam a ser executadas. | Agentes que vão deixar de funcionar: {agents} não têm runner_contract=1, pelo que não conseguem executar verificações que utilizem segredos ou palavras-passe, tokens e cookies guardados. Atualize para {version} ou uma versão posterior até {deadline}. As suas outras verificações continuam a ser executadas.",
-      "notice": "Agentes que vão deixar de funcionar: {agents} não tem runner_contract=1, pelo que não consegue executar verificações que utilizem segredos ou palavras-passe, tokens e cookies guardados. Atualize para {version} ou uma versão posterior. As suas outras verificações continuam a ser executadas. | Agentes que vão deixar de funcionar: {agents} não têm runner_contract=1, pelo que não conseguem executar verificações que utilizem segredos ou palavras-passe, tokens e cookies guardados. Atualize para {version} ou uma versão posterior. As suas outras verificações continuam a ser executadas.",
-      "publicNotice": "As localizações públicas deixarão de executar verificações com credenciais incorporadas até que os runners públicos sejam atualizados para {version} ou uma versão posterior. As localizações privadas não são afetadas.",
-      "publicNoticeWithDeadline": "As localizações públicas deixarão de executar verificações com credenciais incorporadas após {deadline}, até que os runners públicos sejam atualizados para {version} ou uma versão posterior. As localizações privadas não são afetadas.",
-      "tokenLabel": "Token de agente",
-      "insertToken": "Inserir token",
-      "newToken": "Novo token",
-      "shownFor": "O token aparece no comando durante 30 segundos. Cada visualização fica registada no registo de auditoria.",
-      "askAdmin": "Peça um token de agente a um administrador da organização (Definições › Sintéticos › Tokens de agente).",
-      "rotateRequired": "Rotação necessária",
-      "rotateHint": "Este token foi criado antes de os tokens de agente passarem a ser exclusivos de administradores. Proceda à rotação do token em Tokens de agente e instale o novo token no agente.",
-      "rotateBanner": "{count} token de agente foi criado antes de os tokens de agente passarem a ser exclusivos de administradores. Assim que os segredos forem ativados, os agentes que o utilizem não conseguem executar verificações com segredos ou credenciais apenas de escrita. Proceda à rotação do token e atualize os respetivos agentes. | {count} tokens de agente foram criados antes de os tokens de agente passarem a ser exclusivos de administradores. Assim que os segredos forem ativados, os agentes que os utilizem não conseguem executar verificações com segredos ou credenciais apenas de escrita. Proceda à rotação de cada token e atualize os respetivos agentes.",
-      "viewFailed": "Não foi possível mostrar o token"
-    }
-  },
   "drillDown": {
     "atLeast": "≥ {value}",
     "atMost": "≤ {value}",
@@ -39794,7 +39490,7 @@
     "revokeAll": "Revogar todas as ligações",
     "revokeAllOk": "Revogar todas",
     "revokeAllConfirm": "Revogar todas as ligações MCP em {org}? As pessoas terão de voltar a ligar as suas aplicações para continuarem a utilizá-las. Isto aplica-se a todas as regiões.",
-    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens de acesso e as sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens das aplicações deixam de funcionar de imediato; os tokens de conta de serviço e as sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
     "revokeAllFailed": "Não foi possível revogar as ligações. Tente novamente.",
     "myApps": {
       "menuItem": "Aplicações ligadas",
@@ -39838,7 +39534,7 @@
     },
     "policy": {
       "mcpAccess": "Acesso MCP",
-      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de acesso deixam de funcionar com MCP nesta organização. As sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de conta de serviço deixam de funcionar com MCP nesta organização. As sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
       "mcpAccessIsOff": "O MCP está desativado para esta organização.",
       "localApps": "Aplicações nos computadores das pessoas",
       "localAppsOff": "Desativado: as aplicações em execução nos computadores das pessoas, como os agentes de programação, não conseguem ligar-se.",

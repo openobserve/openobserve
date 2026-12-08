@@ -41,7 +41,8 @@
     </template>
     <O2AIContextAddBtn
       v-if="!hideAi && doorShown"
-      @send-to-ai-chat="addDoorToChat(fieldDoor(), userOrgKey, toolbarCell())"
+      :label="t('assistant.entry.addField')"
+      @send-to-ai-chat="addFieldToChat"
       class="size-6! border border-solid border-white"
       :imageHeight="'14'"
       :imageWidth="'14'"
@@ -124,7 +125,7 @@ const cellValue = computed(() =>
 
 const { t } = useI18nTyped();
 
-const emit = defineEmits(["copy", "addSearchTerm", "addFieldToTable"]);
+const emit = defineEmits(["copy", "addSearchTerm", "addFieldToTable", "addToChat"]);
 
 const copyLogToClipboard = (value: any) => {
   if (props.copyInPlace) {
@@ -161,6 +162,12 @@ const fieldDoor = () => ({
     props.row,
   ),
 });
+
+// Emitted after the add, which reads the focused control first; the host may then close its toolbar.
+const addFieldToChat = () => {
+  void addDoorToChat(fieldDoor(), userOrgKey, toolbarCell());
+  emit("addToChat");
+};
 
 const isStreamField = computed(() =>
   isFilterableLogField(props.column.id, props.selectedStreamFields),

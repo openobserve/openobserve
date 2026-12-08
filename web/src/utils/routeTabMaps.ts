@@ -82,6 +82,7 @@ const ROUTE_TAB_MAPS: Record<string, Record<string, string>> = {
     ingestFromLinux: "ingestFromLinux",
     ingestFromMacOS: "ingestFromMacOS",
     ingestFromGpu: "ingestFromGpu",
+    ingestFromVmware: "ingestFromVmware",
     AWSConfig: "AWSConfig",
     GCPConfig: "GCPConfig",
     AzureConfig: "AzureConfig",
