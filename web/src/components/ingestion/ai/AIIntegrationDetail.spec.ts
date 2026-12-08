@@ -23,6 +23,7 @@ vi.mock("./content", async () => ({
   aiCardContentReady: (await import("vue")).ref(true),
   loadAICardContent: () => contentLoad.run(),
   getAICardRaw: (slug: string) => {
+    if (slug === "agno" && mocks.raw) return mocks.raw;
     if (slug === "langchain") return "# LangChain\n\nbody";
     if (slug === "openai")
       return "# OpenAI — Data Sources UI panel content\n\n## Card metadata\n\n| Field | Value |\n|---|---|\n| Display name | OpenAI |\n";
@@ -30,7 +31,7 @@ vi.mock("./content", async () => ({
   },
 }));
 
-const mocks = vi.hoisted(() => ({ richFor: "" as string, ready: true }));
+const mocks = vi.hoisted(() => ({ richFor: "" as string, ready: true, raw: "" }));
 
 vi.mock("@/composables/useOrgCredential", async () => {
   const { computed } = await import("vue");
@@ -242,8 +243,9 @@ describe("AIIntegrationDetail", () => {
   });
 
   describe("ingest token state of the rich card", () => {
-    const mountRich = (ready: boolean, passcode: string) => {
+    const mountRich = (ready: boolean, passcode: string, raw = "curl {token}") => {
       mocks.richFor = "agno";
+      mocks.raw = raw;
       mocks.ready = ready;
       store.state.organizationData = {
         ...store.state.organizationData,
@@ -268,6 +270,7 @@ describe("AIIntegrationDetail", () => {
 
     afterEach(() => {
       mocks.richFor = "";
+      mocks.raw = "";
       mocks.ready = true;
     });
 
@@ -278,6 +281,11 @@ describe("AIIntegrationDetail", () => {
 
     it("is ready with a passcode", () => {
       expect(mountRich(true, "pass").props("tokenState")).toBe("ready");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("shows no banner when the card content has no token placeholder", () => {
+      expect(mountRich(true, "", "no placeholder here").props("tokenState")).toBe("unavailable");
       expect(banner().exists()).toBe(false);
     });
 

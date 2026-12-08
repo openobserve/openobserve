@@ -174,7 +174,7 @@ const agentGuideName = computed(
     />
     <template v-else-if="richContent">
       <OBanner
-        v-if="tokenState === 'unavailable'"
+        v-if="tokenState === 'unavailable' && richContentNeedsPasscode"
         variant="warning"
         class="mb-2"
         data-test="ai-integration-detail-passcode-unavailable"
