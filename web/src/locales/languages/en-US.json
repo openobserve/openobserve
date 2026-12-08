@@ -8363,6 +8363,7 @@
         "duplicatedPanel": "Duplicated panel \"{name}\"",
         "addedTab": "Added tab \"{name}\"",
         "renamedTab": "Renamed tab \"{from}\" to \"{to}\"",
+        "renamedDashboard": "Renamed dashboard \"{from}\" to \"{to}\"",
         "reorderedTabs": "Reordered tabs",
         "deletedTab": "Deleted tab \"{name}\"",
         "editedVariable": "Edited variable \"{name}\"",
@@ -8453,6 +8454,8 @@
       "errorsCount": "Errors ({count})"
     },
     "doubleClickToRename": "Double-click to rename",
+    "renameHint": "Click to rename this dashboard",
+    "renameDashboard": "Rename dashboard {title}",
     "promqlChartConfig": "PromQL Chart Config",
     "refreshToApplyVariableChanges": "Refresh to apply variable changes",
     "autoName": {

@@ -2134,6 +2134,7 @@ describe("ViewDashboard", () => {
               template:
                 '<div><slot name="title" /><slot name="actions" /><slot name="actions-overflow" /><slot /></div>',
             },
+            OInlineEdit: false,
             RenderDashboardCharts: RenderDashboardChartsStub,
             ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
             OBanner: {

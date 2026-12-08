@@ -44,6 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               : 'shrink-0'
         "
         :subtitle="folderNameFromFolderId"
+        title-overflow="visible"
         :icon="!isFullscreen && store.state.printMode !== true ? undefined : 'dashboard'"
         :back="
           !isFullscreen && store.state.printMode !== true
@@ -56,16 +57,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         "
       >
         <template #title>
-          <span data-test="dashboard-name-title">{{ currentDashboardData.data?.title }}</span>
-          <OBadge
-            v-if="isEditingLayout"
-            variant="primary-soft"
-            size="sm"
-            icon="edit"
-            class="ms-2 align-middle"
-            data-test="dashboard-edit-badge"
-            >{{ t("dashboard.layoutEdit.editing") }}</OBadge
+          <OInlineEdit
+            :model-value="headerTitle"
+            :readonly="isTitleReadOnly"
+            :aria-label="t('dashboard.renameDashboard', { title: headerTitle ?? '' })"
+            :edit-hint="t('dashboard.renameHint')"
+            data-test="dashboard-name-title"
+            @commit="renameTitle"
           >
+            <template #trail>
+              <OBadge
+                v-if="isEditingLayout"
+                variant="primary-soft"
+                size="sm"
+                icon="edit"
+                data-test="dashboard-edit-badge"
+                >{{ t("dashboard.layoutEdit.editing") }}</OBadge
+              >
+            </template>
+          </OInlineEdit>
         </template>
         <template #actions>
           <!-- Add panel is the most-used action, so it leads the toolbar. -->
@@ -728,6 +738,7 @@ import {
   onUnmounted,
   onBeforeMount,
   computed,
+  shallowRef,
 } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
@@ -746,6 +757,7 @@ import {
   movePanelToAnotherTab,
   getFoldersList,
   findDashboardFolderId,
+  renameDashboard,
 } from "../../utils/commons.ts";
 import { generateDurationLabel, getConsumableRelativeTime } from "../../utils/date";
 import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
@@ -790,11 +802,14 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { useLayoutEditDraft } from "@/composables/dashboard/useLayoutEditDraft";
 import { hasPanelDraft } from "@/composables/dashboard/usePanelDraft";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
+import { makeGeneralSettingsSchema } from "@/components/dashboards/settings/GeneralSettings.schema";
+import { renameInSettingsDraft } from "@/components/dashboards/settings/dashboardSettingsDraft";
 import { draftSignOutForced } from "@/utils/drafts/draftSession";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
@@ -901,6 +916,7 @@ export default defineComponent({
     OIcon,
     OTooltip,
     OBadge,
+    OInlineEdit,
     OSeparator,
     ODialog,
     KioskStrip,
@@ -1002,7 +1018,7 @@ export default defineComponent({
 
     // Set/remove this dashboard as the single org-wide home dashboard, shared
     // reactive state with the dashboard list and HomeView via the composable.
-    const { isHome, setHomeDashboard, clearHomeDashboard } = useHomeDashboard(t);
+    const { isHome, setHomeDashboard, clearHomeDashboard, updateLabel } = useHomeDashboard(t);
     const toggleHomeDashboard = async () => {
       const id = dashboardId.value as string | undefined;
       if (!id) return;
@@ -2672,6 +2688,105 @@ export default defineComponent({
       }
     };
 
+    // Renaming saves at once, so the title is read-only wherever the header hides its other edits
+    // (as TabList's rename is), and until the dashboard has loaded.
+    const isTitleReadOnly = computed(
+      () =>
+        !currentDashboardData.data?.dashboardId ||
+        store.state.printMode === true ||
+        kioskMode.value ||
+        isFullscreen.value ||
+        isEditingLayout.value,
+    );
+    const dashboardNameRule = makeGeneralSettingsSchema(t).shape.name;
+
+    // The newest committed title shows until its save settles: the cached copy renameDashboard
+    // edits need not be the one on screen (a save or a layout save swaps the cache).
+    const latestRename = shallowRef<any>(null);
+    const headerTitle = computed(() =>
+      latestRename.value && latestRename.value.shown === currentDashboardData.data
+        ? latestRename.value.title
+        : currentDashboardData.data?.title,
+    );
+
+    // Outside the header, a saved title also names the dashboard in a kept settings draft,
+    // on the Home pin and in Cmd+K's recent visits.
+    const applySavedTitle = ({ id, folder, title, visits }: any, from: string) => {
+      renameInSettingsDraft(
+        {
+          kind: "dashboard_settings",
+          org: store.state.selectedOrganization.identifier,
+          entityId: id,
+          userEmail: String(store.state.userInfo?.email ?? ""),
+        },
+        from,
+        title,
+      );
+      updateLabel(store.state.selectedOrganization.identifier, id, title);
+      recordResourceVisit(visits, {
+        type: "dashboard",
+        id,
+        name: title,
+        route_ref: { dashboard_id: id, folder_id: folder },
+      });
+    };
+
+    const saveTitle = async (rename: any) => {
+      const { id, folder, shown, title } = rename;
+      // Read as the save starts, not at commit: a rename queued ahead of this one may have changed it.
+      const from: string = shown.title ?? "";
+      const settle = (keepTitle: boolean) => {
+        if (keepTitle) shown.title = title;
+        if (latestRename.value === rename) latestRename.value = null;
+      };
+      try {
+        await renameDashboard(store, id, folder, title);
+      } catch (error: any) {
+        const conflict = saveConflict.isConflict(error);
+        // A conflict keeps the new title: it is in the working copy the dialog overwrites with or reloads over.
+        settle(conflict);
+        if (!conflict) {
+          showErrorNotification(
+            error?.message ?? t("dashboard.generalSettingsPage.updationFailed"),
+          );
+          return;
+        }
+        void saveConflict.openConflict({
+          dashboardId: id,
+          folderId: folder,
+          change: t("dashboard.saveConflict.change.renamedDashboard", { from, to: title }),
+          onResolved: (outcome) => {
+            if (outcome === "overwritten") applySavedTitle(rename, from);
+          },
+        });
+        return;
+      }
+      // No reload: a blur commit can land after the route left this dashboard, and a reload re-runs every panel.
+      settle(true);
+      applySavedTitle(rename, from);
+      showPositiveNotification(t("dashboard.generalSettingsPage.updatedSuccessfully"));
+    };
+
+    // One rename at a time, so the next one saves with the hash the previous one produced. Each
+    // carries the dashboard it was typed on, because the route can move on before it starts.
+    let pendingRename: Promise<void> = Promise.resolve();
+    const renameTitle = (title: string) => {
+      const shown: any = currentDashboardData.data;
+      if (!shown || !dashboardNameRule.safeParse(title).success) return;
+      if (title === String(headerTitle.value ?? "").trim()) return;
+      const rename = {
+        id: String(dashboardId.value),
+        folder: (folderId.value as string) ?? "default",
+        shown,
+        title,
+        visits: captureRecentVisitScope(),
+      };
+      latestRename.value = rename;
+      const run = pendingRename.then(() => saveTitle(rename));
+      pendingRename = run.catch(() => undefined);
+      return run;
+    };
+
     // ===== Kiosk / TV mode =====
     const minRefreshSeconds = computed(() => store.state?.zoConfig?.min_auto_refresh_interval || 5);
 
@@ -3061,6 +3176,9 @@ export default defineComponent({
       toggleFullscreen,
       fullscreenDiv,
       isFullscreen,
+      isTitleReadOnly,
+      headerTitle,
+      renameTitle,
       goBackToDashboardList,
       addPanelData,
       hasNewPanelDraft,
