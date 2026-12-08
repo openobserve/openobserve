@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTruncatedText class="text-text-heading min-w-0 flex-1 text-start">{{
                 incident.title || incident.id
               }}</OTruncatedText>
-              <OTag type="severity" :value="incident.severity.toLowerCase()" />
+              <OTag type="severity" :value="incident.severity.toLowerCase()" shape="rounded" />
             </OButton>
           </li>
         </ul>

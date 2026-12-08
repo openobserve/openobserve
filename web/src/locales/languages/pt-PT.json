@@ -41419,8 +41419,7 @@
       "copyQuery": "Copiar consulta",
       "seriesCount": "{count} séries",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Séries"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Enviado · o agente lê-o no próximo passo",
