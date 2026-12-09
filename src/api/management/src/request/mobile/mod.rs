@@ -630,7 +630,11 @@ async fn receipts_call(req: Request) -> Response {
         replicate::add_event(&org, &response_id, &entry).await
     };
     let publish = |device: PushDevice| async move { replicate::push_device(&device).await };
-    match record_receipt(&session, &receipt, now, test, write, publish).await {
+    // Spawned: a slow SMTP server must not hold the phone's receipt call.
+    let tell = |device: PushDevice, replaced: Vec<PushDevice>| async move {
+        crate::request::oncall::devices::spawn_tell_replaced(device, replaced);
+    };
+    match record_receipt(&session, &receipt, now, test, write, publish, tell).await {
         Ok(decision) => receipt_response(&decision),
         Err(e) => internal_error("receipts", &e),
     }
@@ -1044,19 +1048,21 @@ async fn admit_phone_call<T>(
     Ok((session, parsed))
 }
 
-/// Decides, then writes once. [weak: `verified_at` may lack replication; next write sends it]
+/// Decides, writes once, then publishes and tells of replaced rows. [weak: losses only logged]
 #[cfg(any(feature = "enterprise", test))]
-async fn record_receipt<W, P>(
+async fn record_receipt<W, P, T>(
     session: &MobileSession,
     receipt: &Receipt,
     now: i64,
     test: Option<TestClaims>,
     write: impl Fn(String, String, ResponseEvent) -> W,
     publish: impl Fn(PushDevice) -> P,
+    tell: impl Fn(PushDevice, Vec<PushDevice>) -> T,
 ) -> Result<ReceiptDecision, infra::errors::Error>
 where
     W: Future<Output = Result<(), infra::errors::Error>>,
     P: Future<Output = ()>,
+    T: Future<Output = ()>,
 {
     use infra::table::{oncall_push_devices, oncall_responses};
 
@@ -1081,10 +1087,14 @@ where
             write(device.org_id, id.clone(), entry.as_ref().clone()).await?;
         }
         (ReceiptDecision::Verify, _, Some(device)) => {
-            if oncall_push_devices::set_verified(&device.id, now).await?
-                && let Some(stored) = oncall_push_devices::get_by_id(&device.id).await?
-            {
-                publish(stored).await;
+            if let Some(done) = oncall_push_devices::verify_and_replace(&device.id, now).await? {
+                publish(done.device.clone()).await;
+                for old in &done.replaced {
+                    publish(old.clone()).await;
+                }
+                if !done.replaced.is_empty() {
+                    tell(done.device, done.replaced).await;
+                }
             }
         }
         _ => {}
@@ -2431,7 +2441,8 @@ pub(crate) mod tests {
             published.borrow_mut().push(d.id);
             async {}
         };
-        record_receipt(session, receipt, now, claims, write, publish).await
+        let tell = |_: PushDevice, _: Vec<PushDevice>| async {};
+        record_receipt(session, receipt, now, claims, write, publish, tell).await
     }
 
     async fn receipt_lines(response_id: &str) -> Vec<String> {
@@ -2809,6 +2820,86 @@ pub(crate) mod tests {
         assert_eq!(published.borrow().len(), 1);
     }
 
+    /// A7-R3, R6: "It rang" on a new phone replaces the live old one, publishes both, tells once.
+    #[tokio::test]
+    async fn test_it_rang_on_a_new_phone_replaces_the_old_one() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_replace_{at}");
+        let owner = format!("ana_replace_{at}@o2.ai");
+        let old_session = session_for(&paired(&org, &owner, "i_old", "k1").await).await;
+        let new_session = session_for(&paired(&org, &owner, "i_new", "k2").await).await;
+        let old = PushDevice {
+            verified_at: Some(at),
+            ..registered(&org, &old_session, 2).await
+        };
+        infra::table::oncall_push_devices::put_replica(&old)
+            .await
+            .unwrap();
+        let new = registered(&org, &new_session, 2).await;
+        let claims = TestClaims {
+            org_id: org.clone(),
+            user_email: owner.clone(),
+            registration_id: new.id.clone(),
+            expires_at: at + 10 * 60 * 1_000_000,
+        };
+        let confirmed = receipt(
+            &new.id,
+            ReceiptTarget::Test("t".into()),
+            ReceiptEvent::Confirmed,
+            at / 1_000,
+        );
+        let published = RefCell::new(Vec::new());
+        let told = RefCell::new(Vec::new());
+        let write = |_: String, _: String, _: ResponseEvent| async { Ok(()) };
+        let publish = |d: PushDevice| {
+            published.borrow_mut().push(d.id);
+            async {}
+        };
+        let tell = |verified: PushDevice, replaced: Vec<PushDevice>| {
+            told.borrow_mut().push((
+                verified.id,
+                replaced.into_iter().map(|d| d.id).collect::<Vec<_>>(),
+            ));
+            async {}
+        };
+
+        let decision = record_receipt(
+            &new_session,
+            &confirmed,
+            at + 1,
+            Some(claims.clone()),
+            write,
+            publish,
+            tell,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(decision, ReceiptDecision::Verify);
+        assert_eq!(*published.borrow(), vec![new.id.clone(), old.id.clone()]);
+        assert_eq!(*told.borrow(), vec![(new.id.clone(), vec![old.id.clone()])]);
+        let stored = infra::table::oncall_push_devices::get_by_id(&old.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.disabled_reason.as_deref(), Some("replaced"));
+        record_receipt(
+            &new_session,
+            &confirmed,
+            at + 2,
+            Some(claims),
+            write,
+            publish,
+            tell,
+        )
+        .await
+        .unwrap();
+        assert_eq!(told.borrow().len(), 1, "a repeat replaces nothing");
+    }
+
     /// [weak]: a failed event write is an error, so the handler answers 500 and nothing is stored.
     #[tokio::test]
     async fn test_a_failed_receipt_write_answers_an_error() {
@@ -2837,6 +2928,7 @@ pub(crate) mod tests {
                 Err(infra::errors::Error::Message("down".into()))
             },
             |_: PushDevice| async {},
+            |_: PushDevice, _: Vec<PushDevice>| async {},
         )
         .await;
         assert!(failed.is_err());
