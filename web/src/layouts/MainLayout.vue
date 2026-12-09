@@ -192,7 +192,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="main-content-pending"
               :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <RoutePageSkeleton class="h-full" />
+              <OPageLayout class="h-full">
+                <template #title>
+                  <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+                </template>
+                <div class="flex flex-col gap-3">
+                  <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+                  <OSkeleton class="h-8 w-full" aria-hidden="true" />
+                  <OSkeleton v-for="n in 6" :key="n" class="h-9 w-full" aria-hidden="true" />
+                </div>
+              </OPageLayout>
             </div>
           </div>
         </main>
@@ -347,7 +356,8 @@ import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
-import RoutePageSkeleton from "@/layouts/RoutePageSkeleton.vue";
+import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -408,7 +418,8 @@ export default defineComponent({
     SampleDataProgressDock,
     ODrawer,
     OButton,
-    RoutePageSkeleton,
+    OPageLayout,
+    OSkeleton,
     FirstDataNotice,
     EditorDraftSignOutDialog,
     FeatureLockBoundary,
