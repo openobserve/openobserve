@@ -468,7 +468,7 @@ import {
   CustomChartSkippedError,
   panelRefreshEpoch,
   type CustomChartContext,
-} from "@/utils/dashboard/convertCustomChartData";
+} from "@/utils/dashboard/customChartRun";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
@@ -586,10 +586,9 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-// Statically imported by several route-level components, so it cannot be
-// code-split into its own chunk — import it statically to avoid the mixed
-// dynamic/static import build warning.
-import CustomChartSandboxRenderer from "./panels/CustomChartSandboxRenderer.vue";
+const CustomChartSandboxRenderer = defineAsyncComponent(
+  () => import("./panels/CustomChartSandboxRenderer.vue"),
+);
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
