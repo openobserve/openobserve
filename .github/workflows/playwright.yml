@@ -561,7 +561,7 @@ jobs:
     timeout-minutes: 30
     name: base_entry_report
     needs: [resolve_binary]
-    if: needs.resolve_binary.outputs.base_build == 'true'
+    if: github.event_name == 'pull_request' && needs.resolve_binary.outputs.base_build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
