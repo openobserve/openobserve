@@ -109,6 +109,7 @@ impl RowsCacheKey {
         res.size = size;
         res.took = 0;
         res.took_detail = Default::default();
+        res.cached_ratio = 0;
         res.scan_files = 0;
         res.scan_size = 0;
         res.idx_scan_size = 0;
@@ -140,13 +141,8 @@ impl RowsCacheKey {
     async fn read(&self, range: [i64; 2]) -> Option<Response> {
         let file = self.file(range);
         let data = disk::get(&file, None).await?;
-        match serde_json::from_slice::<Response>(&data) {
-            Ok(res) if res.hits.is_empty() => Some(res),
-            Ok(_) => {
-                log::warn!("[rows cache] dropping {file}, which holds rows");
-                remove(&file).await;
-                None
-            }
+        match serde_json::from_slice(&data) {
+            Ok(res) => Some(res),
             Err(e) => {
                 log::warn!("[rows cache] dropping unreadable entry {file}: {e}");
                 remove(&file).await;
@@ -299,6 +295,7 @@ mod tests {
         let range = [0, FIVE_MINUTES];
         let mut empty = rows(0);
         empty.columns = vec!["a".to_string()];
+        empty.cached_ratio = 40;
         key.write(range, &req, &empty);
         wait_for(&key, &[range]).await;
         assert_eq!(
@@ -309,7 +306,7 @@ mod tests {
         let res = key.read_empty(&[range], 30).await.unwrap();
         assert!(res.hits.is_empty());
         assert_eq!((res.size, res.scan_size, res.took_detail.total), (30, 0, 0));
-        assert_eq!(res.result_cache_ratio, 100);
+        assert_eq!((res.result_cache_ratio, res.cached_ratio), (100, 0));
         assert_eq!(res.columns, vec!["a".to_string()]);
 
         key.clear(0, range[1]).await;
