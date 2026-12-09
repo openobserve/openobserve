@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -34,8 +34,10 @@ import {
   type RailPack,
 } from "@/composables/starterPacks/useStarterPackPopup";
 import { raw, useI18nTyped } from "@/types/i18n";
-import StarterPackDrawer from "./StarterPackDrawer.vue";
 import StarterPackListPane from "./StarterPackListPane.vue";
+
+// Async, so the header chunk does not carry the setup drawer and its code highlighter.
+const StarterPackDrawer = defineAsyncComponent(() => import("./StarterPackDrawer.vue"));
 
 // The header passes its spacing class; the popup is a sibling of the chip.
 defineOptions({ inheritAttrs: false });
