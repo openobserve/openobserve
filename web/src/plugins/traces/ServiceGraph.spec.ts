@@ -318,7 +318,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       } as any);
       wrapper = createWrapper();
       await nextTick();
-      const count = () => wrapper.find('[data-test="service-graph-entity-count"]').text();
+      const count = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
 
       expect(count()).not.toMatch(/\d/);
 
@@ -403,7 +403,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(searchInputInsideContainer.exists()).toBe(false);
     });
 
-    it("explains the dashed ring on inferred dependency nodes in the legend", async () => {
+    it("explains the dashed ring in a legend inside the graph canvas", async () => {
       wrapper = createWrapper();
       await flushPromises();
 
@@ -411,6 +411,94 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(row.exists()).toBe(true);
       expect(row.text()).toBe("Dashed ring: inferred dependency");
       expect(row.find("span").classes()).toContain("border-dashed");
+      const container = wrapper.find('[data-test="service-graph-container"]');
+      expect(container.find('[data-test="service-graph-legend"]').exists()).toBe(true);
+    });
+
+    it("keeps the node size legend out of the toolbar, so Graph/Tree never resizes it", async () => {
+      mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]');
+      expect(toolbar.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
+      expect(toolbar.find('[data-test="sg-legend-inferred-dependency"]').exists()).toBe(false);
+      const legend = wrapper.find('[data-test="service-graph-legend"]');
+      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(true);
+
+      const graphToolbar = toolbar.html();
+      mockSearchObj.meta.serviceGraphVisualizationType = "tree";
+      await flushPromises();
+      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').html()).toBe(graphToolbar);
+    });
+
+    it("has one entities control labelled with the total, and no read-only count", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="service-graph-entity-count"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-density-btn"]').text()).toContain(
+        `${wrapper.vm.kindCounts.total} entities`,
+      );
+    });
+  });
+
+  describe("Health filter", () => {
+    const healthGraph = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0 },
+        { id: "db", label: "db", requests: 100, errors: 50, service_type: "database" },
+        { id: "web", label: "web", requests: 100, errors: 7 },
+        { id: "lonely", label: "lonely", requests: 100, errors: 20 },
+        {
+          id: "__group_external",
+          label: "External (5)",
+          requests: 5,
+          errors: 5,
+          is_group: true,
+        },
+      ],
+      edges: [
+        { from: "api", to: "db" },
+        { from: "web", to: "api" },
+      ],
+    };
+
+    it("renders one chip per tier with live counts and no All chip", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      await flushPromises();
+
+      const chip = (key: string) => wrapper.find(`[data-test="service-graph-health-${key}"]`);
+      expect(chip("all").exists()).toBe(false);
+      expect(chip("healthy").text()).toContain("1");
+      expect(chip("degraded").text()).toContain("0");
+      expect(chip("warning").text()).toContain("1");
+      expect(chip("critical").text()).toContain("2");
+    });
+
+    it("filters the graph to the selected tiers; none selected shows every node", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      wrapper.vm.applyFilters();
+
+      wrapper.vm.onHealthFiltersUpdate(["critical"]);
+      const ids = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id).sort();
+      expect(ids()).toEqual(["api", "db", "lonely"]);
+
+      wrapper.vm.searchFilter = "web";
+      wrapper.vm.onHealthFiltersUpdate(["critical", "warning"]);
+      expect(ids()).toEqual(["api", "web"]);
+
+      wrapper.vm.searchFilter = "";
+      await flushPromises();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await wrapper.find('[data-test="service-graph-health-warning"]').trigger("click");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(ids()).toEqual(["__group_external", "api", "db", "lonely", "web"]);
     });
   });
 
@@ -2072,10 +2160,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         agent: 0,
         tool: 0,
         model: 0,
+        total: 3,
       });
     });
 
-    it("sums every kind into totalEntities for the header inventory chip", async () => {
+    it("sums every kind into the entity total for the Show types control", async () => {
       const wrapper = createWrapper();
       await flushPromises();
       wrapper.vm.graphData = {
@@ -2084,7 +2173,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           { id: "b", label: "b", requests: 1, errors: 0, service_type: "database" },
           { id: "c", label: "c", requests: 1, errors: 0, service_type: "external" },
           { id: "d", label: "d", requests: 1, errors: 0, service_type: "queue" },
-          // group nodes are excluded (kindCounts skips them), so total = 4
+          { id: "e", label: "e", requests: 1, errors: 0, service_type: "agent" },
+          { id: "f", label: "f", requests: 1, errors: 0, service_type: "tool" },
+          { id: "g", label: "g", requests: 1, errors: 0, service_type: "model" },
+          // group nodes stand for many members, so they are not counted
           {
             id: "__group_external",
             label: "External (5)",
@@ -2098,7 +2190,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         edges: [],
       };
       await flushPromises();
-      expect(wrapper.vm.totalEntities).toBe(4);
+      expect(wrapper.vm.kindCounts.total).toBe(7);
+      const rowSum = wrapper.vm.kindRows.reduce((sum: number, r: any) => sum + r.count, 0);
+      expect(rowSum).toBe(7);
+      expect(wrapper.vm.entityCountLabel).toBe("7 entities");
     });
 
     it("exposes kindRows with counts; only dependency kinds are toggleable", async () => {

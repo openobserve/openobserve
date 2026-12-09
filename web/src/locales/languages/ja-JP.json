@@ -18393,8 +18393,6 @@
     "serviceGraph": {
       "searchPlaceholder": "サービスを検索",
       "noStreamsDetected": "ストリームは検出されませんでした。サービスグラフのメトリクスに stream_name ラベルが含まれていることを確認してください。",
-      "borderColor": "ボーダーカラー",
-      "borderColorMetric": "エラー",
       "dashedRingInferred": "破線の輪：推定された依存関係",
       "nodeSize": "ノードサイズ",
       "nodeSizeMetric": "リクエスト",
@@ -18412,11 +18410,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "エンティティ",
-      "distribution": "ディストリビューション",
-      "total": "合計",
-      "showTypes": "タイプを表示",
       "typesFiltered": "一部のタイプは非表示になっています。開くと表示内容を変更できます。",
+      "entityCount": "{count} 件のエンティティ | {count} 件のエンティティ",
+      "healthTiersInfo": "枠線の色はエラー率を示します: 正常 {healthy}、低下 {degraded}、警告 {warning}、重大 {critical}",
       "zoomIn": "ズームイン",
       "zoomOut": "ズームアウト",
       "fitToScreen": "画面に合わせる",

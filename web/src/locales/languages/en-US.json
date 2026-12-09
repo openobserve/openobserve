@@ -18391,8 +18391,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
-      "borderColor": "Border Color",
-      "borderColorMetric": "Errors",
       "dashedRingInferred": "Dashed ring: inferred dependency",
       "nodeSize": "Node Size",
       "nodeSizeMetric": "Requests",
@@ -18410,11 +18408,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "entities",
-      "distribution": "Distribution",
-      "total": "Total",
-      "showTypes": "Show types",
       "typesFiltered": "Some types are hidden. Open to change what's shown.",
+      "entityCount": "{count} entity | {count} entities",
+      "healthTiersInfo": "Border colour shows the error rate: healthy {healthy}, degraded {degraded}, warning {warning}, critical {critical}",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
       "fitToScreen": "Fit to screen",

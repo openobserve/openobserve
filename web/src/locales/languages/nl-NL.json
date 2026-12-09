@@ -18393,8 +18393,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Diensten voor het zoeken",
       "noStreamsDetected": "Er zijn geen streams gedetecteerd. Zorg ervoor dat de metrieken van servicegrafieken stream_name-labels bevatten.",
-      "borderColor": "Kleur van de rand",
-      "borderColorMetric": "Fouten",
       "dashedRingInferred": "Gestippelde ring: afgeleide afhankelijkheid",
       "nodeSize": "Knooppuntgrootte",
       "nodeSizeMetric": "Verzoeken",
@@ -18412,11 +18410,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "entiteiten",
-      "distribution": "Distributie",
-      "total": "Totaal",
-      "showTypes": "Typen weergeven",
       "typesFiltered": "Sommige soorten zijn verborgen. Open om te wijzigen wat er wordt weergegeven.",
+      "entityCount": "{count} entiteit | {count} entiteiten",
+      "healthTiersInfo": "De randkleur toont het foutpercentage: gezond {healthy}, verminderd {degraded}, waarschuwing {warning}, kritiek {critical}",
       "zoomIn": "Inzoomen",
       "zoomOut": "Uitzoomen",
       "fitToScreen": "Aanpassen aan het scherm",

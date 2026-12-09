@@ -18393,8 +18393,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Tìm kiếm dịch vụ",
       "noStreamsDetected": "Không phát hiện stream nào. Đảm bảo chỉ số đồ thị dịch vụ bao gồm nhãn stream_name.",
-      "borderColor": "Màu viền",
-      "borderColorMetric": "Lỗi",
       "dashedRingInferred": "Vòng nét đứt: phụ thuộc được suy ra",
       "nodeSize": "Kích thước nút",
       "nodeSizeMetric": "Yêu cầu",
@@ -18412,11 +18410,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "thực thể",
-      "distribution": "Phân phối",
-      "total": "Tổng",
-      "showTypes": "Hiển thị loại",
       "typesFiltered": "Một số loại bị ẩn. Mở để thay đổi những gì hiển thị.",
+      "entityCount": "{count} thực thể | {count} thực thể",
+      "healthTiersInfo": "Màu viền thể hiện tỷ lệ lỗi: ổn định {healthy}, suy giảm {degraded}, cảnh báo {warning}, nghiêm trọng {critical}",
       "zoomIn": "Phóng to",
       "zoomOut": "Thu nhỏ",
       "fitToScreen": "Vừa màn hình",

@@ -18393,8 +18393,6 @@
     "serviceGraph": {
       "searchPlaceholder": "搜索服务",
       "noStreamsDetected": "未检测到任何数据流。确保服务图表指标包含 stream_name 标签。",
-      "borderColor": "边框颜色",
-      "borderColorMetric": "错误",
       "dashedRingInferred": "虚线环：推断的依赖",
       "nodeSize": "节点大小",
       "nodeSizeMetric": "请求",
@@ -18412,11 +18410,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "实体",
-      "distribution": "分发",
-      "total": "总计",
-      "showTypes": "显示类型",
       "typesFiltered": "有些类型是隐藏的。打开以更改显示的内容。",
+      "entityCount": "{count} 个实体 | {count} 个实体",
+      "healthTiersInfo": "边框颜色表示错误率：健康 {healthy}，降级 {degraded}，警告 {warning}，严重 {critical}",
       "zoomIn": "放大",
       "zoomOut": "缩小",
       "fitToScreen": "适合屏幕",

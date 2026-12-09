@@ -18393,8 +18393,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Szukaj usług",
       "noStreamsDetected": "Nie wykryto strumieni. Upewnij się, że metryki grafu usług zawierają etykiety stream_name.",
-      "borderColor": "Kolor obramowania",
-      "borderColorMetric": "Błędy",
       "dashedRingInferred": "Przerywany pierścień: wywnioskowana zależność",
       "nodeSize": "Rozmiar węzła",
       "nodeSizeMetric": "Żądania",
@@ -18412,11 +18410,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "jednostki",
-      "distribution": "Dystrybucja",
-      "total": "Razem",
-      "showTypes": "Pokaż typy",
       "typesFiltered": "Niektóre typy są ukryte. Otwórz, aby zmienić wyświetlane.",
+      "entityCount": "{count} jednostka | jednostki ({count})",
+      "healthTiersInfo": "Kolor obramowania pokazuje odsetek błędów: zdrowy {healthy}, pogorszony {degraded}, ostrzeżenie {warning}, krytyczny {critical}",
       "zoomIn": "Powiększ",
       "zoomOut": "Pomniejsz",
       "fitToScreen": "Dopasuj do ekranu",
