@@ -36,7 +36,7 @@ use config::{
             ai_chat::AI_CHAT_EVENTS_STREAM,
             usage::{RequestStats, UsageType},
         },
-        sql::resolve_stream_names,
+        sql::{TableReferenceExt, resolve_stream_names},
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
     utils::{
@@ -516,6 +516,8 @@ async fn rows_cache_plan(
 ) -> Option<RowsCachePlan> {
     let sql = &ctx.sql;
     let stream = sql.stream_names.first()?;
+    // A `"traces"."foo"` table names its own type, which can differ from the request's.
+    let stream_type = stream.get_stream_type(sql.stream_type);
     #[cfg(feature = "enterprise")]
     let digest = redaction_digest(
         &sql.org_id,
@@ -527,7 +529,7 @@ async fn rows_cache_plan(
     let digest: Option<String> = None;
     let key = RowsCacheKey::new(
         &sql.org_id,
-        sql.stream_type,
+        stream_type,
         stream.table(),
         planned,
         digest.as_deref(),
@@ -541,7 +543,7 @@ async fn rows_cache_plan(
         Vec::new()
     } else {
         let retained_from =
-            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), sql.stream_type)
+            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
                 .doc_time_min;
         key.cached_ranges(start, end, retained_from).await
     };

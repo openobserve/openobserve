@@ -28,7 +28,7 @@ use std::{
 use async_recursion::async_recursion;
 use bytes::Bytes;
 use config::{
-    RwAHashMap, RwHashMap, get_config, metrics, spawn_pausable_job,
+    RwHashMap, get_config, metrics, spawn_pausable_job,
     utils::{
         file::*,
         hash::{Sum64, gxhash, key_sum64},
@@ -100,16 +100,10 @@ static AGGREGATION_FILES_READER: Lazy<Vec<FileData>> = Lazy::new(|| {
     files
 });
 
-/// Metas are added under the file's bucket guard; every deletion re-verifies the other side first.
-pub static QUERY_RESULT_CACHE: Lazy<RwAHashMap<String, Vec<ResultCacheMeta>>> =
-    Lazy::new(Default::default);
-
 pub static METRICS_RESULT_CACHE: Lazy<RwLock<Vec<String>>> = Lazy::new(|| RwLock::new(Vec::new()));
 
 /// File-name prefix of the current metrics result format; its `_` makes pre-v2 parsers reject it.
 pub const METRICS_RESULT_CACHE_FILE_PREFIX: &str = "v2_";
-
-const RESULT_CACHE_MAX_ENTRIES_PER_KEY: usize = 10;
 
 /// Public dashboard result files: one per key, in the result buckets and under their budget.
 pub const PUBLIC_DASHBOARDS_PREFIX: &str = "public_dashboards/";
@@ -422,7 +416,6 @@ impl FileData {
         );
         let mut release_size = 0;
         let mut move_failures = 0;
-        let mut remove_result_files = Vec::new();
         let mut cleanup = EvictionCleanup::default();
         loop {
             let item = self.data.remove();
@@ -460,11 +453,7 @@ impl FileData {
             release_size += data_size;
 
             update_key_metrics(&key, -(data_size as i64));
-            let is_metrics_key = key.starts_with("metrics_results/");
-            let is_results_key = key.starts_with("results/");
-            if is_results_key {
-                remove_result_files.push(key);
-            } else if is_metrics_key {
+            if key.starts_with("metrics_results/") {
                 cleanup.metrics_files.push(key);
             } else if key.starts_with(PUBLIC_DASHBOARDS_PREFIX) {
                 cleanup.public_dashboards.push(key);
@@ -476,9 +465,6 @@ impl FileData {
             // the sync renames must not monopolize the worker for a whole batch
             tokio::task::consume_budget().await;
         }
-
-        // pruned inline so the prune completes before the caller can insert a new meta
-        remove_result_cache_metas(&remove_result_files).await;
 
         log::info!(
             "[CacheType:{}] File disk cache gc done, released {release_size} bytes, took: {} ms",
@@ -1195,109 +1181,6 @@ pub fn set_metrics_result_cache_evict_hook(hook: fn(Vec<String>)) {
     }
 }
 
-/// Add the given `results/...` file to the QUERY_RESULT_CACHE index and enforce the per-key
-/// entry limit, removing evicted entries' files from disk.
-pub async fn add_result_cache_meta(file_key: &str) {
-    let Some((_, _, query_key, meta)) = parse_result_cache_key(file_key) else {
-        return;
-    };
-    let Some((dir, _)) = file_key.rsplit_once('/') else {
-        return;
-    };
-    // held across the insert so a concurrent eviction orders around the whole handoff
-    let Some(guard) = indexed_file_guard(file_key).await else {
-        return;
-    };
-    let mut w = QUERY_RESULT_CACHE.write().await;
-    let metas = w.entry(query_key).or_default();
-    // an equal meta can already exist when re-caching after clear_cache
-    if !metas.contains(&meta) {
-        metas.push(meta);
-    }
-    let evicted: Vec<_> = if metas.len() > RESULT_CACHE_MAX_ENTRIES_PER_KEY {
-        // evict the entries whose cached data range ends earliest; on a tie the narrower one
-        metas.sort_unstable_by_key(|m| (m.end_time, std::cmp::Reverse(m.start_time)));
-        metas
-            .drain(..metas.len() - RESULT_CACHE_MAX_ENTRIES_PER_KEY)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    drop(w);
-    drop(guard);
-
-    for meta in evicted {
-        let file = format!("{dir}/{}", result_cache_file_name(&meta));
-        remove_unowned_result_file(&file).await;
-    }
-}
-
-/// Removes the file unless a same-name rewrite re-registered its meta since the eviction.
-async fn remove_unowned_result_file(file_key: &str) {
-    let Some((_, _, query_key, meta)) = parse_result_cache_key(file_key) else {
-        return;
-    };
-    let idx = get_bucket_idx(file_key);
-    let mut files = RESULT_FILES[idx].write().await;
-    // bucket -> QUERY_RESULT_CACHE is the established lock order; writers push under the guard
-    let owned = QUERY_RESULT_CACHE
-        .read()
-        .await
-        .get(&query_key)
-        .is_some_and(|metas| metas.contains(&meta));
-    if owned {
-        return;
-    }
-    match files.remove(file_key).await {
-        RemoveOutcome::Removed(trash_file) => {
-            drop(files);
-            if let Some(trash_file) = trash_file
-                && let Err(e) = tokio::fs::remove_file(&trash_file).await
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                log::error!("File disk cache remove trash file {trash_file} error: {e}");
-            }
-        }
-        RemoveOutcome::NotIndexed => {}
-        RemoveOutcome::Failed => {
-            // the path could not be vacated: the file stays readable, so restore its meta
-            let mut w = QUERY_RESULT_CACHE.write().await;
-            let metas = w.entry(query_key).or_default();
-            if !metas.contains(&meta) {
-                metas.push(meta);
-            }
-        }
-    }
-}
-
-/// Remove only the index entries matching the given `results/...` file keys from
-/// QUERY_RESULT_CACHE, dropping a query key only when its entry list becomes empty.
-pub async fn remove_result_cache_metas(file_keys: &[String]) {
-    let parsed = file_keys
-        .iter()
-        .filter_map(|file_key| {
-            let (_, _, query_key, meta) = parse_result_cache_key(file_key)?;
-            Some((query_key, meta, get_file_path(file_key)?))
-        })
-        .collect::<Vec<_>>();
-    if parsed.is_empty() {
-        return;
-    }
-    let mut r = QUERY_RESULT_CACHE.write().await;
-    for (query_key, meta, abs_path) in parsed {
-        // checked under the lock: a rewrite lands its file before its meta push can take this lock
-        if std::path::Path::new(&abs_path).exists() {
-            continue;
-        }
-        if let Some(metas) = r.get_mut(&query_key) {
-            metas.retain(|m| m != &meta);
-            if metas.is_empty() {
-                r.remove(&query_key);
-            }
-        }
-    }
-}
-
 #[async_recursion]
 async fn load(
     root_dir: &PathBuf,
@@ -1410,8 +1293,6 @@ async fn load(
                         metrics::QUERY_DISK_RESULT_CACHE_USED_BYTES
                             .with_label_values(&[org_id.as_str(), stream_type.as_str(), "results"])
                             .add(data_size as i64);
-
-                        add_result_cache_meta(&file_key).await;
                     } else if file_key.starts_with("metrics_results") {
                         let mut w = RESULT_FILES[idx].write().await;
                         w.cur_size += data_size;
@@ -1626,14 +1507,6 @@ pub fn parse_result_cache_key(file: &str) -> Option<(String, String, String, Res
     };
 
     Some((org_id, stream_type, query_key, meta))
-}
-
-// build the result cache file name from the meta, the inverse of parse_result_cache_key
-pub fn result_cache_file_name(meta: &ResultCacheMeta) -> String {
-    format!(
-        "{}_{}_0_{}.json",
-        meta.start_time, meta.end_time, meta.is_descending as u8
-    )
 }
 
 // parse the aggregation cache key from the file name
@@ -2271,69 +2144,6 @@ mod tests {
         assert!(!indexed);
     }
 
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_remove_unowned_restores_meta_on_failed_move() {
-        use std::os::unix::fs::PermissionsExt;
-        let file_key = "results/failmove_org/logs/default/hashkey/1000_2000_0_0.json";
-        let query_key = "failmove_org_logs_default_hashkey";
-        let meta = ResultCacheMeta {
-            start_time: 1000,
-            end_time: 2000,
-            is_descending: false,
-        };
-        let file_path = get_file_path(file_key).unwrap();
-        let parent = std::path::Path::new(&file_path)
-            .parent()
-            .unwrap()
-            .to_owned();
-        tokio::fs::create_dir_all(&parent).await.unwrap();
-        tokio::fs::write(&file_path, b"x").await.unwrap();
-        set_size(file_key, 1).await.unwrap();
-
-        // a read-only parent makes the trash rename fail, so the eviction must roll back fully
-        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
-        remove_unowned_result_file(file_key).await;
-        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        assert!(indexed_file_guard(file_key).await.is_some());
-        assert!(
-            QUERY_RESULT_CACHE
-                .read()
-                .await
-                .get(query_key)
-                .is_some_and(|metas| metas.contains(&meta))
-        );
-
-        QUERY_RESULT_CACHE.write().await.remove(query_key);
-        remove(file_key).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn test_remove_unowned_result_file() {
-        let file_key = "results/unowned_org/logs/default/hashkey/1000_2000_0_0.json";
-        let query_key = "unowned_org_logs_default_hashkey";
-        let meta = ResultCacheMeta {
-            start_time: 1000,
-            end_time: 2000,
-            is_descending: false,
-        };
-        set_size(file_key, 1).await.unwrap();
-
-        // a rewrite re-registered the meta after the eviction: the file must survive
-        QUERY_RESULT_CACHE
-            .write()
-            .await
-            .insert(query_key.to_string(), vec![meta]);
-        remove_unowned_result_file(file_key).await;
-        assert!(indexed_file_guard(file_key).await.is_some());
-
-        // with no owning meta the file is removed
-        QUERY_RESULT_CACHE.write().await.remove(query_key);
-        remove_unowned_result_file(file_key).await;
-        assert!(indexed_file_guard(file_key).await.is_none());
-    }
-
     #[tokio::test]
     async fn test_indexed_file_guard() {
         let indexed_key = "metrics_results/guard_org/2024/01/01/00/aaa_1_2_3.pb";
@@ -2599,93 +2409,6 @@ mod tests {
         assert!(parse_result_cache_key("a/b/c/d/e").is_none());
     }
 
-    #[tokio::test]
-    async fn test_remove_result_cache_metas_removes_only_matching_meta() {
-        let query_key = "rm_meta_org_logs_default_hashkey";
-        let meta1 = ResultCacheMeta {
-            start_time: 1000,
-            end_time: 2000,
-            is_descending: true,
-        };
-        let meta2 = ResultCacheMeta {
-            start_time: 3000,
-            end_time: 4000,
-            is_descending: true,
-        };
-        QUERY_RESULT_CACHE
-            .write()
-            .await
-            .insert(query_key.to_string(), vec![meta1, meta2.clone()]);
-
-        // removing one file only drops its own meta
-        let file1 = "results/rm_meta_org/logs/default/hashkey/1000_2000_0_1.json".to_string();
-        remove_result_cache_metas(&[file1]).await;
-        let metas = QUERY_RESULT_CACHE.read().await.get(query_key).cloned();
-        assert_eq!(metas, Some(vec![meta2.clone()]));
-
-        // non-results keys are ignored
-        remove_result_cache_metas(&[
-            "aggregations/rm_meta_org/logs/default/hashkey/3000_4000.arrow".to_string(),
-        ])
-        .await;
-        let metas = QUERY_RESULT_CACHE.read().await.get(query_key).cloned();
-        assert_eq!(metas, Some(vec![meta2]));
-
-        // a meta whose file was rewritten on disk survives the delayed prune
-        let file2 = "results/rm_meta_org/logs/default/hashkey/3000_4000_0_1.json".to_string();
-        let abs_path = get_file_path(&file2).unwrap();
-        tokio::fs::create_dir_all(std::path::Path::new(&abs_path).parent().unwrap())
-            .await
-            .unwrap();
-        tokio::fs::write(&abs_path, b"x").await.unwrap();
-        remove_result_cache_metas(std::slice::from_ref(&file2)).await;
-        assert!(QUERY_RESULT_CACHE.read().await.contains_key(query_key));
-
-        // removing the last file drops the query key once the file is truly gone
-        tokio::fs::remove_file(&abs_path).await.unwrap();
-        remove_result_cache_metas(&[file2]).await;
-        assert!(!QUERY_RESULT_CACHE.read().await.contains_key(query_key));
-    }
-
-    #[tokio::test]
-    async fn test_add_result_cache_meta_enforces_per_key_limit() {
-        let max_entries = RESULT_CACHE_MAX_ENTRIES_PER_KEY;
-        let query_key = "add_meta_org_logs_default_hashkey";
-        for i in 0..(max_entries as i64 + 2) {
-            let file_key = format!(
-                "results/add_meta_org/logs/default/hashkey/{}_{}_0_0.json",
-                i * 1000,
-                i * 1000 + 500
-            );
-            set_size(&file_key, 1).await.unwrap();
-            add_result_cache_meta(&file_key).await;
-        }
-        let metas = QUERY_RESULT_CACHE
-            .read()
-            .await
-            .get(query_key)
-            .cloned()
-            .unwrap();
-        assert_eq!(metas.len(), max_entries);
-        // the two entries with the oldest data ranges were evicted
-        assert!(metas.iter().all(|m| m.start_time >= 2000));
-    }
-
-    #[test]
-    fn test_result_cache_file_name_round_trips_with_parser() {
-        let meta = ResultCacheMeta {
-            start_time: 1744081170000000,
-            end_time: 1744081180000000,
-            is_descending: true,
-        };
-        let file = format!(
-            "results/org/logs/stream/hash/{}",
-            result_cache_file_name(&meta)
-        );
-        let (_, _, _, parsed) = parse_result_cache_key(&file).unwrap();
-        assert_eq!(parsed, meta);
-    }
-
     #[test]
     fn test_parse_aggregation_cache_key_valid() {
         let file = "aggregations/myorg/metrics/default/16042959487540176184/1744081170000000_1744081180000000.arrow";
@@ -2886,10 +2609,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn public_dashboard_files_have_no_per_key_entry_limit_and_no_result_metas() {
+    async fn public_dashboard_files_have_no_per_key_entry_limit() {
         let _serial = PUBLIC_DASHBOARD_TESTS.lock().await;
         let link = config::ider::ksuid();
-        let keys: Vec<String> = (0..RESULT_CACHE_MAX_ENTRIES_PER_KEY + 2)
+        let keys: Vec<String> = (0..12)
             .map(|i| format!("{PUBLIC_DASHBOARDS_PREFIX}org/{link}/r{}", (i + 1) * 60))
             .collect();
         for (i, key) in keys.iter().enumerate() {
@@ -2901,9 +2624,6 @@ mod tests {
             assert_eq!(indexed_size(key).await, Some(1), "{key}");
             assert!(get(key, None).await.is_some());
         }
-        let metas = QUERY_RESULT_CACHE.read().await;
-        assert!(!metas.keys().any(|k| k.contains(&link)));
-        drop(metas);
         for key in &keys {
             public_dashboards_evict(key).await.unwrap();
         }

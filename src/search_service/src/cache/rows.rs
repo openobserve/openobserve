@@ -33,6 +33,9 @@ use serde::{Deserialize, Serialize};
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
 const ROWS_CACHE_VERSION: &str = "rows-v1";
 
+/// A full result bucket frees 100x the incoming file, so a cell stays a thousandth of the bucket.
+const MAX_CELL_SHARE_OF_BUCKET: usize = 1000;
+
 /// Where one query's cached cells live in the disk cache.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowsCacheKey {
@@ -171,6 +174,7 @@ impl RowsEntry {
         res.total = res.hits.len();
         res.size = need;
         res.took = 0;
+        res.took_detail = Default::default();
         res.scan_files = 0;
         res.scan_size = 0;
         res.idx_scan_size = 0;
@@ -183,10 +187,9 @@ impl RowsEntry {
 
 /// The row count a cacheable cell fetches: `need` rounded up, so other pages can reuse it.
 pub fn cell_fetch_size(need: i64) -> i64 {
-    if need <= 0 {
-        need
-    } else {
-        (need + 99) / 100 * 100
+    match need.checked_add(99) {
+        Some(n) if need > 0 => n / 100 * 100,
+        _ => need,
     }
 }
 
@@ -198,6 +201,14 @@ async fn store(file: String, entry: RowsEntry) {
             return;
         }
     };
+    let max_bytes = get_config().disk_cache.result_max_size / MAX_CELL_SHARE_OF_BUCKET;
+    if data.len() > max_bytes {
+        log::info!(
+            "[rows cache] skipping {file}: {} bytes exceed the {max_bytes} byte cell limit",
+            data.len()
+        );
+        return;
+    }
 
     // The disk cache keeps an existing file, so a refetched cell must replace it.
     if disk::exist(&file).await
@@ -251,7 +262,7 @@ fn select_disjoint(mut ranges: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{Request, Response};
+    use config::meta::search::{Request, Response, ResponseTook};
     use serde_json::json;
 
     use super::*;
@@ -263,6 +274,10 @@ mod tests {
                 hits: (0..rows).map(|i| json!({ "i": i })).collect(),
                 total: rows,
                 scan_size: 10,
+                took_detail: ResponseTook {
+                    total: 9,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         }
@@ -274,6 +289,7 @@ mod tests {
         assert_eq!(res.hits.len(), 40);
         assert_eq!(res.total, 40);
         assert_eq!(res.scan_size, 0);
+        assert_eq!(res.took_detail.total, 0);
         assert_eq!(res.result_cache_ratio, 100);
         assert_eq!(entry(100, 40).serve(-1).unwrap().hits.len(), 40);
     }
@@ -294,6 +310,7 @@ mod tests {
         assert_eq!(cell_fetch_size(101), 200);
         assert_eq!(cell_fetch_size(-1), -1);
         assert_eq!(cell_fetch_size(0), 0);
+        assert_eq!(cell_fetch_size(i64::MAX), i64::MAX);
     }
 
     #[test]

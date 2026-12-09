@@ -97,7 +97,6 @@ pub async fn delete_cache(
 ) -> std::io::Result<bool> {
     // Part 1: delete the results cache
     let files = disk::scan_keys(&format!("results/{path}"), "json").await;
-    let mut remove_files: Vec<String> = vec![];
 
     let criteria = match (clean_start_ts, clean_end_ts, delete_ts) {
         // First check for time range
@@ -112,12 +111,9 @@ pub async fn delete_cache(
         if !should_delete_cache_file(&file_key, &criteria) {
             continue;
         }
-        match disk::remove(&file_key).await {
-            Ok(_) => remove_files.push(file_key),
-            Err(e) => {
-                log::error!("Error deleting cache: {:?}", e);
-                return Err(std::io::Error::other("Error deleting cache"));
-            }
+        if let Err(e) = disk::remove(&file_key).await {
+            log::error!("Error deleting cache: {:?}", e);
+            return Err(std::io::Error::other("Error deleting cache"));
         }
     }
 
@@ -134,7 +130,6 @@ pub async fn delete_cache(
         }
     }
 
-    disk::remove_result_cache_metas(&remove_files).await;
     Ok(true)
 }
 
