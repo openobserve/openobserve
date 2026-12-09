@@ -81,9 +81,14 @@ impl RowsCacheKey {
 
     /// The disjoint cached cells inside `[start, end)`, oldest first; longer cells win overlaps.
     /// Cells reaching before `retained_from` may hold rows retention has since deleted.
-    pub async fn cached_ranges(&self, start: i64, end: i64, retained_from: i64) -> Vec<[i64; 2]> {
+    pub async fn cached_ranges(
+        &self,
+        (start, end): (i64, i64),
+        retained_from: i64,
+        max_len: i64,
+    ) -> Vec<[i64; 2]> {
         let keys = disk::scan_keys(&self.dir, "json").await;
-        usable_ranges(&keys, start.max(retained_from), end)
+        usable_ranges(&keys, (start.max(retained_from), end), max_len)
     }
 
     /// Removes every cached cell overlapping `[start, end)`, so a refresh leaves no stale cell.
@@ -230,12 +235,13 @@ fn parse_range(key: &str) -> Option<[i64; 2]> {
     Some([start, end])
 }
 
-/// The disjoint ranges of `keys` inside `[start, end)`, oldest first.
-fn usable_ranges(keys: &[String], start: i64, end: i64) -> Vec<[i64; 2]> {
+/// The disjoint ranges of `keys` inside `[start, end)`, oldest first; a range longer than
+/// `max_len` is left out, since a miss would search it again as one oversized partition.
+fn usable_ranges(keys: &[String], (start, end): (i64, i64), max_len: i64) -> Vec<[i64; 2]> {
     let ranges = keys
         .iter()
         .filter_map(|key| parse_range(key))
-        .filter(|[s, e]| *s >= start && *e <= end && s < e)
+        .filter(|[s, e]| *s >= start && *e <= end && s < e && e - s <= max_len)
         .collect();
     select_disjoint(ranges)
 }
@@ -325,7 +331,17 @@ mod tests {
             .iter()
             .map(|r| format!("results/o/logs/s/1/{r}_0_1.json"))
             .collect();
-        assert_eq!(usable_ranges(&keys, 5, 30), vec![[10, 20], [20, 30]]);
+        assert_eq!(usable_ranges(&keys, (5, 30), 100), vec![[10, 20], [20, 30]]);
+    }
+
+    #[test]
+    fn cells_longer_than_a_partition_are_not_used() {
+        let keys: Vec<String> = ["0_10", "10_20", "0_20"]
+            .iter()
+            .map(|r| format!("results/o/logs/s/1/{r}_0_1.json"))
+            .collect();
+        assert_eq!(usable_ranges(&keys, (0, 30), 20), vec![[0, 20]]);
+        assert_eq!(usable_ranges(&keys, (0, 30), 10), vec![[0, 10], [10, 20]]);
     }
 
     #[test]
@@ -334,6 +350,41 @@ mod tests {
         assert!(overlaps([0, 30], 5, 20));
         assert!(!overlaps([0, 5], 5, 20));
         assert!(!overlaps([20, 30], 5, 20));
+    }
+
+    #[tokio::test]
+    async fn a_written_cell_reads_back_until_cleared() {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
+        let key =
+            RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true).unwrap();
+        let range = [0, 5 * 60_000_000];
+
+        key.write(range, 100, &entry(100, 40).response);
+        let mut read = None;
+        for _ in 0..100 {
+            read = key.read(range, 30).await;
+            if read.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(read.unwrap().hits.len(), 30);
+        assert_eq!(
+            key.cached_ranges((0, range[1]), 0, range[1]).await,
+            vec![range]
+        );
+
+        key.clear(0, range[1]).await;
+        assert!(key.read(range, 30).await.is_none());
+        assert!(
+            key.cached_ranges((0, range[1]), 0, range[1])
+                .await
+                .is_empty()
+        );
     }
 
     #[test]

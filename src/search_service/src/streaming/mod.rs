@@ -60,7 +60,7 @@ use crate::{
     cache::rows::{RowsCacheKey, cell_fetch_size},
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition::{RowsPartition, RowsSource},
+    partition::by_time::{RowsPartition, RowsSource},
     search_role,
 };
 
@@ -187,9 +187,15 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
-            let mut res = self.fetch_partition(part, &part_trace_id, part_req).await?;
+            let (mut res, cache_hit_at) = self
+                .fetch_partition(part, &part_trace_id, &part_req)
+                .await?;
 
             self.cut_to_page(&mut res);
+            if let Some(started_at) = cache_hit_at {
+                self.report_cache_hit(&part_trace_id, &part_req, &res, started_at)
+                    .await;
+            }
             if !self.send_chunk(res, (start_time, end_time), last).await {
                 break;
             }
@@ -226,15 +232,16 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// Reads a cached cell, else searches the partition and caches it when it is whole cells.
+    /// Reads a cached cell, else searches the partition and caches it when it is whole cells; a
+    /// cell read from the cache also returns when its read started, for its usage row.
     async fn fetch_partition(
         &self,
         part: &RowsPartition,
         trace_id: &str,
-        mut req: Request,
-    ) -> Result<Response, infra::errors::Error> {
+        req: &Request,
+    ) -> Result<(Response, Option<i64>), infra::errors::Error> {
         let Some(key) = &self.rows_cache else {
-            return self.search_once(trace_id, &req).await;
+            return Ok((self.search_once(trace_id, req).await?, None));
         };
 
         let need = req.query.size;
@@ -244,23 +251,22 @@ impl<'a> PartitionedSearch<'a> {
             if let Some(mut res) = key.read(part.range, need).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
-                self.report_cache_hit(trace_id, &req, &res, started_at)
-                    .await;
-                return Ok(res);
+                return Ok((res, Some(started_at)));
             }
         }
         if part.source == RowsSource::Uncached {
-            return self.search_once(trace_id, &req).await;
+            return Ok((self.search_once(trace_id, req).await?, None));
         }
 
         // A cached cell that misses, or holds too few rows, is searched again and replaced.
-        req.query.size = cell_fetch_size(need);
-        let res = self.search_once(trace_id, &req).await?;
-        key.write(part.range, req.query.size, &res);
-        Ok(res)
+        let mut cell_req = req.clone();
+        cell_req.query.size = cell_fetch_size(need);
+        let res = self.search_once(trace_id, &cell_req).await?;
+        key.write(part.range, cell_req.query.size, &res);
+        Ok((res, None))
     }
 
-    /// Writes the Search usage row of a partition the row cache served.
+    /// Writes the Search usage row of a partition the row cache served, counting the rows it sent.
     async fn report_cache_hit(
         &self,
         trace_id: &str,
