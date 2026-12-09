@@ -854,6 +854,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Convert to dashboard: adds every pinned metric as its own panel. Reuses
          the metrics AddToDashboard dialog in its multi-panel mode. -->
     <AddToDashboard
+      v-if="convertDialogMounted"
       v-model:open="convertDialogOpen"
       :dashboard-panel-data="{ data: {} }"
       :panels="convertPanels"
@@ -919,7 +920,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 
 import ShareButton from "@/components/common/ShareButton.vue";
 import MetricCard from "./MetricCard.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
 import LabelFilterBar from "./LabelFilterBar.vue";
 import FunctionConfigDialog from "./FunctionConfigDialog.vue";
@@ -977,6 +977,8 @@ const MetricsVisualize = defineAsyncComponent({
   loadingComponent: PanelChartPlaceholder,
   delay: 0,
 });
+// Mounted on first open: the folder picker and its icon set stay off the first load.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
 
 /**
  * Card min width; drives the responsive column count.
@@ -2121,6 +2123,7 @@ export default defineComponent({
     // re-derives against the dashboard's own range.
     const convertPanels = ref<any[]>([]);
     const convertDialogOpen = ref(false);
+    const convertDialogMounted = ref(false);
 
     const openConvertToDashboard = () => {
       const byName = new Map(grid.cards.value.map((c) => [c.name, c]));
@@ -2142,6 +2145,7 @@ export default defineComponent({
       }
       if (!panels.length) return;
       convertPanels.value = panels;
+      convertDialogMounted.value = true;
       convertDialogOpen.value = true;
     };
 
@@ -2812,6 +2816,7 @@ export default defineComponent({
       panelRateWindowFor,
       convertPanels,
       convertDialogOpen,
+      convertDialogMounted,
       onSelect,
       detailMetric,
       detailTab,

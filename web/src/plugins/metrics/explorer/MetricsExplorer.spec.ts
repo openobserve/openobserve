@@ -3169,4 +3169,75 @@ describe("MetricsExplorer wiring", () => {
       expect(grid.paused.value).toBe(false);
     });
   });
+
+  describe("the convert-to-dashboard dialog loads on first open", () => {
+    const dialogModule = { loads: 0, fail: false };
+    const dialogFactory = async () => {
+      dialogModule.loads += 1;
+      if (dialogModule.fail) throw new Error("chunk gone");
+      return {
+        __esModule: true,
+        default: {
+          name: "AddToDashboard",
+          props: ["open", "panels"],
+          template: '<div data-test="convert-dialog-loaded" :data-open="open" />',
+        },
+      };
+    };
+    const mountFresh = async (errorHandler = vi.fn()) => {
+      vi.resetModules();
+      vi.doMock("../AddToDashboard.vue", dialogFactory);
+      const { default: component } = await import("./MetricsExplorer.vue");
+      const wrapper = mountExplorer({}, {}, { component, errorHandler });
+      await flushPromises();
+      return wrapper;
+    };
+    const openConvert = async (wrapper: any) => {
+      grid.cards.value = [CARD];
+      grid.favorites.value = [CARD.name];
+      wrapper.vm.openConvertToDashboard();
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      dialogModule.loads = 0;
+      dialogModule.fail = false;
+    });
+    afterEach(() => {
+      vi.doUnmock("../AddToDashboard.vue");
+      grid.cards.value = [];
+      grid.favorites.value = [];
+    });
+
+    it("is not loaded with the page, and opens on the first convert", async () => {
+      const wrapper = await mountFresh();
+      expect(dialogModule.loads).toBe(0);
+
+      await openConvert(wrapper);
+      expect(dialogModule.loads).toBe(1);
+      expect(wrapper.find('[data-test="convert-dialog-loaded"]').attributes("data-open")).toBe(
+        "true",
+      );
+    });
+
+    it("reports a failed dialog chunk to the app error handler and the grid keeps working", async () => {
+      dialogModule.fail = true;
+      const errorHandler = vi.fn();
+      const wrapper = await mountFresh(errorHandler);
+
+      await openConvert(wrapper);
+      expect(wrapper.find('[data-test="convert-dialog-loaded"]').exists()).toBe(false);
+      expect(errorHandler).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.stringContaining("async component loader"),
+      );
+      (wrapper.vm as any).setMode("workspace");
+      await flushPromises();
+      expect((wrapper.vm as any).isWorkspace).toBe(true);
+      expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
+    });
+  });
 });
