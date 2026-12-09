@@ -858,8 +858,7 @@ import {
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
 import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
-import { isAuthoredStatement, looksLikeSqlStatement } from "@/utils/query/freeTextFilter";
-import { isKeywordBeingTyped } from "@/utils/traces/tracesSqlTexts";
+import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
 import { chartInterval } from "./metrics/latencyHeatmap";
 import { buildTracesRedPanels, tracesBucketNotice } from "./metrics/tracesRedPanels";
@@ -1440,12 +1439,7 @@ export default defineComponent({
       _sqlOnQueryChange();
       updateAutoComplete(value);
       // Deleting the SELECT turns SQL off, and what is left becomes the filter.
-      if (
-        searchObj.meta.sqlMode &&
-        value.trim() !== "" &&
-        !isAuthoredStatement(value) &&
-        !isKeywordBeingTyped(value)
-      ) {
+      if (searchObj.meta.sqlMode && value.trim() !== "" && !staysSqlStatement(value)) {
         deleteSqlText();
         return;
       }
