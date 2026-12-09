@@ -185,9 +185,9 @@ export const CLASSES = {
   tableWrap: "my-2 min-w-0 overflow-x-auto",
   // OTable's dense header and row divider tokens, so an answer's table matches a tool result's.
   table:
-    "w-full border-collapse text-sm tabular-nums [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
+    "w-full border-collapse text-sm tabular-nums [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:py-1 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
   tableSplit:
-    "w-max min-w-full table-fixed border-collapse text-sm tabular-nums [&_td]:w-32 [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:w-32 [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
+    "w-max min-w-full table-fixed border-collapse text-sm tabular-nums [&_td]:w-32 [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:w-32 [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:py-1 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
   claimGlue: "whitespace-nowrap",
   cellStart: "text-start",
   cellEnd: "text-end",

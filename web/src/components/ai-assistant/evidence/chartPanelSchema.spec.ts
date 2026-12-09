@@ -20,7 +20,12 @@ import { ref } from "vue";
 import { boundedChartSeries } from "@/composables/assistant/evidence";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
 
-import { CHART_X_FIELD, chartInjectedData, chartPanelSchema } from "./chartPanelSchema";
+import {
+  CHART_X_FIELD,
+  chartDecimals,
+  chartInjectedData,
+  chartPanelSchema,
+} from "./chartPanelSchema";
 import type { ChartSeries } from "./chartSeries";
 
 const T0 = 1_765_000_000_000_000;
@@ -84,7 +89,7 @@ describe("chartPanelSchema", () => {
     expect(schema.type).toBe("line");
     expect(schema.queryType).toBe("sql");
     expect(schema.queries[0].customQuery).toBe(true);
-    expect(schema.queries[0].query).not.toBe("");
+    expect(schema.queries[0].query).toBe("");
     expect(schema.queries[0].fields.x[0].alias).toBe(CHART_X_FIELD);
     expect(schema.queries[0].fields.y.map((y: any) => y.label)).toEqual(["checkout", "inventory"]);
     expect(schema.config.color.mode).toBe("palette-classic-by-series");
@@ -100,6 +105,40 @@ describe("chartPanelSchema", () => {
     });
     const labels = (chartPanelSchema(chart) as any).queries[0].fields.y.map((y: any) => y.label);
     expect(labels).toEqual(["x", "x (2)"]);
+  });
+
+  it("names the chart for screen readers without a visible title by default", () => {
+    expect((chartPanelSchema(fromWire(promqlWire)) as any).title).toBe("");
+    expect((chartPanelSchema(fromWire(promqlWire), "p95, 2 series") as any).title).toBe(
+      "p95, 2 series",
+    );
+  });
+
+  it("turns off the zoom toolbox, whose drag would snap back", () => {
+    const schema = chartPanelSchema(fromWire(promqlWire)) as any;
+    expect(schema.config.custom_chart_options).toEqual({ toolbox: { show: false } });
+  });
+});
+
+describe("chartDecimals", () => {
+  const withValues = (...ys: (number | null)[]): ChartSeries =>
+    fromWire({
+      x_unit: "us",
+      series: [{ name: "v", points: ys.map((y, i) => [T0 + i * STEP, y]) }],
+    });
+
+  it("shows counts without decimals", () => {
+    expect(chartDecimals(fromWire(promqlWire))).toBe(0);
+    expect(chartDecimals(withValues(0, 12, null))).toBe(0);
+  });
+
+  it("keeps two decimals for ordinary fractions", () => {
+    expect(chartDecimals(withValues(3.5, 10))).toBe(2);
+  });
+
+  it("adds digits until the smallest non-zero value stays visible, up to six", () => {
+    expect(chartDecimals(withValues(0, 0.0034, 1.5))).toBe(4);
+    expect(chartDecimals(withValues(0.0000001, 0.0000002))).toBe(6);
   });
 });
 
@@ -154,6 +193,7 @@ describe("chartInjectedData", () => {
     const lines = result.options.series.filter((line: any) => line.type === "line" && line.name);
     expect(lines.map((line: any) => line.name)).toEqual(["checkout", "inventory"]);
     expect(lines[0].data).toHaveLength(3);
+    expect(result.options.toolbox.show).toBe(false);
   });
 });
 
