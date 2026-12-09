@@ -20,21 +20,21 @@ use std::cmp::Reverse;
 
 use bytes::Bytes;
 use config::{
-    get_config,
+    QUERY_WITH_NO_LIMIT, get_config,
     meta::{
         search::{Request, Response},
         stream::StreamType,
     },
-    utils::{hash::sum64, sql::engine_row_limit},
+    utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
 use serde::{Deserialize, Serialize};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v2";
+const ROWS_CACHE_VERSION: &str = "rows-v3";
 
-/// A full result bucket frees 100x the incoming file, so a cell stays a thousandth of the bucket.
-const MAX_CELL_SHARE_OF_BUCKET: usize = 1000;
+/// A full result bucket frees 10x the incoming file, so a cell stays a hundredth of the bucket.
+const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
 
 /// Where one query's cached cells live in the disk cache.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +42,7 @@ pub struct RowsCacheKey {
     dir: String,
     is_descending: bool,
     has_sql_limit: bool,
+    has_row_vrl: bool,
 }
 
 impl RowsCacheKey {
@@ -76,6 +77,7 @@ impl RowsCacheKey {
             req.regions,
             req.clusters,
             req.local_mode,
+            query.uses_zo_fn,
             redaction_digest,
         ]);
         let hash = sum64(&body.to_string());
@@ -84,6 +86,7 @@ impl RowsCacheKey {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
             has_sql_limit,
+            has_row_vrl: query.query_fn.as_deref().is_some_and(|f| !f.is_empty()),
         })
     }
 
@@ -140,6 +143,39 @@ impl RowsCacheKey {
         joined
     }
 
+    /// The most rows a search asked for `size` rows returns, -1 when no size returns more; `None`
+    /// for an unset size, which the engine caps with a warning the cache cannot replay.
+    pub fn rows_returned(&self, size: i64) -> Option<i64> {
+        if self.has_sql_limit || size <= QUERY_WITH_NO_LIMIT {
+            Some(-1)
+        } else if size > 0 {
+            Some(size)
+        } else {
+            None
+        }
+    }
+
+    /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
+    /// partition does not wait; partial results are not cached.
+    pub fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
+        if res.is_partial
+            || !res.function_error.is_empty()
+            || res.new_start_time.is_some()
+            || res.new_end_time.is_some()
+        {
+            return;
+        }
+
+        // A row VRL may drop rows, so a short result no longer proves the search read them all.
+        let held = res.hits.len() as i64;
+        let entry = RowsEntry {
+            complete: fetch < 0 || (!self.has_row_vrl && held < fetch),
+            response: res.clone(),
+        };
+        let file = self.file(range);
+        tokio::spawn(async move { store(file, entry).await });
+    }
+
     /// The cell's cached result when it holds the `need` rows a partition still asks for.
     async fn read(&self, range: [i64; 2], need: i64) -> Option<Response> {
         let file = self.file(range);
@@ -157,34 +193,6 @@ impl RowsCacheKey {
         entry.serve(need)
     }
 
-    /// The most rows a search asked for `size` rows returns, -1 when no size returns more: an
-    /// explicit SQL LIMIT overrides the size, and an unset size means the engine's default limit.
-    pub fn rows_returned(&self, size: i64) -> i64 {
-        if self.has_sql_limit {
-            return -1;
-        }
-        engine_row_limit(size).map_or(-1, |n| n as i64)
-    }
-
-    /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
-    /// partition does not wait; partial results are not cached.
-    pub fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
-        if res.is_partial
-            || !res.function_error.is_empty()
-            || res.new_start_time.is_some()
-            || res.new_end_time.is_some()
-        {
-            return;
-        }
-
-        let entry = RowsEntry {
-            fetch,
-            response: res.clone(),
-        };
-        let file = self.file(range);
-        tokio::spawn(async move { store(file, entry).await });
-    }
-
     /// Named so the disk cache indexes it as a result file and the cache delete API removes it.
     fn file(&self, [start, end]: [i64; 2]) -> String {
         let dir = &self.dir;
@@ -193,27 +201,17 @@ impl RowsCacheKey {
     }
 }
 
-/// One cached cell: its search result and the row count that search was asked for.
+/// One cached cell: its search result, and whether a larger size would return more rows.
 #[derive(Serialize, Deserialize)]
 struct RowsEntry {
-    /// -1 when no larger size would return more rows.
-    fetch: i64,
+    complete: bool,
     response: Response,
 }
 
 impl RowsEntry {
-    /// All of the cell's rows are here when the search returned fewer than it asked for.
-    fn is_complete(&self) -> bool {
-        self.fetch < 0 || (self.response.hits.len() as i64) < self.fetch
-    }
-
     fn serve(self, need: i64) -> Option<Response> {
         let held = self.response.hits.len() as i64;
-        let enough = if need < 0 {
-            self.is_complete()
-        } else {
-            self.is_complete() || held >= need
-        };
+        let enough = self.complete || (need >= 0 && held >= need);
         if !enough {
             return None;
         }
@@ -321,7 +319,7 @@ mod tests {
 
     fn entry(fetch: i64, rows: usize) -> RowsEntry {
         RowsEntry {
-            fetch,
+            complete: fetch < 0 || (rows as i64) < fetch,
             response: Response {
                 hits: (0..rows).map(|i| json!({ "i": i })).collect(),
                 total: rows,
@@ -444,6 +442,30 @@ mod tests {
         assert!(key.read_cells(&[older, newer], 50).await.is_none());
     }
 
+    #[tokio::test]
+    async fn a_full_page_stops_reading_the_older_cells() {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = format!("SELECT * FROM t LIMIT 500 -- {}", config::ider::ksuid());
+        let key = RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true, true)
+            .unwrap();
+        let five = 5 * 60_000_000;
+        let (older, newer) = ([0, five], [five, 2 * five]);
+        key.write(
+            newer,
+            key.rows_returned(500).unwrap(),
+            &entry(500, 60).response,
+        );
+        wait_for(&key, &[newer]).await;
+
+        // The older cell was never written, so only an early stop can serve the page.
+        let res = key.read_cells(&[older, newer], 50).await.unwrap();
+        assert_eq!(res.hits.len(), 50);
+        assert!(key.read_cells(&[older, newer], 100).await.is_none());
+    }
+
     async fn wait_for(key: &RowsCacheKey, cells: &[[i64; 2]]) {
         for _ in 0..100 {
             if key.read_cells(cells, -1).await.is_some() {
@@ -514,25 +536,54 @@ mod tests {
         };
         let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, true).unwrap();
         // SQL LIMIT 1000 returned all 1000 rows although the page asked for 100.
-        let fetch = key.rows_returned(cell_fetch_size(30));
+        let fetch = key.rows_returned(cell_fetch_size(30)).unwrap();
         let cell = entry(fetch, 1000);
         assert_eq!(cell.serve(1500).unwrap().hits.len(), 1000);
     }
 
     #[test]
-    fn an_unset_size_fetches_the_default_limit_not_every_row() {
+    fn an_unset_size_bypasses_the_cache() {
         let req = Request {
             use_cache: true,
             ..Default::default()
         };
         let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, false).unwrap();
-        let default = get_config().limit.query_default_limit + 5;
-        assert_eq!(key.rows_returned(-1), default);
-        assert_eq!(key.rows_returned(30), 30);
+        assert_eq!(key.rows_returned(-1), None);
+        assert_eq!(key.rows_returned(0), None);
+        assert_eq!(key.rows_returned(30), Some(30));
+        assert_eq!(key.rows_returned(QUERY_WITH_NO_LIMIT), Some(-1));
+    }
 
-        // A size -1 search stopped at the default limit, so a larger page must search again.
-        let cell = entry(key.rows_returned(-1), default as usize);
-        assert!(cell.serve(default + 100).is_none());
+    #[tokio::test]
+    async fn a_short_cell_after_a_row_vrl_is_not_complete() {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
+        req.query.query_fn = Some("abort".to_string());
+        let key = RowsCacheKey::new(
+            "rows_io_org",
+            StreamType::Logs,
+            "t",
+            &req,
+            None,
+            true,
+            false,
+        )
+        .unwrap();
+        let range = [0, 5 * 60_000_000];
+        key.write(range, 100, &entry(100, 20).response);
+        let mut read = None;
+        for _ in 0..100 {
+            read = key.read(range, 20).await;
+            if read.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(read.unwrap().hits.len(), 20);
+        assert!(key.read(range, 21).await.is_none());
     }
 
     #[test]
@@ -553,6 +604,9 @@ mod tests {
         req.local_mode = Some(true);
         assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
         req.local_mode = None;
+        req.query.uses_zo_fn = true;
+        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
+        req.query.uses_zo_fn = false;
 
         let (mut regions, mut clusters) = (req.clone(), req.clone());
         regions.regions = vec!["a".to_string()];

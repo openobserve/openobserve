@@ -130,7 +130,16 @@ pub fn generate_optimizer_rules(
     sql: &Sql,
 ) -> Vec<Arc<dyn OptimizerRule + Send + Sync>> {
     let cfg = config::get_config();
-    let limit = config::utils::sql::engine_row_limit(sql.limit);
+    let limit = if sql.limit > config::QUERY_WITH_NO_LIMIT {
+        if sql.limit > 0 {
+            Some(sql.limit as usize)
+        } else {
+            // Additional 5 rows to check if there is data more than the specified default limit
+            Some(cfg.limit.query_default_limit as usize + 5)
+        }
+    } else {
+        None
+    };
     let offset = sql.offset as usize;
     let (start_time, end_time) = sql.time_range;
 

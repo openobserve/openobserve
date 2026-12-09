@@ -244,11 +244,19 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         };
 
-        let need = key.rows_returned(req.query.size);
+        let Some(need) = key.rows_returned(req.query.size) else {
+            return Ok((self.search_once(trace_id, req).await?, None));
+        };
         if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
-            if let Some(mut res) = key.read_cells(cells, need).await {
+            // A SQL LIMIT cell is complete, so reading stops once the page's own size is joined.
+            let page = if req.query.size > 0 {
+                req.query.size
+            } else {
+                need
+            };
+            if let Some(mut res) = key.read_cells(cells, page).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
                 return Ok((res, Some(started_at)));
@@ -263,13 +271,9 @@ impl<'a> PartitionedSearch<'a> {
         if need > 0 {
             cell_req.query.size = cell_fetch_size(need);
         }
-        let mut res = self.search_once(trace_id, &cell_req).await?;
-        key.write(part.range, key.rows_returned(cell_req.query.size), &res);
-
-        // The rounded-up fetch must not reach a page that asked for no size, which no cut trims.
-        if need > 0 && res.hits.len() > need as usize {
-            res.hits.truncate(need as usize);
-            res.total = res.hits.len();
+        let res = self.search_once(trace_id, &cell_req).await?;
+        if let Some(fetch) = key.rows_returned(cell_req.query.size) {
+            key.write(part.range, fetch, &res);
         }
         Ok((res, None))
     }
