@@ -752,7 +752,7 @@ pub(crate) mod tests {
             );
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, &id.to_string()),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
             id.to_string()
         }
@@ -959,7 +959,7 @@ pub(crate) mod tests {
             let id = alert.id.unwrap().to_string();
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, &id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
             id
         }

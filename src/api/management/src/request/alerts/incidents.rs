@@ -5491,7 +5491,7 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &detection.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         infra::table::alert_incidents::add_alert_to_incident(
             &sid(&org, "case"),
