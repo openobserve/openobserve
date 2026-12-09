@@ -78,10 +78,10 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 /** The monitoring role's name, typed once on the role step and carried into every later command. */
 export const PG_USER_INPUT: RichCardInput = {
   id: "user",
-  labelKey: "ingestion.setupCard.pgUserLabel",
+  labelKey: "dbmSources.pgUserLabel",
   default: "myuser",
   placeholder: raw("myuser"),
-  helpKey: "ingestion.setupCard.pgUserHelp",
+  helpKey: "dbmSources.pgUserHelp",
   width: "sm",
 };
 // CREATE EXTENSION is per database, so the role step must run in the one the collector will read.
@@ -90,7 +90,7 @@ export const PG_DATABASE_INPUT: RichCardInput = {
   labelKey: "ingestion.setupCard.dbmDatabaseLabel",
   default: "postgres",
   placeholder: raw("postgres"),
-  helpKey: "ingestion.setupCard.pgDatabaseHelp",
+  helpKey: "dbmSources.pgDatabaseHelp",
 };
 
 const PASSWORD_PLACEHOLDER = "change-me";
@@ -200,10 +200,10 @@ const endpointInputs = (
 
 const ADMIN_USER_INPUT: RichCardInput = {
   id: "adminUser",
-  labelKey: "ingestion.setupCard.pgAdminUserLabel",
+  labelKey: "dbmSources.pgAdminUserLabel",
   default: "postgres",
   placeholder: raw("postgres"),
-  helpKey: "ingestion.setupCard.pgAdminUserHelp",
+  helpKey: "dbmSources.pgAdminUserHelp",
   width: "sm",
 };
 
@@ -223,7 +223,7 @@ const managedShell = (
 
 const PG_NAMESPACE_INPUT: RichCardInput = {
   id: "pgNamespace",
-  labelKey: "ingestion.setupCard.k8sPgNamespaceLabel",
+  labelKey: "dbmSources.k8sPgNamespaceLabel",
   default: "default",
   placeholder: raw("default"),
   width: "sm",
@@ -233,14 +233,14 @@ const bash = (lines: string): RichCardCode => ({ lang: "bash", raw: lines });
 
 /** Signals in the order the pages appear: the network ones first, then the three that need the server log. */
 const COVERAGE_SIGNALS: { id: string; labelKey: I18nKey }[] = [
-  { id: "metrics", labelKey: "ingestion.setupCard.pgCoverageMetrics" },
-  { id: "activity", labelKey: "ingestion.setupCard.pgCoverageActivity" },
-  { id: "top-queries", labelKey: "ingestion.setupCard.pgCoverageTopQueries" },
-  { id: "blocked-queries", labelKey: "ingestion.setupCard.pgCoverageBlockedQueries" },
-  { id: "table-health", labelKey: "ingestion.setupCard.pgCoverageTableHealth" },
-  { id: "deadlocks", labelKey: "ingestion.setupCard.pgCoverageDeadlocks" },
-  { id: "slow-statements", labelKey: "ingestion.setupCard.pgCoverageSlowStatements" },
-  { id: "executed-plans", labelKey: "ingestion.setupCard.pgCoverageExecutedPlans" },
+  { id: "metrics", labelKey: "dbmSources.pgCoverageMetrics" },
+  { id: "activity", labelKey: "dbmSources.pgCoverageActivity" },
+  { id: "top-queries", labelKey: "dbmSources.pgCoverageTopQueries" },
+  { id: "blocked-queries", labelKey: "dbmSources.pgCoverageBlockedQueries" },
+  { id: "table-health", labelKey: "dbmSources.pgCoverageTableHealth" },
+  { id: "deadlocks", labelKey: "dbmSources.pgCoverageDeadlocks" },
+  { id: "slow-statements", labelKey: "dbmSources.pgCoverageSlowStatements" },
+  { id: "executed-plans", labelKey: "dbmSources.pgCoverageExecutedPlans" },
 ];
 const LOG_SIGNALS = new Set(["deadlocks", "slow-statements", "executed-plans"]);
 
@@ -254,13 +254,13 @@ function hostings(t: TranslateFn): PgHosting[] {
     COVERAGE_SIGNALS.map(({ id, labelKey }) => {
       if (!LOG_SIGNALS.has(id) || kind === "log") return { id, labelKey, state: "yes" };
       if (kind === "k8s")
-        return { id, labelKey, state: "no", whyKey: "ingestion.setupCard.pgCoverageWhyK8s" };
+        return { id, labelKey, state: "no", whyKey: "dbmSources.pgCoverageWhyK8s" };
       if (kind === "azure")
         return {
           id,
           labelKey,
           state: "optional",
-          whyKey: "ingestion.setupCard.pgCoverageWhyAzure",
+          whyKey: "dbmSources.pgCoverageWhyAzure",
         };
       return {
         id,
@@ -268,8 +268,8 @@ function hostings(t: TranslateFn): PgHosting[] {
         state: "no",
         why: t(
           id === "executed-plans"
-            ? "ingestion.setupCard.pgCoverageWhyManagedPlans"
-            : "ingestion.setupCard.pgCoverageWhyManaged",
+            ? "dbmSources.pgCoverageWhyManagedPlans"
+            : "dbmSources.pgCoverageWhyManaged",
           { provider },
         ),
       };
@@ -288,7 +288,7 @@ function hostings(t: TranslateFn): PgHosting[] {
     const conn = {
       hostId,
       hostDefault,
-      hostLabelKey: "ingestion.setupCard.pgEndpointLabel" as const,
+      hostLabelKey: "dbmSources.pgEndpointLabel" as const,
     };
     return {
       id,
@@ -297,7 +297,7 @@ function hostings(t: TranslateFn): PgHosting[] {
       sslmode: "require",
       auto: true,
       shell: managedShell(conn, tool.terminal, prepareNote),
-      prepare: { descriptionKey: "ingestion.setupCard.pgPrepareManagedDesc" },
+      prepare: { descriptionKey: "dbmSources.pgPrepareManagedDesc" },
       checkSql: PG_DBM_CHECK_SQL,
       params,
     };
@@ -308,7 +308,7 @@ function hostings(t: TranslateFn): PgHosting[] {
     hostId: "host",
     hostDefault: "localhost",
     hostLabelKey: "ingestion.setupCard.postgresqlHostLabel" as const,
-    hostHelpKey: "ingestion.setupCard.pgHostIdentityHelp" as const,
+    hostHelpKey: "dbmSources.pgHostIdentityHelp" as const,
   };
 
   return [
@@ -316,10 +316,10 @@ function hostings(t: TranslateFn): PgHosting[] {
       id: "self-hosted",
       tab: {
         id: "self-hosted",
-        labelKey: "ingestion.setupCard.hostingSelfHosted",
+        labelKey: "dbmSources.hostingSelfHosted",
         icon: getImageURL("images/common/linux.svg"),
-        descriptionKey: "ingestion.setupCard.pgHostingSelfHostedDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementSelfHosted",
+        descriptionKey: "dbmSources.pgHostingSelfHostedDesc",
+        placementHintKey: "dbmSources.pgPlacementSelfHosted",
         coverage: coverageFor("log"),
         machines: SELF_HOSTED_MACHINES,
       },
@@ -339,10 +339,10 @@ function hostings(t: TranslateFn): PgHosting[] {
         connect: "psql -h {host} -p {port} -U postgres -d {database}",
         note: t("ingestion.setupCard.postgresSuperuserNote"),
       },
-      prepare: { descriptionKey: "ingestion.setupCard.pgPrepareDesc" },
+      prepare: { descriptionKey: "dbmSources.pgPrepareDesc" },
       checkSql: PG_DBM_CHECK_SELF_HOSTED_SQL,
       params: {
-        descriptionKey: "ingestion.setupCard.pgParamsSelfHostedDesc",
+        descriptionKey: "dbmSources.pgParamsSelfHostedDesc",
         code: { lang: "ini", raw: PG_DBM_SELF_HOSTED_CONF, filename: "postgresql.conf" },
         note: LOGGING_NOTE,
       },
@@ -353,8 +353,8 @@ function hostings(t: TranslateFn): PgHosting[] {
         id: "docker",
         label: raw("Docker"),
         icon: tool.docker,
-        descriptionKey: "ingestion.setupCard.pgHostingDockerDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementDocker",
+        descriptionKey: "dbmSources.pgHostingDockerDesc",
+        placementHintKey: "dbmSources.pgPlacementDocker",
         coverage: coverageFor("log"),
         machines: DOCKER_MACHINES,
         defaultMachine: "docker",
@@ -363,12 +363,12 @@ function hostings(t: TranslateFn): PgHosting[] {
       hostId: "dockerHost",
       hostDefault: "host.docker.internal",
       hostLabelKey: "ingestion.setupCard.postgresqlHostLabel",
-      hostHelpKey: "ingestion.setupCard.pgDockerHostHelp",
+      hostHelpKey: "dbmSources.pgDockerHostHelp",
       sslmode: "disable",
       logPath: {
         id: "dockerLogpath",
         default: PG_DOCKER_LOG_GLOB,
-        helpKey: "ingestion.setupCard.dbmPgDockerLogPathHelp",
+        helpKey: "dbmSources.dbmPgDockerLogPathHelp",
       },
       auto: true,
       collectorFirst: "docker",
@@ -378,10 +378,10 @@ function hostings(t: TranslateFn): PgHosting[] {
         icon: tool.docker,
         connect: "docker exec -i postgres psql -U postgres -d {database}",
       },
-      prepare: { descriptionKey: "ingestion.setupCard.pgPrepareDesc" },
+      prepare: { descriptionKey: "dbmSources.pgPrepareDesc" },
       checkSql: PG_DBM_CHECK_LOGGING_SQL,
       params: {
-        descriptionKey: "ingestion.setupCard.pgParamsDockerDesc",
+        descriptionKey: "dbmSources.pgParamsDockerDesc",
         code: bash(`# The flags below go after the image name; recreate the container so they apply.
 docker run -d --name postgres --restart unless-stopped -p 5432:5432 \\
   -e POSTGRES_PASSWORD='change-me' \\
@@ -398,15 +398,15 @@ ${pgLogSettingsDockerFlags()}`),
         id: "kubernetes",
         label: raw("Kubernetes"),
         icon: k8sLogo,
-        descriptionKey: "ingestion.setupCard.pgHostingKubernetesDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementKubernetes",
+        descriptionKey: "dbmSources.pgHostingKubernetesDesc",
+        placementHintKey: "dbmSources.pgPlacementKubernetes",
         coverage: coverageFor("k8s"),
         machines: KUBERNETES_MACHINES,
         defaultMachine: "kubernetes",
       },
       hostId: "k8sHost",
       hostDefault: "postgres-rw.default.svc",
-      hostLabelKey: "ingestion.setupCard.k8sHostLabel",
+      hostLabelKey: "dbmSources.k8sHostLabel",
       sslmode: "disable",
       auto: false,
       collectorFirst: "kubernetes",
@@ -418,18 +418,18 @@ ${pgLogSettingsDockerFlags()}`),
           PG_NAMESPACE_INPUT,
           {
             id: "pgPod",
-            labelKey: "ingestion.setupCard.k8sPgPodLabel",
+            labelKey: "dbmSources.k8sPgPodLabel",
             default: "postgres-1",
             placeholder: raw("postgres-1"),
-            helpKey: "ingestion.setupCard.k8sPgPodHelp",
+            helpKey: "dbmSources.k8sPgPodHelp",
           },
         ],
         connect: "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres -d {database}",
       },
-      prepare: { descriptionKey: "ingestion.setupCard.pgPrepareK8sDesc" },
+      prepare: { descriptionKey: "dbmSources.pgPrepareK8sDesc" },
       checkSql: PG_DBM_CHECK_SQL,
       params: {
-        descriptionKey: "ingestion.setupCard.pgParamsKubernetesDesc",
+        descriptionKey: "dbmSources.pgParamsKubernetesDesc",
         variants: [
           {
             id: "cnpg",
@@ -451,24 +451,24 @@ ${pgLogSettingsDockerFlags()}`),
         id: "rds",
         label: raw("Amazon RDS"),
         icon: aws,
-        descriptionKey: "ingestion.setupCard.pgHostingRdsDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementAws",
+        descriptionKey: "dbmSources.pgHostingRdsDesc",
+        placementHintKey: "dbmSources.pgPlacementAws",
         coverage: coverageFor("managed", raw("RDS")),
       },
       "rdsHost",
       "mydb.abc123xyz.us-east-1.rds.amazonaws.com",
       {
-        descriptionKey: "ingestion.setupCard.pgParamsRdsDesc",
+        descriptionKey: "dbmSources.pgParamsRdsDesc",
         inputs: [
           {
             id: "rdsParamGroup",
-            labelKey: "ingestion.setupCard.rdsParamGroupLabel",
+            labelKey: "dbmSources.rdsParamGroupLabel",
             default: "my-postgres-params",
             placeholder: raw("my-postgres-params"),
           },
           {
             id: "rdsInstance",
-            labelKey: "ingestion.setupCard.rdsInstanceLabel",
+            labelKey: "dbmSources.rdsInstanceLabel",
             default: "mydb",
             placeholder: raw("mydb"),
           },
@@ -486,24 +486,24 @@ aws rds reboot-db-instance --db-instance-identifier {rdsInstance}`),
         id: "aurora",
         label: raw("Amazon Aurora"),
         icon: aws,
-        descriptionKey: "ingestion.setupCard.pgHostingAuroraDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementAws",
+        descriptionKey: "dbmSources.pgHostingAuroraDesc",
+        placementHintKey: "dbmSources.pgPlacementAws",
         coverage: coverageFor("managed", raw("Aurora")),
       },
       "auroraHost",
       "mydb-instance-1.abc123xyz.us-east-1.rds.amazonaws.com",
       {
-        descriptionKey: "ingestion.setupCard.pgParamsAuroraDesc",
+        descriptionKey: "dbmSources.pgParamsAuroraDesc",
         inputs: [
           {
             id: "auroraParamGroup",
-            labelKey: "ingestion.setupCard.auroraClusterParamGroupLabel",
+            labelKey: "dbmSources.auroraClusterParamGroupLabel",
             default: "my-aurora-cluster-params",
             placeholder: raw("my-aurora-cluster-params"),
           },
           {
             id: "auroraInstance",
-            labelKey: "ingestion.setupCard.auroraInstanceLabel",
+            labelKey: "dbmSources.auroraInstanceLabel",
             default: "mydb-instance-1",
             placeholder: raw("mydb-instance-1"),
           },
@@ -521,18 +521,18 @@ aws rds reboot-db-instance --db-instance-identifier {auroraInstance}`),
         id: "cloud-sql",
         label: raw("Google Cloud SQL"),
         icon: gcp,
-        descriptionKey: "ingestion.setupCard.pgHostingCloudSqlDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementGcp",
+        descriptionKey: "dbmSources.pgHostingCloudSqlDesc",
+        placementHintKey: "dbmSources.pgPlacementGcp",
         coverage: coverageFor("managed", raw("Cloud SQL")),
       },
       "cloudSqlHost",
       "10.20.30.40",
       {
-        descriptionKey: "ingestion.setupCard.pgParamsCloudSqlDesc",
+        descriptionKey: "dbmSources.pgParamsCloudSqlDesc",
         inputs: [
           {
             id: "cloudSqlInstance",
-            labelKey: "ingestion.setupCard.cloudSqlInstanceLabel",
+            labelKey: "dbmSources.cloudSqlInstanceLabel",
             default: "my-postgres",
             placeholder: raw("my-postgres"),
           },
@@ -548,30 +548,30 @@ gcloud sql instances patch {cloudSqlInstance} \\
         id: "alloydb",
         label: raw("AlloyDB"),
         icon: gcp,
-        descriptionKey: "ingestion.setupCard.pgHostingAlloydbDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementGcp",
+        descriptionKey: "dbmSources.pgHostingAlloydbDesc",
+        placementHintKey: "dbmSources.pgPlacementGcp",
         coverage: coverageFor("managed", raw("AlloyDB")),
       },
       "alloydbHost",
       "10.20.30.40",
       {
-        descriptionKey: "ingestion.setupCard.pgParamsAlloydbDesc",
+        descriptionKey: "dbmSources.pgParamsAlloydbDesc",
         inputs: [
           {
             id: "alloydbInstance",
-            labelKey: "ingestion.setupCard.alloydbInstanceLabel",
+            labelKey: "dbmSources.alloydbInstanceLabel",
             default: "my-primary",
             placeholder: raw("my-primary"),
           },
           {
             id: "alloydbCluster",
-            labelKey: "ingestion.setupCard.alloydbClusterLabel",
+            labelKey: "dbmSources.alloydbClusterLabel",
             default: "my-cluster",
             placeholder: raw("my-cluster"),
           },
           {
             id: "alloydbRegion",
-            labelKey: "ingestion.setupCard.alloydbRegionLabel",
+            labelKey: "dbmSources.alloydbRegionLabel",
             default: "us-central1",
             placeholder: raw("us-central1"),
             width: "sm",
@@ -589,24 +589,24 @@ gcloud alloydb instances update {alloydbInstance} \\
         id: "azure",
         label: raw("Azure Database"),
         icon: getImageURL("images/ingestion/azure.png"),
-        descriptionKey: "ingestion.setupCard.pgHostingAzureDesc",
-        placementHintKey: "ingestion.setupCard.pgPlacementAzure",
+        descriptionKey: "dbmSources.pgHostingAzureDesc",
+        placementHintKey: "dbmSources.pgPlacementAzure",
         coverage: coverageFor("azure"),
       },
       "azureHost",
       "myserver.postgres.database.azure.com",
       {
-        descriptionKey: "ingestion.setupCard.pgParamsAzureDesc",
+        descriptionKey: "dbmSources.pgParamsAzureDesc",
         inputs: [
           {
             id: "azureRg",
-            labelKey: "ingestion.setupCard.azureRgLabel",
+            labelKey: "dbmSources.azureRgLabel",
             default: "my-resource-group",
             placeholder: raw("my-resource-group"),
           },
           {
             id: "azureServer",
-            labelKey: "ingestion.setupCard.azureServerLabel",
+            labelKey: "dbmSources.azureServerLabel",
             default: "myserver",
             placeholder: raw("myserver"),
           },
@@ -615,7 +615,7 @@ gcloud alloydb instances update {alloydbInstance} \\
 # Static parameters apply on restart:
 az postgres flexible-server restart -g {azureRg} -n {azureServer}`),
       },
-      t("ingestion.setupCard.pgAzurePrepareNote"),
+      t("dbmSources.pgAzurePrepareNote"),
     ),
   ];
 }
@@ -744,10 +744,10 @@ const collectorMachines = (t: TranslateFn): RichCardMachine[] =>
   );
 
 // Section labels: the collector and the Azure ARM pipeline are different mechanisms and must read as such.
-const SECTION_PREPARE = "ingestion.setupCard.pgSectionPrepare" as const;
-const SECTION_COLLECTOR = "ingestion.setupCard.pgSectionCollector" as const;
-const SECTION_AZURE_LOGS = "ingestion.setupCard.pgSectionAzureLogs" as const;
-const SECTION_VERIFY = "ingestion.setupCard.pgSectionVerify" as const;
+const SECTION_PREPARE = "dbmSources.pgSectionPrepare" as const;
+const SECTION_COLLECTOR = "dbmSources.pgSectionCollector" as const;
+const SECTION_AZURE_LOGS = "dbmSources.pgSectionAzureLogs" as const;
+const SECTION_VERIFY = "dbmSources.pgSectionVerify" as const;
 
 export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
   const H = hostings(t);
@@ -777,7 +777,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     id: stepId(h, "prepare"),
     hostings: only(h),
     sectionKey: SECTION_PREPARE,
-    titleKey: "ingestion.setupCard.pgPrepareTitle",
+    titleKey: "dbmSources.pgPrepareTitle",
     descriptionKey: h.prepare.descriptionKey,
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
@@ -790,10 +790,8 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     id: stepId(h, "check"),
     hostings: only(h),
     sectionKey: SECTION_PREPARE,
-    titleKey: "ingestion.setupCard.pgCheckTitle",
-    descriptionKey: h.logPath
-      ? "ingestion.setupCard.pgCheckLogsDesc"
-      : "ingestion.setupCard.pgCheckDesc",
+    titleKey: "dbmSources.pgCheckTitle",
+    descriptionKey: h.logPath ? "dbmSources.pgCheckLogsDesc" : "dbmSources.pgCheckDesc",
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
     variants: sqlVariants(h, h.checkSql, true),
@@ -803,7 +801,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     id: stepId(h, "params"),
     hostings: only(h),
     sectionKey: SECTION_PREPARE,
-    titleKey: "ingestion.setupCard.pgParamsTitle",
+    titleKey: "dbmSources.pgParamsTitle",
     descriptionKey: h.params.descriptionKey,
     chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
     required: true,
@@ -842,13 +840,13 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       ? ""
       : ` ${t(
           h.id === "azure"
-            ? "ingestion.setupCard.pgInstallerNoLogCaveatAzure"
-            : "ingestion.setupCard.pgInstallerNoLogCaveat",
+            ? "dbmSources.pgInstallerNoLogCaveatAzure"
+            : "dbmSources.pgInstallerNoLogCaveat",
           { hosting: hostingName },
         )}`;
     const notes: Record<string, I18nText> = {
-      metrics: raw(`${t("ingestion.setupCard.dbInstallerMetricsOnlyNoteAbove")} ${tail}`),
-      "metrics-dbm": raw(`${t("ingestion.setupCard.dbInstallerDbmNoteAbove")}${noLog} ${tail}`),
+      metrics: raw(`${t("dbmSources.dbInstallerMetricsOnlyNoteAbove")} ${tail}`),
+      "metrics-dbm": raw(`${t("dbmSources.dbInstallerDbmNoteAbove")}${noLog} ${tail}`),
     };
     return {
       ...step,
@@ -857,7 +855,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       sectionKey: SECTION_COLLECTOR,
       // install.sh connects with sslmode=require; where the card itself expects no SSL, the user must know before copying.
       ...(h.sslmode === "disable"
-        ? { descriptionKey: "ingestion.setupCard.pgQuickInstallSslDesc" as const }
+        ? { descriptionKey: "dbmSources.pgQuickInstallSslDesc" as const }
         : {}),
       variants: step.variants?.map((v) =>
         "variants" in v ? v : { ...v, note: notes[v.id] ?? v.note },
@@ -872,7 +870,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       hostings: only(h),
       sectionKey: SECTION_COLLECTOR,
       // The platform is chosen at the top of the card now, so the shared "pick your platform" line would point at nothing.
-      descriptionKey: "ingestion.setupCard.pgCollectorInstallDesc",
+      descriptionKey: "dbmSources.pgCollectorInstallDesc",
     });
 
   const configureStep = (h: PgHosting): RichCardStep => ({
@@ -881,9 +879,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     sectionKey: SECTION_COLLECTOR,
     mode: "manual",
     titleKey: "ingestion.setupCard.configureCollectorTitle",
-    descriptionKey: h.logPath
-      ? "ingestion.setupCard.pgConfigureLogDesc"
-      : "ingestion.setupCard.pgConfigureDesc",
+    descriptionKey: h.logPath ? "dbmSources.pgConfigureLogDesc" : "dbmSources.pgConfigureDesc",
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     required: true,
     completeOn: "copy",
@@ -919,7 +915,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       labelKey: "ingestion.setupCard.dbmPgLogPathLabel",
       default: PG_WIN_LOG_PATH,
       placeholder: raw(PG_WIN_LOG_PATH),
-      helpKey: "ingestion.setupCard.dbmPgWinLogPathHelp",
+      helpKey: "dbmSources.dbmPgWinLogPathHelp",
     };
     const toWin = (text?: string) => text?.replaceAll(`{${h.logPath!.id}}`, "{winLogpath}");
     return variants.map((v) =>
@@ -939,7 +935,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     sectionKey: SECTION_COLLECTOR,
     mode: "manual",
     titleKey: "ingestion.setupCard.runCollectorTitle",
-    descriptionKey: "ingestion.setupCard.pgRunDesc",
+    descriptionKey: "dbmSources.pgRunDesc",
     chip: { kind: "run", labelKey: "ingestion.setupCard.chipRun" },
     completeOn: "copy",
     variantGroup: "os",
@@ -953,8 +949,8 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     hostings: only(h),
     sectionKey: SECTION_COLLECTOR,
     mode: "manual",
-    titleKey: "ingestion.setupCard.pgRunServiceTitle",
-    descriptionKey: "ingestion.setupCard.pgRunServiceDesc",
+    titleKey: "dbmSources.pgRunServiceTitle",
+    descriptionKey: "dbmSources.pgRunServiceDesc",
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
     collapsed: true,
@@ -973,8 +969,8 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       id: "azure-logs-params",
       hostings: ["azure"],
       sectionKey: SECTION_AZURE_LOGS,
-      titleKey: "ingestion.setupCard.pgAzureLogsParamsTitle",
-      descriptionKey: "ingestion.setupCard.pgAzureLogsParamsDesc",
+      titleKey: "dbmSources.pgAzureLogsParamsTitle",
+      descriptionKey: "dbmSources.pgAzureLogsParamsDesc",
       chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
       completeOn: "copy",
       collapsed: true,
@@ -984,21 +980,21 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       id: "azure-logs-deploy",
       hostings: ["azure"],
       sectionKey: SECTION_AZURE_LOGS,
-      titleKey: "ingestion.setupCard.pgAzureLogsDeployTitle",
-      descriptionKey: "ingestion.setupCard.pgAzureLogsDeployDesc",
+      titleKey: "dbmSources.pgAzureLogsDeployTitle",
+      descriptionKey: "dbmSources.pgAzureLogsDeployDesc",
       chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
       completeOn: "copy",
       collapsed: true,
       inputs: [
         {
           id: "azureLogsRg",
-          labelKey: "ingestion.setupCard.azureLogsRgLabel",
+          labelKey: "dbmSources.azureLogsRgLabel",
           default: "rg-openobserve-postgres-logs",
           placeholder: raw("rg-openobserve-postgres-logs"),
         },
         {
           id: "azureLocation",
-          labelKey: "ingestion.setupCard.azureLocationLabel",
+          labelKey: "dbmSources.azureLocationLabel",
           default: "eastus",
           placeholder: raw("eastus"),
           width: "sm",
@@ -1008,7 +1004,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       links: [
         { id: "deploy-to-azure", label: raw("Deploy to Azure"), href: AZURE_PG_LOGS_PORTAL_URL },
       ],
-      note: t("ingestion.setupCard.pgAzureLogsDeployNote"),
+      note: t("dbmSources.pgAzureLogsDeployNote"),
     },
   ];
 
@@ -1025,18 +1021,16 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   // 300s: the pg table/index recipes tick every 5 minutes, not every 60s.
   const verifyDbm = dbmVerifyStep("full", true, "300s", "plain");
   const verifyNote = raw(
-    `${t("ingestion.setupCard.dbmEnterpriseTabsNote")} ${t("ingestion.setupCard.pgVerifyExplainNoise")}`,
+    `${t("dbmSources.dbmEnterpriseTabsNote")} ${t("dbmSources.pgVerifyExplainNoise")}`,
   );
   // Table and index stats carry no database column, so two cards on one server share one Table health view.
-  const verifyNetworkNote = raw(
-    `${verifyNote} ${t("ingestion.setupCard.pgVerifyTableHealthPerInstance")}`,
-  );
+  const verifyNetworkNote = raw(`${verifyNote} ${t("dbmSources.pgVerifyTableHealthPerInstance")}`);
 
   return {
     provider: {
       id: "postgres",
       name: raw("Postgres"),
-      tagline: t("ingestion.setupCard.pgTagline"),
+      tagline: t("dbmSources.pgTagline"),
       logo: getImageURL("images/ingestion/postgres.png"),
       tone: "#336791",
       metaBadges: [t("common.metrics"), t("common.logs")],
@@ -1089,7 +1083,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
         ...verifyDbm,
         hostings: verifyLogTabs,
         sectionKey: SECTION_VERIFY,
-        titleKey: "ingestion.setupCard.pgVerifyLogTitle",
+        titleKey: "dbmSources.pgVerifyLogTitle",
         pills: undefined,
         links: dbmLinks(true),
         note: verifyNote,
@@ -1099,8 +1093,8 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
         id: "verify-dbm-network",
         hostings: verifyNetworkTabs,
         sectionKey: SECTION_VERIFY,
-        titleKey: "ingestion.setupCard.pgVerifyNetworkTitle",
-        descriptionKey: "ingestion.setupCard.dbmVerifyNetworkDesc",
+        titleKey: "dbmSources.pgVerifyNetworkTitle",
+        descriptionKey: "dbmSources.dbmVerifyNetworkDesc",
         // No Deadlocks link: no log reaches these hosts, so the page would stay empty.
         pills: undefined,
         links: dbmLinks(false),
@@ -1115,8 +1109,6 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     },
     extras: { uninstall: dbUninstallExtra() },
     docUrl: "https://openobserve.ai/blog/how-to-monitor-postgresql-performance",
-    docLinks: [
-      { label: t("ingestion.setupCard.pgAzureLogsDocLink"), url: AZURE_PG_LOGS_README_URL },
-    ],
+    docLinks: [{ label: t("dbmSources.pgAzureLogsDocLink"), url: AZURE_PG_LOGS_README_URL }],
   };
 }

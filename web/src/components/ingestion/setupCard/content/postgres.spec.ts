@@ -125,10 +125,10 @@ describe("the Postgres card has one tab per hosting", () => {
       .map((s) => s.sectionKey)
       .filter((key, i, all) => i === 0 || all[i - 1] !== key);
     expect(runs).toEqual([
-      "ingestion.setupCard.pgSectionPrepare",
-      "ingestion.setupCard.pgSectionCollector",
-      ...(tab === "azure" ? ["ingestion.setupCard.pgSectionAzureLogs"] : []),
-      "ingestion.setupCard.pgSectionVerify",
+      "dbmSources.pgSectionPrepare",
+      "dbmSources.pgSectionCollector",
+      ...(tab === "azure" ? ["dbmSources.pgSectionAzureLogs"] : []),
+      "dbmSources.pgSectionVerify",
     ]);
   });
 
@@ -174,7 +174,7 @@ describe("log-file steps never leak into hostings without a readable log", () =>
     const pipeline = VERIFY_LOG_TABS.includes(tab);
     const verify = steps.find((s) => s.id === (pipeline ? "verify-dbm" : "verify-dbm-network"))!;
     expect(verify.links!.map((l) => l.id).includes("deadlocks")).toBe(pipeline);
-    if (!pipeline) expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyNetworkDesc");
+    if (!pipeline) expect(verify.descriptionKey).toBe("dbmSources.dbmVerifyNetworkDesc");
   });
 
   it.each(LOG_TABS)("%s: tails the log with its own path input", (tab) => {
@@ -225,7 +225,7 @@ describe("log-file steps never leak into hostings without a readable log", () =>
     );
     expect(win.code.raw).toContain("include: [{winLogpath}]");
     expect(win.code.raw).not.toContain("{logpath}");
-    expect(gt("ingestion.setupCard.pgParamsSelfHostedDesc")).toContain("pg_ctl restart");
+    expect(gt("dbmSources.pgParamsSelfHostedDesc")).toContain("pg_ctl restart");
   });
 });
 
@@ -551,7 +551,7 @@ describe("the role step", () => {
   it.each(TABS)("%s: creates the role, grants pg_monitor and the extension in one block", (tab) => {
     const prepare = visible(card, tab).find((s) => s.id === sid(tab, "prepare"))!;
     expect(prepare.inputs!.map((i) => i.id)).toEqual(["user", "database"]);
-    expect(prepare.inputs![1].helpKey).toBe("ingestion.setupCard.pgDatabaseHelp");
+    expect(prepare.inputs![1].helpKey).toBe("dbmSources.pgDatabaseHelp");
     for (const v of prepare.variants as RichCardStepVariant[]) {
       expect(v.code.raw).toContain("CREATE ROLE {user} WITH LOGIN PASSWORD 'change-me';");
       expect(v.code.raw).toContain("GRANT pg_monitor TO {user};");
@@ -568,7 +568,7 @@ describe("the role step", () => {
       .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
     expect(psql.code.raw).toContain('psql -h {host} -p {port} -U postgres -d {database} -c "');
     expect(psql.inputs!.map((i) => i.id)).toEqual(["host", "port"]);
-    expect(psql.inputs![0].helpKey).toBe("ingestion.setupCard.pgHostIdentityHelp");
+    expect(psql.inputs![0].helpKey).toBe("dbmSources.pgHostIdentityHelp");
   });
 
   it("names the host as the instance identity on the tabs that default to a local alias", () => {
@@ -576,8 +576,8 @@ describe("the role step", () => {
       visible(card, tab)
         .find((s) => s.id === sid(tab, "configure"))!
         .inputs!.find((i) => i.id === id)!.helpKey;
-    expect(hostHelp("self-hosted", "host")).toBe("ingestion.setupCard.pgHostIdentityHelp");
-    expect(hostHelp("docker", "dockerHost")).toBe("ingestion.setupCard.pgDockerHostHelp");
+    expect(hostHelp("self-hosted", "host")).toBe("dbmSources.pgHostIdentityHelp");
+    expect(hostHelp("docker", "dockerHost")).toBe("dbmSources.pgDockerHostHelp");
   });
 
   it.each(TABS)("%s: every shell runs the role and check SQL in the monitored database", (tab) => {
@@ -604,7 +604,7 @@ describe("what the rig proved is written where the user acts on it", () => {
     "%s: the installer step says it needs SSL on the server, before the command",
     (tab) => {
       const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"))!;
-      expect(quick.descriptionKey).toBe("ingestion.setupCard.pgQuickInstallSslDesc");
+      expect(quick.descriptionKey).toBe("dbmSources.pgQuickInstallSslDesc");
     },
   );
 
@@ -618,7 +618,7 @@ describe("what the rig proved is written where the user acts on it", () => {
   it("tells Docker Desktop users the volume path mounts empty", () => {
     const configure = visible(card, "docker").find((s) => s.id === "configure-docker")!;
     const logInput = variantInput(configure, "docker", "dockerLogpath");
-    expect(logInput.helpKey).toBe("ingestion.setupCard.dbmPgDockerLogPathHelp");
+    expect(logInput.helpKey).toBe("dbmSources.dbmPgDockerLogPathHelp");
     expect(gt(logInput.helpKey!)).toContain("Docker Desktop");
     expect(gt(logInput.helpKey!)).toContain("./pgdata/log/postgresql-*.log");
   });
@@ -735,7 +735,7 @@ describe("the last step opens the pages it names", () => {
     expect(String(card.provider.tagline)).toContain("Database Monitoring");
     for (const tab of TABS) {
       const install = visible(card, tab).find((s) => s.id === sid(tab, "install"))!;
-      expect(install.descriptionKey).toBe("ingestion.setupCard.pgCollectorInstallDesc");
+      expect(install.descriptionKey).toBe("dbmSources.pgCollectorInstallDesc");
     }
   });
 });
@@ -829,7 +829,7 @@ describe("every tab says what it collects and what it cannot", () => {
       for (const id of SIGNALS) expect(s[id]).toBe(LOG_ONLY.includes(id) ? "no" : "yes");
     }
     expect(coverage("kubernetes").find((c) => c.id === "deadlocks")!.whyKey).toBe(
-      "ingestion.setupCard.pgCoverageWhyK8s",
+      "dbmSources.pgCoverageWhyK8s",
     );
     const rdsPlans = coverage("rds").find((c) => c.id === "executed-plans")!;
     expect(rdsPlans.why).toContain("RDS");
@@ -841,7 +841,7 @@ describe("every tab says what it collects and what it cannot", () => {
     const s = states("azure");
     for (const id of SIGNALS) expect(s[id]).toBe(LOG_ONLY.includes(id) ? "optional" : "yes");
     expect(coverage("azure").find((c) => c.id === "slow-statements")!.whyKey).toBe(
-      "ingestion.setupCard.pgCoverageWhyAzure",
+      "dbmSources.pgCoverageWhyAzure",
     );
   });
 
