@@ -256,7 +256,7 @@ impl<'a> PartitionedSearch<'a> {
         // A cached cell that misses, or holds too few rows, is searched again and replaced.
         req.query.size = cell_fetch_size(need);
         let res = self.search_once(trace_id, &req).await?;
-        key.write(part.range, req.query.size, &res).await;
+        key.write(part.range, req.query.size, &res);
         Ok(res)
     }
 

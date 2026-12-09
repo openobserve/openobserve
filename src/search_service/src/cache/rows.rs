@@ -77,14 +77,22 @@ impl RowsCacheKey {
     }
 
     /// The disjoint cached cells inside `[start, end)`, oldest first; longer cells win overlaps.
-    pub async fn cached_ranges(&self, start: i64, end: i64) -> Vec<[i64; 2]> {
+    /// Cells reaching before `retained_from` may hold rows retention has since deleted.
+    pub async fn cached_ranges(&self, start: i64, end: i64, retained_from: i64) -> Vec<[i64; 2]> {
         let keys = disk::scan_keys(&self.dir, "json").await;
-        let ranges = keys
-            .iter()
-            .filter_map(|key| parse_range(key))
-            .filter(|[s, e]| *s >= start && *e <= end && s < e)
-            .collect();
-        select_disjoint(ranges)
+        usable_ranges(&keys, start.max(retained_from), end)
+    }
+
+    /// Removes every cached cell overlapping `[start, end)`, so a refresh leaves no stale cell.
+    pub async fn clear(&self, start: i64, end: i64) {
+        for key in disk::scan_keys(&self.dir, "json").await {
+            if !parse_range(&key).is_some_and(|range| overlaps(range, start, end)) {
+                continue;
+            }
+            if let Err(e) = disk::remove(&key).await {
+                log::warn!("[rows cache] failed to clear {key}: {e}");
+            }
+        }
     }
 
     /// The cell's cached result when it holds the `need` rows a partition still asks for.
@@ -104,8 +112,9 @@ impl RowsCacheKey {
         entry.serve(need)
     }
 
-    /// Caches a cell's search result, which fetched `fetch` rows; partial results are not cached.
-    pub async fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
+    /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
+    /// partition does not wait; partial results are not cached.
+    pub fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
         if res.is_partial
             || !res.function_error.is_empty()
             || res.new_start_time.is_some()
@@ -118,28 +127,8 @@ impl RowsCacheKey {
             fetch,
             response: res.clone(),
         };
-        let data = match serde_json::to_vec(&entry) {
-            Ok(data) => data,
-            Err(e) => {
-                log::warn!(
-                    "[rows cache] failed to serialize a cell of {}: {e}",
-                    self.dir
-                );
-                return;
-            }
-        };
-
-        // The disk cache keeps an existing file, so a refetched cell must replace it.
         let file = self.file(range);
-        if disk::exist(&file).await
-            && let Err(e) = disk::remove(&file).await
-        {
-            log::warn!("[rows cache] failed to replace {file}: {e}");
-            return;
-        }
-        if let Err(e) = disk::set(&file, Bytes::from(data)).await {
-            log::warn!("[rows cache] failed to write {file}: {e}");
-        }
+        tokio::spawn(async move { store(file, entry).await });
     }
 
     /// Named so the disk cache indexes it as a result file and the cache delete API removes it.
@@ -201,12 +190,47 @@ pub fn cell_fetch_size(need: i64) -> i64 {
     }
 }
 
+async fn store(file: String, entry: RowsEntry) {
+    let data = match serde_json::to_vec(&entry) {
+        Ok(data) => data,
+        Err(e) => {
+            log::warn!("[rows cache] failed to serialize {file}: {e}");
+            return;
+        }
+    };
+
+    // The disk cache keeps an existing file, so a refetched cell must replace it.
+    if disk::exist(&file).await
+        && let Err(e) = disk::remove(&file).await
+    {
+        log::warn!("[rows cache] failed to replace {file}: {e}");
+        return;
+    }
+    if let Err(e) = disk::set(&file, Bytes::from(data)).await {
+        log::warn!("[rows cache] failed to write {file}: {e}");
+    }
+}
+
 fn parse_range(key: &str) -> Option<[i64; 2]> {
     let name = key.rsplit('/').next()?;
     let mut parts = name.split('_');
     let start = parts.next()?.parse().ok()?;
     let end = parts.next()?.parse().ok()?;
     Some([start, end])
+}
+
+/// The disjoint ranges of `keys` inside `[start, end)`, oldest first.
+fn usable_ranges(keys: &[String], start: i64, end: i64) -> Vec<[i64; 2]> {
+    let ranges = keys
+        .iter()
+        .filter_map(|key| parse_range(key))
+        .filter(|[s, e]| *s >= start && *e <= end && s < e)
+        .collect();
+    select_disjoint(ranges)
+}
+
+fn overlaps([s, e]: [i64; 2], start: i64, end: i64) -> bool {
+    s < end && start < e
 }
 
 /// Keeps the longest ranges that do not overlap a longer one, sorted by start.
@@ -276,6 +300,23 @@ mod tests {
     fn longer_cells_win_overlaps() {
         let ranges = vec![[0, 10], [10, 20], [0, 30], [30, 40], [35, 40]];
         assert_eq!(select_disjoint(ranges), vec![[0, 30], [30, 40]]);
+    }
+
+    #[test]
+    fn cells_before_the_retained_data_are_not_used() {
+        let keys: Vec<String> = ["0_10", "10_20", "20_30", "25_40"]
+            .iter()
+            .map(|r| format!("results/o/logs/s/1/{r}_0_1.json"))
+            .collect();
+        assert_eq!(usable_ranges(&keys, 5, 30), vec![[10, 20], [20, 30]]);
+    }
+
+    #[test]
+    fn only_cells_inside_the_window_overlap_it() {
+        assert!(overlaps([0, 10], 5, 20));
+        assert!(overlaps([0, 30], 5, 20));
+        assert!(!overlaps([0, 5], 5, 20));
+        assert!(!overlaps([20, 30], 5, 20));
     }
 
     #[test]

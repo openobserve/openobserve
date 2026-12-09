@@ -537,9 +537,13 @@ async fn rows_cache_plan(
     let (start, end) = sql.time_range;
     // A cleared cache still writes the cells it searches, so the next search reads them.
     let cached = if planned.clear_cache {
+        key.clear(start, end).await;
         Vec::new()
     } else {
-        key.cached_ranges(start, end).await
+        let retained_from =
+            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), sql.stream_type)
+                .doc_time_min;
+        key.cached_ranges(start, end, retained_from).await
     };
     let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
     let parts = cell_partitions(
