@@ -104,9 +104,8 @@ impl PhysicalOptimizerRule for AggregateTopkRule {
     }
 }
 
-/// This rewriter is used to add a new node AggregateMergeExec in the middle of the
-/// RemoteScanExec->AggregateExec. It will get the topK records from the AggregateExec and return
-/// them to the RemoteScanExec.
+/// Puts AggregateTopkExec right above the follower's PartialReduce, where every group key on
+/// the node is already merged, so dropping a row never drops part of a group.
 pub(crate) struct AggregateTopkRewriter {
     field: String,
     descending: bool,
@@ -127,14 +126,14 @@ impl TreeNodeRewriter for AggregateTopkRewriter {
     type Node = Arc<dyn ExecutionPlan>;
 
     fn f_up(&mut self, node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Self::Node>> {
-        // This feature need cluster mode, single node we can skip it
+        // A Partial aggregate's output can split one key across rows, e.g. index rows per file.
         if node.children().len() == 1 && node.children().first().unwrap().name() == "AggregateExec"
         {
             let agg_node = node.children().first().cloned().unwrap();
             let Some(agg_exec) = agg_node.downcast_ref::<AggregateExec>() else {
                 return Ok(Transformed::no(node));
             };
-            if agg_exec.mode() != &AggregateMode::Partial {
+            if agg_exec.mode() != &AggregateMode::PartialReduce {
                 return Ok(Transformed::no(node));
             }
 
@@ -251,7 +250,10 @@ mod tests {
     };
 
     use super::*;
-    use crate::datafusion::datasource::empty_table::NewEmptyTable;
+    use crate::datafusion::{
+        datasource::empty_table::NewEmptyTable,
+        physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
+    };
 
     /// Pins the flag on so a local env override cannot turn the rule off.
     fn enable_topk() {
@@ -262,6 +264,18 @@ mod tests {
         });
     }
 
+    /// Adds the PartialReduce a follower runs above its Partial aggregate.
+    fn with_partial_reduce(plan: Arc<dyn ExecutionPlan>) -> Arc<dyn ExecutionPlan> {
+        plan.transform_up(|node| match node.downcast_ref::<AggregateExec>() {
+            Some(agg) if agg.mode() == &AggregateMode::Partial => Ok(Transformed::yes(
+                wrap_partial_reduce_for_aggregate(true, agg, Arc::clone(&node))?,
+            )),
+            _ => Ok(Transformed::no(node)),
+        })
+        .unwrap()
+        .data
+    }
+
     /// Whether the rule inserts `AggregateTopkExec` for `agg(v)` grouped by `name`, sorted
     /// on the aggregate and limited.
     async fn inserts_topk(agg: &str) -> bool {
@@ -269,6 +283,12 @@ mod tests {
     }
 
     async fn inserts_topk_for(select_expr: &str) -> bool {
+        topk_plan(select_expr, true)
+            .await
+            .contains("AggregateTopkExec")
+    }
+
+    async fn topk_plan(select_expr: &str, partial_reduce: bool) -> String {
         enable_topk();
         let schema = Arc::new(Schema::new(vec![
             Field::new("name", DataType::Utf8, false),
@@ -287,13 +307,15 @@ mod tests {
             .create_physical_plan()
             .await
             .unwrap();
+        let plan = if partial_reduce {
+            with_partial_reduce(plan)
+        } else {
+            plan
+        };
         let plan = AggregateTopkRule::new(10)
             .optimize(plan, &ConfigOptions::default())
             .unwrap();
-        displayable(plan.as_ref())
-            .indent(true)
-            .to_string()
-            .contains("AggregateTopkExec")
+        displayable(plan.as_ref()).indent(true).to_string()
     }
 
     #[tokio::test]
@@ -301,6 +323,21 @@ mod tests {
         for agg in ["count", "min", "max", "sum"] {
             assert!(inserts_topk(agg).await, "{agg} must stay eligible");
         }
+    }
+
+    #[tokio::test]
+    async fn test_topk_sits_only_above_partial_reduce() {
+        let plan = topk_plan("count(v)", true).await;
+        let lines: Vec<&str> = plan.lines().collect();
+        let topk = lines
+            .iter()
+            .position(|line| line.contains("AggregateTopkExec"))
+            .unwrap_or_else(|| panic!("{plan}"));
+        assert!(lines[topk + 1].contains("mode=PartialReduce"), "{plan}");
+
+        // Without PartialReduce one group may span rows, so cutting them would lose counts.
+        let plan = topk_plan("count(v)", false).await;
+        assert!(!plan.contains("AggregateTopkExec"), "{plan}");
     }
 
     #[tokio::test]
@@ -383,6 +420,7 @@ mod tests {
             .create_physical_plan()
             .await
             .unwrap();
+        let plan = with_partial_reduce(plan);
         let plan = AggregateTopkRule::new(1)
             .optimize(plan, &ConfigOptions::default())
             .unwrap();
@@ -435,6 +473,7 @@ mod tests {
             .create_physical_plan()
             .await
             .unwrap();
+        let plan = with_partial_reduce(plan);
         let plan = AggregateTopkRule::new(1)
             .optimize(plan, &ConfigOptions::default())
             .unwrap();

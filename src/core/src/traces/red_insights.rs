@@ -1234,9 +1234,15 @@ mod tests {
     async fn volume_sql_plans_through_the_topk_rule() {
         use std::sync::Arc;
 
+        use datafusion::{
+            common::tree_node::{Transformed, TreeNode},
+            physical_plan::aggregates::{AggregateExec, AggregateMode},
+        };
         use search::datafusion::{
             datasource::empty_table::NewEmptyTable,
-            physical_optimizer::aggregate_topk::AggregateTopkRule,
+            physical_optimizer::{
+                aggregate_topk::AggregateTopkRule, remote_scan::wrap_partial_reduce_for_aggregate,
+            },
         };
 
         let schema = Arc::new(Schema::new(vec![
@@ -1260,6 +1266,16 @@ mod tests {
                 .create_physical_plan()
                 .await
                 .unwrap();
+            // The rule cuts only above the PartialReduce a follower adds.
+            let plan = plan
+                .transform_up(|node| match node.downcast_ref::<AggregateExec>() {
+                    Some(agg) if agg.mode() == &AggregateMode::Partial => Ok(Transformed::yes(
+                        wrap_partial_reduce_for_aggregate(true, agg, Arc::clone(&node))?,
+                    )),
+                    _ => Ok(Transformed::no(node)),
+                })
+                .unwrap()
+                .data;
             let plan = AggregateTopkRule::new(MAX_SERVICES as i64 * 2)
                 .optimize(plan, &ConfigOptions::default())
                 .unwrap();
