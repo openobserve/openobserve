@@ -217,10 +217,10 @@
       "actionDesc": "Hinweis verfassen und planen"
     },
     "noAiToolsets": {
-      "title": "Noch keine KI-Toolsets",
-      "description": "KI-Toolsets verbinden Ihre Organisation mit externen KI-Funktionen.",
+      "title": "Noch keine @:{'brand.autobot'}-Toolsets",
+      "description": "@:{'brand.autobot'}-Toolsets verbinden Ihre Organisation mit externen KI-Funktionen.",
       "action": "Neues Toolset",
-      "actionDesc": "Fügen Sie ein KI-Toolset hinzu"
+      "actionDesc": "Fügen Sie ein @:{'brand.autobot'}-Toolset hinzu"
     },
     "noLlmProviders": {
       "title": "Keine LLM-Anbieter konfiguriert",
@@ -509,7 +509,7 @@
       "enrichmentTables": "Anreicherungstabellen",
       "cipherKeys": "Verschlüsselungsschlüssel",
       "announcementBanners": "Ankündigungsbanner",
-      "aiToolsets": "KI-Toolsets",
+      "aiToolsets": "@:{'brand.autobot'}-Toolsets",
       "llmProviders": "LLM-Anbieter",
       "sourceMaps": "Source Maps",
       "backfillJobs": "Backfill-Aufträge",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Keine MCPs, die Sie verwenden können",
-      "aiToolsets": "Keine KI-Toolsets, die Sie verwenden können",
+      "aiToolsets": "Keine @:{'brand.autobot'}-Toolsets, die Sie verwenden können",
       "askAdmin": "Bitten Sie einen Administrator um Zugriff unter IAM › Rollen."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "Experiment",
         "dashboard_settings": "Dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count} Toolset | {count} Toolsets",
         "contextPastCause": "Frühere Ursache",
         "contextSkill": "Skill",
-        "contextToolset": "KI-Toolset",
+        "contextToolset": "@:{'brand.autobot'}-Toolset",
         "leadsNotEvidence": "Hinweise, keine Beweise",
         "working": "In Arbeit. Jetzt gesendete Nachrichten werden erst nach diesem Durchlauf gelesen.",
         "resumableNote": "Dieser Lauf wurde vor dem Abschluss beendet. „Lauf fortsetzen“ macht beim letzten abgeschlossenen Schritt weiter.",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "Keine. Der Agent hat keine Lücken gemeldet.",
         "noBlindSpotsLive": "Bisher keine. Lücken erscheinen hier, während Prüfungen laufen.",
         "fix": {
-          "connectToolset": "KI-Toolset verbinden",
+          "connectToolset": "@:{'brand.autobot'}-Toolset verbinden",
           "ingestData": "Daten erfassen",
           "openPipeline": "Pipeline öffnen",
           "samplingRules": "Sampling-Regeln",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "Spans anzeigen"
   },
   "aiToolset": {
-    "header": "KI-Toolsets",
+    "header": "@:{'brand.autobot'}-Toolsets",
     "name": "Name",
     "nameRequired": "Name ist erforderlich",
     "nameInvalid": "Nur Kleinbuchstaben, Ziffern und einzelne Bindestriche verwenden, nicht am Anfang oder Ende (z. B. search-prod)",
@@ -19549,7 +19549,7 @@
     "regionOnly": "Nur diese Region",
     "regionOnlyHint": "Dieses Toolset nicht in andere Regionen kopieren oder deren Änderungen übernehmen",
     "resync": "KI-Einstellungen erneut synchronisieren",
-    "resyncMessage": "Die KI-Toolsets dieser Organisation und aktuelle Löschungen erneut an die anderen Regionen senden? Es wird nichts gelöscht, was eine andere Region noch hat.",
+    "resyncMessage": "Die @:{'brand.autobot'}-Toolsets dieser Organisation und aktuelle Löschungen erneut an die anderen Regionen senden? Es wird nichts gelöscht, was eine andere Region noch hat.",
     "resynced": "{count} Aktualisierungen an die anderen Regionen gesendet",
     "resyncFailed": "KI-Einstellungen konnten nicht erneut synchronisiert werden",
     "skillContent": "Definition der Fähigkeit (Markdown)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "Online-Evals — Score-Konfigurationen",
       "actions": "Aktionen",
       "llmProviders": "LLM-Anbieter",
-      "aiToolsets": "KI-Toolsets",
-      "aiMemory": "KI-Speicher",
+      "aiToolsets": "@:{'brand.autobot'}-Toolsets",
+      "aiMemory": "@:{'brand.autobot'}-Speicher",
       "orgManagement": "Verwaltung der Organisation",
       "userManagement": "Benutzerverwaltung",
       "rumErrors": "RUM — Fehlerverfolgung",
@@ -36236,7 +36236,7 @@
       "chooseOne": "Wählen Sie mindestens einen MCP.",
       "upTo": "Bis zu {mcps}",
       "noneYouCanUse": "Keine MCPs, die Sie verwenden können. Bitten Sie einen Administrator um Zugriff unter IAM › Rollen.",
-      "noneYet": "Diese Organisation hat noch keine MCPs. Fügen Sie zuerst unter Einstellungen › AI Toolsets eines hinzu."
+      "noneYet": "Diese Organisation hat noch keine MCPs. Fügen Sie zuerst unter Einstellungen › @:{'brand.autobot'} Toolsets eines hinzu."
     },
     "runs": {
       "regionNote": "Läufe und gespeicherte AutoResolves gehören zu der Region, in der sie erstellt wurden.",
@@ -36330,7 +36330,7 @@
         "refusedReason": "Warum der letzte Plan abgelehnt wurde: {reason}",
         "causeFound": "Vom Agenten ermittelte Ursache: {cause}",
         "unreachableNext": "Weiter:",
-        "checkToolsets": "Prüfen Sie das MCP unter KI-Toolsets",
+        "checkToolsets": "Prüfen Sie das MCP unter @:{'brand.autobot'}-Toolsets",
         "startNew": "Neuen Lauf starten"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "Gedächtnis durchsuchen",
     "searchPending": "Änderungen durchsuchen",
-    "header": "KI-Gedächtnis",
+    "header": "@:{'brand.autobot'}-Gedächtnis",
     "subtitle": "Notizen, die @:{'brand.autobot'} in jedem Chat und jeder Vorfallanalyse liest",
     "notes": "Notizen",
     "historyTitle": "Verlauf · {name}",
     "pendingTitle": "Ausstehende Änderungen",
     "orgMemory": "Org-Gedächtnis",
     "yourNotes": "Ihre Notizen",
-    "openPage": "KI-Gedächtnis öffnen",
+    "openPage": "@:{'brand.autobot'}-Gedächtnis öffnen",
     "rev": "Revision {rev}",
     "savedAt": "Gespeichert",
     "orgDescription": "Alle in dieser Organisation teilen diese. Die KI liest sie in jedem Chat.",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "Von der KI vorgeschlagene Änderungen werden hier zur Prüfung angezeigt.",
     "noHistory": "Noch kein Verlauf",
     "noHistoryHint": "Gespeicherte und vorgeschlagene Änderungen an diesem Speicher werden hier angezeigt.",
-    "loadFailed": "KI-Speicher konnte nicht geladen werden",
+    "loadFailed": "@:{'brand.autobot'}-Speicher konnte nicht geladen werden",
     "changeAdd": "Zu {section} hinzufügen: {text}",
     "changeReplace": "\"{old}\" durch \"{new}\" ersetzen",
     "changeRemove": "\"{old}\" entfernen",

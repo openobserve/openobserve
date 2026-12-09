@@ -217,10 +217,10 @@
       "actionDesc": "공지를 작성하고 일정을 예약하세요"
     },
     "noAiToolsets": {
-      "title": "아직 AI 툴셋이 없습니다.",
-      "description": "AI 툴셋은 조직을 외부 AI 기능에 연결합니다.",
+      "title": "아직 @:{'brand.autobot'} 툴셋이 없습니다.",
+      "description": "@:{'brand.autobot'} 툴셋은 조직을 외부 AI 기능에 연결합니다.",
       "action": "새 도구 세트",
-      "actionDesc": "AI 툴셋 추가"
+      "actionDesc": "@:{'brand.autobot'} 툴셋 추가"
     },
     "noLlmProviders": {
       "title": "LLM 공급자가 구성되지 않았습니다.",
@@ -509,7 +509,7 @@
       "enrichmentTables": "보강 테이블",
       "cipherKeys": "암호 키",
       "announcementBanners": "공지 배너",
-      "aiToolsets": "AI 도구 모음",
+      "aiToolsets": "@:{'brand.autobot'} 도구 모음",
       "llmProviders": "LLM 공급자",
       "sourceMaps": "소스 맵",
       "backfillJobs": "백필 작업",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "사용할 수 있는 MCP가 없습니다",
-      "aiToolsets": "사용할 수 있는 AI 도구 세트가 없습니다",
+      "aiToolsets": "사용할 수 있는 @:{'brand.autobot'} 도구 세트가 없습니다",
       "askAdmin": "IAM › 역할에서 관리자에게 접근 권한을 요청하세요."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "실험",
         "dashboard_settings": "대시보드",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count}개 도구 세트 | {count}개 도구 세트",
         "contextPastCause": "과거 원인",
         "contextSkill": "스킬",
-        "contextToolset": "AI 도구 세트",
+        "contextToolset": "@:{'brand.autobot'} 도구 세트",
         "leadsNotEvidence": "단서일 뿐, 증거는 아님",
         "working": "작업 중입니다. 지금 보낸 메시지는 이번 턴 이후에 읽힙니다.",
         "resumableNote": "이 실행은 완료되기 전에 중지되었습니다. 실행 재개는 마지막으로 완료된 단계부터 계속합니다.",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "없음. 에이전트가 보고한 사각지대가 없습니다.",
         "noBlindSpotsLive": "아직 없음. 검사가 실행되면 사각지대가 여기에 표시됩니다.",
         "fix": {
-          "connectToolset": "AI 도구 세트 연결",
+          "connectToolset": "@:{'brand.autobot'} 도구 세트 연결",
           "ingestData": "데이터 수집하기",
           "openPipeline": "파이프라인 열기",
           "samplingRules": "샘플링 규칙",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "스팬 보기"
   },
   "aiToolset": {
-    "header": "AI 툴셋",
+    "header": "@:{'brand.autobot'} 툴셋",
     "name": "이름",
     "nameRequired": "이름은 필수",
     "nameInvalid": "소문자, 숫자, 단일 하이픈을 사용하되 시작이나 끝에는 사용하지 마세요 (예: search-prod)",
@@ -19549,7 +19549,7 @@
     "regionOnly": "이 리전에만",
     "regionOnlyHint": "이 도구 세트를 다른 리전에 복사하거나 다른 리전의 변경 사항을 이 도구 세트에 적용하지 마세요",
     "resync": "AI 설정 다시 동기화",
-    "resyncMessage": "이 조직의 AI 도구 세트와 최근 삭제 내역을 다른 리전으로 다시 보낼까요? 다른 리전에 아직 남아 있는 항목은 삭제되지 않습니다.",
+    "resyncMessage": "이 조직의 @:{'brand.autobot'} 도구 세트와 최근 삭제 내역을 다른 리전으로 다시 보낼까요? 다른 리전에 아직 남아 있는 항목은 삭제되지 않습니다.",
     "resynced": "다른 리전에 업데이트 {count}개를 보냈습니다",
     "resyncFailed": "AI 설정을 다시 동기화할 수 없습니다",
     "skillContent": "스킬 정의 (마크다운)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "온라인 평가 — 점수 구성",
       "actions": "액션",
       "llmProviders": "LLM 공급자",
-      "aiToolsets": "AI 툴셋",
-      "aiMemory": "AI 메모리",
+      "aiToolsets": "@:{'brand.autobot'} 툴셋",
+      "aiMemory": "@:{'brand.autobot'} 메모리",
       "orgManagement": "조직 관리",
       "userManagement": "사용자 관리",
       "rumErrors": "RUM — 오류 추적",
@@ -36236,7 +36236,7 @@
       "chooseOne": "MCP를 하나 이상 선택하세요.",
       "upTo": "최대 {mcps}",
       "noneYouCanUse": "사용할 수 있는 MCP가 없습니다. IAM › 역할에서 관리자에게 액세스를 요청하세요.",
-      "noneYet": "이 조직에는 아직 MCP가 없습니다. 먼저 설정 › AI 도구 세트에서 추가하세요."
+      "noneYet": "이 조직에는 아직 MCP가 없습니다. 먼저 설정 › @:{'brand.autobot'} 도구 세트에서 추가하세요."
     },
     "runs": {
       "regionNote": "실행과 저장된 AutoResolve는 생성된 리전에 속합니다.",
@@ -36330,7 +36330,7 @@
         "refusedReason": "마지막 계획이 거부된 이유: {reason}",
         "causeFound": "에이전트가 찾은 원인: {cause}",
         "unreachableNext": "다음:",
-        "checkToolsets": "AI 도구 세트에서 MCP 확인",
+        "checkToolsets": "@:{'brand.autobot'} 도구 세트에서 MCP 확인",
         "startNew": "새 실행 시작"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "메모리 검색",
     "searchPending": "변경 사항 검색",
-    "header": "AI 메모리",
+    "header": "@:{'brand.autobot'} 메모리",
     "subtitle": "모든 채팅과 인시던트 분석에서 @:{'brand.autobot'}에게 제공되는 메모",
     "notes": "메모",
     "historyTitle": "기록 · {name}",
     "pendingTitle": "대기 중인 변경 사항",
     "orgMemory": "조직 메모리",
     "yourNotes": "내 노트",
-    "openPage": "AI 메모리 열기",
+    "openPage": "@:{'brand.autobot'} 메모리 열기",
     "rev": "리비전 {rev}",
     "savedAt": "저장됨",
     "orgDescription": "이 조직의 모든 사용자가 이를 공유합니다. AI가 모든 채팅에서 이를 읽습니다.",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "AI가 제안한 변경 사항이 검토를 위해 여기에 표시됩니다.",
     "noHistory": "아직 기록이 없습니다",
     "noHistoryHint": "이 메모리에 대해 저장된 변경 사항과 제안된 변경 사항이 여기에 표시됩니다.",
-    "loadFailed": "AI 메모리를 불러올 수 없습니다",
+    "loadFailed": "@:{'brand.autobot'} 메모리를 불러올 수 없습니다",
     "changeAdd": "{section}에 추가: {text}",
     "changeReplace": "\"{old}\"을(를) \"{new}\"(으)로 바꾸기",
     "changeRemove": "\"{old}\" 제거",

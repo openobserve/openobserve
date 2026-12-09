@@ -217,10 +217,10 @@
       "actionDesc": "เขียนประกาศและตั้งเวลา"
     },
     "noAiToolsets": {
-      "title": "No AI toolsets yet",
-      "description": "AI toolsets connect your organization to external AI capabilities.",
+      "title": "No @:{'brand.autobot'} toolsets yet",
+      "description": "@:{'brand.autobot'} toolsets connect your organization to external AI capabilities.",
       "action": "New toolset",
-      "actionDesc": "Add an AI toolset"
+      "actionDesc": "Add an @:{'brand.autobot'} toolset"
     },
     "noLlmProviders": {
       "title": "No LLM providers configured",
@@ -509,7 +509,7 @@
       "enrichmentTables": "enrichment tables",
       "cipherKeys": "cipher keys",
       "announcementBanners": "แบนเนอร์ประกาศ",
-      "aiToolsets": "AI toolsets",
+      "aiToolsets": "@:{'brand.autobot'} toolsets",
       "llmProviders": "LLM providers",
       "sourceMaps": "source maps",
       "backfillJobs": "backfill jobs",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "ไม่มี MCP ที่คุณใช้งานได้",
-      "aiToolsets": "ไม่มีชุดเครื่องมือ AI ที่คุณใช้งานได้",
+      "aiToolsets": "ไม่มีชุดเครื่องมือ @:{'brand.autobot'} ที่คุณใช้งานได้",
       "askAdmin": "ขอสิทธิ์เข้าถึงจากผู้ดูแลระบบได้ที่ การจัดการสิทธิ์ (IAM) › บทบาท"
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "การทดลอง",
         "dashboard_settings": "แดชบอร์ด",
         "cipher_key": "คีย์เข้ารหัส",
-        "ai_toolset": "ชุดเครื่องมือ AI",
+        "ai_toolset": "ชุดเครื่องมือ @:{'brand.autobot'}",
         "announcement_banner": "แบนเนอร์ประกาศ",
         "status_page": "หน้าสถานะ",
         "rum_named_event": "เหตุการณ์ที่ตั้งชื่อ",
@@ -13604,7 +13604,7 @@
         "toolsets": "{count} toolset | {count} toolsets",
         "contextPastCause": "Past cause",
         "contextSkill": "Skill",
-        "contextToolset": "AI Toolset",
+        "contextToolset": "@:{'brand.autobot'} Toolset",
         "leadsNotEvidence": "Leads, not evidence",
         "working": "Working. Messages sent now are read after this turn.",
         "resumableNote": "This run stopped before it finished. Resume run continues from the last finished step.",
@@ -13928,7 +13928,7 @@
         "noBlindSpots": "None. The agent reported no gaps.",
         "noBlindSpotsLive": "None so far. Gaps appear here as checks run.",
         "fix": {
-          "connectToolset": "Connect AI Toolset",
+          "connectToolset": "Connect @:{'brand.autobot'} Toolset",
           "ingestData": "Ingest data",
           "openPipeline": "Open pipeline",
           "samplingRules": "Sampling rules",
@@ -19421,7 +19421,7 @@
     "drillDownShowSpans": "แสดง span"
   },
   "aiToolset": {
-    "header": "AI Toolsets",
+    "header": "@:{'brand.autobot'} Toolsets",
     "name": "ชื่อ",
     "nameRequired": "Name is required",
     "nameInvalid": "ใช้ตัวอักษรพิมพ์เล็ก ตัวเลข และขีดกลางเดี่ยว โดยไม่ขึ้นต้นหรือลงท้าย (เช่น search-prod)",
@@ -19547,7 +19547,7 @@
     "regionOnly": "เฉพาะภูมิภาคนี้",
     "regionOnlyHint": "ห้ามคัดลอกชุดเครื่องมือนี้ไปยังภูมิภาคอื่น หรือนำการเปลี่ยนแปลงของภูมิภาคอื่นมาใช้กับชุดนี้",
     "resync": "ซิงค์การตั้งค่า AI ใหม่",
-    "resyncMessage": "ส่งชุดเครื่องมือ AI และรายการที่ลบล่าสุดขององค์กรนี้ไปยังภูมิภาคอื่นอีกครั้งหรือไม่? ระบบจะไม่ลบสิ่งที่ภูมิภาคอื่นยังมีอยู่",
+    "resyncMessage": "ส่งชุดเครื่องมือ @:{'brand.autobot'} และรายการที่ลบล่าสุดขององค์กรนี้ไปยังภูมิภาคอื่นอีกครั้งหรือไม่? ระบบจะไม่ลบสิ่งที่ภูมิภาคอื่นยังมีอยู่",
     "resynced": "ส่งการอัปเดต {count} รายการไปยังภูมิภาคอื่นแล้ว",
     "resyncFailed": "ไม่สามารถซิงค์การตั้งค่า AI ใหม่ได้",
     "skillContent": "Skill definition (Markdown)",
@@ -25415,8 +25415,8 @@
       "scoreConfigs": "Online Evals — Score Configs",
       "actions": "การดำเนินการ",
       "llmProviders": "LLM Providers",
-      "aiToolsets": "AI Toolsets",
-      "aiMemory": "หน่วยความจำ AI",
+      "aiToolsets": "@:{'brand.autobot'} Toolsets",
+      "aiMemory": "หน่วยความจำ @:{'brand.autobot'}",
       "orgManagement": "Organization Management",
       "userManagement": "การจัดการผู้ใช้",
       "rumErrors": "RUM — Error Tracking",
@@ -36234,7 +36234,7 @@
       "chooseOne": "เลือก MCP อย่างน้อยหนึ่งรายการ",
       "upTo": "สูงสุด {mcps}",
       "noneYouCanUse": "ไม่มี MCP ที่คุณใช้งานได้ โปรดขอสิทธิ์การเข้าถึงจากผู้ดูแลระบบใน การจัดการสิทธิ์ (IAM) › บทบาท",
-      "noneYet": "องค์กรนี้ยังไม่มี MCP โปรดเพิ่ม MCP ใน การตั้งค่า › ชุดเครื่องมือ AI ก่อน"
+      "noneYet": "องค์กรนี้ยังไม่มี MCP โปรดเพิ่ม MCP ใน การตั้งค่า › ชุดเครื่องมือ @:{'brand.autobot'} ก่อน"
     },
     "runs": {
       "regionNote": "การทำงานและ AutoResolve ที่บันทึกไว้จะผูกกับภูมิภาคที่สร้างขึ้น",
@@ -36328,7 +36328,7 @@
         "refusedReason": "สาเหตุที่แผนล่าสุดถูกปฏิเสธ: {reason}",
         "causeFound": "สาเหตุที่เอเจนต์พบ: {cause}",
         "unreachableNext": "ถัดไป:",
-        "checkToolsets": "ตรวจสอบ MCP ใน AI Toolsets",
+        "checkToolsets": "ตรวจสอบ MCP ใน @:{'brand.autobot'} Toolsets",
         "startNew": "เริ่มการทำงานใหม่"
       },
       "timeline": {
@@ -39083,14 +39083,14 @@
   "aiMemory": {
     "searchMemories": "ค้นหาความจำ",
     "searchPending": "ค้นหาการเปลี่ยนแปลง",
-    "header": "ความจำ AI",
+    "header": "ความจำ @:{'brand.autobot'}",
     "subtitle": "บันทึกที่ @:{'brand.autobot'} อ่านในทุกแชทและทุกการวิเคราะห์เหตุการณ์",
     "notes": "บันทึก",
     "historyTitle": "ประวัติ · {name}",
     "pendingTitle": "การเปลี่ยนแปลงที่รอดำเนินการ",
     "orgMemory": "ความจำองค์กร",
     "yourNotes": "บันทึกของคุณ",
-    "openPage": "เปิดความจำ AI",
+    "openPage": "เปิดความจำ @:{'brand.autobot'}",
     "rev": "ฉบับที่ {rev}",
     "savedAt": "บันทึกแล้ว",
     "orgDescription": "ทุกคนในองค์กรนี้ใช้บันทึกร่วมกัน AI จะอ่านบันทึกนี้ในทุกแชท",
@@ -39153,7 +39153,7 @@
     "noPendingHint": "การเปลี่ยนแปลงที่ AI เสนอจะแสดงที่นี่เพื่อให้ตรวจสอบ",
     "noHistory": "ยังไม่มีประวัติ",
     "noHistoryHint": "การเปลี่ยนแปลงที่บันทึกแล้วและที่เสนอสำหรับความจำนี้จะแสดงที่นี่",
-    "loadFailed": "ไม่สามารถโหลดความจำ AI ได้",
+    "loadFailed": "ไม่สามารถโหลดความจำ @:{'brand.autobot'} ได้",
     "changeAdd": "เพิ่มใน {section}: {text}",
     "changeReplace": "แทนที่ \"{old}\" ด้วย \"{new}\"",
     "changeRemove": "ลบ \"{old}\"",

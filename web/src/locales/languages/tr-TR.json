@@ -217,10 +217,10 @@
       "actionDesc": "Bir bildirim yazın ve zamanlayın"
     },
     "noAiToolsets": {
-      "title": "Henüz AI araç seti yok",
-      "description": "Yapay zeka araç setleri, kuruluşunuzu harici yapay zeka yeteneklerine bağlar.",
+      "title": "Henüz @:{'brand.autobot'} araç seti yok",
+      "description": "@:{'brand.autobot'} araç setleri, kuruluşunuzu harici yapay zeka yeteneklerine bağlar.",
       "action": "Yeni araç seti",
-      "actionDesc": "Yapay zeka araç seti ekleyin"
+      "actionDesc": "@:{'brand.autobot'} araç seti ekleyin"
     },
     "noLlmProviders": {
       "title": "LLM sağlayıcısı yapılandırılmamış",
@@ -509,7 +509,7 @@
       "enrichmentTables": "zenginleştirme tabloları",
       "cipherKeys": "şifreleme anahtarları",
       "announcementBanners": "duyuru bantları",
-      "aiToolsets": "yapay zeka araç setleri",
+      "aiToolsets": "@:{'brand.autobot'} araç setleri",
       "llmProviders": "LLM sağlayıcıları",
       "sourceMaps": "kaynak haritaları",
       "backfillJobs": "geriye dolum işleri",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Kullanabileceğiniz MCP yok",
-      "aiToolsets": "Kullanabileceğiniz yapay zeka araç seti yok",
+      "aiToolsets": "Kullanabileceğiniz @:{'brand.autobot'} araç seti yok",
       "askAdmin": "Erişim için IAM › Roller bölümünden bir yöneticiye başvurun."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "deney",
         "dashboard_settings": "gösterge panosu",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count} araç seti | {count} araç seti",
         "contextPastCause": "Geçmiş neden",
         "contextSkill": "Beceri",
-        "contextToolset": "Yapay Zeka Araç Seti",
+        "contextToolset": "@:{'brand.autobot'} Araç Seti",
         "leadsNotEvidence": "İpuçları, kanıt değil",
         "working": "Çalışıyor. Şimdi gönderilen mesajlar bu turdan sonra okunur.",
         "resumableNote": "Bu çalıştırma bitmeden durdu. Çalıştırmayı sürdür, son tamamlanan adımdan devam eder.",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "Yok. Ajan herhangi bir eksik bildirmedi.",
         "noBlindSpotsLive": "Henüz yok. Kontroller çalıştıkça eksikler burada görünür.",
         "fix": {
-          "connectToolset": "Yapay Zeka Araç Setini Bağla",
+          "connectToolset": "@:{'brand.autobot'} Araç Setini Bağla",
           "ingestData": "Veri al",
           "openPipeline": "İşlem hattını aç",
           "samplingRules": "Örnekleme kuralları",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "Span'leri göster"
   },
   "aiToolset": {
-    "header": "Yapay Zeka Araç Setleri",
+    "header": "@:{'brand.autobot'} Araç Setleri",
     "name": "İsim",
     "nameRequired": "İsim zorunludur",
     "nameInvalid": "Küçük harfler, rakamlar ve tek tire kullanın; başta veya sonda olmasın (örn. search-prod)",
@@ -19549,7 +19549,7 @@
     "regionOnly": "Yalnızca bu bölge",
     "regionOnlyHint": "Bu araç setini diğer bölgelere kopyalamayın veya onların değişikliklerini buna almayın",
     "resync": "Yapay zeka ayarlarını yeniden eşitle",
-    "resyncMessage": "Bu kuruluşun yapay zeka araç setleri ve son silmeler diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
+    "resyncMessage": "Bu kuruluşun @:{'brand.autobot'} araç setleri ve son silmeler diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
     "resynced": "Diğer bölgelere {count} güncelleme gönderildi",
     "resyncFailed": "Yapay zeka ayarları yeniden eşitlenemedi",
     "skillContent": "Beceri tanımı (Markdown)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "Çevrimiçi Değerlendirmeler - Puan Yapılandırmaları",
       "actions": "Eylemler",
       "llmProviders": "LLM Sağlayıcıları",
-      "aiToolsets": "Yapay Zeka Araç Setleri",
-      "aiMemory": "AI Belleği",
+      "aiToolsets": "@:{'brand.autobot'} Araç Setleri",
+      "aiMemory": "@:{'brand.autobot'} Belleği",
       "orgManagement": "Kuruluş Yönetimi",
       "userManagement": "Kullanıcı Yönetimi",
       "rumErrors": "RUM - Hata Takibi",
@@ -36236,7 +36236,7 @@
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
-      "noneYet": "Bu kuruluşta henüz MCP yok. Önce Ayarlar › AI Araç Setleri bölümünden bir tane ekleyin."
+      "noneYet": "Bu kuruluşta henüz MCP yok. Önce Ayarlar › @:{'brand.autobot'} Araç Setleri bölümünden bir tane ekleyin."
     },
     "runs": {
       "regionNote": "Çalıştırmalar ve kaydedilmiş AutoResolve'lar, oluşturuldukları bölgeye aittir.",
@@ -36330,7 +36330,7 @@
         "refusedReason": "Son planın neden reddedildiği: {reason}",
         "causeFound": "Ajanın bulduğu neden: {cause}",
         "unreachableNext": "Sonraki:",
-        "checkToolsets": "AI Araç Kümeleri'ndeki MCP'yi kontrol edin",
+        "checkToolsets": "@:{'brand.autobot'} Araç Kümeleri'ndeki MCP'yi kontrol edin",
         "startNew": "Yeni bir çalışma başlat"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "Hafızada ara",
     "searchPending": "Değişikliklerde ara",
-    "header": "Yapay Zeka Hafızası",
+    "header": "@:{'brand.autobot'} Hafızası",
     "subtitle": "@:{'brand.autobot'} asistanının her sohbette ve olay analizinde okuduğu notlar",
     "notes": "Notlar",
     "historyTitle": "Geçmiş · {name}",
     "pendingTitle": "Bekleyen değişiklikler",
     "orgMemory": "Kuruluş hafızası",
     "yourNotes": "Notlarınız",
-    "openPage": "Yapay Zeka Hafızasını aç",
+    "openPage": "@:{'brand.autobot'} Hafızasını aç",
     "rev": "Revizyon {rev}",
     "savedAt": "Kaydedildi",
     "orgDescription": "Bu kuruluştaki herkes bunları paylaşır. Yapay zeka bunları her sohbette okur.",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "Yapay zekanın önerdiği değişiklikler inceleme için burada görünür.",
     "noHistory": "Henüz geçmiş yok",
     "noHistoryHint": "Bu hafızaya yapılan kaydedilmiş ve önerilmiş değişiklikler burada görünür.",
-    "loadFailed": "Yapay zeka hafızası yüklenemedi",
+    "loadFailed": "@:{'brand.autobot'} hafızası yüklenemedi",
     "changeAdd": "{section} bölümüne ekle: {text}",
     "changeReplace": "\"{old}\" yerine \"{new}\" koy",
     "changeRemove": "\"{old}\" kaldır",

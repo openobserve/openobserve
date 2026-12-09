@@ -217,10 +217,10 @@
       "actionDesc": "撰寫通知並排定時程"
     },
     "noAiToolsets": {
-      "title": "尚無 AI 工具集",
-      "description": "AI 工具集將您的組織連接至外部 AI 功能。",
+      "title": "尚無 @:{'brand.autobot'} 工具集",
+      "description": "@:{'brand.autobot'} 工具集將您的組織連接至外部 AI 功能。",
       "action": "新增工具集",
-      "actionDesc": "新增 AI 工具集"
+      "actionDesc": "新增 @:{'brand.autobot'} 工具集"
     },
     "noLlmProviders": {
       "title": "尚未設定 LLM 供應商",
@@ -509,7 +509,7 @@
       "enrichmentTables": "擴充資料表",
       "cipherKeys": "加密金鑰",
       "announcementBanners": "公告橫幅",
-      "aiToolsets": "AI 工具集",
+      "aiToolsets": "@:{'brand.autobot'} 工具集",
       "llmProviders": "LLM 供應商",
       "sourceMaps": "原始碼對應檔",
       "backfillJobs": "回填作業",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "沒有您可使用的 MCP",
-      "aiToolsets": "沒有您可使用的 AI 工具集",
+      "aiToolsets": "沒有您可使用的 @:{'brand.autobot'} 工具集",
       "askAdmin": "請在 IAM › 角色中向管理員申請存取權。"
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "實驗",
         "dashboard_settings": "儀表板",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13601,7 +13601,7 @@
         "toolsets": "{count} 組工具集 | {count} 組工具集",
         "contextPastCause": "過往原因",
         "contextSkill": "技能",
-        "contextToolset": "AI 工具集",
+        "contextToolset": "@:{'brand.autobot'} 工具集",
         "leadsNotEvidence": "線索，而非證據",
         "working": "處理中。現在傳送的訊息會在本輪之後讀取。",
         "resumableNote": "此執行在完成前已停止。「繼續執行」會從最後完成的步驟繼續。",
@@ -13925,7 +13925,7 @@
         "noBlindSpots": "無。代理未回報任何缺口。",
         "noBlindSpotsLive": "目前沒有。檢查執行時，缺口會顯示在此。",
         "fix": {
-          "connectToolset": "連接 AI 工具集",
+          "connectToolset": "連接 @:{'brand.autobot'} 工具集",
           "ingestData": "擷取資料",
           "openPipeline": "開啟管線",
           "samplingRules": "取樣規則",
@@ -19418,7 +19418,7 @@
     "drillDownShowSpans": "顯示 Span"
   },
   "aiToolset": {
-    "header": "AI 工具集",
+    "header": "@:{'brand.autobot'} 工具集",
     "name": "名稱",
     "nameRequired": "名稱為必填",
     "nameInvalid": "請使用小寫字母、數字和單一連字號，且不得位於開頭或結尾（例如 search-prod）",
@@ -19544,7 +19544,7 @@
     "regionOnly": "僅限此區域",
     "regionOnlyHint": "不要將此工具組複製到其他區域，也不要套用其他區域對此工具組的變更",
     "resync": "重新同步 AI 設定",
-    "resyncMessage": "要再次將此組織的 AI 工具組和最近的刪除項目傳送到其他區域嗎？其他區域仍保留的項目不會被刪除。",
+    "resyncMessage": "要再次將此組織的 @:{'brand.autobot'} 工具組和最近的刪除項目傳送到其他區域嗎？其他區域仍保留的項目不會被刪除。",
     "resynced": "已將 {count} 項更新傳送到其他區域",
     "resyncFailed": "無法重新同步 AI 設定",
     "skillContent": "技能定義 (Markdown)",
@@ -25412,8 +25412,8 @@
       "scoreConfigs": "線上評估 — 分數設定",
       "actions": "動作",
       "llmProviders": "LLM 提供者",
-      "aiToolsets": "AI 工具集",
-      "aiMemory": "AI 記憶",
+      "aiToolsets": "@:{'brand.autobot'} 工具集",
+      "aiMemory": "@:{'brand.autobot'} 記憶",
       "orgManagement": "組織管理",
       "userManagement": "使用者管理",
       "rumErrors": "RUM — 錯誤追蹤",
@@ -36231,7 +36231,7 @@
       "chooseOne": "請至少選擇一個 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "沒有您可使用的 MCP。請向管理員要求在 IAM › 角色 中取得存取權。",
-      "noneYet": "此組織尚無 MCP。請先在 管理 › AI Toolsets 中新增。"
+      "noneYet": "此組織尚無 MCP。請先在 管理 › @:{'brand.autobot'} Toolsets 中新增。"
     },
     "runs": {
       "regionNote": "執行與已儲存的 AutoResolve 屬於其建立時所在的區域。",
@@ -36325,7 +36325,7 @@
         "refusedReason": "上一個計畫遭拒的原因：{reason}",
         "causeFound": "Agent 找到的原因：{cause}",
         "unreachableNext": "下一步：",
-        "checkToolsets": "在 AI 工具集中檢查 MCP",
+        "checkToolsets": "在 @:{'brand.autobot'} 工具集中檢查 MCP",
         "startNew": "開始新的執行"
       },
       "timeline": {
@@ -39080,14 +39080,14 @@
   "aiMemory": {
     "searchMemories": "搜尋記憶",
     "searchPending": "搜尋變更",
-    "header": "AI 記憶",
+    "header": "@:{'brand.autobot'} 記憶",
     "subtitle": "@:{'brand.autobot'} 在每次對話和事件分析中讀取的筆記",
     "notes": "筆記",
     "historyTitle": "歷史記錄 · {name}",
     "pendingTitle": "待處理變更",
     "orgMemory": "組織記憶",
     "yourNotes": "你的備註",
-    "openPage": "開啟 AI 記憶",
+    "openPage": "開啟 @:{'brand.autobot'} 記憶",
     "rev": "修訂版本 {rev}",
     "savedAt": "已儲存",
     "orgDescription": "此組織中的所有人都共用這些備註。AI 會在每次聊天中讀取。",
@@ -39150,7 +39150,7 @@
     "noPendingHint": "AI 提出的變更會顯示在這裡供審核。",
     "noHistory": "尚無歷史記錄",
     "noHistoryHint": "此記憶的已儲存變更與提議變更會顯示在這裡。",
-    "loadFailed": "無法載入 AI 記憶",
+    "loadFailed": "無法載入 @:{'brand.autobot'} 記憶",
     "changeAdd": "新增至 {section}：{text}",
     "changeReplace": "將「{old}」替換為「{new}」",
     "changeRemove": "移除「{old}」",

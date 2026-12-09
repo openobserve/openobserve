@@ -217,10 +217,10 @@
       "actionDesc": "Scrivi un avviso e pianificalo"
     },
     "noAiToolsets": {
-      "title": "Non ci sono ancora set di strumenti di intelligenza artificiale",
-      "description": "I set di strumenti di intelligenza artificiale collegano la tua organizzazione a funzionalità di intelligenza artificiale esterne.",
+      "title": "Non ci sono ancora set di strumenti @:{'brand.autobot'}",
+      "description": "I set di strumenti @:{'brand.autobot'} collegano la tua organizzazione a funzionalità di intelligenza artificiale esterne.",
       "action": "Nuovo set di strumenti",
-      "actionDesc": "Aggiungi un set di strumenti AI"
+      "actionDesc": "Aggiungi un set di strumenti @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "Nessun provider LLM configurato",
@@ -509,7 +509,7 @@
       "enrichmentTables": "tabelle di arricchimento",
       "cipherKeys": "chiavi di cifratura",
       "announcementBanners": "banner di annuncio",
-      "aiToolsets": "set di strumenti AI",
+      "aiToolsets": "set di strumenti @:{'brand.autobot'}",
       "llmProviders": "provider LLM",
       "sourceMaps": "source map",
       "backfillJobs": "job di backfill",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Nessun MCP che puoi usare",
-      "aiToolsets": "Nessun set di strumenti AI che puoi usare",
+      "aiToolsets": "Nessun set di strumenti @:{'brand.autobot'} che puoi usare",
       "askAdmin": "Chiedi a un amministratore l'accesso in IAM › Ruoli."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "esperimento",
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count} set di strumenti | {count} set di strumenti",
         "contextPastCause": "Causa precedente",
         "contextSkill": "Abilità",
-        "contextToolset": "Set di strumenti AI",
+        "contextToolset": "Set di strumenti @:{'brand.autobot'}",
         "leadsNotEvidence": "Indizi, non prove",
         "working": "Elaborazione in corso. I messaggi inviati ora saranno letti dopo questo turno.",
         "resumableNote": "Questa esecuzione si è fermata prima di terminare. Riprendi l'esecuzione continua dall'ultimo passaggio completato.",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "Nessuno. L'agente non ha segnalato lacune.",
         "noBlindSpotsLive": "Nessuno finora. Le lacune compaiono qui con l'esecuzione dei controlli.",
         "fix": {
-          "connectToolset": "Connetti AI Toolset",
+          "connectToolset": "Connetti @:{'brand.autobot'} Toolset",
           "ingestData": "Ingerisci dati",
           "openPipeline": "Apri pipeline",
           "samplingRules": "Regole di campionamento",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "Mostra span"
   },
   "aiToolset": {
-    "header": "Set di strumenti AI",
+    "header": "Set di strumenti @:{'brand.autobot'}",
     "name": "Nome",
     "nameRequired": "Il nome è obbligatorio",
     "nameInvalid": "Usa lettere minuscole, cifre e singoli trattini, non all'inizio o alla fine (es. search-prod)",
@@ -19549,7 +19549,7 @@
     "regionOnly": "Solo questa regione",
     "regionOnlyHint": "Non copiare questo toolset nelle altre regioni né applicarvi le loro modifiche",
     "resync": "Risincronizza le impostazioni AI",
-    "resyncMessage": "Inviare di nuovo alle altre regioni i toolset AI di questa organizzazione e le eliminazioni recenti? Nulla viene eliminato se un'altra regione lo possiede ancora.",
+    "resyncMessage": "Inviare di nuovo alle altre regioni i toolset @:{'brand.autobot'} di questa organizzazione e le eliminazioni recenti? Nulla viene eliminato se un'altra regione lo possiede ancora.",
     "resynced": "Inviati {count} aggiornamenti alle altre regioni",
     "resyncFailed": "Impossibile risincronizzare le impostazioni AI",
     "skillContent": "Definizione delle abilità (Markdown)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "Valutazioni online — Configurazioni dei punteggi",
       "actions": "Azioni",
       "llmProviders": "Provider LLM",
-      "aiToolsets": "Set di strumenti AI",
-      "aiMemory": "Memoria AI",
+      "aiToolsets": "Set di strumenti @:{'brand.autobot'}",
+      "aiMemory": "Memoria @:{'brand.autobot'}",
       "orgManagement": "Gestione dell'organizzazione",
       "userManagement": "Gestione utenti",
       "rumErrors": "RUM — Monitoraggio degli errori",
@@ -36236,7 +36236,7 @@
       "chooseOne": "Scegli almeno un MCP.",
       "upTo": "Fino a {mcps}",
       "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",
-      "noneYet": "Questa organizzazione non ha ancora MCP. Aggiungine uno prima in Impostazioni › Strumenti AI."
+      "noneYet": "Questa organizzazione non ha ancora MCP. Aggiungine uno prima in Impostazioni › Strumenti @:{'brand.autobot'}."
     },
     "runs": {
       "regionNote": "Le esecuzioni e gli AutoResolve salvati appartengono alla regione in cui sono stati creati.",
@@ -36330,7 +36330,7 @@
         "refusedReason": "Perché l'ultimo piano è stato rifiutato: {reason}",
         "causeFound": "Causa trovata dall'agente: {cause}",
         "unreachableNext": "Poi:",
-        "checkToolsets": "Controlla l'MCP in AI Toolsets",
+        "checkToolsets": "Controlla l'MCP in @:{'brand.autobot'} Toolsets",
         "startNew": "Avvia una nuova esecuzione"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "Cerca nelle memorie",
     "searchPending": "Cerca nelle modifiche",
-    "header": "Memoria AI",
+    "header": "Memoria @:{'brand.autobot'}",
     "subtitle": "Note che @:{'brand.autobot'} legge in ogni chat e analisi degli incidenti",
     "notes": "Note",
     "historyTitle": "Cronologia · {name}",
     "pendingTitle": "Modifiche in sospeso",
     "orgMemory": "Memoria dell'organizzazione",
     "yourNotes": "Le tue note",
-    "openPage": "Apri Memoria AI",
+    "openPage": "Apri Memoria @:{'brand.autobot'}",
     "rev": "Revisione {rev}",
     "savedAt": "Salvato",
     "orgDescription": "Tutti in questa organizzazione le condividono. L'AI le legge in ogni chat.",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "Le modifiche proposte dall'AI compaiono qui per la verifica.",
     "noHistory": "Nessuna cronologia",
     "noHistoryHint": "Le modifiche salvate e proposte a questa memoria compaiono qui.",
-    "loadFailed": "Impossibile caricare la memoria AI",
+    "loadFailed": "Impossibile caricare la memoria @:{'brand.autobot'}",
     "changeAdd": "Aggiungi a {section}: {text}",
     "changeReplace": "Sostituisci \"{old}\" con \"{new}\"",
     "changeRemove": "Rimuovi \"{old}\"",

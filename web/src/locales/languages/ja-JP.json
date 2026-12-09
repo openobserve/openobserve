@@ -217,10 +217,10 @@
       "actionDesc": "お知らせを作成してスケジュールを設定"
     },
     "noAiToolsets": {
-      "title": "AI ツールセットはまだありません",
-      "description": "AI ツールセットは、組織を外部 AI 機能に接続します。",
+      "title": "@:{'brand.autobot'} ツールセットはまだありません",
+      "description": "@:{'brand.autobot'} ツールセットは、組織を外部 AI 機能に接続します。",
       "action": "新しいツールセット",
-      "actionDesc": "AI ツールセットの追加"
+      "actionDesc": "@:{'brand.autobot'} ツールセットの追加"
     },
     "noLlmProviders": {
       "title": "LLM プロバイダーは設定されていません",
@@ -509,7 +509,7 @@
       "enrichmentTables": "エンリッチメントテーブル",
       "cipherKeys": "暗号化キー",
       "announcementBanners": "お知らせバナー",
-      "aiToolsets": "AIツールセット",
+      "aiToolsets": "@:{'brand.autobot'} ツールセット",
       "llmProviders": "LLMプロバイダー",
       "sourceMaps": "ソースマップ",
       "backfillJobs": "バックフィルジョブ",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "使用できる MCP がありません",
-      "aiToolsets": "使用できる AI ツールセットがありません",
+      "aiToolsets": "使用できる @:{'brand.autobot'} ツールセットがありません",
       "askAdmin": "IAM › ロールで管理者にアクセス権を依頼してください。"
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "実験",
         "dashboard_settings": "ダッシュボード",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count} ツールセット | {count} ツールセット",
         "contextPastCause": "過去の原因",
         "contextSkill": "スキル",
-        "contextToolset": "AI ツールセット",
+        "contextToolset": "@:{'brand.autobot'} ツールセット",
         "leadsNotEvidence": "手がかりであり、証拠ではありません",
         "working": "処理中です。今送信したメッセージは、このターンの終了後に読み取られます。",
         "resumableNote": "この実行は完了前に停止しました。「実行を再開」で最後に完了したステップから続行します。",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "ありません。エージェントはギャップを報告していません。",
         "noBlindSpotsLive": "現時点ではありません。チェックの実行に伴い、ギャップがここに表示されます。",
         "fix": {
-          "connectToolset": "AI ツールセットを接続",
+          "connectToolset": "@:{'brand.autobot'} ツールセットを接続",
           "ingestData": "データを取り込む",
           "openPipeline": "パイプラインを開く",
           "samplingRules": "サンプリングルール",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "スパンを表示"
   },
   "aiToolset": {
-    "header": "AI ツールセット",
+    "header": "@:{'brand.autobot'} ツールセット",
     "name": "名前",
     "nameRequired": "名前が必要です",
     "nameInvalid": "小文字、数字、単一のハイフンのみ使用できます。先頭と末尾には使用できません（例: search-prod）",
@@ -19549,7 +19549,7 @@
     "regionOnly": "このリージョンのみ",
     "regionOnlyHint": "このツールセットを他のリージョンにコピーしたり、他のリージョンの変更を取り込んだりしないでください",
     "resync": "AI 設定を再同期",
-    "resyncMessage": "この組織の AI ツールセットと最近の削除を他のリージョンに再度送信しますか？他のリージョンにまだ存在するものが削除されることはありません。",
+    "resyncMessage": "この組織の @:{'brand.autobot'} ツールセットと最近の削除を他のリージョンに再度送信しますか？他のリージョンにまだ存在するものが削除されることはありません。",
     "resynced": "他のリージョンに {count} 件の更新を送信しました",
     "resyncFailed": "AI 設定を再同期できませんでした",
     "skillContent": "スキル定義 (マークダウン)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "オンライン評価 — スコア構成",
       "actions": "アクション",
       "llmProviders": "LLM プロバイダー",
-      "aiToolsets": "AI ツールセット",
-      "aiMemory": "AI メモリ",
+      "aiToolsets": "@:{'brand.autobot'} ツールセット",
+      "aiMemory": "@:{'brand.autobot'} メモリ",
       "orgManagement": "組織管理",
       "userManagement": "ユーザー管理",
       "rumErrors": "RUM — エラートラッキング",
@@ -36236,7 +36236,7 @@
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
-      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › AI ツールセット で追加してください。"
+      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › @:{'brand.autobot'} ツールセット で追加してください。"
     },
     "runs": {
       "regionNote": "実行と保存された AutoResolve は、作成されたリージョンに属します。",
@@ -36330,7 +36330,7 @@
         "refusedReason": "前回のプランが拒否された理由: {reason}",
         "causeFound": "エージェントが特定した原因: {cause}",
         "unreachableNext": "次:",
-        "checkToolsets": "AI ツールセットで MCP を確認",
+        "checkToolsets": "@:{'brand.autobot'} ツールセットで MCP を確認",
         "startNew": "新しい実行を開始"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "メモリを検索",
     "searchPending": "変更を検索",
-    "header": "AI メモリ",
+    "header": "@:{'brand.autobot'} メモリ",
     "subtitle": "@:{'brand.autobot'} がすべてのチャットとインシデント分析で読み取るノート",
     "notes": "ノート",
     "historyTitle": "履歴 · {name}",
     "pendingTitle": "保留中の変更",
     "orgMemory": "組織メモリ",
     "yourNotes": "あなたのメモ",
-    "openPage": "AI メモリを開く",
+    "openPage": "@:{'brand.autobot'} メモリを開く",
     "rev": "リビジョン {rev}",
     "savedAt": "保存済み",
     "orgDescription": "この組織の全員が共有します。AI はすべてのチャットでこれを読みます。",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
-    "loadFailed": "AI メモリを読み込めませんでした",
+    "loadFailed": "@:{'brand.autobot'} メモリを読み込めませんでした",
     "changeAdd": "{section} に追加: {text}",
     "changeReplace": "\"{old}\" を \"{new}\" に置き換え",
     "changeRemove": "\"{old}\" を削除",

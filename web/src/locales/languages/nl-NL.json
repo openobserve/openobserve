@@ -217,10 +217,10 @@
       "actionDesc": "Schrijf een melding en plan deze in"
     },
     "noAiToolsets": {
-      "title": "Nog geen AI-toolsets",
-      "description": "AI-toolsets verbinden je organisatie met externe AI-mogelijkheden.",
+      "title": "Nog geen @:{'brand.autobot'}-toolsets",
+      "description": "@:{'brand.autobot'}-toolsets verbinden je organisatie met externe AI-mogelijkheden.",
       "action": "Nieuwe toolset",
-      "actionDesc": "Een AI-toolset toevoegen"
+      "actionDesc": "Een @:{'brand.autobot'}-toolset toevoegen"
     },
     "noLlmProviders": {
       "title": "Geen LLM-providers geconfigureerd",
@@ -509,7 +509,7 @@
       "enrichmentTables": "verrijkingstabellen",
       "cipherKeys": "cipher keys",
       "announcementBanners": "aankondigingsbanners",
-      "aiToolsets": "AI-toolsets",
+      "aiToolsets": "@:{'brand.autobot'}-toolsets",
       "llmProviders": "LLM-providers",
       "sourceMaps": "source maps",
       "backfillJobs": "backfill-taken",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Geen MCP's die je kunt gebruiken",
-      "aiToolsets": "Geen AI-toolsets die je kunt gebruiken",
+      "aiToolsets": "Geen @:{'brand.autobot'}-toolsets die je kunt gebruiken",
       "askAdmin": "Vraag een beheerder om toegang in IAM › Rollen."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "experiment",
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13606,7 +13606,7 @@
         "toolsets": "{count} toolset | {count} toolsets",
         "contextPastCause": "Eerdere oorzaak",
         "contextSkill": "Vaardigheid",
-        "contextToolset": "AI-toolset",
+        "contextToolset": "@:{'brand.autobot'}-toolset",
         "leadsNotEvidence": "Aanknopingspunten, geen bewijs",
         "working": "Bezig. Berichten die nu worden verzonden, worden na deze beurt gelezen.",
         "resumableNote": "Deze run is gestopt voordat hij klaar was. Run hervatten gaat verder vanaf de laatste voltooide stap.",
@@ -13930,7 +13930,7 @@
         "noBlindSpots": "Geen. De agent heeft geen hiaten gemeld.",
         "noBlindSpotsLive": "Nog geen. Hiaten verschijnen hier terwijl controles worden uitgevoerd.",
         "fix": {
-          "connectToolset": "AI Toolset verbinden",
+          "connectToolset": "@:{'brand.autobot'} Toolset verbinden",
           "ingestData": "Gegevens ingesten",
           "openPipeline": "Pipeline openen",
           "samplingRules": "Samplingregels",
@@ -19423,7 +19423,7 @@
     "drillDownShowSpans": "Spans tonen"
   },
   "aiToolset": {
-    "header": "AI-toolsets",
+    "header": "@:{'brand.autobot'}-toolsets",
     "name": "Naam",
     "nameRequired": "Naam is verplicht",
     "nameInvalid": "Gebruik kleine letters, cijfers en enkele koppeltekens, niet aan het begin of einde (bijv. search-prod)",
@@ -19549,7 +19549,7 @@
     "regionOnly": "Alleen deze regio",
     "regionOnlyHint": "Kopieer deze toolset niet naar andere regio's en neem hun wijzigingen er niet in over.",
     "resync": "AI-instellingen opnieuw synchroniseren",
-    "resyncMessage": "De AI-toolsets en recente verwijderingen van deze organisatie opnieuw naar de andere regio's sturen? Niets wordt verwijderd dat een andere regio nog heeft.",
+    "resyncMessage": "De @:{'brand.autobot'}-toolsets en recente verwijderingen van deze organisatie opnieuw naar de andere regio's sturen? Niets wordt verwijderd dat een andere regio nog heeft.",
     "resynced": "{count} updates naar de andere regio's verzonden",
     "resyncFailed": "Kon AI-instellingen niet opnieuw synchroniseren",
     "skillContent": "Definitie van vaardigheden (Markdown)",
@@ -25417,8 +25417,8 @@
       "scoreConfigs": "Online evaluaties — Score-configuraties",
       "actions": "Acties",
       "llmProviders": "LLM-aanbieders",
-      "aiToolsets": "AI-toolsets",
-      "aiMemory": "AI-geheugen",
+      "aiToolsets": "@:{'brand.autobot'}-toolsets",
+      "aiMemory": "@:{'brand.autobot'}-geheugen",
       "orgManagement": "Beheer van de organisatie",
       "userManagement": "Gebruikersbeheer",
       "rumErrors": "RUM — Foutopsporing",
@@ -36236,7 +36236,7 @@
       "chooseOne": "Kies ten minste één MCP.",
       "upTo": "Maximaal {mcps}",
       "noneYouCanUse": "Geen MCP's die je kunt gebruiken. Vraag een beheerder om toegang in IAM › Rollen.",
-      "noneYet": "Deze organisatie heeft nog geen MCP's. Voeg er eerst een toe in Instellingen › AI-toolsets."
+      "noneYet": "Deze organisatie heeft nog geen MCP's. Voeg er eerst een toe in Instellingen › @:{'brand.autobot'}-toolsets."
     },
     "runs": {
       "regionNote": "Uitvoeringen en opgeslagen AutoResolves horen bij de regio waar ze zijn gemaakt.",
@@ -36330,7 +36330,7 @@
         "refusedReason": "Waarom het laatste plan is geweigerd: {reason}",
         "causeFound": "Door de agent gevonden oorzaak: {cause}",
         "unreachableNext": "Volgende:",
-        "checkToolsets": "Controleer de MCP in AI Toolsets",
+        "checkToolsets": "Controleer de MCP in @:{'brand.autobot'} Toolsets",
         "startNew": "Start een nieuwe uitvoering"
       },
       "timeline": {
@@ -39085,14 +39085,14 @@
   "aiMemory": {
     "searchMemories": "Herinneringen zoeken",
     "searchPending": "Wijzigingen zoeken",
-    "header": "AI-geheugen",
+    "header": "@:{'brand.autobot'}-geheugen",
     "subtitle": "Notities die @:{'brand.autobot'} in elke chat en incidentanalyse leest",
     "notes": "Notities",
     "historyTitle": "Geschiedenis · {name}",
     "pendingTitle": "Openstaande wijzigingen",
     "orgMemory": "Organisatiegeheugen",
     "yourNotes": "Je notities",
-    "openPage": "AI-geheugen openen",
+    "openPage": "@:{'brand.autobot'}-geheugen openen",
     "rev": "Revisie {rev}",
     "savedAt": "Opgeslagen",
     "orgDescription": "Iedereen in deze organisatie deelt ze. De AI leest ze in elke chat.",
@@ -39155,7 +39155,7 @@
     "noPendingHint": "Wijzigingen die de AI voorstelt, verschijnen hier ter beoordeling.",
     "noHistory": "Nog geen geschiedenis",
     "noHistoryHint": "Opgeslagen en voorgestelde wijzigingen aan dit geheugen verschijnen hier.",
-    "loadFailed": "Kan AI-geheugen niet laden",
+    "loadFailed": "Kan @:{'brand.autobot'}-geheugen niet laden",
     "changeAdd": "Toevoegen aan {section}: {text}",
     "changeReplace": "Vervang \"{old}\" door \"{new}\"",
     "changeRemove": "\"{old}\" verwijderen",
