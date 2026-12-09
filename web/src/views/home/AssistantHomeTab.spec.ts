@@ -217,7 +217,7 @@ describe("AssistantHomeTab", () => {
     }
   });
 
-  it("puts the capability cards, then recent chats or the first-chat starter under the Ask box, with no chat search dialog", async () => {
+  it("puts the capability cards, then the first-chat starter under the Ask box, with no chat search dialog", async () => {
     const wrapper = mountTab();
     await flushPromises();
     const below = wrapper.getComponent({ name: "AssistantNewChatBelow" });
@@ -233,10 +233,6 @@ describe("AssistantHomeTab", () => {
     expect(wrapper.find('[data-test="assistant-home-examples"]').exists()).toBe(false);
     below.vm.$emit("ask", "What can you do?");
     expect(mocks.send).toHaveBeenCalledWith("What can you do?");
-    below.vm.$emit("open-chat", "s-1");
-    expect(mocks.push).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "assistant", params: { chatId: "s-1" } }),
-    );
   });
 
   it("offers nothing under the box while the gate loads or when the agent cannot answer", async () => {

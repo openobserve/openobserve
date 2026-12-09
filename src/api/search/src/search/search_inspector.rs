@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    META_ORG_ID, get_config,
+    META_ORG_ID,
     meta::{
         search::{Query as SearchQuery, SearchEventType},
         stream::StreamType,
@@ -31,9 +31,9 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, streaming::collect};
 use serde_json;
-use tracing::{Instrument, Span};
+use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
@@ -101,17 +101,12 @@ pub async fn get_search_profile(
     headers: HeaderMap,
 ) -> Response {
     let start = std::time::Instant::now();
-    let cfg = get_config();
 
     // profiling traces are stored in the _meta org; org ownership is enforced
     // on the result set below
-    let (meta_org_id, stream_name) = (META_ORG_ID, "default".to_string());
-    let mut range_error = String::new();
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/search/profile", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let meta_org_id = META_ORG_ID;
+    let http_span =
+        super::context::http_span!("/api/{org_id}/search/profile", org_id = org_id.clone());
 
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let user_id = user_email.user_id;
@@ -173,25 +168,6 @@ pub async fn get_search_profile(
         return meta::http::HttpResponse::bad_request(e);
     }
     req.use_cache = get_use_cache_from_request(&query);
-
-    // get stream settings
-    if let Some(settings) =
-        infra::schema::get_settings(meta_org_id, &stream_name, stream_type).await
-    {
-        let max_query_range =
-            get_settings_max_query_range(settings.max_query_range, meta_org_id, Some(&user_id))
-                .await;
-        if let Some(clamped) = config::utils::query_range::clamp_start_time(
-            req.query.start_time,
-            req.query.end_time,
-            max_query_range,
-        ) {
-            req.query.start_time = clamped;
-            range_error = format!(
-                "Query duration is modified due to query range restriction of {max_query_range} hours"
-            );
-        }
-    }
 
     let keys_used = match get_cipher_key_names(&req.query.sql) {
         Ok(v) => v,
@@ -262,16 +238,9 @@ pub async fn get_search_profile(
     }
 
     // run search with cache
-    let res = search_service::cache::search(
-        &trace_id,
-        meta_org_id,
-        stream_type,
-        Some(user_id),
-        &req,
-        range_error,
-        false,
-        None,
-        false,
+    let res = collect::search(
+        SearchInput::new(&trace_id, meta_org_id, stream_type, req.clone())
+            .with_user_id(Some(user_id.as_str())),
     )
     .instrument(http_span)
     .await;

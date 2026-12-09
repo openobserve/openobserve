@@ -13,14 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use axum::extract::Query;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use config::{
     DEFAULT_SEARCH_AROUND_FIELDS, TIMESTAMP_COL_NAME,
     meta::{
+        function::decode_query_fn,
         search::{SearchEventType, default_use_cache},
         self_reporting::usage::{RequestStats, UsageType},
-        stream::StreamType,
     },
     utils::{base64, json, sql::quote_identifier},
 };
@@ -33,34 +32,32 @@ use search_service as SearchService;
 use tracing::{Instrument, Span};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
-use crate::common::utils::http::get_work_group;
+use crate::{
+    common::utils::http::get_work_group,
+    search::{context::SearchCtx, utils::get_list_from_request},
+};
 
-#[allow(clippy::too_many_arguments)]
+/// How far an around search looks on each side of its key.
+const AROUND_WINDOW_MICROS: i64 = 900 * 1_000_000;
+
+/// The `around_size` rows around the URL's `key` (or `body`'s timestamp) in `stream_name`.
 pub(crate) async fn around(
+    ctx: &SearchCtx,
     trace_id: &str,
     http_span: Span,
-    org_id: &str,
     stream_name: &str,
-    stream_type: StreamType,
-    query: Query<HashMap<String, String>>,
     body: Option<bytes::Bytes>,
-    user_id: Option<String>,
 ) -> Result<config::meta::search::Response, infra::errors::Error> {
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
+    let (org_id, stream_type, query) = (ctx.org_id.as_str(), ctx.stream_type, &ctx.url_query);
+    let user_id = Some(ctx.user_id.clone());
 
     let mut around_key = match query.get("key") {
         Some(v) => v.parse::<i64>().unwrap_or(0),
         None => 0,
     };
-    let mut query_fn = query
-        .get("query_fn")
-        .and_then(|v| base64::decode_url(v).ok());
-    if let Some(vrl_function) = &query_fn
-        && !vrl_function.trim().ends_with('.')
-    {
-        query_fn = Some(format!("{vrl_function} \n ."));
-    }
+    let query_fn = query.get("query_fn").and_then(|v| decode_query_fn(v));
 
     let mut around_sql = around_base_sql(stream_name);
 
@@ -92,92 +89,44 @@ pub(crate) async fn around(
         .get("size")
         .map_or(10, |v| v.parse::<i64>().unwrap_or(10));
     let (fw_size, bw_size) = around_subquery_sizes(around_size)?;
+    let around_start_time = around_key - AROUND_WINDOW_MICROS;
+    let around_end_time = around_key + AROUND_WINDOW_MICROS;
 
-    let regions = query.get("regions").map_or(vec![], |regions| {
-        regions
-            .split(',')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-    });
-    let clusters = query.get("clusters").map_or(vec![], |clusters| {
-        clusters
-            .split(',')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-    });
-
-    let timeout = query
-        .get("timeout")
-        .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
-    let around_start_time = around_key
-        - Duration::try_seconds(900)
-            .unwrap()
-            .num_microseconds()
-            .unwrap();
-    let around_end_time = around_key
-        + Duration::try_seconds(900)
-            .unwrap()
-            .num_microseconds()
-            .unwrap();
-
-    // search forward
-    let fw_sql = check_or_add_order_by_timestamp(&around_sql, false)
-        .unwrap_or_else(|_| around_sql.to_string());
-
-    let fw_req = config::meta::search::Request {
+    let base_req = config::meta::search::Request {
         query: config::meta::search::Query {
-            sql: fw_sql,
-            size: fw_size,
-            start_time: around_start_time,
-            end_time: around_key,
-            query_fn: query_fn.clone(),
+            query_fn,
             ..Default::default()
         },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: regions.clone(),
-        clusters: clusters.clone(),
-        timeout,
+        regions: get_list_from_request(query, "regions"),
+        clusters: get_list_from_request(query, "clusters"),
+        timeout: query
+            .get("timeout")
+            .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
         search_type: Some(SearchEventType::UI),
-        search_event_context: None,
         use_cache: default_use_cache(),
         use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..Default::default()
     };
+
+    // search forward
+    let mut fw_req = base_req.clone();
+    fw_req.query.sql = check_or_add_order_by_timestamp(&around_sql, false)
+        .unwrap_or_else(|_| around_sql.to_string());
+    fw_req.query.size = fw_size;
+    fw_req.query.start_time = around_start_time;
+    fw_req.query.end_time = around_key;
     let resp_forward =
         SearchService::search(trace_id, org_id, stream_type, user_id.clone(), &fw_req)
             .instrument(http_span.clone())
             .await?;
 
     // search backward
-    let bw_sql = check_or_add_order_by_timestamp(&around_sql, true)
+    let mut req = base_req;
+    req.query.sql = check_or_add_order_by_timestamp(&around_sql, true)
         .unwrap_or_else(|_| around_sql.to_string());
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: bw_sql,
-            size: bw_size,
-            start_time: around_key,
-            end_time: around_end_time,
-            query_fn: query_fn.clone(),
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions,
-        clusters,
-        timeout,
-        search_type: Some(SearchEventType::UI),
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    req.query.size = bw_size;
+    req.query.start_time = around_key;
+    req.query.end_time = around_end_time;
     let resp_backward = SearchService::search(trace_id, org_id, stream_type, user_id.clone(), &req)
         .instrument(http_span)
         .await?;

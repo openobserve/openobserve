@@ -429,7 +429,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the full height alongside it. -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div
-          class="border-border-default flex items-center gap-2 border-b px-3 py-2 max-md:flex-wrap max-md:gap-y-1"
+          class="border-border-default flex flex-wrap items-center gap-2 border-b px-3 py-2 max-md:gap-y-1"
         >
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
@@ -441,7 +441,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-0 flex-1 max-md:basis-full"
+            class="min-w-60 flex-1 max-md:basis-full"
           >
             <template #icon-right>
               <OToggleGroup
