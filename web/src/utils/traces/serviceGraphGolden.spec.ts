@@ -15,7 +15,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeTreeLayout } from "./computeTreeLayout";
 import {
   convertServiceGraphToNetwork,
@@ -78,7 +78,30 @@ const partialPositions = (nodes: { id: string }[]) => {
 
 const SIZES = [20, 200, 1000];
 
+// Native sin/cos differ in the last bit across CPUs and the force layout amplifies it,
+// so the spec swaps in a series built only from IEEE-exact + - * /.
+const portableSin = (x: number): number => {
+  const t = x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+  const t2 = t * t;
+  let term = t;
+  let sum = t;
+  for (let i = 1; i <= 12; i++) {
+    term = (-term * t2) / (2 * i * (2 * i + 1));
+    sum += term;
+  }
+  return sum;
+};
+
 describe("service graph golden output", () => {
+  beforeAll(() => {
+    vi.spyOn(Math, "sin").mockImplementation(portableSin);
+    vi.spyOn(Math, "cos").mockImplementation((x) => portableSin(x + Math.PI / 2));
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
   afterEach(() => {
     document.body.removeAttribute("style");
   });
