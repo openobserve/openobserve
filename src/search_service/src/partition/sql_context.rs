@@ -124,14 +124,6 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
-    async fn only_an_explicit_sql_limit_sets_the_limit() {
-        let plain = ctx_for(r#"SELECT * FROM "default""#, None).await;
-        assert_eq!(plain.sql.limit, 0);
-        let limited = ctx_for(r#"SELECT * FROM "default" LIMIT 1000"#, None).await;
-        assert_eq!(limited.sql.limit, 1000);
-    }
-
     // ── streaming aggregation cache admission ─────────────────────────────────
 
     async fn ctx_for(sql: &str, timezone: Option<&str>) -> PartitionSqlContext {

@@ -37,9 +37,9 @@ const CELL_MICROS: i64 = 5 * MINUTE_MICROS;
 /// Where a row partition's result comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowsSource {
-    /// Adjacent cells the row cache holds, oldest first, read as one partition.
+    /// Adjacent cells the row cache knows hold no rows, oldest first, answered as one partition.
     Cached(Vec<[i64; 2]>),
-    /// Whole cells past the delay window: searched, then cached.
+    /// Whole cells past the delay window: searched, then cached when empty.
     Cell,
     /// Searched and never cached.
     Uncached,
@@ -143,8 +143,6 @@ async fn rows_cache_lookup(
         planned,
         digest.as_deref(),
         ctx.sql_order_by == OrderBy::Desc,
-        // The context parses the SQL with no request size, so a limit here is the SQL's own.
-        sql.limit.max(0),
     )?;
 
     let (start, end) = sql.time_range;
@@ -153,10 +151,7 @@ async fn rows_cache_lookup(
         key.clear(start, end).await;
         Vec::new()
     } else {
-        let retained_from =
-            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
-                .doc_time_min;
-        key.cached_ranges((start, end), retained_from, step).await
+        key.cached_ranges((start, end), step).await
     };
     Some((key, cached))
 }

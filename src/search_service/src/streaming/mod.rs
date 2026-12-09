@@ -232,8 +232,8 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// Reads a cached cell, else searches the partition and caches it when it is whole cells; a
-    /// cell read from the cache also returns when its read started, for its usage row.
+    /// Answers cells the row cache knows are empty, else searches the partition and caches it
+    /// when it is whole cells; a cache answer also returns when it started, for its usage row.
     async fn fetch_partition(
         &self,
         part: &RowsPartition,
@@ -244,27 +244,21 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         };
 
-        let need = req.query.size;
         if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
-            if let Some(mut res) = key.read_cells(cells, need).await {
+            if let Some(mut res) = key.read_empty(cells, req.query.size).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
                 return Ok((res, Some(started_at)));
             }
         }
 
-        if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req).await?, None));
-        }
-
+        let res = self.search_once(trace_id, req).await?;
         // Cached cells that miss are searched again as one cell that supersedes them.
-        let mut cell_req = req.clone();
-        cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req).await?;
-        key.write(part.range, &res);
-        key.fit(&mut res, need);
+        if part.source != RowsSource::Uncached {
+            key.write(part.range, req, &res);
+        }
         Ok((res, None))
     }
 

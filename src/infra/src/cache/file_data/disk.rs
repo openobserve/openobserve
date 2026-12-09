@@ -366,15 +366,9 @@ impl FileData {
             let cfg = get_config();
             // scaled so one full-cache write cannot flush a whole result/aggregation bucket
             let scale_factor = max(1, cfg.disk_cache.max_size / max(1, self.max_size));
-            // A result file may be 1% of its bucket, so freeing 10x keeps one write under 10%.
-            let write_release = if matches!(self.file_type, FileType::Result) {
-                data_size * 10
-            } else {
-                data_size * 100
-            };
             let need_release_size = min(
                 self.max_size,
-                max(cfg.disk_cache.release_size / scale_factor, write_release),
+                max(cfg.disk_cache.release_size / scale_factor, data_size * 100),
             );
             self.gc(need_release_size).await;
         }
