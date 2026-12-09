@@ -4983,6 +4983,8 @@
       "failedToUnblock": "ブロックの解除に失敗しました。",
       "organizationUpdated": "組織の更新に成功しました。",
       "organizationAdded": "組織の追加に成功しました。",
+      "organizationCreated": "組織を作成しました",
+      "organizationReady": "{name} をご利用いただけます。\nID: {identifier}",
       "requestCompleted": "リクエストが正常に完了しました。",
       "apiKeyCopied": "APIキーをコピーしました。",
       "apiKeyCopyError": "APIキーのコピー中にエラーが発生しました。"
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "{name} をお気に入りから削除",
     "favoritesLimitReached": "お気に入りは最大 {max} 件",
     "manageOrganizations": "組織を管理",
-    "switchToIt": "切り替える",
+    "switchToNamed": "{name} に切り替える",
     "switchToNewFailed": "新しい組織はまだリストにありません。リストを更新し、その行から切り替えてください。"
   },
   "template": {

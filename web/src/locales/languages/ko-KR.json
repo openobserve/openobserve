@@ -4983,6 +4983,8 @@
       "failedToUnblock": "차단을 해제하지 못했습니다.",
       "organizationUpdated": "조직이 성공적으로 업데이트되었습니다.",
       "organizationAdded": "조직이 성공적으로 추가되었습니다.",
+      "organizationCreated": "조직이 생성되었습니다",
+      "organizationReady": "{name}을(를) 사용할 준비가 되었습니다.\nID: {identifier}",
       "requestCompleted": "요청이 성공적으로 완료되었습니다.",
       "apiKeyCopied": "API 키가 성공적으로 복사되었습니다!",
       "apiKeyCopyError": "API 키 복사 중 오류가 발생했습니다."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "{name}을(를) 즐겨찾기에서 제거",
     "favoritesLimitReached": "즐겨찾기 최대 {max}개",
     "manageOrganizations": "조직 관리",
-    "switchToIt": "해당 조직으로 전환",
+    "switchToNamed": "{name}(으)로 전환",
     "switchToNewFailed": "새 조직이 아직 목록에 없습니다. 목록을 새로 고친 후 해당 행에서 전환하세요."
   },
   "template": {
