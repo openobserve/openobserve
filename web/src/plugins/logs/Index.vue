@@ -516,6 +516,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @configure="onConfigureFreeTextStream"
             />
             <VisualizeLogsQuery
+              v-if="visualizeMounted"
               v-show="!searchObj.data.freeTextBlocked"
               class="min-h-0 flex-1"
               :visualizeChartData="visualizeChartData"
@@ -1401,6 +1402,15 @@ export default defineComponent({
 
     provide("dashboardPanelDataPageKey", "logs");
     const visualizeChartData = ref({});
+    // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
+    const visualizeMounted = ref(false);
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "visualize") visualizeMounted.value = true;
+      },
+      { immediate: true },
+    );
     const {
       dashboardPanelData,
       validatePanel,
@@ -5208,6 +5218,7 @@ export default defineComponent({
       handleQuickModeChange,
       handleRunQueryFn,
       visualizeChartData,
+      visualizeMounted,
       handleChartApiError,
       onVisualizeLoadEndedWithoutFetch,
       visualizeErrorData,

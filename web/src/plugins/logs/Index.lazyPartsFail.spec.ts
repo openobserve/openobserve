@@ -29,6 +29,10 @@ vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   throw new Error("chunk failed");
 });
 
+vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => {
+  throw new Error("chunk failed");
+});
+
 vi.mock("@/composables/useLogs/usePatterns", () => ({
   default: () => ({
     extractPatterns: vi.fn().mockResolvedValue(undefined),
@@ -70,5 +74,35 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
       expect(errorHandler.mock.calls.some((c) => c[2] === "async component loader")).toBe(true),
     );
     expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
+  });
+
+  it("reports a failed Visualize view to the app error handler and Search still works", async () => {
+    (store.state as any).logs = { isInitialized: true, logs: {} };
+    vi.spyOn(store, "dispatch").mockResolvedValue(undefined as any);
+    const errorHandler = vi.fn();
+    wrapper = mount(Index, {
+      attachTo: "#app",
+      global: { provide: { store }, plugins: [i18n, router], config: { errorHandler } },
+    });
+    await flushPromises();
+    const { searchObj } = wrapper.vm;
+    searchObj.meta.logsVisualizeToggle = "logs";
+    searchObj.data.stream.streamLists = [{ label: "app_logs", value: "app_logs" }];
+    searchObj.loadingStream = false;
+    searchObj.loading = false;
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    errorHandler.mockClear();
+
+    searchObj.meta.logsVisualizeToggle = "visualize";
+    await flushPromises();
+
+    await vi.waitFor(() =>
+      expect(errorHandler.mock.calls.some((c) => c[2] === "async component loader")).toBe(true),
+    );
+    searchObj.meta.logsVisualizeToggle = "logs";
+    await flushPromises();
+    expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
+    expect(searchObj.meta.logsVisualizeToggle).toBe("logs");
   });
 });

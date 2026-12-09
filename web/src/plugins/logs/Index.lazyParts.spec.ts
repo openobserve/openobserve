@@ -24,8 +24,21 @@ vi.mock("@/stores", async () => {
   return { default: store };
 });
 import router from "@/test/unit/helpers/router";
+import { searchState } from "@/composables/useLogs/searchState";
 
-const loads = vi.hoisted(() => ({ firstData: 0 }));
+const loads = vi.hoisted(() => ({ firstData: 0, visualizeMounts: 0 }));
+
+vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => ({
+  __esModule: true,
+  default: {
+    name: "VisualizeLogsQuery",
+    props: ["visualizeChartData"],
+    mounted() {
+      loads.visualizeMounts++;
+    },
+    template: '<div data-test="visualize-stub" />',
+  },
+}));
 
 vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   loads.firstData++;
@@ -104,5 +117,54 @@ describe("Logs Index: parts that load on first use", { timeout: 30000 }, () => {
 
     expect(wrapper.find('[data-test="first-data-stub"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="logs-search-no-streams-in-org-text"]').exists()).toBe(true);
+  });
+
+  describe("Visualize view", () => {
+    const visualize = () => wrapper.findComponent({ name: "VisualizeLogsQuery" });
+
+    it("is not mounted while the page shows Search", async () => {
+      await setStreams(wrapper, [{ label: "app_logs", value: "app_logs" }]);
+
+      expect(visualize().exists()).toBe(false);
+    });
+
+    it("mounts on first Visualize and stays mounted with its query and chart after Search and back", async () => {
+      const { searchObj } = wrapper.vm;
+      loads.visualizeMounts = 0;
+      searchObj.data.query = "level = 'error'";
+      searchObj.meta.logsVisualizeToggle = "visualize";
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      expect(visualize().exists()).toBe(true);
+      const chart = { queries: [{ query: "SELECT histogram(_timestamp) FROM app_logs" }] };
+      wrapper.vm.visualizeChartData = chart;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      expect(visualize().exists()).toBe(true);
+      expect(visualize().element.parentElement?.style.display).toBe("none");
+
+      searchObj.meta.logsVisualizeToggle = "visualize";
+      await flushPromises();
+      expect(loads.visualizeMounts).toBe(1);
+      expect(searchObj.data.query).toBe("level = 'error'");
+      expect(visualize().props("visualizeChartData")).toEqual(chart);
+    });
+  });
+});
+
+describe("Logs Index: Visualize deep link", { timeout: 30000 }, () => {
+  it("mounts the Visualize view at once when the page opens in Visualize", async () => {
+    searchState().searchObj.meta.logsVisualizeToggle = "visualize";
+    const wrapper = await mountIndex();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+
+    expect(wrapper.vm.visualizeMounted).toBe(true);
+    expect(wrapper.findComponent({ name: "VisualizeLogsQuery" }).exists()).toBe(true);
+    wrapper.unmount();
+    vi.restoreAllMocks();
   });
 });
