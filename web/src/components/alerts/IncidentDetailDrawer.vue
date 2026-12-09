@@ -350,7 +350,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Tab Content Area -->
             <div
               v-else
-              class="px-page-edge relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              class="relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              :class="{
+                'px-page-edge': activeTab !== 'logs' || !!findingLogsRoute,
+              }"
             >
               <div
                 v-if="activeTab === 'overview'"
@@ -1020,6 +1023,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :hide-search-term-actions="true"
                     :hide-dimension-filters="true"
                     :hide-reset-filters-button="true"
+                    indent-header
                   />
                 </div>
               </div>
