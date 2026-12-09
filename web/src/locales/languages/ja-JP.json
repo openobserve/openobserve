@@ -1478,7 +1478,7 @@
     "searchDimension": "ディメンションを検索",
     "maxRecords": "返される最大レコード数",
     "timestampWithTimezone": "タイムスタンプ（{timezone}）",
-    "noResult": "結果なし",
+    "noResult": "結果が見つかりません",
     "noData": "データはありません",
     "fieldValuesEmpty": "値が見つかりません。",
     "fieldValuesEmptyHint": "より広い時間範囲を試して値を確認してください。",

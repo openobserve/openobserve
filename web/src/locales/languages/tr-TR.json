@@ -1478,7 +1478,7 @@
     "searchDimension": "Boyutları ara",
     "maxRecords": "Döndürülecek maksimum kayıt",
     "timestampWithTimezone": "zaman damgası ({timezone})",
-    "noResult": "Sonuç Yok",
+    "noResult": "Sonuç bulunamadı",
     "noData": "Veri yok",
     "fieldValuesEmpty": "Değer bulunamadı.",
     "fieldValuesEmptyHint": "Değerleri görmek için daha geniş bir zaman aralığı deneyin.",
