@@ -331,7 +331,7 @@ describe("the six database cards (defaults)", () => {
       ],
       absent: ["--log-path"],
       dbm: true,
-      inputs: ["server", "port", "user", "database", "serviceName"],
+      inputs: ["host", "port", "user", "database", "serviceName"],
     },
     mongodb: {
       flags: ["--db=mongodb", "--port='27017'", "--db-user='otel'"],
@@ -371,21 +371,25 @@ describe("the six database cards (defaults)", () => {
       const auto = steps.filter((s) => s.mode === "auto").map((s) => s.id);
       const manual = steps.filter((s) => s.mode === "manual").map((s) => s.id);
       expect(auto).toEqual(["quick-install"]);
-      // Postgres writes one merged config; the other DBM cards still add a second file.
-      const dbmManual =
-        db === "postgres" ? ["run-service"] : EXPECTED[db].dbm ? ["dbm-configure", "dbm-run"] : [];
-      expect(manual).toEqual(["install", "configure", "run", ...dbmManual]);
+      // Hosting-aware cards write one merged config and add a service step; MariaDB still adds a second DBM file.
+      const tail = card.hostings
+        ? ["run-service"]
+        : EXPECTED[db].dbm
+          ? ["dbm-configure", "dbm-run"]
+          : [];
+      expect(manual).toEqual(["install", "configure", "run", ...tail]);
       // Prerequisites and verification show in both modes.
       const shared = steps.filter((s) => !s.mode).map((s) => s.id);
       expect(shared).toContain("verify");
       if (db !== "redis") expect(shared[0]).toBe("prepare");
       if (EXPECTED[db].dbm) {
         expect(shared).toContain("verify-dbm");
-        // Postgres folds the grant into its prepare step; the others keep a separate grant step.
-        if (db === "postgres") {
-          const prepare = steps.find((s) => s.id === "prepare")!;
-          expect(JSON.stringify(prepare.variants)).toContain("GRANT pg_monitor TO {user}");
-        } else expect(shared).toContain("dbm-grant");
+        // Hosting-aware cards fold the grant into their prepare step; MariaDB keeps a separate grant step.
+        const prepare = JSON.stringify(steps.find((s) => s.id === "prepare"));
+        if (db === "postgres") expect(prepare).toContain("GRANT pg_monitor TO {user}");
+        else if (db === "mysql") expect(prepare).toContain("GRANT SELECT ON performance_schema.*");
+        else if (db === "sqlserver") expect(prepare).toContain("GRANT VIEW SERVER STATE");
+        else expect(shared).toContain("dbm-grant");
       }
     },
   );
@@ -394,9 +398,10 @@ describe("the six database cards (defaults)", () => {
     "%s: the installer step comes before verify, after the prerequisites",
     (db) => {
       const ids = tabSteps(CARDS[db]).map((s) => s.id);
-      // Postgres puts the role, parameters and self-check ahead of the installer; the others go straight from prepare to install.
-      if (db === "postgres") {
-        expect(ids.indexOf("quick-install")).toBeGreaterThan(ids.indexOf("check-logs"));
+      // Hosting-aware cards run their self-check right before the installer; the others go straight from prepare to install.
+      if (CARDS[db].hostings) {
+        expect(ids.indexOf("check")).toBeGreaterThan(ids.indexOf("prepare"));
+        expect(ids.indexOf("quick-install")).toBe(ids.indexOf("check") + 1);
         expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("install"));
       } else expect(ids.indexOf("quick-install")).toBe(db === "redis" ? 0 : 1);
       expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("verify"));
