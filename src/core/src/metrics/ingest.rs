@@ -46,12 +46,11 @@ use schema::check_for_schema;
 
 use super::columnar::ColumnarStream;
 use crate::{
-    alerts::alert::AlertExt,
     common::meta::stream::SchemaRecords,
     ingestion::{
         PartitionMemo, TriggerAlertData, check_record_columns_limit, entries_request_stats,
-        evaluate_trigger, get_stream_partition_keys, get_thread_id, inferred_column_type,
-        newly_enabled_uds_fields, refactor_map, repack_records, schema_records_to_entries,
+        get_stream_partition_keys, get_thread_id, inferred_column_type, newly_enabled_uds_fields,
+        refactor_map, repack_records, schema_records_to_entries, spawn_realtime_triggers,
         write_entries,
     },
     pipeline::batch_execution::ExecutablePipeline,
@@ -427,7 +426,7 @@ pub(super) async fn buffer_stream_records(
     schema: &Arc<Schema>,
     schema_key: &str,
     partition_keys: Option<&Vec<StreamPartition>>,
-    alerts: Option<&Vec<alert::Alert>>,
+    alerts: Option<&Vec<std::sync::Arc<alert::Alert>>>,
     partitions: &mut HashMap<String, SchemaRecords>,
 ) -> Option<StreamTriggers> {
     let partition_keys = partition_keys.unwrap_or(&NO_PARTITION_KEYS);
@@ -638,10 +637,10 @@ pub(super) fn spawn_triggers(stream_trigger_map: HashMap<String, Option<StreamTr
     // only one trigger per request; notification/db work must not block ingestion
     for entry in stream_trigger_map.into_values().flatten() {
         if !entry.triggers.is_empty() {
-            tokio::spawn(evaluate_trigger(entry.triggers));
+            spawn_realtime_triggers(entry.triggers);
         }
         if let Some(split) = entry.mute_split {
-            tokio::spawn(split.evaluate());
+            split.spawn();
         }
     }
 }
@@ -782,13 +781,12 @@ fn into_record(value: json::Value) -> json::Map<String, json::Value> {
 
 async fn evaluate_record_alerts(
     record: &json::Map<String, json::Value>,
-    alerts: &[alert::Alert],
+    alerts: &[std::sync::Arc<alert::Alert>],
     alert_keys: &[String],
     triggers: &mut TriggerAlertData,
     trigger_slots: &mut HashMap<String, super::TriggerSlot>,
     mut mute_split: Option<&mut crate::ingestion::realtime_mute::RealtimeMuteSplit>,
 ) {
-    let end_time = now_micros();
     let dedup = super::series_signature(record);
     for (alert, key) in alerts.iter().zip(alert_keys) {
         // one row per label set: a series repeats its labels on every sample
@@ -799,26 +797,13 @@ async fn evaluate_record_alerts(
         if !wanted {
             continue;
         }
-        match alert.evaluate(Some(record), (None, end_time), None).await {
-            Ok(results) if results.data.is_some() => match mute_split.as_deref_mut() {
-                Some(split) => {
-                    split
-                        .push(key, alert, results.data.unwrap(), Some(dedup))
-                        .await
-                }
-                None => super::merge_trigger_rows(
-                    triggers,
-                    trigger_slots,
-                    key,
-                    dedup,
-                    alert,
-                    results.data.unwrap(),
-                ),
-            },
-            Ok(_) => {}
-            Err(e) => {
-                log::error!("[METRICS] Error while evaluating realtime alert: {e}");
-            }
+        if !crate::alerts::realtime_matches(&alert.query_condition, record) {
+            continue;
+        }
+        let rows = vec![record.clone()];
+        match mute_split.as_deref_mut() {
+            Some(split) => split.push(key, alert, rows, Some(dedup)).await,
+            None => super::merge_trigger_rows(triggers, trigger_slots, key, dedup, alert, rows),
         }
     }
 }
