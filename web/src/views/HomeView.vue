@@ -280,6 +280,7 @@ import { useOrgHasUserData } from "@/composables/useOrgHasUserData";
 import HomeNoDataState from "@/views/HomeNoDataState.vue";
 import SampleDataHomeBanner from "@/components/sampleData/SampleDataHomeBanner.vue";
 import HomeViewSkeleton from "@/components/shared/HomeViewSkeleton.vue";
+import { warmSharedPanelCode } from "@/views/home/useWarmSharedPanelCode";
 
 // Only the Usage and pinned tabs draw charts, so their chart code loads when one of them opens.
 const UsageTab = defineAsyncComponent({
@@ -905,6 +906,7 @@ export default defineComponent({
       syncAssistantFocus();
       document.addEventListener("focusin", syncAssistantFocus);
       document.addEventListener("focusout", syncAssistantFocus);
+      warmSharedPanelCode();
     });
     onUnmounted(() => {
       document.removeEventListener("focusin", syncAssistantFocus);

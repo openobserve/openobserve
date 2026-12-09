@@ -189,6 +189,8 @@ vi.mock("@/enterprise/components/billings/TrialPeriod.vue", () => ({
     template: '<div data-test="trial-period-container" :data-page="currentPage" />',
   },
 }));
+const warmSharedPanelCode = vi.hoisted(() => vi.fn());
+vi.mock("@/views/home/useWarmSharedPanelCode", () => ({ warmSharedPanelCode }));
 vi.mock("@/components/shared/HomeViewSkeleton.vue", () => ({
   default: { name: "HomeViewSkeleton", template: '<div data-test="home-skeleton-stub" />' },
 }));
@@ -268,6 +270,13 @@ describe("HomeView", () => {
     config.isCloud = originalFlags.isCloud;
     localStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  it("starts the shared panel code warm-up once Home is mounted", async () => {
+    warmSharedPanelCode.mockClear();
+    wrapper = mountHome();
+    await flushPromises();
+    expect(warmSharedPanelCode).toHaveBeenCalledTimes(1);
   });
 
   it("shows no pack card while the Starter Packs flag is off", async () => {
