@@ -44,8 +44,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText v-if="hidden" variant="meta" as="p" data-test="assistant-walkthrough-hidden">
         {{ t("assistant.steps.hiddenByOwner", { count: steps.length }, steps.length) }}
       </OText>
+      <OText
+        v-else-if="!steps.length && !entry.live"
+        variant="meta"
+        as="p"
+        data-test="assistant-walkthrough-empty"
+      >
+        {{ t("assistant.walkthrough.noSteps") }}
+      </OText>
       <template v-else>
-        <OText v-if="evaluated" variant="meta" as="p" class="ps-7">{{ evaluated }}</OText>
+        <OText
+          v-if="evaluated"
+          variant="meta"
+          as="p"
+          class="ps-7"
+          data-test="assistant-walkthrough-window"
+        >
+          {{ evaluated }}
+        </OText>
         <ol class="flex min-w-0 flex-col gap-0.5">
           <li
             v-for="row in rows"
@@ -213,7 +229,6 @@ import {
   buildNavigationRoute,
   stepsOf,
   trailGroups,
-  windowsOf,
   type AssistantWalkthroughEntry,
   type RouteTarget,
   type StepFacts,
@@ -237,8 +252,9 @@ import AssistantWalkthroughRowHead, {
   type WalkthroughRow,
 } from "./AssistantWalkthroughRowHead.vue";
 import {
-  clockRangeText,
+  evaluatedWindow,
   explorerLabel,
+  rangeText,
   revealStep,
   schemaLine,
   stepDetail,
@@ -327,6 +343,7 @@ const chat = computed(() => {
   return session ? { messages: session.messages, live: props.entry.live } : undefined;
 });
 const steps = computed(() => stepsOf(props.entry.message, org.value, chat.value));
+const headerWindow = computed(() => evaluatedWindow(steps.value));
 const narration = computed(() => narrationOf(props.entry.message.contentBlocks ?? []).byStep);
 
 // The inline trail and the step count fold the same rows, so all three agree.
@@ -343,15 +360,12 @@ const rows = computed<WalkthroughRow[]>(() =>
   }),
 );
 
-const evaluated = computed<I18nText | null>(() => {
-  const windows = windowsOf(steps.value);
-  if (!windows.length) return null;
-  const range = clockRangeText({
-    from: Math.min(...windows.map((window) => window.from)),
-    to: Math.max(...windows.map((window) => window.to)),
-  });
-  return t("assistant.footer.evaluated", { range });
-});
+// The zone is named here once; a step's own window leaves it out, and goes when it reads the same.
+const evaluated = computed<I18nText | null>(() =>
+  headerWindow.value
+    ? t("assistant.footer.evaluated", { range: rangeText(headerWindow.value) })
+    : null,
+);
 
 // A citation's step is rung once its answer's rows are in the pane.
 let revealedStep: { callId: string } | null = null;
@@ -461,7 +475,7 @@ function cellText(key: string, value: string | undefined): string {
 }
 
 function detailOf(step: StepFacts): I18nText | null {
-  return step.state === "done" ? stepDetail(step, t) : null;
+  return step.state === "done" ? stepDetail(step, t, headerWindow.value) : null;
 }
 
 function newTabLabel(link: PaneLink): I18nText | undefined {

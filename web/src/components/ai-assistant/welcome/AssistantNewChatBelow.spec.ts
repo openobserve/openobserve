@@ -97,6 +97,18 @@ describe("AssistantNewChatBelow", () => {
     );
   });
 
+  it("names a card by its title, a comma and its state or age, a cut title keeping its ellipsis", async () => {
+    const cut = "Why are there so many 5xx errors in the…";
+    fake.rows.value = [row(1, { title: raw(cut) }), row(2, { pendingApproval: true })];
+    const wrapper = mountBelow();
+    await flushPromises();
+    const [waiting, recent] = wrapper.findAll("li button");
+    expect(waiting.attributes("aria-label")).toBe("Chat 2, Needs you");
+    const age = recent.get('[data-test="assistant-recent-chat-age"]').text();
+    expect(recent.attributes("aria-label")).toBe(`${cut}, ${age}`);
+    expect(recent.text()).toContain(cut);
+  });
+
   it("offers a first-time user one quiet chip that asks what the agent can do", async () => {
     const wrapper = mountBelow();
     await flushPromises();

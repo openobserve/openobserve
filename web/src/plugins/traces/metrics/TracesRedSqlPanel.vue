@@ -75,7 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         icon="bar-chart"
         :title="t('traces.redCharts.noData')"
         :backdrop="false"
-        class="h-full"
+        class="absolute! inset-0 !min-h-0 !p-2"
         :data-test="`traces-red-sql-panel-${name}-no-data`"
       />
     </div>

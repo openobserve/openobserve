@@ -2140,7 +2140,7 @@
     "synthetic": "Surveillance synthétique",
     "experience": "Expérience",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Fiabilité",
     "onCall": "Astreinte",
     "response": "Réponse aux incidents",
@@ -4182,7 +4182,7 @@
           "note": "Suivez et gérez efficacement les incidents"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Opérations et informations SRE automatisées"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "Le BMC possède un certificat auto-signé. Relancez avec l'option Certificat auto-signé (ou insecure_skip_verify dans le fichier de périphériques), ou ajoutez l'AC du BMC au magasin de confiance du collecteur.",
     "redfishTroubleTimeoutQ": "Un BMC expire ou refuse la connexion",
     "redfishTroubleTimeoutA": "Vérifiez que l'adresse du BMC est joignable depuis le collecteur et que HTTPS (port 443, sauf si vous en avez défini un autre) est autorisé entre eux.",
-    "redfishUninstallLabel": "Supprimer le collecteur Redfish"
+    "redfishUninstallLabel": "Supprimer le collecteur Redfish",
+    "vmwareTagline": "Métriques CPU, mémoire, datastore et VM depuis un serveur vCenter ou un hôte ESXi autonome, plus le syslog ESXi en option, collectées avec le collecteur OpenTelemetry.",
+    "vmwareRuntime": "Linux, Docker ou Kubernetes",
+    "vmwareDashboardBadge": "Tableau de bord vSphere",
+    "vmwareInstallTitle": "Installer le collecteur vSphere",
+    "vmwareInstallDesc": "Choisissez où le collecteur s'exécute, saisissez votre adresse vCenter et un utilisateur **en lecture seule**, puis exécutez la **commande unique** générée. La commande demande le mot de passe.",
+    "vmwareVcenterLabel": "Adresse vCenter",
+    "vmwareVcenterHelp": "Un serveur vCenter ou un hôte ESXi autonome, par exemple https://vcenter.example.com. Un hôte ESXi autonome ne fournit aucune métrique de cluster ni de vSAN.",
+    "vmwareUsernameLabel": "Nom d'utilisateur",
+    "vmwareUsernameHelp": "Un utilisateur doté du rôle intégré en lecture seule sur le serveur vCenter, le cluster et tout ce qu'il contient.",
+    "vmwareLoginRequired": "Saisissez l'adresse vCenter et le nom d'utilisateur pour voir la commande.",
+    "vmwareVerifiedVariant": "Certificat approuvé",
+    "vmwareSelfSignedVariant": "Certificat auto-signé",
+    "vmwareSelfSignedNote": "Ignore la vérification du certificat TLS de vCenter : la connexion aboutit à ce qui répond à cette adresse. À n'utiliser que sur un réseau de confiance.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Installe le collecteur 0.166.0 en tant que service `openobserve-vmware` et écoute le syslog ESXi sur le port TCP 1514 ; utilisez `--syslog-port` pour changer le port ou `--no-syslog` pour le désactiver. Pour une AC privée, ajoutez `--ca-file <path>`. Pour éviter l'invite de mot de passe, exportez `VCENTER_PASSWORD` et exécutez `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`.",
+    "vmwareDockerInstallNote": "Exécute le collecteur 0.166.0 en tant que conteneur `openobserve-vmware` et écoute le syslog ESXi sur le port TCP 1514 ; utilisez `--syslog-port` pour changer le port ou `--no-syslog` pour le désactiver. Pour une AC privée, ajoutez `--ca-file <path>`. Pour éviter l'invite de mot de passe, exportez d'abord `VCENTER_PASSWORD`.",
+    "vmwareK8sInstallNote": "Déploie le collecteur 0.166.0 dans l'espace de noms `openobserve-vmware`. Exécutez-la dans un terminal : la commande demande le mot de passe, ou lit `VCENTER_PASSWORD` si vous l'exportez au préalable. La configuration générée est supprimée dès que le secret la contient.",
+    "vmwareManualHint": "Vous préférez écrire vous-même la configuration du collecteur ? Utilisez plutôt l'installation [manuelle](#manual).",
+    "vmwareConfigTitle": "Écrire la configuration du collecteur",
+    "vmwareConfigDesc": "Enregistrez ceci sous `config.yaml`. Renseignez l'adresse vCenter et un utilisateur doté du rôle **lecture seule** sur le serveur vCenter, le cluster et tout ce qu'il contient.",
+    "vmwareConfigNote": "Nécessite le collecteur 0.166.0 ou une version ultérieure : les versions plus anciennes se reconnectent à chaque scrape lorsque l'utilisateur possède le rôle intégré en lecture seule, ce qui laisse fuiter des sessions vCenter. Les certificats sont vérifiés par défaut ; pour un certificat auto-signé, définissez `insecure_skip_verify: true` ou pointez `ca_file` vers votre AC. Supprimez le récepteur `syslog` et le pipeline de logs si vous ne transmettez pas le syslog ESXi.",
+    "vmwareRunDesc": "Démarrez le collecteur avec la configuration de l'étape précédente. Le mot de passe provient de `VCENTER_PASSWORD`, jamais du fichier.",
+    "vmwareRunNote": "Saisir le mot de passe à l'invite évite qu'il n'apparaisse dans l'historique de votre shell.",
+    "vmwareSyslogTitle": "Transmettre le syslog ESXi (facultatif)",
+    "vmwareSyslogDesc": "Exécutez ces commandes sur chaque hôte ESXi pour envoyer ses logs vers le port syslog du collecteur. Remplacez `<collector>` par l'adresse du collecteur et changez `1514` si vous avez défini un autre port (nécessite ESXi 8.0 U2b ou ultérieur). `--loghost` remplace toute la liste des hôtes de logs distants de l'hôte ; exécutez donc d'abord `esxcli system syslog config get` et passez les cibles existantes et celle-ci ensemble, séparées par des virgules.",
+    "vmwareSyslogNote": "La sortie RFC 5424 nécessite ESXi 8.0 ou ultérieur ; ESXi 7 n'envoie que du RFC 3164. Évitez UDP, car ESXi limite les messages syslog UDP à 480 octets. Les logs arrivent dans le flux `vmware_syslog`.",
+    "vmwareVerifyDesc": "Les métriques interrogées arrivent sous forme de flux `vcenter_*` après la première collecte. À leur arrivée, nous ajoutons le tableau de bord **VMware vSphere** à votre dossier par défaut.",
+    "vmwareVerifyNote": "Certaines métriques de disque nécessitent un niveau de statistiques vCenter plus élevé : latence disque de l'hôte (niveau 2 pour la moyenne, niveau 3 pour le maximum), débit disque de l'hôte (niveau 4), et latence disque moyenne et débit des VM (niveau 2).",
+    "pillVmwareHostCpu": "CPU de l'hôte",
+    "pillVmwareHostMemory": "Mémoire de l'hôte",
+    "pillVmwareVmCpu": "CPU des VM",
+    "pillVmwareVmMemory": "Mémoire des VM",
+    "pillVmwareDatastores": "Datastores",
+    "vmwareOpenDashboard": "Ouvrir le tableau de bord vSphere",
+    "vmwareFixTitle": "Vérifier le journal du collecteur",
+    "vmwareFixBody": "Le journal indique un échec de connexion à vCenter, une erreur de vérification TLS, une adresse injoignable et toute erreur d'envoi vers OpenObserve.",
+    "vmwareTroubleAuthQ": "Le journal indique \"Cannot complete login\"",
+    "vmwareTroubleAuthA": "Le nom d'utilisateur ou le mot de passe est incorrect, ou l'utilisateur ne possède pas le rôle lecture seule sur le serveur vCenter. Utilisez le nom d'utilisateur complet, domaine inclus.",
+    "vmwareTroubleCertQ": "Le journal indique \"certificate signed by unknown authority\"",
+    "vmwareTroubleCertA": "vCenter utilise un certificat auto-signé. Relancez avec l'option Certificat auto-signé, ou faites confiance à votre AC avec `--ca-file` (`ca_file` dans la configuration).",
+    "vmwareTroubleSessionsQ": "vCenter affiche de nombreuses sessions provenant du collecteur",
+    "vmwareTroubleSessionsA": "Les collecteurs antérieurs à 0.166.0 se reconnectent à chaque scrape lorsque l'utilisateur possède le rôle intégré en lecture seule. Passez à la version 0.166.0 ou ultérieure.",
+    "vmwareTroubleDiskQ": "Certaines métriques de disque sont absentes",
+    "vmwareTroubleDiskA": "Elles nécessitent un niveau de statistiques vCenter plus élevé : latence disque de l'hôte en moyenne (niveau 2) et au maximum (niveau 3), débit disque de l'hôte (niveau 4), latence disque moyenne et débit des VM (niveau 2).",
+    "vmwareTroubleSyslogQ": "Aucun log ESXi n'arrive",
+    "vmwareTroubleSyslogA": "Vérifiez que l'hôte peut joindre le port syslog TCP du collecteur et que la règle de pare-feu est activée avec `esxcli network firewall ruleset set -r syslog -e true`. ESXi 7 n'envoie que du RFC 3164 ; utilisez ESXi 8.0 ou ultérieur.",
+    "vmwareUninstallLabel": "Supprimer le collecteur vSphere"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "Conserver le brouillon",
       "addPanelDot": "Ajouter un panneau · brouillon non enregistré",
       "panelDot": "Modifications non enregistrées dans ce navigateur",
-      "panelActionsDot": "Actions du panneau · brouillon non enregistré",
+      "panelActionsDot": "Actions pour {title} · brouillon non enregistré",
       "keepFailed": "Impossible de conserver le brouillon, car le stockage de ce navigateur est plein ou indisponible. Enregistrez le panneau ou supprimez vos modifications.",
-      "panelMissingOnSave": "Ce panneau n'existe plus dans le tableau de bord. Rechargez le tableau de bord et ajoutez-le à nouveau."
+      "panelMissingOnSave": "Ce panneau n'existe plus dans le tableau de bord. Rechargez le tableau de bord et ajoutez-le à nouveau.",
+      "tabMissingOnSave": "Cet onglet n'existe plus sur le tableau de bord. Choisissez un autre onglet et réessayez."
     },
     "sortByClear": "Effacer le tri",
     "sortByAsc": "Trier par ordre croissant",
@@ -10103,6 +10151,8 @@
       "addAnnotations": "Ajouter des annotations",
       "dependentAdhocVariableWarning": "Certaines variables dynamiques ne sont pas appliquées car le champ n'est pas présent dans le flux de la requête. Ouvrez l'inspecteur de requêtes pour voir tous les détails des variables et des requêtes exécutées pour afficher ce panneau.",
       "refreshCacheReload": "Actualiser le cache et recharger",
+      "editPanel": "Modifier le panneau",
+      "actionsFor": "Actions pour {title}",
       "exploreCreateAlert": "Créer une alerte",
       "exploreAddToDashboard": "Ajouter au tableau de bord",
       "redirectingToLogs": "Redirection vers la page des logs",
@@ -10725,13 +10775,13 @@
     "refreshPanel": "Actualiser le panneau",
     "refreshToApplyVariables": "Actualiser pour appliquer les dernières modifications de variables",
     "refresh": "Actualiser",
-    "editLayout": "Modifier la mise en page",
+    "editLayout": "Modifier la disposition",
     "duplicate": "Dupliquer",
     "deletePanel": "Supprimer le panneau",
-    "queryInspector": "Inspecteur de requêtes",
+    "queryInspector": "Inspecteur de requête",
     "downloadAsCSV": "Télécharger au format CSV",
     "downloadAsJSON": "Télécharger au format JSON",
-    "goToLogs": "Accéder aux logs",
+    "goToLogs": "Aller aux logs",
     "moveToAnotherTab": "Déplacer vers un autre onglet",
     "deletePanelTitle": "Supprimer le panneau",
     "deletePanelMessage": "Voulez-vous vraiment supprimer le panneau {name} ?",
@@ -10953,8 +11003,7 @@
       "openAlert": "Ouvrir l'alerte",
       "creditsUsedUp": "Les crédits IA sont épuisés, rien n'a été envoyé",
       "firstRun": {
-        "title": "Aucune donnée pour l'instant · envoyez vos premiers logs, métriques ou traces",
-        "note": "L'accueil se remplit tout seul dès qu'un service envoie des données : Maintenant et Problèmes sans alerte. Sa construction n'utilise pas d'IA."
+        "title": "Aucune donnée pour l'instant · envoyez vos premiers logs, métriques ou traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "Écrire une requête",
-        "description": "SQL pour les logs, les traces, le RUM, ou PromQL pour les métriques.",
+        "description": "SQL ou PromQL pour les logs, traces ou métriques.",
         "prompt": "Aidez-moi à rédiger une requête"
       },
       "incident": {
         "title": "Analyser les incidents",
-        "description": "Analyse des causes racines dans les logs, traces et alertes, par ex. « Pourquoi l'alerte gateway-5xx s'est-elle déclenchée ? »",
+        "description": "Alertes de cause racine sur les logs et les traces.",
         "prompt": "Aidez-moi à analyser un incident"
       },
       "dashboard": {
         "title": "Créer un tableau de bord",
-        "description": "À partir d'un sujet, par exemple « Santé des nœuds K8s : CPU, mémoire, redémarrages ». Crée également des panneaux.",
+        "description": "Tableaux de bord et panneaux à partir d'un sujet.",
         "prompt": "Aidez-moi à créer un tableau de bord ou un panneau"
       },
       "alert": {
         "title": "Créer une alerte",
-        "description": "Alertes à seuil ou planifiées et pipelines VRL appliqués à l'ingestion.",
+        "description": "Alertes et pipelines VRL à l'ingestion.",
         "prompt": "Aidez-moi à créer une alerte ou un pipeline"
       }
     },
@@ -11785,7 +11834,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorer…",
+      "button": "Ignorer",
       "title": "Ignorer le constat sur {alert}",
       "alertFallback": "cette alerte",
       "scopeUntil": "Masqué pour tous les utilisateurs de {org} jusqu'au {date}, puis réaffiché si le problème persiste. Enregistré avec votre nom et votre motif. Annulez depuis Ignorés.",
@@ -12958,6 +13007,8 @@
       "loadingCorrelatedTraces": "Chargement des traces corrélées...",
       "disambiguationChangedMessage": "La configuration de découverte de services (champs de désambiguïsation) a été modifiée après la création de cet incident.",
       "noActivityYet": "Aucune activité pour le moment",
+      "noActiveDescription": "Tous les incidents de cette organisation sont résolus. Choisissez Résolu ou Tous pour les voir.",
+      "noActiveLoadedDescription": "Les {count} incidents les plus récents sont tous résolus. Choisissez Résolu ou Tous pour les voir.",
       "eventsAndCommentsAppearHere": "Les événements et commentaires apparaîtront ici",
       "scrollToTop": "Revenir en haut",
       "scrollToBottom": "Aller en bas",
@@ -13077,9 +13128,9 @@
       "rawPayloadError": "Échec du chargement de la charge utile brute pour cette alerte",
       "externalSourceTooltip": "Déclenché par des sources d'alerte externes",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensions",
-      "correlatedBySemanticGroups": "Dimensions",
-      "correlatedByAlertId": "ID de l'alerte",
+      "correlatedByServiceDiscovery": "Même service",
+      "correlatedBySemanticGroups": "Libellés partagés",
+      "correlatedByAlertId": "Même alerte",
       "errorLoading": "Impossible de charger les incidents",
       "statusUpdated": "Statut de l'incident mis à jour",
       "statusUpdateFailed": "Impossible de mettre à jour le statut de l'incident",
@@ -13443,7 +13494,14 @@
         "justNow": "à l'instant",
         "minuteAgo": "il y a {count} minute | il y a {count} minutes",
         "hourAgo": "il y a {count} heure | il y a {count} heures",
-        "dayAgo": "il y a {count} jour | il y a {count} jours"
+        "dayAgo": "il y a {count} jour | il y a {count} jours",
+        "runSteps": "{badge} · {count} étape | {badge} · {count} étapes",
+        "runAnalyzed": "Incident analysé",
+        "runAnalyzedAgain": "Incident analysé à nouveau",
+        "runAnalyzing": "Analyse de l'incident en cours",
+        "runReplaced": "Remplacé par une analyse plus récente",
+        "showSteps": "Afficher les étapes",
+        "hideSteps": "Masquer les étapes"
       },
       "byAssistant": "Analyse d'incident · par {product}",
       "rcaLight": {
@@ -13738,7 +13796,12 @@
       "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement",
       "linkedCase": "Cas lié | {n} cas liés",
       "linkedCaseUnavailable": "Cas indisponible",
-      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité"
+      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité",
+      "correlatedByFinding": "Constat AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Type de flux",
+      "findingStreamName": "Nom du flux"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15461,12 @@
     "siemDetection": {
       "notice": "Cette alerte est une détection Sécurité. Sa requête est compilée à partir de sa règle Sigma : la règle, le flux et la planification se modifient donc dans Sécurité, qui maintient la règle et la requête synchronisées.",
       "open": "Modifier dans Sécurité"
-    }
+    },
+    "noAlertsThisFolder": "Aucune alerte dans ce dossier",
+    "noAlertsThisFolderDescription": "Ce dossier ne contient encore aucune alerte. Recherchez dans tous les dossiers ou effacez le filtre pour en ajouter une ici.",
+    "noAlertsThisFolderAddDescription": "Ce dossier ne contient encore aucune alerte. Recherchez dans tous les dossiers ou ajoutez-en une ici.",
+    "searchAllFoldersAction": "Rechercher dans tous les dossiers",
+    "tileNoAlerts": "Aucune alerte à compter ici"
   },
   "alert_dependencies": {
     "actionOpen": "Ouvrir",
@@ -22736,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "La requête SELECT * n'est pas prise en charge pour la visualisation.",
-      "fixErrorsAndRetry": "Il y a des erreurs, veuillez les corriger et réessayer."
+      "fixErrorsAndRetry": "Il y a des erreurs, veuillez les corriger et réessayer.",
+      "histogramQueryUnavailable": "Ce graphique ne peut pas encore être ajouté. Passez à Logs, exécutez la recherche, puis ajoutez-le depuis Visualiser."
     },
     "buildQueryPage": {
       "validationErrors": "Il y a des erreurs, veuillez les corriger et réessayer.",
@@ -27345,7 +27414,7 @@
       "containerUnknown": "inconnu",
       "containerTip": "{name} · {state} · {restarts} redémarrages · {image}",
       "viewMap": "Carte",
-      "viewDependencies": "Dépendances",
+      "viewDependencies": "Flux eBPF",
       "viewNodes": "Nœuds",
       "viewPods": "Pods",
       "viewDeployments": "Deployments",
@@ -27657,7 +27726,7 @@
       "drawerRevisions": "Révisions de déploiement",
       "drawerJobs": "Jobs",
       "mapTitle": "Carte",
-      "depsTitle": "Dépendances",
+      "depsTitle": "Flux eBPF",
       "depsCount": "{count} connexion | {count} connexions",
       "depsSearch": "Rechercher des charges de travail",
       "depsShowSystem": "Namespaces système",
@@ -31202,7 +31271,9 @@
         "analyzed": "Analyse terminée",
         "analysisFailed": "Analyse interrompue",
         "by": "par {user}",
-        "now": "Maintenant"
+        "now": "Maintenant",
+        "analyzedRuns": "Analyse terminée · {count} exécution | Analyse terminée · {count} exécutions",
+        "runsFirstLast": "première à {first}, dernière à {last}"
       },
       "unfold": {
         "back": "Envoi de données rétabli",
@@ -31242,7 +31313,8 @@
         "irregular": "{stream} est trop irrégulier pour établir un niveau habituel.",
         "noData": "AutoObserve n'a pas encore d'historique pour {stream}, il n'a donc pas de niveau habituel.",
         "approximate": "Le niveau habituel est approximatif : une partie de son historique est manquante."
-      }
+      },
+      "copyId": "Copier l'ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31484,8 @@
         "alertNotifyFailedNoCounts": "{monitor} s'est déclenché, et ses notifications ont échoué.",
         "alertStreamGone": "{monitor} échoue systématiquement car son flux n'existe pas",
         "alertFieldGone": "{monitor} échoue systématiquement car un champ qu'il utilise n'existe pas",
-        "other": "J'ai trouvé quelque chose que cette page ne peut pas encore afficher"
+        "other": "J'ai trouvé quelque chose que cette page ne peut pas encore afficher",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check} : {state}",
@@ -31427,7 +31500,7 @@
       "neverFired": "Jamais déclenchée",
       "lastFired": "Dernier déclenchement {time}",
       "accept": "Accepter",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "accepted": "Accepté dans cet aperçu ; rien n'a été envoyé",
       "dismissed": "Ignoré dans cet aperçu ; rien n'a été envoyé",
       "loading": "Chargement des suggestions",
@@ -34420,7 +34493,7 @@
     "actions": {
       "openInLogs": "Ouvrir dans Logs",
       "openInCalibration": "Ouvrir dans Calibration des alertes",
-      "dismiss": "Ignorer…"
+      "dismiss": "Ignorer"
     },
     "note": {
       "reviewQuery": "Ouvre l'éditeur d'alerte sur la requête. Rien n'est enregistré tant que vous ne cliquez pas sur Enregistrer.",
@@ -34720,7 +34793,7 @@
       "openInCalibration": "Ouvrir dans Calibration des alertes",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Demander aux administrateurs",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "markIntendedReport": "Marquer comme rapport intentionnel",
       "reviewAndMarkIntendedReports": "Vérifier et marquer comme rapports intentionnels",
       "undo": "Annuler",
@@ -35773,6 +35846,7 @@
     "offline": "Hors ligne. Les visites récentes restent disponibles.",
     "sourceUnavailable": "Ce type de ressource est indisponible",
     "emptyHelp": "Saisissez un nom ou un ID",
+    "askAutobot": "Demander à @:{'brand.autobot'} : {question}",
     "globalShortcut": "Ouvrir la recherche globale",
     "trigger": "Rechercher ou accéder à…",
     "allTypes": "Tous",
@@ -35853,6 +35927,7 @@
       "worked": "A fonctionné",
       "noChange": "Aucun changement",
       "cantFix": "Impossible de corriger avec ces MCP",
+      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve",
       "notNeeded": "Plus nécessaire",
       "worse": "Aggravé",
       "declined": "Refusé",
@@ -35866,8 +35941,7 @@
       "done": "Terminé",
       "held": "Suspendu",
       "notRun": "Non exécuté",
-      "superseded": "Remplacé",
-      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve"
+      "superseded": "Remplacé"
     },
     "subtitle": "Saisissez ce que vous voulez accomplir. Il analyse, demande avant toute modification, poursuit et vérifie.",
     "tabs": {
@@ -35897,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "Un MCP est un ensemble d'outils qui connecte AutoResolve à un système, comme un cluster ou un hôte de code, afin qu'il puisse le lire et y apporter des modifications.",
       "docs": "Fonctionnement des ensembles d'outils",
+      "addToolset": "Ajouter un ensemble d'outils",
       "chooseOne": "Choisissez au moins un MCP.",
       "upTo": "Jusqu'à {mcps}",
       "noneYouCanUse": "Aucun MCP que vous pouvez utiliser. Demandez l'accès à un administrateur dans IAM › Rôles.",
@@ -36000,11 +36075,11 @@
       "timeline": {
         "title": "Chronologie",
         "planned": "L'agent a proposé un plan",
+        "plannedNoOption": "L'agent n'a proposé aucun changement",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correction envoyée par {name} sur {option} : {kind}",
         "notFixedOn": "{option} n'a pas corrigé le problème : {note}",
-        "attemptEnded": "Terminé : {result}",
-        "plannedNoOption": "L'agent n'a proposé aucun changement"
+        "attemptEnded": "Terminé : {result}"
       },
       "evidence": {
         "started": "Démarré par {name}",
@@ -36303,6 +36378,7 @@
     "greeting": "Que devons-nous investiguer ?",
     "greetingNamed": "Que devons-nous investiguer, {name} ?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Je suis {product}. Je peux remonter un pic d'alertes, d'incidents ou d'erreurs jusqu'à sa cause dans vos logs, traces et métriques.",
     "placeholder": "Décrivez ce qui a mal tourné, ou collez un lien d'alerte ou d'incident",
     "cards": {
       "whyAlertFired": {
@@ -36350,6 +36426,8 @@
       "undoUnconfirmed": "L'annulation a été envoyée, mais son résultat n'a pas pu être confirmé.",
       "undoing": "Annulation…",
       "undone": "Annulé · {name} restauré",
+      "undoneCreate": "Annulé · {name} supprimé",
+      "undoneMark": "Annulé",
       "you": "vous"
     },
     "announce": {
@@ -36366,7 +36444,7 @@
       "closedRunning": "{product} fermé. Réponse toujours en cours en arrière-plan.",
       "floated": "{title} est maintenant une fenêtre flottante.",
       "madeRoom": "{title} a été déplacé vers la zone de notification pour libérer de l'espace.",
-      "minimised": "{title} a été réduit dans la zone de notification.",
+      "minimised": "{title} réduit dans la zone de notification.",
       "moveCancelled": "Déplacement annulé.",
       "moveStarted": "Déplacement de {title}. Les flèches le déplacent. Entrée le place, Échap le remet en place.",
       "narrower": "Plus étroit.",
@@ -36500,8 +36578,19 @@
         "tool": "Toujours pour {tool}"
       },
       "seconds": "{count} seconde | {count} secondes",
+      "summary": {
+        "after": "Après",
+        "disabled": "Désactivé",
+        "enabled": "Activé",
+        "gone": "Supprimé pour tout le monde dans {org} ; action irréversible",
+        "goneNoOrg": "Supprimé pour tout le monde ; action irréversible",
+        "now": "Maintenant",
+        "object": "{entity} {name}",
+        "what": "Quoi"
+      },
       "verb": {
         "create": "Créer {entity}",
+        "delete": "Supprimer {entity}",
         "pause": "Mettre en pause {entity}",
         "resume": "Reprendre {entity}",
         "update": "Mettre à jour {entity}"
@@ -36638,9 +36727,10 @@
     },
     "claim": {
       "name": "Preuve {n}, {step}",
-      "notAvailable": "Preuve non disponible dans cette vue",
-      "citation": "Citation {n}, requête {n}, {rows}",
-      "range": "Citations {from} à {to}"
+      "sourceName": "Source {n} : {title}",
+      "sourceRange": "Sources {from} à {to}",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})"
     },
     "client": {
       "copyManually": "Impossible de copier. Sélectionnez le texte et copiez-le.",
@@ -36669,7 +36759,9 @@
           "dashboards": "Tableaux de bord",
           "pipelines": "Pipelines",
           "streams": "Flux",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Sur cette page",
+          "recent": "Récents"
         },
         "kind": {
           "alerts": "alertes",
@@ -36722,6 +36814,8 @@
       "followUpAt": "Posez une question de suivi · {'@'} pour ajouter du contexte",
       "queued": "{count} en file d’attente",
       "promptCap": "Limite de message atteinte · {max} caractères",
+      "promptCount": "{count} sur {max} caractères",
+      "promptOver": "{over} caractère de trop. Raccourcissez-le pour l'envoyer. | {over} caractères de trop. Raccourcissez-le pour l'envoyer.",
       "queuedEdit": "Modifier",
       "steerPlaceholder": "Guider cette exécution",
       "strip": {
@@ -36742,8 +36836,11 @@
         "busyFor": "Occupé · réessayez dans {s} s",
         "pasteInline": "Coller dans le message",
         "runningQueues": "Réponse en cours · Entrée met en file d'attente",
-        "escToStop": "Appuyez à nouveau sur Échap pour arrêter"
+        "escToStop": "Appuyez à nouveau sur Échap pour arrêter",
+        "editing": "Modification du message {n}"
       },
+      "editHelper": "Modification du message {n}. Envoyer l'ajoute comme nouveau message et Annuler restaure votre brouillon.",
+      "queueLabel": "Mettre le message en file d'attente",
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
       "queuedAlreadySentence": "Un message est déjà en file d’attente.",
       "queue": {
@@ -36977,6 +37074,7 @@
       "addLogRow": "Ajouter la ligne de log au chat",
       "addPanel": "Ajouter le panneau au chat",
       "addPreviewRow": "Ajouter la ligne d'aperçu au chat",
+      "addQuery": "Ajouter la requête au chat",
       "addRecord": "Ajouter la ligne de log au chat",
       "addSeries": "Ajouter la série au chat",
       "addSpan": "Ajouter le span au chat",
@@ -37029,6 +37127,7 @@
       "title": {
         "dependency": "Dépendance · {name}",
         "emptyResult": "Résultats vides · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configurer l'ingestion",
         "setUpTracing": "Configurer le traçage"
       },
@@ -37471,7 +37570,7 @@
       "announceFailed": "Échec de la réponse : {title}.",
       "announceNeedsYou": "{product} a besoin de vous : {title}.",
       "announceReady": "Réponse prête : {title}.",
-      "announceWorkingElsewhere": "Réponse en cours dans un autre onglet : {title}.",
+      "announceWorkingElsewhere": "Réponse dans une autre session : {title}.",
       "answeringName": "{product}, réponse en cours",
       "answeringNameOpen": "{product}, réponse en cours, ouvert",
       "enterpriseName": "{product}, fonctionnalité Enterprise et Cloud",
@@ -37548,7 +37647,7 @@
       "deleted": "Conversation supprimée",
       "details": "Détails",
       "download": "Télécharger",
-      "exportMarkdown": "Exporter en Markdown",
+      "downloadAs": "Télécharger {format}",
       "downloadAll": "Tout télécharger",
       "downloadFailed": "Impossible de générer le téléchargement",
       "downloaded": "Téléchargé",
@@ -37748,6 +37847,7 @@
       "firstVersion": "Ceci est la première version",
       "imageRemoved": "Image d'un site externe supprimée",
       "latestVersion": "Ceci est la dernière version",
+      "loadingAnswer": "Chargement de la réponse",
       "meta": "{who} · {time}",
       "more": "Plus d'actions",
       "nextVersion": "Version suivante",
@@ -37755,6 +37855,8 @@
       "openImage": "Ouvrir l'image {name}",
       "previousVersion": "Version précédente",
       "regenerate": "Régénérer",
+      "showLess": "Afficher moins",
+      "showMore": "Afficher plus",
       "tableName": "Tableau",
       "versionName": "Version {n} sur {count}",
       "versionOf": "{n} sur {count}",
@@ -37771,7 +37873,18 @@
       "branchTitle": "Branche de {title}",
       "branchedFrom": "Dérivé de",
       "branchFailed": "Impossible de créer une branche de cette conversation",
-      "newTag": "Nouveau"
+      "newTag": "Nouveau",
+      "helpful": "Utile",
+      "notHelpful": "Pas utile",
+      "notHelpfulBecause": "Pas utile : {reason}",
+      "whatWentWrong": "Qu'est-ce qui n'allait pas ?",
+      "feedbackFailed": "Impossible d'enregistrer votre avis. Réessayez.",
+      "feedbackReason": {
+        "wrongData": "Données erronées",
+        "wrongQuery": "Requête erronée",
+        "tooSlow": "Trop lent",
+        "other": "Autre"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37957,8 @@
       "run": "Exécuter",
       "running": "Exécution… · {n} s",
       "stop": "Arrêter",
-      "openAll": "Ouvrir dans {explorer} pour les {count}"
+      "openAll": "Ouvrir dans {explorer} pour les {count}",
+      "openRange": "Ouvrir dans {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +38036,7 @@
       "managerTitle": "Liens partagés",
       "never": "Jamais",
       "noStoredMessages": "Cette conversation n'a pas encore de messages enregistrés, elle ne peut donc pas être partagée.",
+      "turnedOffForOrg": "Votre organisation a désactivé ce type de lien.",
       "notSavedBlocked": "La dernière réponse de cette conversation n'est pas enregistrée, elle ne peut donc pas encore être partagée.",
       "nothingToShare": "Envoyez d'abord un message",
       "offline": "Vous êtes hors ligne",
@@ -38024,8 +38139,8 @@
       "updated": "Mis à jour avec de nouveaux messages"
     },
     "shell": {
-      "answeringElsewhere": "Réponse dans un autre onglet",
-      "answeringElsewherePolling": "Réponse toujours en cours dans un autre onglet",
+      "answeringElsewhere": "Réponse dans une autre session",
+      "answeringElsewherePolling": "Toujours en cours de réponse dans une autre session",
       "answeringHerePolling": "Réponse toujours en cours",
       "approvalElsewhere": "En attente de votre approbation dans un autre onglet",
       "approvalNotAnswerableHere": "En attente de votre approbation dans un autre onglet",
@@ -38186,7 +38301,17 @@
       "streams": "{count} flux | {count} flux",
       "summary": "{count} étape | {count} étapes",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes"
+      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes",
+      "work": {
+        "listed": "flux listés",
+        "schema": "schéma de {stream} lu",
+        "schemas": "{count} schéma lu | {count} schémas lus",
+        "queries": "{count} requête exécutée | {count} requêtes exécutées",
+        "commands": "{count} commande exécutée | {count} commandes exécutées",
+        "changes": "{count} modification effectuée | {count} modifications effectuées",
+        "tools": "{count} outil utilisé | {count} outils utilisés",
+        "failed": "{count} étape en échec | {count} étapes en échec"
+      }
     },
     "strip": {
       "review": "Demande de validation",
@@ -38194,7 +38319,6 @@
       "reviewLabel": "Validation"
     },
     "thread": {
-      "delete": "Supprimer la conversation",
       "download": "Télécharger",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38202,13 +38326,14 @@
       "historyUnavailable": "Historique indisponible",
       "keepsAnswering": "« {title} » continue de répondre",
       "loadToContinue": "Chargez la conversation pour la poursuivre",
+      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
+      "openAutoresolveRun": "Ouvrir l'exécution",
       "newAnnounce": "Nouvelle conversation",
       "newChat": "Nouvelle conversation",
       "alreadyNew": "Cette conversation est déjà nouvelle",
       "windowsFull": "Fermez une conversation pour en démarrer une nouvelle",
       "newChatTitle": "Nouvelle conversation",
       "notSaved": "Non enregistrée",
-      "pin": "Épingler",
       "rename": "Renommer",
       "renameFailed": "Impossible de renommer la conversation",
       "renameLabel": "Titre de la conversation",
@@ -38217,7 +38342,6 @@
       "thisChat": "Cette conversation",
       "renaming": "Renommage…",
       "titleCounter": "{count}/200",
-      "unpin": "Désépingler",
       "allChats": "Toutes les conversations",
       "moreChats": "{count} de plus",
       "noOtherChats": "Aucune autre conversation pour le moment",
@@ -38234,8 +38358,6 @@
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
       },
-      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
-      "openAutoresolveRun": "Ouvrir l'exécution",
       "copyForAgent": "Copier pour un agent de code",
       "copyForAgentBusy": "Attendez la fin de la réponse"
     },
@@ -38338,7 +38460,7 @@
       "done": "Terminé",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Réponse en cours dans un autre onglet",
+      "elsewhere": "Réponse dans une autre session",
       "messageRestored": "Votre message a été restauré",
       "moreRunning": "{label} et {count} de plus",
       "noResponse": "Aucune réponse depuis {n} s",
@@ -38376,7 +38498,8 @@
       "dataAge": "Données datant de {age}",
       "rerun": "Relancer",
       "stoppedAfter": "Arrêté après {n} étape, incomplet | Arrêté après {n} étapes, incomplet",
-      "stoppedIncomplete": "Arrêté, incomplet"
+      "stoppedIncomplete": "Arrêté, incomplet",
+      "stoppedElsewhere": "Arrêté depuis une autre session"
     },
     "voice": {
       "allowTitle": "Autoriser le microphone",
@@ -38430,6 +38553,7 @@
         "ask": "Demander",
         "inputName": "Demander à {product}",
         "recentThreads": "Conversations récentes",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Saisissez une question ou joignez une image pour demander",
         "askInWindow": "Demander dans une fenêtre flottante"
       },
@@ -38634,6 +38758,7 @@
       "summary": "Prompt de résumé",
       "full": "Conversation complète",
       "generating": "Génération du résumé…",
+      "preparing": "Préparation de la conversation…",
       "partial": "Résumé des {used} derniers tours sur {total}",
       "partialCut": "Une partie du dernier tour a été résumée ; il est trop long pour être inclus en entier",
       "disclaimer": "Expérimental. Vérifiez le texte avant de le coller. Les secrets apparaissent comme [redacted].",
@@ -38662,7 +38787,8 @@
       "incident": "Incident",
       "details": "Détails",
       "repeated": "×{count}",
-      "repeatedName": "{count} fois de suite"
+      "repeatedName": "{count} fois de suite",
+      "noSteps": "Aucune étape pour cette réponse"
     }
   },
   "llmObservability": {
@@ -39364,7 +39490,7 @@
     "revokeAll": "Révoquer toutes les connexions",
     "revokeAllOk": "Tout révoquer",
     "revokeAllConfirm": "Révoquer toutes les connexions MCP dans {org} ? Les utilisateurs devront reconnecter leurs applications pour continuer à les utiliser. Cela s'applique dans toutes les régions.",
-    "revokeAllHint": "Déconnecte toutes les applications dans {org}, dans toutes les régions. Les jetons d'accès et les sessions personnelles des utilisateurs continuent de fonctionner.",
+    "revokeAllHint": "Déconnecte toutes les applications de {org}, dans toutes les régions. Les jetons des applications cessent immédiatement de fonctionner ; les jetons de compte de service et les sessions de connexion personnelles des utilisateurs continuent de fonctionner.",
     "revokeAllFailed": "Impossible de révoquer les connexions. Réessayez.",
     "myApps": {
       "menuItem": "Applications connectées",
@@ -39408,7 +39534,7 @@
     },
     "policy": {
       "mcpAccess": "Accès MCP",
-      "mcpAccessOff": "Désactivé : les applications connectées et les jetons d'accès cessent de fonctionner avec MCP dans cette organisation. Les sessions personnelles des utilisateurs continuent de fonctionner.",
+      "mcpAccessOff": "Désactivé : les applications connectées et les jetons de compte de service ne fonctionnent plus avec MCP dans cette organisation. Les sessions de connexion personnelles des utilisateurs continuent de fonctionner.",
       "mcpAccessIsOff": "MCP est désactivé pour cette organisation.",
       "localApps": "Applications sur les ordinateurs des utilisateurs",
       "localAppsOff": "Désactivé : les applications exécutées sur les ordinateurs des utilisateurs, comme les agents de codage, ne peuvent pas se connecter.",

@@ -11400,7 +11400,6 @@ dependencies = [
  "rand 0.10.4",
  "rayon",
  "regex",
- "regex-syntax",
  "schema",
  "serde",
  "serde_json",

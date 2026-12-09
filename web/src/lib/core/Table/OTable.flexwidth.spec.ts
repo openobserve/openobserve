@@ -113,7 +113,25 @@ describe("OTable flex column width", () => {
     expect(isWFull(wrapper)).toBe(true);
   });
 
-  it("fill state: flex column has explicit fill width and spacer is 0", async () => {
+  it.each([
+    { name: "no saved width fills the leftover", state: null, width: 716, fills: true },
+    {
+      name: "a saved width holds on reload",
+      state: { sizes: { name: 760 } },
+      width: 760,
+      fills: false,
+    },
+    {
+      name: "a saved width holds when the column is shown after mount",
+      state: { sizes: { name: 760 }, visibility: { name: false } },
+      width: 760,
+      fills: false,
+    },
+  ])("saved flex width: $name", async ({ state, width, fills }) => {
+    localStorage.clear();
+    if (state) {
+      localStorage.setItem("o2-tables-column-state-v1", JSON.stringify({ flexdiag2: state }));
+    }
     const wrapper = mount(OTable, {
       props: {
         data,
@@ -122,18 +140,62 @@ describe("OTable flex column width", () => {
         showIndex: true,
         enableColumnResize: true,
         defaultColumns: false,
+        persistColumns: true,
         tableId: "flexdiag2",
       } as any,
     });
     await flushPromises();
+    expect(wrapper.find('[data-test="o2-table-th-name"]').exists()).toBe(!state?.visibility);
+    (wrapper.vm as any).applyColumnVisibility({ name: true });
     (wrapper.vm.$ as any).setupState.containerWidth = 1000;
     await flushPromises();
 
-    // The flex (name) column fills explicitly (container 1000 − nonFlex 284).
     expect(thHasExplicitWidth(wrapper, "name")).toBe(true);
-    expect(headerVar(wrapper, "name")).toBe(716);
-    // The invisible spacer must be 0 in the fill state — no trailing gap.
+    expect(headerVar(wrapper, "name")).toBe(width);
     expect(headerVar(wrapper, "--spacer--")).toBe(0);
+    expect(isWFull(wrapper)).toBe(fills);
+  });
+
+  it.each([
+    { name: "on load", visibility: undefined, width: 1000, expected: [300, 700] },
+    { name: "after shown", visibility: { type: false }, width: 1000, expected: [300, 700] },
+    { name: "tight, on load", visibility: undefined, width: 400, expected: [300, 100] },
+    { name: "overflowing, on load", visibility: undefined, width: 350, expected: [300, 200] },
+    {
+      name: "overflowing, after shown",
+      visibility: { type: false },
+      width: 350,
+      expected: [300, 200],
+    },
+  ])("saved flex width beside an unsized one, $name", async ({ visibility, width, expected }) => {
+    localStorage.clear();
+    const saved = { review: { sizes: { type: 300 }, visibility } };
+    localStorage.setItem("o2-tables-column-state-v1", JSON.stringify(saved));
+    const flexColumns = ["name", "type"].map((id) => ({
+      id,
+      header: id,
+      accessorKey: id,
+      size: 200,
+      minSize: 100,
+      meta: { flex: true },
+    }));
+    const wrapper = mount(OTable, {
+      props: {
+        data,
+        columns: flexColumns,
+        enableColumnResize: true,
+        defaultColumns: false,
+        persistColumns: true,
+        tableId: "review",
+      } as any,
+    });
+    await flushPromises();
+    (wrapper.vm.$ as any).setupState.containerWidth = width;
+    await flushPromises();
+    if (visibility) (wrapper.vm as any).applyColumnVisibility({ type: true });
+    await flushPromises();
+
+    expect([colVar(wrapper, "type"), colVar(wrapper, "name")]).toEqual(expected);
   });
 
   // Regression: in the FILL state (before any resize), when the columns can't

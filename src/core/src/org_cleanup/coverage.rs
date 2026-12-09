@@ -123,6 +123,8 @@ pub const COVERAGE: &[Coverage] = &[
     table("cipher_keys", DRAIN_FINAL),
     table("compactor_manual_jobs", DB),
     table("llm_secrets", DB),
+    table("org_secret_backends", DB),
+    table("org_secrets", DB),
     table("customer_billings", CLOUD),
     table("dashboards", DB),
     table("destinations", DB),

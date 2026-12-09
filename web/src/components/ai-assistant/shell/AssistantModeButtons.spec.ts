@@ -437,7 +437,8 @@ describe("Open as", () => {
     expect(item("full-new")!.textContent).toContain("New chat in full page");
     item("full-new")!.click();
     await flushPromises();
-    expect(open).toHaveBeenCalledWith("/?tab=ai&thread=", "_blank");
+    // A new chat opens on Home's landing, the one new-chat screen with the capability cards (#33).
+    expect(open).toHaveBeenCalledWith("/?tab=ai&focus=ask", "_blank");
     expect(store.state.shell.activeSid).toBe(sid);
     expect(store.state.shell.placement.kind).toBe("sidebar");
     open.mockRestore();

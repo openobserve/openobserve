@@ -727,6 +727,8 @@ struct StreamTurn {
     handoff_from: Option<String>,
     /// The caller named `agent_type`, so a different one is a hand-off.
     agent_chosen: bool,
+    /// The door's title, which a new chat takes instead of its prompt's first line.
+    title: Option<String>,
     forward_headers: Option<std::collections::HashMap<String, String>>,
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
@@ -4218,6 +4220,7 @@ async fn stream_turn(
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
             agent_chosen: prompt_body.agent.is_some(),
+            title: prompt_body.title,
             forward_headers: if forward_headers.is_empty() {
                 None
             } else {
@@ -4268,6 +4271,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         client_id,
         handoff_from,
         agent_chosen,
+        title,
         forward_headers,
         client,
         span,
@@ -4311,6 +4315,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             client_id: client_id.as_deref(),
             handoff_from: handoff_from.as_deref(),
             agent_chosen,
+            title: title.as_deref(),
         },
         agent_type,
         &query_req.query,

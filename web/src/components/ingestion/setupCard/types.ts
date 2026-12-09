@@ -141,6 +141,8 @@ export interface RichCardStepVariant {
   inputs?: RichCardInput[];
   /** While none of these inputs has a value, show the message instead of the code. */
   requireOneOf?: { ids: string[]; messageKey: I18nKey };
+  /** While any of these inputs is blank, show the message instead of the code. */
+  requireAll?: { ids: string[]; messageKey: I18nKey };
   /** Optional note rendered under the code for this variant only. */
   note?: I18nText;
 }

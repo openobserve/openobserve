@@ -124,6 +124,36 @@ pub struct OrgMetricUsage {
     pub metrics: HashMap<String, UsageCounts>,
 }
 
+/// A query a saved object runs, with PromQL template tokens swapped so the text parses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedObjectQuery {
+    Sql { sql: String, default_type: String },
+    PromQl(String),
+    Stream { stream_type: String, stream: String },
+}
+
+/// One saved object and every query it runs, for a scan made without a caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectQueries {
+    pub kind: &'static str,
+    pub id: String,
+    pub name: String,
+    pub folder_id: String,
+    pub queries: Vec<SavedObjectQuery>,
+}
+
+impl ObjectQueries {
+    fn new(kind: &'static str, id: &str, name: &str, folder_id: &str, queries: &[Query]) -> Self {
+        Self {
+            kind,
+            id: id.to_string(),
+            name: name.to_string(),
+            folder_id: folder_id.to_string(),
+            queries: queries.iter().map(|query| query.saved()).collect(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct UsageSources {
     dashboards: Vec<(Folder, Dashboard)>,
@@ -269,6 +299,23 @@ impl Query<'_> {
         }
     }
 
+    fn saved(self) -> SavedObjectQuery {
+        match self {
+            Query::PromQl(query) => SavedObjectQuery::PromQl(parseable_promql(query)),
+            Query::Sql { sql, default_type } => SavedObjectQuery::Sql {
+                sql: sql.to_string(),
+                default_type: default_type.to_string(),
+            },
+            Query::Stream {
+                stream_type,
+                stream,
+            } => SavedObjectQuery::Stream {
+                stream_type: stream_type.to_string(),
+                stream: stream.to_string(),
+            },
+        }
+    }
+
     /// Adds every metric `outcome` would list this query under.
     fn add_names(&self, names: &mut HashSet<String>) {
         match *self {
@@ -329,11 +376,36 @@ pub async fn org_metric_usage(
     })
 }
 
+/// Every dashboard, alert, SLO and pipeline of `org_id` with its queries, whoever can see it.
+pub async fn org_object_queries(org_id: &str) -> Result<Vec<ObjectQueries>, anyhow::Error> {
+    let (_permit, sources) = load_sources(org_id).await?;
+    Ok(object_queries(&sources))
+}
+
+/// The objects of `org_id` that `user_id` can list, by kind and id.
+pub async fn listable_objects(
+    org_id: &str,
+    user_id: &str,
+) -> Result<HashSet<(&'static str, String)>, anyhow::Error> {
+    let (_permit, sources) = visible_sources(org_id, user_id).await?;
+    Ok(object_queries(&sources)
+        .into_iter()
+        .map(|object| (object.kind, object.id))
+        .collect())
+}
+
 /// Loads what `user_id` can list in `org_id`; the permit is held until the caller's scan ends.
 async fn visible_sources(
     org_id: &str,
     user_id: &str,
 ) -> Result<(OwnedSemaphorePermit, UsageSources), anyhow::Error> {
+    let (permit, sources) = load_sources(org_id).await?;
+    let access = load_access(org_id, user_id, &sources).await?;
+    Ok((permit, visible(org_id, sources, &access)))
+}
+
+/// One load per org at a time; the permit is held until the caller's scan ends.
+async fn load_sources(org_id: &str) -> Result<(OwnedSemaphorePermit, UsageSources), anyhow::Error> {
     let scans = Arc::clone(
         &SCANS
             .entry(org_id.to_string())
@@ -350,8 +422,7 @@ async fn visible_sources(
         slos: infra::table::slos::list(conn, org_id, None).await?,
         pipelines: crate::pipeline::db::list_by_org(org_id).await?,
     };
-    let access = load_access(org_id, user_id, &sources).await?;
-    Ok((permit, visible(org_id, sources, &access)))
+    Ok((permit, sources))
 }
 
 /// Everything is visible without fine-grained permissions, as in the OSS list endpoints.
@@ -619,6 +690,52 @@ fn scan(metric: &str, sources: UsageSources) -> MetricUsage {
     usage
 }
 
+fn object_queries(sources: &UsageSources) -> Vec<ObjectQueries> {
+    let mut objects = Vec::new();
+    for (folder, dashboard) in &sources.dashboards {
+        let inner = dashboard_json(dashboard);
+        objects.push(ObjectQueries::new(
+            "dashboard",
+            dashboard.dashboard_id().unwrap_or_default(),
+            dashboard.title().unwrap_or_default(),
+            &folder.folder_id,
+            &dashboard_queries(&inner),
+        ));
+    }
+    for (folder, alert) in &sources.alerts {
+        let id = alert.id.map(|id| id.to_string()).unwrap_or_default();
+        let queries = alert_queries(alert);
+        objects.push(ObjectQueries::new(
+            "alert",
+            &id,
+            &alert.name,
+            &folder.folder_id,
+            &queries,
+        ));
+    }
+    for slo in &sources.slos {
+        let queries = slo_queries(slo);
+        objects.push(ObjectQueries::new(
+            "slo",
+            &slo.id,
+            &slo.name,
+            &slo.folder_id,
+            &queries,
+        ));
+    }
+    for pipeline in &sources.pipelines {
+        let queries: Vec<Query> = pipeline_query(pipeline).into_iter().collect();
+        objects.push(ObjectQueries::new(
+            "pipeline",
+            &pipeline.id,
+            &pipeline.name,
+            "",
+            &queries,
+        ));
+    }
+    objects
+}
+
 /// One pass over the sources, parsing each query once rather than once per metric.
 fn count_usage(sources: &UsageSources) -> HashMap<String, UsageCounts> {
     let mut counts = HashMap::new();
@@ -763,6 +880,15 @@ fn selected_names(query: &str) -> Option<HashSet<String>> {
             walk_expr(&mut names, &ast).ok()?;
             Some(names.0)
         })
+}
+
+/// The query with its template tokens swapped as `selected_names` swaps them, or as written.
+fn parseable_promql(query: &str) -> String {
+    [VALUE_PLACEHOLDER, SCALAR_PLACEHOLDER]
+        .into_iter()
+        .map(|value| neutralise_tokens(query, value))
+        .find(|text| promql_parser::parser::parse(text).is_ok())
+        .unwrap_or_else(|| query.to_string())
 }
 
 fn promql_outcome(metric: &str, query: Option<&str>) -> Outcome {
@@ -1770,6 +1896,32 @@ mod tests {
                 "{metric}"
             );
         }
+    }
+
+    #[test]
+    fn every_object_is_handed_over_with_its_queries_and_logs_streams_too() {
+        let objects = object_queries(&mixed_sources());
+        let kinds: Vec<&str> = objects.iter().map(|object| object.kind).collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == "dashboard").count(), 3);
+        assert!(kinds.contains(&"alert") && kinds.contains(&"slo") && kinds.contains(&"pipeline"));
+        let builder = objects
+            .iter()
+            .find(|object| object.id == "d3")
+            .expect("the builder dashboard");
+        assert!(builder.queries.contains(&SavedObjectQuery::Stream {
+            stream_type: "logs".into(),
+            stream: "app".into(),
+        }));
+        let joined = objects
+            .iter()
+            .flat_map(|object| &object.queries)
+            .any(|query| matches!(query, SavedObjectQuery::Sql { sql, default_type } if sql.contains("node_load1") && default_type == "logs"));
+        assert!(joined);
+        assert_eq!(
+            parseable_promql("rate(x{a=\"$v\"}[$__interval])"),
+            "rate(x{a=\"__o2_var__\"}[1m])"
+        );
+        assert_eq!(parseable_promql("sum(x"), "sum(x");
     }
 
     #[test]

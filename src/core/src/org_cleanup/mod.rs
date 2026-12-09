@@ -1331,11 +1331,12 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
         autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
         incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        online_eval_jobs, org_ai_toolsets, org_telephony, providers, query_history, ratelimit,
-        rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa, score_configs, scorers,
-        search_queue, slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
-        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
-        synthetics_probe_tokens, synthetics_variables, timed_annotations, workflows,
+        online_eval_jobs, org_ai_toolsets, org_secret_backends, org_secrets, org_telephony,
+        providers, query_history, ratelimit, rca_runs, rca_steering, re_pattern,
+        re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
+        slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
+        synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
+        synthetics_variables, timed_annotations, workflows,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1466,6 +1467,12 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     synthetics_probe_tokens::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
+    org_secrets::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
+    org_secret_backends::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_backends: {e}"))?;
     llm_secrets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/llm_secrets: {e}"))?;
@@ -2629,7 +2636,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 93] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 95] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2821,6 +2828,14 @@ mod tests {
         (
             "infra/src/table/llm_secrets.rs",
             include_str!("../../../infra/src/table/llm_secrets.rs"),
+        ),
+        (
+            "infra/src/table/org_secret_backends.rs",
+            include_str!("../../../infra/src/table/org_secret_backends.rs"),
+        ),
+        (
+            "infra/src/table/org_secrets.rs",
+            include_str!("../../../infra/src/table/org_secrets.rs"),
         ),
         (
             "infra/src/table/dashboards.rs",
@@ -5936,6 +5951,8 @@ mod tests {
             "ai_memory::delete_by_org(org_id)",
             "llm_secrets::delete_by_org(org_id)",
             "org_ai_toolsets::delete_by_org(org_id)",
+            "org_secret_backends::delete_by_org(org_id)",
+            "org_secrets::delete_by_org(org_id)",
             "providers::delete_all_by_org(org_id)",
             "synthetics_checks::delete_by_org(org_id)",
             "synthetics_variables::delete_by_org(",
@@ -6219,6 +6236,41 @@ mod tests {
         let outcome = execute_step(&org, &org, "drain_deleted_files_final", &cleanup).await;
         assert_eq!(outcome.unwrap(), StepOutcome::Done);
         assert_eq!(rows_of_provider(&org).await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_db_resources_step_clears_both_secret_store_tables() {
+        use infra::table::{org_secret_backends, org_secrets};
+        use sea_orm::ConnectionTrait;
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_secret_store_{}", config::utils::time::now_micros());
+        let conn = get_orm_client_rw().await;
+        let (secret, backend) = (config::ider::ksuid(), config::ider::ksuid());
+        for sql in [
+            format!(
+                "INSERT INTO org_secrets (id, org_id, name, description, source, ciphertext, \
+                 backend_id, locator, version, json_key, allowed_hosts, created_by, updated_by, \
+                 created_at, updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', \
+                 '', '', '', '', '[]', 'u', 'u', 1, 1)"
+            ),
+            format!(
+                "INSERT INTO org_secret_backends (id, org_id, name, provider, auth_mode, config, \
+                 ciphertext, created_by, updated_by, created_at, updated_at) VALUES ('{backend}', \
+                 '{org}', 'prod', 'aws', 'static', '{{}}', 'c', 'u', 'u', 1, 1)"
+            ),
+        ] {
+            conn.execute_unprepared(&sql).await.unwrap();
+        }
+        run_db_resources_step(&org).await;
+        assert!(org_secrets::list(conn, &org).await.unwrap().is_empty());
+        assert!(
+            org_secret_backends::list(conn, &org)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// The meta store, with the cipher booted so provider rows can be encrypted.

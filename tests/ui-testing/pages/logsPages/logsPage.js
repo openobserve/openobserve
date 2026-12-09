@@ -1137,8 +1137,11 @@ export class LogsPage {
                     // Wait deterministically for the popover to close — OSelect in multi-mode
                     // may stay open after toggle so we Escape and re-wait too.
                     await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
-                    await this.page.keyboard.press('Escape').catch(() => {});
-                    await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    // A stray Escape would also dismiss any toast the stream switch just raised.
+                    if (await popoverNode.isVisible()) {
+                        await this.page.keyboard.press('Escape').catch(() => {});
+                        await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    }
                     testLogger.info(`selectStream: Selected stream: ${stream}`);
                     return;
                 }
@@ -4033,6 +4036,15 @@ export class LogsPage {
         await expect
             .poll(() => sent.filter((r) => !r.done).length, { timeout: 60000, message: 'every search finishes' })
             .toBe(0);
+    }
+
+    /** Drill down searches on `stream` in trackSearchRequests() entries; traces send search_type=ui, so their count SQL marks them. */
+    drillDownSearches(sent, stream) {
+        return sent.filter(
+            (r) =>
+                r.sql.includes(`FROM "${stream}"`) &&
+                (r.searchType === 'insights' || r.sql.includes('count(*) AS n, approx_distinct(trace_id) AS traces'))
+        );
     }
 
     /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
