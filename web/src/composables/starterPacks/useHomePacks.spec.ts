@@ -130,7 +130,7 @@ describe("useHomePacks", () => {
       fake.hasUserData.value = undefined;
     });
 
-    it("offers the matched packs, as the Autobot tab and Overview both read", () => {
+    it("offers the matched packs, as the assistant tab and Overview both read", () => {
       const packs = home();
       expect(packs.showSection.value).toBe(true);
       expect(packs.offered.value.map((item) => item.pack.id)).toEqual(["kubernetes"]);

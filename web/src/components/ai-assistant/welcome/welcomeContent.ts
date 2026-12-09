@@ -69,8 +69,8 @@ export const CAPABILITY_CARDS: CapabilityCard[] = [
 /** Leads Home's cards in place of Investigate issues while starter packs are offered. */
 export const STARTER_PACK_CARD: CapabilityCard = {
   id: "starter",
-  title: "aiAssistant.capabilities.starter.title",
-  description: "aiAssistant.capabilities.starter.description",
+  title: "starterPacks.home.setUpCard.title",
+  description: "starterPacks.home.setUpCard.description",
   prompt: "starterPacks.offer.question",
   icon: "package-2",
   iconColorClass: "text-accent",
