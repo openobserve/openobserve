@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Rechercher des services",
       "noStreamsDetected": "Aucun flux n'a été détecté. Assurez-vous que les métriques du graphe des services incluent le label stream_name.",
-      "borderColor": "Couleur de la bordure",
-      "borderColorMetric": "Erreurs",
       "dashedRingInferred": "Anneau en pointillés : dépendance déduite",
       "nodeSize": "Taille du nœud",
       "nodeSizeMetric": "Requêtes",
@@ -18819,11 +18817,9 @@
         "warning": "5 – 10 %",
         "critical": "> 10 %"
       },
-      "entities": "entités",
-      "distribution": "Distribution",
-      "total": "Total",
-      "showTypes": "Afficher les types",
       "typesFiltered": "Certains types sont masqués. Ouvrez pour modifier ce qui est affiché.",
+      "entityCount": "{count} entité | {count} entités",
+      "healthTiersInfo": "La couleur de la bordure indique le taux d'erreurs : sain {healthy}, dégradé {degraded}, avertissement {warning}, critique {critical}",
       "zoomIn": "Zoom avant",
       "zoomOut": "Zoom arrière",
       "fitToScreen": "Ajuster à l'écran",

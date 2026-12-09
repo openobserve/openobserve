@@ -1,7 +1,10 @@
 ﻿<template>
   <OCard class="flex h-full flex-col">
-    <!-- Top toolbar: [stream-selector] [search-input]  ···spacer···  [legends] -->
-    <div class="flex flex-wrap items-center gap-2 gap-y-1 p-1.5 pb-0">
+    <!-- The graph's own legend lives in the canvas, so switching Graph/Tree never resizes this row. -->
+    <div
+      data-test="service-graph-toolbar"
+      class="flex flex-wrap items-center gap-2 gap-y-1 p-1.5 pb-0"
+    >
       <!-- Stream selector (hidden when a parent drives selection, e.g. the
            Agent Graph page which selects by agent). -->
       <div
@@ -34,209 +37,95 @@
           clearable
         />
       </div>
-      <!-- Spacer -->
-      <div class="flex-1" />
-      <!-- Legends (horizontal) -->
-      <div
-        data-test="service-graph-legends"
-        class="rounded-default border-card-glass-border! flex max-w-full flex-row flex-wrap items-center gap-3 gap-y-1.5 border p-[0.325rem]"
+      <OStatStrip
+        :items="healthStats"
+        :loading="lastRunAt === null"
+        compact
+        selectable
+        multiple
+        :row="false"
+        :selected-keys="healthFilters"
+        data-test="service-graph-health-filter"
+        @update:selected-keys="onHealthFiltersUpdate"
+      />
+      <OButton
+        variant="ghost"
+        size="icon-xs"
+        icon-left="info-outline"
+        :aria-label="t('traces.serviceGraph.healthTiersInfo', healthRanges)"
+        data-test="service-graph-health-info"
       >
-        <div
-          data-test="sg-legend"
-          class="flex min-w-0 flex-row flex-wrap items-center gap-3 gap-y-1"
-          :title="
-            isMobile
-              ? `${t('traces.serviceGraph.borderColor')} | ${t('traces.serviceGraph.borderColorMetric')}`
-              : undefined
-          "
-        >
-          <div class="text-text-label! mb-0! text-xs font-bold whitespace-nowrap max-md:hidden">
-            {{ t("traces.serviceGraph.borderColor") }}
-            <span class="font-normal">| {{ t("traces.serviceGraph.borderColorMetric") }}</span>
+        <OTooltip :content="t('traces.serviceGraph.healthTiersInfo', healthRanges)" />
+      </OButton>
+      <div class="flex-1" />
+      <!-- "Show types" filter: the total entity count, the layout mode and each kind's count + show/hide. -->
+      <ODropdown side="bottom" align="end">
+        <template #trigger>
+          <OButton
+            data-test="service-graph-density-btn"
+            variant="outline"
+            size="xs"
+            icon-left="filter-list"
+            :active="activeFilterCount > 0"
+          >
+            {{ entityCountLabel }}
+            <span
+              v-if="activeFilterCount > 0"
+              class="ms-1.5 inline-block h-1.5 w-1.5 rounded-full bg-white"
+              data-test="service-graph-active-filter-indicator"
+            />
+            <OTooltip
+              v-if="activeFilterCount > 0"
+              :content="t('traces.serviceGraph.typesFiltered')"
+            />
+          </OButton>
+        </template>
+        <div class="flex min-w-52 flex-col gap-2 p-2" data-test="service-graph-collapse-mode">
+          <div class="text-3xs font-bold opacity-60">
+            {{ t("traces.serviceGraph.layout") }}
           </div>
-          <div class="flex! flex-row flex-wrap gap-2 gap-y-1">
-            <div
-              v-for="level in healthLevels"
-              :key="level.key"
-              class="flex flex-none flex-row items-center gap-1.5"
-              :title="isMobile ? `${level.label} ${level.range}` : undefined"
-              :data-test="`sg-legend-${level.key}`"
-            >
-              <span
-                class="h-3 w-3 flex-none rounded-full border-2 bg-transparent"
-                :class="{
-                  'border-service-health-healthy': level.key === 'healthy',
-                  'border-service-health-degraded': level.key === 'degraded',
-                  'border-service-health-warning': level.key === 'warning',
-                  'border-service-health-critical': level.key === 'critical',
-                }"
-              />
-              <div class="flex flex-row items-baseline gap-1">
-                <div class="text-text-secondary! text-left text-xs font-semibold">
-                  {{ level.label }}
-                </div>
-                <div class="text-text-secondary text-3xs text-left max-md:hidden">
-                  {{ level.range }}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <OSeparator vertical class="mx-1 self-stretch max-md:hidden" />
-        <div
-          class="flex flex-none flex-row items-center gap-1.5"
-          data-test="sg-legend-inferred-dependency"
-        >
-          <span
-            class="border-text-secondary h-3 w-3 flex-none rounded-full border-2 border-dashed bg-transparent"
-          />
-          <div class="text-text-secondary! text-left text-xs font-semibold">
-            {{ t("traces.serviceGraph.dashedRingInferred") }}
-          </div>
-        </div>
-        <OSeparator vertical class="mx-1 self-stretch max-md:hidden" />
-        <!-- Inventory chip: total entity count. Click to expand the per-kind
-             distribution (read-only; the show/hide toggles live in "Show types"). -->
-        <ODropdown side="bottom" align="start">
-          <template #trigger>
-            <OButton
-              data-test="service-graph-entity-count"
-              variant="ghost"
+          <OToggleGroup
+            :model-value="collapseMode"
+            class="w-full"
+            @update:model-value="(v) => setCollapseMode(v as 'auto' | 'expanded' | 'collapsed')"
+          >
+            <OToggleGroupItem
+              v-for="m in ['auto', 'expanded', 'collapsed'] as const"
+              :key="m"
+              :value="m"
               size="xs"
-              icon-right="expand-more"
+              class="flex-1"
+              :data-test="`service-graph-collapse-${m}`"
             >
-              <span v-if="lastRunAt !== null" class="text-text-secondary font-bold">{{
-                totalEntities
-              }}</span>
-              <span class="text-text-body ms-1">{{ t("traces.serviceGraph.entities") }}</span>
-            </OButton>
-          </template>
-          <div class="min-w-48" data-test="service-graph-entity-distribution">
-            <ODropdownGroup :label="t('traces.serviceGraph.distribution')">
-              <ODropdownItem
-                v-for="row in kindRows"
-                :key="row.key"
-                :data-test="`service-graph-distribution-${row.key}`"
-              >
-                {{ row.label }}
-                <span class="ms-auto ps-4 tabular-nums opacity-70">{{ row.count }}</span>
-              </ODropdownItem>
-            </ODropdownGroup>
-            <ODropdownSeparator />
-            <ODropdownItem data-test="service-graph-distribution-total">
-              <span class="font-semibold">{{ t("traces.serviceGraph.total") }}</span>
-              <span class="ms-auto ps-4 font-semibold tabular-nums">{{ totalEntities }}</span>
-            </ODropdownItem>
+              {{ t(`traces.serviceGraph.mode.${m}`) }}
+            </OToggleGroupItem>
+          </OToggleGroup>
+          <div class="text-3xs mt-1 font-bold opacity-60">
+            {{ t("traces.serviceGraph.types") }}
           </div>
-        </ODropdown>
-        <OSeparator vertical class="mx-1 self-stretch" />
-        <!-- "Show types": unifies the kind inventory (each kind's count) with
-             the kind filter (show/hide) and the layout mode. -->
-        <ODropdown side="bottom" align="end">
-          <template #trigger>
-            <OButton
-              data-test="service-graph-density-btn"
-              variant="outline"
+          <!-- Services are always shown, so their row is count-only. -->
+          <div
+            v-for="row in kindRows"
+            :key="row.key"
+            :data-test="
+              row.toggleable
+                ? `service-graph-kind-toggle-${row.key}`
+                : `service-graph-kind-count-${row.key}`
+            "
+            class="flex items-center gap-2 text-xs"
+          >
+            <OCheckbox
+              v-if="row.toggleable"
               size="xs"
-              icon-left="filter-list"
-              :active="activeFilterCount > 0"
-            >
-              {{ t("traces.serviceGraph.showTypes") }}
-              <!-- Filter-active dot: signals the graph is filtered (some types
-                   hidden), not simply empty. Per-type detail lives in the
-                   dropdown below. -->
-              <span
-                v-if="activeFilterCount > 0"
-                class="ms-1.5 inline-block h-1.5 w-1.5 rounded-full bg-white"
-                data-test="service-graph-active-filter-indicator"
-              />
-              <OTooltip
-                v-if="activeFilterCount > 0"
-                :content="t('traces.serviceGraph.typesFiltered')"
-              />
-            </OButton>
-          </template>
-          <div class="flex min-w-52 flex-col gap-2 p-2" data-test="service-graph-collapse-mode">
-            <div class="text-3xs font-bold uppercase opacity-60">
-              {{ t("traces.serviceGraph.layout") }}
-            </div>
-            <OToggleGroup
-              :model-value="collapseMode"
-              class="w-full"
-              @update:model-value="(v) => setCollapseMode(v as 'auto' | 'expanded' | 'collapsed')"
-            >
-              <OToggleGroupItem
-                v-for="m in ['auto', 'expanded', 'collapsed'] as const"
-                :key="m"
-                :value="m"
-                size="xs"
-                class="flex-1"
-                :data-test="`service-graph-collapse-${m}`"
-              >
-                {{ t(`traces.serviceGraph.mode.${m}`) }}
-              </OToggleGroupItem>
-            </OToggleGroup>
-            <div class="text-3xs mt-1 font-bold uppercase opacity-60">
-              {{ t("traces.serviceGraph.types") }}
-            </div>
-            <!-- Each row: type name + live count, with a checkbox to show/hide.
-                 Services are always shown, so their row is count-only
-                 (non-toggleable). -->
-            <div
-              v-for="row in kindRows"
-              :key="row.key"
-              :data-test="
-                row.toggleable
-                  ? `service-graph-kind-toggle-${row.key}`
-                  : `service-graph-kind-count-${row.key}`
-              "
-              class="flex items-center gap-2 text-xs"
-            >
-              <OCheckbox
-                v-if="row.toggleable"
-                size="xs"
-                :model-value="!hiddenKinds.has(row.key)"
-                @update:model-value="toggleKindVisibility(row.key)"
-              />
-              <!-- Spacer aligning the always-on Services row with the checkboxes -->
-              <span v-else class="inline-block w-3.5 shrink-0" />
-              <span class="flex-1">{{ row.label }}</span>
-              <span class="tabular-nums opacity-70">{{ row.count }}</span>
-            </div>
-          </div>
-        </ODropdown>
-        <OSeparator vertical v-if="resolvedVizType === 'graph'" class="mx-1 self-stretch" />
-        <div
-          v-if="resolvedVizType === 'graph'"
-          data-test="sg-node-size-info"
-          class="flex min-w-0 flex-row items-center gap-2"
-        >
-          <!-- Node Size — Graph View only (Tree View uses fixed sizes) -->
-          <div class="text-text-label! mb-0! text-xs font-bold whitespace-nowrap">
-            {{ t("traces.serviceGraph.nodeSize") }}
-            <span class="font-normal">| {{ t("traces.serviceGraph.nodeSizeMetric") }}</span>
-          </div>
-          <div class="flex items-center gap-1 py-0!">
-            <div class="flex flex-row items-center gap-1.5">
-              <span
-                class="border-service-health-healthy h-4 w-4 shrink-0 rounded-full border-2 bg-transparent"
-              />
-              <span class="text-text-secondary! text-xs">{{
-                t("traces.serviceGraph.sizeLow")
-              }}</span>
-            </div>
-            <div class="mb-0 text-base tracking-[0.125rem] opacity-35">···</div>
-            <div class="flex flex-row items-center gap-1.5">
-              <span
-                class="border-service-health-healthy h-7 w-7 shrink-0 rounded-full border-2 bg-transparent"
-              />
-              <span class="text-text-secondary! text-xs">{{
-                t("traces.serviceGraph.sizeHigh")
-              }}</span>
-            </div>
+              :model-value="!hiddenKinds.has(row.key)"
+              @update:model-value="toggleKindVisibility(row.key)"
+            />
+            <span v-else class="inline-block w-3.5 shrink-0" />
+            <span class="flex-1">{{ row.label }}</span>
+            <span class="tabular-nums opacity-70">{{ row.count }}</span>
           </div>
         </div>
-      </div>
+      </ODropdown>
     </div>
     <OCardSection
       class="service-graph-container bg-surface-subtle! relative min-h-0 flex-1 overflow-hidden"
@@ -304,6 +193,36 @@
                 @fit="fitToScreen"
               />
 
+              <div
+                data-test="service-graph-legend"
+                class="rounded-default border-border-default bg-surface-panel text-text-secondary pointer-events-none absolute start-3 bottom-3 z-10 flex flex-col gap-1 border px-2 py-1.5 text-xs"
+              >
+                <div class="flex items-center gap-1.5" data-test="sg-legend-inferred-dependency">
+                  <span
+                    class="border-text-secondary h-3 w-3 flex-none rounded-full border-2 border-dashed bg-transparent"
+                  />
+                  <span>{{ t("traces.serviceGraph.dashedRingInferred") }}</span>
+                </div>
+                <div
+                  v-if="resolvedVizType === 'graph'"
+                  data-test="sg-node-size-info"
+                  class="flex items-center gap-1.5"
+                >
+                  <span class="text-text-label font-semibold">{{
+                    t("traces.serviceGraph.nodeSize")
+                  }}</span>
+                  <span
+                    class="border-text-secondary h-2.5 w-2.5 flex-none rounded-full border-2 bg-transparent"
+                  />
+                  <span>{{ t("traces.serviceGraph.sizeLow") }}</span>
+                  <span
+                    class="border-text-secondary h-4 w-4 flex-none rounded-full border-2 bg-transparent"
+                  />
+                  <span>{{ t("traces.serviceGraph.sizeHigh") }}</span>
+                  <span class="opacity-70">({{ t("traces.serviceGraph.nodeSizeMetric") }})</span>
+                </div>
+              </div>
+
               <!-- Service Graph Side Panel (node) -->
               <ServiceGraphSidePanel
                 v-if="selectedNode"
@@ -360,7 +279,6 @@ import {
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { raw, useI18nTyped } from "@/types/i18n";
-import useBreakpoint from "@/composables/useBreakpoint";
 import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
@@ -368,7 +286,12 @@ import {
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
 } from "@/utils/traces/convertTraceData";
-import { applyGraphCollapse, GROUP_PREFIX } from "@/utils/traces/applyGraphCollapse";
+import {
+  applyGraphCollapse,
+  GROUP_PREFIX,
+  type GEdge,
+  type GNode,
+} from "@/utils/traces/applyGraphCollapse";
 import {
   pointToBezierDistance,
   generateNodeTooltipContent,
@@ -386,13 +309,18 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
-import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
-import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem, StatTone } from "@/lib/data/StatStrip/OStatStrip.types";
+import type { ServiceHealthStatus } from "@/utils/traces/serviceHealth";
+import {
+  HEALTH_TIERS,
+  countNodesByHealth,
+  countNodesByKind,
+  filterServiceGraph,
+} from "@/utils/traces/serviceGraphHealthFilter";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -411,7 +339,6 @@ export default defineComponent({
   name: "ServiceGraph",
   components: {
     ChartZoomControls,
-    OSeparator,
     ChartRenderer,
     ServiceGraphSidePanel,
     OButton,
@@ -424,9 +351,7 @@ export default defineComponent({
     OCard,
     OCardSection,
     ODropdown,
-    ODropdownItem,
-    ODropdownGroup,
-    ODropdownSeparator,
+    OStatStrip,
     OCheckbox,
     OToggleGroup,
     OToggleGroupItem,
@@ -517,7 +442,6 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     const { t } = useI18nTyped();
-    const { isMobile } = useBreakpoint();
     const { getStreams } = useStreams(t);
     const { searchObj } = useTraces();
 
@@ -660,71 +584,47 @@ export default defineComponent({
 
     const stats = ref<any>(null);
 
-    // Count nodes by kind (from backend service_type) for the legend. Nodes with
-    // no inferred type are instrumented services; the rest are inferred deps.
-    const kindCounts = computed(() => {
-      const counts = {
-        service: 0,
-        database: 0,
-        queue: 0,
-        external: 0,
-        rpc: 0,
-        agent: 0,
-        tool: 0,
-        model: 0,
-      };
-      // Count the RAW backend topology, not the collapsed view — the legend must
-      // report the true entity counts regardless of collapse/expand state, and
-      // must never count a boundary node (which represents N members) as one.
-      for (const n of graphData.value.nodes || []) {
-        if ((n as any).is_group) continue;
-        const t = (n as any).service_type;
-        if (t === "database") counts.database++;
-        else if (t === "queue") counts.queue++;
-        else if (t === "external") counts.external++;
-        else if (t === "rpc") counts.rpc++;
-        else if (t === "agent") counts.agent++;
-        else if (t === "tool") counts.tool++;
-        else if (t === "model") counts.model++;
-        else counts.service++;
-      }
-      return counts;
-    });
+    // Counts the raw topology, so a boundary node never counts as one entity and collapse state never changes the totals.
+    const kindCounts = computed(() => countNodesByKind(graphData.value.nodes || []));
 
-    // Total entity count for the header inventory chip. Sums every kind.
-    const totalEntities = computed(() => {
-      const c = kindCounts.value;
-      return c.service + c.database + c.queue + c.external + c.rpc;
-    });
+    const entityCountLabel = computed(() =>
+      lastRunAt.value === null
+        ? t("traces.serviceGraph.entityCount", { count: "—" }, 2)
+        : t(
+            "traces.serviceGraph.entityCount",
+            { count: kindCounts.value.total },
+            kindCounts.value.total,
+          ),
+    );
 
-    // The kind rows for the "Show types" control: label + count + whether the
-    // user can hide it. Services are always shown, so only the dependency kinds
-    // are toggleable. Order matches the graph's reading order.
-    // Health levels for the "Border Color | Errors" legend: label + error-rate
-    // range + the CSS class carrying its color token. Data-driven so the legend
-    // markup is one v-for.
-    const healthLevels = computed(() => [
-      {
-        key: "healthy",
-        label: t("traces.serviceGraph.status.healthy"),
-        range: t("traces.serviceGraph.range.healthy"),
-      },
-      {
-        key: "degraded",
-        label: t("traces.serviceGraph.status.degraded"),
-        range: t("traces.serviceGraph.range.degraded"),
-      },
-      {
-        key: "warning",
-        label: t("traces.serviceGraph.status.warning"),
-        range: t("traces.serviceGraph.range.warning"),
-      },
-      {
-        key: "critical",
-        label: t("traces.serviceGraph.status.critical"),
-        range: t("traces.serviceGraph.range.critical"),
-      },
-    ]);
+    const healthCounts = computed(() => countNodesByHealth(graphData.value.nodes || []));
+    const healthFilters = ref<ServiceHealthStatus[]>([]);
+    const HEALTH_TONES: Record<ServiceHealthStatus, StatTone> = {
+      healthy: "success",
+      degraded: "warning",
+      warning: "orange",
+      critical: "error",
+    };
+    const healthStats = computed<StatItem[]>(() =>
+      HEALTH_TIERS.map((tier) => ({
+        key: tier,
+        label: t(`traces.serviceGraph.status.${tier}`),
+        value: healthCounts.value[tier],
+        tone: HEALTH_TONES[tier],
+        dataTest: `service-graph-health-${tier}`,
+      })),
+    );
+    const healthRanges = computed(() => ({
+      healthy: t("traces.serviceGraph.range.healthy"),
+      degraded: t("traces.serviceGraph.range.degraded"),
+      warning: t("traces.serviceGraph.range.warning"),
+      critical: t("traces.serviceGraph.range.critical"),
+    }));
+    const onHealthFiltersUpdate = (keys: string[]) => {
+      healthFilters.value = HEALTH_TIERS.filter((tier) => keys.includes(tier));
+      lastChartOptions = null;
+      applyFilters();
+    };
 
     const kindRows = computed(() => [
       {
@@ -831,8 +731,7 @@ export default defineComponent({
       const vizType = resolvedVizType.value;
       const layoutType = resolvedLayoutType.value;
 
-      // Don't use cache if filters are active (search filter)
-      const hasActiveFilters = searchFilter.value?.trim();
+      const hasActiveFilters = searchFilter.value?.trim() || healthFilters.value.length > 0;
 
       // Use cached options if chartKey hasn't changed (prevents double rendering)
       // BUT only if no filters are active and no new baselines have arrived
@@ -1802,22 +1701,10 @@ export default defineComponent({
     };
 
     const applyFilters = () => {
-      let nodes = [...graphData.value.nodes];
-      let edges = [...graphData.value.edges];
-
-      // Filter by search
-      const trimmedSearch = searchFilter.value?.trim();
-      if (trimmedSearch) {
-        const search = trimmedSearch.toLowerCase();
-        const matchingNodeIds = new Set(
-          nodes.filter((n) => n.label.toLowerCase().includes(search)).map((n) => n.id),
-        );
-
-        edges = edges.filter((e) => matchingNodeIds.has(e.from) || matchingNodeIds.has(e.to));
-
-        const usedNodeIds = new Set([...edges.map((e) => e.from), ...edges.map((e) => e.to)]);
-        nodes = nodes.filter((n) => usedNodeIds.has(n.id));
-      }
+      const { nodes, edges } = filterServiceGraph<GNode, GEdge>(graphData.value, {
+        search: searchFilter.value ?? "",
+        tiers: healthFilters.value,
+      });
 
       // Adaptive collapse: fold large dependency fan-outs into boundary nodes,
       // drop hidden kinds, honoring the current mode/expand/hide state.
@@ -2008,7 +1895,6 @@ export default defineComponent({
     });
 
     return {
-      isMobile,
       raw,
       t,
       loading,
@@ -2017,10 +1903,13 @@ export default defineComponent({
       graphData,
       filteredGraphData,
       kindCounts,
-      totalEntities,
+      entityCountLabel,
       kindRows,
       activeFilterCount,
-      healthLevels,
+      healthStats,
+      healthFilters,
+      healthRanges,
+      onHealthFiltersUpdate,
       stats,
       showSettings,
       lastUpdated,

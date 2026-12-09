@@ -18798,8 +18798,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
-      "borderColor": "Border Color",
-      "borderColorMetric": "Errors",
       "dashedRingInferred": "วงแหวนเส้นประ: การพึ่งพาที่อนุมานได้",
       "nodeSize": "Node Size",
       "nodeSizeMetric": "Requests",
@@ -18817,11 +18815,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "entities",
-      "distribution": "Distribution",
-      "total": "ทั้งหมด",
-      "showTypes": "Show types",
       "typesFiltered": "Some types are hidden. Open to change what's shown.",
+      "entityCount": "{count} เอนทิตี | {count} เอนทิตี",
+      "healthTiersInfo": "สีขอบแสดงอัตราข้อผิดพลาด: ปกติ {healthy}, ลดลง {degraded}, คำเตือน {warning}, วิกฤต {critical}",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
       "fitToScreen": "Fit to screen",

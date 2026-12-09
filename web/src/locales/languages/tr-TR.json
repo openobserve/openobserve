@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Hizmetleri ara",
       "noStreamsDetected": "Akış algılanmadı. Hizmet grafiği metriklerinin akış_adı etiketleri içerdiğinden emin olun.",
-      "borderColor": "Kenarlık Rengi",
-      "borderColorMetric": "Hatalar",
       "dashedRingInferred": "Kesikli halka: çıkarsanan bağımlılık",
       "nodeSize": "Düğüm Boyutu",
       "nodeSizeMetric": "İstekler",
@@ -18819,11 +18817,9 @@
         "warning": "%5 — %10",
         "critical": ">% 10"
       },
-      "entities": "işletmeler",
-      "distribution": "Dağıtım",
-      "total": "Toplam",
-      "showTypes": "Türleri göster",
       "typesFiltered": "Bazı türler gizlidir. Gösterilen şeyi değiştirmek için açın.",
+      "entityCount": "{count} varlık | {count} varlık",
+      "healthTiersInfo": "Kenarlık rengi hata oranını gösterir: sağlıklı {healthy}, düşmüş {degraded}, uyarı {warning}, kritik {critical}",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
       "fitToScreen": "Ekrana sığdır",

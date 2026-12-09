@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "البحث في الخدمات",
       "noStreamsDetected": "لم يتم اكتشاف أي تدفقات. تأكد من أن مقاييس رسم الخدمات تتضمن stream_name الملصقات.",
-      "borderColor": "لون الإطار",
-      "borderColorMetric": "الأخطاء",
       "dashedRingInferred": "حلقة متقطعة: تبعية مستنتجة",
       "nodeSize": "حجم العقدة",
       "nodeSizeMetric": "الطلبات",
@@ -18819,11 +18817,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "الكيانات",
-      "distribution": "التوزيع",
-      "total": "المجموع",
-      "showTypes": "إظهار الأنواع",
       "typesFiltered": "بعض الأنواع مخفية. منفتح على تغيير ما يعرض.",
+      "entityCount": "{count} كيان | {count} كيانات",
+      "healthTiersInfo": "يُظهر لون الحدود معدل الأخطاء: سليم {healthy}، متدهور {degraded}، تحذير {warning}، حرج {critical}",
       "zoomIn": "تكبير",
       "zoomOut": "التكبير للخارج",
       "fitToScreen": "اللائق للشاشة",

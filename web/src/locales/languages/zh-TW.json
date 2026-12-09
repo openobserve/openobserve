@@ -18795,8 +18795,6 @@
     "serviceGraph": {
       "searchPlaceholder": "搜尋服務",
       "noStreamsDetected": "未偵測到串流。請確保服務圖表指標包含 stream_name 標籤。",
-      "borderColor": "邊框顏色",
-      "borderColorMetric": "錯誤",
       "dashedRingInferred": "虛線環：推斷的相依性",
       "nodeSize": "節點大小",
       "nodeSizeMetric": "請求",
@@ -18814,11 +18812,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "實體",
-      "distribution": "分佈",
-      "total": "總計",
-      "showTypes": "顯示類型",
       "typesFiltered": "部分類型已隱藏。開啟以變更顯示內容。",
+      "entityCount": "{count} 個實體 | {count} 個實體",
+      "healthTiersInfo": "邊框顏色表示錯誤率：健康 {healthy}，降級 {degraded}，警告 {warning}，嚴重 {critical}",
       "zoomIn": "放大",
       "zoomOut": "縮小",
       "fitToScreen": "適合螢幕",

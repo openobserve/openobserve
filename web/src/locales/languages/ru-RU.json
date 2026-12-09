@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Поиск сервисов",
       "noStreamsDetected": "Потоки не обнаружены. Убедитесь, что метрики графа сервисов содержат метки stream_name.",
-      "borderColor": "Цвет границы",
-      "borderColorMetric": "Ошибки",
       "dashedRingInferred": "Пунктирное кольцо: выведенная зависимость",
       "nodeSize": "Размер узла",
       "nodeSizeMetric": "Запросы",
@@ -18819,11 +18817,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "сущности",
-      "distribution": "Распределение",
-      "total": "Всего",
-      "showTypes": "Показать типы",
       "typesFiltered": "Некоторые типы скрыты. Откройте, чтобы изменить отображаемое.",
+      "entityCount": "{count} сущность | сущности ({count})",
+      "healthTiersInfo": "Цвет границы показывает долю ошибок: норма {healthy}, снижение {degraded}, предупреждение {warning}, критично {critical}",
       "zoomIn": "Приблизить",
       "zoomOut": "Отдалить",
       "fitToScreen": "По размеру экрана",
