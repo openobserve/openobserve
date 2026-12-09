@@ -2554,10 +2554,11 @@ describe("Logs Index", async () => {
 
       expect(
         wrapper
-          .find('[data-test="logs-drill-down-idle-fields"]')
+          .find('[data-test="logs-drilldown-dimensions"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
+      expect(wrapper.findAll('[data-test="logs-drilldown-stream-select-trigger"]')).toHaveLength(1);
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
@@ -2571,6 +2572,28 @@ describe("Logs Index", async () => {
       rail.vm.$emit("toggle", "level");
       await flushPromises();
       expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["level"]);
+    });
+
+    it("lists the stream's comparable fields in the rail, sorted, with pins checked", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "service" },
+        { name: "_internal" },
+        { name: "Logs", label: true },
+        { name: "level" },
+      ];
+      wrapper.vm.searchObj.meta.drillDownDimensions = ["service"];
+      await enterDrillDown({ withHits: false, searchApplied: true });
+
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(
+        rail
+          .props("items")
+          .map((item: { field: string; checked: boolean }) => [item.field, item.checked]),
+      ).toEqual([
+        ["level", false],
+        ["service", true],
+      ]);
     });
 
     it("says what Drill down needs when no query has run yet", async () => {

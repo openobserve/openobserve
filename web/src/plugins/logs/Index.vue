@@ -88,12 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :limits="isMobile ? [0, 0] : searchObj.config.splitterLimit"
               class="logs-splitter-smooth h-full max-h-full w-full overflow-hidden"
               separatorClass="field-list-separator"
-              :separatorStyle="{
-                width: '0.625rem',
-                marginLeft: '-0.3125rem',
-                marginRight: '-0.3125rem',
-                zIndex: '10',
-              }"
+              :separatorStyle="RAIL_SEPARATOR_STYLE"
               @update:model-value="onSplitterUpdate"
             >
               <template #before>
@@ -140,7 +135,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="bg-card-glass-bg relative-position h-full w-full">
                     <div
                       v-if="
-                        !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
+                        !searchObj.loadingStream &&
+                        noUserStreamsInOrg &&
+                        searchObj.loading === false
                       "
                       class="h-full max-lg:overflow-y-auto"
                     >
@@ -190,7 +187,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <div
                       v-else-if="
                         !noUserStreamsInOrg &&
-                        searchObj.data.stream.selectedStream.length == 0 &&
+                        searchObj.data.stream.selectedStream.length === 0 &&
                         searchObj.data.filterErrMsg === ''
                       "
                       class="h-full max-lg:overflow-y-auto"
@@ -211,7 +208,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       />
                     </div>
                     <div
-                      v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
+                      v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
                       data-test="logs-search-filter-error-message"
                     >
                       <LogsPermalinkBanner
@@ -255,7 +252,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- A run clears errorMsg as it starts, so the re-run keeps the last shown error until rows or a new error land. -->
                     <div
                       v-else-if="
-                        (searchObj.data.errorMsg !== '' && searchObj.loading == false) ||
+                        (searchObj.data.errorMsg !== '' && searchObj.loading === false) ||
                         (searchObj.loading &&
                           !searchObj.data.queryResults?.hits?.length &&
                           shownError.msg !== '')
@@ -329,7 +326,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == true
                       "
                       class="flex h-full flex-col"
@@ -374,7 +371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         streamSwitchPending &&
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         !searchObj.data.queryResults.hits?.length &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == false
                       "
                     />
@@ -383,7 +380,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == false
                       "
                     >
@@ -405,7 +402,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'patterns' &&
                         patternsState?.patterns?.patterns?.length == 0 &&
                         searchObj.meta.searchApplied == false &&
-                        searchObj.loading == false
+                        searchObj.loading === false
                       "
                     >
                       <OEmptyState
@@ -526,11 +523,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </DrilldownStreamRow>
             <OSplitter
               :model-value="drillDownIdleRail ? drillDownSidebarWidth : 0"
-              :limits="drillDownIdleRail ? [15, 40] : [0, 0]"
+              :limits="drillDownIdleRail ? RAIL_LIMITS : [0, 0]"
               :disable="!drillDownIdleRail"
               class="min-h-0 flex-1"
               separator-class="field-list-separator"
-              :separator-style="drillDownSeparatorStyle"
+              :separator-style="RAIL_SEPARATOR_STYLE"
               @update:model-value="searchObj.config.splitterModel = $event"
             >
               <template #before>
@@ -539,7 +536,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :items="drillDownIdleItems"
                   :selected-count="(searchObj.meta.drillDownDimensions ?? []).length"
                   :comparing="false"
-                  data-test="logs-drill-down-idle-fields"
                   @toggle="onDrillDownIdleToggle"
                   @clear="onDrillDownDimensionsChange([])"
                 >
@@ -570,7 +566,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                   <LogsNoDataState
                     v-else-if="
-                      !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
+                      !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading === false
                     "
                     data-test="logs-drill-down-no-streams-in-org-text"
                   >
@@ -581,7 +577,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <LogsNoStreamState
                     v-else-if="
                       !noUserStreamsInOrg &&
-                      searchObj.data.stream.selectedStream.length == 0 &&
+                      searchObj.data.stream.selectedStream.length === 0 &&
                       searchObj.data.filterErrMsg === ''
                     "
                     :org-id="store.state.selectedOrganization.identifier"
@@ -592,7 +588,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @pick-stream="onPickStream"
                   />
                   <LogsErrorState
-                    v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
+                    v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
                     data-test="logs-drill-down-filter-error-message"
                     :error-code="0"
                     :error-msg="searchObj.data.filterErrMsg"
@@ -605,7 +601,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </template>
                   </LogsErrorState>
                   <LogsErrorState
-                    v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading == false"
+                    v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading === false"
                     data-test="logs-drill-down-error-state"
                     :error-code="parseInt(searchObj.data.errorCode) || 0"
                     :error-msg="searchObj.data.errorMsg"
@@ -695,7 +691,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @action="() => searchBarRef?.handleRunQueryFn?.()"
                   />
                   <LogsNoEventsState
-                    v-else-if="searchObj.meta.searchApplied == true"
+                    v-else-if="searchObj.meta.searchApplied === true"
                     data-test="logs-drill-down-no-events-found-text"
                     :sql-mode="shownResultsQuery.sqlMode"
                     :query="shownResultsQuery.query"
@@ -911,6 +907,12 @@ import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue"
 import DrilldownDimensionList, {
   type DrilldownDimensionItem,
 } from "@/plugins/logs/drilldown/DrilldownDimensionList.vue";
+import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_LIMITS,
+  RAIL_SEPARATOR_STYLE,
+  railFieldNames,
+} from "@/plugins/logs/drilldown/drilldownRail";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import LogsPermalinkBanner from "@/plugins/logs/LogsPermalinkBanner.vue";
 import LogsPermalinkDrawer from "@/plugins/logs/LogsPermalinkDrawer.vue";
@@ -2500,28 +2502,18 @@ export default defineComponent({
     const drillDownIdleRail = computed(() => !drillDownShowsDashboard.value && !isMobile.value);
 
     const drillDownSidebarWidth = computed<number>(
-      () => searchObj.config.splitterModel || searchObj.config.lastSplitterPosition || 22,
+      () =>
+        searchObj.config.splitterModel ||
+        searchObj.config.lastSplitterPosition ||
+        RAIL_DEFAULT_WIDTH,
     );
-
-    const drillDownSeparatorStyle = {
-      width: "0.625rem",
-      marginLeft: "-0.3125rem",
-      marginRight: "-0.3125rem",
-      zIndex: "10",
-    };
 
     const drillDownIdleItems = computed<DrilldownDimensionItem[]>(() => {
       const ts = store.state.zoConfig?.timestamp_column || "_timestamp";
       const pinned = new Set<string>(searchObj.meta.drillDownDimensions ?? []);
-      return drillDownFields.value
-        .filter((field) => field.label !== true && field.name !== ts && !field.name.startsWith("_"))
-        .map((field) => ({
-          field: field.name,
-          label: raw(field.name),
-          checked: pinned.has(field.name),
-          metric: "—",
-        }))
-        .sort((a, b) => a.field.localeCompare(b.field));
+      return railFieldNames(drillDownFields.value, ts)
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ field: name, label: raw(name), checked: pinned.has(name), metric: "—" }));
     });
 
     const onDrillDownIdleToggle = (field: string) => {
@@ -5129,7 +5121,8 @@ export default defineComponent({
       drillDownStreamSelectRef,
       drillDownIdleRail,
       drillDownSidebarWidth,
-      drillDownSeparatorStyle,
+      RAIL_LIMITS,
+      RAIL_SEPARATOR_STYLE,
       drillDownIdleItems,
       onDrillDownIdleToggle,
       drillDownRef,
@@ -5388,7 +5381,7 @@ export default defineComponent({
         }
 
         if (
-          this.searchObj.loading == false &&
+          this.searchObj.loading === false &&
           this.searchObj.shouldIgnoreWatcher == false &&
           this.store.state.zoConfig.query_on_stream_selection == false
         ) {

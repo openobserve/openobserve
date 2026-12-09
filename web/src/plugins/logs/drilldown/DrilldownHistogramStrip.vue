@@ -233,8 +233,7 @@ const fitToPlot = () => {
   chart.resize();
 };
 
-// ChartRenderer follows its own box only below lg, and window resizes above it; the field list and
-// side panels resize this pane without a window resize.
+// Above lg ChartRenderer follows only window resizes, but the field list resizes this pane without one.
 watch(
   plotRef,
   (plot) => {

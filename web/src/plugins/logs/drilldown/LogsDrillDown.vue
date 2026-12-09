@@ -23,11 +23,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <OSplitter
       :model-value="railInSplitter ? sidebarWidthModel : 0"
-      :limits="railInSplitter ? SPLITTER_LIMITS : [0, 0]"
+      :limits="railInSplitter ? RAIL_LIMITS : [0, 0]"
       :disable="!railInSplitter"
       class="h-full min-w-0 flex-1"
       separator-class="field-list-separator"
-      :separator-style="SEPARATOR_STYLE"
+      :separator-style="RAIL_SEPARATOR_STYLE"
       @update:model-value="onSidebarWidth"
     >
       <template #before>
@@ -131,8 +131,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </ODropdownGroup>
               </template>
             </ODropdown>
-            <!-- A side panel narrows this pane but not the viewport, so widths come from the toolbar: 58rem is its width at xl
-                 with the field list open, and 45rem is under its narrowest width at lg with no side panel. -->
+            <!-- Side panels narrow this pane, not the viewport: 58rem is the toolbar at xl with fields open, 45rem its lg minimum. -->
             <div
               v-if="selectedRule && !awaitingWindow"
               data-test="logs-drilldown-chips"
@@ -467,6 +466,12 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { errorMessage } from "./drilldownFormat";
+import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_LIMITS,
+  RAIL_SEPARATOR_STYLE,
+  railFieldNames,
+} from "./drilldownRail";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -761,7 +766,7 @@ const presentSlots = computed<GridSlot[]>(() =>
   ].sort(byRank),
 );
 
-// Empty ones keep their place in the count, so hiding one never pulls in (and queries) the next.
+// Laid out only on Load more, since the loaded rows show these fields hold mostly nothing.
 const absentSlots = computed<GridSlot[]>(() =>
   [
     ...filteredRows.value
@@ -898,15 +903,8 @@ const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
   }));
 });
 
-const SPLITTER_LIMITS: [number, number] = [15, 40];
-const SEPARATOR_STYLE = {
-  width: "0.625rem",
-  marginLeft: "-0.3125rem",
-  marginRight: "-0.3125rem",
-  zIndex: "10",
-};
 const sidebarOpen = ref(true);
-const splitterModel = ref(22);
+const splitterModel = ref(RAIL_DEFAULT_WIDTH);
 // The host's field-list width, when given, so switching between its tabs never moves the sidebar edge.
 const sidebarWidthModel = computed(() => props.sidebarWidth ?? splitterModel.value);
 // A phone has no room beside the panels, so the rail moves into a drawer that starts closed.
@@ -948,10 +946,7 @@ const dimensionItems = computed<DrilldownDimensionItem[]>(() => {
   const ts = timestampColumn();
   const rowByField = new Map(state.value.rows.map((row) => [row.field, row]));
   const names = new Set(state.value.rows.map((row) => row.field));
-  for (const field of props.fields) {
-    if (field.label === true || field.name === ts || field.name.startsWith("_")) continue;
-    names.add(field.name);
-  }
+  for (const name of railFieldNames(props.fields, ts)) names.add(name);
   const items = [...names].map((field) => {
     const row = rowByField.get(field);
     let metric = "—";
