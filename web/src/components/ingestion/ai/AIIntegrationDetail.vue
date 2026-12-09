@@ -22,6 +22,8 @@ import { useStore } from "vuex";
 import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
 import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
+import { useOrgCredential } from "@/composables/useOrgCredential";
+import type { IngestTokenState } from "@/components/ingestion/setupCard/types";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
 import { getAICardRaw } from "./content";
@@ -73,6 +75,14 @@ const subs = computed<CardSubstitutions>(() => {
     org: store.state.selectedOrganization?.identifier ?? "",
     token: basicIngestToken(email, passcode),
   };
+});
+
+const credential = useOrgCredential();
+
+// a settled read can still carry no token, so readiness alone does not make the commands usable
+const tokenState = computed<IngestTokenState>(() => {
+  if (!credential.ready.value) return "loading";
+  return store.state.organizationData?.organizationPasscode ? "ready" : "unavailable";
 });
 
 const passcodeForbidden = computed(
@@ -147,6 +157,7 @@ const agentGuideName = computed(
       :guide-name="agentGuideName"
       :doc-url="richContent?.docUrl ?? docURL"
       :passcode-forbidden="passcodeForbidden"
+      :token-state="tokenState"
     />
     <OBanner
       v-else-if="passcodeForbidden && richContent && richContentNeedsPasscode"
@@ -154,14 +165,23 @@ const agentGuideName = computed(
       data-test="ai-integration-detail-passcode-forbidden"
       :content="t('ingestion.passcodeForbiddenMessage')"
     />
-    <AIRichSetupCard
-      v-else-if="richContent"
-      :key="integrationSlug"
-      :content="richContent"
-      :subs="subs"
-      :logo-url="integration.logo"
-      :logo-url-dark="integration.logoDark"
-    />
+    <template v-else-if="richContent">
+      <OBanner
+        v-if="tokenState === 'unavailable' && richContentNeedsPasscode"
+        variant="warning"
+        class="mb-2"
+        data-test="ai-integration-detail-passcode-unavailable"
+        :content="t('ingestion.passcodeUnavailableMessage')"
+      />
+      <AIRichSetupCard
+        :key="integrationSlug"
+        :content="richContent"
+        :subs="subs"
+        :token-state="tokenState"
+        :logo-url="integration.logo"
+        :logo-url-dark="integration.logoDark"
+      />
+    </template>
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
     <div v-else class="text-base">
       <CredentialCodeBlock slug="ai-integration" :content="aiContent" />
