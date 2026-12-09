@@ -16,7 +16,7 @@
 import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ref, type Ref } from "vue";
+import { h, ref, type Ref } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
@@ -81,6 +81,9 @@ class FakeIntersectionObserver {
   disconnect() {}
   unobserve() {}
 }
+
+// afterEach unstubs every global, the setup's ResizeObserver included, so each test puts it back.
+const SetupResizeObserver = globalThis.ResizeObserver;
 
 type LegendHandler = (params: { name?: string }) => void;
 // Stands in for the ECharts instance ChartRenderer exposes, so specs can click the canvas legend.
@@ -292,6 +295,7 @@ describe("LogsDrillDown", () => {
     observers.length = 0;
     autoIntersect = true;
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    vi.stubGlobal("ResizeObserver", SetupResizeObserver);
     localStorage.clear();
   });
 
@@ -550,6 +554,81 @@ describe("LogsDrillDown", () => {
     Object.defineProperty(rule, "clientWidth", { configurable: true, value: 100 });
     await chip.trigger("pointerenter");
     expect(tooltip().props("disabled")).toBe(false);
+  });
+
+  it("hides counts and moves the chips to their own line by the toolbar's width, not the window's", async () => {
+    mocks.state!.value.rule = { selection: "17:01 → 17:14", baseline: "rest of the range" };
+    mountDrillDown(null, {}, { "header-end": '<span data-test="explain-stub">Explain</span>' });
+    await flushPromises();
+
+    const toolbar = wrapper!.find('[data-test="logs-drilldown-dimensions-toggle"]').element
+      .parentElement!;
+    expect(toolbar.classList).toContain("@container");
+    expect(toolbar.classList).toContain("flex-wrap");
+    expect(toolbar.querySelectorAll('[class*="max-xl:"]')).toHaveLength(0);
+    const counts = [...toolbar.querySelectorAll<HTMLElement>(".tabular-nums")];
+    expect(counts).toHaveLength(2);
+    for (const count of counts) expect(count.classList).toContain("@max-[58rem]:hidden");
+    expect(wrapper!.find('[data-test="logs-drilldown-chips"]').classes()).toEqual(
+      expect.arrayContaining([
+        "@max-[45rem]:basis-full",
+        "@max-[45rem]:order-last",
+        "@max-[45rem]:flex-wrap",
+        "max-lg:contents",
+      ]),
+    );
+    const explain = wrapper!.find('[data-test="explain-stub"]').element.parentElement!;
+    expect(explain.classList).toContain("shrink-0");
+  });
+
+  it("caps the Selected chip like the Baseline one, so a long rule cannot squeeze the other chip's count", async () => {
+    mocks.state!.value.rule = {
+      selection:
+        "service_name = 'checkout' AND k8s_namespace_name = 'payments-prod' AND level = 'error'",
+      baseline: "not matching",
+    };
+    mountDrillDown();
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-selected-chip"]').classes()).toContain(
+      "max-w-96",
+    );
+    // Flex shrinks by content width, so an unbounded rule would push the whole cut onto the other chip.
+    expect(wrapper!.find('[data-test="logs-drilldown-selected-rule"]').classes()).toContain(
+      "max-w-80",
+    );
+    expect(wrapper!.find('[data-test="logs-drilldown-baseline-chip"]').classes()).toContain(
+      "max-w-96",
+    );
+  });
+
+  it("lists a chip's count in its tooltip once the toolbar is too narrow to show it", async () => {
+    mocks.state!.value.rule = { selection: "17:01 → 17:14", baseline: "rest of the range" };
+    mountDrillDown();
+    await flushPromises();
+    const chipTooltip = (testId: string) => {
+      const chip = wrapper!.find(`[data-test="${testId}"]`);
+      const tooltip = wrapper!
+        .findAllComponents({ name: "OTooltip" })
+        .find((c) => chip.element.contains(c.element) && c.props("side") === "bottom")!;
+      const text = () => mount({ render: () => h("div", tooltip.vm.$slots.content!()) }).text();
+      return { chip, tooltip, text };
+    };
+    const selected = chipTooltip("logs-drilldown-selected-chip");
+    const baseline = chipTooltip("logs-drilldown-baseline-chip");
+
+    await selected.chip.trigger("pointerenter");
+    await baseline.chip.trigger("pointerenter");
+    expect(selected.text()).not.toContain("100 rows");
+    expect(baseline.tooltip.props("disabled")).toBe(true);
+
+    for (const { chip } of [selected, baseline]) {
+      (chip.find(".tabular-nums").element as HTMLElement).style.display = "none";
+      await chip.trigger("pointerenter");
+    }
+    expect(selected.text()).toContain("100 rows");
+    expect(baseline.tooltip.props("disabled")).toBe(false);
+    expect(baseline.text()).toContain("900 rows");
   });
 
   it("opens a value's actions from the ⋮ menu and emits include", async () => {
@@ -1828,7 +1907,7 @@ describe("LogsDrillDown", () => {
       expect(wrapper!.find('[data-test="logs-drilldown-load-more"]').exists()).toBe(true);
     });
 
-    it("lays out absent fields on Load more, queries them on screen and hides the empty ones", async () => {
+    it("lays out absent fields on Load more, queries them on screen and keeps the empty ones as No data", async () => {
       vi.useFakeTimers();
       mocks.state!.value = {
         ...makeState(),
@@ -1860,7 +1939,35 @@ describe("LogsDrillDown", () => {
         categoricalRow("region", 0.4),
       ];
       await flushPromises();
-      expect(shown()).toEqual(["status", "service", "region"]);
+      expect(shown()).toEqual(["status", "service", "zone", "region"]);
+      expect(
+        wrapper!
+          .find('[data-test="logs-drilldown-card"][data-field="zone"]')
+          .find('[data-test="logs-drilldown-card-no-data"]')
+          .exists(),
+      ).toBe(true);
+    });
+
+    it("drops the no-fields state once Load more lays out the absent fields", async () => {
+      // An id-like field is never a default panel, so the only candidate left is the empty one.
+      mocks.state!.value = {
+        ...makeState(),
+        rows: [
+          categoricalRow("request_id", 0.5),
+          { ...categoricalRow("zone", 0), selectionCoverage: 0, baselineCoverage: 0 },
+        ],
+        candidateFields: ["request_id", "zone"],
+      };
+      mountDrillDown(null, {
+        fields: [{ name: "request_id" }, { name: "zone" }],
+        samples: [{ request_id: "r1", zone: null }],
+      });
+      await flushPromises();
+      expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(true);
+
+      await wrapper!.find('[data-test="logs-drilldown-load-more"]').trigger("click");
+      expect(shown()).toEqual(["zone"]);
+      expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(false);
     });
 
     it("shows and queries an absent field once it is ticked", async () => {
