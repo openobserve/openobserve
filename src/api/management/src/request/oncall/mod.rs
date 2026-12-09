@@ -372,6 +372,9 @@ pub struct HandoffRequest {
     pub to_team_id: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The run and holder the client last showed; a page that moved since answers 409.
+    #[serde(default)]
+    pub seen: Option<config::meta::oncall::HandoffSeen>,
 }
 
 /// The cause belongs to the owner team's record, not to this one, so there is nothing else to send.
@@ -386,6 +389,9 @@ pub struct ConfirmRecoveryRequest {
 pub struct EscalateRequest {
     #[serde(default)]
     pub note: Option<String>,
+    /// The run and paged-rung count the client last showed; a page that moved since answers 409.
+    #[serde(default)]
+    pub seen: Option<config::meta::oncall::EscalateSeen>,
 }
 
 /// Priorities page differently, so the caller has to say which ladder to prove.
@@ -643,6 +649,10 @@ fn to_response(e: anyhow::Error) -> Response {
                 serde_json::json!({ "message": refusal.to_string(), "reason": refusal.reason });
             return (StatusCode::BAD_REQUEST, axum::Json(body)).into_response();
         }
+        // Where the page is now, so the client refreshes instead of pressing again.
+        Some(OncallError::PageMoved(moved)) => {
+            return (StatusCode::CONFLICT, axum::Json(moved)).into_response();
+        }
         None => StatusCode::INTERNAL_SERVER_ERROR,
     };
     if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -870,6 +880,38 @@ fn hand_off_source(
     match app {
         Some(_) => config::meta::alerts::ack::AckSource::Mobile,
         None => config::meta::alerts::ack::AckSource::Oncall,
+    }
+}
+
+/// Clears the problem's ack for a hand-off; with `seen`, a page that moved answers 409 unchanged.
+#[cfg(feature = "enterprise")]
+async fn release_for(
+    problem: &openobserve_core::alerts::ack::Problem,
+    response_id: &str,
+    actor: &str,
+    app: Option<&openobserve_api_common::auth::mobile::MobileCaller>,
+    seen: Option<&config::meta::oncall::HandoffSeen>,
+) -> Result<(), Response> {
+    use openobserve_core::alerts::ack;
+
+    let source = hand_off_source(app);
+    let released = match seen {
+        None => ack::release_for_hand_off(problem, actor, source)
+            .await
+            .map(Ok),
+        Some(seen) => {
+            ack::release_for_seen_hand_off(problem, actor, source, response_id, seen).await
+        }
+    };
+    match released {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(moved)) => Err(to_response(
+            o2_enterprise::enterprise::oncall::service::OncallError::PageMoved(
+                config::meta::oncall::PageMoved::Handoff(moved),
+            )
+            .into(),
+        )),
+        Err(e) => Err(crate::request::alerts::ack::error_response(e)),
     }
 }
 
@@ -3515,7 +3557,10 @@ pub async fn unsnooze_response(
         ("response_id" = String, Path, description = "Response record ID"),
     ),
     request_body(content = HandoffRequest, content_type = "application/json"),
-    responses((status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response),
+        (status = 409, description = "page_moved: the page moved since `seen`; `now` is where it is", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -3550,6 +3595,12 @@ pub async fn handoff_response(
         if body.to_team_id.is_none() && body.to.is_none() {
             return MetaHttpResponse::bad_request(HANDOFF_NEEDS_A_TARGET);
         }
+        // First: a stale tap is a moved page (409), whatever else it would now be refused for.
+        if let Err(e) =
+            escalation::check_handoff_seen(&org_id, &response_id, body.seen.as_ref()).await
+        {
+            return to_response(e);
+        }
         // Checked before the release, so a refused hand-off leaves the ack and the page alone.
         let checked = match (body.to_team_id.as_deref(), body.to.as_deref()) {
             (Some(team), _) => escalation::check_handoff_to_team(&org_id, &response_id, team)
@@ -3565,14 +3616,16 @@ pub async fn handoff_response(
         }
         // D27: the ack clears everywhere first; only the hand-off restarts a page.
         if let Some(problem) = problem.as_ref()
-            && let Err(e) = openobserve_core::alerts::ack::release_for_hand_off(
+            && let Err(resp) = release_for(
                 problem,
+                &response_id,
                 &user_email.user_id,
-                hand_off_source(app.as_deref()),
+                app.as_deref(),
+                body.seen.as_ref(),
             )
             .await
         {
-            return crate::request::alerts::ack::error_response(e);
+            return resp;
         }
         let result = match (body.to_team_id.as_deref(), body.to.as_deref()) {
             (Some(team), _) => {
@@ -3582,6 +3635,7 @@ pub async fn handoff_response(
                     &user_email.user_id,
                     team,
                     body.note.as_deref(),
+                    body.seen.as_ref(),
                 )
                 .await
             }
@@ -3592,6 +3646,7 @@ pub async fn handoff_response(
                     &user_email.user_id,
                     person,
                     body.note.as_deref(),
+                    body.seen.as_ref(),
                 )
                 .await
             }
@@ -3695,7 +3750,10 @@ pub async fn confirm_recovery(
         ("response_id" = String, Path, description = "Response record ID"),
     ),
     request_body(content = EscalateRequest, content_type = "application/json"),
-    responses((status = 200, description = "Success", content_type = "application/json", body = Object)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = Object),
+        (status = 409, description = "page_moved: the page moved since `seen`; `now` is where it is", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -3738,6 +3796,7 @@ pub async fn escalate_response(
             &response_id,
             &user_email.user_id,
             body.note.as_deref(),
+            body.seen.as_ref(),
         )
         .await
         {
@@ -6718,6 +6777,84 @@ mod tests {
         let with_note: EscalateRequest =
             serde_json::from_str(r#"{"note":"needs the db team"}"#).unwrap();
         assert_eq!(with_note.note.as_deref(), Some("needs the db team"));
+    }
+
+    /// A9-R6: the web sends no `seen`, and both bodies still read; the app's `seen` is read whole.
+    #[test]
+    fn test_seen_is_optional_on_escalate_and_hand_off() {
+        use config::meta::oncall::{EscalateSeen, HandoffSeen};
+
+        let escalate: EscalateRequest = serde_json::from_str(r#"{"note":"db"}"#).unwrap();
+        assert_eq!(escalate.seen, None);
+        let handoff: HandoffRequest = serde_json::from_str(r#"{"to":"bo@o2.ai"}"#).unwrap();
+        assert_eq!(handoff.seen, None);
+        let escalate: EscalateRequest =
+            serde_json::from_str(r#"{"seen":{"ladder_run":2,"fired":1}}"#).unwrap();
+        assert_eq!(
+            escalate.seen,
+            Some(EscalateSeen {
+                ladder_run: 2,
+                fired: 1
+            })
+        );
+        let handoff: HandoffRequest =
+            serde_json::from_str(r#"{"to":"bo@o2.ai","seen":{"ladder_run":1,"acked_by":null}}"#)
+                .unwrap();
+        assert_eq!(
+            handoff.seen,
+            Some(HandoffSeen {
+                ladder_run: 1,
+                acked_by: None
+            })
+        );
+    }
+
+    /// A9-R7: a moved page answers 409 with the same body shape on both routes.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_moved_page_answers_409_page_moved() {
+        use config::meta::oncall::{EscalateSeen, HandoffSeen, Moved, PageMoved};
+        use o2_enterprise::enterprise::oncall::service::OncallError;
+
+        let escalate = PageMoved::Escalate(Moved {
+            seen: EscalateSeen {
+                ladder_run: 1,
+                fired: 1,
+            },
+            now: EscalateSeen {
+                ladder_run: 1,
+                fired: 2,
+            },
+        });
+        let handoff = PageMoved::Handoff(Moved {
+            seen: HandoffSeen {
+                ladder_run: 1,
+                acked_by: Some("ana@o2.ai".into()),
+            },
+            now: HandoffSeen {
+                ladder_run: 2,
+                acked_by: None,
+            },
+        });
+        let cases = [
+            (
+                escalate,
+                serde_json::json!({"error": "page_moved", "seen": {"ladder_run": 1, "fired": 1}, "now": {"ladder_run": 1, "fired": 2}}),
+            ),
+            (
+                handoff,
+                serde_json::json!({"error": "page_moved", "seen": {"ladder_run": 1, "acked_by": "ana@o2.ai"}, "now": {"ladder_run": 2, "acked_by": null}}),
+            ),
+        ];
+        for (moved, want) in cases {
+            let resp = to_response(OncallError::PageMoved(moved).into());
+            assert_eq!(resp.status(), StatusCode::CONFLICT);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let got: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(got, want);
+        }
     }
 
     /// P1's ladder pages the whole schedule at once, which is a lot of phones for a test.

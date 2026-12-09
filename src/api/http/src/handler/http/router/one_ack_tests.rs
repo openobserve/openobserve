@@ -782,6 +782,51 @@ async fn a_hand_off_clears_the_ack_and_moves_the_page() {
     );
 }
 
+/// A9-R5: a hand-off seen before a finished hand-off is moved, and the new holder's ack stands.
+async fn a_stale_hand_off_is_moved_and_keeps_the_new_holders_ack() {
+    use config::meta::oncall::HandoffSeen;
+
+    let alert_id = firing_alert("a9-stale").await;
+    let response = alert_page(
+        &alert_id,
+        Some(&team("a9-stale", &[admin(), taker()]).await),
+    )
+    .await;
+    let ack_uri = format!("/api/v2/{}/alerts/{alert_id}/ack", org());
+    let (status, body) = post(admin(), &ack_uri, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let handoff = format!("/api/{}/oncall/responses/{}/handoff", org(), response.id);
+    let first = json!({"ladder_run": 1, "acked_by": admin()});
+    let (status, body) = post(admin(), &handoff, json!({"to": taker(), "seen": first})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(taker(), &ack_uri, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let held = (page(&response.id).await, row_holder(&alert_id).await);
+    assert_eq!(held.0.acked_by.as_deref(), Some(taker()));
+    assert_eq!(held.1.as_ref().map(|(by, _)| by.as_str()), Some(taker()));
+
+    // Only the run tells this tap from a fresh one: the holder it names holds the page again.
+    let seen = HandoffSeen {
+        ladder_run: 1,
+        acked_by: Some(taker().to_string()),
+    };
+    let problem = ack::problem_of_page(org(), &response.id).await.unwrap();
+    let released =
+        ack::release_for_seen_hand_off(&problem, admin(), AckSource::Oncall, &response.id, &seen)
+            .await
+            .unwrap();
+    assert_eq!(released.unwrap_err().now.ladder_run, 2, "moved");
+    let (status, body) = post(admin(), &handoff, json!({"to": admin(), "seen": seen})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "page_moved");
+    assert_eq!(body["now"], json!({"ladder_run": 2, "acked_by": taker()}));
+    assert_eq!(
+        (page(&response.id).await, row_holder(&alert_id).await),
+        held,
+        "the new holder's ack and the page stand"
+    );
+}
+
 /// A mute checks its target against the alerts cache, which no watcher fills in this binary.
 async fn cache_alert(alert_id: &str) {
     let id = alert_id.parse().unwrap();
@@ -1802,6 +1847,7 @@ async fn one_ack_end_to_end() {
     Box::pin(a_mute_says_why_a_page_was_not_snoozed()).await;
     Box::pin(a_failed_release_stops_the_hand_off()).await;
     Box::pin(a_hand_off_to_a_person_clears_the_ack()).await;
+    Box::pin(a_stale_hand_off_is_moved_and_keeps_the_new_holders_ack()).await;
     Box::pin(every_surface_reaches_the_one_ack()).await;
     Box::pin(the_phone_and_the_link_refuse_someone_the_rule_refuses()).await;
     Box::pin(openfga_edit_on_any_alert_of_an_incident_admits()).await;

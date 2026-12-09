@@ -28,6 +28,7 @@ use config::{
             incidents::IncidentStatus,
             state::{AlertState, ROLLUP_GROUP_KEY},
         },
+        oncall::{HandoffSeen, Moved, handoff_guard_at},
         self_reporting::usage::{RunOutcome, TriggerData, TriggerDataType},
         triggers::{ScheduledTriggerData, TriggerModule},
         user::UserRole,
@@ -187,6 +188,8 @@ pub struct OpenPage {
     pub acked_by: Option<String>,
     /// The current firing's page, not one left open by an earlier firing (D34).
     pub current: bool,
+    /// The run a hand-off's `seen` is checked against.
+    pub ladder_run: i32,
 }
 
 /// Everything [`plan`] decides from.
@@ -429,6 +432,38 @@ pub fn plan(f: &PlanFacts) -> AckPlan {
     }
 }
 
+/// [`plan_release`] for a hand-off of `page_id` seen as `seen`; refused when the page moved. [pure]
+pub fn plan_seen_hand_off(
+    f: &PlanFacts,
+    page_id: &str,
+    seen: &HandoffSeen,
+) -> Result<AckPlan, Moved<HandoffSeen>> {
+    // A page outside the problem has no position here; the hand-over write still guards its run.
+    if let Some(page) = f.pages.iter().find(|p| p.response_id == page_id) {
+        let now = HandoffSeen {
+            ladder_run: page.ladder_run,
+            acked_by: page.acked_by.clone(),
+        };
+        handoff_guard_at(seen, now)?;
+    }
+    let mut plan = plan_release(f);
+    plan.writes = plan
+        .writes
+        .into_iter()
+        .map(|(record, write)| {
+            let write = match write {
+                // Conditional: an ack someone took since the read stands.
+                RecordWrite::Clear { holder } => RecordWrite::Release { holder },
+                w @ (RecordWrite::Claim
+                | RecordWrite::Move { .. }
+                | RecordWrite::Release { .. }) => w,
+            };
+            (record, write)
+        })
+        .collect();
+    Ok(plan)
+}
+
 /// Clears each record `f.actor`, the leaver, holds and leaves every page to its release. [pure]
 pub fn plan_leaver_release(f: &PlanFacts) -> AckPlan {
     let writes: Vec<(AckRecord, RecordWrite)> = f
@@ -616,6 +651,26 @@ pub async fn release_for_hand_off(
     source: AckSource,
 ) -> Result<UnackResponse, AckError> {
     release(p, Verb::HandOff, actor, source, None).await
+}
+
+/// Hand-off release of `page_id`, none if it moved from `seen`. [weak: as `release_for_hand_off`]
+pub async fn release_for_seen_hand_off(
+    p: &Problem,
+    actor: &str,
+    source: AckSource,
+    page_id: &str,
+    seen: &HandoffSeen,
+) -> Result<Result<UnackResponse, Moved<HandoffSeen>>, AckError> {
+    let g = gather(p, Verb::HandOff, actor).await?;
+    let plan = match plan_seen_hand_off(&g.facts, page_id, seen) {
+        Ok(plan) => plan,
+        Err(moved) => return Ok(Err(moved)),
+    };
+    let out = carry_out(p, &g, &plan, actor, source).await?;
+    Ok(Ok(UnackResponse {
+        changed: out.changed,
+        ack: out.acks.into_iter().next(),
+    }))
 }
 
 /// Ends the covered ack after a person's Resolve. [weak: a retried Resolve clears the rest]
@@ -1444,6 +1499,7 @@ async fn gather(p: &Problem, verb: Verb, actor: &str) -> Result<Gathered, AckErr
             .flatten();
         pages.push(OpenPage {
             team: team_name(&r.org_id, r.team()).await,
+            ladder_run: r.current_run(),
             response_id: r.id,
             acked_by,
             current,
@@ -2299,6 +2355,7 @@ mod tests {
             team: format!("team-{id}"),
             acked_by: acked_by.map(str::to_string),
             current: true,
+            ladder_run: 1,
         }
     }
 
@@ -2725,6 +2782,54 @@ mod tests {
                 Answer::Changed
             };
             assert_eq!(got.answer, answer, "{name}");
+        }
+    }
+
+    /// A9-R5: a seen hand-off releases what today's does, each held to its holder at the read.
+    #[test]
+    fn a_seen_hand_off_releases_every_held_record_while_still_held() {
+        let (ana, bo) = (Some("ana@acme.io"), Some("bo@acme.io"));
+        let records = vec![firing("g1", bo, false), firing("g2", ana, true)];
+        let seen = HandoffSeen {
+            ladder_run: 1,
+            acked_by: Some("ANA@acme.io".into()),
+        };
+        let facts = facts_for(Verb::HandOff, records.clone(), vec![page("p1", ana)]);
+        let got = plan_seen_hand_off(&facts, "p1", &seen).expect("the page is as seen");
+        assert_eq!(got.writes, records.iter().map(released).collect::<Vec<_>>());
+        assert_eq!(got.pages, vec![("p1".to_string(), PageStep::Leave)]);
+    }
+
+    /// A9-R5: a page that moved from `seen` refuses the release before any write.
+    #[test]
+    fn a_seen_hand_off_of_a_moved_page_plans_nothing() {
+        let ana = Some("ana@acme.io");
+        let seen = HandoffSeen {
+            ladder_run: 1,
+            acked_by: Some("ana@acme.io".into()),
+        };
+        let cases = [
+            ("taken over", 1, Some("cy@acme.io")),
+            ("released", 1, None),
+            ("handed off, then re-acked by the seen holder", 2, ana),
+        ];
+        for (name, run, holder) in cases {
+            let moved = OpenPage {
+                ladder_run: run,
+                ..page("p1", holder)
+            };
+            let facts = facts_for(Verb::HandOff, vec![firing("g1", holder, true)], vec![moved]);
+            assert_eq!(
+                plan_seen_hand_off(&facts, "p1", &seen).err(),
+                Some(Moved {
+                    seen: seen.clone(),
+                    now: HandoffSeen {
+                        ladder_run: run,
+                        acked_by: holder.map(str::to_string),
+                    },
+                }),
+                "{name}"
+            );
         }
     }
 
