@@ -25,6 +25,10 @@ const loadSharedPanelCode = () =>
     import("@/components/alerts/CreateAlertAction.vue"),
     import("@/composables/dashboard/useDashboardSaveConflict"),
     import("@/composables/useLoading"),
+    import("@/composables/dashboard/useCancelQuery"),
+    import("@/lib/core/Button/OButtonGroup.vue"),
+    import("@/utils/query/sqlIdentifiers"),
+    import("@/services/short_url"),
   ]);
 
 // Home no longer loads the panel code other pages share, so fetch it when idle and a menu click does not wait for it.

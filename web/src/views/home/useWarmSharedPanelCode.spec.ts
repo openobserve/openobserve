@@ -22,6 +22,10 @@ vi.mock("@/components/dashboards/tabs/AddTab.vue", () => ({ default: {} }));
 vi.mock("@/components/alerts/CreateAlertAction.vue", () => ({ default: {} }));
 vi.mock("@/composables/dashboard/useDashboardSaveConflict", () => ({}));
 vi.mock("@/composables/useLoading", () => ({}));
+vi.mock("@/composables/dashboard/useCancelQuery", () => ({}));
+vi.mock("@/lib/core/Button/OButtonGroup.vue", () => ({ default: {} }));
+vi.mock("@/utils/query/sqlIdentifiers", () => ({}));
+vi.mock("@/services/short_url", () => ({}));
 
 // A fresh module per test: the once-per-session flag lives at module level.
 const freshWarm = async () => {
