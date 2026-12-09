@@ -43,7 +43,7 @@ import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 import postgresCard, { type PgHostingId } from "./postgres";
 import mysqlCard from "./mysql";
 
-const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
+const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "test-ingest-token" };
 const card = postgresCard(SUBS, gt);
 
 const TABS: PgHostingId[] = [
