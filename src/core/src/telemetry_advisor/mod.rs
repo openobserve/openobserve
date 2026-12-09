@@ -150,6 +150,9 @@ mod tests {
             streams_failed: 0,
             duration_ms: 12,
             error: error.map(str::to_string),
+            draw_sampled: None,
+            draw_failed: None,
+            draw_left: None,
         }
     }
 

@@ -50,8 +50,8 @@ pub const UNUSED_FIELD_MIN_SHARE: f64 = 0.05;
 pub const LOW_CARDINALITY_MAX_DISTINCT: u64 = 50;
 pub const LOW_CARDINALITY_MAX_EMPTY: f64 = 0.5;
 /// A sensitive judgment needs this many matching values and this share of the scanned ones.
-pub const SENSITIVE_MIN_HITS: u64 = 5;
-pub const SENSITIVE_MIN_RATIO: f64 = 0.01;
+pub const SENSITIVE_MIN_HITS: u64 = 10;
+pub const SENSITIVE_MIN_RATIO: f64 = 0.02;
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -87,6 +87,7 @@ pub enum FactKind {
     StreamSample,
     FieldStats,
     SensitiveHits,
+    SampleDraw,
 }
 
 /// One per run, written last, so its absence means the run did not finish.
@@ -102,6 +103,13 @@ pub struct RunSummary {
     pub duration_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The scheduled draw this run sampled from, if it sampled: streams done, failed and left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw_sampled: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw_failed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw_left: Option<u64>,
 }
 
 /// The columns every per-stream fact and finding row starts with.
@@ -143,6 +151,9 @@ pub enum RefRole {
     /// The query reads the stream; the row's field is empty.
     Stream,
     Filter,
+    /// `=`, `IN (literals)` or `str_match` on a bare column, which a secondary index serves; always
+    /// with `Filter`.
+    FilterIndexable,
     /// Grouped, aggregated or sorted on.
     Group,
     Select,
@@ -191,6 +202,19 @@ pub struct StreamSample {
     pub files_skipped: u64,
     /// Started by Analyse rather than by the scheduled run.
     pub manual: bool,
+}
+
+/// One org's scheduled draw as of its latest `sample_draw` row; it stays open while streams are
+/// left.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampleDraw {
+    pub draw_started_at: i64,
+    /// `type/name` of each stream not reached yet, one per line; empty once the draw is done.
+    pub draw_pending: String,
+    /// Streams attempted without an error, with or without files in the window.
+    pub draw_sampled: u64,
+    pub draw_failed: u64,
+    pub draw_left: u64,
 }
 
 /// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.
@@ -430,6 +454,9 @@ mod tests {
                 streams_failed: 0,
                 duration_ms: 1,
                 error: Some("e".into()),
+                draw_sampled: Some(1),
+                draw_failed: Some(0),
+                draw_left: Some(2),
             }),
             serde_json::to_value(RowHead::default()),
             serde_json::to_value(StreamVolume::default()),
@@ -455,6 +482,7 @@ mod tests {
                 ..Default::default()
             }),
             serde_json::to_value(SensitiveHits::default()),
+            serde_json::to_value(SampleDraw::default()),
         ];
         let json_type = |v: &serde_json::Value| match v {
             serde_json::Value::Number(n) if n.is_f64() => "float",
@@ -584,9 +612,10 @@ mod tests {
             sampled,
             ..Default::default()
         };
-        assert!(hits(5, 500).is_finding());
-        assert!(!hits(4, 10).is_finding());
-        assert!(!hits(5, 501).is_finding());
+        assert!(hits(10, 500).is_finding());
+        assert!(!hits(9, 10).is_finding());
+        assert!(!hits(10, 501).is_finding());
+        assert!(!hits(63, 4_200).is_finding());
     }
 
     #[test]
@@ -600,6 +629,9 @@ mod tests {
             streams_failed: 0,
             duration_ms: 5,
             error: None,
+            draw_sampled: None,
+            draw_failed: None,
+            draw_left: None,
         };
         let value = serde_json::to_value(&row).unwrap();
         assert_eq!(value["kind"], "run_summary");

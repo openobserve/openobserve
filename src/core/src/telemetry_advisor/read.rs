@@ -63,6 +63,13 @@ pub struct LastRun {
     pub duration_ms: i64,
     #[serde(default)]
     pub error: Option<String>,
+    /// Streams of the scheduled draw done, failed and left after this run, when it sampled.
+    #[serde(default)]
+    pub draw_sampled: Option<u64>,
+    #[serde(default)]
+    pub draw_failed: Option<u64>,
+    #[serde(default)]
+    pub draw_left: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
