@@ -38812,7 +38812,8 @@
         "retypeNotice": "此伺服器版本在儲存時需要重新輸入所有密鑰。",
         "saveFailed": "無法儲存工具組。",
         "skillTemplate": "## 使用時機\n\n## 步驟\n\n## 範例\n",
-        "updated": "工具組已更新"
+        "updated": "工具組已更新",
+        "viewTitle": "檢視工具集"
       },
       "healthUnsupported": "狀態、上次使用時間與個別工具組啟用設定需要較新的伺服器版本。",
       "kinds": {

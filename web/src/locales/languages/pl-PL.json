@@ -38817,7 +38817,8 @@
         "retypeNotice": "Ta wersja serwera wymaga ponownego wprowadzenia wszystkich sekretów podczas zapisywania.",
         "saveFailed": "Nie udało się zapisać zestawu narzędzi.",
         "skillTemplate": "## Kiedy używać\n\n## Kroki\n\n## Przykłady\n",
-        "updated": "Zaktualizowano zestaw narzędzi"
+        "updated": "Zaktualizowano zestaw narzędzi",
+        "viewTitle": "Wyświetl zestaw narzędzi"
       },
       "healthUnsupported": "Stan, ostatnie użycie i włączanie poszczególnych zestawów narzędzi wymagają nowszej wersji serwera.",
       "kinds": {

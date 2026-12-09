@@ -38817,7 +38817,8 @@
         "retypeNotice": "Esta versão do servidor exige que todos os segredos sejam introduzidos novamente quando guardar.",
         "saveFailed": "Não foi possível guardar o conjunto de ferramentas.",
         "skillTemplate": "## Quando usar\n\n## Passos\n\n## Exemplos\n",
-        "updated": "Conjunto de ferramentas atualizado"
+        "updated": "Conjunto de ferramentas atualizado",
+        "viewTitle": "Ver conjunto de ferramentas"
       },
       "healthUnsupported": "O estado, a última utilização e a ativação por conjunto de ferramentas requerem uma versão mais recente do servidor.",
       "kinds": {

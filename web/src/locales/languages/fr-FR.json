@@ -38817,7 +38817,8 @@
         "retypeNotice": "Cette version du serveur exige de saisir à nouveau chaque secret lors de l'enregistrement.",
         "saveFailed": "L'ensemble d'outils n'a pas pu être enregistré.",
         "skillTemplate": "## Quand l'utiliser\n\n## Étapes\n\n## Exemples\n",
-        "updated": "Ensemble d'outils mis à jour"
+        "updated": "Ensemble d'outils mis à jour",
+        "viewTitle": "Voir l'ensemble d'outils"
       },
       "healthUnsupported": "Le statut, la dernière utilisation et l'activation par ensemble d'outils nécessitent une version plus récente du serveur.",
       "kinds": {
