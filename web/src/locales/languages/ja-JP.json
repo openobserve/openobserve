@@ -12748,6 +12748,7 @@
       "anomalyImportSuccess": "異常検出 - {index}: \"{name}\" のインポートに成功しました",
       "anomalyImportFailed": "異常検出 - {index}: \"{name}\" のインポートに失敗しました — {reason}",
       "nameRequired": "アラート - {index}: 名前は必須であり、有効な文字列である必要があります。",
+      "nameExists": "アラート - {index}: \"{name}\" はこのフォルダーに既に存在します。新しい名前を入力してください。",
       "streamTypeInvalid": "アラート - {index}: ストリームタイプは必須で、'logs'、'metrics'、'traces' のいずれかである必要があります。",
       "streamNameInvalid": "アラート - {index}: ストリーム名は必須であり、ストリームリストに存在し、有効な文字列である必要があります。",
       "destinationsArray": "アラート - {index}: 宛先は配列である必要があります。",

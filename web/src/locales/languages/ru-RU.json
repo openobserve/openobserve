@@ -12748,6 +12748,7 @@
       "anomalyImportSuccess": "Anomaly Detection - {index}: \\\"{name}\\\" успешно импортирован",
       "anomalyImportFailed": "Anomaly Detection - {index}: импорт \\\"{name}\\\" не удался — {reason}",
       "nameRequired": "Alert - {index}: Имя обязательно и должно быть допустимой строкой.",
+      "nameExists": "Оповещение — {index}: \"{name}\" уже существует в этой папке. Введите новое имя.",
       "streamTypeInvalid": "Оповещение - {index}: тип потока обязателен и должен быть одним из: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alert - {index}: Имя потока обязательно, должно существовать в списке потоков и должно быть допустимой строкой.",
       "destinationsArray": "Оповещение - {index}: Получатели должны быть массивом.",

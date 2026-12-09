@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Anomaly Detection - {index}: \"{name}\" imported successfully",
       "anomalyImportFailed": "Anomaly Detection - {index}: \"{name}\" import failed — {reason}",
       "nameRequired": "Alert - {index}: Name is mandatory and should be a valid string.",
+      "nameExists": "การแจ้งเตือน - {index}: \"{name}\" มีอยู่แล้วในโฟลเดอร์นี้ โปรดป้อนชื่อใหม่",
       "streamTypeInvalid": "Alert - {index}: Stream Type is mandatory and should be one of: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alert - {index}: Stream Name is mandatory, should exist in the stream list and should be a valid string.",
       "destinationsArray": "Alert - {index}: Destinations must be an array.",

@@ -12748,6 +12748,7 @@
       "anomalyImportSuccess": "异常检测 - {index}: \"{name}\" 导入成功",
       "anomalyImportFailed": "异常检测 - {index}: \"{name}\" 导入失败 — {reason}",
       "nameRequired": "告警 - {index}: 名称必填，且应为有效字符串。",
+      "nameExists": "告警 - {index}：\"{name}\" 已存在于该文件夹中。请输入新名称。",
       "streamTypeInvalid": "告警 - {index}: 流类型必填，应为以下之一：'logs'、'metrics'、'traces'。",
       "streamNameInvalid": "告警 - {index}: 流名称必填，应存在于流列表中，且应为有效字符串。",
       "destinationsArray": "告警 - {index}：目标必须为数组。",

@@ -12748,6 +12748,7 @@
       "anomalyImportSuccess": "Wykrywanie anomalii - {index}: \"{name}\" zaimportowano pomyślnie",
       "anomalyImportFailed": "Wykrywanie anomalii - {index}: import \"{name}\" nie powiódł się — {reason}",
       "nameRequired": "Alert - {index}: Nazwa jest obowiązkowa i powinna być prawidłowym ciągiem znaków.",
+      "nameExists": "Alert - {index}: \"{name}\" już istnieje w tym folderze. Wprowadź nową nazwę.",
       "streamTypeInvalid": "Alert - {index}: Typ strumienia jest wymagany i musi być jednym z: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alert - {index}: Nazwa strumienia jest obowiązkowa, powinna istnieć na liście strumieni i być prawidłowym ciągiem znaków.",
       "destinationsArray": "Alert - {index}: Miejsca docelowe muszą być tablicą.",
