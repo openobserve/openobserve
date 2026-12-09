@@ -1,10 +1,10 @@
 // dbmSetupCardPage.js
-// Page object for the hosting-aware Postgres data-source setup card
-// (Data sources -> Databases -> Postgres).
+// Page object for the hosting-aware Database Monitoring setup cards
+// (Data sources -> Databases -> Postgres, MySQL, SQL Server, MongoDB).
 //
 // Selectors verified against:
 //   web/src/components/ingestion/setupCard/SetupCardRenderer.vue  (tab bar, steps, inputs)
-//   web/src/components/ingestion/setupCard/content/postgres.ts    (tab ids, step ids, input ids)
+//   web/src/components/ingestion/setupCard/content/{postgres,mysql,sqlServer,mongodb}.ts (tab ids, step ids, input ids)
 //
 // Strict selector policy: data-test only; all locators live in the constructor.
 //
@@ -25,6 +25,20 @@ export const PG_HOSTINGS = [
   'alloydb',
   'azure',
 ];
+
+export const MYSQL_HOSTINGS = ['self-hosted', 'docker', 'kubernetes', 'rds', 'aurora', 'cloud-sql', 'azure'];
+
+export const MSSQL_HOSTINGS = [
+  'self-hosted',
+  'docker',
+  'kubernetes',
+  'rds',
+  'azure-sql-database',
+  'azure-managed-instance',
+  'cloud-sql',
+];
+
+export const MONGO_HOSTINGS = ['self-hosted', 'docker', 'kubernetes', 'atlas'];
 
 const CODE_BLOCK = 'ingestion-setup-code-block';
 
@@ -71,6 +85,13 @@ export class DbmSetupCardPage {
     return this.page.locator(`[data-test="setup-card-coverage-${id}"]`);
   }
 
+  /** Every machine the picker offers on the current tab, in display order. */
+  async machineIds() {
+    return this.machines
+      .locator('[data-test^="setup-card-machine-"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-test').replace('setup-card-machine-', '')));
+  }
+
   machine(id) {
     return this.page.locator(`[data-test="setup-card-machine-${id}"]`);
   }
@@ -108,11 +129,12 @@ export class DbmSetupCardPage {
     return this.step(tab, base).locator(`[data-test="${CODE_BLOCK}-pre"]`);
   }
 
-  async navigate({ org, query = {} } = {}) {
+  /** `db` is the card's route under /web/ingestion/databases/. */
+  async navigate({ org, db = 'postgres', query = {} } = {}) {
     const orgId = org || process.env['ORGNAME'] || 'default';
     const baseUrl = (process.env['ZO_BASE_URL'] || '').replace(/\/+$/, '');
     const params = new URLSearchParams({ org_identifier: orgId, ...query });
-    await this.page.goto(`${baseUrl}/web/ingestion/databases/postgres?${params}`, {
+    await this.page.goto(`${baseUrl}/web/ingestion/databases/${db}?${params}`, {
       timeout: 60000,
     });
     // `load`, never `networkidle` — the SPA holds sockets open.
