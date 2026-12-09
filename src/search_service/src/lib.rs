@@ -94,7 +94,12 @@ pub mod work_group;
 
 use ::search::{
     bloom_pruner,
-    datafusion::{self, physical_plan::streaming_aggs_exec},
+    datafusion::{
+        self,
+        physical_plan::streaming_aggs_exec::{
+            self, partition::partition_optimizer::StreamingAggsPartitionStrategy,
+        },
+    },
     index, inspector, sql, tantivy, utils,
 };
 #[cfg(feature = "enterprise")]
@@ -445,12 +450,40 @@ pub async fn search_partition(
         );
         return Ok(resp);
     };
-    streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
+    admit_streaming_plan(
+        &streaming_aggs_exec::registry::GLOBAL_CACHE,
+        &mut resp,
+        streaming_id,
+        &strategy,
+        user_id,
+    );
+    Ok(resp)
+}
+
+/// Keeps the streaming plan only if the id is still cached after its registration; otherwise
+/// `resp` stays the single whole-window partition, since followers cannot find a missing id.
+fn admit_streaming_plan(
+    cache: &streaming_aggs_exec::registry::StreamingAggsCache,
+    resp: &mut search::SearchPartitionResponse,
+    streaming_id: String,
+    strategy: &StreamingAggsPartitionStrategy,
+    user_id: Option<&str>,
+) {
+    cache
+        .id_cache
+        .set_owner(&streaming_id, user_id.map(str::to_string));
+    if !cache.id_cache.exists(&streaming_id) {
+        log::warn!(
+            "[trace_id {}] search_partition: return single partition because streaming_id {streaming_id} is not in the aggregation cache after registration",
+            resp.trace_id
+        );
+        cache.remove(&streaming_id);
+        return;
+    }
     resp.streaming_output = true;
     resp.streaming_aggs = true;
+    resp.partitions = strategy.to_time_partitions(resp.order_by);
     resp.streaming_id = Some(streaming_id);
-    resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-    Ok(resp)
 }
 
 #[cfg(feature = "enterprise")]
@@ -1414,5 +1447,93 @@ mod tests {
             .await;
         assert!(check_org_search_allowed("acme").is_ok());
         assert!(check_org_search_allowed(META_ORG_ID).is_ok());
+    }
+
+    fn single_partition_resp() -> search::SearchPartitionResponse {
+        search::SearchPartitionResponse {
+            trace_id: "t-admit".to_string(),
+            partitions: vec![[0, 8]],
+            ..Default::default()
+        }
+    }
+
+    fn eight_partitions() -> StreamingAggsPartitionStrategy {
+        use ::search::datafusion::physical_plan::streaming_aggs_exec::partition::partition_optimizer::UncachedPartition;
+        StreamingAggsPartitionStrategy::NoCacheAvailable {
+            partitions: (0..8).map(|i| UncachedPartition::new(i, i + 1)).collect(),
+        }
+    }
+
+    // Runs the same registration steps as `prepare_streaming_aggregate`, then the admission.
+    fn register_and_admit(
+        cache: &streaming_aggs_exec::registry::StreamingAggsCache,
+        id: &str,
+    ) -> search::SearchPartitionResponse {
+        cache
+            .id_cache
+            .insert(id.to_string(), 0, 8, "path".to_string(), 60);
+        cache
+            .id_cache
+            .set_partition_strategy(id, eight_partitions());
+        cache
+            .id_cache
+            .set_redaction_digest(id, Some("sdr=logs/app=digest".to_string()));
+        let mut resp = single_partition_resp();
+        admit_streaming_plan(
+            cache,
+            &mut resp,
+            id.to_string(),
+            &eight_partitions(),
+            Some("alice@x"),
+        );
+        resp
+    }
+
+    fn assert_declined(resp: &search::SearchPartitionResponse) {
+        assert!(!resp.streaming_aggs);
+        assert!(!resp.streaming_output);
+        assert_eq!(resp.streaming_id, None);
+        assert_eq!(resp.partitions, vec![[0, 8]]);
+    }
+
+    #[test]
+    fn a_zero_byte_id_cache_declines_the_streaming_plan() {
+        let cache = streaming_aggs_exec::registry::StreamingAggsCache::new(0);
+        let resp = register_and_admit(&cache, "admit-zero");
+        assert_declined(&resp);
+        assert!(!cache.id_cache.exists("admit-zero"));
+        assert_eq!(cache.id_cache.memory_size(), 0);
+    }
+
+    #[test]
+    fn an_entry_evicted_by_its_own_metadata_declines_the_streaming_plan() {
+        let probe = streaming_aggs_exec::registry::StreamingAggsCache::new(usize::MAX);
+        probe
+            .id_cache
+            .insert("admit-quota".to_string(), 0, 8, "path".to_string(), 60);
+        let bare = probe.id_cache.memory_size();
+        let full = register_and_admit(&probe, "admit-quota");
+        assert!(full.streaming_aggs);
+        let complete = probe.id_cache.memory_size();
+        assert!(bare < complete, "bare {bare} complete {complete}");
+
+        let cache = streaming_aggs_exec::registry::StreamingAggsCache::new(bare);
+        let resp = register_and_admit(&cache, "admit-quota");
+        assert_declined(&resp);
+        assert!(!cache.id_cache.exists("admit-quota"));
+    }
+
+    #[test]
+    fn a_cached_id_keeps_the_streaming_plan() {
+        let cache = streaming_aggs_exec::registry::StreamingAggsCache::new(1024 * 1024);
+        let resp = register_and_admit(&cache, "admit-ok");
+        assert!(resp.streaming_aggs);
+        assert!(resp.streaming_output);
+        assert_eq!(resp.streaming_id.as_deref(), Some("admit-ok"));
+        assert_eq!(
+            resp.partitions,
+            eight_partitions().to_time_partitions(resp.order_by)
+        );
+        assert!(cache.id_cache.exists("admit-ok"));
     }
 }
