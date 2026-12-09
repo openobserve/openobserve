@@ -98,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { defineAsyncComponent, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -109,7 +109,9 @@ import { bannerRowCount, countChipLabel } from "@/utils/downtimes/banner";
 import DowntimeCountdown from "@/components/alerts/downtimes/DowntimeCountdown.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
-import AnnouncementBar from "./AnnouncementBar.vue";
+
+// Async, so the layout chunk does not carry the markdown reader when no banner is active.
+const AnnouncementBar = defineAsyncComponent(() => import("./AnnouncementBar.vue"));
 
 const IN_APP_PREFIX = "/web/";
 
