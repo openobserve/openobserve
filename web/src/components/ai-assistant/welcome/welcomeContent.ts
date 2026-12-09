@@ -5,7 +5,8 @@
 import type { AgentId } from "@/composables/assistant";
 import type { I18nKey } from "@/types/i18n";
 
-export type HomeCardId = "query" | "incident" | "dashboard" | "alert";
+type HomeTextId = "query" | "incident" | "dashboard" | "alert";
+export type HomeCardId = HomeTextId | "starter";
 type InvestigateCardId = "whyAlertFired" | "investigateIncident" | "errorSpike" | "slowService";
 
 export interface CapabilityCard {
@@ -23,7 +24,7 @@ export interface CapabilityCard {
   agent?: AgentId;
 }
 
-const homeText = (id: HomeCardId) => ({
+const homeText = (id: HomeTextId) => ({
   id,
   title: `aiAssistant.capabilities.${id}.title` as const,
   description: `aiAssistant.capabilities.${id}.description` as const,
@@ -64,6 +65,17 @@ export const CAPABILITY_CARDS: CapabilityCard[] = [
     iconBgClass: "bg-status-error-bg",
   },
 ];
+
+/** Leads Home's cards in place of Investigate issues while starter packs are offered. */
+export const STARTER_PACK_CARD: CapabilityCard = {
+  id: "starter",
+  title: "aiAssistant.capabilities.starter.title",
+  description: "aiAssistant.capabilities.starter.description",
+  prompt: "starterPacks.offer.question",
+  icon: "package-2",
+  iconColorClass: "text-accent",
+  iconBgClass: "bg-accent/10",
+};
 
 /** The investigate page's starters, in place of Home's. */
 export const INVESTIGATE_CARDS: CapabilityCard[] = [

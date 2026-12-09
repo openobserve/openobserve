@@ -11629,6 +11629,10 @@
       "tryOneOfThese": "Or try one of these"
     },
     "capabilities": {
+      "starter": {
+        "title": "Set up starter packs",
+        "description": "Dashboards and alerts built for your data."
+      },
       "query": {
         "title": "Write a query",
         "description": "SQL or PromQL for logs, traces or metrics.",
