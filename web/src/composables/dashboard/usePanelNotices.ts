@@ -24,6 +24,8 @@ import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
+import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 
 /**
  * The notice state a PanelSchemaRenderer host keeps for PanelErrorButtons: server diagnostics,
@@ -37,6 +39,8 @@ export const usePanelNotices = (timezone: () => string) => {
   const sankeyNotice = shallowRef<SankeyNotice | null>(null);
   const treemapNotice = shallowRef<TreemapNotice | null>(null);
   const funnelNotice = shallowRef<FunnelNotice | null>(null);
+  const flameGraphNotice = shallowRef<FlameGraphNotice | null>(null);
+  const boxplotNotice = shallowRef<BoxplotNotice | null>(null);
   // Writable, so a host can still clear it with its other warnings.
   const maxQueryRangeWarning = ref("");
 
@@ -80,6 +84,14 @@ export const usePanelNotices = (timezone: () => string) => {
     funnelNotice.value = notice;
   };
 
+  const handleFlameGraphNoticeUpdate = (notice: FlameGraphNotice | null) => {
+    flameGraphNotice.value = notice;
+  };
+
+  const handleBoxplotNoticeUpdate = (notice: BoxplotNotice | null) => {
+    boxplotNotice.value = notice;
+  };
+
   const resetNotices = () => {
     resultMetadata.value = null;
     panelDiagnostics.value = null;
@@ -88,6 +100,8 @@ export const usePanelNotices = (timezone: () => string) => {
     sankeyNotice.value = null;
     treemapNotice.value = null;
     funnelNotice.value = null;
+    flameGraphNotice.value = null;
+    boxplotNotice.value = null;
     maxQueryRangeWarning.value = "";
   };
 
@@ -98,6 +112,8 @@ export const usePanelNotices = (timezone: () => string) => {
     sankeyNotice: sankeyNotice.value,
     treemapNotice: treemapNotice.value,
     funnelNotice: funnelNotice.value,
+    flameGraphNotice: flameGraphNotice.value,
+    boxplotNotice: boxplotNotice.value,
     serverPartial: panelDiagnostics.value?.serverPartial ?? false,
     rowsCapped: panelDiagnostics.value?.rowsCapped ?? false,
     serverPartialReasons: panelDiagnostics.value?.partialReasons ?? [],
@@ -110,6 +126,8 @@ export const usePanelNotices = (timezone: () => string) => {
     sankeyNotice,
     treemapNotice,
     funnelNotice,
+    flameGraphNotice,
+    boxplotNotice,
     maxQueryRangeWarning,
     noticeProps,
     handleResultMetadataUpdate,
@@ -119,6 +137,8 @@ export const usePanelNotices = (timezone: () => string) => {
     handleSankeyNoticeUpdate,
     handleTreemapNoticeUpdate,
     handleFunnelNoticeUpdate,
+    handleFlameGraphNoticeUpdate,
+    handleBoxplotNoticeUpdate,
     resetNotices,
   };
 };

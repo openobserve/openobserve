@@ -71,6 +71,12 @@ export const ingestionSearchIndex: SearchableItem[] = [
     parentTab: "recommended",
   },
   {
+    name: "ingestFromVmware",
+    label: raw("VMware vSphere"),
+    keywords: ["vmware", "vsphere", "vcenter", "esxi", "hypervisor", "virtual machines"],
+    parentTab: "recommended",
+  },
+  {
     name: "AWSConfig",
     label: raw("AWS"),
     keywords: ["aws", "amazon"],

@@ -350,7 +350,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Tab Content Area -->
             <div
               v-else
-              class="px-page-edge relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              class="relative flex flex-1 flex-col overflow-hidden pt-4 pb-2"
+              :class="{
+                'px-page-edge': activeTab !== 'logs' || !!findingLogsRoute,
+              }"
             >
               <div
                 v-if="activeTab === 'overview'"
@@ -660,6 +663,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :visible="activeTab === 'activity'"
                 :refresh-trigger="timelineRefreshTrigger"
                 :format-time="momentOf"
+                :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
                 <IncidentUnfoldGraph :incident="incidentDetails" />
@@ -1019,6 +1023,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :hide-search-term-actions="true"
                     :hide-dimension-filters="true"
                     :hide-reset-filters-button="true"
+                    indent-header
                   />
                 </div>
               </div>
@@ -1100,6 +1105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :additionalDimensions="correlationData.additionalDimensions"
                     :matched-set-id="correlationMatchedSetId"
                     :chip-dimensions="correlationChipDimensions"
+                    :chip-groups="correlationChipGroups"
                     :logStreams="correlationData.logStreams"
                     :metricStreams="correlationData.metricStreams"
                     :traceStreams="correlationData.traceStreams"
@@ -1281,6 +1287,7 @@ import {
 } from "@/utils/incidents/incidentUnfold";
 import {
   incidentMoment,
+  incidentSpan,
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
@@ -1288,6 +1295,7 @@ import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
   type CorrelationResponse,
 } from "@/services/service_streams";
 import { buildConditionsString } from "@/utils/alerts/conditionsFormatter";
@@ -1573,6 +1581,8 @@ export default defineComponent({
 
     const zone = computed(() => incidentZone(store.state.timezone));
     const momentOf = (us: number) => incidentMoment(t, zone.value, us, nowMicros.value);
+    const spanOf = (fromUs: number, toUs: number) =>
+      String(incidentSpan(t, zone.value, fromUs, toUs, nowMicros.value));
     const alertListRows = computed(() => liveRowsOf(alertRows.data.value));
     const locale = getIntlLocale();
 
@@ -1894,6 +1904,10 @@ export default defineComponent({
     const correlationChipDimensions = computed<Record<string, string>>(() => {
       const resp = correlationData.value?.correlationData;
       return resp ? buildChipDimensionsFromFilters(resp, semanticGroups.value) : {};
+    });
+    const correlationChipGroups = computed<Record<string, string>>(() => {
+      const resp = correlationData.value?.correlationData;
+      return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
     });
 
     // Run state, history and report text come from the detail's `rca`; while the
@@ -2283,7 +2297,7 @@ export default defineComponent({
     // Watch for URL route parameter
     watch(
       () => router.currentRoute.value.params.id,
-      (incidentIdFromUrl) => {
+      (incidentIdFromUrl, previousId) => {
         if (incidentIdFromUrl && typeof incidentIdFromUrl === "string") {
           // Load incident from URL route parameter
           // Validate incident ID format (e.g., UUID validation)
@@ -2291,6 +2305,8 @@ export default defineComponent({
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
             const { tab, ...restQuery } = router.currentRoute.value.query;
+            // The page is reused across incidents, so another incident opens on the first tab.
+            if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
             if (tab !== undefined) {
               if (isIncidentTab(tab)) {
                 activeTab.value = tab;
@@ -2782,6 +2798,8 @@ export default defineComponent({
 
     // Humanize key_type for display
     const getCorrelationMethodLabel = (keyType: string | undefined) => {
+      // A finding opens its own incident, so no alert rule correlated it.
+      if (isFinding.value) return t("alerts.incidents.correlatedByFinding");
       switch (keyType?.toLowerCase()) {
         case "primary":
           return t("alerts.incidents.correlatedByServiceDiscovery");
@@ -2800,6 +2818,7 @@ export default defineComponent({
       zone,
       nowMicros,
       momentOf,
+      spanOf,
       services,
       shownServices,
       moreServices,
@@ -2875,6 +2894,7 @@ export default defineComponent({
       correlationData,
       correlationMatchedSetId,
       correlationChipDimensions,
+      correlationChipGroups,
       correlationLoading,
       correlationError,
       telemetryEmptyText,

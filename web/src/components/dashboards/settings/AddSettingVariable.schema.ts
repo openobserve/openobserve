@@ -27,9 +27,12 @@ import {
 import { leafConditions } from "@/components/filterBar/codecs/types";
 import { isConditionComplete } from "@/utils/query/filterBar";
 import { PROMQL_FILTER_OPERATORS } from "@/utils/dashboard/variables/queryVariableUtils";
-import { DEFAULT_DATE_VARIABLE_FORMAT } from "@/utils/dashboard/variables/variablesUtils";
+import {
+  DEFAULT_DATE_VARIABLE_FORMAT,
+  VARIABLE_NAME_CHARS,
+} from "@/utils/dashboard/variables/variablesUtils";
 
-export const VARIABLE_NAME_REGEX = /^[a-zA-Z0-9_-]*$/;
+export const VARIABLE_NAME_REGEX = new RegExp(`^[${VARIABLE_NAME_CHARS}]*$`);
 
 // Operators that do NOT need a value (the filter value field is hidden for them).
 export const FILTER_OPERATORS_WITHOUT_VALUE = ["Is Null", "Is Not Null"];

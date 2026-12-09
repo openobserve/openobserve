@@ -162,7 +162,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             width="xs"
                             data-test="alert-trigger-threshold-input"
                             @blur="restoreDefaultThreshold"
-                            min="1"
                             @update:model-value="onTriggerThresholdChange($event)"
                           >
                             <template #error />
@@ -412,7 +411,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         name="trigger_condition.threshold"
                         type="number"
                         width="xs"
-                        min="1"
                         @update:model-value="onTriggerThresholdChange($event)"
                         @blur="restoreDefaultThreshold"
                       >
@@ -777,7 +775,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         name="trigger_condition.threshold"
                         type="number"
                         width="xs"
-                        min="1"
                         @update:model-value="onTriggerThresholdChange($event)"
                         @blur="restoreDefaultThreshold"
                       >
@@ -1383,7 +1380,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         type="number"
                         width="xs"
                         data-test="alert-trigger-threshold-input"
-                        min="1"
                         @update:model-value="onTriggerThresholdChange($event)"
                         @blur="restoreDefaultThreshold"
                       >
@@ -1744,7 +1740,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         name="trigger_condition.threshold"
                         type="number"
                         width="xs"
-                        min="1"
                         @update:model-value="onTriggerThresholdChange($event)"
                         @blur="restoreDefaultThreshold"
                       >

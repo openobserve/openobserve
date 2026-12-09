@@ -95,10 +95,22 @@ function makePipelineObj(overrides: any = {}) {
   };
 }
 
+// Real overlays portal into document.body, outside the wrapper: unmount them even when
+// an assertion fails, or they stay open over the next test.
+let attached: ReturnType<typeof mount> | null = null;
+afterEach(() => {
+  attached?.unmount();
+  attached = null;
+});
+
 // ScheduledPipeline is stubbed for these owner-level tests — Query OWNS the real
 // <OForm>, so the schema still runs on the form's values. The stub no longer
 // needs a validateInputs() method (the gate moved into the schema).
-function createWrapper(props: any = {}, pipelineObjOverrides: any = {}) {
+function createWrapper(
+  props: any = {},
+  pipelineObjOverrides: any = {},
+  { realOverlays = false } = {},
+) {
   mockPipelineObj = makePipelineObj(pipelineObjOverrides);
 
   vi.mocked(useDnD).mockImplementation(() => ({
@@ -107,7 +119,8 @@ function createWrapper(props: any = {}, pipelineObjOverrides: any = {}) {
     deletePipelineNode: mockDeletePipelineNode,
   }));
 
-  return mount(Query, {
+  const wrapper = mount(Query, {
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
@@ -136,7 +149,10 @@ function createWrapper(props: any = {}, pipelineObjOverrides: any = {}) {
             "update:delay",
           ],
         },
-        ConfirmDialog: true,
+        // Only the open drawer renders its header; its AI button, tabs and date picker are not under test.
+        ...(realOverlays
+          ? { AiEntryButton: true, AppTabs: true, DateTime: true }
+          : { ConfirmDialog: true }),
       },
     },
     props: {
@@ -147,7 +163,12 @@ function createWrapper(props: any = {}, pipelineObjOverrides: any = {}) {
       ...props,
     },
   });
+  if (realOverlays) attached = wrapper;
+  return wrapper;
 }
+
+const zIndexOf = (selector: string) =>
+  Number(document.querySelector<HTMLElement>(selector)?.style.zIndex);
 
 // Drive submit through the OWNED form (the schema gates the save). Mirrors the
 // Condition.spec real-OForm pattern.
@@ -510,6 +531,20 @@ describe("Query Component", () => {
       await nextTick();
       expect(wrapper.vm.streamRoute.name).toBe(originalName);
       expect(wrapper.emitted("cancel:hideform")).toBeTruthy();
+    });
+
+    it("stacks the discard prompt above the drawer without dimming the page a second time", async () => {
+      const wrapper = createWrapper({ open: true }, {}, { realOverlays: true });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("name", "changed-name");
+      wrapper.findComponent({ name: "ScheduledPipeline" }).vm.$emit("cancel:form");
+      await flushPromises();
+      expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+        zIndexOf("[data-o2-drawer]"),
+      );
+      expect(document.querySelector('[data-test="o-dialog-overlay"]')!.classList).not.toContain(
+        "bg-dialog-overlay",
+      );
     });
 
     it("openDeleteDialog shows correct title and message", async () => {

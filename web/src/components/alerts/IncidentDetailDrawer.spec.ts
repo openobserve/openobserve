@@ -120,6 +120,7 @@ vi.mock("@/services/service_streams", () => ({
     getSemanticGroups: vi.fn(),
   },
   buildChipDimensionsFromFilters: vi.fn(() => ({})),
+  chipDimensionGroups: vi.fn(() => ({})),
 }));
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
@@ -1228,6 +1229,34 @@ describe("IncidentDetailDrawer.vue", () => {
     });
 
     it.each([
+      ["open: until now, and it grows as time passes", "open", undefined, "11 h", "12 h"],
+      ["resolved: until it resolved", "resolved", 2 * 60 * MIN, "2 h", "2 h"],
+    ])(
+      "counts Active for from the first firing, %s",
+      async (_c, status, resolvedAfter, at, later) => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+        try {
+          vi.setSystemTime((t0 + 11 * 60 * MIN) / 1000);
+          await openOverview({
+            status: status as IncidentWithAlerts["status"],
+            first_alert_at: t0,
+            last_alert_at: t0,
+            resolved_at: resolvedAfter === undefined ? undefined : t0 + resolvedAfter,
+            triggers: firings("a1", 1),
+          });
+          const active = () => wrapper.get('[data-test="incident-overview-fact-active"]').text();
+          expect(active()).toBe(at);
+          // Jump the clock an hour and let one tick of the shared clock read it.
+          vi.setSystemTime(Date.now() + 59 * 60_000);
+          await vi.advanceTimersByTimeAsync(60_000);
+          expect(active()).toBe(later);
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it.each([
       ["spring forward", "2026-03-01T12:00", "2026-03-09T00:30", "2026-03-11T12:00", 8],
       ["fall back", "2026-10-25T12:00", "2026-11-01T23:30", "2026-11-04T12:00", 7],
     ])("buckets days at New York midnight across %s", (_c, first, probe, last, day) => {
@@ -1908,7 +1937,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
     };
 
-    it("J5: Ask emits sendToAiChat with a new, unsent chat and a context without incident or run keys", async () => {
+    it("J5: Ask emits sendToAiChat with a new, unsent Investigator chat on the incident, without run keys", async () => {
       await openAnalysis();
 
       await wrapper.find('[data-test="rca-ask-btn"]').trigger("click");
@@ -1916,9 +1945,13 @@ describe("IncidentDetailDrawer.vue", () => {
       const events = wrapper.emitted<[Record<string, unknown>]>("sendToAiChat") ?? [];
       expect(events).toHaveLength(1);
       const [payload] = events[0];
-      expect(payload).toMatchObject({ newChat: true, autoSend: false });
+      expect(payload).toMatchObject({ newChat: true, autoSend: false, agent: "sre" });
       expect(payload.chipName).toMatch(/^Analysis · Run 1 · /);
-      expect(payload.context).toEqual({ currentPage: "incidents", org_id: "default" });
+      expect(payload.context).toEqual({
+        currentPage: "incidents",
+        org_id: "default",
+        incident_id: "1",
+      });
       expect(String(payload.query)).toContain("checkout 5xx");
       expect(String(payload.query)).toContain("Report of run-2");
     });
@@ -2060,10 +2093,12 @@ describe("IncidentDetailDrawer.vue", () => {
         .map((row, i) => `${row.text()}: ${values[i].text()}`.replace(/\s+/g, " "));
       expect(rows).toEqual([
         "Finding: Stopped sending data",
-        "Stream Name: checkout",
-        "Stream Type: logs",
+        "Stream name: checkout",
+        "Stream type: Logs",
       ]);
       expect(rows.join(" ")).not.toMatch(RAW);
+      // No alert rule correlated a finding's incident, so the overview names the finding.
+      expect(byTest("incident-overview-fact-correlated").text()).toBe("AutoObserve finding");
     });
 
     it("a finding's side panel shows the finding", async () => {
@@ -2157,8 +2192,8 @@ describe("IncidentDetailDrawer.vue", () => {
             .map((chip) => chip.text()),
         );
       expect(labels).toEqual([
-        ["Finding=Stopped sending data", "Stream Name=checkout", "Stream Type=logs"],
-        ["env=prod"],
+        ["Finding: Stopped sending data", "Stream name: checkout", "Stream type: Logs"],
+        ["env: prod"],
       ]);
     });
 
@@ -2246,6 +2281,7 @@ describe("IncidentDetailDrawer.vue", () => {
       ["?tab=report", "report", null, "report"],
       ["no tab query and an analysis succeeded", undefined, succeeded, "incidentAnalysis"],
       ["no tab query and no analysis", undefined, null, "incidentAnalysis"],
+      ["another incident after the Report tab", "report", null, "incidentAnalysis", "2"],
     ])(
       "opens the tab the link asks for, else the first tab: %s",
       async (_c, tab, rca, expected, next?: string) => {

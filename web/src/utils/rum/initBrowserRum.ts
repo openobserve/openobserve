@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
-import { openobserveLogs } from "@openobserve/browser-logs";
 import config from "@/aws-exports";
 import { shouldPropagateTracing } from "./tracingOrigin";
 import { isIgnoredNoise } from "./ignoredNoisePatterns";
@@ -25,6 +23,7 @@ import {
   type ShareScrubbable,
 } from "./scrubAuthParams";
 import { isExtensionOnlyError } from "./extensionFrames";
+import { loadRumSdks, type LogsSdk, type RumSdk } from "./rumSdk";
 
 /** The `rum` block of the authenticated full config (`GET /api/{org}/config`). */
 export interface BrowserRumConfig {
@@ -54,10 +53,10 @@ const IGNORED_LOG_PATTERNS = [/ResizeObserver loop/i];
 let rumStarted = false;
 let logsStarted = false;
 
-/** True once the RUM SDK has started in this page load. */
+/** True once the RUM SDK has started, or is loading to start, in this page load. */
 export const isBrowserRumStarted = (): boolean => rumStarted;
 
-/** Starts the browser RUM and logs SDKs at most once per page load; returns whether RUM is on. Never throws. */
+/** Starts the browser RUM and logs SDKs at most once per page load, as soon as their chunk loads; returns whether RUM is on. Never throws. */
 export const initBrowserRum = (
   rum: BrowserRumConfig | null | undefined,
   apiEndpoint: string,
@@ -71,15 +70,31 @@ export const initBrowserRum = (
   // Without a token or application id the SDK drops the init, and without a site it sends to its own default intake.
   const hasLogsSettings = Boolean(rum.client_token && rum.site);
   const hasRumSettings = hasLogsSettings && Boolean(rum.application_id);
-  if (!rumStarted && hasRumSettings) {
-    rumStarted = tryInit("RUM", () =>
-      startRumSdk(rum, apiEndpoint, version, apiVersion, insecureHTTP),
-    );
-  } else if (!rumStarted) {
+  if (!rumStarted && !hasRumSettings) {
     console.error("The RUM configuration lacks a client token, application id or site.");
   }
-  if (!logsStarted && hasLogsSettings) {
-    logsStarted = tryInit("logs", () => startLogsSdk(rum, version, apiVersion, insecureHTTP));
+  const startRum = !rumStarted && hasRumSettings;
+  const startLogs = !logsStarted && hasLogsSettings;
+  if (startRum || startLogs) {
+    // Set before the chunk loads, so a second call does not load it again and RUM reads as on meanwhile.
+    rumStarted ||= startRum;
+    logsStarted ||= startLogs;
+    loadRumSdks((sdks) => {
+      if (startRum) {
+        rumStarted = tryInit("RUM", () =>
+          startRumSdk(sdks.rum, rum, apiEndpoint, version, apiVersion, insecureHTTP),
+        );
+      }
+      if (startLogs) {
+        logsStarted = tryInit("logs", () =>
+          startLogsSdk(sdks.logs, rum, version, apiVersion, insecureHTTP),
+        );
+      }
+    }).catch((error) => {
+      if (startRum) rumStarted = false;
+      if (startLogs) logsStarted = false;
+      console.error("Failed to load the browser RUM SDK:", error);
+    });
   }
   return rumStarted;
 };
@@ -100,6 +115,7 @@ const tryInit = (sdk: string, init: () => void): boolean => {
 };
 
 const startRumSdk = (
+  openobserveRum: RumSdk,
   rum: BrowserRumConfig,
   apiEndpoint: string,
   version: string,
@@ -165,6 +181,7 @@ const startRumSdk = (
   });
 
 const startLogsSdk = (
+  openobserveLogs: LogsSdk,
   rum: BrowserRumConfig,
   version: string,
   apiVersion: string,

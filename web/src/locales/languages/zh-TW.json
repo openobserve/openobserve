@@ -1672,10 +1672,12 @@
     "drillDown": "向下鑽研",
     "drillDownUnavailableInSqlMode": "SQL 模式下無法使用向下鑽研",
     "drillDownSqlModeDescription": "下鑽會比較您搜尋事件中的維度值。請關閉 SQL 模式以使用此功能；SQL 查詢將被清除。",
+    "drillDownSqlModeDescriptionKept": "下鑽會比較搜尋結果中各個 span 的欄位值。關閉 SQL 模式即可使用；您的 SQL 會被保留。",
     "drillDownTurnOffSqlMode": "關閉 SQL 模式",
     "drillDownRunTitle": "執行查詢以開始下鑽",
     "drillDownRunDescription": "下鑽會比較搜尋事件中的維度值。執行查詢以載入這些值。",
     "patternsLogsOnly": "模式僅適用於日誌串流",
+    "timechartLogsOnly": "時間圖表僅適用於日誌串流",
     "buildQuery": "視覺化",
     "nlpModeDisabledForVisualization": "多串流使用時間圖表時無法停用自然語言模式",
     "transformType": "轉換類型",
@@ -1902,7 +1904,6 @@
     "errorCopyingLink": "複製連結時發生錯誤。",
     "errorShorteningLink": "縮短連結時發生錯誤。",
     "webUrlNotConfigured": "在管理員完成 ZO_WEB_URL 設定之前，分享 URL 功能已停用。",
-    "enableSqlOrSelectStream": "請啟用 SQL 模式或選擇單一串流以使用時間圖表",
     "queryEmptyToVisualize": "查詢為空，請撰寫查詢以使用時間圖表",
     "multipleSqlNotAllowed": "時間圖表不允許多個 SQL 查詢",
     "aggregationFieldsNeedAlias": "使用彙總函式的欄位必須設定別名才能用於時間圖表。",
@@ -2139,7 +2140,7 @@
     "synthetic": "合成監控",
     "experience": "體驗",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "可靠性",
     "onCall": "值班",
     "response": "回應",
@@ -4181,7 +4182,7 @@
           "note": "有效率地追蹤與管理事件"
         },
         "sre_agent": {
-          "name": "SRE 代理",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "自動化 SRE 作業與洞察"
         },
         "ai_assistant": {
@@ -6763,39 +6764,9 @@
       "nothingToImport": "找不到可匯入的函式。請確認檔案為有效的 JSON。"
     }
   },
-  "latencyInsights": {
-    "analyzingDimensions": "正在分析維度...",
-    "arrowSeparator": "→",
-    "computingDistributions": "正在計算 {count} 個維度的頻率分佈",
-    "dashboardDescError": "比較錯誤尖峰期間與基準線之間各維度的追蹤錯誤百分比",
-    "dashboardDescLatency": "比較所選追蹤的百分位延遲（持續時間 {start}-{end}µs）與基準線之間各維度的差異",
-    "dashboardDescVolume": "比較各維度的追蹤計數分佈與基準線",
-    "dashboardDescVolumeRate": "比較所選期間的追蹤計數分佈（速率 {start}-{end} 個追蹤）與基準線之間各維度的差異",
-    "dashboardTitleError": "錯誤洞察",
-    "dashboardTitleLatency": "延遲洞察",
-    "dashboardTitleVolume": "資料量洞察",
-    "dimensionsSelected": "已選取的維度",
-    "noDimensionsSelected": "選擇要分析的維度",
-    "noDimensionsSelectedDesc": "勾選左側的維度以比較其值",
-    "durationLabel": "延遲：",
-    "failedToLoad": "載入分析失敗",
-    "panelDescErrorComparison": "維度 {dimension} 的錯誤百分比比較。較高的所選長條表示此維度值在錯誤尖峰期間有較多的錯誤。",
-    "panelDescLatencyComparison": "維度 {dimension} 的百分位延遲比較。較高的所選長條表示此維度值與較慢的追蹤相關。",
-    "panelDescVolumeComparison": "維度 {dimension} 的追蹤計數比較。較高的所選長條表示此維度值在高流量期間更頻繁出現。",
-    "panelDescVolumeTopValues": "維度 {dimension} 依計數排列的頂層值。",
-    "refreshTooltip": "使用更新的百分位數重新整理分析",
-    "retryButton": "重試",
-    "tabLabel": "延遲",
-    "title": "洞察"
-  },
   "volumeInsights": {
-    "title": "洞察",
-    "tabLabel": "速率",
-    "analyzeTooltipTraces": "分析追蹤維度的速率、延遲和錯誤模式",
-    "rateLabel": "速率：",
     "searchInspectionsLabel": "檢查搜尋工作執行詳細資訊",
-    "inspectBtnLabel": "檢查",
-    "analyzeBtnLabel": "洞察"
+    "inspectBtnLabel": "檢查"
   },
   "enterpriseFeature": {
     "lockedTitle": "企業版功能",
@@ -8228,7 +8199,54 @@
     "redfishTroubleCertA": "該 BMC 使用自簽憑證。請使用「自簽憑證」選項重新執行（或在裝置檔案中使用 insecure_skip_verify），或將 BMC 的 CA 加入收集器的信任存放區。",
     "redfishTroubleTimeoutQ": "某個 BMC 逾時或拒絕連線",
     "redfishTroubleTimeoutA": "請檢查收集器能否連線至 BMC 位址，以及兩者之間是否允許 HTTPS（除非另行設定，否則為連接埠 443）。",
-    "redfishUninstallLabel": "移除 Redfish 收集器"
+    "redfishUninstallLabel": "移除 Redfish 收集器",
+    "vmwareTagline": "從 vCenter Server 或獨立 ESXi 主機取得 CPU、記憶體、資料存放區與 VM 指標，並可選擇收集 ESXi syslog，全部由 OpenTelemetry Collector 蒐集。",
+    "vmwareRuntime": "Linux、Docker 或 Kubernetes",
+    "vmwareDashboardBadge": "vSphere 儀表板",
+    "vmwareInstallTitle": "安裝 vSphere 收集器",
+    "vmwareInstallDesc": "選擇收集器的執行位置，輸入 vCenter 位址與 **Read-only** 使用者，然後執行它產生的**單一命令**。該命令會要求輸入密碼。",
+    "vmwareVcenterLabel": "vCenter 位址",
+    "vmwareVcenterHelp": "vCenter Server 或獨立 ESXi 主機，例如 https://vcenter.example.com。獨立 ESXi 主機不會提供叢集或 vSAN 指標。",
+    "vmwareUsernameLabel": "使用者名稱",
+    "vmwareUsernameHelp": "在 vCenter Server、叢集及其下所有物件上具有內建 Read-only 角色的使用者。",
+    "vmwareLoginRequired": "輸入 vCenter 位址與使用者名稱以查看命令。",
+    "vmwareVerifiedVariant": "受信任的憑證",
+    "vmwareSelfSignedVariant": "自簽憑證",
+    "vmwareSelfSignedNote": "略過驗證 vCenter 的 TLS 憑證，因此登入會連到該位址上任何回應的服務。僅在您信任的網路上使用。",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "將收集器 0.166.0 安裝為 `openobserve-vmware` 服務，並在 TCP 連接埠 1514 上接收 ESXi syslog；使用 `--syslog-port` 變更連接埠，或使用 `--no-syslog` 關閉。若使用私有 CA，請加上 `--ca-file <path>`。若要略過密碼提示，請匯出 `VCENTER_PASSWORD` 並執行 `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`。",
+    "vmwareDockerInstallNote": "以 `openobserve-vmware` 容器執行收集器 0.166.0，並在 TCP 連接埠 1514 上接收 ESXi syslog；使用 `--syslog-port` 變更連接埠，或使用 `--no-syslog` 關閉。若使用私有 CA，請加上 `--ca-file <path>`。若要略過密碼提示，請先匯出 `VCENTER_PASSWORD`。",
+    "vmwareK8sInstallNote": "將收集器 0.166.0 套用至 `openobserve-vmware` 命名空間。請在終端機中執行：命令會要求輸入密碼，若您先匯出 `VCENTER_PASSWORD` 則會讀取它。產生的設定一旦寫入 Secret 即會刪除。",
+    "vmwareManualHint": "想自行撰寫收集器設定嗎？請改用[手動](#manual)設定。",
+    "vmwareConfigTitle": "撰寫收集器設定",
+    "vmwareConfigDesc": "將此儲存為 `config.yaml`。設定 vCenter 位址，以及一個在 vCenter Server、叢集及其下所有物件上具有 **Read-only** 角色的使用者。",
+    "vmwareConfigNote": "需要收集器 0.166.0 或更新版本：當使用者具有內建 Read-only 角色時，較舊版本會在每次抓取時重新登入，導致 vCenter 工作階段外洩。憑證預設會驗證；若為自簽憑證，請設定 `insecure_skip_verify: true`，或將 `ca_file` 指向您的 CA。若不轉送 ESXi syslog，請移除 `syslog` 接收器與日誌管線。",
+    "vmwareRunDesc": "使用上一步的設定啟動收集器。密碼來自 `VCENTER_PASSWORD`，絕不會來自檔案。",
+    "vmwareRunNote": "在提示字元輸入密碼可避免它留在您的 shell 歷史紀錄中。",
+    "vmwareSyslogTitle": "轉送 ESXi syslog（選用）",
+    "vmwareSyslogDesc": "在每台 ESXi 主機上執行這些命令，將其日誌傳送到收集器的 syslog 連接埠。將 `<collector>` 替換為收集器的位址，若您設定了其他連接埠請變更 `1514`（需 ESXi 8.0 U2b 或更新版本）。`--loghost` 會取代主機的整份遠端日誌主機清單，因此請先執行 `esxcli system syslog config get`，並以逗號分隔一併傳入現有目標與此目標。",
+    "vmwareSyslogNote": "RFC 5424 輸出需要 ESXi 8.0 或更新版本；ESXi 7 僅傳送 RFC 3164。請避免使用 UDP，因為 ESXi 會將 UDP syslog 訊息限制在 480 位元組。日誌會寫入 `vmware_syslog` 串流。",
+    "vmwareVerifyDesc": "輪詢的指標會在首次收集後寫入 `vcenter_*` 串流。當它們送達時，我們會將 **VMware vSphere** 儀表板加入您的預設資料夾。",
+    "vmwareVerifyNote": "部分磁碟指標需要更高的 vCenter 統計等級：主機磁碟延遲（平均值等級 2、最大值等級 3）、主機磁碟輸送量（等級 4），以及 VM 磁碟延遲平均值與輸送量（等級 2）。",
+    "pillVmwareHostCpu": "主機 CPU",
+    "pillVmwareHostMemory": "主機記憶體",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM 記憶體",
+    "pillVmwareDatastores": "資料存放區",
+    "vmwareOpenDashboard": "開啟 vSphere 儀表板",
+    "vmwareFixTitle": "檢查收集器日誌",
+    "vmwareFixBody": "日誌會指出 vCenter 登入失敗、TLS 驗證錯誤、位址無法連線，以及任何傳送至 OpenObserve 的錯誤。",
+    "vmwareTroubleAuthQ": "日誌顯示「Cannot complete login」",
+    "vmwareTroubleAuthA": "使用者名稱或密碼錯誤，或該使用者在 vCenter Server 上缺少 Read-only 角色。請使用完整使用者名稱，包含網域。",
+    "vmwareTroubleCertQ": "日誌顯示「certificate signed by unknown authority」",
+    "vmwareTroubleCertA": "vCenter 使用自簽憑證。請以自簽憑證選項重新執行，或使用 `--ca-file`（設定中的 `ca_file`）信任您的 CA。",
+    "vmwareTroubleSessionsQ": "vCenter 顯示來自收集器的大量工作階段",
+    "vmwareTroubleSessionsA": "當使用者具有內建 Read-only 角色時，0.166.0 之前的收集器會每次抓取都重新登入。請升級至 0.166.0 或更新版本。",
+    "vmwareTroubleDiskQ": "部分磁碟指標缺失",
+    "vmwareTroubleDiskA": "它們需要更高的 vCenter 統計等級：主機磁碟延遲平均值（等級 2）與最大值（等級 3）、主機磁碟輸送量（等級 4）、VM 磁碟延遲平均值與輸送量（等級 2）。",
+    "vmwareTroubleSyslogQ": "沒有收到 ESXi 日誌",
+    "vmwareTroubleSyslogA": "確認主機可連線至收集器的 TCP syslog 連接埠，且防火牆規則已透過 `esxcli network firewall ruleset set -r syslog -e true` 啟用。ESXi 7 僅傳送 RFC 3164；請使用 ESXi 8.0 或更新版本。",
+    "vmwareUninstallLabel": "移除 vSphere 收集器"
   },
   "dashboard": {
     "panelDraft": {
@@ -8246,9 +8264,10 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "新增面板 · 未儲存的草稿",
       "panelDot": "此瀏覽器中有未儲存的變更",
-      "panelActionsDot": "面板操作 · 未儲存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未儲存的草稿",
       "keepFailed": "此瀏覽器的儲存空間已滿或無法使用，無法保留草稿。請儲存面板或捨棄變更。",
-      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。"
+      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。",
+      "tabMissingOnSave": "此分頁已不存在於儀表板上。請選擇其他分頁後再試一次。"
     },
     "sortByClear": "清除排序",
     "sortByAsc": "升冪排序",
@@ -9519,12 +9538,15 @@
     "nodeGraphShowEdgeLabels": "顯示邊的值",
     "alertListFolder": "資料夾",
     "alertListAllFolders": "所有資料夾",
+    "alertListFolderUnavailable": "無法使用的資料夾 ({id})",
+    "alertListFolderUnavailableHint": "此資料夾已不存在，或您沒有存取權限。請選擇其他資料夾或「所有資料夾」。",
+    "alertListPanelFolderUnavailable": "此面板所屬的資料夾已不存在，或您沒有存取權限",
     "alertListState": "狀態",
     "alertListStatePlaceholder": "所有狀態",
     "alertListSort": "排序方式",
     "alertListSortState": "狀態",
     "alertListSortName": "名稱",
-    "alertListSortTime": "最近觸發",
+    "alertListSortLastSatisfied": "上次滿足",
     "alertListMax": "最大告警數",
     "alertListEmpty": "沒有告警符合此面板的篩選條件",
     "flameGraphStackField": "堆疊欄位",
@@ -10124,6 +10146,8 @@
       "addAnnotations": "新增註釋",
       "dependentAdhocVariableWarning": "部分動態變數未套用，因為該欄位不存在於查詢的串流中。開啟查詢檢查器以查看變數和執行以呈現此面板的查詢的所有詳細資訊。",
       "refreshCacheReload": "重新整理快取並重新載入",
+      "editPanel": "編輯面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "建立警示",
       "exploreAddToDashboard": "新增至儀表板",
       "redirectingToLogs": "正在重新導向至日誌頁面",
@@ -10169,6 +10193,17 @@
       "skippedRowsBody": "{count} 列沒有來源或目標，或其值不是正數，因此不會繪製。 | {count} 列沒有來源或目標，或其值不是正數，因此不會繪製。",
       "treemapSkippedRowsBody": "{count} 列的大小不是正數，因此不會繪製，也不計入總計。 | {count} 列的大小不是正數，因此不會繪製，也不計入總計。",
       "funnelSkippedRowsBody": "{count} 列的值為缺失、非數字或負數，因此未繪製。 | {count} 列的值為缺失、非數字或負數，因此未繪製。",
+      "flameGraphSkippedRowsBody": "{count} 個資料列在「{stackField}」中沒有堆疊，或在「{valueField}」中沒有正數，因此不會被繪製或計入總數。 | {count} 個資料列在「{stackField}」中沒有堆疊，或在「{valueField}」中沒有正數，因此不會被繪製或計入總數。",
+      "flameGraphSkippedRowsCountBody": "{count} 個資料列在「{stackField}」中沒有堆疊，因此不會被繪製或計入總數。 | {count} 個資料列在「{stackField}」中沒有堆疊，因此不會被繪製或計入總數。",
+      "flameGraphNoStackBody": "沒有欄位包含摺疊堆疊（以 \";\" 連接的框架），因此 {count} 個資料列不會被繪製。請在面板設定中設定堆疊欄位。 | 沒有欄位包含摺疊堆疊（以 \";\" 連接的框架），因此 {count} 個資料列不會被繪製。請在面板設定中設定堆疊欄位。",
+      "flameGraphCappedTitle": "堆疊在資料列上限被截斷",
+      "flameGraphTopStacksChip": "前 {count} 個堆疊 | 前 {count} 個堆疊",
+      "flameGraphTopStacksBody": "查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。 | 查詢已達到資料列上限，因此只會繪製前 {count} 個堆疊，總數也只計入這些堆疊。",
+      "flameGraphQueryOrderStacksChip": "{count} 個堆疊（依查詢順序） | {count} 個堆疊（依查詢順序）",
+      "flameGraphQueryOrderStacksBody": "查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。 | 查詢已達到資料列上限，且未依值由大到小排序，因此會依查詢順序繪製 {count} 個堆疊，最大的堆疊可能遺漏，總數也只計入這些堆疊。若要保留最大的堆疊，請依值由大到小排序。",
+      "boxplotCappedChip": "取樣統計",
+      "boxplotCappedTitle": "僅以首批資料列計算的統計",
+      "boxplotCappedBody": "統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。 | 統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。",
       "ignoredQueriesChip": "{count} 個查詢未繪製 | {count} 個查詢未繪製",
       "ignoredQueriesTitle": "未繪製的查詢",
       "ignoredQueriesBody": "此圖表僅繪製第一個可見的查詢，因此另有 {count} 個查詢未納入。 | 此圖表僅繪製第一個可見的查詢，因此另有 {count} 個查詢未納入。",
@@ -10431,6 +10466,7 @@
       "invalidVariableDependency": "無效的相依性：{child} 不能依賴於 {parent}",
       "nestedArgPath": "{field} → 參數 {index}",
       "seriesLimitWarningCounts": "為保持圖表流暢，顯示 {total} 個數列中的 {shown} 個",
+      "querySeriesName": "{name}（查詢 {index}）",
       "heatmapRowsCapped": "顯示 {shown} 列（共 {total} 列），以維持在熱圖儲存格限制內",
       "heatmapColumnsCapped": "顯示最後 {shownColumns} 欄（共 {totalColumns} 欄）及 {shownRows} 列（共 {totalRows} 列），以維持在熱圖儲存格限制內",
       "heatmapDuplicateCells": "找到重複的 (x, y) 列：{count}；每個受影響的儲存格會顯示第一列的值",
@@ -10962,8 +10998,7 @@
       "openAlert": "開啟警示",
       "creditsUsedUp": "AI 額度已用完，因此未送出任何內容",
       "firstRun": {
-        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤",
-        "note": "服務送出數據後，首頁便會自動填入內容：「現在」與「問題」，不含警示。建置過程不會用到 AI。"
+        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11227,22 +11262,22 @@
     "capabilities": {
       "query": {
         "title": "撰寫查詢",
-        "description": "用於日誌、追蹤、RUM 的 SQL，或用於指標的 PromQL。",
+        "description": "用於日誌、追蹤或指標的 SQL 或 PromQL。",
         "prompt": "協助我撰寫查詢"
       },
       "incident": {
         "title": "調查問題",
-        "description": "跨日誌、追蹤、警示進行根因分析 — 例如：「為什麼 gateway-5xx 會觸發？」",
+        "description": "跨日誌與追蹤的根因警示。",
         "prompt": "協助我調查事件"
       },
       "dashboard": {
         "title": "建立儀表板",
-        "description": "從一個主題開始 — 例如「K8s 節點健康狀態：CPU、記憶體、重新啟動次數」。也會建立面板。",
+        "description": "從主題建立儀表板與面板。",
         "prompt": "協助我建立儀表板或面板"
       },
       "alert": {
         "title": "建立警示",
-        "description": "閾值或排程警示，以及擷取階段的 VRL 管線。",
+        "description": "警示與擷取時 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
     },
@@ -11794,7 +11829,7 @@
       }
     },
     "dismiss": {
-      "button": "忽略…",
+      "button": "略過",
       "title": "忽略 {alert} 上的發現項目",
       "alertFallback": "此警示",
       "scopeUntil": "在 {org} 中對所有人隱藏，直到 {date}；若屆時仍失敗，會再次顯示。將記錄您的姓名與原因。可從「已忽略」復原。",
@@ -12346,7 +12381,7 @@
       "streamNameInvalid": "警示 - {index}: 串流名稱是必填欄位，必須存在於串流清單中，且必須是有效的字串。",
       "destinationsArray": "警示 - {index}：目標必須是陣列。",
       "enabledBoolean": "警示 - {index}: 啟用值應為布林值。",
-      "tzOffsetNumber": "警示 - {index}: 時區偏移量應為數字。",
+      "tzOffsetNumber": "警示 - {index}：時區偏移應為介於 -1439 到 1439 之間的整數分鐘。",
       "timezoneRequiredForCron": "Alert - {index}: 當頻率類型為 'cron' 時，需要時區。",
       "destinationNotExist": "警示 - {index}：「{destination}」目標不存在",
       "createSuccess": "Alert - {index}: \"{name}\" 建立成功\n注意：請從 JSON 檔案中移除已建立的警示物件 {name}",
@@ -12369,12 +12404,13 @@
       "promqlRequired": "警示 - {index}：當類型為 'promql' 時，應提供 PromQL。",
       "vrlFunctionString": "警示 - {index}：VRL 函式應為字串或 null。",
       "multiTimeRangeEmpty": "警示 - {index}：多重時間範圍應為空陣列或 null。",
+      "queryConditionRequired": "警示 - {index}：查詢條件為必填。",
       "triggerConditionRequired": "警示 - {index}：觸發條件為必填。",
       "periodPositiveNumber": "警示 - {index}：期間應為大於 0 的正數，且必須是數字。",
       "triggerOperatorInvalid": "警示 - {index}：運算子應為下列之一：'=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'。",
       "frequencyPositiveNumber": "警示 - {index}：頻率應為大於 0 的正數，且必須是數字。",
       "cronExpressionString": "警示 - {index}：Cron 表達式應為字串。",
-      "thresholdPositiveNumber": "警示 - {index}：閾值應為大於 0 的正數，且必須是數字。",
+      "thresholdWholeNumber": "警示 - {index}：閾值應為整數。",
       "silenceNonNegativeNumber": "警示 - {index}：冷卻時間應大於或等於 0，且必須為數字。",
       "frequencyTypeInvalid": "警示 - {index}：頻率類型必須是 'minutes' 或 'cron'，且應為字串。",
       "cronExpressionInvalid": "警示 - {index}：Cron 表達式應為有效的 cron 表達式。"
@@ -12561,6 +12597,7 @@
       "pendingPeriodNonNegative": "等待期間應大於或等於 0",
       "periodPositive": "週期應大於 0",
       "thresholdPositive": "閾值應大於 0",
+      "thresholdInteger": "閾值必須是整數",
       "frequencyPositive": "頻率應大於 0",
       "aggregationColumnRequired": "使用彙總函數時需要指定欄位。",
       "minimumOneDay": "最少 1 天",
@@ -12582,7 +12619,11 @@
       "conditionIncomplete": "查詢條件 {index} 必須包含欄位、運算子和值",
       "invalidOperatorInCondition": "條件 {index} 中的運算子 \"{operator}\" 無效",
       "ignoreCaseBoolean": "條件 {index} 中的 ignore_case 必須為布林值",
-      "invalidConditionsFormat": "無效的條件格式。必須使用 items 陣列或 or/and 陣列",
+      "invalidConditionsFormat": "無效的條件格式。請使用 filterType 為 \"group\"、logicalOperator 為 AND 或 OR 且包含 conditions 陣列的群組，或 items 陣列，或 or/and 陣列",
+      "invalidConditionGroup": "條件 {index} 必須是 filterType 為 \"condition\" 的條件，或是 filterType 為 \"group\"、logicalOperator 為 AND 或 OR 且包含 conditions 陣列的群組",
+      "conditionLogicalOperator": "條件 {index} 的 logicalOperator 必須是 AND 或 OR",
+      "caseInsensitiveBoolean": "條件 {index} 中的 case_insensitive 必須是布林值",
+      "invalidConditionValue": "條件 {index} 含有運算子 \"{operator}\" 無法使用的值",
       "multiTimeRangeEmpty": "多時間範圍應為空陣列或 null",
       "sqlQueryRequired": "需要 SQL 查詢",
       "selectAllNotAllowed": "不允許選取所有欄位。請明確指定欄位",
@@ -12642,6 +12683,7 @@
     "edit": "編輯",
     "clone": "複製警示",
     "search": "搜尋警示",
+    "tagFilter": "依標籤篩選",
     "name": "名稱",
     "addConditions": "新增條件",
     "addCondition": "新增條件",
@@ -12960,6 +13002,8 @@
       "loadingCorrelatedTraces": "正在載入相關聯的追蹤...",
       "disambiguationChangedMessage": "服務探索設定（消歧欄位）在此事件建立後已變更。",
       "noActivityYet": "尚無活動",
+      "noActiveDescription": "此組織中的每個事件皆已解決。選擇「已解決」或「全部」即可查看。",
+      "noActiveLoadedDescription": "最新的 {count} 個事件皆已解決。選擇「已解決」或「全部」即可查看。",
       "eventsAndCommentsAppearHere": "事件和留言會顯示在這裡",
       "scrollToTop": "捲動至頂端",
       "scrollToBottom": "捲動至底部",
@@ -13079,9 +13123,9 @@
       "rawPayloadError": "無法載入此警示的原始承載",
       "externalSourceTooltip": "由外部警示來源觸發",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "維度",
-      "correlatedBySemanticGroups": "維度",
-      "correlatedByAlertId": "警示 ID",
+      "correlatedByServiceDiscovery": "相同服務",
+      "correlatedBySemanticGroups": "共用標籤",
+      "correlatedByAlertId": "相同警示",
       "errorLoading": "載入事件失敗",
       "statusUpdated": "事件狀態已更新",
       "statusUpdateFailed": "更新事件狀態失敗",
@@ -13445,7 +13489,14 @@
         "justNow": "剛剛",
         "minuteAgo": "{count} 分鐘前 | {count} 分鐘前",
         "hourAgo": "{count} 小時前 | {count} 小時前",
-        "dayAgo": "{count} 天前 | {count} 天前"
+        "dayAgo": "{count} 天前 | {count} 天前",
+        "runSteps": "{badge} · {count} 個步驟 | {badge} · {count} 個步驟",
+        "runAnalyzed": "已分析事件",
+        "runAnalyzedAgain": "已重新分析事件",
+        "runAnalyzing": "正在分析事件",
+        "runReplaced": "已被較新的分析取代",
+        "showSteps": "顯示步驟",
+        "hideSteps": "隱藏步驟"
       },
       "byAssistant": "事件分析 · 由 {product} 提供",
       "rcaLight": {
@@ -13726,6 +13777,7 @@
         "tipRecovery": "復原時也會通知",
         "viewLogs": "檢視日誌",
         "logsRange": "日誌從 {from} 到 {to}",
+        "whatChangedRange": "告警時間窗 {from} 至 {to} 與 {baselineFrom} 至 {from} 比較",
         "aggregate": {
           "avg": "{field} 的平均值",
           "min": "{field} 的最低值",
@@ -13739,7 +13791,12 @@
       "liveQuietSome": "{quiet} / {total} 個警示目前靜默中 | {quiet} / {total} 個警示目前靜默中",
       "linkedCase": "已連結案件 | {n} 個已連結案件",
       "linkedCaseUnavailable": "案件無法使用",
-      "linkedCaseTip": "由 {n} 個安全案件升級而來"
+      "linkedCaseTip": "由 {n} 個安全案件升級而來",
+      "correlatedByFinding": "AutoObserve 發現",
+      "triggerLabel": "{key}：{value}",
+      "triggerLabelKey": "{key}：",
+      "findingStreamType": "串流類型",
+      "findingStreamName": "串流名稱"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14291,14 +14348,6 @@
       "servicenowAssignmentGroupHelp": "要指派事件的群組（例如：IT 營運團隊）",
       "servicenowResolutionCode": "解決代碼 (選填)",
       "servicenowResolutionCodeHelp": "必須符合您 ServiceNow 執行個體上的有效解決代碼。當 OpenObserve 解決事件時使用。預設為 Solved (Permanently)。",
-      "servicenowSignIn": "OpenObserve 如何登入",
-      "servicenowSignInBasic": "使用者名稱與密碼",
-      "servicenowSignInApiKey": "API 金鑰",
-      "servicenowPickSecret": "選擇密鑰",
-      "servicenowSecretHelp": "從「密鑰與變數」中選擇密鑰。其值不會在此顯示。",
-      "servicenowSecretRequired": "請選擇密鑰。",
-      "servicenowUsernameColon": "使用者名稱不能包含冒號 (:)。",
-      "servicenowPlainPassword": "密碼會以純文字儲存。請選擇密鑰來保護它。",
       "usernameRequired": "使用者名稱為必填",
       "passwordRequired": "密碼為必填",
       "emailRecipients": "收件人電子郵件地址",
@@ -14347,8 +14396,7 @@
       "jiraLabelsMissing": "Labels 欄位未出現在 {project} 中 {issueType} 的建立畫面上。OpenObserve 需要它來尋找其工單。請您的 Jira 管理員加入。",
       "jiraBehavior": "復原時會新增留言，不會關閉工單。",
       "jiraTestCreated": "已建立 {key}。您可以在 Jira 中刪除它。",
-      "jiraOpenIssue": "在 Jira 中開啟",
-      "jiraSetupNeedsLiteralToken": "未執行：設定需要手動輸入的權杖。請使用手動輸入的權杖執行設定，再將該權杖切換為密鑰。{code}"
+      "jiraOpenIssue": "在 Jira 中開啟"
     },
     "lastRun": "上次執行：{time}",
     "retryTraining": "重新訓練模型並重新執行偵測",
@@ -14403,6 +14451,8 @@
       "sqlValidationRequestFailed": "驗證 SQL 查詢時發生錯誤。請檢查查詢後重試。",
       "alertUpdated": "警示已成功更新。",
       "alertUpdatedNoDestination": "警示已更新，但未設定目標。",
+      "editConflict": "此警示自上一個開啟後已遭到變更。請重新載入以查看最新版本；您在此處尚未儲存的編輯將會遺失。",
+      "reloadAlert": "重新載入",
       "alertSaved": "警示已成功儲存。",
       "alertSavedNoDestination": "警示已儲存，但未設定目標。",
       "cloneAnomalyFailed": "複製異常偵測失敗",
@@ -14659,11 +14709,13 @@
         "orderByStripped": "已移除 ORDER BY — 排序對警示評估沒有影響。",
         "histogramNotSupported": "此查詢會將結果依時間分桶，警示無法評估。請改從儀表板面板建立警示。",
         "convertedToSql": "您的篩選器已轉換為 SQL，因為它使用了條件建立器無法表示的表達式。",
+        "selectStarInSql": "此查詢選取了所有欄位（SELECT *），警示無法儲存此查詢。請選取您要警示的欄位或計數。",
         "joinSingleStream": "此查詢讀取多個資料流；警示將附加至「{stream}」。",
         "broadMatch": "此警示會比對資料流中的每筆記錄。除非這正是您想要的，否則請新增篩選器。",
         "noResults": "您的查詢未傳回任何結果 — 警示只會在符合的資料出現時觸發。",
         "savedFunctionCopied": "函式主體已複製到警示中。之後對已儲存函式的編輯不會套用至該警示。",
-        "unsupportedPanelType": "\"{type}\" 面板類型沒有可警示的列數；請在儲存前檢查查詢。",
+        "panelVariablesFixed": "儀表板變數 {variables} 已替換為其目前的值。警示會保留這些值，不會跟隨儀表板後續的變更。",
+        "unsupportedPanelType": "{type} 面板沒有可供警示的資料列計數；儲存前請先檢查查詢。",
         "unresolvedQuery": "查詢無法解析為警示可執行的內容。",
         "noStream": "未選取任何串流，因此沒有可警示的項目。",
         "emptyQuery": "沒有可用於建立警示的查詢。",
@@ -15404,7 +15456,12 @@
     "siemDetection": {
       "notice": "此警示是安全偵測。其查詢由 Sigma 規則編譯而成，因此規則、串流與排程需在安全模組中編輯，以確保規則與查詢保持一致。",
       "open": "在安全模組中編輯"
-    }
+    },
+    "noAlertsThisFolder": "此資料夾中沒有警示",
+    "noAlertsThisFolderDescription": "此資料夾尚無警示。搜尋所有資料夾，或清除篩選條件以在此新增警示。",
+    "noAlertsThisFolderAddDescription": "此資料夾尚無警示。搜尋所有資料夾，或在此新增警示。",
+    "searchAllFoldersAction": "搜尋所有資料夾",
+    "tileNoAlerts": "這裡沒有可計數的警示"
   },
   "alert_dependencies": {
     "actionOpen": "開啟",
@@ -16498,6 +16555,8 @@
           "traces": "追蹤",
           "noLogsStream": "服務 {service} 沒有日誌串流",
           "noTracesStream": "服務 {service} 沒有追蹤串流",
+          "noLogsStreamFound": "找不到日誌串流",
+          "noTracesStreamFound": "找不到追蹤串流",
           "noServiceField": "此串流中沒有服務欄位",
           "notApplied": "未套用：{labels}（此串流中沒有相符的欄位）",
           "service": "服務"
@@ -17880,8 +17939,7 @@
       "sectionDesc": "查看誰使用 SSO 以及如何登入，撤銷已離開使用者的登入方式，並修正失敗的登入。",
       "droppedAttempts": "{count} 次較舊的嘗試未顯示 (上限 {limit}) | {count} 次較舊的嘗試未顯示 (上限 {limit})",
       "verifiedByDns": "已透過 DNS 記錄驗證"
-    },
-    "autobotDesc": "權限、對話分享，以及模型可查看的內容"
+    }
   },
   "reports": {
     "history": {
@@ -18185,7 +18243,6 @@
     },
     "sqlMode": {
       "actionUnavailable": "SQL 模式尚不支援",
-      "drillDownDisabled": "SQL 模式下無法向下鑽取",
       "putConditionInWhere": "在 SQL 模式下，請將條件放入 WHERE 子句中",
       "oneStatement": "只能執行一個陳述式。請移除分號後的文字。",
       "rowsCount": "{count} 列 | {count} 列",
@@ -18310,70 +18367,11 @@
         "count": "{count} 個 Span 已選取 | {count} 個 Span 已選取",
         "range": "{band} · {window}",
         "filter": "篩選至選取範圍",
-        "drillDown": "向下鑽取",
+        "compare": "比較選取範圍",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "熱區圖選取 · {count} 個 Span | 熱區圖選取 · {count} 個 Span",
         "clear": "清除選取"
       }
-    },
-    "comparison": {
-      "baselineOutside": "範圍其餘部分",
-      "baselineBefore": "選取範圍之前",
-      "sampleNote": "選取項目：{selection} · 基準：{baseline}",
-      "sampleNoteAll": "全部 {count} 個 Span | 全部 {count} 個 Span",
-      "sampleCapped": "已取樣 {sampled}，共 {total} 個 Span",
-      "noiseNote": "差異低於 {pts} 個百分點即屬於取樣雜訊",
-      "loading": "正在取樣 Span…",
-      "loadFailed": "無法載入向下鑽取",
-      "sampleOverflow": "取樣結果與 Span 數量不符，例如因為資料延遲送達。請重試以重新計數。",
-      "baselineCapped": "基準限制為 {range}，選取項目前後最多 3 小時",
-      "baselineLimited": "由於此串流的 {hours} 小時查詢限制，基準限制為 {range}",
-      "rangeClamped": "伺服器縮短了時間範圍，因此向下鑽取結果將不完整",
-      "rangeTooLong": "選取範圍超過此串流的 {hours} 小時查詢限制",
-      "presetRangeTooLong": "時間範圍超過此串流的 {hours} 小時查詢上限",
-      "retry": "重試",
-      "noSelectionTitle": "選取要比較的 Span",
-      "noSelectionBody": "請返回並在持續時間熱區圖上框選區域，或在錯誤或速率圖表上刷選。",
-      "emptySelection": "選取項目中沒有 Span",
-      "emptyBaseline": "沒有基準 Span",
-      "emptyBaselineHint": "沒有項目符合此基準。請改試 {mode}。",
-      "scorePts": "Δ {pts} 個百分點",
-      "presentIn": "出現在 {pct} 的選取項目中",
-      "filterTo": "篩選至此值",
-      "exclude": "排除此值",
-      "atLeast": "≥ {value}",
-      "below": "< {value}",
-      "selectionShare": "選取佔比 {pct}",
-      "baselineShare": "基準佔比 {pct}",
-      "noValue": "（無值）",
-      "emptyValue": "（空）",
-      "otherValues": "其他（{count} 個值） | 其他（{count} 個值）",
-      "showMore": "顯示另外 {count} 個欄位 | 顯示另外 {count} 個欄位",
-      "mostlyEmpty": "選取項目中大多為空（{count}）",
-      "highCardinality": "高基數欄位（{count}）",
-      "distinctInSample": "取樣中有 {count} 個相異值 | 取樣中有 {count} 個相異值",
-      "constantFields": "{count} 個欄位在各處都是單一值 | {count} 個欄位在各處都是單一值",
-      "excludedFields": "未比較：{fields}",
-      "summaryErrors": "錯誤 · {window}",
-      "summaryBand": "{window} · {band}"
-    },
-    "drillDownBackTarget": "結果",
-    "drillDownPanel": {
-      "counts": "{selected} 對比 {baseline}",
-      "selectedTraces": "{count} 個已選取追蹤 | {count} 個已選取追蹤",
-      "baselineTraces": "{count} 個基準追蹤 | {count} 個基準追蹤",
-      "selectedSpans": "{count} 個已選取 Span | {count} 個已選取 Span",
-      "baselineSpans": "{count} 個基準 Span | {count} 個基準 Span",
-      "baseline": "基準",
-      "presetsTitle": "或從預設項目開始",
-      "presetErrors": "錯誤對比其餘",
-      "presetSlowest": "最慢 10% 對比其餘",
-      "presetRecent": "近期對比較早",
-      "presetErrorsDesc": "發生錯誤的 Span 對比其他所有 Span",
-      "presetSlowestDesc": "達到或超過 p90 的 Span 對比更快的 Span",
-      "presetRecentDesc": "時間範圍的後半段對比前半段",
-      "presetEmpty": "此範圍內沒有可排序的 Span 持續時間",
-      "presetNoMatch": "該預設項目在此範圍內找不到可比較的 Span"
     },
     "metrics": {
       "perSecond": {
@@ -18720,7 +18718,6 @@
       }
     },
     "spansTab": "Span",
-    "drillDown": "深入探查",
     "backToResults": "返回結果",
     "redMetrics": "RED 指標",
     "tracesTab": "追蹤",
@@ -18820,6 +18817,7 @@
       "compareEntryHint": "並排比較此代理程式的兩個版本",
       "failedToLoad": "載入深入解析失敗",
       "retry": "重試",
+      "cancelledDescription": "未載入任何結果。重新整理以載入洞察。",
       "noAgentsInRange": "此範圍內無代理",
       "noAgentsDescription": "在選取的時間視窗中未偵測到任何 GenAI 代理。請嘗試更寬的範圍、切換至串流標籤，或在設定中設定代理對應。",
       "viewByStream": "依串流檢視",
@@ -18870,8 +18868,6 @@
       "durationRange": "持續時間：{start} – {end}",
       "statusError": "狀態：錯誤",
       "noCorrelatedStreams": "找不到相關串流。",
-      "serviceIdentityMissing": "此服務在所選時間範圍內沒有 Span，也沒有探索到位置，因此找不到其相關資料。",
-      "latestSpanFailed": "無法讀取此服務最新的 Span。",
       "enterpriseFeature": "服務發現是企業版功能。",
       "failedToLoadStreams": "載入服務串流失敗。",
       "errors": "錯誤",
@@ -18900,6 +18896,7 @@
       "spans": "Span",
       "spansTooltip": "此時間範圍內此服務的每個 Span，不僅限於傳入請求，因此可能超過服務目錄中的請求數。",
       "metricsLoadFailed": "無法載入此服務的關聯指標。{reason}",
+      "relatedLogsFailed": "找不到此服務的相關日誌。{reason}",
       "noResourceRecorded": "此服務在此時間範圍內的 Span 未記錄 {resource}。",
       "resourceLoadFailed": "無法為此服務載入 {resource}。{reason}",
       "noVersionTraffic": "此服務在此串流中的 Span 未記錄版本，因此沒有可依版本拆分的流量。"
@@ -19156,7 +19153,8 @@
         "stream": "串流",
         "time": "時間範圍"
       }
-    }
+    },
+    "drillDownShowSpans": "顯示 Span"
   },
   "aiToolset": {
     "header": "AI 工具集",
@@ -19289,12 +19287,6 @@
     "resynced": "已將 {count} 項更新傳送到其他區域",
     "resyncFailed": "無法重新同步 AI 設定",
     "skillContent": "技能定義 (Markdown)",
-    "secrets": {
-      "automationLabel": "允許自動化（根本原因分析、事件觸發）",
-      "automationAudit": "每次自動化執行都會寫入一個 {event} 稽核事件。",
-      "automationNeedsManage": "需要對本工具組中的每個密鑰具備管理權限（缺少：{names}）。",
-      "headerPicker": "將密鑰插入標頭 {index}"
-    },
     "mcpUrlInvalid": "端點 URL 必須是有效的 http:// 或 https:// URL"
   },
   "cipherKey": {
@@ -19499,6 +19491,14 @@
     "current": "目前",
     "proposed": "建議",
     "correlatedBy": "關聯依據：",
+    "showingEverywhere": "顯示所有名為 {service} 的項目，無論在何處執行。",
+    "showingInPlaces": "顯示 {service} 於 {count} 個 {kind}：{names}。",
+    "placesAndMore": "{names} 以及另外 {count} 個",
+    "place": "位置",
+    "choosePlace": "選擇一個",
+    "allPlaces": "全部 {count} 個 {kind}",
+    "showAllPlaces": "顯示所有 {kind}",
+    "nothingInPlace": "在 {name} 中找不到相關內容。",
     "viewBy": "檢視依據：",
     "other": "其他",
     "unstableDimensionTooltip": "此維度不穩定，可能產生不可靠的關聯。",
@@ -19542,6 +19542,8 @@
     "metricsError": "無法載入指標",
     "metricsErrorDetails": "擷取指標資料時發生錯誤。請重試。",
     "noMetricsDescription": "請從側邊欄選擇指標以檢視圖表。",
+    "noMetricStreams": "找不到指標串流",
+    "checkingMetricData": "正在檢查資料",
     "noMetricStreamsForService": "找不到 {service} 的指標串流",
     "noMetricStreamsForServiceDescription": "當指標串流回報相同的服務與維度時，指標會顯示在這裡。",
     "dimensionBasedCorrelation": "基於維度的關聯",
@@ -19591,6 +19593,7 @@
       "proposed": "建議"
     },
     "noMetricStreamsFor": "找不到此 {kind} 的指標串流",
+    "correlatedStreams": "關聯串流",
     "correlatedStreamsFor": "相關串流 - {service}",
     "metricsDashboardDescription": "與服務 {service} 相關聯的串流",
     "logsDashboardDescription": "與服務 {service} 相關聯的日誌",
@@ -20388,7 +20391,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "多個",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failingScores": "未通過的評分",
+        "failingCount": "{count} 項未通過",
+        "failingScoresLabel": "{count} 個未通過評分：{names} | {count} 個未通過評分：{names}",
+        "openEvaluator": "開啟評估器追蹤",
+        "openNamedEvaluator": "開啟 {name} 的評估器追蹤"
       },
       "inQueue": {
         "none": "未加入佇列",
@@ -20927,6 +20937,7 @@
     "datasets": {
       "searchPlaceholder": "搜尋資料集...",
       "newButton": "新增資料集",
+      "importButton": "匯入資料集",
       "loadError": "載入資料集失敗",
       "columns": {
         "name": "名稱",
@@ -20950,10 +20961,19 @@
       "deleteMessage": "要刪除 {name} 資料集及其所有項目嗎？此操作無法復原。",
       "deleteSuccess": "資料集已刪除",
       "deleteError": "刪除資料集失敗",
+      "import": {
+        "title": "匯入資料集",
+        "submit": "匯入",
+        "itemsError": "資料集已建立，但 CSV 匯入失敗。請使用「匯入項目」重試。",
+        "errors": {
+          "file": "請選擇要匯入的 CSV 檔案"
+        }
+      },
       "create": {
         "title": "新增資料集",
         "errors": {
-          "name": "名稱為必填"
+          "name": "名稱為必填",
+          "nameInUse": "已有其他資料集使用此名稱"
         },
         "nameLabel": "名稱",
         "namePlaceholder": "例如：支援回覆品質",
@@ -22779,7 +22799,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "不支援視覺化的 Select * 查詢。",
-      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次"
+      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次",
+      "histogramQueryUnavailable": "尚無法新增此圖表。請切換至日誌、執行搜尋，然後從視覺化中新增。"
     },
     "buildQueryPage": {
       "validationErrors": "存在一些錯誤，請修正後再試一次",
@@ -22887,7 +22908,7 @@
       "noFunctionDefinition": "未找到函數定義。",
       "noStreamSaveView": "沒有可用的串流來儲存檢視。",
       "viewAppliedSuccess": "{name} 檢視已成功應用。",
-      "viewAppliedRangeShortened": "{name} 檢視已套用。時間範圍已縮短為已儲存範圍的最後 {hours} 小時，也就是此串流的查詢範圍上限。",
+      "viewAppliedRangeShortened": "{name} 檢視已套用。時間範圍已縮短為已儲存範圍的最後 {hours} 小時，此為此串流允許的查詢範圍上限。 | {name} 檢視已套用。時間範圍已縮短為已儲存範圍的最後 {hours} 小時，此為此串流允許的查詢範圍上限。",
       "errorApplyingSavedView": "應用已儲存檢視時出錯。",
       "provideValidViewName": "請提供有效的檢視名稱。",
       "errorSavingView": "儲存檢視時出錯：{e}",
@@ -27388,7 +27409,7 @@
       "containerUnknown": "未知",
       "containerTip": "{name} · {state} · 重啟 {restarts} 次 · {image}",
       "viewMap": "地圖",
-      "viewDependencies": "相依性",
+      "viewDependencies": "eBPF 流量",
       "viewNodes": "節點",
       "viewPods": "Pod",
       "viewDeployments": "Deployment",
@@ -27700,7 +27721,7 @@
       "drawerRevisions": "部署修訂版本",
       "drawerJobs": "工作",
       "mapTitle": "地圖",
-      "depsTitle": "相依性",
+      "depsTitle": "eBPF 流量",
       "depsCount": "{count} 個連線 | {count} 個連線",
       "depsSearch": "搜尋工作負載",
       "depsShowSystem": "系統命名空間",
@@ -31245,7 +31266,9 @@
         "analyzed": "分析完成",
         "analysisFailed": "分析已停止",
         "by": "由 {user}",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完成 · {count} 次執行 | 分析完成 · {count} 次執行",
+        "runsFirstLast": "首次於 {first}，最後於 {last}"
       },
       "unfold": {
         "back": "重新傳送資料",
@@ -31285,7 +31308,8 @@
         "irregular": "{stream} 變動過於不規則，無法計算平時水準。",
         "noData": "AutoObserve 尚無 {stream} 的歷史資料，因此它沒有平時水準。",
         "approximate": "平時水準為近似值：部分歷史資料缺失。"
-      }
+      },
+      "copyId": "複製 ID"
     }
   },
   "autoobserveLive": {
@@ -31455,7 +31479,8 @@
         "alertNotifyFailedNoCounts": "{monitor} 已觸發，且其通知失敗。",
         "alertStreamGone": "{monitor} 持續失敗，因為其串流不存在",
         "alertFieldGone": "{monitor} 持續失敗，因為它使用的欄位不存在",
-        "other": "我發現了一些這個頁面尚無法顯示的內容"
+        "other": "我發現了一些這個頁面尚無法顯示的內容",
+        "quotedName": "「{name}」"
       },
       "detail": {
         "cell": "{check}：{state}",
@@ -31470,7 +31495,7 @@
       "neverFired": "從未觸發",
       "lastFired": "上次觸發：{time}",
       "accept": "接受",
-      "dismiss": "略過…",
+      "dismiss": "略過",
       "accepted": "已在此預覽中接受；未傳送任何內容",
       "dismissed": "已在此預覽中略過；未傳送任何內容",
       "loading": "正在載入建議",
@@ -34463,7 +34488,7 @@
     "actions": {
       "openInLogs": "在日誌中開啟",
       "openInCalibration": "在警示校準中開啟",
-      "dismiss": "忽略…"
+      "dismiss": "略過"
     },
     "note": {
       "reviewQuery": "開啟警示編輯器並定位至查詢。在您儲存前，不會儲存任何內容。",
@@ -34763,7 +34788,7 @@
       "openInCalibration": "在警示校準中開啟",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "詢問管理員",
-      "dismiss": "忽略…",
+      "dismiss": "略過",
       "markIntendedReport": "標記為預期報表",
       "reviewAndMarkIntendedReports": "檢閱並標記為預期報表",
       "undo": "復原",
@@ -35816,6 +35841,7 @@
     "offline": "目前離線，仍可查看最近瀏覽。",
     "sourceUnavailable": "此資源類型目前無法使用",
     "emptyHelp": "輸入名稱或 ID 搜尋資源",
+    "askAutobot": "詢問 @:{'brand.autobot'}：{question}",
     "globalShortcut": "開啟全域搜尋",
     "trigger": "搜尋或跳至…",
     "allTypes": "全部",
@@ -35940,6 +35966,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一組工具集，可將 AutoResolve 連接到系統（例如叢集或程式碼託管平台），讓它能讀取該系統並進行變更。",
       "docs": "工具集如何運作",
+      "addToolset": "新增工具集",
       "chooseOne": "請至少選擇一個 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "沒有您可使用的 MCP。請向管理員要求在 IAM › 角色 中取得存取權。",
@@ -36345,6 +36372,8 @@
   "autoInvestigate": {
     "greeting": "我們要調查什麼？",
     "greetingNamed": "{name}，我們要調查什麼？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "我是 {product}。我能將警示、事件或錯誤激增，透過您的日誌、追蹤與指標追溯回根本原因。",
     "placeholder": "描述發生了什麼問題，或貼上警示或事件連結",
     "cards": {
       "whyAlertFired": {
@@ -36392,6 +36421,8 @@
       "undoUnconfirmed": "已送出復原，但無法確認結果。",
       "undoing": "正在復原…",
       "undone": "已復原 · {name} 已還原",
+      "undoneCreate": "已復原 · {name} 已刪除",
+      "undoneMark": "已復原",
       "you": "你"
     },
     "announce": {
@@ -36542,8 +36573,19 @@
         "tool": "一律允許 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之後",
+        "disabled": "已停用",
+        "enabled": "已啟用",
+        "gone": "將從 {org} 中為所有人刪除；無法復原",
+        "goneNoOrg": "將為所有人刪除；無法復原",
+        "now": "目前",
+        "object": "{entity} {name}",
+        "what": "對象"
+      },
       "verb": {
         "create": "建立 {entity}",
+        "delete": "刪除 {entity}",
         "pause": "暫停 {entity}",
         "resume": "繼續 {entity}",
         "update": "更新 {entity}"
@@ -36680,9 +36722,10 @@
     },
     "claim": {
       "name": "證據 {n}，{step}",
-      "notAvailable": "此檢視中無法取得證據",
-      "citation": "引用 {n}，查詢 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "來源 {n}：{title}",
+      "sourceRange": "來源 {from} 至 {to}",
+      "sources": "來源",
+      "sourcesCount": "來源（{count}）"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",
@@ -36711,7 +36754,9 @@
           "dashboards": "儀表板",
           "pipelines": "管線",
           "streams": "串流",
-          "agents": "代理"
+          "agents": "代理",
+          "page": "本頁",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "警示",
@@ -36719,7 +36764,6 @@
           "pipelines": "管線",
           "streams": "串流"
         },
-        "noAccess": "無權存取 {kind}",
         "optionName": "{group}，{label}",
         "pageTime": "頁面時間",
         "retry": "無法載入 {kind} · 重試",
@@ -36765,6 +36809,8 @@
       "followUpAt": "提出後續問題 · {'@'} 新增脈絡",
       "queued": "已排隊 {count} 則",
       "promptCap": "已達訊息上限 · {max} 個字元",
+      "promptCount": "{count} / {max} 個字元",
+      "promptOver": "超出 {over} 個字元。請縮短後再傳送。 | 超出 {over} 個字元。請縮短後再傳送。",
       "queuedEdit": "編輯",
       "steerPlaceholder": "引導此次執行",
       "strip": {
@@ -36785,8 +36831,11 @@
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
         "runningQueues": "回答進行中 · 按 Enter 排入佇列",
-        "escToStop": "再按一次 Esc 停止"
+        "escToStop": "再按一次 Esc 停止",
+        "editing": "正在編輯訊息 {n}"
       },
+      "editHelper": "正在編輯訊息 {n}。傳送會將其新增為新訊息，取消則會還原您的草稿。",
+      "queueLabel": "將訊息加入佇列",
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
       "queue": {
@@ -37020,6 +37069,7 @@
       "addLogRow": "將日誌列加入對話",
       "addPanel": "將面板加入對話",
       "addPreviewRow": "將預覽列加入對話",
+      "addQuery": "將查詢加入聊天",
       "addRecord": "將日誌列加入對話",
       "addSeries": "將序列加入對話",
       "addSpan": "將 Span 加入對話",
@@ -37072,6 +37122,7 @@
       "title": {
         "dependency": "相依性 · {name}",
         "emptyResult": "無結果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "設定資料擷取",
         "setUpTracing": "設定追蹤"
       },
@@ -37514,7 +37565,7 @@
       "announceFailed": "回答失敗：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就緒：{title}。",
-      "announceWorkingElsewhere": "正在另一個分頁中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一個工作階段中回答：{title}。",
       "answeringName": "{product}，回答中",
       "answeringNameOpen": "{product}，回答中，已開啟",
       "enterpriseName": "{product}，企業版與雲端功能",
@@ -37591,7 +37642,7 @@
       "deleted": "對話已刪除",
       "details": "詳細資料",
       "download": "下載",
-      "exportMarkdown": "匯出 Markdown",
+      "downloadAs": "下載 {format}",
       "downloadAll": "下載全部",
       "downloadFailed": "無法產生下載檔案",
       "downloaded": "已下載",
@@ -37791,6 +37842,7 @@
       "firstVersion": "這是最初版本",
       "imageRemoved": "已移除來自外部網站的圖片",
       "latestVersion": "這是最新版本",
+      "loadingAnswer": "正在載入回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一個版本",
@@ -37798,6 +37850,8 @@
       "openImage": "開啟圖片 {name}",
       "previousVersion": "上一個版本",
       "regenerate": "重新生成",
+      "showLess": "顯示較少",
+      "showMore": "顯示更多",
       "tableName": "表格",
       "versionName": "第 {n} 版，共 {count} 版",
       "versionOf": "{n} / {count}",
@@ -37814,7 +37868,18 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "無法為此對話建立分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有幫助",
+      "notHelpful": "沒有幫助",
+      "notHelpfulBecause": "沒有幫助：{reason}",
+      "whatWentWrong": "哪裡出了問題？",
+      "feedbackFailed": "無法儲存你的意見回饋，請再試一次。",
+      "feedbackReason": {
+        "wrongData": "資料錯誤",
+        "wrongQuery": "查詢錯誤",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37887,7 +37952,8 @@
       "run": "執行",
       "running": "執行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中開啟全部 {count} 項"
+      "openAll": "在 {explorer} 中開啟全部 {count} 項",
+      "openRange": "在 {explorer} 中開啟 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37903,46 +37969,9 @@
         "level": "模型可查看的內容",
         "levelAggregates": "結構描述與彙總",
         "levelRaw": "結構描述、彙總與原始資料列",
-        "levelRawDefault": "所有可存取的資料（預設）",
-        "levelSchema": "僅結構描述",
-        "levelStructureOnly": "僅限串流結構",
-        "levelStructureAndSummaries": "結構與摘要",
-        "title": "傳送給模型的資料",
-        "description": "選擇模型可從每位成員可存取的資料中看到哪些內容。",
-        "aboutProvider": "答案由 {provider} 產生。",
-        "aboutRedaction": "敏感資料遮蔽規則會優先套用。",
-        "levelSchemaLine": "僅限串流與欄位名稱。",
-        "levelAggregatesLine": "包含計數與百分位數。",
-        "levelRawLine": "包含日誌資料列和 Span 屬性。",
-        "notice": "在代理程式更新以支援其他選項之前，模型可以看到個別記錄。",
-        "aboutProviderRedaction": "答案由 {provider} 產生。敏感資料遮蔽規則會優先套用。"
+        "levelSchema": "僅結構描述"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "您無權存取這些設定。",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "權限與對話分享",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "權限模式",
-        "tierRead": "唯讀",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "規劃模式",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "要求核准（預設）",
-        "tierActLine": "核准工具時可選擇單次、僅限此對話，或供未來對話使用。刪除操作一律需要核准。",
-        "tierNeedsAgent": "在代理程式更新以支援其他選項之前，會套用預設模式。",
-        "orgSharing": "在此組織中分享對話",
-        "orgSharingLine": "具備分享權限的成員可以與此組織中的其他人分享對話。",
-        "publicSharing": "公開對話連結",
-        "publicSharingLine": "具備分享權限的成員可以建立無需登入即可開啟對話的連結。",
-        "publicSharingDeploymentOff": "此部署已停用公開連結。",
-        "publicOff": {
-          "title": "要關閉公開連結嗎？",
-          "message": "{count} 個現有連結將停止運作。 | {count} 個現有連結將停止運作。",
-          "confirm": "關閉公開連結"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38002,6 +38031,7 @@
       "managerTitle": "共用連結",
       "never": "永不",
       "noStoredMessages": "此對話尚無已儲存的訊息，因此無法共用。",
+      "turnedOffForOrg": "你的組織已關閉此類連結。",
       "notSavedBlocked": "此對話的最新回答尚未儲存，因此還無法共用。",
       "nothingToShare": "請先傳送訊息",
       "offline": "您目前離線",
@@ -38104,8 +38134,8 @@
       "updated": "已更新，含新訊息"
     },
     "shell": {
-      "answeringElsewhere": "正在另一個分頁中回答",
-      "answeringElsewherePolling": "仍在另一個分頁中回答",
+      "answeringElsewhere": "正在另一個工作階段中回答",
+      "answeringElsewherePolling": "仍在另一個工作階段中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一個分頁中等待您的核准",
       "approvalNotAnswerableHere": "正在另一個分頁中等待您的核准",
@@ -38266,7 +38296,17 @@
       "streams": "{count} 個串流 | {count} 個串流",
       "summary": "{count} 個步驟 | {count} 個步驟",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列"
+      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列",
+      "work": {
+        "listed": "已列出串流",
+        "schema": "已讀取 {stream} 的結構",
+        "schemas": "已讀取 {count} 個結構 | 已讀取 {count} 個結構",
+        "queries": "已執行 {count} 個查詢 | 已執行 {count} 個查詢",
+        "commands": "已執行 {count} 個命令 | 已執行 {count} 個命令",
+        "changes": "已進行 {count} 項變更 | 已進行 {count} 項變更",
+        "tools": "已使用 {count} 個工具 | 已使用 {count} 個工具",
+        "failed": "{count} 個步驟失敗 | {count} 個步驟失敗"
+      }
     },
     "strip": {
       "review": "審查請求",
@@ -38274,7 +38314,6 @@
       "reviewLabel": "審查"
     },
     "thread": {
-      "delete": "刪除對話",
       "download": "下載",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38290,7 +38329,6 @@
       "windowsFull": "關閉一個對話以開始新的對話",
       "newChatTitle": "新對話",
       "notSaved": "未儲存",
-      "pin": "釘選",
       "rename": "重新命名",
       "renameFailed": "無法重新命名對話",
       "renameLabel": "對話標題",
@@ -38299,7 +38337,6 @@
       "thisChat": "此對話",
       "renaming": "重新命名中…",
       "titleCounter": "{count}/200",
-      "unpin": "取消釘選",
       "allChats": "所有對話",
       "moreChats": "還有 {count} 個",
       "noOtherChats": "尚無其他對話",
@@ -38418,7 +38455,7 @@
       "done": "完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他分頁中回答",
+      "elsewhere": "正在另一個工作階段中回答",
       "messageRestored": "您的訊息已還原",
       "moreRunning": "{label} 及其他 {count} 項",
       "noResponse": "已有 {n} 秒沒有回應",
@@ -38456,7 +38493,8 @@
       "dataAge": "資料來自 {age} 前",
       "rerun": "重新執行",
       "stoppedAfter": "已於 {n} 個步驟後停止，不完整 | 已於 {n} 個步驟後停止，不完整",
-      "stoppedIncomplete": "已停止，不完整"
+      "stoppedIncomplete": "已停止，不完整",
+      "stoppedElsewhere": "已從另一個工作階段停止"
     },
     "voice": {
       "allowTitle": "允許使用麥克風",
@@ -38506,9 +38544,11 @@
     "welcome": {
       "lastRange": "過去 {period}",
       "launcher": {
+        "fixedOff": "{agent}：{reason}",
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "輸入問題或附加圖片以提問",
         "askInWindow": "在浮動視窗中提問"
       },
@@ -38713,6 +38753,7 @@
       "summary": "摘要提示詞",
       "full": "完整對話",
       "generating": "正在產生摘要…",
+      "preparing": "正在準備對話…",
       "partial": "已摘要 {total} 輪中最近的 {used} 輪",
       "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
       "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
@@ -38741,7 +38782,8 @@
       "incident": "事件",
       "details": "詳細資料",
       "repeated": "×{count}",
-      "repeatedName": "連續 {count} 次"
+      "repeatedName": "連續 {count} 次",
+      "noSteps": "此回答沒有步驟"
     }
   },
   "llmObservability": {
@@ -39268,453 +39310,89 @@
       }
     }
   },
-  "secrets": {
-    "title": "密鑰與變數",
-    "navDesc": "目標、檢查與工具組依名稱使用的憑證與值",
-    "newSecret": "新增密鑰",
-    "newVariable": "新增變數",
-    "tabSecrets": "密鑰",
-    "tabVariables": "變數",
-    "backends": {
-      "title": "後端",
-      "connectBackend": "連接後端",
-      "emptyTitle": "將值保留在您自己的儲存區",
-      "emptyDesc": "OpenObserve 會儲存一個參照，並在需要時取得該值。不會複製任何內容。",
-      "providerHint": "在雲端身分可用之前使用靜態憑證",
-      "laterRelease": "將於後續版本推出",
-      "staticBadge": "靜態憑證",
-      "notSecret": "非密鑰",
-      "colProvider": "供應商",
-      "colSignIn": "登入",
-      "colStatus": "狀態",
-      "colSecrets": "密鑰",
-      "providers": {
-        "aws": "AWS Secrets Manager",
-        "gcp": "GCP Secret Manager",
-        "azure": "Azure Key Vault"
-      },
-      "status": {
-        "ready": "就緒",
-        "pending": "待測試"
-      },
-      "signIn": {
-        "accessKey": "存取金鑰",
-        "serviceAccountKey": "服務帳戶金鑰",
-        "clientSecret": "用戶端密鑰",
-        "identity": "OpenObserve 身分"
-      },
-      "partitions": {
-        "aws": "AWS",
-        "awsCn": "AWS 中國"
-      },
-      "clouds": {
-        "global": "全球",
-        "usGov": "美國政府",
-        "china": "中國"
-      },
-      "form": {
-        "connect": "連接 {provider}",
-        "name": "名稱",
-        "nameInvalid": "請使用小寫字母、數字、- 或 _（最多 128 個字元）。",
-        "signIn": "登入方式",
-        "region": "區域",
-        "regionInvalid": "請輸入 AWS 區域，例如 us-east-1。",
-        "partition": "分割區",
-        "account": "帳戶 ID",
-        "accountInvalid": "請輸入 12 位數的 AWS 帳戶 ID。",
-        "accessKeyId": "存取金鑰 ID",
-        "secretAccessKey": "私密存取金鑰",
-        "projectId": "專案 ID",
-        "keyFile": "服務帳戶金鑰",
-        "keyFilePlaceholder": "貼上金鑰檔案（JSON）",
-        "tenantId": "租用戶 ID",
-        "tenantHint": "GUID 或網域。",
-        "tenantInvalid": "請輸入租用戶 GUID 或網域名稱。",
-        "cloud": "雲端",
-        "clientId": "用戶端 ID",
-        "clientSecret": "用戶端密碼",
-        "vaultUrl": "保存庫 URL",
-        "vaultCloudMismatch": "此保存庫位於與所選不同的 Azure 雲端。azure_cloud_mismatch",
-        "credentialPlaceholder": "貼上金鑰",
-        "credentialRequired": "請輸入憑證。",
-        "credentialHint": "儲存時會加密，且不會再次顯示。",
-        "gcpTokenEndpointIgnored": "儲存時會加密，且不會再次顯示。金鑰的權杖端點會被忽略；OpenObserve 一律使用 Google 的端點。",
-        "prefixes": "允許的路徑前綴",
-        "prefixesHint": "OpenObserve 只能讀取這些前綴下的密鑰。",
-        "prefixRequired": "請至少新增一個前綴。",
-        "required": "必填。",
-        "saved": "已儲存 {name}。請執行「測試連線」：後端會在測試通過後開始提供服務。",
-        "failed": "無法儲存後端"
-      },
-      "test": {
-        "title": "測試連線",
-        "locator": "測試密鑰",
-        "locatorHint": "必須位於允許的前綴下。GCP：projects/…/secrets/…/versions/…；Azure：密鑰名稱。",
-        "run": "測試連線",
-        "passed": "已通過",
-        "failed": "失敗",
-        "servesAfter": "只會顯示結果代碼；絕不會顯示值。"
-      },
-      "identity": {
-        "title": "在您的帳戶中信任 OpenObserve",
-        "roles": "OpenObserve 角色",
-        "current": "目前",
-        "next": "下一個",
-        "externalId": "外部 ID",
-        "rotationPending": "待輪替。在所有後端都通過「測試連線」前，請同時信任這兩個角色。"
-      }
+  "drillDown": {
+    "atLeast": "≥ {value}",
+    "atMost": "≤ {value}",
+    "baseline": "基準線",
+    "baselineBefore": "所選之前",
+    "baselineCapped": "基準限制為 {range}，選取項目前後最多 3 小時",
+    "baselineMedian": "基準中位數 {value}",
+    "baselineRest": "範圍的其餘部分",
+    "binRange": "{from} – {to}",
+    "changeComparison": "變更比較",
+    "clearSelection": "清除選取範圍",
+    "collapseFields": "收合欄位",
+    "compare": "比較",
+    "compareCustom": "所選 vs 其餘",
+    "compareCustomInfo": "所選範圍內的列與基準比較",
+    "compareErrors": "錯誤與其餘",
+    "compareErrorsInfo": "錯誤列與所有其他列比較",
+    "compareErrorsRuleInfo": "錯誤列（{rule}）與所有其他列比較",
+    "compareFilter": "篩選條件與其餘",
+    "compareFilterInfo": "符合查詢的列與所有其他列比較",
+    "compareNone": "所有事件",
+    "compareNoneInfo": "各欄位在所有列中的值",
+    "compareNoneSpans": "所有 span",
+    "compareRecent": "最近 vs 較早",
+    "compareRecentInfo": "時間範圍後半段與前半段比較",
+    "compareSlow": "{field} > p90",
+    "compareSlowAny": "最慢的 10% 與其餘",
+    "compareSlowAnyInfo": "最慢的 10% 列與較快的 90% 比較",
+    "compareSlowInfo": "慢於 {field} 第 90 百分位的列，與較快的 90% 比較",
+    "compareWindow": "時間窗口與其餘",
+    "compareWindowInfo": "在直方圖上拖選的時間視窗內的列，與範圍內其餘部分比較",
+    "coverageInfo": "包含此欄位的列：{value}",
+    "coverageInfoCompared": "包含此欄位的列：選取範圍 {selection} · 基準線 {baseline}",
+    "differenceValue": "差異 {value}",
+    "dragToCompare": "拖曳以比較時間視窗",
+    "dragToSelect": "在直方圖上拖曳以選擇時間視窗",
+    "emptyValue": "(空)",
+    "expandFields": "展開欄位",
+    "fieldActions": "{field} 的操作",
+    "fieldEquals": "{field} = {value}",
+    "greaterThan": "> {value}",
+    "groupBy": "分組依據",
+    "histogram": "事件隨時間分佈",
+    "includeAll": "全部包含",
+    "lessThan": "< {value}",
+    "loadMore": "載入更多",
+    "median": "中位數 {value}",
+    "metricCoverageInfo": "欄位旁的百分比：包含該欄位的列占比",
+    "metricDifferenceInfo": "欄位旁的百分比：其值在「已選」與「基準」之間的差異程度",
+    "noBaselineRows": "沒有可比較的內容 — 所有列都符合所選內容",
+    "noErrors": "此時間範圍內沒有錯誤",
+    "noFields": "沒有可比較的欄位",
+    "noSelectionRows": "選取範圍中沒有列",
+    "noSlow": "此時間範圍內沒有慢的列",
+    "noValue": "(無值)",
+    "pair": "{selection} · {baseline}",
+    "patterns": "日誌模式",
+    "presetErrors": "錯誤",
+    "presetFilter": "此篩選條件",
+    "retryAnalysis": "重新執行分析",
+    "rowCount": "{count} 列 | {count} 列",
+    "rule": {
+      "everythingElse": "其餘全部",
+      "notMatching": "不相符",
+      "faster90": "較快的 90%",
+      "restOfRange": "範圍的其餘部分",
+      "beforeSelection": "選取之前：{range}",
+      "beforeRange": "範圍之前"
     },
-    "fgaOffBanner": "精細存取權限（OpenFGA）已關閉。只有組織管理員可以建立、使用或管理密鑰。",
-    "prescanBanner": "{count} 個取用者欄位含有從未繫結的密鑰或變數參照文字。在再次儲存之前會失敗。 | {count} 個取用者欄位含有從未繫結的密鑰或變數參照文字。在再次儲存之前會失敗。",
-    "prescanRow": "{type} {name} · {field} · {token}",
-    "view": "檢視",
-    "hide": "隱藏",
-    "searchPlaceholder": "依名稱搜尋",
-    "showDeleted": "顯示已刪除",
-    "emptyTitle": "尚無密鑰",
-    "emptyVariablesTitle": "尚無變數",
-    "emptyHiddenTitle": "沒有您可見的密鑰",
-    "emptyHiddenVariablesTitle": "沒有您可見的變數",
-    "emptyDescNoCreate": "您無權存取的密鑰與變數會隱藏。請向組織管理員要求存取權或建立授權。",
-    "emptyDesc": "儲存一次憑證，即可在目標、檢查與工具集中依名稱使用。值為唯寫：儲存後任何人都無法讀回，即使是管理員也一樣。",
-    "emptyDescFgaOff": "儲存一次憑證，即可在目標、檢查與工具集中依名稱使用。",
-    "sourceLocal": "本機",
-    "sourceExternal": "外部",
-    "sourceMixed": "本機與外部",
-    "external": {
-      "source": "值來源",
-      "backend": "後端",
-      "locator": "密鑰路徑",
-      "locatorHint": "後端儲存值的位置。必須位於後端允許的前綴之下。",
-      "version": "版本",
-      "latest": "最新",
-      "stage": "階段",
-      "versionId": "版本 ID",
-      "jsonKey": "JSON 鍵",
-      "jsonKeyHint": "留空以使用整個值。",
-      "backendRequired": "請選擇後端。",
-      "locatorRequired": "請輸入密鑰路徑。",
-      "versionRequired": "請輸入階段或版本 ID。"
-    },
-    "colName": "名稱",
-    "colAllowedFor": "允許用於",
-    "colValues": "值",
-    "colValue": "值",
-    "colHostPin": "主機綁定",
-    "colInUse": "使用中",
-    "colActions": "動作",
-    "orgEnv": "組織",
-    "envUnset": "{env} 未設定",
-    "consumerTypes": {
-      "alertDestination": "警示目標",
-      "pipelineDestination": "管線目標",
-      "syntheticsCheck": "合成監控檢查",
-      "aiToolset": "AI 工具集"
-    },
-    "allowedAll": {
-      "alertDestination": "所有警示目標",
-      "pipelineDestination": "所有管線目標",
-      "syntheticsCheck": "所有合成監控檢查",
-      "aiToolset": "所有 AI 工具集"
-    },
-    "allowedCount": {
-      "alertDestination": "{count} 個警示目標 | {count} 個警示目標",
-      "pipelineDestination": "{count} 個管線目標 | {count} 個管線目標",
-      "syntheticsCheck": "{count} 個合成監控檢查 | {count} 個合成監控檢查",
-      "aiToolset": "{count} 個 AI 工具集 | {count} 個 AI 工具集"
-    },
-    "badges": {
-      "notPinned": "未綁定 · 尚無法使用",
-      "legacyNoPin": "舊版 · 未綁定",
-      "anyHost": "任何主機",
-      "privateLocations": "私有位置",
-      "privateLocationsLegacy": "私有位置 · 舊版",
-      "deleted": "已刪除",
-      "conflict": "衝突",
-      "reason": "原因：{reason}"
-    },
-    "none": "無",
-    "drawer": {
-      "values": "值",
-      "policy": "可使用對象",
-      "usage": "使用情況",
-      "audit": "稽核",
-      "more": "更多操作",
-      "subtitleSecret": "密鑰 · id {id}",
-      "subtitleVariable": "變數 · id {id}",
-      "access": "存取權"
-    },
-    "values": {
-      "setBy": "已設定 · 更新於 {when}，由 {who}",
-      "setNoDetail": "已設定",
-      "usesOrg": "使用組織值",
-      "notSet": "未設定",
-      "replace": "取代",
-      "addValue": "新增值",
-      "setValue": "設定值",
-      "removeOverride": "移除覆寫",
-      "newOrgValue": "新的組織值",
-      "newEnvValue": "新的 {env} 值",
-      "typeNewValue": "輸入新值",
-      "writeOnlyHint": "唯寫。儲存後任何人都無法讀取，包括管理員。",
-      "valueRequired": "請輸入值",
-      "addOverride": "新增覆寫",
-      "pickEnv": "選擇環境",
-      "envHint": "僅合成監控檢查會使用環境值；其他取用者則使用組織值。",
-      "saved": "值已儲存。下次傳送時會使用此值。",
-      "saveFailed": "無法儲存值"
-    },
-    "policy": {
-      "modeAll": "此類型全部",
-      "modeSelected": "僅限所選",
-      "pickConsumers": "選擇取用者",
-      "consumerGone": "已刪除的取用者 ({id})",
-      "pickOneType": "請至少選擇一種取用者類型",
-      "pickOneConsumer": "請至少新增一個取用者，或允許此類型全部",
-      "hostPin": "主機固定",
-      "onlyTheseHosts": "僅限這些主機",
-      "allowAnyHost": "允許任何主機",
-      "hostsPlaceholder": "新增主機、host:port 或 *.suffix",
-      "hostsHint": "主機、host:port 或 *.suffix，透過 https（未指定時為連接埠 443）。不允許單獨使用 *。使用此密鑰的每個請求都必須以已固定的主機為目標。",
-      "hostsRequired": "請至少新增一個主機",
-      "hostInvalid": "主機不能是單獨的 *，也不能包含空格",
-      "reason": "原因",
-      "reasonHint": "會連同您的姓名和時間一起儲存，顯示在標記旁，並寫入稽核軌跡。",
-      "reasonRequired": "請提供原因",
-      "anyHostWarning": "取用者指向的任何主機都可能收到此密鑰。只有具管理存取權的人員可以設定此項或將其綁定至取用者，且此操作會受到稽核。",
-      "redirectsRefused": "無論主機固定設定為何，重新導向都會遭到拒絕。",
-      "privateLocations": "允許私有位置上的檢查使用此密鑰",
-      "privateLocationsHint": "由客戶端執行的代理程式會收到此值。每次在該處解析都會受到稽核。",
-      "privateLocationsLegacy": "升級前在私有位置上讀取此密鑰的檢查會繼續執行；在此選項開啟前，該處的新綁定都會遭到拒絕。",
-      "nowFailing": "{count} 個使用方會在此變更後失敗：{names}。 | {count} 個使用方會在此變更後失敗：{names}。",
-      "saveAnyway": "仍要儲存",
-      "needsManageAccess": "需要管理存取權",
-      "saved": "原則已儲存。將套用於下一次傳送。",
-      "saveFailed": "無法儲存原則"
-    },
-    "usage": {
-      "anyHostBanner": "任何主機。原因：{reason}",
-      "privateLocationsBanner": "允許私有位置。原因：{reason}",
-      "emptyTitle": "尚未使用",
-      "emptyDesc": "綁定此名稱的目標、檢查與工具組會顯示在這裡。",
-      "ok": "確定",
-      "spelledAs": "原拼寫為 {old}，現在是 {name}"
-    },
-    "audit": {
-      "where": "此密鑰的值寫入、綁定、授權與原則變更都記錄在組織稽核軌跡中。",
-      "noValues": "沒有稽核事件會攜帶值。使用以下條件篩選稽核串流："
-    },
-    "create": {
-      "name": "名稱",
-      "nameHint": "在目標、檢查與工具組中依名稱使用。區分大小寫。",
-      "nameInvalid": "使用字母、數字與底線，且開頭須為字母或底線",
-      "value": "值",
-      "valuePlaceholder": "貼上或輸入值",
-      "description": "描述",
-      "whoCanUse": "誰可以使用",
-      "rolesUse": "具有使用權的角色",
-      "rolesManage": "具有管理權的角色",
-      "hostsHint": "首次使用前為必填。若留空，第一個目標會預填自己的主機；在此之前無法使用此密鑰。",
-      "envHint": "儲存後新增環境值。",
-      "createSecret": "建立密鑰",
-      "createVariable": "建立變數",
-      "created": "已建立 {name}",
-      "failed": "無法建立",
-      "forbidden": "你無法在此建立密鑰或變數。請向組織管理員索取建立授權。",
-      "fgaOffNotice": "精細存取權限 (OpenFGA) 關閉時，只有組織管理員可以使用密鑰。"
-    },
-    "lifecycle": {
-      "rename": "重新命名",
-      "delete": "刪除",
-      "restore": "還原",
-      "purgeNow": "立即清除",
-      "deleteTitle": "刪除 {name}？",
-      "deleteConfirm": "刪除",
-      "deleteInUse": "這些使用方會立即停止傳送：",
-      "deleteRestoreHint": "你可以在 30 天內還原。名稱會保留至清除為止。",
-      "deleteForce": "即使 {count} 個使用方正在使用，仍要刪除 | 即使 {count} 個使用方正在使用，仍要刪除",
-      "deleteForceRequired": "確認使用方將會失敗",
-      "deleted": "已刪除 {name}",
-      "deleteFailed": "無法刪除",
-      "deletedBanner": "已刪除。將於 30 天後清除；在此之前名稱會保留。 | 已刪除。將於 30 天後清除；在此之前名稱會保留。{count} 個使用方失敗中。 | 已刪除。將於 30 天後清除；在此之前名稱會保留。{count} 個使用方失敗中。",
-      "restored": "已還原 {name}",
-      "restoreFailed": "無法還原",
-      "conflictBanner": "此名稱發生衝突。使用它的傳送會失敗，直到衝突解決為止。",
-      "purgeTitle": "清除 {name}？",
-      "purgeConfirm": "清除",
-      "purgeBody": "刪除值。無法還原；名稱將變為可用。",
-      "purgeRecreateHint": "如果有人再次建立此名稱，它會是沒有存取權的新密鑰，而舊使用方會持續失敗，直到有人將它們重新綁定。",
-      "purgeTypeLabel": "輸入名稱以確認",
-      "purgeTypeName": "輸入確切名稱",
-      "purged": "已清除 {name}",
-      "purgeFailed": "無法清除它",
-      "renameTitle": "重新命名 {name}",
-      "renameConfirm": "重新命名",
-      "newName": "新名稱",
-      "renameHint": "現有使用方式仍可運作。新增或變更的儲存可在 30 天內使用 {ref}。",
-      "renameSame": "請選擇其他名稱",
-      "renamed": "已重新命名",
-      "renameFailed": "無法重新命名它"
-    },
-    "errorCard": {
-      "notSent": "未傳送：密鑰 {name}：{reason} 請聯絡密鑰擁有者。"
-    },
-    "errors": {
-      "pinOverrideReasonRequired": "允許任何主機需填寫原因。",
-      "privateLocationsReasonRequired": "允許私人位置需填寫原因。",
-      "pinHostsEmpty": "請至少新增一個主機至綁定清單。",
-      "pinEntryInvalid": "綁定的主機無效：請使用主機、host:port 或 *.suffix。萬用字元需為您擁有的網域，不能是 *.com 或 *.co.uk。",
-      "nameTaken": "該名稱已被使用或仍保留中。",
-      "nameInvalid": "該名稱無效。",
-      "inUse": "仍有取用者在使用。",
-      "notDeleted": "只有已刪除的密鑰才能清除。請先刪除。",
-      "variableFeedsConsumer": "此變數提供給會傳送您無權使用之密鑰的取用者。請聯絡對該密鑰有使用權限的人來變更。",
-      "recoveryExpired": "已無法還原。",
-      "gateClosed": "密鑰儲存區尚未在所有節點就緒。請待升級完成後再試。",
-      "storeDisabled": "此叢集無法使用密鑰儲存區。請聯絡組織管理員協助。",
-      "policyChanged": "其他人已變更此政策。請重新開啟後再試。",
-      "accessRequired": "您需要此密鑰的管理權限。",
-      "deleted": "已遭刪除。",
-      "missing": "已不存在。",
-      "unbound": "它是在密鑰儲存區啟用前儲存的，因此其參照從未綁定。請開啟並重新儲存。",
-      "consumerNotAllowed": "此取用者不允許使用它。",
-      "allowedConsumersEmpty": "請至少選擇一種可使用此密鑰的取用者類型。",
-      "pinMismatch": "要求指向綁定範圍外的主機。",
-      "pinRequired": "尚未設定主機綁定。",
-      "unset": "尚無值。",
-      "deliveryStale": "此欄位無法使用該值，例如標頭值含有換行符號；或是取用者需要重新儲存。",
-      "fgaDisabled": "精細權限控管已關閉。",
-      "privateLocationRefused": "它無法用於私人位置：其擁有者尚未允許私人位置上的檢查使用它。未儲存任何內容。",
-      "slotValueRequired": "未儲存：請重新輸入值。保留的值無法移至其他欄位或變成可讀取。",
-      "slotOnHostChange": "未儲存：自輸入僅寫入值後，檢查的主機或位置已變更。請重新輸入。",
-      "duplicateSlot": "未儲存：有兩個項目使用相同名稱。標頭和 Cookie 名稱必須唯一。",
-      "refNotAllowed": "此欄位無法使用密鑰和變數參照。",
-      "kindMismatch": "變數參照指向的是密鑰。請改以密鑰方式參照。",
-      "refsTooLarge": "欄位中的密鑰參照過多，或其值合計過大。",
-      "valueTooLarge": "值過大。上限為 64 KiB。"
-    },
-    "notReadyBanner": "密鑰與變數功能正在準備中（叢集升級進行中）。新的使用需等待就緒。",
-    "refsOffBanner": "此叢集未啟用密鑰儲存區。管理員可使用 {flag} 啟用。",
-    "superClusterBanner": "超級叢集部署尚不支援密鑰儲存區。",
-    "fgaModeMismatchBanner": "各節點對權限模式（{permissionMode}）不一致。請聯絡管理員統一設定。",
-    "access": {
-      "role": "角色",
-      "see": "檢視",
-      "use": "使用",
-      "manage": "管理",
-      "manageAccess": "管理存取權限",
-      "adminsAlways": "組織管理員 · 一律",
-      "addRole": "新增角色",
-      "pickRole": "選擇角色",
-      "removeRole": "移除角色",
-      "hint": "權限只授予角色，絕不授予個別使用者。「使用」不包含「檢視」。授予角色即代表信任管理該角色成員的人。",
-      "tooLarge": "一次變更過多。每次編輯最多儲存 {limit} 項角色變更。",
-      "audited": "變更會受到稽核",
-      "saved": "存取權限已儲存",
-      "saveFailed": "無法儲存存取權限",
-      "unapplied": "部分授權未套用：權限服務未確認。請再次儲存以重試。",
-      "changedElsewhere": "其他人已變更此密鑰的存取權限。請重新載入以查看其變更，然後再次進行您的變更。",
-      "reload": "重新載入",
-      "fgaOffHint": "開啟 OpenFGA 以依角色授予權限。",
-      "forbiddenTitle": "您無法查看誰有存取權限",
-      "forbiddenDesc": "請洽此密鑰的管理存取權限持有者。"
-    },
-    "createGrants": {
-      "title": "誰可以建立密鑰",
-      "hint": "建立者對其建立的項目沒有任何權限。",
-      "saved": "建立存取權限已儲存",
-      "forbidden": "只有組織管理員可以變更誰能建立密鑰。"
-    },
-    "rootStatus": {
-      "title": "密鑰儲存狀態",
-      "navDesc": "整個部署的閘門、節點層級與加密遷移",
-      "rootOnly": "只有 root 可以查看密鑰儲存狀態。",
-      "gateClosed": "已關閉",
-      "gateWritable": "可寫入",
-      "gateLatched": "已鎖定",
-      "nodesBehind": "{count} 個節點版本舊於儲存版本或已關閉 refs；請在 wrap 遷移前完成升級。 | {count} 個節點版本舊於儲存版本或已關閉 refs；請在 wrap 遷移前完成升級。",
-      "unprefixedRows": "無前綴的加密資料列",
-      "aesencRows": "AESenc 系統資料列",
-      "aesencValue": "{count} · 由最後一次帶旗標的啟動清除",
-      "wrapFloor": "Wrap 下限",
-      "wrapMigration": "Wrap 遷移",
-      "wrapSteps": "1. 升級每個節點 · 2. 帶旗標啟動 · 3. 在每個節點設定下限 · 4. 最後一次帶旗標啟動",
-      "node": "節點",
-      "level": "層級",
-      "refsEnabled": "已啟用 refs",
-      "fgaMode": "FGA 模式",
-      "yes": "是",
-      "no": "否"
-    },
-    "picker": {
-      "title": "密鑰與變數",
-      "open": "插入密鑰或變數",
-      "search": "搜尋密鑰與變數",
-      "secretsHere": "您可以在此使用的密鑰",
-      "pinned": "已釘選",
-      "pinOnFirstUse": "首次使用時釘選",
-      "notAllowed": "此處不允許",
-      "notAllowedReason": "此密鑰的允許清單不包含此取用者。",
-      "anyHostNeedsManageAccess": "此密鑰可前往任何主機，因此綁定它需要管理存取權限以及使用權限。",
-      "needsManage": "需要管理權限：代理程式會以明文接收此值。",
-      "hiddenHint": "部分密鑰可能已隱藏",
-      "empty": "此處沒有您可使用的密鑰",
-      "emptyFgaOff": "精細存取關閉時，只有組織管理員可使用密鑰"
-    },
-    "consumer": {
-      "bindCheckFailed": "無法檢查所選的密鑰，因此未儲存任何內容。請再試一次。",
-      "needsPin": "{name} 需要固定主機",
-      "required": "必填",
-      "pinTo": "固定至",
-      "pinSuggested": "依此 URL 建議。此密鑰所在的每個請求都必須以固定的主機為目標。",
-      "askToPin": "{name} 尚無固定主機。請要求具管理存取權的人員將其固定至 {hosts}；在此之前，此儲存會被拒絕。",
-      "thisSecret": "此密鑰",
-      "pinRequired": "未儲存：{name} 尚無固定主機。請要求具管理存取權的人員將其固定至 {hosts}。",
-      "accessRequired": "未儲存：{name} 需要管理存取權以及此處的使用權。請要求具管理存取權的人員，或選擇已固定的密鑰。",
-      "pinMismatch": "未儲存：{name} 已固定至其他主機。請將此 URL 指向固定的主機，或要求具管理存取權的人員變更固定設定。",
-      "refusedWith": "未儲存：{name}。{reason}",
-      "saveThenTest": "儲存後再測試。",
-      "kindMismatch": "未儲存：{name} 是密鑰，不是變數。請改寫為 {ref}。",
-      "delivered": "已送達 (HTTP {status})",
-      "deliveredNoStatus": "已送達",
-      "failed": "失敗：{reason}",
-      "notAllowedYet": "{name} 尚不允許在此使用",
-      "allowThis": "允許在此使用",
-      "askToAllow": "{name} 不允許在此使用。請要求具管理存取權的人員允許；在此之前，此儲存會被拒絕。"
-    },
-    "colUpdated": "已更新",
-    "checkFields": {
-      "secure": "安全",
-      "secureOffHint": "關閉「安全」需要新值。",
-      "keptHint": "僅寫入。除非您取代它，否則儲存時會保留。",
-      "keptPlaceholder": "保持原樣；輸入以取代",
-      "secureOffNeedsValue": "輸入新值以關閉「安全」；保留的值無法變成可讀。",
-      "renameNeedsValue": "再次輸入值以重新命名此變數。",
-      "cookieRenameNeedsValue": "再次輸入值以變更此 cookie 的名稱或網域。",
-      "captureOff": "使用密鑰或僅寫入憑證的檢查會關閉螢幕擷取畫面與追蹤。",
-      "urlSecret": "{name} 是密鑰。密鑰不能放在 URL 中，因為執行結果會顯示它。請使用標頭。{code}",
-      "urlSecureVariable": "{name} 是僅寫入。僅寫入的值不能放在 URL 中，因為執行結果會顯示它。請使用標頭。{code}",
-      "urlSecretBrowser": "{name} 是密鑰。密鑰不能放在 URL 中，因為執行結果會顯示它。請將其放入步驟值或 cookie 中。{code}",
-      "urlSecureVariableBrowser": "{name} 是僅寫入。僅寫入的值不能放在 URL 中，因為執行結果會顯示它。請將其放入步驟值或 cookie 中。{code}",
-      "browserSecrets": "瀏覽器密鑰",
-      "removeBrowserSecret": "移除瀏覽器密鑰 {name}",
-      "cookieSecureAlways": "含密鑰的 cookie 永遠開啟"
-    },
-    "runner": {
-      "noticeWithDeadline": "將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
-      "notice": "將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
-      "publicNotice": "在公用執行器升級至 {version} 或更新版本之前，公用位置將停止執行含內嵌憑證的檢查。私人位置不受影響。",
-      "publicNoticeWithDeadline": "在 {deadline} 之後，除非公用執行器升級至 {version} 或更新版本，公用位置將停止執行含內嵌憑證的檢查。私人位置不受影響。",
-      "tokenLabel": "代理程式權杖",
-      "insertToken": "插入權杖",
-      "newToken": "新權杖",
-      "shownFor": "權杖會在命令中顯示 30 秒。每次檢視都會記錄在稽核軌跡中。",
-      "askAdmin": "請向組織管理員索取代理程式權杖 (管理 › 合成監控 › 代理程式權杖)。",
-      "rotateRequired": "需要輪換",
-      "rotateHint": "此權杖是在代理程式權杖改為僅限管理員之前建立的。請在「代理程式權杖」中輪換它，並將新權杖安裝到代理程式上。",
-      "rotateBanner": "{count} 個代理程式權杖是在代理程式權杖改為僅限管理員之前建立的。一旦開啟密鑰，使用它的代理程式就無法執行含密鑰或僅寫入憑證的檢查。請輪換它並更新其代理程式。 | {count} 個代理程式權杖是在代理程式權杖改為僅限管理員之前建立的。一旦開啟密鑰，使用它們的代理程式就無法執行含密鑰或僅寫入憑證的檢查。請輪換每個權杖並更新其代理程式。",
-      "viewFailed": "無法顯示權杖"
-    }
+    "sampleEstimate": "根據 {count} 列樣本估算 | 根據 {count} 列樣本估算",
+    "selectedCount": "已選 {count} 個",
+    "selectedMedian": "所選中位數 {value}",
+    "selection": "選取範圍",
+    "showAsHistogram": "顯示為直方圖",
+    "showAsValues": "顯示為值",
+    "showLogs": "顯示日誌",
+    "togetherAnd": "且",
+    "togetherTitle": "出現在 {selection} 的所選列 · {baseline} 的基準列"
+  },
+  "drillDownPage": {
+    "explainTooltip": "解釋發生了哪些變化",
+    "findingsChip": "下鑽 · {name}",
+    "whatChanged": "發生了哪些變化"
   },
   "mcpOAuth": {
     "thisOrganization": "此組織",
@@ -39764,7 +39442,7 @@
       "redirect": "不允許此應用程式的返回地址。",
       "request": "此請求無效。請從您的應用程式重新開始。",
       "expired": "此請求已過期。請從您的應用程式重新開始。",
-      "session": "您已使用不同的帳戶登入。請從您的應用程式重新開始。",
+      "session": "您的登入狀態在此頁面開啟後已變更。請重新登入，然後從您的應用程式重新開始。",
       "notAllowedLocal": "您的組織已停用使用者電腦上的應用程式。",
       "notAllowedWeb": "您的組織已停用網頁應用程式。",
       "notAllowedBlocked": "此應用程式在此伺服器上遭到封鎖。",
@@ -39807,7 +39485,7 @@
     "revokeAll": "撤銷所有連線",
     "revokeAllOk": "全部撤銷",
     "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
-    "revokeAllHint": "中斷 {org} 中所有區域的每個應用程式連線。存取權杖與使用者自己的已登入工作階段仍會繼續運作。",
+    "revokeAllHint": "中斷 {org} 中所有地區的每個應用程式連線。應用程式的權杖會立即失效；服務帳戶權杖與人員自己的登入工作階段仍可繼續使用。",
     "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
     "myApps": {
       "menuItem": "已連接的應用程式",
@@ -39851,7 +39529,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 存取權",
-      "mcpAccessOff": "關閉：已連線的應用程式與存取權杖在此組織中將無法搭配 MCP 運作。使用者自己的已登入工作階段仍會繼續運作。",
+      "mcpAccessOff": "關閉：在此組織中，已連線的應用程式與服務帳戶權杖將無法使用 MCP。人員自己的登入工作階段仍可繼續使用。",
       "mcpAccessIsOff": "此組織已關閉 MCP。",
       "localApps": "使用者電腦上的應用程式",
       "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",

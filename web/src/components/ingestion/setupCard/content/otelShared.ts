@@ -28,7 +28,7 @@ import type { CardSubstitutions, RichCardStep, RichCardStepVariant } from "../ty
 import { applySubs, applySubsMasked } from "../subs";
 
 /** Pinned collector release used by the install commands. Bump in one place. */
-export const COLLECTOR_VERSION = "0.115.1";
+export const COLLECTOR_VERSION = "0.166.0";
 const relUrl = (version: string) =>
   `https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${version}`;
 

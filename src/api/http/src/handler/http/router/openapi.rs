@@ -15,18 +15,12 @@
 
 #![allow(clippy::large_unopt_stack_frames)]
 
-use config::{
-    get_config,
-    meta::{
-        secret_store::{self, api as secret_api},
-        stream::StreamType,
-    },
-};
+use config::{get_config, meta::stream::StreamType};
 #[cfg(feature = "enterprise")]
 use o2_ratelimit::dataresource::default_rules::OpenapiInfo;
 use openobserve_api_ingest::request::{clusters, logs, metrics, rum};
 use openobserve_api_management::request::{
-    gen_ai, kv, rum_analytics, secrets, service_accounts, service_identity, service_streams,
+    gen_ai, kv, rum_analytics, service_accounts, service_identity, service_streams,
     service_versions, short_url, status, stream, synthetics,
 };
 use openobserve_api_pipelines::request::{enrichment_table, functions, pipeline, pipelines};
@@ -116,7 +110,6 @@ impl OpenApi for ApiDoc {
         (name = "Organizations", description = "Organizations retrieval & management operations"),
         (name = "Streams", description = "Stream retrieval & management operations"),
         (name = "Users", description = "Users retrieval & management operations"),
-        (name = "Secrets", description = "Org secrets and variables store; values are write-only"),
         (name = "KV", description = "Key Value retrieval & management operations"),
         (name = "Product Analytics", description = "RUM Product Analytics named events and saved funnels"),
         (name = "Metrics", description = "Metrics data ingestion operations"),
@@ -188,54 +181,6 @@ struct ApiDocInfo;
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     meta::http::HttpResponse,
-    secret_store::SecretKind,
-    secret_store::SecretState,
-    secret_store::ValueState,
-    secret_store::ConsumerType,
-    secret_store::SecretErrorCode,
-    secret_store::GateState,
-    secret_api::PinMode,
-    secret_api::PrivateLocations,
-    secret_api::SecretSource,
-    secret_api::StoreModeName,
-    secret_api::FgaSetting,
-    secret_api::ListSecretsQuery,
-    secret_api::AllowedConsumer,
-    secret_api::SecretEnvSummary,
-    secret_api::SecretListItem,
-    secret_api::TypeCount,
-    secret_api::SecretPickerItem,
-    secret_api::SecretListPage,
-    secret_api::EnvValueInput,
-    secret_api::CreateGrants,
-    secret_api::CreateSecretRequest,
-    secret_api::CreateSecretResponse,
-    secret_api::SecretEnvDetail,
-    secret_api::SecretDetail,
-    secret_api::DescribeSecretRequest,
-    secret_api::PutValueRequest,
-    secret_api::ValueWriteResponse,
-    secret_api::PolicyQuery,
-    secret_api::PolicyRequest,
-    secret_api::NowFailing,
-    secret_api::PolicyResponse,
-    secret_api::SecretGrants,
-    secret_api::SecretGrantsResponse,
-    secret_api::CreateGrantsAll,
-    secret_api::UsageHop,
-    secret_api::UsageEntry,
-    secret_api::UsageQuery,
-    secret_api::UsagePage,
-    secret_api::DeleteSecretQuery,
-    secret_api::RenameSecretRequest,
-    secret_api::PrescanHit,
-    secret_api::PrescanPage,
-    secret_api::OrgStoreStatus,
-    secret_api::NodeStoreStatus,
-    secret_api::MetaStoreStatus,
-    secret_api::StoreStatus,
-    secret_api::SecretErrorBody,
-    secret_api::TrustTemplateFormat,
     StreamType,
     meta::stream::Stream,
     meta::stream::StreamDeleteFields,
@@ -533,7 +478,6 @@ struct AlertSchemas;
     meta::user::UserResponse,
     meta::user::SignInResponse,
     meta::user::SignInUser,
-    secret_api::RetryIdentityRequest,
     meta::organization::OrgSummary,
     meta::organization::StreamSummary,
     meta::organization::PipelineSummary,
@@ -571,6 +515,7 @@ struct FolderOrgSchemas;
     config::meta::service_streams::DimensionAnalyticsSummary,
     config::meta::service_streams::CardinalityClass,
     config::meta::service_streams::RelatedStreams,
+    config::meta::service_streams::SkippedStream,
     config::meta::service_streams::StreamInfo,
     config::meta::correlation::IdentitySet,
     config::meta::correlation::ServiceIdentityConfig,
@@ -1000,38 +945,6 @@ struct PipelineAuthzPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    secrets::list,
-    secrets::create,
-    secrets::status,
-    secrets::prescan,
-    secrets::backends::list_backends,
-    secrets::backends::create_backend,
-    secrets::backends::update_backend,
-    secrets::backends::delete_backend,
-    secrets::backends::put_backend_credential,
-    secrets::backends::test_backend,
-    secrets::backends::get_backend_grants,
-    secrets::backends::put_backend_grants,
-    secrets::backends::get_backend_identity,
-    secrets::backends::get_backend_trust_template,
-    secrets::backends::rotate_backend_identity,
-    secrets::backends::put_backend_identity,
-    secrets::backends::list_identity_jobs,
-    secrets::backends::retry_backend_identity,
-    secrets::get_create_grants,
-    secrets::put_create_grants,
-    secrets::get,
-    secrets::describe,
-    secrets::delete,
-    secrets::put_value,
-    secrets::delete_value,
-    secrets::put_policy,
-    secrets::get_grants,
-    secrets::put_grants,
-    secrets::usage,
-    secrets::restore,
-    secrets::purge,
-    secrets::rename,
     service_identity::envs,
     service_identity::unresolved,
     service_identity::overrides,
@@ -1353,7 +1266,6 @@ struct BulkSettingsPaths;
     openobserve_api_management::request::synthetics::presign_artifacts,
     openobserve_api_management::request::synthetics::rotate_agent_token,
     openobserve_api_management::request::synthetics::set_agent_token_enabled,
-    openobserve_api_management::request::synthetics::view_agent_token,
     openobserve_api_management::request::synthetics::update_location,
     openobserve_api_management::request::users::authentication,
     openobserve_api_management::request::users::decline_invitation,
@@ -1385,6 +1297,7 @@ struct StatusPagePaths;
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
     (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
+    (name = "Secrets", description = "Org secrets and the backends they point into; values are write-only and never returned (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,
@@ -1905,6 +1818,16 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::run_saved,
     openobserve_api_management::request::autoresolve::saved::list_corrections,
     openobserve_api_management::request::autoresolve::saved::remove_correction,
+    o2_enterprise::enterprise::secret_store::handlers::list_secrets,
+    o2_enterprise::enterprise::secret_store::handlers::create_secret,
+    o2_enterprise::enterprise::secret_store::handlers::get_secret,
+    o2_enterprise::enterprise::secret_store::handlers::update_secret,
+    o2_enterprise::enterprise::secret_store::handlers::delete_secret,
+    o2_enterprise::enterprise::secret_store::handlers::list_backends,
+    o2_enterprise::enterprise::secret_store::handlers::create_backend,
+    o2_enterprise::enterprise::secret_store::handlers::update_backend,
+    o2_enterprise::enterprise::secret_store::handlers::delete_backend,
+    o2_enterprise::enterprise::secret_store::handlers::test_backend,
 ))]
 struct EnterpriseAutoPaths;
 
@@ -2008,8 +1931,6 @@ impl Modify for SecurityAddon {
         {
             params.retain(|param| param.name != "siem");
         }
-        #[cfg(not(feature = "enterprise"))]
-        document_secret_stubs(openapi);
         opt_out_of_mcp(openapi);
         let cfg = get_config();
         if !cfg.common.base_uri.is_empty() {
@@ -2154,27 +2075,6 @@ fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Pat
             item.merge_operations(base);
         }
         paths.paths.insert(path, item);
-    }
-}
-
-/// The OSS secrets handlers are stubs, so they publish only the refusal they send.
-#[cfg(not(feature = "enterprise"))]
-fn document_secret_stubs(openapi: &mut utoipa::openapi::OpenApi) {
-    for item in openapi.paths.paths.values_mut() {
-        let operations = [
-            item.get.as_mut(),
-            item.post.as_mut(),
-            item.put.as_mut(),
-            item.delete.as_mut(),
-        ];
-        for operation in operations.into_iter().flatten() {
-            if operation.tags.iter().flatten().any(|tag| tag == "Secrets") {
-                let refusal = utoipa::openapi::Response::new("Not available in this edition");
-                operation.responses = utoipa::openapi::ResponsesBuilder::new()
-                    .response("403", refusal)
-                    .build();
-            }
-        }
     }
 }
 
@@ -2791,6 +2691,72 @@ mod tests {
         "OrganizationSettingCreate",
     ];
 
+    /// Read tools an AutoResolve run may not call: IAM, settings, secrets-bearing config and admin.
+    #[rustfmt::skip]
+    const AUTORESOLVE_KEPT_OUT: &[&str] = &[
+        "functionPipelineDependency", "GetAllUsersRoles", "GetAnnouncements",
+        "GetAnnouncementsConfig", "GetBackfillJob", "GetBuiltInModelPricing", "GetDestination",
+        "GetFleetConfig", "GetFleetConfigVersion", "GetFleetOverrides", "GetFleetSettings",
+        "GetFolder", "GetFolderByName", "GetGenAiAgentMapping", "GetGenAiDataHealth", "GetGroup",
+        "GetKVValue", "GetMetricUsage", "GetModelPricing", "GetOrganizationSummary",
+        "GetOrgMetricUsage", "GetReport", "GetReportV2", "GetResourcePermission",
+        "GetRolePermissions", "GetRumAppSettings", "GetRumNamedEvent",
+        "GetRumSavedFunnel", "GetSavedView", "GetSearchJobResult", "GetSearchJobStatus",
+        "GetSynthetic", "GetSyntheticReferencedBy", "GetSyntheticResolvedVariables",
+        "GetSystemTemplates", "GetTemplate", "GetUserGroups", "GetUserRoles", "ListAlertLeases",
+        "ListAlertTags", "ListAutoInvestigateDecisions", "ListBackfillJobs", "ListDestinations",
+        "ListFleetConfigs", "ListFleetTokens", "ListFolders", "listFunctions", "ListGenAiAgents",
+        "ListGroups", "ListKVKeys", "ListModelPricing", "ListOrgAlertLeases", "ListReports",
+        "ListReportsV2", "ListRoles", "ListRumDeletedNamedEventNames", "ListRumNamedEventFunnels",
+        "ListRumNamedEvents", "ListRumSavedFunnels", "ListSavedViews", "ListSearchJobs",
+        "ListSloEligibleAlerts", "ListSyntheticsEnvironments", "ListSyntheticsEnvironmentVariables",
+        "ListSyntheticsLocations", "ListSyntheticsVariables", "ListTemplates", "ListUnpricedModels",
+        "OrganizationSettingGet", "PreviewAlertSli", "ServiceAccountsList",
+        "SystemSettingGetResolved", "SystemSettingListResolved", "UserList",
+    ];
+
+    /// [`AUTORESOLVE_KEPT_OUT`] tools that only the enterprise spec documents.
+    #[cfg(feature = "enterprise")]
+    #[rustfmt::skip]
+    const AUTORESOLVE_KEPT_OUT_ENTERPRISE: &[&str] = &[
+        "AutoObserveCoverage", "AutoObserveCoverageHistory", "AutoObserveEntityTypes",
+        "AutoObserveListDecisions", "AutoObservePreviewDecision", "AutoObserveReview",
+        "AutoObserveStreamVolume", "AutoObserveSuggestions", "CompareExperiments",
+        "CountAlertCalibrationFindingsByRule", "get_prompt", "get_prompt_settings",
+        "get_prompt_version", "GetAiMyMemory", "GetAiOrgMemory", "GetAiToolsetMemory",
+        "GetAlertCalibrationConfig", "GetAlertCalibrationRunRecords", "GetAlertCalibrationStatus",
+        "GetAnnotationQueue", "GetAnnotationQueueItem", "GetDataset", "GetDatasetItemVersions",
+        "GetDatasetSnapshotRows", "GetEvalJob", "GetExperiment", "GetExperimentRowDetail",
+        "GetPasswordComplexity", "GetPasswordPolicy",
+        "GetPlaygroundSnapshot", "GetRemoteTask", "GetRemoteTaskDraft",
+        "GetRemoteTaskSigningStatus", "GetRemoteTaskStats", "GetRoleUsers", "GetScoreConfig",
+        "GetScoreConfigQualityTimeline", "GetScorer", "getWorkflowHistory", "list_prompt_activity",
+        "list_prompt_versions", "list_prompts", "list_toolsets", "ListAlertCalibrationDismissals",
+        "ListAlertCalibrationRuns", "ListAlertCalibrationRunsForAlert",
+        "ListAnnotationQueueItemReviews", "ListAnnotationQueueItems", "ListAnnotationQueues",
+        "ListDatasetItems", "ListDatasets", "ListEvalJobs", "ListExperimentResultRows",
+        "ListExperiments", "ListOcsfPacks", "ListRemoteTasks", "ListRemoteTaskVersions",
+        "ListScoreConfigQuality", "ListScoreConfigQualityScores", "ListScoreConfigs",
+        "ListScoreConfigVersions", "ListScorers", "ListScorerVersions", "listWorkflowErrors",
+        "listWorkflows", "resolve_prompt", "UserGet",
+    ];
+
+    /// Read tools the OSS spec documents whose routes only an enterprise router mounts.
+    const ENTERPRISE_ROUTED: &[&str] = &[
+        "GetCurrentServiceGraphTopology",
+        "GetFleet",
+        "GetFleetCollector",
+        "GetFleetPipelines",
+        "GetFleetRollout",
+        "GetFleetSummary",
+        "GetServiceIdentityConfig",
+        "ListFleetAudit",
+        "ListFleetCollectors",
+        "ListFleetRollouts",
+        "ListFleets",
+        "ListServiceStreams",
+    ];
+
     // (operation id, operation), each operation carrying its `method` and `path`.
     fn operations() -> Vec<(String, serde_json::Value)> {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
@@ -2907,6 +2873,65 @@ mod tests {
             );
             assert!(class.read_only && enabled(operation), "{id}");
         }
+    }
+
+    // A run's read tool outside its scope answers 403, so each one is admitted or kept out by name.
+    #[test]
+    fn autoresolve_scope_admits_every_read_tool_not_kept_out() {
+        use axum::http::Method;
+        use openobserve_api_common::auth::delegation::in_autoresolve_scope;
+        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route};
+
+        #[allow(unused_mut)]
+        let mut kept_out = AUTORESOLVE_KEPT_OUT.to_vec();
+        #[cfg(feature = "enterprise")]
+        kept_out.extend(AUTORESOLVE_KEPT_OUT_ENTERPRISE);
+        #[cfg(not(feature = "enterprise"))]
+        kept_out.push("GetRoLesUsers");
+        #[cfg(feature = "cloud")]
+        kept_out.push("GetPaidOverageStatus");
+        let enabled = enabled_tool_names(&ApiDoc::openapi()).unwrap();
+        let (mut reads, mut checked, mut drift) = (Vec::new(), 0, Vec::new());
+        for (id, operation) in operations() {
+            let method = operation["method"].as_str().unwrap().to_uppercase();
+            let path = operation["path"].as_str().unwrap();
+            if !enabled.contains(&id) || !is_read_only_route(&method, path) {
+                continue;
+            }
+            reads.push(id.clone());
+            if cfg!(not(feature = "enterprise")) && ENTERPRISE_ROUTED.contains(&id.as_str()) {
+                continue;
+            }
+            checked += 1;
+            let relative: Vec<&str> = path
+                .trim_start_matches("/api/")
+                .split('/')
+                .map(|s| if s.starts_with('{') { "zz" } else { s })
+                .collect();
+            let admitted = in_autoresolve_scope(
+                &Method::from_bytes(method.as_bytes()).unwrap(),
+                &relative.join("/"),
+            );
+            if admitted == kept_out.contains(&id.as_str()) {
+                drift.push(format!("{id}: {method} {path}"));
+            }
+        }
+        let unknown: Vec<&&str> = kept_out
+            .iter()
+            .chain(ENTERPRISE_ROUTED)
+            .filter(|id| !reads.iter().any(|read| read == **id))
+            .collect();
+        assert!(checked > 0, "the walk checked no read tool");
+        assert!(
+            unknown.is_empty(),
+            "these ids name no read tool: {unknown:?}"
+        );
+        drift.sort();
+        assert!(
+            drift.is_empty(),
+            "put each route in AUTORESOLVE_SCOPE (api/common auth/delegation.rs) or its id in \
+             AUTORESOLVE_KEPT_OUT, not both: {drift:#?}"
+        );
     }
 
     // Folder-destination checks must advertise their 403, or clients cannot tell it from a bug.

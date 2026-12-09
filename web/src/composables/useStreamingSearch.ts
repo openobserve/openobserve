@@ -46,7 +46,9 @@ const withErrorFields = (error: unknown): unknown =>
 // Type definitions similar to WebSocket but for HTTP/2 streaming
 type StreamHandler = (data: any, traceId: string) => void;
 type ErrorHandler = (error: any, traceId: string) => void;
-type CompleteHandler = (traceId: string) => void;
+// `partial` is true when the body ended without the server's `[[DONE]]`, e.g. a proxy cut it short.
+export type StreamEnd = { type: "end"; traceId: string; partial: boolean };
+type CompleteHandler = (end: StreamEnd) => void;
 type ActivityHandler = () => void;
 
 type TraceRecord = {
@@ -72,7 +74,6 @@ type StreamResponseType =
   | "progress"
   | "error"
   | "end"
-  | "pattern_extraction_result"
   | "promql_response"
   | "promql_metadata";
 
@@ -81,10 +82,7 @@ const useHttpStreaming = () => {
     if (!traceMap.value[traceId]) return;
 
     if (response === "end" || response === "[[DONE]]") {
-      for (const handler of traceMap.value[traceId].complete) {
-        handler(traceId);
-      }
-      cleanUpListeners(traceId);
+      onEnd(traceId, false);
       return;
     }
 
@@ -97,6 +95,16 @@ const useHttpStreaming = () => {
     for (const handler of traceMap.value[traceId].data) {
       handler(wsResponse, traceId);
     }
+  };
+
+  const onEnd = (traceId: string, partial: boolean) => {
+    if (!traceMap.value[traceId]) return;
+
+    const end: StreamEnd = { type: "end", traceId, partial };
+    for (const handler of traceMap.value[traceId].complete) {
+      handler(end);
+    }
+    cleanUpListeners(traceId);
   };
 
   const onError = async (traceId: string, error: any) => {
@@ -128,7 +136,7 @@ const useHttpStreaming = () => {
     handlers: {
       data: (data: any, response: any) => void;
       error: (data: any, response: any) => void;
-      complete: (data: any, response: any) => void;
+      complete: (data: any, response: StreamEnd) => void;
       // Accepted for caller compatibility only: an HTTP stream never resets, so nothing dispatches it.
       reset?: (data: any, response: any) => void;
       // Fires on every raw chunk read, before any parsing, so a caller can time out a silent stream.
@@ -153,7 +161,7 @@ const useHttpStreaming = () => {
     // Register handlers for this trace ID
     traceMap.value[traceId].data.push((res) => handlers.data(data, res));
     traceMap.value[traceId].error.push((err) => handlers.error(data, err));
-    traceMap.value[traceId].complete.push((_) => handlers.complete(data, _));
+    traceMap.value[traceId].complete.push((end) => handlers.complete(data, end));
     if (handlers.onActivity) traceMap.value[traceId].activity.push(handlers.onActivity);
 
     // If the stream connection is already initiated for this trace, exit early
@@ -323,9 +331,6 @@ const useHttpStreaming = () => {
             case "search_response_hits":
               onData(eventTraceId, "search_response_hits", data);
               break;
-            case "pattern_extraction_result":
-              onData(eventTraceId, "pattern_extraction_result", data);
-              break;
             case "promql_response":
               onData(eventTraceId, "promql_response", data);
               break;
@@ -339,7 +344,7 @@ const useHttpStreaming = () => {
               onError(eventTraceId, data);
               break;
             case "end":
-              onData(eventTraceId, "end", "end");
+              onEnd(eventTraceId, data?.partial === true);
               break;
           }
         };
@@ -595,13 +600,6 @@ const useHttpStreaming = () => {
     };
   };
 
-  const convertToPatternResult = (type: string, data: any) => {
-    return {
-      type: "pattern_extraction_result",
-      content: data,
-    };
-  };
-
   const convertToPromQLResponse = (traceId: string, response: any) => {
     // Backend sends: PromqlResponse { data: QueryResult { result_type, result } }
     // We need to extract the QueryResult and return it in a format compatible with the old API
@@ -627,7 +625,6 @@ const useHttpStreaming = () => {
   const wsMapper = {
     search_response_metadata: convertToWsResponse,
     search_response_hits: convertToWsResponse,
-    pattern_extraction_result: convertToPatternResult,
     promql_response: convertToPromQLResponse,
     promql_metadata: convertToPromQLMetadata,
     progress: convertToWsEventProgress,
@@ -642,6 +639,7 @@ const useHttpStreaming = () => {
     closeStream,
     resetAuthToken,
     onData,
+    onEnd,
     abortControllers,
     traceMap,
     activeStreamId,

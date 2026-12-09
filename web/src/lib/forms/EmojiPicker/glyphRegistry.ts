@@ -152,6 +152,7 @@ import categrafUrl from "@/assets/images/ingestion/categraf.png";
 import nightingaleUrl from "@/assets/images/ingestion/nightingale.svg";
 import vmagentUrl from "@/assets/images/ingestion/vmagent.svg";
 import nvidiaUrl from "@/assets/images/ingestion/nvidia.svg";
+import vmwareUrl from "@/assets/images/ingestion/vmware.svg";
 
 /** Prefix marking a stored icon value as a registry glyph rather than an emoji. */
 export const GLYPH_TOKEN_PREFIX = "o2:";
@@ -243,6 +244,7 @@ export const GLYPH_REGISTRY = {
   nightingale: nightingaleUrl,
   vmagent: vmagentUrl,
   nvidia: nvidiaUrl,
+  vmware: vmwareUrl,
 
   // Languages & frameworks
   java: Java,

@@ -20,6 +20,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OSelectChip from "./OSelectChip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {
   ListboxFilter,
@@ -516,15 +517,8 @@ const selectedValues = computed<SelectPrimitiveValue[]>(() => {
 
 const hasSelection = computed(() => selectedValues.value.some((v) => v !== undefined));
 
-const orderedSelectedValues = computed(() => {
-  if (!props.multiple || !props.chipsInOptionOrder) return selectedValues.value;
-  const rank = new Map(normalizedOptions.value.map((opt, index) => [opt.value, index]));
-  const last = normalizedOptions.value.length;
-  return [...selectedValues.value].sort((a, b) => (rank.get(a) ?? last) - (rank.get(b) ?? last));
-});
-
 const selectedLabels = computed(() => {
-  return orderedSelectedValues.value
+  return selectedValues.value
     .map((selectedValue) => {
       const option = normalizedOptions.value.find(
         (opt) => !opt.expandable && opt.value === selectedValue,
@@ -1500,12 +1494,9 @@ const fieldWidthClass = computed(() => {
                       :label="String(labelText ?? '')"
                       :value="selectedValues[idx]"
                     >
-                      <OTruncatedText
-                        :key="`${idx}-${String(labelText ?? '')}`"
-                        class="rounded-default bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 px-2 py-0.5 text-xs leading-none"
-                      >
+                      <OSelectChip :key="`${idx}-${String(labelText ?? '')}`">
                         {{ labelText }}
-                      </OTruncatedText>
+                      </OSelectChip>
                     </slot>
                     <span
                       v-if="overflowSelectedCount > 0"

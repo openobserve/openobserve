@@ -163,3 +163,26 @@ describe("generateAlertSummary: look-back period", () => {
     expect(withPeriod(period)).toContain(expected);
   });
 });
+
+describe("generateAlertSummary: query chip", () => {
+  const sqlAlert = (sql: string) =>
+    summary({
+      stream_name: "default",
+      stream_type: "logs",
+      is_real_time: "false",
+      query_condition: { type: "sql", sql },
+      trigger_condition: { period: 10, operator: ">=", threshold: 3, frequency: 10, silence: 10 },
+      destinations: [],
+    });
+
+  it("keeps the whole query for the CSS ellipsis and its title, escaped", () => {
+    const sql = `SELECT count(*) AS n FROM "default" WHERE msg = '<b>"x"</b>' AND ${"a".repeat(60)} = 1`;
+    const chip = sqlAlert(sql).match(/<span class="([^"]*)" data-focus-target="query"[^>]*>/)?.[0];
+    expect(chip).toContain("summary-clickable--query");
+    expect(chip).toContain(
+      'title="SELECT count(*) AS n FROM &quot;default&quot; WHERE msg = &#39;&lt;b&gt;&quot;x&quot;&lt;/b&gt;&#39;',
+    );
+    expect(sqlAlert(sql)).toContain(`${"a".repeat(60)} = 1</span>`);
+    expect(sqlAlert(sql)).not.toContain("<b>");
+  });
+});

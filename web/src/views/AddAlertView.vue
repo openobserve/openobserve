@@ -221,7 +221,14 @@ export default defineComponent({
       openAlertList(resolvedFolder);
     };
 
-    const handleCancel = () => openAlertList((route.query.folder as string) || "default");
+    // An edit link may carry no ?folder=; the loaded alert names its own.
+    const handleCancel = () =>
+      openAlertList(
+        (route.query.folder as string) ||
+          editedAlert.value?.folder_id ||
+          editedAlert.value?.folderId ||
+          "default",
+      );
 
     onBeforeMount(() => {
       // In parallel: the form needs destinations and templates either way, and edit mode

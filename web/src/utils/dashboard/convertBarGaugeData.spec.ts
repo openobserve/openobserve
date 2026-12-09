@@ -704,7 +704,7 @@ describe("bar gauge through convertPanelData", () => {
     ];
     for (const type of ["bar-gauge", "gauge"]) {
       const source = { panelSchema: sqlPanel(type, {}, {}, fixedRange), data: [data], metadata };
-      const names = await readOriginalNames(source as any, type, store);
+      const { names } = await readOriginalNames(source as any, type, store);
       expect(names.sort()).toEqual(["(empty)", "api"]);
     }
   });

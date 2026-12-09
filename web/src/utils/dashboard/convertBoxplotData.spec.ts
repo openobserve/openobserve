@@ -511,6 +511,27 @@ describe("box plot", () => {
     });
   });
 
+  it("reports the raw rows a custom query drew its boxes from, and none for summary rows", async () => {
+    const custom: any = panel();
+    custom.queries[0].customQuery = true;
+    expect((await convert(custom, [rows])).extras.boxplotNotice).toEqual({
+      rawRows: rows.length,
+      resultIndex: 0,
+    });
+    const summary = [
+      {
+        x_axis_1: "web",
+        y_axis_1_min: 1,
+        y_axis_1_q1: 2,
+        y_axis_1_median: 3,
+        y_axis_1_q3: 4,
+        y_axis_1_max: 5,
+        y_axis_1_count: 9,
+      },
+    ];
+    expect((await convert(panel(), [summary])).extras.boxplotNotice).toBeNull();
+  });
+
   it("draws nothing without numeric rows", async () => {
     expect((await convert(panel(), [[{ x_axis_1: "a", y_axis_1: "x" }]])).options.series).toEqual(
       [],

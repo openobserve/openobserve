@@ -247,7 +247,6 @@ async fn impacted_page(origin: &Response, kind: SubjectType, team_id: &str) -> R
         ResponderRole::Impacted,
         infra::table::oncall_responses::Provenance {
             origin_response_id: Some(&origin.id),
-            ..Default::default()
         },
     )
     .await
@@ -531,7 +530,6 @@ async fn incident_with_owner_and_impacted_pages(name: &str) -> IncidentFixture {
         ResponderRole::Impacted,
         infra::table::oncall_responses::Provenance {
             origin_response_id: Some(&owner.id),
-            ..Default::default()
         },
     )
     .await

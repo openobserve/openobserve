@@ -15,7 +15,9 @@
 
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
+
+import type { FloatingWindow } from "@/composables/assistant";
 
 import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
 import type { ThreadPill } from "./threadsBar";
@@ -206,5 +208,76 @@ describe("AssistantMinimisedEdge over a page's bottom action bar", () => {
     hits = footerWithCancel();
     await vi.advanceTimersByTimeAsync(200);
     expect(lift()).toBe("50");
+  });
+});
+
+describe("AssistantMinimisedEdge beside a floating window", () => {
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+  const corner: FloatingWindow = {
+    sid: "w1",
+    state: "open",
+    geometry: { corner: "bottom-end", dxRem: 0.5, dyRem: 0.5, wRem: 28, hRem: 36 },
+  };
+
+  beforeEach(() => {
+    Object.assign(document, { elementsFromPoint: vi.fn(() => []) });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, "elementsFromPoint");
+  });
+
+  const edge = () => q("assistant-minimised-edge")!;
+  const shift = () => edge().style.getPropertyValue("--assistant-edge-shift");
+
+  // The tab rests 6 rem from the end edge and is drawn where its shift puts it.
+  function drawTab(): void {
+    edge().getBoundingClientRect = () => {
+      const moved = Number(edge().style.getPropertyValue("--assistant-edge-shift") || 0);
+      return box(window.innerWidth - 96 - moved - 56, window.innerHeight - 32, 56, 24);
+    };
+  }
+
+  function drawWindow(): HTMLElement {
+    const win = document.createElement("div");
+    win.setAttribute("data-assistant-window", corner.sid);
+    win.getBoundingClientRect = () =>
+      box(window.innerWidth - 456, window.innerHeight - 584, 448, 576);
+    document.body.append(win);
+    return win;
+  }
+
+  it("steps toward the start past a window over its spot, and back once the window goes", async () => {
+    const wrapper = setup([pill("a", "one")]);
+    await nextTick();
+    drawTab();
+    const win = drawWindow();
+    await wrapper.setProps({ windows: [corner] });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(shift()).toBe("368");
+    win.remove();
+    await wrapper.setProps({ windows: [] });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(shift()).toBe("0");
+  });
+
+  it("moves again when a window is dragged over its spot", async () => {
+    const wrapper = setup([pill("a", "one")]);
+    await nextTick();
+    drawTab();
+    const win = drawWindow();
+    const drawn = win.getBoundingClientRect;
+    win.getBoundingClientRect = () => box(100, 100, 448, 576);
+    const windows = reactive([
+      { ...corner, geometry: { ...corner.geometry, corner: "top-start" as const, dxRem: 6 } },
+    ]);
+    await wrapper.setProps({ windows });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(shift()).toBe("0");
+    win.getBoundingClientRect = drawn;
+    windows[0].geometry = { ...corner.geometry };
+    await vi.advanceTimersByTimeAsync(200);
+    expect(shift()).toBe("368");
   });
 });

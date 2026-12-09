@@ -52,7 +52,7 @@ use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted}
 use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
     gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
-    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, security,
     service_accounts, service_identity, service_streams, service_versions, short_url,
     sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
     stream, synthetics, users,
@@ -83,6 +83,7 @@ use {
         },
         fleet::opamp,
         license::check_features,
+        secret_store::handlers as secret_store,
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
     openobserve_api_management::request::{
@@ -167,13 +168,28 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            // The alert editor saves only while the alert is still at the version it opened.
+            header::IF_MATCH,
             header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
             // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
             // without.
             header::HeaderName::from_static("x-o2-csrf"),
+            // Browser MCP clients send these. Mcp-Param-* is a prefix tower-http can't list, and
+            // no O2 tool declares a header-mirrored param, so no client sends one.
+            header::HeaderName::from_static("mcp-session-id"),
+            header::HeaderName::from_static("mcp-protocol-version"),
+            header::HeaderName::from_static("mcp-method"),
+            header::HeaderName::from_static("mcp-name"),
         ])
-        // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
-        .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
+        // Unreadable cross-origin unless exposed; a browser MCP client finds the OAuth metadata
+        // only through the 401's www-authenticate.
+        .expose_headers([
+            header::ETAG,
+            header::RETRY_AFTER,
+            header::DATE,
+            header::WWW_AUTHENTICATE,
+            header::HeaderName::from_static("mcp-session-id"),
+        ])
         // Restrict CORS to the configured web_url origin, plus any extra origins in
         // ZO_CORS_ALLOWED_ORIGINS (comma-separated).  mirror_request() + allow_credentials(true)
         // allows any origin to make credentialed requests — effectively disabling same-origin
@@ -395,6 +411,33 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
     None
 }
 
+/// The license denial, else the secret store's `store_disabled`, which it owes even a refused role.
+fn route_denial(feature: Option<&'static [Feature]>, route: Option<&str>) -> Option<Response> {
+    let denial = feature.and_then(license_denial);
+    #[cfg(feature = "enterprise")]
+    let denial = denial.or_else(|| {
+        route
+            .filter(|route| is_secret_store_route(route))
+            .and_then(|_| secret_store::refusal_when_off())
+    });
+    #[cfg(not(feature = "enterprise"))]
+    let _ = route;
+    denial
+}
+
+/// One of the store's five management templates; a stream named `secrets` keeps its aliases.
+#[cfg(any(feature = "enterprise", test))]
+fn is_secret_store_route(route: &str) -> bool {
+    const TEMPLATES: [&str; 5] = [
+        "/{org_id}/secrets",
+        "/{org_id}/secrets/backends",
+        "/{org_id}/secrets/backends/{backend_id}",
+        "/{org_id}/secrets/backends/{backend_id}/test",
+        "/{org_id}/secrets/{secret_id}",
+    ];
+    TEMPLATES.iter().any(|template| route.ends_with(template))
+}
+
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
 fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
@@ -461,7 +504,7 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             {
                 audit_refusal(&parts, user_email, message).await;
             }
-            let denial = auth_info.feature.and_then(license_denial);
+            let denial = route_denial(auth_info.feature, req_data.route.as_deref());
             return maybe_add_mcp_www_authenticate(
                 &uri,
                 refusal_response(e, denial, &auth_info.o2_type),
@@ -477,7 +520,7 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     }
 
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
-    if let Some(denied) = auth_info.feature.and_then(license_denial) {
+    if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
         #[cfg(feature = "enterprise")]
         audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
         return denied;
@@ -658,7 +701,7 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
-    if paths_after_org(&segments).any(is_secret_store_family_write) {
+    if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
     if let Some(slack) = slack_path(&segments) {
@@ -674,13 +717,18 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
 }
 
-/// Store, agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// Every store route, whatever its verb, so a value or credential never reaches the audit trail.
+#[cfg(any(feature = "enterprise", test))]
+fn drops_audit_body(method: &Method, path: &str, route: Option<&str>) -> bool {
+    route.is_some_and(is_secret_store_route) || is_secret_write(method, path)
+}
+
+/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
-fn is_secret_store_family_write(rest: &[&str]) -> bool {
+fn is_credential_family_write(rest: &[&str]) -> bool {
     match rest {
-        ["secrets", ..]
-        | ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
         | ["autoresolve", "runs", _, "steps", _, "result"]
         | ["ai", "toolsets", ..]
         | ["synthetics", "agent-tokens", ..]
@@ -704,7 +752,7 @@ fn is_secret_store_family_write(rest: &[&str]) -> bool {
 }
 
 // An org can itself be named `api`, so either slot may require redaction; a v2 path names its
-// org exactly as `org_from_path` does, so an org named `secrets` is not a store write.
+// org exactly as `org_from_path` does.
 #[cfg(any(feature = "enterprise", test))]
 fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
     let (own, prefixed) = match segments {
@@ -795,9 +843,15 @@ fn delegated_chat_audit_body(
 
 /// The request body as the audit trail may store it.
 #[cfg(any(feature = "enterprise", test))]
-fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec<u8>) -> String {
+fn audit_body(
+    method: &Method,
+    path: &str,
+    route: Option<&str>,
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> String {
     use base64::Engine as _;
-    if is_secret_write(method, path) {
+    if drops_audit_body(method, path, route) {
         return "[REDACTED: secret write]".to_string();
     }
     #[cfg(feature = "enterprise")]
@@ -1104,9 +1158,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
     let (audit_org, _) = audit_org_and_next(&path_columns);
 
-    if get_o2_config().common.audit_enabled
-        && !skips_audit(&http_method, &path, matched_route(&request).as_deref())
-    {
+    let route = matched_route(&request);
+    if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
 
@@ -1144,16 +1197,23 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
         // Extract body
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, usize::MAX).await {
-            Ok(b) => b,
-            Err(_) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body").into_response();
-            }
+        let (request, request_body) = if route.as_deref().is_some_and(is_secret_store_route) {
+            // The store's audit body is dropped anyway, so it streams to the handler unread.
+            (axum::http::Request::from_parts(parts, body), Vec::new())
+        } else {
+            let bytes = match to_bytes(body, usize::MAX).await {
+                Ok(b) => b,
+                Err(_) => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
+                        .into_response();
+                }
+            };
+            let request_body = bytes.to_vec();
+            (
+                axum::http::Request::from_parts(parts, Body::from(bytes)),
+                request_body,
+            )
         };
-        let request_body = bytes.to_vec();
-
-        // Reconstruct request
-        let request = axum::http::Request::from_parts(parts, Body::from(bytes));
 
         // Call next
         let (mut response, touched_security) =
@@ -1188,7 +1248,13 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                 Protocol::Http
             };
             let body = slack_chat.unwrap_or_else(|| {
-                audit_body(&http_method, &path, content_type.as_deref(), request_body)
+                audit_body(
+                    &http_method,
+                    &path,
+                    route.as_deref(),
+                    content_type.as_deref(),
+                    request_body,
+                )
             });
 
             audit(AuditMessage {
@@ -1652,7 +1718,7 @@ pub fn basic_routes() -> Router {
 
     // Unauthenticated like status pages: the share token is checked in the handler.
     #[cfg(feature = "enterprise")]
-    if get_config().public_ai_chat.enabled {
+    if get_config().ai_chat_sharing.enabled && get_config().public_ai_chat.enabled {
         router = router.route(
             "/api/public/ai_chats/{token}",
             get(openobserve_api_management::request::ai::shares::get_public).route_layer(
@@ -1946,6 +2012,7 @@ fn service_route_table() -> Router {
     let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
     router = router.merge(ai_factory_settings_routes());
+    router = router.merge(telemetry_advisor_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -2621,75 +2688,7 @@ fn service_route_table() -> Router {
         .route(
             "/{org_id}/service_identity/aliases/{alias_key}",
             put(service_identity::update_alias).delete(service_identity::delete_alias),
-        )
-        .route("/{org_id}/secrets", get(secrets::list).post(secrets::create))
-        .route("/{org_id}/secrets/status", get(secrets::status))
-        .route("/{org_id}/secrets/prescan", get(secrets::prescan))
-        .route(
-            "/{org_id}/secrets/backends",
-            get(secrets::backends::list_backends).post(secrets::backends::create_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}",
-            put(secrets::backends::update_backend).delete(secrets::backends::delete_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/credential",
-            put(secrets::backends::put_backend_credential),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/test",
-            post(secrets::backends::test_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/grants",
-            get(secrets::backends::get_backend_grants).put(secrets::backends::put_backend_grants),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity",
-            get(secrets::backends::get_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/trust_template",
-            get(secrets::backends::get_backend_trust_template),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
-            post(secrets::backends::rotate_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
-            put(secrets::backends::put_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/identity_jobs",
-            get(secrets::backends::list_identity_jobs),
-        )
-        .route(
-            "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-            post(secrets::backends::retry_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/_all/grants",
-            get(secrets::get_create_grants).put(secrets::put_create_grants),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}",
-            get(secrets::get).put(secrets::describe).delete(secrets::delete),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}/values/{env}",
-            put(secrets::put_value).delete(secrets::delete_value),
-        )
-        .route("/{org_id}/secrets/{secret_id}/policy", put(secrets::put_policy))
-        .route(
-            "/{org_id}/secrets/{secret_id}/grants",
-            get(secrets::get_grants).put(secrets::put_grants),
-        )
-        .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
-        .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
-        .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
-        .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
+        );
 
     #[cfg(feature = "enterprise")]
     {
@@ -2710,6 +2709,13 @@ fn service_route_table() -> Router {
             .route("/{org_id}/cipher_keys", get(keys::list).post(keys::save))
             .route("/{org_id}/cipher_keys/bulk", delete(keys::delete_bulk))
             .route("/{org_id}/cipher_keys/{key_name}", get(keys::get).put(keys::update).delete(keys::delete))
+
+            // Secret store
+            .route("/{org_id}/secrets", get(secret_store::list_secrets).post(secret_store::create_secret))
+            .route("/{org_id}/secrets/backends", get(secret_store::list_backends).post(secret_store::create_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}", put(secret_store::update_backend).delete(secret_store::delete_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
+            .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
@@ -2822,7 +2828,6 @@ fn service_route_table() -> Router {
             .route("/{org_id}/synthetics/agent-tokens", get(synthetics::list_agent_tokens).post(synthetics::create_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/rotate", post(synthetics::rotate_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/{name}", patch(synthetics::set_agent_token_enabled))
-            .route("/{org_id}/synthetics/agent-tokens/{name}/view", post(synthetics::view_agent_token))
             .route("/{org_id}/synthetics/locations/{id}", get(synthetics::get_location).put(synthetics::update_location).delete(synthetics::delete_location))
             .route("/{org_id}/synthetics/variables", get(synthetics::list_synthetics_variables).post(synthetics::create_synthetics_variable))
             .route("/{org_id}/synthetics/variables/{id}", put(synthetics::update_synthetics_variable).delete(synthetics::delete_synthetics_variable))
@@ -3223,6 +3228,34 @@ fn ai_factory_settings_routes() -> Router {
             get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
         )
         .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Both builds mount them so an OSS build answers 403, not 404.
+#[rustfmt::skip]
+fn telemetry_advisor_routes() -> Router {
+    use openobserve_api_management::request::telemetry_advisor;
+    Router::new()
+        .route(
+            "/{org_id}/advisor/config",
+            get(telemetry_advisor::get_advisor_config).put(telemetry_advisor::update_advisor_config),
+        )
+        .route("/{org_id}/advisor/run", post(telemetry_advisor::run_advisor))
+        .route("/{org_id}/advisor/summary", get(telemetry_advisor::get_advisor_summary))
+        .route("/{org_id}/advisor/findings", get(telemetry_advisor::list_advisor_findings))
+        .route("/{org_id}/advisor/streams", get(telemetry_advisor::list_advisor_streams))
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage",
+            get(telemetry_advisor::get_advisor_stream_usage),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields",
+            get(telemetry_advisor::list_advisor_stream_fields),
+        )
+        .route(
+            "/{org_id}/advisor/ignores",
+            get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
+        )
+        .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -4175,6 +4208,28 @@ mod tests {
     const DD_ORG: &str = "dd_routes_org";
     const DD_KEY: &str = "o2oi_dd_routes_key";
 
+    #[test]
+    fn only_secret_store_templates_get_the_store_gate() {
+        for route in [
+            "/api/{org_id}/secrets",
+            "/api/{org_id}/secrets/{secret_id}",
+            "/api/{org_id}/secrets/backends",
+            "/api/{org_id}/secrets/backends/{backend_id}",
+            "/api/{org_id}/secrets/backends/{backend_id}/test",
+        ] {
+            assert!(is_secret_store_route(route), "{route}");
+        }
+        for route in [
+            "/api/{org_id}/{stream_name}/_json",
+            "/api/{org_id}/secrets/_values",
+            "/api/{org_id}/secrets/_around",
+            "/api/{org_id}/secrets_archive",
+            "/api/{org_id}/prompts/settings/secret",
+        ] {
+            assert!(!is_secret_store_route(route), "{route}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn resource_search_audit_omits_query_text_and_offset() {
@@ -4698,6 +4753,18 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_named_secrets_keeps_normal_audit_handling() {
+        for path in [
+            "org/secrets/_around",
+            "api/org/secrets/_around",
+            "org/secrets/_json",
+        ] {
+            assert!(!is_secret_write(&Method::POST, path), "{path}");
+            assert_eq!(audited(Method::POST, path, r#"{"q":"x"}"#), r#"{"q":"x"}"#);
+        }
+    }
+
+    #[test]
     fn slack_secret_writes_are_redacted() {
         for (method, path) in [
             (Method::POST, "org/slack/install/exchange"),
@@ -4740,6 +4807,16 @@ mod tests {
         uri: &str,
         body: &str,
     ) -> String {
+        audited_through(slack_routes(), base, method, uri, body).await
+    }
+
+    async fn audited_through(
+        routes: Router,
+        base: &str,
+        method: Method,
+        uri: &str,
+        body: &str,
+    ) -> String {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = {
             let seen = seen.clone();
@@ -4748,17 +4825,22 @@ mod tests {
                 async move {
                     let path = audited_path(request.uri());
                     let method = request.method().clone();
+                    let route = matched_route(&request);
                     let (parts, body) = request.into_parts();
                     let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-                    seen.lock()
-                        .unwrap()
-                        .push(audit_body(&method, &path, None, bytes.to_vec()));
+                    seen.lock().unwrap().push(audit_body(
+                        &method,
+                        &path,
+                        route.as_deref(),
+                        None,
+                        bytes.to_vec(),
+                    ));
                     next.run(Request::from_parts(parts, Body::from(bytes)))
                         .await
                 }
             }
         };
-        let api = Router::new().nest("/api", slack_routes().layer(middleware::from_fn(record)));
+        let api = Router::new().nest("/api", routes.layer(middleware::from_fn(record)));
         let app = if base.is_empty() {
             api
         } else {
@@ -4820,6 +4902,63 @@ mod tests {
         assert_eq!(start, r#"{"source":"settings"}"#);
     }
 
+    #[tokio::test]
+    async fn no_secret_store_route_audits_its_value_or_credential() {
+        const ROUTES: [&str; 5] = [
+            "/{org_id}/secrets",
+            "/{org_id}/secrets/backends",
+            "/{org_id}/secrets/backends/{backend_id}",
+            "/{org_id}/secrets/backends/{backend_id}/test",
+            "/{org_id}/secrets/{secret_id}",
+        ];
+        let source = include_str!("mod.rs");
+        let any_verb = || {
+            get(|| async {})
+                .post(|| async {})
+                .put(|| async {})
+                .patch(|| async {})
+                .delete(|| async {})
+        };
+        let mut store = Router::new();
+        for route in ROUTES {
+            assert!(
+                source.contains(&format!(".route(\"{route}\", ")),
+                "{route} is registered"
+            );
+            store = store.route(route, any_verb());
+        }
+        let body = r#"{"name":"db","value":"sv-plain-1","credential":{"secret_access_key":"cr-plain-1"},"config":{"token":"cf-plain-1"}}"#;
+        for (method, uri) in [
+            (Method::POST, "/api/default/secrets"),
+            (Method::PUT, "/api/default/secrets/sec1"),
+            (Method::PATCH, "/api/default/secrets/sec1"),
+            (Method::DELETE, "/api/default/secrets/sec1"),
+            (Method::POST, "/api/default/secrets/backends"),
+            (Method::PUT, "/api/default/secrets/backends/b1"),
+            (Method::POST, "/api/default/secrets/backends/b1/test"),
+        ] {
+            for base in ["", "/o2"] {
+                let uri = format!("{base}{uri}");
+                let stored = audited_through(store.clone(), base, method.clone(), &uri, body).await;
+                assert_eq!(stored, "[REDACTED: secret write]", "{method} {uri}");
+            }
+        }
+        let stream = Router::new().route("/{org_id}/{stream_name}/_json", post(|| async {}));
+        let ingested = r#"[{"value":"row"}]"#;
+        let kept = audited_through(
+            stream,
+            "",
+            Method::POST,
+            "/api/default/secrets/_json",
+            ingested,
+        )
+        .await;
+        assert_eq!(
+            kept, ingested,
+            "a stream named secrets keeps its audit body"
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_delegated_chat_is_audited_without_the_question() {
@@ -4865,7 +5004,7 @@ mod tests {
     }
 
     fn audited(method: Method, path: &str, body: &str) -> String {
-        audit_body(&method, path, None, body.as_bytes().to_vec())
+        audit_body(&method, path, None, None, body.as_bytes().to_vec())
     }
 
     #[test]
@@ -4960,6 +5099,7 @@ mod tests {
         let body = audit_body(
             &Method::POST,
             "api/default/prometheus/api/v1/query_range",
+            None,
             Some("application/x-www-form-urlencoded"),
             b"query=up%7Bjob%3D%22api%22%7D&start=1&password=pf-1".to_vec(),
         );
@@ -5029,6 +5169,7 @@ mod tests {
         let form = audit_body(
             &Method::POST,
             path,
+            None,
             Some("application/x-www-form-urlencoded"),
             b"url=http%3A%2F%2Fuser%3Apw%40svc.ns%3A8080%2Fx%3Ftoken%3Dabc&name=n".to_vec(),
         );
@@ -6546,7 +6687,7 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "if-none-match,x-o2-csrf",
+                "if-none-match,if-match,x-o2-csrf",
             )
             .body(Body::empty())
             .unwrap();
@@ -6561,14 +6702,20 @@ mod tests {
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["if-none-match", "x-o2-csrf"] {
+        for name in ["if-none-match", "if-match", "x-o2-csrf"] {
             assert!(allowed.contains(name), "{allowed}");
         }
         let exposed = get_resp.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["etag", "retry-after", "date"] {
+        for name in [
+            "etag",
+            "retry-after",
+            "date",
+            "www-authenticate",
+            "mcp-session-id",
+        ] {
             assert!(exposed.contains(name), "{exposed}");
         }
         let credentials = header::ACCESS_CONTROL_ALLOW_CREDENTIALS;
@@ -6732,7 +6879,8 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,last-event-id",
+                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,\
+                 last-event-id,mcp-session-id,mcp-protocol-version,mcp-method,mcp-name",
             )
             .body(Body::empty())
             .unwrap();
@@ -6750,6 +6898,10 @@ mod tests {
             X_O2_ASSISTANT_SESSION_ID.as_str(),
             X_O2_ASSISTANT_TURN_ID.as_str(),
             "last-event-id",
+            "mcp-session-id",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
         ] {
             assert!(
                 allowed.split(',').any(|h| h.trim() == name),
@@ -7713,18 +7865,77 @@ mod tests {
         #[allow(unused_mut)]
         let mut expected = vec![
             "GET /v2/{org_id}/alerts",
+            "GET /v2/{org_id}/alerts/history",
             "GET /v2/{org_id}/alerts/incidents",
             "GET /v2/{org_id}/alerts/incidents/stats",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}",
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs",
             "GET /v2/{org_id}/alerts/{alert_id}",
+            "GET /v2/{org_id}/alerts/{alert_id}/acks",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-references",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-timeline",
+            "GET /v2/{org_id}/downtimes",
+            "GET /v2/{org_id}/downtimes/{downtime_id}",
+            "GET /{org_id}/alerts/deduplication/semantic-groups",
+            "GET /{org_id}/dashboards",
+            "GET /{org_id}/dashboards/{dashboard_id}",
+            "GET /{org_id}/dashboards/{dashboard_id}/annotations",
+            "GET /{org_id}/db_monitoring/activity",
+            "GET /{org_id}/db_monitoring/blocking",
+            "GET /{org_id}/db_monitoring/databases",
+            "GET /{org_id}/db_monitoring/deadlocks",
+            "GET /{org_id}/db_monitoring/instance_metrics",
+            "GET /{org_id}/db_monitoring/instances",
+            "GET /{org_id}/db_monitoring/queries",
+            "GET /{org_id}/db_monitoring/query/endpoints",
+            "GET /{org_id}/db_monitoring/query/history",
+            "GET /{org_id}/db_monitoring/query/insights",
+            "GET /{org_id}/db_monitoring/samples",
+            "GET /{org_id}/db_monitoring/server_queries",
+            "GET /{org_id}/db_monitoring/server_samples",
+            "GET /{org_id}/db_monitoring/table_health",
             "GET /{org_id}/mcp",
+            "GET /{org_id}/pipelines",
+            "GET /{org_id}/pipelines/history",
+            "GET /{org_id}/pipelines/streams",
+            "GET /{org_id}/pipelines/{pipeline_id}",
+            "GET /{org_id}/prometheus/api/v1/format_query",
+            "GET /{org_id}/prometheus/api/v1/label/{label_name}/values",
+            "GET /{org_id}/prometheus/api/v1/labels",
+            "GET /{org_id}/prometheus/api/v1/metadata",
             "GET /{org_id}/prometheus/api/v1/query",
+            "GET /{org_id}/prometheus/api/v1/query_exemplars",
             "GET /{org_id}/prometheus/api/v1/query_range",
+            "GET /{org_id}/prometheus/api/v1/series",
+            "GET /{org_id}/query_functions",
+            "GET /{org_id}/service_streams/_analytics",
+            "GET /{org_id}/service_versions",
+            "GET /{org_id}/service_versions/_services",
+            "GET /{org_id}/service_versions/deploys",
+            "GET /{org_id}/service_versions/verdicts",
+            "GET /{org_id}/slos",
+            "GET /{org_id}/slos/{slo_id}",
+            "GET /{org_id}/slos/{slo_id}/groups",
             "GET /{org_id}/streams",
             "GET /{org_id}/streams/{stream_name}/schema",
+            "GET /{org_id}/synthetics",
+            "GET /{org_id}/synthetics/{id}/runs",
+            "GET /{org_id}/synthetics/{id}/runs/{run_id}",
             "GET /{org_id}/{stream_name}/_around",
             "GET /{org_id}/{stream_name}/_values",
+            "GET /{org_id}/{stream_name}/profiles/merge",
+            "GET /{org_id}/{stream_name}/profiles/meta",
+            "GET /{org_id}/{stream_name}/profiles/series",
+            "GET /{org_id}/{stream_name}/profiles/tag_values",
+            "GET /{org_id}/{stream_name}/traces/latest",
             "GET /{org_id}/{stream_name}/traces/latest_stream",
+            "GET /{org_id}/{stream_name}/traces/session",
+            "GET /{org_id}/{stream_name}/traces/session/details",
+            "GET /{org_id}/{stream_name}/traces/time_range",
+            "GET /{org_id}/{stream_name}/traces/user",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/dag",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/details",
+            "POST /{org_id}/_search",
             "POST /{org_id}/_search_multi_stream",
             "POST /{org_id}/_search_stream",
             "POST /{org_id}/mcp",
@@ -7733,6 +7944,24 @@ mod tests {
         ];
         #[cfg(feature = "enterprise")]
         expected.extend([
+            "GET /v2/{org_id}/alerts/history/summary",
+            "GET /v2/{org_id}/autoobserve/incidents",
+            "GET /v2/{org_id}/autoobserve/marks",
+            "GET /{org_id}/anomaly_detection",
+            "GET /{org_id}/anomaly_detection/history",
+            "GET /{org_id}/anomaly_detection/{config_id}",
+            "GET /{org_id}/fleet/audit",
+            "GET /{org_id}/fleet/collectors",
+            "GET /{org_id}/fleet/collectors/{id}",
+            "GET /{org_id}/fleet/fleets",
+            "GET /{org_id}/fleet/fleets/{fleet_id}",
+            "GET /{org_id}/fleet/pipelines",
+            "GET /{org_id}/fleet/rollouts",
+            "GET /{org_id}/fleet/rollouts/{id}",
+            "GET /{org_id}/fleet/summary",
+            "GET /{org_id}/service_streams",
+            "GET /{org_id}/service_streams/config/identity",
+            "GET /{org_id}/traces/service_graph/topology/current",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/consume",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/outcome",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/plan",
@@ -7755,7 +7984,7 @@ mod tests {
             (
                 "autoresolve",
                 in_autoresolve_scope,
-                "RESERVED_STREAM_SLOTS or ALERT_ID_LITERALS",
+                "RESERVED_STREAM_SLOTS or an *_ID_LITERALS list",
             ),
         ];
         for (scope, in_scope, fix) in cases {

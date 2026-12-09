@@ -16,6 +16,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span
+    v-if="imageSrc"
+    class="relative inline-flex shrink-0 p-1.5"
+    :data-test="`assistant-context-chip-${chip.kind}`"
+    :data-state="state"
+    data-assistant-chip
+  >
+    <OButton
+      variant="ghost"
+      size="icon-md"
+      :disabled="inert"
+      :aria-label="name"
+      :aria-haspopup="popup && !inert ? 'dialog' : undefined"
+      :aria-expanded="popup && !inert ? expanded : undefined"
+      class="p-0! max-md:size-11 pointer-coarse:size-11"
+      data-test="assistant-context-chip-button"
+      @click="onClick"
+      @keydown="onKeydown"
+    >
+      <img
+        :src="imageSrc"
+        alt=""
+        class="rounded-default border-border-default size-10 border object-cover"
+        data-test="assistant-context-chip-thumb"
+      />
+    </OButton>
+    <OButton
+      v-if="removable"
+      variant="secondary"
+      size="icon-xs-circle"
+      icon-left="close"
+      :aria-label="t('assistant.context.remove', { label })"
+      class="ring-surface-base absolute end-0 top-0 size-5! ring-2"
+      data-test="assistant-context-chip-remove"
+      @click="emit('remove')"
+    />
+  </span>
+  <span
+    v-else
     class="inline-flex max-w-full min-w-0 items-center"
     :data-test="`assistant-context-chip-${chip.kind}`"
     :data-state="state"
@@ -43,14 +81,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @keydown="onKeydown"
       @remove="emit('remove')"
     >
-      <template v-if="imageSrc" #icon>
-        <img
-          :src="imageSrc"
-          alt=""
-          class="rounded-default border-border-default -my-1 size-5 shrink-0 border object-cover"
-          data-test="assistant-context-chip-thumb"
-        />
-      </template>
       <OTruncatedText
         :class="['min-w-0', chip.withheldAt && 'text-text-secondary']"
         :data-test="chip.withheldAt ? 'assistant-context-chip-withheld' : undefined"
@@ -85,7 +115,7 @@ export interface AssistantContextChipProps {
   /** The chip opens a popover (the inspector, the time picker or the sees list); `false` for Add back. */
   popup?: boolean;
   expanded?: boolean;
-  /** An image chip's data URL, shown as a thumbnail in place of the kind icon. */
+  /** An image chip's data URL: the chip is the picture itself, as a sent message shows it. */
   imageSrc?: string;
 }
 
@@ -103,6 +133,7 @@ import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { CHIP_HIT_AREA_CLASS } from "@/components/ai-assistant/composer/composerUi";
 import { chipSecondaryOf, chipStateOf } from "@/composables/assistant";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 

@@ -50,8 +50,7 @@ use openobserve_core::{
         self, Refusal,
         authorize::{self, AuthorizeQuery, Client, Outcome},
         consent::{self, Allowed, Asker, Context, Prepared, Unbound},
-        email, metadata_doc,
-        register::{self, RegisterRequest},
+        email, metadata_doc, register,
         token::{self, CodeRequest, RefreshRequest, TokenError},
     },
     session::NATIVE_SESSION_PREFIX,
@@ -180,7 +179,7 @@ pub async fn register(real_ip: Option<Extension<RealIp>>, body: Bytes) -> Respon
     if let Some(refused) = throttled(Endpoint::Register, client_ip(&real_ip)) {
         return refused;
     }
-    let Ok(request) = json::from_slice::<RegisterRequest>(&body) else {
+    let Some(request) = register::parse_request(&body) else {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_client_metadata");
     };
     let keys = match keys().await {
@@ -339,7 +338,7 @@ pub async fn consent(
     let web_url = get_config().common.web_url.clone();
     let session = match interactive_session(&headers, &web_url, false, verify_dex).await {
         Ok(Some(session)) => session,
-        Ok(None) => return error_page("session", None),
+        Ok(None) => return session_changed("no_session"),
         Err(e) => return unavailable(e),
     };
     let (keys, issuer) = match keys_and_issuer().await {
@@ -362,8 +361,8 @@ pub async fn consent(
     );
     match consent::bound_to(&claims, asker) {
         Ok(()) => {}
-        Err(Unbound::OtherSession) => return error_page("session", None),
         Err(Unbound::OtherBrowser) => return error_page("expired", None),
+        Err(unbound) => return session_changed(&format!("{unbound:?}")),
     }
     let user_agent = audit_user_agent(&headers);
     let ctx = Context {
@@ -820,6 +819,12 @@ fn found(location: &str) -> Response {
 fn error_page(code: &str, reason: Option<&str>) -> Response {
     let reason = reason.map(|r| format!("&reason={r}")).unwrap_or_default();
     error_redirect(&format!("code={code}{reason}"))
+}
+
+/// One page for every way the consent's sign-in changed; the cause goes to the log only.
+fn session_changed(cause: &str) -> Response {
+    log::info!("[MCP_OAUTH] consent refused: sign-in changed cause={cause}");
+    error_page("session", None)
 }
 
 fn not_allowed_page(refused: Refusal) -> Response {

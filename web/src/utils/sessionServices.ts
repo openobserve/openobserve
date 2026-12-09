@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
 import { closeSearchSocket } from "@/composables/useSearchWebSocket";
 import { dismissAll } from "@/lib/feedback/Toast/useToast";
 import { resetAccess } from "@/composables/useAccessStore";
@@ -21,6 +20,7 @@ import { PANEL_DRAFT_PREFIX } from "@/composables/dashboard/usePanelDraft";
 import { EDITOR_DRAFT_INDEX_KEY, EDITOR_DRAFT_PREFIX } from "@/utils/drafts/editorDraftStore";
 import { DRAFT_SIGNED_OUT_KEY } from "@/utils/drafts/draftSession";
 import { clearSessionStorageKeepingDrafts } from "@/utils/clearSessionStorage";
+import { callRum } from "@/utils/rum/rumSdk";
 import { getPath, useLocalCurrentUser, useLocalUserInfo } from "@/utils/zincutils";
 
 const DRAFT_KEY_PREFIXES = [
@@ -44,9 +44,11 @@ export const stopSessionServices = (store: SessionServicesStore): void => {
   dismissAll();
   resetAccess();
   if (store.state.zoConfig?.rum?.enabled) {
-    openobserveRum.stopSessionReplayRecording();
-    openobserveRum.clearUser();
-    openobserveRum.clearAccount();
+    callRum((rum) => {
+      rum.stopSessionReplayRecording();
+      rum.clearUser();
+      rum.clearAccount();
+    });
   }
 };
 

@@ -158,7 +158,7 @@ impl IndexCondition {
     pub fn can_remove_filter(&self) -> bool {
         self.conditions
             .iter()
-            .all(|condition| condition.can_remove_filter())
+            .all(|condition| condition.can_remove_filter() && condition.is_exact())
     }
 
     // use for simple distinct optimization
