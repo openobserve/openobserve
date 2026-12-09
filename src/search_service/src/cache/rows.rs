@@ -14,13 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! The row cache: one file per time cell of a time-ordered row query, holding the rows that
-//! cell's search returned.
+//! cell's search returned for one page.
 
 use std::cmp::Reverse;
 
 use bytes::Bytes;
 use config::{
-    QUERY_WITH_NO_LIMIT, get_config,
+    get_config,
     meta::{
         search::{Request, Response},
         stream::StreamType,
@@ -28,21 +28,22 @@ use config::{
     utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
-use serde::{Deserialize, Serialize};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v3";
+const ROWS_CACHE_VERSION: &str = "rows-v4";
 
 /// A full result bucket frees 10x the incoming file, so a cell stays a hundredth of the bucket.
 const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
 
-/// Where one query's cached cells live in the disk cache.
+/// Where one page's cached cells live in the disk cache, and how many rows each one holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowsCacheKey {
     dir: String,
     is_descending: bool,
-    has_sql_limit: bool,
-    has_row_vrl: bool,
+    /// The first partition's fetch, which no later partition of the page exceeds.
+    cell_rows: i64,
+    /// An explicit SQL LIMIT, which a search returns whatever size it asks for; 0 when unset.
+    sql_limit: i64,
 }
 
 impl RowsCacheKey {
@@ -54,7 +55,7 @@ impl RowsCacheKey {
         req: &Request,
         redaction_digest: Option<&str>,
         is_descending: bool,
-        has_sql_limit: bool,
+        sql_limit: i64,
     ) -> Option<Self> {
         let query = &req.query;
         // Startup turns the result cache off whenever the disk cache is off.
@@ -74,6 +75,8 @@ impl RowsCacheKey {
             query.query_fn,
             query.quick_mode,
             query.timezone,
+            query.size,
+            query.from,
             req.regions,
             req.clusters,
             req.local_mode,
@@ -85,8 +88,8 @@ impl RowsCacheKey {
         Some(Self {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
-            has_sql_limit,
-            has_row_vrl: query.query_fn.as_deref().is_some_and(|f| !f.is_empty()),
+            cell_rows: query.size.saturating_add(query.from),
+            sql_limit,
         })
     }
 
@@ -114,114 +117,37 @@ impl RowsCacheKey {
         }
     }
 
-    /// Adjacent cached cells, oldest first, read in the query's order and joined until they hold
-    /// the `need` rows; `None` when a cell is missing or runs short before then.
+    /// The row count a cell search asks for, so the cell serves every partition of the page.
+    pub fn cell_rows(&self) -> i64 {
+        self.cell_rows
+    }
+
+    /// Adjacent cached cells, oldest first, joined in the query's order into what a search of
+    /// them for `need` rows returns; `None` when a cell the page reaches is missing.
     pub async fn read_cells(&self, cells: &[[i64; 2]], need: i64) -> Option<Response> {
         let mut ordered = cells.to_vec();
         if self.is_descending {
             ordered.reverse();
         }
 
+        let shown = self.rows_shown(need);
         let mut joined: Option<Response> = None;
-        let mut left = need;
         for range in ordered {
-            if left == 0 && joined.is_some() {
+            let full = joined
+                .as_ref()
+                .is_some_and(|res| shown >= 0 && res.hits.len() as i64 >= shown);
+            if full {
                 break;
             }
-            let res = self.read(range, left).await?;
-            if left > 0 {
-                left -= res.hits.len() as i64;
-            }
+            let res = self.read(range).await?;
             match &mut joined {
-                Some(acc) => {
-                    acc.hits.extend(res.hits);
-                    acc.total = acc.hits.len();
-                }
+                Some(acc) => acc.hits.extend(res.hits),
                 None => joined = Some(res),
             }
         }
-        joined
-    }
 
-    /// The most rows a search asked for `size` rows returns, -1 when no size returns more; `None`
-    /// for an unset size, which the engine caps with a warning the cache cannot replay.
-    pub fn rows_returned(&self, size: i64) -> Option<i64> {
-        if self.has_sql_limit || size <= QUERY_WITH_NO_LIMIT {
-            Some(-1)
-        } else if size > 0 {
-            Some(size)
-        } else {
-            None
-        }
-    }
-
-    /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
-    /// partition does not wait; partial results are not cached.
-    pub fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
-        if res.is_partial
-            || !res.function_error.is_empty()
-            || res.new_start_time.is_some()
-            || res.new_end_time.is_some()
-        {
-            return;
-        }
-
-        // A row VRL may drop rows, so a short result no longer proves the search read them all.
-        let held = res.hits.len() as i64;
-        let entry = RowsEntry {
-            complete: fetch < 0 || (!self.has_row_vrl && held < fetch),
-            response: res.clone(),
-        };
-        let file = self.file(range);
-        tokio::spawn(async move { store(file, entry).await });
-    }
-
-    /// The cell's cached result when it holds the `need` rows a partition still asks for.
-    async fn read(&self, range: [i64; 2], need: i64) -> Option<Response> {
-        let file = self.file(range);
-        let data = disk::get(&file, None).await?;
-        let entry: RowsEntry = match serde_json::from_slice(&data) {
-            Ok(entry) => entry,
-            Err(e) => {
-                log::warn!("[rows cache] dropping unreadable entry {file}: {e}");
-                if let Err(e) = disk::remove(&file).await {
-                    log::warn!("[rows cache] failed to remove {file}: {e}");
-                }
-                return None;
-            }
-        };
-        entry.serve(need)
-    }
-
-    /// Named so the disk cache indexes it as a result file and the cache delete API removes it.
-    fn file(&self, [start, end]: [i64; 2]) -> String {
-        let dir = &self.dir;
-        let desc = u8::from(self.is_descending);
-        format!("{dir}/{start}_{end}_0_{desc}.json")
-    }
-}
-
-/// One cached cell: its search result, and whether a larger size would return more rows.
-#[derive(Serialize, Deserialize)]
-struct RowsEntry {
-    complete: bool,
-    response: Response,
-}
-
-impl RowsEntry {
-    fn serve(self, need: i64) -> Option<Response> {
-        let held = self.response.hits.len() as i64;
-        let enough = self.complete || (need >= 0 && held >= need);
-        if !enough {
-            return None;
-        }
-
-        let mut res = self.response;
-        if need >= 0 {
-            res.hits.truncate(need as usize);
-        }
-        res.total = res.hits.len();
-        res.size = need;
+        let mut res = joined?;
+        self.fit(&mut res, need);
         res.took = 0;
         res.took_detail = Default::default();
         res.scan_files = 0;
@@ -232,18 +158,67 @@ impl RowsEntry {
         res.peak_memory_usage = None;
         Some(res)
     }
-}
 
-/// The row count a cacheable cell fetches: `need` rounded up, so other pages can reuse it.
-pub fn cell_fetch_size(need: i64) -> i64 {
-    match need.checked_add(99) {
-        Some(n) if need > 0 => n / 100 * 100,
-        _ => need,
+    /// Cuts a cell search's rows to what a search for `need` rows returns.
+    pub fn fit(&self, res: &mut Response, need: i64) {
+        let shown = self.rows_shown(need);
+        if shown >= 0 {
+            res.hits.truncate(shown as usize);
+        }
+        res.total = res.hits.len();
+        res.size = shown;
+    }
+
+    /// Caches a cell's search result in the background so the next partition does not wait;
+    /// partial results are not cached.
+    pub fn write(&self, range: [i64; 2], res: &Response) {
+        if res.is_partial
+            || !res.function_error.is_empty()
+            || res.new_start_time.is_some()
+            || res.new_end_time.is_some()
+        {
+            return;
+        }
+
+        let file = self.file(range);
+        let res = res.clone();
+        tokio::spawn(async move { store(file, res).await });
+    }
+
+    /// An explicit SQL LIMIT wins over the size a search asks for.
+    fn rows_shown(&self, need: i64) -> i64 {
+        if self.sql_limit > 0 {
+            self.sql_limit
+        } else {
+            need
+        }
+    }
+
+    async fn read(&self, range: [i64; 2]) -> Option<Response> {
+        let file = self.file(range);
+        let data = disk::get(&file, None).await?;
+        match serde_json::from_slice(&data) {
+            Ok(res) => Some(res),
+            Err(e) => {
+                log::warn!("[rows cache] dropping unreadable entry {file}: {e}");
+                if let Err(e) = disk::remove(&file).await {
+                    log::warn!("[rows cache] failed to remove {file}: {e}");
+                }
+                None
+            }
+        }
+    }
+
+    /// Named so the disk cache indexes it as a result file and the cache delete API removes it.
+    fn file(&self, [start, end]: [i64; 2]) -> String {
+        let dir = &self.dir;
+        let desc = u8::from(self.is_descending);
+        format!("{dir}/{start}_{end}_0_{desc}.json")
     }
 }
 
-async fn store(file: String, entry: RowsEntry) {
-    let data = match serde_json::to_vec(&entry) {
+async fn store(file: String, res: Response) {
+    let data = match serde_json::to_vec(&res) {
         Ok(data) => data,
         Err(e) => {
             log::warn!("[rows cache] failed to serialize {file}: {e}");
@@ -318,50 +293,192 @@ mod tests {
 
     use super::*;
 
-    fn entry(fetch: i64, rows: usize) -> RowsEntry {
-        RowsEntry {
-            complete: fetch < 0 || (rows as i64) < fetch,
-            response: Response {
-                hits: (0..rows).map(|i| json!({ "i": i })).collect(),
-                total: rows,
-                scan_size: 10,
-                took_detail: ResponseTook {
-                    total: 9,
-                    ..Default::default()
-                },
+    const FIVE_MINUTES: i64 = 5 * 60_000_000;
+
+    fn rows(n: usize) -> Response {
+        Response {
+            hits: (0..n).map(|i| json!({ "i": i })).collect(),
+            total: n,
+            scan_size: 10,
+            took_detail: ResponseTook {
+                total: 9,
                 ..Default::default()
             },
+            ..Default::default()
         }
     }
 
+    fn page(sql: &str, size: i64, from: i64) -> Request {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = sql.to_string();
+        req.query.size = size;
+        req.query.from = from;
+        req
+    }
+
+    fn disk_key(sql_limit: i64) -> RowsCacheKey {
+        let req = page(
+            &format!("SELECT * FROM t -- {}", config::ider::ksuid()),
+            100,
+            0,
+        );
+        RowsCacheKey::new(
+            "rows_io_org",
+            StreamType::Logs,
+            "t",
+            &req,
+            None,
+            true,
+            sql_limit,
+        )
+        .unwrap()
+    }
+
+    async fn wait_for(key: &RowsCacheKey, cells: &[[i64; 2]]) {
+        for _ in 0..100 {
+            if key.read_cells(cells, -1).await.is_some() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("cells {cells:?} were never written");
+    }
+
     #[test]
-    fn a_complete_cell_serves_any_page() {
-        let res = entry(100, 40).serve(70).unwrap();
-        assert_eq!(res.hits.len(), 40);
-        assert_eq!(res.total, 40);
-        assert_eq!(res.scan_size, 0);
-        assert_eq!(res.took_detail.total, 0);
+    fn each_page_keys_its_own_cells_of_its_own_fetch() {
+        let key = |req: &Request| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
+        let first = key(&page("SELECT * FROM t", 50, 0)).unwrap();
+        let second = key(&page("SELECT * FROM t", 50, 50)).unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(first.cell_rows(), 50);
+        assert_eq!(second.cell_rows(), 100);
+        assert_ne!(key(&page("SELECT * FROM t", 100, 0)).unwrap(), first);
+    }
+
+    #[test]
+    fn a_cell_is_fit_to_what_its_partition_asked_for() {
+        let key = RowsCacheKey::new(
+            "o",
+            StreamType::Logs,
+            "t",
+            &page("x", 100, 0),
+            None,
+            true,
+            0,
+        )
+        .unwrap();
+        let mut res = rows(100);
+        key.fit(&mut res, 30);
+        assert_eq!((res.hits.len(), res.total, res.size), (30, 30, 30));
+
+        let mut all = rows(40);
+        key.fit(&mut all, -1);
+        assert_eq!((all.hits.len(), all.size), (40, -1));
+    }
+
+    #[test]
+    fn a_sql_limit_wins_over_the_partition_size() {
+        let key = RowsCacheKey::new(
+            "o",
+            StreamType::Logs,
+            "t",
+            &page("x", 500, 0),
+            None,
+            true,
+            500,
+        )
+        .unwrap();
+        let mut res = rows(500);
+        key.fit(&mut res, 30);
+        assert_eq!((res.hits.len(), res.size), (500, 500));
+    }
+
+    #[tokio::test]
+    async fn adjacent_cells_join_newest_first_until_the_page_is_full() {
+        let key = disk_key(0);
+        let (older, newer) = ([0, FIVE_MINUTES], [FIVE_MINUTES, 2 * FIVE_MINUTES]);
+        key.write(older, &rows(40));
+        let mut newest = rows(30);
+        newest
+            .hits
+            .iter_mut()
+            .for_each(|hit| hit["new"] = json!(true));
+        key.write(newer, &newest);
+        wait_for(&key, &[older, newer]).await;
+
+        let res = key.read_cells(&[older, newer], 50).await.unwrap();
+        assert_eq!((res.hits.len(), res.total, res.size), (50, 50, 50));
+        assert_eq!(res.hits[0]["new"], json!(true));
+        assert!(res.hits[30].get("new").is_none());
+        assert_eq!((res.scan_size, res.took_detail.total), (0, 0));
         assert_eq!(res.result_cache_ratio, 100);
-        assert_eq!(entry(100, 40).serve(-1).unwrap().hits.len(), 40);
+        let all = key.read_cells(&[older, newer], -1).await.unwrap();
+        assert_eq!(all.hits.len(), 70);
+
+        key.clear(0, 2 * FIVE_MINUTES).await;
+        assert!(key.read_cells(&[older, newer], 50).await.is_none());
     }
 
-    #[test]
-    fn a_cut_cell_serves_only_pages_it_holds() {
-        assert_eq!(entry(100, 100).serve(30).unwrap().hits.len(), 30);
-        assert_eq!(entry(100, 100).serve(100).unwrap().hits.len(), 100);
-        assert!(entry(100, 100).serve(101).is_none());
-        assert!(entry(100, 100).serve(-1).is_none());
-        assert_eq!(entry(-1, 500).serve(-1).unwrap().hits.len(), 500);
+    #[tokio::test]
+    async fn a_full_page_stops_reading_the_older_cells() {
+        let key = disk_key(0);
+        let (older, newer) = ([0, FIVE_MINUTES], [FIVE_MINUTES, 2 * FIVE_MINUTES]);
+        key.write(newer, &rows(60));
+        wait_for(&key, &[newer]).await;
+
+        // The older cell was never written, so only an early stop can serve the page.
+        assert_eq!(
+            key.read_cells(&[older, newer], 50)
+                .await
+                .unwrap()
+                .hits
+                .len(),
+            50
+        );
+        assert!(key.read_cells(&[older, newer], 100).await.is_none());
     }
 
-    #[test]
-    fn cell_fetch_rounds_up_to_a_reusable_size() {
-        assert_eq!(cell_fetch_size(30), 100);
-        assert_eq!(cell_fetch_size(100), 100);
-        assert_eq!(cell_fetch_size(101), 200);
-        assert_eq!(cell_fetch_size(-1), -1);
-        assert_eq!(cell_fetch_size(0), 0);
-        assert_eq!(cell_fetch_size(i64::MAX), i64::MAX);
+    #[tokio::test]
+    async fn partial_results_are_not_written() {
+        let key = disk_key(0);
+        let range = [0, FIVE_MINUTES];
+        let mut partial = rows(10);
+        partial.is_partial = true;
+        key.write(range, &partial);
+        let mut errored = rows(10);
+        errored.function_error.push("capped".to_string());
+        key.write(range, &errored);
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            key.cached_ranges((0, range[1]), 0, range[1])
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_written_cell_reads_back_until_cleared() {
+        let key = disk_key(0);
+        let range = [0, FIVE_MINUTES];
+        key.write(range, &rows(40));
+        wait_for(&key, &[range]).await;
+        assert_eq!(
+            key.cached_ranges((0, range[1]), 0, range[1]).await,
+            vec![range]
+        );
+
+        key.clear(0, range[1]).await;
+        assert!(key.read_cells(&[range], 30).await.is_none());
+        assert!(
+            key.cached_ranges((0, range[1]), 0, range[1])
+                .await
+                .is_empty()
+        );
     }
 
     #[test]
@@ -397,129 +514,6 @@ mod tests {
         assert!(!overlaps([20, 30], 5, 20));
     }
 
-    #[tokio::test]
-    async fn adjacent_cells_join_newest_first_until_the_page_is_full() {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
-        let key = RowsCacheKey::new(
-            "rows_io_org",
-            StreamType::Logs,
-            "t",
-            &req,
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        let five = 5 * 60_000_000;
-        let (older, newer) = ([0, five], [five, 2 * five]);
-        key.write(older, 100, &entry(100, 40).response);
-        let mut newest = entry(100, 30).response;
-        newest
-            .hits
-            .iter_mut()
-            .for_each(|hit| hit["new"] = json!(true));
-        key.write(newer, 100, &newest);
-        wait_for(&key, &[older, newer]).await;
-
-        let res = key.read_cells(&[older, newer], 50).await.unwrap();
-        assert_eq!(res.hits.len(), 50);
-        assert_eq!(res.total, 50);
-        assert_eq!(res.hits[0]["new"], json!(true));
-        assert!(res.hits[30].get("new").is_none());
-        assert_eq!(
-            key.read_cells(&[older, newer], -1)
-                .await
-                .unwrap()
-                .hits
-                .len(),
-            70
-        );
-
-        key.clear(0, 2 * five).await;
-        assert!(key.read_cells(&[older, newer], 50).await.is_none());
-    }
-
-    #[tokio::test]
-    async fn a_full_page_stops_reading_the_older_cells() {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = format!("SELECT * FROM t LIMIT 500 -- {}", config::ider::ksuid());
-        let key = RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true, true)
-            .unwrap();
-        let five = 5 * 60_000_000;
-        let (older, newer) = ([0, five], [five, 2 * five]);
-        key.write(
-            newer,
-            key.rows_returned(500).unwrap(),
-            &entry(500, 60).response,
-        );
-        wait_for(&key, &[newer]).await;
-
-        // The older cell was never written, so only an early stop can serve the page.
-        let res = key.read_cells(&[older, newer], 50).await.unwrap();
-        assert_eq!(res.hits.len(), 50);
-        assert!(key.read_cells(&[older, newer], 100).await.is_none());
-    }
-
-    async fn wait_for(key: &RowsCacheKey, cells: &[[i64; 2]]) {
-        for _ in 0..100 {
-            if key.read_cells(cells, -1).await.is_some() {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("cells {cells:?} were never written");
-    }
-
-    #[tokio::test]
-    async fn a_written_cell_reads_back_until_cleared() {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
-        let key = RowsCacheKey::new(
-            "rows_io_org",
-            StreamType::Logs,
-            "t",
-            &req,
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        let range = [0, 5 * 60_000_000];
-
-        key.write(range, 100, &entry(100, 40).response);
-        let mut read = None;
-        for _ in 0..100 {
-            read = key.read(range, 30).await;
-            if read.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(read.unwrap().hits.len(), 30);
-        assert_eq!(
-            key.cached_ranges((0, range[1]), 0, range[1]).await,
-            vec![range]
-        );
-
-        key.clear(0, range[1]).await;
-        assert!(key.read(range, 30).await.is_none());
-        assert!(
-            key.cached_ranges((0, range[1]), 0, range[1])
-                .await
-                .is_empty()
-        );
-    }
-
     #[test]
     fn ranges_parse_from_cache_keys() {
         assert_eq!(
@@ -530,71 +524,9 @@ mod tests {
     }
 
     #[test]
-    fn a_sql_limit_cell_serves_every_page_it_can() {
-        let req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, true).unwrap();
-        // SQL LIMIT 1000 returned all 1000 rows although the page asked for 100.
-        let fetch = key.rows_returned(cell_fetch_size(30)).unwrap();
-        let cell = entry(fetch, 1000);
-        assert_eq!(cell.serve(1500).unwrap().hits.len(), 1000);
-    }
-
-    #[test]
-    fn an_unset_size_bypasses_the_cache() {
-        let req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, false).unwrap();
-        assert_eq!(key.rows_returned(-1), None);
-        assert_eq!(key.rows_returned(0), None);
-        assert_eq!(key.rows_returned(30), Some(30));
-        assert_eq!(key.rows_returned(QUERY_WITH_NO_LIMIT), Some(-1));
-    }
-
-    #[tokio::test]
-    async fn a_short_cell_after_a_row_vrl_is_not_complete() {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
-        req.query.query_fn = Some("abort".to_string());
-        let key = RowsCacheKey::new(
-            "rows_io_org",
-            StreamType::Logs,
-            "t",
-            &req,
-            None,
-            true,
-            false,
-        )
-        .unwrap();
-        let range = [0, 5 * 60_000_000];
-        key.write(range, 100, &entry(100, 20).response);
-        let mut read = None;
-        for _ in 0..100 {
-            read = key.read(range, 20).await;
-            if read.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(read.unwrap().hits.len(), 20);
-        assert!(key.read(range, 21).await.is_none());
-    }
-
-    #[test]
-    fn the_key_skips_uncacheable_requests_and_tracks_the_vrl() {
-        let mut req = Request {
-            use_cache: true,
-            ..Default::default()
-        };
-        req.query.sql = "SELECT * FROM t".to_string();
-        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true, false);
+    fn the_key_skips_uncacheable_requests_and_tracks_what_shapes_the_rows() {
+        let mut req = page("SELECT * FROM t", 50, 0);
+        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true, 0);
 
         let plain = key(&req, StreamType::Logs).unwrap();
         assert!(key(&req, StreamType::EnrichmentTables).is_none());

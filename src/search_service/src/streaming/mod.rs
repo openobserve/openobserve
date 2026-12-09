@@ -57,7 +57,7 @@ pub use self::{
 };
 use crate::{
     self as SearchService, PartitionCache,
-    cache::rows::{RowsCacheKey, cell_fetch_size},
+    cache::rows::RowsCacheKey,
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::by_time::{RowsPartition, RowsSource},
@@ -244,20 +244,11 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         };
 
-        let Some(need) = key.rows_returned(req.query.size) else {
-            return Ok((self.search_once(trace_id, req).await?, None));
-        };
-
+        let need = req.query.size;
         if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
-            // A SQL LIMIT cell is complete, so reading stops once the page's own size is joined.
-            let page = if req.query.size > 0 {
-                req.query.size
-            } else {
-                need
-            };
-            if let Some(mut res) = key.read_cells(cells, page).await {
+            if let Some(mut res) = key.read_cells(cells, need).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
                 return Ok((res, Some(started_at)));
@@ -268,20 +259,12 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         }
 
-        // Cached cells that miss or run short are searched again as one cell that supersedes them.
+        // Cached cells that miss are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
-        if need > 0 {
-            cell_req.query.size = cell_fetch_size(need);
-        }
+        cell_req.query.size = key.cell_rows();
         let mut res = self.search_once(trace_id, &cell_req).await?;
-        if let Some(fetch) = key.rows_returned(cell_req.query.size) {
-            key.write(part.range, fetch, &res);
-        }
-
-        // The fetch was rounded up only for the cache, so the page reports the size it asked for.
-        if need > 0 {
-            res.size = need;
-        }
+        key.write(part.range, &res);
+        key.fit(&mut res, need);
         Ok((res, None))
     }
 

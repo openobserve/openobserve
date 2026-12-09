@@ -82,8 +82,8 @@ pub fn time_step(
     step
 }
 
-/// Cuts a time-ordered row query, around the cells the row cache already holds when the request
-/// may use the cache.
+/// Cuts a time-ordered row query on the row cache grid when the request may use the cache, and
+/// plainly by the step otherwise.
 pub(crate) async fn time_ordered_partitions(
     trace_id: &str,
     ctx: &PartitionSqlContext,
@@ -91,26 +91,19 @@ pub(crate) async fn time_ordered_partitions(
     raw_streams: &RawStreams,
     step: i64,
 ) -> (Vec<[i64; 2]>, Option<RowsCachePlan>) {
+    let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
         Some(planned) => rows_cache_lookup(ctx, planned, raw_streams, step).await,
         None => None,
     };
-    let cached = lookup
-        .as_ref()
-        .map_or(&[][..], |(_, cached)| cached.as_slice());
-    let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
-    let parts = row_partitions(
-        ctx.sql.time_range,
-        step,
-        ctx.sql_order_by,
-        cached,
-        cacheable_before,
-    );
-
-    let partitions = parts.iter().map(|part| part.range).collect();
-    let Some((key, _)) = lookup else {
-        return (partitions, None);
+    let Some((key, cached)) = lookup else {
+        let parts = row_partitions(window, step, order, None);
+        return (parts.iter().map(|part| part.range).collect(), None);
     };
+
+    let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
+    let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
+    let partitions = parts.iter().map(|part| part.range).collect();
     let hits = parts
         .iter()
         .filter(|part| matches!(part.source, RowsSource::Cached(_)))
@@ -151,7 +144,7 @@ async fn rows_cache_lookup(
         digest.as_deref(),
         ctx.sql_order_by == OrderBy::Desc,
         // The context parses the SQL with no request size, so a limit here is the SQL's own.
-        sql.limit > 0,
+        sql.limit.max(0),
     )?;
 
     let (start, end) = sql.time_range;
@@ -168,16 +161,18 @@ async fn rows_cache_lookup(
     Some((key, cached))
 }
 
-/// Cuts a time-ordered row query into partitions no longer than `step`, in read order, on the row
-/// cache grid around the `cached` cells; a step under one cell is cut plainly and caches nothing.
+/// Cuts a time-ordered row query into partitions no longer than `step`, in read order; with a
+/// `grid` of cached cells and the cacheable end, it cuts on the row cache grid around them.
 fn row_partitions(
     window: (i64, i64),
     step: i64,
     order: OrderBy,
-    cached: &[[i64; 2]],
-    cacheable_before: i64,
+    grid: Option<(&[[i64; 2]], i64)>,
 ) -> Vec<RowsPartition> {
-    let mut parts = grid_partitions(window, step, cached, cacheable_before)
+    let mut parts = grid
+        .and_then(|(cached, cacheable_before)| {
+            grid_partitions(window, step, cached, cacheable_before)
+        })
         .unwrap_or_else(|| plain_partitions(window, step));
     if order == OrderBy::Desc {
         parts.reverse();
@@ -342,7 +337,12 @@ mod tests {
     #[test]
     fn cells_snap_to_the_grid_and_fragments_stay_uncached() {
         // 07:07..10:07 with a 30 minute step, everything past the delay window.
-        let parts = row_partitions((427 * M, 607 * M), 30 * M, OrderBy::Asc, &[], i64::MAX);
+        let parts = row_partitions(
+            (427 * M, 607 * M),
+            30 * M,
+            OrderBy::Asc,
+            Some((&[], i64::MAX)),
+        );
         assert_eq!(parts.first().unwrap().range[0], 427 * M);
         assert_eq!(parts.last().unwrap().range[1], 607 * M);
         let cells = ranges(&parts, RowsSource::Cell);
@@ -354,7 +354,12 @@ mod tests {
     #[test]
     fn cached_cells_split_the_gaps_newest_first() {
         let cached = [[540 * M, 570 * M], [570 * M, 600 * M]];
-        let parts = row_partitions((427 * M, 607 * M), 30 * M, OrderBy::Desc, &cached, i64::MAX);
+        let parts = row_partitions(
+            (427 * M, 607 * M),
+            30 * M,
+            OrderBy::Desc,
+            Some((&cached, i64::MAX)),
+        );
         assert_eq!(
             ranges(&parts, any_cached()),
             vec![[570 * M, 600 * M], [540 * M, 570 * M]]
@@ -371,7 +376,12 @@ mod tests {
             [580 * M, 600 * M],
             [600 * M, 620 * M],
         ];
-        let parts = row_partitions((427 * M, 707 * M), 60 * M, OrderBy::Asc, &cached, i64::MAX);
+        let parts = row_partitions(
+            (427 * M, 707 * M),
+            60 * M,
+            OrderBy::Asc,
+            Some((&cached, i64::MAX)),
+        );
         let runs: Vec<_> = parts
             .iter()
             .filter_map(|p| match &p.source {
@@ -385,7 +395,7 @@ mod tests {
 
     #[test]
     fn cells_inside_the_delay_window_are_not_cached() {
-        let parts = row_partitions((0, 120 * M), 30 * M, OrderBy::Asc, &[], 60 * M);
+        let parts = row_partitions((0, 120 * M), 30 * M, OrderBy::Asc, Some((&[], 60 * M)));
         assert_eq!(
             ranges(&parts, RowsSource::Cell),
             vec![[0, 30 * M], [30 * M, 60 * M]]
@@ -395,20 +405,20 @@ mod tests {
 
     #[test]
     fn a_partition_never_grows_past_the_step() {
-        let parts = row_partitions((0, 600 * M), 47 * M, OrderBy::Asc, &[], i64::MAX);
+        let parts = row_partitions((0, 600 * M), 47 * M, OrderBy::Asc, Some((&[], i64::MAX)));
         assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 47 * M));
     }
 
     #[test]
     fn a_step_under_one_cell_is_cut_plainly_and_never_cached() {
-        let parts = row_partitions((0, 600 * M), 4 * M, OrderBy::Desc, &[], i64::MAX);
+        let parts = row_partitions((0, 600 * M), 4 * M, OrderBy::Desc, Some((&[], i64::MAX)));
         assert!(parts.iter().all(|p| p.source == RowsSource::Uncached));
         assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 4 * M));
         assert_eq!(parts[0].range, [599 * M, 600 * M]);
         assert!(parts.windows(2).all(|w| w[0].range[0] == w[1].range[1]));
         assert_eq!(parts.last().unwrap().range[0], 0);
 
-        let short = row_partitions((M, 4 * M), 30 * M, OrderBy::Asc, &[], i64::MAX);
+        let short = row_partitions((M, 4 * M), 30 * M, OrderBy::Asc, Some((&[], i64::MAX)));
         assert_eq!(
             short.iter().map(|p| p.range).collect::<Vec<_>>(),
             vec![[M, 2 * M], [2 * M, 4 * M]]
@@ -416,9 +426,23 @@ mod tests {
     }
 
     #[test]
+    fn without_the_cache_the_window_is_cut_plainly() {
+        let window = (427 * M + M / 2, 437 * M + M / 2);
+        let plain = row_partitions(window, 30 * M, OrderBy::Desc, None);
+        assert_eq!(
+            plain.iter().map(|p| p.range).collect::<Vec<_>>(),
+            vec![[436 * M + M / 2, window.1], [window.0, 436 * M + M / 2]]
+        );
+        assert!(plain.iter().all(|p| p.source == RowsSource::Uncached));
+
+        let grid = row_partitions(window, 30 * M, OrderBy::Desc, Some((&[], i64::MAX)));
+        assert!(grid.len() > plain.len());
+    }
+
+    #[test]
     fn partitions_stay_close_to_the_step() {
         // 119 minutes is just under two hours, which must not halve the partitions.
-        let parts = row_partitions((0, 1200 * M), 119 * M, OrderBy::Asc, &[], i64::MAX);
+        let parts = row_partitions((0, 1200 * M), 119 * M, OrderBy::Asc, Some((&[], i64::MAX)));
         assert!(
             parts
                 .iter()
