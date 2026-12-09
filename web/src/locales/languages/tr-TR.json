@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Hizmetleri ara",
       "noStreamsDetected": "Akış algılanmadı. Hizmet grafiği metriklerinin akış_adı etiketleri içerdiğinden emin olun.",
-      "borderColor": "Kenarlık Rengi",
-      "borderColorMetric": "Hatalar",
       "dashedRingInferred": "Kesikli halka: çıkarsanan bağımlılık",
       "nodeSize": "Düğüm Boyutu",
       "nodeSizeMetric": "İstekler",
@@ -18819,11 +18817,9 @@
         "warning": "%5 — %10",
         "critical": ">% 10"
       },
-      "entities": "işletmeler",
-      "distribution": "Dağıtım",
-      "total": "Toplam",
-      "showTypes": "Türleri göster",
       "typesFiltered": "Bazı türler gizlidir. Gösterilen şeyi değiştirmek için açın.",
+      "entityCount": "{count} varlık | {count} varlık",
+      "healthTiersInfo": "Kenarlık rengi hata oranını gösterir: sağlıklı {healthy}, düşmüş {degraded}, uyarı {warning}, kritik {critical}",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
       "fitToScreen": "Ekrana sığdır",
@@ -28344,7 +28340,8 @@
       "reload": "Yenile",
       "lastRefreshed": "Son yenileme {age}",
       "loadFailed": "Veritabanı verileri yüklenemedi. Tekrar deneyin veya zaman aralığını daraltın.",
-      "actions": "Eylemler"
+      "actions": "Eylemler",
+      "createAlert": "Uyarı Oluştur"
     },
     "header": {
       "title": "Veritabanları",
@@ -28360,18 +28357,22 @@
       "blockingFixHint": "Kök oturumun ifadesini, boşta kalma süresini ve arkasında bekleyen oturum sayısını @:{'brand.autobot'} hizmetine gönderir."
     },
     "filters": {
+      "all": "Tümü",
       "allEngines": "Tüm motorlar",
       "allInstances": "Tüm veritabanları",
       "allNamespaces": "Tüm şemalar",
       "allEnvs": "Tüm ortamlar",
       "allServices": "Tüm hizmetler",
       "scope": "Filtreler",
-      "clearScope": "Tümünü temizle",
+      "moreFilters": "Daha Fazla Filtre",
+      "setByInstance": "Seçili örnek tarafından ayarlanır",
+      "failedOnly": "Yalnızca Başarısız",
+      "clearScope": "Tümünü Temizle",
       "removeScope": "Bu filtreyi kaldır",
       "popoverTitle": "Bunu daralt",
       "dimension": {
         "system": "Motor",
-        "instance": "Veritabanı",
+        "instance": "Örnek",
         "namespace": "Şema",
         "env": "Ortam",
         "service": "Hizmet",
@@ -28405,7 +28406,7 @@
         "p99": "En yavaş %1",
         "services": "Kullanan",
         "load": "Veritabanı süresi",
-        "attention": "Dikkat gerektiriyor"
+        "attention": "Sağlık"
       },
       "summary": {
         "databases": "Veritabanları",
@@ -28414,7 +28415,9 @@
         "failed": "Başarısız"
       },
       "databaseCount": "1 veritabanı | {count} veritabanı",
+      "openTopQueries": "En Çok Kullanılan Sorguları Aç",
       "columnHints": {
+        "instance": "Şemalarını görmek için bir veritabanını genişletin, ardından her şemayı sorgulayan uygulamaları görün.",
         "qps": "Saniye başına çağrı — bu penceredeki çağrıların pencere uzunluğuna bölünmesiyle hesaplanır, böylece 15 dakikalık bir görünüm ile 4 saatlik bir görünüm karşılaştırılabilir kalır.",
         "p50": "Tüm çağrıların yarısı bundan daha hızlı tamamlandı. Uygulamanızın izlerindeki tamamlanmış çağrılardan ölçülmüştür.",
         "p95": "Yavaş kuyruk — 20 çağrıdan 1'i en az bu kadar sürdü. Uygulamanızın izlerindeki tamamlanmış çağrılardan ölçülmüştür.",
@@ -28428,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "Buradaki tüm sorgular {app} uygulamasından gelir.",
+      "allOnInstance": "Buradaki tüm sorgular {instance} üzerinde çalışır.",
       "searchPlaceholder": "Sorgu metni, tablo veya hizmet ara…",
       "trendLabel": "Bu sorgunun süresinin aralık boyunca nasıl değiştiği",
       "otherRow": "Diğer tüm sorgular",
@@ -28501,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} çağrı."
     },
     "insights": {
+      "title": "İçgörüler",
+      "empty": "Bu karşılaştırma dönemine göre öne çıkan bir şey yok.",
       "showRows": "Bu sorguyu göster | Bu {count} sorguyu göster",
-      "clearFilter": "Filtreyi temizle",
+      "clearFilter": "İçgörü Filtresini Temizle",
       "alsoAffects": "ve {count} diğer sorgu | ve {count} diğer sorgu",
       "showLess": "Daha az göster",
       "more": "{count} daha | {count} daha",
@@ -28551,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "Sayımımız {lag} geride, bu nedenle en son sorgular henüz burada olmayabilir.",
       "lineTruncated": "Son bölümde alabileceğimizden daha fazla veri vardı, bu yüzden en yeni sayılar eksik hesaplandı.",
+      "lineTruncatedStale": "Son dönemde alabileceğimizden daha fazla veri vardı ve sayımımız {lag} geride — en yeni sayılar eksik sayımlardır ve en son sorgular henüz burada olmayabilir.",
       "lineGap": "Bu pencerede {minutes} dakika eksik. Sayımımız {stopped} saatinde durdu ve yalnızca {reach} dakika geriye gidebiliyor, bu yüzden {from}–{to} aralığını hiçbir şey kapsamıyor.",
-      "lineUncodedErrors": "Buradaki hataların %{percent}'i bir neden kodu olmadan döndü, bu yüzden sayılabilirler ancak açıklanamazlar."
+      "lineUncodedErrors": "Buradaki hataların %{percent}'i bir neden kodu olmadan döndü, bu yüzden sayılabilirler ancak açıklanamazlar.",
+      "lineSubsetStale": "{filter} için filtre uyguladınız ve sayımımız {lag} geride — bu yüzdeler gösterilen satırları açıklar ve en son sorgular henüz burada olmayabilir.",
+      "lineSubsetUnnamedStale": "Filtreleriniz bunu, bu toplamların toplandığı düzeyin altına indiriyor ve sayımımız {lag} geride — yüzdeler gösterilen satırları açıklar ve en son sorgular henüz burada olmayabilir.",
+      "details": "Ayrıntılar",
+      "bannerYesterday": "dün {time}",
+      "bannerToday": "bugün {time}",
+      "bannerGapToday": "Bugün {from} ile {to} arasında veri yok ({minutes} dk). Veri toplama durmuş olabilir.",
+      "bannerGap": "{from} ile {to} arasında veri yok ({minutes} dk). Veri toplama durmuş olabilir.",
+      "bannerNeverAggregated": "Bu aralık hâlâ sayılıyor. İlk sayılar genellikle 15 dakika içinde görünür.",
+      "bannerStale": "Sayım {lag} geride. En yeni sorgular eksik olabilir.",
+      "bannerTruncated": "Son veriler alınamayacak kadar fazla. En yeni sayılar eksik sayımlardır.",
+      "bannerTruncatedStale": "En yeni sayılar eksik sayımlardır ve sayım {lag} geride.",
+      "bannerUncodedErrors": "Başarısızlıkların {percent} kadarının neden kodu yok.",
+      "tipBlendedSpeeds": "Daha uzun aralıklarda bunlar zaman pencereleri arasında harmanlanır; bu nedenle yakındırlar ancak tam değildirler.",
+      "tipSlowestSchema": "Birden çok şeması olan bir veritabanı en yavaş olanı gösterir.",
+      "tipRowsShown": "Yüzdeler gösterilen satırları açıklar.",
+      "tipQueryTimings": "Süreler, ağ süresini ve boş bir bağlantı beklemesini içerir.",
+      "lagMinutes": "{n} dakika",
+      "lagHours": "{n} saat",
+      "lagDays": "{n} gün",
+      "lagMinutesShort": "{n} dk",
+      "lagHoursShort": "{n} sa",
+      "lagDaysShort": "{n} g"
     },
     "breakdown": {
       "loading": "Zamanın nereye gittiği hesaplanıyor…",
+      "kindApp": "Uygulama",
+      "worstQuerySpeed": "Bu uygulama altındaki en yavaş sorgu. Hızlar sorgular arasında birleştirilemez, bu nedenle bu, uygulamanın genel hızı değil, en kötü sorgunun değeridir.",
+      "kindSchema": "Şema",
+      "shareOf": "{parent} payı",
       "noSchema": "Şema bildirilmedi",
       "noService": "Çağıran tanımlanmadı",
       "nothingToAttribute": "Bu veritabanının toplamları var ancak bu aralıkta sorgu başına satır yok, bu yüzden hangi hizmetin zaman harcadığını söyleyemiyoruz.",
@@ -28661,9 +28696,9 @@
       "ambiguousStream": "Bu kuruluşun birden fazla iz akışı var ve bu sorgunun hangisinde çalıştığını söyleyemiyoruz. Çağıranları ve örnek izleri yüklemek için bir akış seçin.",
       "pickStream": "Bir iz akışı seçin",
       "invalidStream": "Bu iz akışı adı tanıdığımız bir ad değil, bu yüzden aramayı çalıştırmadık.",
-      "firstSeen": "Bu listede ilk kez {time} görüldü",
+      "firstSeen": "İlk görülme {time}",
       "firstSeenHint": "Bu sorgunun kendi başına izlenecek kadar ağır olduğu bu aralıktaki en erken nokta.",
-      "lastSeen": "Son görülme: {time}",
+      "lastSeen": "Son görülme {time}",
       "lastSeenHint": "Bu sorgunun kendi başına izlenecek kadar ağır olduğu bu aralıktaki en son nokta. Hâlâ çalışıyor olabilir — listeye girdiği son zaman budur.",
       "errorsByCode": {
         "title": "Sebep koduna göre hatalar",
@@ -28749,6 +28784,8 @@
         "noPlanForQuery": "Bu sorgu için plan yok",
         "noPlanForQueryHint": "Bu veritabanı için planları yakalıyoruz — bu sorgunun sadece planı yok. Bu, veritabanının açıklayamadığı COMMIT, ROLLBACK ve SHOW gibi ifadeler için normaldir.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} plan bu pencerede yakalandı. | {count} plan bu pencerede yakalandı.",
         "firstSeen": "İlk görülme",
         "lastSeen": "Son görülme",
         "noTree": "Plan okunamadı",
@@ -28932,8 +28969,8 @@
       "triageOrder": "triyaj önemine göre sıralanmış",
       "sections": {
         "featured": "Temel sağlık metrikleri",
-        "postgresql": "PostgreSQL metrikleri",
-        "mysql": "MySQL ve MariaDB metrikleri"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29028,7 +29065,8 @@
         "columnHints": {
           "took": "İfade başlangıcından tamamlanmasına kadar veritabanı içi süre, motorun ölçtüğü şekliyle. Hiçbir çağıranın deneyimlediği süre değildir — ağ ve bağlantı beklemesi dahil değildir."
         }
-      }
+      },
+      "allInNamespace": "Buradaki tüm çağrılar {namespace} içinde çalışır."
     },
     "rowChips": {
       "new": "Bu listede yeni",
@@ -29043,13 +29081,18 @@
       "pairCount": "sorgu çifti yok | {count} sorgu çifti | {count} sorgu çifti",
       "searchPlaceholder": "Sorgu metni, tablo veya uygulama ara…",
       "grouping": {
-        "pairs": "Sorgu çiftine göre grupla",
+        "pairs": "Sorgu Çiftine Göre Grupla",
         "pairsHint": "Birbirini kilitleyen sorgu çifti başına bir satır, ne sıklıkla olduğuyla birlikte.",
-        "events": "Her olay",
+        "events": "Her Olay",
         "eventsHint": "Her deadlock için bir satır, en yeni en üstte — belirli bir zaman gerektiğinde bunu kullanın."
       },
       "columns": {
-        "pair": "Birbirini kilitleyen iki sorgu",
+        "pair": "Sorgu Çifti",
+        "pairHint": "Birbirini kilitleyen iki sorgu.",
+        "cause": "Neden",
+        "causeLine": "Neden: {cause}",
+        "allCause": "Buradaki tüm kilitlenmelerin nedeni aynı: {cause}.",
+        "allOnInstance": "Buradaki tüm kilitlenmeler {instance} üzerinde.",
         "applications": "Uygulamalar",
         "objects": "Çekişilen satırlar",
         "lastSeen": "Son",
@@ -29075,9 +29118,11 @@
         "copy": "Her iki sorguyu kopyala"
       },
       "detail": {
+        "eventAt": "{time} anında kilitlenme",
         "nthOf": "{index} / {total}",
-        "earlier": "Daha önce",
-        "later": "Daha sonra",
+        "spanLabel": "{span} boyunca {count} kilitlenme",
+        "earlier": "Önceki Kilitlenme",
+        "later": "Sonraki Kilitlenme",
         "victim": "Veritabanı tarafından iptal edildi",
         "survivor": "Bitirmesine izin verildi",
         "pid": "pid {pid}",
@@ -29089,12 +29134,13 @@
         "waitingFor": "{target} tamamlanmasını bekliyordu.",
         "waitingForRow": "{target} tamamlanmasını bekliyordu — diğer oturum istediği satırı zaten değiştirmişti.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Sırayla ne oldu.",
+        "plainTitle": "Ne oldu.",
         "plainBody": "{a} bir satırı değiştirdi ve onu tuttu. {b} başka bir satırı değiştirdi ve onu tuttu. Sonra her biri diğerinin satırını değiştirmeye çalıştı, bu yüzden ikisi de ilerleyemedi. Veritabanı, {victim} iptal ederek beraberliği bozdu — bu uygulama bir hata aldı ve tüm transaction'ı geri alındı.",
-        "fixTitle": "Çözüm kodunuzda, veritabanında değil.",
-        "fixBody": "Bu iki ifade {object} satırlarına ters sırada dokunuyor. Her iki tarafın da aynı sırada güncellemesini sağlayın — önce en düşük id — ve bu çift artık deadlock olamaz.",
+        "fixTitle": "Nasıl düzeltilir.",
+        "fixBody": "Bu iki ifade {object} satırlarına zıt sırayla erişiyor. Her iki tarafın da en düşük id önce olacak şekilde aynı sırada güncelleme yapmasını sağlayın; bu çift artık kilitlenemez.",
         "fixGeneric": "Her iki taraf da diğerinin istediğini tutuyor. Her transaction'ın bu kilitleri aynı sırada almasını sağlayın ve bu çift artık deadlock olamaz.",
         "copyForSlack": "Kopyala",
+        "bothSidesLose": "{a} {x} kez iptal edildi, {b} {y} kez.",
         "oneSideLoses": "{app} her seferinde iptal ediliyor.",
         "copy": "SQL'i kopyala",
         "seeInTopQueries": "En çok sorgularda gör",
@@ -29103,11 +29149,14 @@
         "partialBody": "MySQL, bir deadlock'un her bir tarafını ayrı bir günlük girdisi olarak yazar. Eş girdi ulaşmadı — bu pencerenin dışında kalabilir veya günlük ikisi arasında döndürülmüş olabilir. Gösterilen gerçektir; diğer ifade basitçe eksiktir.",
         "copyHint": "Yalnızca bu tarafın ifadesini kopyalar.",
         "copySqlTooltip": "Bu tarafın ifadesini kopyala",
-        "copyForSlackHint": "Her iki ifade, bu çiftin ne sıklıkla deadlock'a girdiği ve son gerçekleşme zamanı — bir kanala veya bilete yapıştırabileceğiniz bir mesaj olarak yazılır."
+        "copyForSlackHint": "Her iki ifade, bu çiftin ne sıklıkla deadlock'a girdiği ve son gerçekleşme zamanı — bir kanala veya bilete yapıştırabileceğiniz bir mesaj olarak yazılır.",
+        "victimIs": "{side} iptal edildi."
       },
       "storm": {
-        "copyForSlack": "Kopyala",
-        "biasWarning": "En çok sorgular sekmesinin şu anda gerçekte olduğundan daha sakin görünmesini bekleyin. İptal edilen bir sorgu yine de tamamlanır, ancak bu kilitlerin arkasında kuyruğa alınanlar tamamlanmadı — bu yüzden oradaki çağrı sayıları, kullanıcılarınızın deneyimlediğinden daha düşüktür."
+        "short": "Bu pencerede {count} kilitlenme var; normalde hiç olmaz.",
+        "truncated": "Yalnızca ilk {count} tanesi okunabildi, bu nedenle gerçek sayı daha yüksek.",
+        "biasWarning": "En çok sorgular sekmesinin şu anda gerçekte olduğundan daha sakin görünmesini bekleyin. İptal edilen bir sorgu yine de tamamlanır, ancak bu kilitlerin arkasında kuyruğa alınanlar tamamlanmadı — bu yüzden oradaki çağrı sayıları, kullanıcılarınızın deneyimlediğinden daha düşüktür.",
+        "copyForSlack": "Kopyala"
       },
       "summary": {
         "deadlocks": "Deadlock'lar",
@@ -29184,9 +29233,9 @@
       "sessionCount": "oturum yok | {count} oturum | {count} oturum",
       "searchPlaceholder": "Sorgu metni, tablo veya uygulama ara…",
       "perspective": {
-        "waiting": "Kim takıldı?",
+        "waiting": "Kim Takıldı",
         "waitingHint": "Kilit üzerinde bekleyen her oturum için bir satır, en uzun bekleme ilk sırada.",
-        "blocking": "Kim engelliyor?",
+        "blocking": "Kim Engelliyor",
         "blockingHint": "Kilidi tutan oturum, arkasına takılan her şeyle birlikte."
       },
       "columns": {
@@ -29197,11 +29246,15 @@
         "waiting": "Bekliyor",
         "sessionQuery": "Oturum ve çalıştırdığı",
         "application": "Uygulama",
-        "blocking": "Engelliyor"
+        "blocking": "Engelliyor",
+        "allOnInstance": "Buradaki tüm beklemeler {instance} üzerinde.",
+        "allInApp": "Buradaki tüm beklemeler {app} kaynaklı.",
+        "waitingHint": "Kırmızı: {red} veya daha uzun bekliyor. Amber: {amber} veya daha uzun. Çubuklar, gösterilen en uzun beklemeye göre boyutlandırılır."
       },
       "coverage": {
         "summary": "En uzun bekleme {longest}. Her bekleme, bir kilidi açık tutan {roots} kaynağına kadar uzanır.",
-        "summaryCapped": "Aynı anda okuyabildiğimizden daha fazla oturum bekliyordu. Elde ettiklerimiz arasında en uzun bekleme {longest} ve bunlar bir kilidi açık tutan {roots} kaynağına kadar uzanıyor.",
+        "summaryCapped": "Elimizdekiler arasında en uzun bekleme {longest}; bunlar kilidi açık tutan {roots} kök engelleyiciye kadar uzanıyor.",
+        "cappedShort": "Okunabildiğinden daha fazla oturum bekliyordu.",
         "summaryOneRoot": "bir oturum",
         "summaryManyRoots": "{count} oturum",
         "checked": "Her {interval} saniyede bir kontrol edildi; son bakış {time}.",
@@ -29221,7 +29274,10 @@
         "buffer": "bir veri sayfasının okunmasını",
         "lock": "bir kilit"
       },
-      "deep": "{count} derin",
+      "deep": "{count} önde",
+      "deepHint": "Bu zincirde {count} başka oturumun arkasında bekliyor. | Bu zincirde {count} başka oturumun arkasında bekliyor.",
+      "lockType": "Kilit türü: {type}",
+      "blockerState": "Durum: {state}",
       "notWaiting": "beklemiyor",
       "longestWait": "En uzun bekleme",
       "holdsTheLock": "Herkesin istediği kilidi tutuyor",
@@ -29330,6 +29386,8 @@
         "application": "Uygulama",
         "state": "Durum",
         "waitEvent": "Beklenen",
+        "time": "Zaman",
+        "timeHint": "Çalışan oturumlar, mevcut sorgularının ne kadar süredir çalıştığını gösterir. Boştaki oturumlar, son sorgularının ne kadar sürdüğünü gösterir.",
         "query": "Sorgu",
         "blockedBy": "Engelleyen"
       },
@@ -29340,12 +29398,19 @@
         "idleInTransaction": "İşlemde boşta"
       },
       "state": {
-        "unknown": "Durum bildirilmedi"
+        "unknown": "Durum bildirilmedi",
+        "active": "aktif"
       },
       "counts": {
         "capped": "Aynı anda okuyabildiğimizden daha fazla oturum örneklendi. Elimizdeki {count} oturum bunlar.",
         "filtered": "{total} oturumdan {count} tanesi gösteriliyor."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· açık {age}",
+      "timeRunning": "{duration} süredir çalışıyor",
+      "timeSnapshot": "Son örnek{age} itibarıyla. Etkinlik bir dizi anlık görüntüdür, bu nedenle canlı olarak artmaz.",
+      "timeLast": "Boşta · son çalışma {duration} sürdü",
+      "allOnInstance": "Buradaki tüm oturumlar {instance} üzerinde çalışıyor.",
       "healthy": {
         "title": "Şu anda hiçbir şey çalışmıyor",
         "description": "Veritabanlarınızın oturum tablolarını örnekledik ve etkin oturum bulamadık. Bu, boş bir veritabanı için sağlıklı normaldir, topladıklarımızda bir boşluk değil.",
@@ -29392,11 +29457,25 @@
             "noDetail": "Oturum örnekleri toplayıcınızdan gelir: veritabanı ana bilgisayarındaki toplayıcı tarifinde db.server.query_sample'ı etkinleştirin — kurulum sayfası bunu adım adım anlatır. OpenObserve bu akışı veritabanı izleme açık olduğunda kabul eder, bu yüzden çözüm toplayıcı tarafındadır."
           }
         }
-      }
+      },
+      "pidUnknown": "bilinmiyor",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} / {limit} bağlantı",
       "connectionsNoLimit": "{used} bağlantı",
+      "connectionsIssue": "{percent} bağlantı",
+      "connectionsInUse": "Bağlantıların {percent} kadarı kullanımda",
+      "connectionsOfPercent": "{used} / {limit} ({percent})",
+      "rowConnections": "Bağlantılar",
+      "rowCacheHit": "Önbellek İsabeti",
+      "rowDeadlocks": "Kilitlenmeler",
+      "status": {
+        "healthy": "Sağlıklı",
+        "warningIssues": "Uyarı · {count} sorun | Uyarı · {count} sorun",
+        "criticalIssues": "Kritik · {count} sorun | Kritik · {count} sorun",
+        "notAssessed": "Değerlendirilmedi"
+      },
       "noLimitHint": "Bu motorun alıcısı kendi başına bir bağlantı limiti yayınlamaz, bu yüzden yalnızca sayı gösterilir. Kurulum kartının bağlantı limiti tarifi (sqlquery/mysql_limits) max_connections'ı toplar ve bunu yüzdeye dönüştürür.",
       "trendLabel": "Seçilen zaman aralığındaki bağlantılar",
       "cacheHit": "Önbellek isabeti {percent}",
@@ -29438,9 +29517,12 @@
       "checkRange": "Zaman aralığını genişletin — tarif her 60 saniyede bir rapor verir.",
       "columns": {
         "relation": "Tablo",
+        "allOnInstance": "Buradaki tüm tablolar {instance} üzerinde.",
         "totalBytes": "Toplam boyut",
         "heapBytes": "Yığın boyutu",
         "overheadBytes": "İndeks + TOAST",
+        "overheadBytesHint": "Tablonun dizinlerinin ve Postgres'in büyük değerleri satır dışında sakladığı TOAST'ın kullandığı alan.",
+        "deadTupPctHint": "Ölü satırların tahmini oranı. %10 veya üzerinde amber, Postgres'in vacuum planladığı eşik olan %20 veya üzerinde kırmızı.",
         "liveTuples": "Canlı satırlar",
         "deadTuples": "Ölü satırlar",
         "deadTupPct": "Şişkinlik",
@@ -29481,7 +29563,16 @@
       "enginePartialTitle": "Bazı kontroller çalışmadı",
       "enginePartialDescription": "Kullanılmayan indeks kontrolü, bu motor için toplanmayan bir indeks tarama sayacı gerektirir; bu nedenle buradaki boş bir liste tamamen temiz anlamına gelmez.",
       "allClearTitle": "Hiçbir şey bir eşiği aşmadı",
-      "allClearDescription": "Tüm kontroller çalıştı ve bu zaman aralığında hiçbiri eşiğini aşmadı."
+      "allClearDescription": "Tüm kontroller çalıştı ve bu zaman aralığında hiçbiri eşiğini aşmadı.",
+      "menuEmpty": "Şu anda öneri yok.",
+      "menuEmptyTables": "Bu tablolar için öneri yok.",
+      "menuEmptyBlocked": "Dikkat gerektiren engelleyici oturum yok."
+    },
+    "age": {
+      "seconds": "{n} sn önce",
+      "minutes": "{n} dk önce",
+      "hours": "{n} sa önce",
+      "days": "{n} gün önce"
     }
   },
   "oncall": {
@@ -37965,7 +38056,6 @@
       "theLastDays": "son {n} gün | son {n} gün",
       "theLastHours": "son {n} sa",
       "theLastMinutes": "son {n} dk",
-      "tokens": "{tokens} token · {count} model çağrısı | {tokens} token · {count} model çağrısı",
       "tryWider": "Son {duration} aralığını deneyin"
     },
     "fork": {

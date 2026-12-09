@@ -18795,8 +18795,6 @@
     "serviceGraph": {
       "searchPlaceholder": "搜尋服務",
       "noStreamsDetected": "未偵測到串流。請確保服務圖表指標包含 stream_name 標籤。",
-      "borderColor": "邊框顏色",
-      "borderColorMetric": "錯誤",
       "dashedRingInferred": "虛線環：推斷的相依性",
       "nodeSize": "節點大小",
       "nodeSizeMetric": "請求",
@@ -18814,11 +18812,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "實體",
-      "distribution": "分佈",
-      "total": "總計",
-      "showTypes": "顯示類型",
       "typesFiltered": "部分類型已隱藏。開啟以變更顯示內容。",
+      "entityCount": "{count} 個實體 | {count} 個實體",
+      "healthTiersInfo": "邊框顏色表示錯誤率：健康 {healthy}，降級 {degraded}，警告 {warning}，嚴重 {critical}",
       "zoomIn": "放大",
       "zoomOut": "縮小",
       "fitToScreen": "適合螢幕",
@@ -28339,7 +28335,8 @@
       "reload": "重新整理",
       "lastRefreshed": "上次重新整理 {age}",
       "loadFailed": "無法載入資料庫資料。請重試，或縮小時間範圍。",
-      "actions": "操作"
+      "actions": "操作",
+      "createAlert": "建立警示"
     },
     "header": {
       "title": "資料庫",
@@ -28355,18 +28352,22 @@
       "blockingFixHint": "將根工作階段的陳述、其閒置時間以及卡在其後面的工作階段數量傳送給 @:{'brand.autobot'}。"
     },
     "filters": {
+      "all": "全部",
       "allEngines": "所有引擎",
       "allInstances": "所有資料庫",
       "allNamespaces": "所有結構描述",
       "allEnvs": "所有環境",
       "allServices": "所有服務",
       "scope": "篩選器",
+      "moreFilters": "更多篩選器",
+      "setByInstance": "由所選執行個體設定",
+      "failedOnly": "僅失敗",
       "clearScope": "全部清除",
       "removeScope": "移除此篩選器",
       "popoverTitle": "縮小範圍",
       "dimension": {
         "system": "引擎",
-        "instance": "資料庫",
+        "instance": "執行個體",
         "namespace": "結構描述",
         "env": "環境",
         "service": "服務",
@@ -28400,7 +28401,7 @@
         "p99": "最慢的 1%",
         "services": "使用方",
         "load": "資料庫時間",
-        "attention": "需要注意"
+        "attention": "健康狀態"
       },
       "summary": {
         "databases": "資料庫",
@@ -28409,7 +28410,9 @@
         "failed": "失敗"
       },
       "databaseCount": "1 個資料庫 | {count} 個資料庫",
+      "openTopQueries": "開啟熱門查詢",
       "columnHints": {
+        "instance": "展開資料庫以查看其結構描述，然後查看查詢每個結構描述的應用程式。",
         "qps": "每秒呼叫數 — 此時間範圍的呼叫數除以時間長度，因此 15 分鐘檢視與 4 小時檢視仍然可比。",
         "p50": "半數呼叫的完成速度比這個值更快。依據應用程式追蹤中已完成的呼叫測量而得。",
         "p95": "慢速尾端 — 每 20 次呼叫就有 1 次至少耗時這麼久。依據應用程式追蹤中已完成的呼叫測量而得。",
@@ -28423,6 +28426,8 @@
       }
     },
     "queries": {
+      "allFromApp": "這裡的所有查詢都來自 {app}。",
+      "allOnInstance": "這裡的所有查詢都在 {instance} 上執行。",
       "searchPlaceholder": "搜尋查詢文字、資料表或服務…",
       "trendLabel": "此查詢時間在範圍內的變化",
       "otherRow": "所有其他查詢",
@@ -28496,8 +28501,10 @@
       "otherRowDetailShort": "— {calls} 次呼叫。"
     },
     "insights": {
+      "title": "洞察",
+      "empty": "與此比較期間相比，沒有特別突出的項目。",
       "showRows": "顯示此查詢 | 顯示這 {count} 個查詢",
-      "clearFilter": "清除篩選",
+      "clearFilter": "清除洞察篩選",
       "alsoAffects": "和 {count} 個其他查詢 | 和 {count} 個其他查詢",
       "showLess": "顯示較少",
       "more": "{count} 更多 | {count} 更多",
@@ -28546,12 +28553,40 @@
       }
     },
     "coverage": {
+      "lineStale": "我們的計數落後 {lag}，因此最新的查詢可能尚未出現在這裡。",
       "lineTruncated": "最後一段的資料量超出我們能接收的量，因此最新的數字被低估。",
+      "lineTruncatedStale": "最近一段時間的資料超出我們能處理的範圍，且我們的計數落後 {lag} — 最新的數字偏低，且最新的查詢可能尚未出現在這裡。",
       "lineGap": "此時間視窗缺少 {minutes} 分鐘。我們的計數在 {stopped} 停止，且只能回溯 {reach} 分鐘，因此沒有資料涵蓋 {from}–{to}。",
-      "lineUncodedErrors": "{percent} 的失敗沒有回傳原因代碼，因此可以被計數但無法解釋。"
+      "lineUncodedErrors": "{percent} 的失敗沒有回傳原因代碼，因此可以被計數但無法解釋。",
+      "lineSubsetStale": "您已篩選至 {filter}，且我們的計數落後 {lag} — 這些百分比描述的是顯示的資料列，且最新的查詢可能尚未出現在這裡。",
+      "lineSubsetUnnamedStale": "您的篩選器將範圍縮小到低於這些總計所彙總的層級，且我們的計數落後 {lag} — 這些百分比描述的是顯示的資料列，且最新的查詢可能尚未出現在這裡。",
+      "details": "詳細資料",
+      "bannerYesterday": "昨天 {time}",
+      "bannerToday": "今天 {time}",
+      "bannerGapToday": "今天從 {from} 到 {to} 沒有資料（{minutes} 分鐘）。收集可能已停止。",
+      "bannerGap": "從 {from} 到 {to} 沒有資料（{minutes} 分鐘）。收集可能已停止。",
+      "bannerNeverAggregated": "仍在計算此範圍。首批數字通常會在 15 分鐘內出現。",
+      "bannerStale": "計數落後 {lag}。最新的查詢可能未顯示。",
+      "bannerTruncated": "最近的資料太多，無法全部處理。最新的數字偏低。",
+      "bannerTruncatedStale": "最新的數字偏低，且計數落後 {lag}。",
+      "bannerUncodedErrors": "{percent} 的失敗沒有原因代碼。",
+      "tipBlendedSpeeds": "在較長的範圍內，這些數值會跨時間窗混合，因此接近但不精確。",
+      "tipSlowestSchema": "具有多個結構描述的資料庫會顯示最慢的結構描述。",
+      "tipRowsShown": "百分比描述的是顯示的資料列。",
+      "tipQueryTimings": "計時包含網路時間以及等待可用連線的時間。",
+      "lagMinutes": "{n} 分鐘",
+      "lagHours": "{n} 小時",
+      "lagDays": "{n} 天",
+      "lagMinutesShort": "{n} 分",
+      "lagHoursShort": "{n} 小時",
+      "lagDaysShort": "{n} 天"
     },
     "breakdown": {
       "loading": "正在計算時間的去向…",
+      "kindApp": "應用程式",
+      "worstQuerySpeed": "此應用程式下最慢的查詢。查詢之間的速度無法合併，因此這是最慢查詢的值，而不是應用程式的整體速度。",
+      "kindSchema": "結構描述",
+      "shareOf": "{parent} 的佔比",
       "noSchema": "未回報結構描述",
       "noService": "無法識別呼叫者",
       "nothingToAttribute": "我們有這個資料庫的總計，但此時間範圍內沒有個別查詢的資料列，因此無法判斷是哪個服務耗用了時間。",
@@ -28656,7 +28691,7 @@
       "ambiguousStream": "此組織有多個追蹤串流，我們無法判斷此查詢在哪一個上執行。請選擇一個串流以載入其呼叫者和範例追蹤。",
       "pickStream": "選擇追蹤串流",
       "invalidStream": "該追蹤串流名稱不是我們認得的，因此我們未執行搜尋。",
-      "firstSeen": "首次出現於此清單的時間為 {time}",
+      "firstSeen": "首次出現於 {time}",
       "firstSeenHint": "此範圍內該查詢嚴重到足以自行追蹤的最早時間點。",
       "lastSeen": "最後出現於 {time}",
       "lastSeenHint": "此範圍內該查詢嚴重到足以自行追蹤的最近時間點。它現在可能仍在執行中 — 這是它最後一次進入清單的時間。",
@@ -28744,6 +28779,8 @@
         "noPlanForQuery": "此查詢沒有計劃",
         "noPlanForQueryHint": "我們正在為此資料庫捕獲計劃 — 此查詢只是沒有計劃。對於資料庫無法解釋的語句（例如 COMMIT、ROLLBACK 和 SHOW）來說，這是正常的。",
         "planHash": "計劃",
+        "planLabel": "計畫 {n}",
+        "capturedCount": "此時間窗內已擷取 {count} 個計畫。 | 此時間窗內已擷取 {count} 個計畫。",
         "firstSeen": "首次出現",
         "lastSeen": "上次看到",
         "noTree": "無法讀取執行計畫",
@@ -28927,8 +28964,8 @@
       "triageOrder": "依分診相關性排序",
       "sections": {
         "featured": "重要健康指標",
-        "postgresql": "PostgreSQL 指標",
-        "mysql": "MySQL 與 MariaDB 指標"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29023,7 +29060,8 @@
         "columnHints": {
           "took": "從陳述式開始到完成，資料庫內部的時間，以引擎測量的結果為準。並非呼叫端實際體驗的時間——不包含網路和連線等待。"
         }
-      }
+      },
+      "allInNamespace": "這裡的所有呼叫都在 {namespace} 中執行。"
     },
     "rowChips": {
       "new": "此清單的新增項目",
@@ -29044,7 +29082,12 @@
         "eventsHint": "每個死結各佔一行，最新在前 — 當你需要特定時間時使用此檢視。"
       },
       "columns": {
-        "pair": "互相死結的兩個查詢",
+        "pair": "查詢配對",
+        "pairHint": "彼此造成死鎖的兩個查詢。",
+        "cause": "原因",
+        "causeLine": "原因：{cause}",
+        "allCause": "此處所有死鎖的原因相同：{cause}。",
+        "allOnInstance": "此處所有死鎖都發生在 {instance} 上。",
         "applications": "應用程式",
         "objects": "爭奪的資料列",
         "lastSeen": "最後一個",
@@ -29070,9 +29113,11 @@
         "copy": "複製兩個查詢"
       },
       "detail": {
+        "eventAt": "{time} 發生死鎖",
         "nthOf": "{index} / {total}",
-        "earlier": "較早",
-        "later": "較晚",
+        "spanLabel": "{span} 內有 {count} 次死鎖",
+        "earlier": "較早的死鎖",
+        "later": "較晚的死鎖",
         "victim": "已被資料庫取消",
         "survivor": "允許完成",
         "pid": "pid {pid}",
@@ -29084,13 +29129,14 @@
         "waitingFor": "正在等待 {target} 完成。",
         "waitingForRow": "正在等待 {target} 完成 — 另一個工作階段已變更了它要的資料列。",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "依序發生的事件。",
+        "plainTitle": "發生了什麼。",
         "plainBody": "{a} 變更了一個資料列並保留。{b} 變更了另一個並保留。然後雙方都嘗試變更對方的資料列，導致兩者都無法繼續。資料庫透過取消 {victim} 來打破僵局 — 該應用程式收到錯誤，其整個交易已回復。",
-        "fixTitle": "修正方式在您的程式碼，而不是資料庫。",
-        "fixBody": "這兩個陳述式以相反順序存取 {object} 資料列。讓雙方以相同順序更新 — 最低 id 優先 — 這對查詢就不再發生死結。",
+        "fixTitle": "如何修正。",
+        "fixBody": "這兩個語句以相反的順序存取 {object} 的資料列。讓雙方以相同順序更新（先處理最小的 id），這對查詢就不會再死鎖。",
         "fixGeneric": "雙方都持有對方想要的鎖。讓每個交易都以相同順序取得這些鎖，這對查詢就不再發生死結。",
         "copyForSlack": "複製",
-        "oneSideLoses": "{app} 每次都被取消。",
+        "bothSidesLose": "{a} 被取消 {x} 次，{b} 被取消 {y} 次。",
+        "oneSideLoses": "每次都是 {app} 被取消。",
         "copy": "複製 SQL",
         "seeInTopQueries": "在熱門查詢中查看",
         "whichService": "哪個服務？",
@@ -29098,11 +29144,14 @@
         "partialBody": "MySQL 會將死鎖的每一方寫為獨立的日誌條目。另一方的條目尚未到達——它可能落在這個時間窗口之外，或日誌在兩者之間已被輪替。這裡顯示的是真實的；另一條語句就只是缺失了。",
         "copyHint": "僅複製此方的語句。",
         "copySqlTooltip": "複製此方的語句",
-        "copyForSlackHint": "兩條語句、此配對發生死鎖的頻率以及最後一次發生的時間——以訊息形式寫出，你可以貼到頻道或工單中。"
+        "copyForSlackHint": "兩條語句、此配對發生死鎖的頻率以及最後一次發生的時間——以訊息形式寫出，你可以貼到頻道或工單中。",
+        "victimIs": "{side} 被取消。"
       },
       "storm": {
-        "copyForSlack": "複製",
-        "biasWarning": "預期熱門查詢標籤頁現在看起來會比實際情況平靜。被取消的查詢仍會完成，但在這些鎖之後排隊的查詢尚未完成——因此那裡的呼叫計數低於使用者實際體驗到的數量。"
+        "short": "此時間範圍內有 {count} 次死鎖，通常不會發生。",
+        "truncated": "僅能讀取前 {count} 筆，因此實際數量更高。",
+        "biasWarning": "預期熱門查詢標籤頁現在看起來會比實際情況平靜。被取消的查詢仍會完成，但在這些鎖之後排隊的查詢尚未完成——因此那裡的呼叫計數低於使用者實際體驗到的數量。",
+        "copyForSlack": "複製"
       },
       "summary": {
         "deadlocks": "死鎖",
@@ -29179,7 +29228,7 @@
       "sessionCount": "沒有會話 | {count} 個會話 | {count} 個會話",
       "searchPlaceholder": "搜尋查詢文字、資料表或應用程式…",
       "perspective": {
-        "waiting": "誰被卡住了",
+        "waiting": "誰卡住了",
         "waitingHint": "每個等待鎖的會話一行，最長等待排在最前。",
         "blocking": "誰在阻塞",
         "blockingHint": "持有鎖的會話，以及所有被它卡住的事物。"
@@ -29192,11 +29241,15 @@
         "waiting": "等待中",
         "sessionQuery": "會話及其正在執行的內容",
         "application": "應用程式",
-        "blocking": "阻塞"
+        "blocking": "阻塞",
+        "allOnInstance": "此處所有等待都發生在 {instance} 上。",
+        "allInApp": "此處所有等待都來自 {app}。",
+        "waitingHint": "紅色：等待 {red} 或更久。琥珀色：{amber} 或更久。長條依圖中最長的等待時間縮放。"
       },
       "coverage": {
         "summary": "最長等待時間為 {longest}。每次等待都可追溯到 {roots} 持有鎖未釋放。",
-        "summaryCapped": "等待的會話數超過我們一次能讀取的數量。在我們已取得的會話中，最長等待時間為 {longest}，它們都可追溯到 {roots} 持有鎖未釋放。",
+        "summaryCapped": "在我們取得的資料中，最長的等待為 {longest}，可追溯到 {roots} 個持續持有鎖的來源。",
+        "cappedShort": "等待的工作階段數量超過可讀取的上限。",
         "summaryOneRoot": "一個會話",
         "summaryManyRoots": "{count} 個會話",
         "checked": "每 {interval} 秒檢查一次；最後檢查時間：{time}。",
@@ -29216,7 +29269,10 @@
         "buffer": "待讀取的資料頁面",
         "lock": "鎖"
       },
-      "deep": "深度 {count}",
+      "deep": "前方有 {count} 個",
+      "deepHint": "在此鏈中等待前方 {count} 個工作階段。 | 在此鏈中等待前方 {count} 個工作階段。",
+      "lockType": "鎖定類型：{type}",
+      "blockerState": "狀態：{state}",
       "notWaiting": "未等待",
       "longestWait": "最長等待",
       "holdsTheLock": "持有大家都要的鎖",
@@ -29325,6 +29381,8 @@
         "application": "應用程式",
         "state": "狀態",
         "waitEvent": "等待對象",
+        "time": "時間",
+        "timeHint": "執行中的工作階段顯示目前查詢已執行的時間。閒置的工作階段顯示上次查詢所花費的時間。",
         "query": "查詢",
         "blockedBy": "阻塞來源"
       },
@@ -29335,12 +29393,19 @@
         "idleInTransaction": "交易中閒置"
       },
       "state": {
-        "unknown": "未回報狀態"
+        "unknown": "未回報狀態",
+        "active": "使用中"
       },
       "counts": {
         "capped": "取樣到的工作階段超過我們一次能讀取的數量。這是我們擁有的 {count} 個。",
         "filtered": "顯示 {count} / {total} 個工作階段。"
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· 已開啟 {age}",
+      "timeRunning": "已執行 {duration}",
+      "timeSnapshot": "截至最新取樣{age}。活動是一連串的快照，因此不會即時累計。",
+      "timeLast": "閒置 · 上次耗時 {duration}",
+      "allOnInstance": "此處所有工作階段都在 {instance} 上執行。",
       "healthy": {
         "title": "目前沒有正在執行的項目",
         "description": "我們取樣了您的資料庫的工作階段資料表，沒有發現任何使用中的工作階段。對於閒置的資料庫來說，這是健康的正常現象，並非我們收集資料的缺口。",
@@ -29387,11 +29452,25 @@
             "noDetail": "工作階段樣本來自您的收集器：在資料庫主機上的收集器配方中啟用 db.server.query_sample — 設定頁面會逐步說明。只要資料庫監控開啟，OpenObserve 就會接受此饋送，因此修正需在收集器端進行。"
           }
         }
-      }
+      },
+      "pidUnknown": "未知",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} / {limit} 個連線",
       "connectionsNoLimit": "{used} 個連線",
+      "connectionsIssue": "{percent} 個連線",
+      "connectionsInUse": "{percent} 的連線使用中",
+      "connectionsOfPercent": "{used} / {limit}（{percent}）",
+      "rowConnections": "連線",
+      "rowCacheHit": "快取命中",
+      "rowDeadlocks": "死鎖",
+      "status": {
+        "healthy": "健康",
+        "warningIssues": "警告 · {count} 個問題 | 警告 · {count} 個問題",
+        "criticalIssues": "嚴重 · {count} 個問題 | 嚴重 · {count} 個問題",
+        "notAssessed": "未評估"
+      },
       "noLimitHint": "此引擎的接收器不會自行發布連線限制，因此僅顯示計數。設定卡片的連線限制配方 (sqlquery/mysql_limits) 會收集 max_connections 並將其轉換為百分比。",
       "trendLabel": "所選時間範圍內的連線數",
       "cacheHit": "快取命中 {percent}",
@@ -29433,9 +29512,12 @@
       "checkRange": "擴大時間範圍 — 配方每 60 秒回報一次。",
       "columns": {
         "relation": "資料表",
+        "allOnInstance": "此處所有資料表都位於 {instance}。",
         "totalBytes": "總大小",
         "heapBytes": "堆積大小",
         "overheadBytes": "索引 + TOAST",
+        "overheadBytesHint": "資料表索引加上 TOAST 所佔用的空間；Postgres 會將大型值另行存放在 TOAST 中。",
+        "deadTupPctHint": "預估的死列比例。達 10% 以上顯示琥珀色，達 20% 以上顯示紅色，也就是 Postgres 規劃執行 vacuum 的門檻。",
         "liveTuples": "即時資料列",
         "deadTuples": "失效資料列",
         "deadTupPct": "膨脹",
@@ -29476,7 +29558,16 @@
       "enginePartialTitle": "部分檢查未執行",
       "enginePartialDescription": "未使用索引檢查需要索引掃描計數器，但此引擎不收集該計數器，因此這裡的空列表並不表示一切正常。",
       "allClearTitle": "沒有超過任何臨界值",
-      "allClearDescription": "所有檢查都已執行，且在這個時間範圍內沒有任何一項超過其臨界值。"
+      "allClearDescription": "所有檢查都已執行，且在這個時間範圍內沒有任何一項超過其臨界值。",
+      "menuEmpty": "目前沒有建議。",
+      "menuEmptyTables": "這些資料表沒有建議。",
+      "menuEmptyBlocked": "沒有需要處理的封鎖工作階段。"
+    },
+    "age": {
+      "seconds": "{n} 秒前",
+      "minutes": "{n} 分鐘前",
+      "hours": "{n} 小時前",
+      "days": "{n} 天前"
     }
   },
   "oncall": {
@@ -37960,7 +38051,6 @@
       "theLastDays": "過去 {n} 天 | 過去 {n} 天",
       "theLastHours": "過去 {n} 小時",
       "theLastMinutes": "過去 {n} 分鐘",
-      "tokens": "{tokens} Token · {count} 次模型呼叫 | {tokens} Token · {count} 次模型呼叫",
       "tryWider": "試試過去 {duration}"
     },
     "fork": {

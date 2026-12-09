@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "サービスを検索",
       "noStreamsDetected": "ストリームは検出されませんでした。サービスグラフのメトリクスに stream_name ラベルが含まれていることを確認してください。",
-      "borderColor": "ボーダーカラー",
-      "borderColorMetric": "エラー",
       "dashedRingInferred": "破線の輪：推定された依存関係",
       "nodeSize": "ノードサイズ",
       "nodeSizeMetric": "リクエスト",
@@ -18819,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "エンティティ",
-      "distribution": "ディストリビューション",
-      "total": "合計",
-      "showTypes": "タイプを表示",
       "typesFiltered": "一部のタイプは非表示になっています。開くと表示内容を変更できます。",
+      "entityCount": "{count} 件のエンティティ | {count} 件のエンティティ",
+      "healthTiersInfo": "枠線の色はエラー率を示します: 正常 {healthy}、低下 {degraded}、警告 {warning}、重大 {critical}",
       "zoomIn": "ズームイン",
       "zoomOut": "ズームアウト",
       "fitToScreen": "画面に合わせる",
@@ -28344,7 +28340,8 @@
       "reload": "更新",
       "lastRefreshed": "最終更新 {age}",
       "loadFailed": "データベースデータを読み込めませんでした。再試行するか、時間範囲を絞り込んでください。",
-      "actions": "アクション"
+      "actions": "アクション",
+      "createAlert": "アラートを作成"
     },
     "header": {
       "title": "データベース",
@@ -28360,18 +28357,22 @@
       "blockingFixHint": "ルートセッションのステートメント、そのアイドル時間、そしてその背後で詰まっているセッション数を @:{'brand.autobot'} に送信します。"
     },
     "filters": {
+      "all": "すべて",
       "allEngines": "すべてのエンジン",
       "allInstances": "すべてのデータベース",
       "allNamespaces": "すべてのスキーマ",
       "allEnvs": "すべての環境",
       "allServices": "すべてのサービス",
       "scope": "フィルター",
+      "moreFilters": "その他のフィルター",
+      "setByInstance": "選択したインスタンスによる設定",
+      "failedOnly": "失敗のみ",
       "clearScope": "すべてクリア",
       "removeScope": "このフィルターを削除",
       "popoverTitle": "絞り込む",
       "dimension": {
         "system": "エンジン",
-        "instance": "データベース",
+        "instance": "インスタンス",
         "namespace": "スキーマ",
         "env": "環境",
         "service": "サービス",
@@ -28405,7 +28406,7 @@
         "p99": "最も遅い1%",
         "services": "使用元",
         "load": "データベース時間",
-        "attention": "注意が必要"
+        "attention": "ヘルス"
       },
       "summary": {
         "databases": "データベース",
@@ -28414,7 +28415,9 @@
         "failed": "失敗"
       },
       "databaseCount": "1 データベース | {count} データベース",
+      "openTopQueries": "トップクエリを開く",
       "columnHints": {
+        "instance": "データベースを展開するとスキーマが表示され、さらに各スキーマをクエリするアプリが表示されます。",
         "qps": "1秒あたりの呼び出し — このウィンドウの呼び出し数をその長さで割ったもので、15分ビューと4時間ビューを比較しやすくします。",
         "p50": "すべての呼び出しの半数はこれより速く完了しています。アプリケーションのトレース内の完了した呼び出しから測定しています。",
         "p95": "遅い側のテール — 呼び出し20回に1回は少なくともこれだけの時間がかかりました。アプリケーションのトレース内の完了した呼び出しから測定しています。",
@@ -28428,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "ここに表示されるクエリはすべて {app} からのものです。",
+      "allOnInstance": "ここに表示されるクエリはすべて {instance} で実行されています。",
       "searchPlaceholder": "クエリテキスト、テーブル、またはサービスを検索…",
       "trendLabel": "このクエリの時間が範囲全体でどのように変化したか",
       "otherRow": "その他すべてのクエリ",
@@ -28501,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} コール。"
     },
     "insights": {
+      "title": "インサイト",
+      "empty": "この比較期間に対して目立つものはありません。",
       "showRows": "このクエリを表示 | {count}件のクエリを表示",
-      "clearFilter": "フィルターをクリア",
+      "clearFilter": "インサイトフィルターをクリア",
       "alsoAffects": "および他の {count} 件のクエリ | および他の {count} 件のクエリ",
       "showLess": "表示を減らす",
       "more": "さらに {count} 件 | さらに {count} 件",
@@ -28551,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "集計は {lag} 遅れているため、最新のクエリはまだ表示されていない可能性があります。",
       "lineTruncated": "最後の区間に取り込める量を超えるデータがあったため、最新の数値は過少集計になっています。",
+      "lineTruncatedStale": "直近の期間には取り込みきれないほどのデータがあり、集計は {lag} 遅れています — 最新の数値は過小集計であり、最新のクエリはまだ表示されていない可能性があります。",
       "lineGap": "このウィンドウでは{minutes}分が欠落しています。集計は{stopped}で停止し、{reach}分までしか遡れないため、{from}–{to}をカバーするデータはありません。",
-      "lineUncodedErrors": "ここでの失敗の{percent}は理由コードなしで返されたため、カウントはできますが説明はできません。"
+      "lineUncodedErrors": "ここでの失敗の{percent}は理由コードなしで返されたため、カウントはできますが説明はできません。",
+      "lineSubsetStale": "{filter} に絞り込んでおり、集計は {lag} 遅れています — これらの割合は表示されている行を表しており、最新のクエリはまだ表示されていない可能性があります。",
+      "lineSubsetUnnamedStale": "フィルターにより、この合計が集計されるレベルより細かく絞り込まれているうえ、集計は {lag} 遅れています — 割合は表示されている行を表しており、最新のクエリはまだ表示されていない可能性があります。",
+      "details": "詳細",
+      "bannerYesterday": "昨日 {time}",
+      "bannerToday": "今日 {time}",
+      "bannerGapToday": "今日の {from} から {to} までデータがありません（{minutes} 分）。収集が停止している可能性があります。",
+      "bannerGap": "{from} から {to} までデータがありません（{minutes} 分）。収集が停止している可能性があります。",
+      "bannerNeverAggregated": "この範囲を集計中です。最初の数値は通常 15 分以内に表示されます。",
+      "bannerStale": "集計は {lag} 遅れています。最新のクエリが欠けている可能性があります。",
+      "bannerTruncated": "直近のデータが多すぎて取り込めません。最新の数値は過小集計です。",
+      "bannerTruncatedStale": "最新の数値は過小集計で、集計は {lag} 遅れています。",
+      "bannerUncodedErrors": "失敗の {percent} に理由コードがありません。",
+      "tipBlendedSpeeds": "長い範囲では、これらは時間ウィンドウ間で混合されるため、おおよその値であり正確ではありません。",
+      "tipSlowestSchema": "複数のスキーマを持つデータベースでは、最も遅いスキーマが表示されます。",
+      "tipRowsShown": "割合は表示されている行を表します。",
+      "tipQueryTimings": "タイミングにはネットワーク時間と空き接続の待ち時間が含まれます。",
+      "lagMinutes": "{n} 分",
+      "lagHours": "{n} 時間",
+      "lagDays": "{n} 日",
+      "lagMinutesShort": "{n} 分",
+      "lagHoursShort": "{n} 時間",
+      "lagDaysShort": "{n} 日"
     },
     "breakdown": {
       "loading": "時間の使われ方を計算中…",
+      "kindApp": "アプリ",
+      "worstQuerySpeed": "このアプリで最も遅いクエリ。クエリ間で速度を合算できないため、これは最悪のクエリの値であり、アプリ全体の速度ではありません。",
+      "kindSchema": "スキーマ",
+      "shareOf": "{parent} のシェア",
       "noSchema": "スキーマが報告されていません",
       "noService": "呼び出し元を特定できません",
       "nothingToAttribute": "この範囲のこのデータベースの合計はありますが、クエリごとの行がないため、どのサービスが時間を費やしたかはわかりません。",
@@ -28661,9 +28696,9 @@
       "ambiguousStream": "この組織には複数のトレースストリームがあり、このクエリがどのストリームで実行されているか特定できません。ストリームを選択して、呼び出し元とサンプルトレースを読み込んでください。",
       "pickStream": "トレースストリームを選択",
       "invalidStream": "そのトレースストリーム名は認識できませんでした。そのため検索を実行しませんでした。",
-      "firstSeen": "このリストに最初に表示されたのは {time} です",
+      "firstSeen": "初回出現 {time}",
       "firstSeenHint": "この期間内で、このクエリが単独で追跡するほど重かった最も早い時点。",
-      "lastSeen": "最後に表示されたのは {time} です",
+      "lastSeen": "最終出現 {time}",
       "lastSeenHint": "この期間内で、このクエリが単独で追跡するほど重かった最新の時点。現在も実行中かもしれません。これが最後にリストに載った時点です。",
       "errorsByCode": {
         "title": "理由コード別の失敗数",
@@ -28749,6 +28784,8 @@
         "noPlanForQuery": "このクエリのプランはありません",
         "noPlanForQueryHint": "このデータベースのプランは取得しています — このクエリには単にプランがないだけです。これは、COMMIT、ROLLBACK、SHOWなど、データベースが説明できないステートメントでは正常です。",
         "planHash": "プラン",
+        "planLabel": "プラン {n}",
+        "capturedCount": "このウィンドウで {count} 件のプランを取得しました。 | このウィンドウで {count} 件のプランを取得しました。",
         "firstSeen": "初回確認",
         "lastSeen": "最終確認",
         "noTree": "プランを読み取れませんでした",
@@ -28932,8 +28969,8 @@
       "triageOrder": "トリアージの関連度順",
       "sections": {
         "featured": "主要なヘルスメトリクス",
-        "postgresql": "PostgreSQL メトリクス",
-        "mysql": "MySQL と MariaDB のメトリクス"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29028,7 +29065,8 @@
         "columnHints": {
           "took": "ステートメントの開始から完了までのデータベース内時間（エンジンによる測定）。呼び出し元が体感した時間ではありません — ネットワークと接続の待機は含まれません。"
         }
-      }
+      },
+      "allInNamespace": "ここに表示される呼び出しはすべて {namespace} で実行されています。"
     },
     "rowChips": {
       "new": "このリストに新しい",
@@ -29049,7 +29087,12 @@
         "eventsHint": "デッドロックごとに1行、新しい順。特定の時刻が必要な場合に使用。"
       },
       "columns": {
-        "pair": "互いにデッドロックする2つのクエリ",
+        "pair": "クエリペア",
+        "pairHint": "互いにデッドロックしている2つのクエリ。",
+        "cause": "原因",
+        "causeLine": "原因: {cause}",
+        "allCause": "ここにあるデッドロックはすべて同じ原因です: {cause}。",
+        "allOnInstance": "ここにあるデッドロックはすべて {instance} で発生しています。",
         "applications": "アプリケーション",
         "objects": "競合した行",
         "lastSeen": "最後の1件",
@@ -29075,9 +29118,11 @@
         "copy": "両方のクエリをコピー"
       },
       "detail": {
+        "eventAt": "{time} のデッドロック",
         "nthOf": "{index} / {total}",
-        "earlier": "前へ",
-        "later": "次へ",
+        "spanLabel": "期間 {span} で {count} 件のデッドロック",
+        "earlier": "前のデッドロック",
+        "later": "後のデッドロック",
         "victim": "データベースによってキャンセル",
         "survivor": "完了が許可された",
         "pid": "pid {pid}",
@@ -29089,12 +29134,13 @@
         "waitingFor": "{target} の完了を待っていました。",
         "waitingForRow": "{target} の完了を待っていました — 他のセッションが既に目的の行を変更していたためです。",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "発生した順序は次のとおりです。",
+        "plainTitle": "何が起きたか。",
         "plainBody": "{a} が1行を変更して保持しました。{b} が別の行を変更して保持しました。次にそれぞれが相手の行を変更しようとしたため、どちらも進めませんでした。データベースは {victim} をキャンセルして競合を解決しました — そのアプリケーションはエラーを受け取り、トランザクション全体がロールバックされました。",
-        "fixTitle": "修正すべきはコードであり、データベースではありません。",
-        "fixBody": "これらの2つのステートメントは {object} の行に逆順でアクセスします。両側を同じ順序（IDの小さい順）で更新するようにすれば、このペアはデッドロックしなくなります。",
+        "fixTitle": "修正方法。",
+        "fixBody": "これら2つのステートメントは {object} の行に逆の順序でアクセスしています。両側とも同じ順序（最小の id から）で更新するようにすれば、このペアはデッドロックしなくなります。",
         "fixGeneric": "両側が相手の求めるものを保持しています。すべてのトランザクションがこれらのロックを同じ順序で取得するようにすれば、このペアはデッドロックしなくなります。",
         "copyForSlack": "コピー",
+        "bothSidesLose": "{a} は {x} 回、{b} は {y} 回キャンセルされました。",
         "oneSideLoses": "{app} は毎回キャンセルされます。",
         "copy": "SQL をコピー",
         "seeInTopQueries": "上位クエリで表示",
@@ -29103,11 +29149,14 @@
         "partialBody": "MySQLはデッドロックの各側を個別のログエントリとして書き込みます。相手側のエントリはまだ届いていません。このウィンドウ外にあるか、ログがその間にローテーションされた可能性があります。表示されているものは実際のものであり、もう一方のステートメントが単に欠けているだけです。",
         "copyHint": "この側のステートメントだけをコピーします。",
         "copySqlTooltip": "この側のステートメントをコピー",
-        "copyForSlackHint": "両方のステートメント、このペアのデッドロック発生回数、最後に発生した時刻を、チャネルやチケットに貼り付けられるメッセージとして記載します。"
+        "copyForSlackHint": "両方のステートメント、このペアのデッドロック発生回数、最後に発生した時刻を、チャネルやチケットに貼り付けられるメッセージとして記載します。",
+        "victimIs": "{side} がキャンセルされました。"
       },
       "storm": {
-        "copyForSlack": "コピー",
-        "biasWarning": "上位クエリタブは今は実際よりも穏やかに見えるでしょう。キャンセルされたクエリも完了しますが、これらのロックの背後で待機しているクエリは完了していません。そのため、そこでの呼び出し回数はユーザーが経験しているよりも少なくなっています。"
+        "short": "このウィンドウで {count} 件のデッドロック（通常は 0 件）。",
+        "truncated": "最初の {count} 件しか読み取れなかったため、実際の件数はさらに多くなります。",
+        "biasWarning": "上位クエリタブは今は実際よりも穏やかに見えるでしょう。キャンセルされたクエリも完了しますが、これらのロックの背後で待機しているクエリは完了していません。そのため、そこでの呼び出し回数はユーザーが経験しているよりも少なくなっています。",
+        "copyForSlack": "コピー"
       },
       "summary": {
         "deadlocks": "デッドロック",
@@ -29184,9 +29233,9 @@
       "sessionCount": "セッションなし | {count} セッション | {count} セッション",
       "searchPlaceholder": "クエリテキスト、テーブル、またはアプリケーションを検索…",
       "perspective": {
-        "waiting": "詰まっているのは誰",
+        "waiting": "詰まっている側",
         "waitingHint": "ロックを待機しているセッションごとに1行表示。待機時間が長い順。",
-        "blocking": "ブロックしているのは誰",
+        "blocking": "ブロックしている側",
         "blockingHint": "ロックを保持しているセッション。その背後で全てが詰まっています。"
       },
       "columns": {
@@ -29197,11 +29246,15 @@
         "waiting": "待機中",
         "sessionQuery": "セッションと実行内容",
         "application": "アプリケーション",
-        "blocking": "ブロック中"
+        "blocking": "ブロック中",
+        "allOnInstance": "ここでの待機はすべて {instance} で発生しています。",
+        "allInApp": "ここでの待機はすべて {app} に起因しています。",
+        "waitingHint": "赤: {red} 以上待機。アンバー: {amber} 以上。バーの長さは表示されている最長の待機時間を基準にしています。"
       },
       "coverage": {
         "summary": "最長の待機時間は {longest} です。すべての待機は、ロックを保持している {roots} に遡ります。",
-        "summaryCapped": "一度に読み取れる数を超えるセッションが待機していました。取得できたもののうち、最長の待機は {longest} で、ロックを保持している {roots} に遡ります。",
+        "summaryCapped": "取得できたものの中で、最長の待機は {longest} で、それらはロックを保持し続けている {roots} にたどり着きます。",
+        "cappedShort": "読み取れた数より多くのセッションが待機していました。",
         "summaryOneRoot": "1セッション",
         "summaryManyRoots": "{count} セッション",
         "checked": "{interval}秒ごとにチェック。最終確認は{time}。",
@@ -29221,7 +29274,10 @@
         "buffer": "データページの読み取り",
         "lock": "ロック"
       },
-      "deep": "深さ{count}",
+      "deep": "{count} 件先行",
+      "deepHint": "このチェーン内の他の {count} セッションの後ろで待機しています。 | このチェーン内の他の {count} セッションの後ろで待機しています。",
+      "lockType": "ロック種別: {type}",
+      "blockerState": "状態: {state}",
       "notWaiting": "待機していません",
       "longestWait": "最長待機",
       "holdsTheLock": "全員が求めるロックを保持",
@@ -29330,6 +29386,8 @@
         "application": "アプリケーション",
         "state": "状態",
         "waitEvent": "待機中",
+        "time": "時間",
+        "timeHint": "実行中のセッションは現在のクエリの実行時間を、アイドル状態のセッションは最後のクエリにかかった時間を表示します。",
         "query": "クエリ",
         "blockedBy": "ブロック元"
       },
@@ -29340,12 +29398,19 @@
         "idleInTransaction": "トランザクション内アイドル"
       },
       "state": {
-        "unknown": "状態が報告されていません"
+        "unknown": "状態が報告されていません",
+        "active": "アクティブ"
       },
       "counts": {
         "capped": "一度に読み取れるよりも多くのセッションがサンプリングされました。これらは取得できた {count} 件です。",
         "filtered": "{count} 件のセッションを表示中（全 {total} 件中）"
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· 開始から {age}",
+      "timeRunning": "{duration} 間実行中",
+      "timeSnapshot": "最新サンプル時点{age}。アクティビティはスナップショットの連続であるため、ライブでカウントアップされません。",
+      "timeLast": "アイドル · 前回の所要時間 {duration}",
+      "allOnInstance": "ここのセッションはすべて {instance} 上で実行されています。",
       "healthy": {
         "title": "現在実行中のものはありません",
         "description": "データベースのセッションテーブルをサンプリングしましたが、アクティブなセッションは見つかりませんでした。これはアイドル状態のデータベースでは正常なことであり、収集の欠落ではありません。",
@@ -29392,11 +29457,25 @@
             "noDetail": "セッションサンプルはコレクターから取得されます。データベースホストのコレクターレシピで db.server.query_sample を有効にしてください。セットアップページで手順を説明しています。OpenObserve はデータベースモニタリングがオンのときはいつでもこのフィードを受け入れるため、修正はコレクター側にあります。"
           }
         }
-      }
+      },
+      "pidUnknown": "不明",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} / {limit} 接続",
       "connectionsNoLimit": "{used} 接続",
+      "connectionsIssue": "接続 {percent}",
+      "connectionsInUse": "接続の {percent} が使用中",
+      "connectionsOfPercent": "{used} / {limit}（{percent}）",
+      "rowConnections": "接続",
+      "rowCacheHit": "キャッシュヒット",
+      "rowDeadlocks": "デッドロック",
+      "status": {
+        "healthy": "正常",
+        "warningIssues": "警告 · {count} 件の問題 | 警告 · {count} 件の問題",
+        "criticalIssues": "重大 · {count} 件の問題 | 重大 · {count} 件の問題",
+        "notAssessed": "未評価"
+      },
       "noLimitHint": "このエンジンのレシーバーは接続制限を独自に公開しないため、数のみが表示されます。セットアップカードの接続制限レシピ (sqlquery/mysql_limits) が max_connections を収集し、これをパーセンテージに変換します。",
       "trendLabel": "選択した期間内の接続数",
       "cacheHit": "キャッシュヒット {percent}",
@@ -29438,9 +29517,12 @@
       "checkRange": "時間範囲を広げてください。レシピは60秒に1回報告します。",
       "columns": {
         "relation": "テーブル",
+        "allOnInstance": "ここにあるすべてのテーブルは {instance} 上にあります。",
         "totalBytes": "合計サイズ",
         "heapBytes": "ヒープサイズ",
         "overheadBytes": "インデックス + TOAST",
+        "overheadBytesHint": "テーブルのインデックスと、Postgres が大きな値を行外に保存する TOAST が使用する容量。",
+        "deadTupPctHint": "推定のデッド行の割合。10% 以上でアンバー、20% 以上でレッド。これは Postgres が VACUUM を計画する閾値です。",
         "liveTuples": "ライブ行",
         "deadTuples": "デッド行",
         "deadTupPct": "肥大化",
@@ -29481,7 +29563,16 @@
       "enginePartialTitle": "一部のチェックは実行されませんでした",
       "enginePartialDescription": "未使用インデックスのチェックにはインデックススキャンカウンターが必要ですが、このエンジンでは収集されないため、ここで空のリストは問題がないことを意味しません。",
       "allClearTitle": "閾値を超えたものはありません",
-      "allClearDescription": "すべてのチェックが実行され、この期間内に閾値を超えたものはありません。"
+      "allClearDescription": "すべてのチェックが実行され、この期間内に閾値を超えたものはありません。",
+      "menuEmpty": "現在、推奨事項はありません。",
+      "menuEmptyTables": "これらのテーブルに対する推奨事項はありません。",
+      "menuEmptyBlocked": "対応が必要なブロッキングセッションはありません。"
+    },
+    "age": {
+      "seconds": "{n}秒前",
+      "minutes": "{n}分前",
+      "hours": "{n}時間前",
+      "days": "{n}日前"
     }
   },
   "oncall": {
@@ -37965,7 +38056,6 @@
       "theLastDays": "過去 {n} 日 | 過去 {n} 日",
       "theLastHours": "過去 {n} 時間",
       "theLastMinutes": "過去 {n} 分",
-      "tokens": "{tokens} トークン · {count} モデル呼び出し | {tokens} トークン · {count} モデル呼び出し",
       "tryWider": "過去 {duration} を試す"
     },
     "fork": {

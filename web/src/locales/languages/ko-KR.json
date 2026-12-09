@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "서비스 검색",
       "noStreamsDetected": "스트림이 감지되지 않았습니다.서비스 그래프 메트릭에 stream_name 레이블이 포함되어 있는지 확인하세요.",
-      "borderColor": "테두리 색상",
-      "borderColorMetric": "오류",
       "dashedRingInferred": "점선 테두리: 추론된 종속성",
       "nodeSize": "노드 크기",
       "nodeSizeMetric": "요청",
@@ -18819,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "10% 이상"
       },
-      "entities": "항목",
-      "distribution": "분포",
-      "total": "합계",
-      "showTypes": "유형 보기",
       "typesFiltered": "일부 유형은 숨겨져 있습니다.열어서 표시된 내용을 변경할 수 있습니다.",
+      "entityCount": "엔터티 {count}개 | 엔터티 {count}개",
+      "healthTiersInfo": "테두리 색상은 오류율을 나타냅니다: 정상 {healthy}, 저하 {degraded}, 경고 {warning}, 심각 {critical}",
       "zoomIn": "줌 인",
       "zoomOut": "줌 아웃",
       "fitToScreen": "화면에 맞추기",
@@ -28344,7 +28340,8 @@
       "reload": "새로고침",
       "lastRefreshed": "마지막 새로고침: {age}",
       "loadFailed": "데이터베이스 데이터를 불러오지 못했습니다. 다시 시도하거나 시간 범위를 좁히세요.",
-      "actions": "작업"
+      "actions": "작업",
+      "createAlert": "알림 생성"
     },
     "header": {
       "title": "데이터베이스",
@@ -28360,18 +28357,22 @@
       "blockingFixHint": "루트 세션의 명령문, 유휴 시간 및 뒤에 대기 중인 세션 수를 @:{'brand.autobot'}(으)로 보냅니다."
     },
     "filters": {
+      "all": "전체",
       "allEngines": "모든 엔진",
       "allInstances": "모든 데이터베이스",
       "allNamespaces": "모든 스키마",
       "allEnvs": "모든 환경",
       "allServices": "모든 서비스",
       "scope": "필터",
+      "moreFilters": "필터 더 보기",
+      "setByInstance": "선택한 인스턴스에서 설정됨",
+      "failedOnly": "실패한 항목만",
       "clearScope": "모두 지우기",
       "removeScope": "이 필터 제거",
       "popoverTitle": "범위 좁히기",
       "dimension": {
         "system": "엔진",
-        "instance": "데이터베이스",
+        "instance": "인스턴스",
         "namespace": "스키마",
         "env": "환경",
         "service": "서비스",
@@ -28405,7 +28406,7 @@
         "p99": "가장 느린 1%",
         "services": "사용처",
         "load": "데이터베이스 시간",
-        "attention": "주의 필요"
+        "attention": "상태"
       },
       "summary": {
         "databases": "데이터베이스",
@@ -28414,7 +28415,9 @@
         "failed": "실패"
       },
       "databaseCount": "데이터베이스 1개 | 데이터베이스 {count}개",
+      "openTopQueries": "상위 쿼리 열기",
       "columnHints": {
+        "instance": "데이터베이스를 펼쳐 스키마를 확인한 다음, 각 스키마를 쿼리하는 앱을 확인하세요.",
         "qps": "초당 호출 — 이 창의 호출 수를 기간으로 나눈 값으로, 15분 보기와 4시간 보기가 비교 가능하게 유지됩니다.",
         "p50": "전체 호출의 절반이 이보다 빠르게 완료되었습니다. 애플리케이션 트레이스에서 완료된 호출을 기준으로 측정됩니다.",
         "p95": "느린 꼬리 구간 — 20건 중 1건의 호출이 최소 이만큼 걸렸습니다. 애플리케이션 트레이스에서 완료된 호출을 기준으로 측정됩니다.",
@@ -28428,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "여기의 모든 쿼리는 {app}에서 발생한 것입니다.",
+      "allOnInstance": "여기의 모든 쿼리는 {instance}에서 실행됩니다.",
       "searchPlaceholder": "쿼리 텍스트, 테이블 또는 서비스 검색…",
       "trendLabel": "이 쿼리의 시간이 범위에 걸쳐 어떻게 변화했는지",
       "otherRow": "기타 모든 쿼리",
@@ -28501,8 +28506,10 @@
       "otherRowDetailShort": "— {calls}건의 호출."
     },
     "insights": {
+      "title": "인사이트",
+      "empty": "이 비교 기간과 비교해 두드러지는 항목이 없습니다.",
       "showRows": "이 쿼리 표시 | 이 {count}개 쿼리 표시",
-      "clearFilter": "필터 지우기",
+      "clearFilter": "인사이트 필터 지우기",
       "alsoAffects": "및 기타 쿼리 {count}개 | 및 기타 쿼리 {count}개",
       "showLess": "간단히 보기",
       "more": "{count}개 더보기 | {count}개 더보기",
@@ -28551,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "집계가 {lag} 지연되어 가장 최근 쿼리는 아직 여기에 없을 수 있습니다.",
       "lineTruncated": "마지막 구간에 처리할 수 있는 것보다 더 많은 데이터가 있어 최신 숫자는 과소 집계되었습니다.",
+      "lineTruncatedStale": "최근 구간에는 처리할 수 있는 양보다 많은 데이터가 있었고 집계가 {lag} 지연되어 있습니다 — 최신 수치는 실제보다 적게 집계되었으며, 가장 최근 쿼리는 아직 여기에 없을 수 있습니다.",
       "lineGap": "이 창에서 {minutes}분이 누락되었습니다. 집계가 {stopped}에 중지되었고 {reach}분까지만 거슬러 올라갈 수 있으므로 {from}–{to}를 포함하는 항목이 없습니다.",
-      "lineUncodedErrors": "여기 실패의 {percent}는 이유 코드 없이 반환되어 계산할 수는 있지만 설명할 수는 없습니다."
+      "lineUncodedErrors": "여기 실패의 {percent}는 이유 코드 없이 반환되어 계산할 수는 있지만 설명할 수는 없습니다.",
+      "lineSubsetStale": "필터를 {filter} 값으로 설정했으며 집계가 {lag} 지연되어 있습니다 — 이 백분율은 표시된 행을 기준으로 하며, 가장 최근 쿼리는 아직 여기에 없을 수 있습니다.",
+      "lineSubsetUnnamedStale": "필터로 인해 이 범위가 해당 합계가 집계되는 수준보다 좁아졌으며 집계가 {lag} 지연되어 있습니다 — 백분율은 표시된 행을 기준으로 하며, 가장 최근 쿼리는 아직 여기에 없을 수 있습니다.",
+      "details": "세부 정보",
+      "bannerYesterday": "어제 {time}",
+      "bannerToday": "오늘 {time}",
+      "bannerGapToday": "오늘 {from}부터 {to}까지 데이터가 없습니다({minutes}분). 수집이 중단되었을 수 있습니다.",
+      "bannerGap": "{from}부터 {to}까지 데이터가 없습니다({minutes}분). 수집이 중단되었을 수 있습니다.",
+      "bannerNeverAggregated": "이 범위를 아직 집계 중입니다. 첫 수치는 보통 15분 이내에 나타납니다.",
+      "bannerStale": "집계가 {lag} 지연되었습니다. 최신 쿼리가 누락되었을 수 있습니다.",
+      "bannerTruncated": "최근 데이터가 너무 많아 모두 처리할 수 없습니다. 최신 수치는 실제보다 적게 집계되었습니다.",
+      "bannerTruncatedStale": "최신 수치는 실제보다 적게 집계되었으며, 집계가 {lag} 지연되었습니다.",
+      "bannerUncodedErrors": "실패 중 {percent}에 사유 코드가 없습니다.",
+      "tipBlendedSpeeds": "더 긴 범위에서는 시간 창에 걸쳐 값이 혼합되므로 근사치에 가깝지만 정확하지는 않습니다.",
+      "tipSlowestSchema": "스키마가 여러 개인 데이터베이스는 가장 느린 스키마를 표시합니다.",
+      "tipRowsShown": "백분율은 표시된 행을 기준으로 합니다.",
+      "tipQueryTimings": "소요 시간에는 네트워크 시간과 사용 가능한 연결을 기다리는 시간이 포함됩니다.",
+      "lagMinutes": "{n}분",
+      "lagHours": "{n}시간",
+      "lagDays": "{n}일",
+      "lagMinutesShort": "{n}분",
+      "lagHoursShort": "{n}시간",
+      "lagDaysShort": "{n}일"
     },
     "breakdown": {
       "loading": "시간이 어디에 사용되었는지 계산하는 중…",
+      "kindApp": "앱",
+      "worstQuerySpeed": "이 앱에서 가장 느린 쿼리입니다. 쿼리 간 속도는 합칠 수 없으므로 이는 가장 느린 쿼리의 값이며 앱 전체 속도가 아닙니다.",
+      "kindSchema": "스키마",
+      "shareOf": "{parent}의 비중",
       "noSchema": "스키마가 보고되지 않음",
       "noService": "호출자 미식별",
       "nothingToAttribute": "이 데이터베이스의 총계는 있지만 이 범위에는 쿼리별 행이 없어서 어떤 서비스가 시간을 사용했는지 알 수 없습니다.",
@@ -28661,9 +28696,9 @@
       "ambiguousStream": "이 조직에는 둘 이상의 트레이스 스트림이 있으며, 이 쿼리가 어떤 스트림에서 실행되는지 확인할 수 없습니다. 스트림을 선택하여 호출자와 샘플 트레이스를 로드하세요.",
       "pickStream": "트레이스 스트림 선택",
       "invalidStream": "인식할 수 없는 트레이스 스트림 이름이므로 검색을 실행하지 않았습니다.",
-      "firstSeen": "이 목록에 처음 나타난 시각: {time}",
+      "firstSeen": "최초 발견 {time}",
       "firstSeenHint": "이 범위에서 이 쿼리가 자체적으로 추적할 수 있을 만큼 무거웠던 가장 이른 지점입니다.",
-      "lastSeen": "이 목록에 마지막으로 나타난 시각: {time}",
+      "lastSeen": "마지막 발견 {time}",
       "lastSeenHint": "이 범위에서 이 쿼리가 자체적으로 추적할 수 있을 만큼 무거웠던 가장 최근 지점입니다. 지금도 실행 중일 수 있습니다 — 목록에 마지막으로 오른 시각입니다.",
       "errorsByCode": {
         "title": "사유 코드별 실패",
@@ -28749,6 +28784,8 @@
         "noPlanForQuery": "이 쿼리에 대한 계획 없음",
         "noPlanForQueryHint": "우리는 이 데이터베이스에 대한 계획을 캡처하고 있습니다 — 이 쿼리에는 계획이 없을 뿐입니다. COMMIT, ROLLBACK, SHOW와 같이 데이터베이스가 설명할 수 없는 문에는 정상적인 현상입니다.",
         "planHash": "계획",
+        "planLabel": "실행 계획 {n}",
+        "capturedCount": "{count}개 실행 계획이 이 기간에 수집되었습니다. | {count}개 실행 계획이 이 기간에 수집되었습니다.",
         "firstSeen": "최초 확인",
         "lastSeen": "마지막 확인",
         "noTree": "실행 계획을 읽을 수 없습니다.",
@@ -28932,8 +28969,8 @@
       "triageOrder": "트리아지 관련성 순으로 정렬됨",
       "sections": {
         "featured": "주요 상태 메트릭",
-        "postgresql": "PostgreSQL 메트릭",
-        "mysql": "MySQL 및 MariaDB 메트릭"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29028,7 +29065,8 @@
         "columnHints": {
           "took": "엔진이 측정한 문장 시작부터 완료까지의 데이터베이스 내 시간. 호출자가 경험한 시간이 아닙니다 — 네트워크 및 연결 대기는 포함되지 않습니다."
         }
-      }
+      },
+      "allInNamespace": "여기의 모든 호출은 {namespace}에서 실행됩니다."
     },
     "rowChips": {
       "new": "이 목록에 새로 추가됨",
@@ -29043,13 +29081,18 @@
       "pairCount": "쿼리 쌍 없음 | {count}개 쿼리 쌍 | {count}개 쿼리 쌍",
       "searchPlaceholder": "쿼리 텍스트, 테이블 또는 애플리케이션 검색…",
       "grouping": {
-        "pairs": "쿼리 쌍별로 그룹화",
+        "pairs": "쿼리 쌍으로 그룹화",
         "pairsHint": "서로 교착 상태가 되는 쿼리 쌍마다 한 행씩, 발생 빈도와 함께 표시됩니다.",
         "events": "모든 이벤트",
         "eventsHint": "교착 상태마다 한 행씩, 최신순 — 특정 시점이 필요할 때 사용하세요."
       },
       "columns": {
-        "pair": "서로 교착 상태가 되는 두 쿼리",
+        "pair": "쿼리 쌍",
+        "pairHint": "서로 교착 상태를 일으키는 두 쿼리입니다.",
+        "cause": "원인",
+        "causeLine": "원인: {cause}",
+        "allCause": "이곳의 모든 교착 상태는 동일한 원인입니다: {cause}.",
+        "allOnInstance": "이곳의 모든 교착 상태는 {instance}에서 발생했습니다.",
         "applications": "애플리케이션",
         "objects": "경쟁한 행",
         "lastSeen": "마지막",
@@ -29075,9 +29118,11 @@
         "copy": "두 쿼리 복사"
       },
       "detail": {
+        "eventAt": "{time}의 교착 상태",
         "nthOf": "{index} / {total}",
-        "earlier": "이전",
-        "later": "다음",
+        "spanLabel": "{span} 동안 교착 상태 {count}건",
+        "earlier": "이전 교착 상태",
+        "later": "이후 교착 상태",
         "victim": "데이터베이스에 의해 취소됨",
         "survivor": "완료 허용됨",
         "pid": "pid {pid}",
@@ -29089,13 +29134,14 @@
         "waitingFor": "{target}이(가) 끝나기를 기다리고 있었습니다.",
         "waitingForRow": "{target}이(가) 끝나기를 기다리고 있었습니다 — 다른 세션이 이미 원하는 행을 변경했습니다.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "무슨 일이 있었는지 순서대로.",
+        "plainTitle": "무슨 일이 있었나요.",
         "plainBody": "{a}가 한 행을 변경하고 유지했습니다. {b}가 다른 행을 변경하고 유지했습니다. 그런 다음 각자 상대의 행을 변경하려 했지만, 둘 다 움직일 수 없었습니다. 데이터베이스는 {victim}을(를) 취소하여 교착 상태를 해결했습니다. 해당 애플리케이션은 오류를 받았고 전체 트랜잭션이 롤백되었습니다.",
-        "fixTitle": "수정은 데이터베이스가 아닌 코드에 있습니다.",
-        "fixBody": "이 두 문장은 {object} 행을 반대 순서로 접근합니다. 양쪽이 같은 순서(가장 낮은 id 먼저)로 업데이트하도록 하면 이 쌍은 더 이상 교착 상태가 되지 않습니다.",
+        "fixTitle": "해결 방법.",
+        "fixBody": "이 두 문은 {object} 행을 서로 반대 순서로 건드립니다. 양쪽 모두 id가 낮은 것부터 같은 순서로 업데이트하도록 하면 이 쌍은 더 이상 교착 상태에 빠지지 않습니다.",
         "fixGeneric": "양쪽이 서로가 원하는 것을 보유하고 있습니다. 모든 트랜잭션이 같은 순서로 잠금을 획득하도록 하면 이 쌍은 더 이상 교착 상태가 되지 않습니다.",
         "copyForSlack": "복사",
-        "oneSideLoses": "{app}는 매번 취소됩니다.",
+        "bothSidesLose": "{a}는 {x}회, {b}는 {y}회 취소되었습니다.",
+        "oneSideLoses": "{app}가 매번 취소됩니다.",
         "copy": "SQL 복사",
         "seeInTopQueries": "Top queries에서 보기",
         "whichService": "어떤 서비스인가요?",
@@ -29103,11 +29149,14 @@
         "partialBody": "MySQL은 교착 상태의 각 쪽을 별도의 로그 항목으로 기록합니다. 파트너 항목은 도착하지 않았습니다 — 이 창 밖에 있거나 두 항목 사이에 로그가 순환되었을 수 있습니다. 표시된 내용은 실제이며, 다른 문장은 그냥 누락된 것입니다.",
         "copyHint": "이 쪽의 문장만 복사합니다.",
         "copySqlTooltip": "이 쪽의 문장 복사",
-        "copyForSlackHint": "두 문장, 이 쌍의 교착 상태 발생 빈도와 마지막 발생 시각 — 채널이나 티켓에 붙여넣을 수 있는 메시지로 작성됩니다."
+        "copyForSlackHint": "두 문장, 이 쌍의 교착 상태 발생 빈도와 마지막 발생 시각 — 채널이나 티켓에 붙여넣을 수 있는 메시지로 작성됩니다.",
+        "victimIs": "{side}가 취소되었습니다."
       },
       "storm": {
-        "copyForSlack": "복사",
-        "biasWarning": "지금 Top queries 탭이 실제보다 조용해 보일 수 있습니다. 취소된 쿼리도 결국 완료되지만, 이 잠금 뒤에 대기 중인 쿼리는 완료되지 않았습니다. 따라서 호출 수가 사용자가 겪고 있는 것보다 낮게 표시됩니다."
+        "short": "이 기간에 교착 상태 {count}건, 보통은 없음.",
+        "truncated": "처음 {count}건만 읽을 수 있었으므로 실제 수치는 더 높습니다.",
+        "biasWarning": "지금 Top queries 탭이 실제보다 조용해 보일 수 있습니다. 취소된 쿼리도 결국 완료되지만, 이 잠금 뒤에 대기 중인 쿼리는 완료되지 않았습니다. 따라서 호출 수가 사용자가 겪고 있는 것보다 낮게 표시됩니다.",
+        "copyForSlack": "복사"
       },
       "summary": {
         "deadlocks": "교착 상태",
@@ -29184,9 +29233,9 @@
       "sessionCount": "세션 없음 | 세션 {count}개 | 세션 {count}개",
       "searchPlaceholder": "쿼리 텍스트, 테이블 또는 애플리케이션 검색…",
       "perspective": {
-        "waiting": "누가 막혀 있나",
+        "waiting": "막힌 쪽",
         "waitingHint": "잠금을 기다리는 세션당 한 행씩, 가장 오래 기다린 순서로.",
-        "blocking": "누가 막고 있나",
+        "blocking": "막고 있는 쪽",
         "blockingHint": "잠금을 보유한 세션과 그 뒤에 막혀 있는 모든 것."
       },
       "columns": {
@@ -29197,11 +29246,15 @@
         "waiting": "대기 중",
         "sessionQuery": "세션 및 실행 중인 쿼리",
         "application": "애플리케이션",
-        "blocking": "차단 중"
+        "blocking": "차단 중",
+        "allOnInstance": "이곳의 모든 대기는 {instance}에서 발생했습니다.",
+        "allInApp": "이곳의 모든 대기는 {app}에서 발생했습니다.",
+        "waitingHint": "빨강: {red} 이상 대기. 주황: {amber} 이상 대기. 막대는 표시된 가장 긴 대기를 기준으로 크기가 정해집니다."
       },
       "coverage": {
         "summary": "가장 긴 대기는 {longest}입니다. 모든 대기는 잠금을 보유한 {roots}로 거슬러 올라갑니다.",
-        "summaryCapped": "한 번에 읽을 수 있는 것보다 더 많은 세션이 대기 중이었습니다. 현재 확인된 세션 중 가장 긴 대기는 {longest}이며, 이들은 잠금을 보유한 {roots}로 거슬러 올라갑니다.",
+        "summaryCapped": "확인된 것 중 가장 긴 대기는 {longest}이며, 이는 잠금을 열어둔 {roots}까지 거슬러 올라갑니다.",
+        "cappedShort": "읽을 수 있는 것보다 더 많은 세션이 대기 중이었습니다.",
         "summaryOneRoot": "세션 1개",
         "summaryManyRoots": "세션 {count}개",
         "checked": "{interval}초마다 확인; 마지막 확인 {time}.",
@@ -29221,7 +29274,10 @@
         "buffer": "데이터 페이지 읽기",
         "lock": "잠금"
       },
-      "deep": "{count}단계 깊이",
+      "deep": "{count}개 앞",
+      "deepHint": "이 체인에서 다른 세션 {count}개 뒤에서 대기 중입니다. | 이 체인에서 다른 세션 {count}개 뒤에서 대기 중입니다.",
+      "lockType": "잠금 유형: {type}",
+      "blockerState": "상태: {state}",
       "notWaiting": "대기 중 아님",
       "longestWait": "가장 긴 대기",
       "holdsTheLock": "모두가 원하는 잠금을 보유 중",
@@ -29330,6 +29386,8 @@
         "application": "애플리케이션",
         "state": "상태",
         "waitEvent": "대기 대상",
+        "time": "시간",
+        "timeHint": "실행 중인 세션은 현재 쿼리가 실행된 시간을 표시합니다. 유휴 세션은 마지막 쿼리에 걸린 시간을 표시합니다.",
         "query": "쿼리",
         "blockedBy": "차단자"
       },
@@ -29340,12 +29398,19 @@
         "idleInTransaction": "트랜잭션 유휴"
       },
       "state": {
-        "unknown": "상태 미보고"
+        "unknown": "상태 미보고",
+        "active": "활성"
       },
       "counts": {
         "capped": "한 번에 읽을 수 있는 것보다 더 많은 세션이 샘플링되었습니다. 이는 현재 보유한 {count}개입니다.",
         "filtered": "전체 {total}개 세션 중 {count}개 표시 중."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· 열림 {age}",
+      "timeRunning": "{duration} 동안 실행 중",
+      "timeSnapshot": "최신 샘플{age} 기준입니다. 활동은 일련의 스냅샷이므로 실시간으로 누적되지 않습니다.",
+      "timeLast": "유휴 · 마지막 소요 {duration}",
+      "allOnInstance": "이곳의 모든 세션은 {instance}에서 실행됩니다.",
       "healthy": {
         "title": "지금 실행 중인 것이 없습니다",
         "description": "데이터베이스의 세션 테이블을 샘플링했지만 활성 세션을 찾지 못했습니다. 이는 유휴 데이터베이스의 정상적인 상태이며, 수집에 공백이 있는 것이 아닙니다.",
@@ -29392,11 +29457,25 @@
             "noDetail": "세션 샘플은 수집기에서 옵니다. 데이터베이스 호스트의 수집기 레시피에서 db.server.query_sample을 활성화하세요 — 설정 페이지에 안내되어 있습니다. OpenObserve는 데이터베이스 모니터링이 켜져 있을 때 이 피드를 수락하므로 수집기 쪽에서 해결해야 합니다."
           }
         }
-      }
+      },
+      "pidUnknown": "알 수 없음",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} / {limit} 연결",
       "connectionsNoLimit": "{used} 연결",
+      "connectionsIssue": "연결 {percent}",
+      "connectionsInUse": "연결의 {percent} 사용 중",
+      "connectionsOfPercent": "{limit} 중 {used} ({percent})",
+      "rowConnections": "연결",
+      "rowCacheHit": "캐시 적중",
+      "rowDeadlocks": "교착 상태",
+      "status": {
+        "healthy": "정상",
+        "warningIssues": "경고 · 문제 {count}개 | 경고 · 문제 {count}개",
+        "criticalIssues": "심각 · 이슈 {count}개 | 심각 · 이슈 {count}개",
+        "notAssessed": "평가되지 않음"
+      },
       "noLimitHint": "이 엔진의 수신기는 자체적으로 연결 한도를 게시하지 않으므로 개수만 표시됩니다. 설정 카드의 연결 한도 레시피(sqlquery/mysql_limits)는 max_connections를 수집하여 백분율로 변환합니다.",
       "trendLabel": "선택한 기간 동안의 연결",
       "cacheHit": "캐시 적중 {percent}",
@@ -29438,9 +29517,12 @@
       "checkRange": "시간 범위를 넓히세요 — 레시피는 60초마다 한 번씩 보고합니다.",
       "columns": {
         "relation": "테이블",
+        "allOnInstance": "여기의 모든 테이블은 {instance}에 있습니다.",
         "totalBytes": "총 크기",
         "heapBytes": "힙 크기",
         "overheadBytes": "인덱스 + TOAST",
+        "overheadBytesHint": "테이블 인덱스와 TOAST가 사용하는 공간입니다. TOAST는 Postgres가 큰 값을 별도로 저장하는 영역입니다.",
+        "deadTupPctHint": "죽은 행 비율의 추정치입니다. 10% 이상이면 주의, 20% 이상이면 위험이며, 이는 Postgres가 vacuum을 계획하는 지점입니다.",
         "liveTuples": "활성 행",
         "deadTuples": "죽은 행",
         "deadTupPct": "블로트",
@@ -29481,7 +29563,16 @@
       "enginePartialTitle": "일부 검사가 실행되지 않았습니다",
       "enginePartialDescription": "미사용 인덱스 검사에는 이 엔진에서 수집되지 않는 인덱스 스캔 카운터가 필요하므로, 여기의 빈 목록이 완전히 안전하다는 의미는 아닙니다.",
       "allClearTitle": "임계값을 초과한 항목이 없습니다",
-      "allClearDescription": "모든 검사가 실행되었으며 이 시간 범위에서 임계값을 초과한 항목이 없습니다."
+      "allClearDescription": "모든 검사가 실행되었으며 이 시간 범위에서 임계값을 초과한 항목이 없습니다.",
+      "menuEmpty": "지금은 추천 사항이 없습니다.",
+      "menuEmptyTables": "이 테이블에 대한 추천 사항이 없습니다.",
+      "menuEmptyBlocked": "처리가 필요한 차단 세션이 없습니다."
+    },
+    "age": {
+      "seconds": "{n}초 전",
+      "minutes": "{n}분 전",
+      "hours": "{n}시간 전",
+      "days": "{n}일 전"
     }
   },
   "oncall": {
@@ -37965,7 +38056,6 @@
       "theLastDays": "지난 {n}일 | 지난 {n}일",
       "theLastHours": "지난 {n}시간",
       "theLastMinutes": "지난 {n}분",
-      "tokens": "{tokens} 토큰 · 모델 호출 {count}회 | {tokens} 토큰 · 모델 호출 {count}회",
       "tryWider": "지난 {duration} 시도하기"
     },
     "fork": {

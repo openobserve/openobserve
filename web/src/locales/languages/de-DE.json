@@ -18800,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Dienste suchen",
       "noStreamsDetected": "Keine Streams erkannt. Stellen Sie sicher, dass die Service-Graph-Metriken stream_name-Labels enthalten.",
-      "borderColor": "Farbe des Randes",
-      "borderColorMetric": "Fehler",
       "dashedRingInferred": "Gestrichelter Ring: abgeleitete Abhängigkeit",
       "nodeSize": "Knotengröße",
       "nodeSizeMetric": "Anfragen",
@@ -18819,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "Entitäten",
-      "distribution": "Vertrieb",
-      "total": "Insgesamt",
-      "showTypes": "Typen anzeigen",
       "typesFiltered": "Einige Typen sind versteckt. Öffnen, um zu ändern, was angezeigt wird.",
+      "entityCount": "{count} Entität | {count} Entitäten",
+      "healthTiersInfo": "Die Randfarbe zeigt die Fehlerrate: gesund {healthy}, beeinträchtigt {degraded}, Warnung {warning}, kritisch {critical}",
       "zoomIn": "Hineinzoomen",
       "zoomOut": "Verkleinern",
       "fitToScreen": "An den Bildschirm anpassen",
@@ -28344,7 +28340,8 @@
       "reload": "Aktualisieren",
       "lastRefreshed": "Zuletzt aktualisiert {age}",
       "loadFailed": "Datenbankdaten konnten nicht geladen werden. Versuchen Sie es erneut oder grenzen Sie den Zeitraum ein.",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "createAlert": "Alarm erstellen"
     },
     "header": {
       "title": "Datenbanken",
@@ -28360,18 +28357,22 @@
       "blockingFixHint": "Sendet die Anweisung der Root-Sitzung, ihre Leerlaufzeit und die Anzahl der dahinter blockierten Sitzungen an @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Alle",
       "allEngines": "Alle Engines",
       "allInstances": "Alle Datenbanken",
       "allNamespaces": "Alle Schemata",
       "allEnvs": "Alle Umgebungen",
       "allServices": "Alle Dienste",
       "scope": "Filter",
-      "clearScope": "Alle löschen",
+      "moreFilters": "Weitere Filter",
+      "setByInstance": "Von der ausgewählten Instanz festgelegt",
+      "failedOnly": "Nur fehlgeschlagene",
+      "clearScope": "Alle zurücksetzen",
       "removeScope": "Diesen Filter entfernen",
       "popoverTitle": "Eingrenzen",
       "dimension": {
         "system": "Engine",
-        "instance": "Datenbank",
+        "instance": "Instanz",
         "namespace": "Schema",
         "env": "Umgebung",
         "service": "Dienst",
@@ -28405,7 +28406,7 @@
         "p99": "Langsamstes 1%",
         "services": "Verwendet von",
         "load": "Datenbankzeit",
-        "attention": "Benötigt Aufmerksamkeit"
+        "attention": "Zustand"
       },
       "summary": {
         "databases": "Datenbanken",
@@ -28414,7 +28415,9 @@
         "failed": "Fehlgeschlagen"
       },
       "databaseCount": "1 Datenbank | {count} Datenbanken",
+      "openTopQueries": "Top-Abfragen öffnen",
       "columnHints": {
+        "instance": "Erweitern Sie eine Datenbank, um ihre Schemas zu sehen, und dann die Apps, die die einzelnen Schemas abfragen.",
         "qps": "Aufrufe pro Sekunde — die Aufrufe dieses Zeitfensters geteilt durch dessen Länge, damit eine 15-Minuten-Ansicht und eine 4-Stunden-Ansicht vergleichbar bleiben.",
         "p50": "Die Hälfte aller Aufrufe war schneller als dies. Gemessen an abgeschlossenen Aufrufen in den Traces Ihrer Anwendung.",
         "p95": "Der langsame Ausläufer – 1 von 20 Aufrufen dauerte mindestens so lange. Gemessen an abgeschlossenen Aufrufen in den Traces Ihrer Anwendung.",
@@ -28428,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "Alle Abfragen hier stammen von {app}.",
+      "allOnInstance": "Alle Abfragen hier laufen auf {instance}.",
       "searchPlaceholder": "Abfragetext, Tabelle oder Dienst suchen…",
       "trendLabel": "Wie sich die Zeit dieser Abfrage über den Zeitraum entwickelt hat",
       "otherRow": "Alle anderen Abfragen",
@@ -28501,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} Aufrufe."
     },
     "insights": {
+      "title": "Erkenntnisse",
+      "empty": "Im Vergleich zu diesem Zeitraum sticht nichts hervor.",
       "showRows": "Diese Abfrage anzeigen | Diese {count} Abfragen anzeigen",
-      "clearFilter": "Filter löschen",
+      "clearFilter": "Erkenntnis-Filter zurücksetzen",
       "alsoAffects": "und {count} weitere Abfrage | und {count} weitere Abfragen",
       "showLess": "Weniger anzeigen",
       "more": "{count} mehr | {count} mehr",
@@ -28551,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "Unsere Zählung ist {lag} im Rückstand, daher fehlen die neuesten Abfragen möglicherweise noch.",
       "lineTruncated": "Im letzten Abschnitt gab es mehr Daten, als wir aufnehmen konnten, daher sind die neuesten Zahlen unterzählt.",
+      "lineTruncatedStale": "Im letzten Abschnitt gab es mehr Daten, als wir aufnehmen konnten, und unsere Zählung ist {lag} im Rückstand — die neuesten Zahlen sind zu niedrig, und die neuesten Abfragen fehlen möglicherweise noch.",
       "lineGap": "{minutes} Minuten fehlen in diesem Fenster. Unsere Zählung wurde bei {stopped} gestoppt und kann nur {reach} Minuten zurückreichen, daher deckt nichts {from}–{to} ab.",
-      "lineUncodedErrors": "{percent} der Fehler hier kamen ohne einen Grundcode zurück, daher können sie gezählt, aber nicht erklärt werden."
+      "lineUncodedErrors": "{percent} der Fehler hier kamen ohne einen Grundcode zurück, daher können sie gezählt, aber nicht erklärt werden.",
+      "lineSubsetStale": "Sie haben auf {filter} gefiltert, und unsere Zählung ist {lag} im Rückstand — diese Prozentsätze beschreiben die angezeigten Zeilen, und die neuesten Abfragen fehlen möglicherweise noch.",
+      "lineSubsetUnnamedStale": "Ihre Filter grenzen dies unter die Ebene ein, auf der sich diese Summen ergeben, und unsere Zählung ist {lag} im Rückstand — die Prozentsätze beschreiben die angezeigten Zeilen, und die neuesten Abfragen fehlen möglicherweise noch.",
+      "details": "Details",
+      "bannerYesterday": "gestern {time}",
+      "bannerToday": "heute {time}",
+      "bannerGapToday": "Keine Daten heute von {from} bis {to} ({minutes} Min.). Die Erfassung wurde möglicherweise gestoppt.",
+      "bannerGap": "Keine Daten von {from} bis {to} ({minutes} Min.). Die Erfassung wurde möglicherweise gestoppt.",
+      "bannerNeverAggregated": "Dieser Bereich wird noch gezählt. Erste Zahlen erscheinen normalerweise innerhalb von 15 Minuten.",
+      "bannerStale": "Die Zählung ist {lag} im Rückstand. Die neuesten Abfragen fehlen möglicherweise.",
+      "bannerTruncated": "Zu viele aktuelle Daten zum Aufnehmen. Die neuesten Zahlen sind zu niedrig.",
+      "bannerTruncatedStale": "Die neuesten Zahlen sind zu niedrig, und die Zählung ist {lag} im Rückstand.",
+      "bannerUncodedErrors": "{percent} der Fehler haben keinen Grundcode.",
+      "tipBlendedSpeeds": "Über längere Zeiträume werden diese über Zeitfenster hinweg gemischt, daher sind sie nah dran, aber nicht exakt.",
+      "tipSlowestSchema": "Eine Datenbank mit mehreren Schemas zeigt das langsamste davon.",
+      "tipRowsShown": "Prozentsätze beschreiben die angezeigten Zeilen.",
+      "tipQueryTimings": "Zeitangaben umfassen Netzwerkzeit und Wartezeiten auf eine freie Verbindung.",
+      "lagMinutes": "{n} Minuten",
+      "lagHours": "{n} Stunden",
+      "lagDays": "{n} Tage",
+      "lagMinutesShort": "{n} Min.",
+      "lagHoursShort": "{n} Std.",
+      "lagDaysShort": "{n} T."
     },
     "breakdown": {
       "loading": "Wird ermittelt, wohin die Zeit gegangen ist…",
+      "kindApp": "App",
+      "worstQuerySpeed": "Die langsamste Abfrage unter dieser App. Geschwindigkeiten lassen sich nicht über Abfragen hinweg kombinieren, daher ist dies der Wert der schlechtesten Abfrage, nicht die Gesamtgeschwindigkeit der App.",
+      "kindSchema": "Schema",
+      "shareOf": "Anteil an {parent}",
       "noSchema": "Kein Schema gemeldet",
       "noService": "Aufrufer nicht identifiziert",
       "nothingToAttribute": "Wir haben die Gesamtwerte dieser Datenbank, aber keine Zeilen pro Abfrage in diesem Zeitraum, daher können wir nicht sagen, welcher Dienst die Zeit verbraucht hat.",
@@ -28661,9 +28696,9 @@
       "ambiguousStream": "Diese Organisation hat mehr als einen Trace-Stream, und wir können nicht feststellen, auf welchem diese Abfrage läuft. Wählen Sie einen Stream, um dessen Aufrufer und Beispiel-Traces zu laden.",
       "pickStream": "Trace-Stream auswählen",
       "invalidStream": "Dieser Trace-Stream-Name ist uns nicht bekannt, daher haben wir die Suche nicht ausgeführt.",
-      "firstSeen": "Erstmals erschienen in dieser Liste um {time}",
+      "firstSeen": "Zuletzt aufgetreten {time}",
       "firstSeenHint": "Der früheste Punkt in diesem Zeitraum, an dem diese Abfrage schwer genug war, um eigenständig verfolgt zu werden.",
-      "lastSeen": "Zuletzt erschienen um {time}",
+      "lastSeen": "Zuletzt aufgetreten {time}",
       "lastSeenHint": "Der letzte Punkt in diesem Zeitraum, an dem diese Abfrage schwer genug war, um eigenständig verfolgt zu werden. Sie läuft möglicherweise noch – dies ist das letzte Mal, dass sie in der Liste auftauchte.",
       "errorsByCode": {
         "title": "Fehler nach Ursachencode",
@@ -28749,6 +28784,8 @@
         "noPlanForQuery": "Kein Plan für diese Abfrage",
         "noPlanForQueryHint": "Wir erfassen Pläne für diese Datenbank — diese Abfrage hat einfach keinen. Das ist normal für Anweisungen, die die Datenbank nicht erklären kann, wie COMMIT, ROLLBACK und SHOW.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} Plan in diesem Fenster erfasst. | {count} Pläne in diesem Fenster erfasst.",
         "firstSeen": "Erstmals gesehen",
         "lastSeen": "Zuletzt gesehen",
         "noTree": "Der Plan konnte nicht gelesen werden",
@@ -28932,8 +28969,8 @@
       "triageOrder": "nach Triage-Relevanz sortiert",
       "sections": {
         "featured": "Wichtige Gesundheitsmetriken",
-        "postgresql": "PostgreSQL-Metriken",
-        "mysql": "MySQL- und MariaDB-Metriken"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29028,7 +29065,8 @@
         "columnHints": {
           "took": "In-Datenbank-Zeit vom Start der Anweisung bis zum Abschluss, wie sie die Engine gemessen hat. Nicht das, was ein Aufrufer erlebt hat — Netzwerk- und Verbindungswartezeit sind nicht enthalten."
         }
-      }
+      },
+      "allInNamespace": "Alle Aufrufe hier laufen in {namespace}."
     },
     "rowChips": {
       "new": "Neu in dieser Liste",
@@ -29049,7 +29087,12 @@
         "eventsHint": "Eine Zeile pro Deadlock, neueste zuerst — verwenden Sie dies, wenn Sie eine bestimmte Zeit benötigen."
       },
       "columns": {
-        "pair": "Die beiden Abfragen, die sich gegenseitig blockieren",
+        "pair": "Abfragepaar",
+        "pairHint": "Die beiden Abfragen, die sich gegenseitig in einen Deadlock versetzen.",
+        "cause": "Ursache",
+        "causeLine": "Ursache: {cause}",
+        "allCause": "Alle Deadlocks hier haben dieselbe Ursache: {cause}.",
+        "allOnInstance": "Alle Deadlocks hier treten auf {instance} auf.",
         "applications": "Anwendungen",
         "objects": "Umkämpfte Zeilen",
         "lastSeen": "Letzter",
@@ -29075,9 +29118,11 @@
         "copy": "Beide Abfragen kopieren"
       },
       "detail": {
+        "eventAt": "Deadlock um {time}",
         "nthOf": "{index} von {total}",
-        "earlier": "Früher",
-        "later": "Später",
+        "spanLabel": "{count} Deadlocks über {span}",
+        "earlier": "Früherer Deadlock",
+        "later": "Späterer Deadlock",
         "victim": "Von der Datenbank abgebrochen",
         "survivor": "Darf zu Ende laufen",
         "pid": "pid {pid}",
@@ -29089,12 +29134,13 @@
         "waitingFor": "Wartete auf das Ende von {target}.",
         "waitingForRow": "Wartete auf das Ende von {target} — die andere Sitzung hatte die gewünschte Zeile bereits geändert.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Was passiert ist, in der Reihenfolge.",
+        "plainTitle": "Was passiert ist.",
         "plainBody": "{a} änderte eine Zeile und behielt sie. {b} änderte eine andere und behielt sie. Dann versuchte jede Seite, die Zeile der anderen zu ändern, sodass sich keine bewegen konnte. Die Datenbank löste das Patt, indem sie {victim} abbrach — diese Anwendung erhielt einen Fehler und ihre gesamte Transaktion wurde zurückgerollt.",
-        "fixTitle": "Die Lösung liegt in Ihrem Code, nicht in der Datenbank.",
-        "fixBody": "Diese beiden Anweisungen greifen auf {object} Zeilen in umgekehrter Reihenfolge zu. Lassen Sie beide Seiten in derselben Reihenfolge aktualisieren — zuerst die niedrigste ID — und dieses Paar kann nicht mehr in einen Deadlock geraten.",
+        "fixTitle": "So beheben Sie es.",
+        "fixBody": "Diese beiden Anweisungen greifen auf {object}-Zeilen in entgegengesetzter Reihenfolge zu. Sorgen Sie dafür, dass beide Seiten in derselben Reihenfolge aktualisieren, zuerst die niedrigste id, dann kann dieses Paar keinen Deadlock mehr verursachen.",
         "fixGeneric": "Beide Seiten halten, was die andere will. Lassen Sie jede Transaktion diese Sperren in derselben Reihenfolge anfordern, und dieses Paar kann nicht mehr in einen Deadlock geraten.",
         "copyForSlack": "Kopieren",
+        "bothSidesLose": "{a} wurde {x} Mal abgebrochen, {b} {y} Mal.",
         "oneSideLoses": "{app} wird jedes Mal abgebrochen.",
         "copy": "SQL kopieren",
         "seeInTopQueries": "In Top-Abfragen ansehen",
@@ -29103,11 +29149,14 @@
         "partialBody": "MySQL schreibt jede Seite eines Deadlocks als separaten Logeintrag. Der Partnereintrag ist nicht angekommen — er könnte außerhalb dieses Zeitfensters liegen oder das Log könnte zwischen den beiden rotiert worden sein. Was angezeigt wird, ist real; die andere Anweisung fehlt einfach.",
         "copyHint": "Kopiert nur die Anweisung dieser Seite.",
         "copySqlTooltip": "Anweisung dieser Seite kopieren",
-        "copyForSlackHint": "Beide Anweisungen, wie oft dieses Paar in einen Deadlock verwickelt war und wann es zuletzt passiert ist — als Nachricht geschrieben, die Sie in einen Kanal oder ein Ticket einfügen können."
+        "copyForSlackHint": "Beide Anweisungen, wie oft dieses Paar in einen Deadlock verwickelt war und wann es zuletzt passiert ist — als Nachricht geschrieben, die Sie in einen Kanal oder ein Ticket einfügen können.",
+        "victimIs": "{side} wurde abgebrochen."
       },
       "storm": {
-        "copyForSlack": "Kopieren",
-        "biasWarning": "Erwarten Sie, dass der Tab „Top queries“ gerade ruhiger aussieht als die Realität. Eine abgebrochene Abfrage wird trotzdem abgeschlossen, aber diejenigen, die hinter diesen Sperren in der Warteschlange stehen, noch nicht — daher sind die Aufrufzahlen dort niedriger, als Ihre Benutzer es erleben."
+        "short": "{count} Deadlocks in diesem Zeitfenster, normalerweise keine.",
+        "truncated": "Nur die ersten {count} konnten gelesen werden, die tatsächliche Anzahl ist also höher.",
+        "biasWarning": "Erwarten Sie, dass der Tab „Top queries“ gerade ruhiger aussieht als die Realität. Eine abgebrochene Abfrage wird trotzdem abgeschlossen, aber diejenigen, die hinter diesen Sperren in der Warteschlange stehen, noch nicht — daher sind die Aufrufzahlen dort niedriger, als Ihre Benutzer es erleben.",
+        "copyForSlack": "Kopieren"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29184,7 +29233,7 @@
       "sessionCount": "keine Sitzungen | {count} Sitzung | {count} Sitzungen",
       "searchPlaceholder": "Abfragetext, Tabelle oder Anwendung suchen…",
       "perspective": {
-        "waiting": "Wer hängt fest",
+        "waiting": "Wer steckt fest",
         "waitingHint": "Eine Zeile pro Sitzung, die auf eine Sperre wartet, längste Wartezeit zuerst.",
         "blocking": "Wer blockiert",
         "blockingHint": "Die Sitzung, die die Sperre hält, mit allem, was dahinter hängt."
@@ -29197,11 +29246,15 @@
         "waiting": "Wartend",
         "sessionQuery": "Sitzung und was sie ausführt",
         "application": "Anwendung",
-        "blocking": "Blockierend"
+        "blocking": "Blockierend",
+        "allOnInstance": "Alle Wartevorgänge hier treten auf {instance} auf.",
+        "allInApp": "Alle Wartevorgänge hier stammen von {app}.",
+        "waitingHint": "Rot: wartet {red} oder länger. Gelb: {amber} oder länger. Die Balken richten sich nach der längsten angezeigten Wartezeit."
       },
       "coverage": {
         "summary": "Die längste Wartezeit beträgt {longest}. Jede Wartezeit führt auf {roots} zurück, die eine Sperre offen halten.",
-        "summaryCapped": "Es warteten mehr Sitzungen, als wir auf einmal lesen konnten. Von denen, die wir haben, beträgt die längste Wartezeit {longest}, und sie führen auf {roots} zurück, die eine Sperre offen halten.",
+        "summaryCapped": "Von den erfassten dauert die längste Wartezeit {longest}, und sie lassen sich auf {roots} zurückführen, die eine Sperre offen halten.",
+        "cappedShort": "Es warteten mehr Sitzungen, als gelesen werden konnten.",
         "summaryOneRoot": "eine Sitzung",
         "summaryManyRoots": "{count} Sitzungen",
         "checked": "Geprüft alle {interval} Sekunden; letzter Blick {time}.",
@@ -29221,7 +29274,10 @@
         "buffer": "eine zu lesende Datenseite",
         "lock": "eine Sperre"
       },
-      "deep": "{count} tief",
+      "deep": "{count} davor",
+      "deepHint": "Wartet hinter {count} weiterer Sitzung in dieser Kette. | Wartet hinter {count} weiteren Sitzungen in dieser Kette.",
+      "lockType": "Sperrtyp: {type}",
+      "blockerState": "Status: {state}",
       "notWaiting": "wartet nicht",
       "longestWait": "Längste Wartezeit",
       "holdsTheLock": "Hält die Sperre, die alle wollen",
@@ -29330,6 +29386,8 @@
         "application": "Anwendung",
         "state": "Status",
         "waitEvent": "Wartet auf",
+        "time": "Zeit",
+        "timeHint": "Laufende Sitzungen zeigen, wie lange ihre aktuelle Abfrage läuft. Inaktive Sitzungen zeigen, wie lange ihre letzte Abfrage gedauert hat.",
         "query": "Abfrage",
         "blockedBy": "Blockiert von"
       },
@@ -29340,12 +29398,19 @@
         "idleInTransaction": "Leerlauf in Transaktion"
       },
       "state": {
-        "unknown": "Status nicht gemeldet"
+        "unknown": "Status nicht gemeldet",
+        "active": "aktiv"
       },
       "counts": {
         "capped": "Es wurden mehr Sitzungen erfasst, als wir auf einmal lesen konnten. Dies sind die {count}, die wir haben.",
         "filtered": "{count} von {total} Sitzungen werden angezeigt."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· offen {age}",
+      "timeRunning": "Läuft seit {duration}",
+      "timeSnapshot": "Stand der letzten Stichprobe{age}. Aktivität besteht aus einer Reihe von Momentaufnahmen, daher zählt dies nicht live hoch.",
+      "timeLast": "Inaktiv · zuletzt {duration}",
+      "allOnInstance": "Alle Sitzungen hier laufen auf {instance}.",
       "healthy": {
         "title": "Aktuell läuft nichts",
         "description": "Wir haben die Sitzungstabellen Ihrer Datenbanken abgetastet und keine aktiven Sitzungen gefunden. Das ist der gesunde Normalzustand einer im Leerlauf befindlichen Datenbank, keine Lücke in unserer Erfassung.",
@@ -29392,11 +29457,25 @@
             "noDetail": "Sitzungsstichproben stammen von Ihrem Collector: Aktivieren Sie db.server.query_sample im Collector-Rezept auf dem Datenbankhost – die Einrichtungsseite führt Sie durch die Schritte. OpenObserve akzeptiert diesen Feed, wann immer die Datenbanküberwachung aktiviert ist, die Lösung liegt also auf der Collector-Seite."
           }
         }
-      }
+      },
+      "pidUnknown": "unbekannt",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} von {limit} Verbindungen",
       "connectionsNoLimit": "{used} Verbindungen",
+      "connectionsIssue": "{percent} Verbindungen",
+      "connectionsInUse": "{percent} der Verbindungen in Verwendung",
+      "connectionsOfPercent": "{used} von {limit} ({percent})",
+      "rowConnections": "Verbindungen",
+      "rowCacheHit": "Cache-Treffer",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Fehlerfrei",
+        "warningIssues": "Warnung · {count} Problem | Warnung · {count} Probleme",
+        "criticalIssues": "Kritisch · {count} Problem | Kritisch · {count} Probleme",
+        "notAssessed": "Nicht bewertet"
+      },
       "noLimitHint": "Der Receiver für diese Engine veröffentlicht selbst keine Verbindungsgrenze, daher wird nur die Anzahl angezeigt. Das Connection-Limit-Rezept der Einrichtungskarte (sqlquery/mysql_limits) erfasst max_connections und wandelt dies in einen Prozentsatz um.",
       "trendLabel": "Verbindungen im ausgewählten Zeitraum",
       "cacheHit": "Cache-Treffer {percent}",
@@ -29438,9 +29517,12 @@
       "checkRange": "Erweitern Sie den Zeitraum – das Rezept meldet einmal alle 60 Sekunden.",
       "columns": {
         "relation": "Tabelle",
+        "allOnInstance": "Alle Tabellen hier befinden sich auf {instance}.",
         "totalBytes": "Gesamtgröße",
         "heapBytes": "Heap-Größe",
         "overheadBytes": "Index + TOAST",
+        "overheadBytesHint": "Speicherplatz, der von den Indizes der Tabelle plus TOAST belegt wird; in TOAST speichert Postgres große Werte außerhalb der Zeile.",
+        "deadTupPctHint": "Anteil toter Zeilen, geschätzt. Gelb bei 10 % oder mehr, Rot bei 20 % oder mehr – der Punkt, an dem Postgres ein VACUUM plant.",
         "liveTuples": "Lebende Zeilen",
         "deadTuples": "Tote Zeilen",
         "deadTupPct": "Aufblähung",
@@ -29481,7 +29563,16 @@
       "enginePartialTitle": "Einige Prüfungen wurden nicht ausgeführt",
       "enginePartialDescription": "Die Prüfung auf ungenutzte Indizes benötigt einen Index-Scan-Zähler, der für diese Engine nicht erfasst wird. Eine leere Liste hier ist daher keine Entwarnung.",
       "allClearTitle": "Nichts hat einen Schwellenwert überschritten",
-      "allClearDescription": "Jede Prüfung lief und keine überschritt ihren Schwellenwert in diesem Zeitraum."
+      "allClearDescription": "Jede Prüfung lief und keine überschritt ihren Schwellenwert in diesem Zeitraum.",
+      "menuEmpty": "Derzeit keine Empfehlungen.",
+      "menuEmptyTables": "Keine Empfehlungen für diese Tabellen.",
+      "menuEmptyBlocked": "Keine blockierenden Sitzungen benötigen Aufmerksamkeit."
+    },
+    "age": {
+      "seconds": "vor {n}s",
+      "minutes": "vor {n}m",
+      "hours": "vor {n}h",
+      "days": "vor {n}d"
     }
   },
   "oncall": {
@@ -37965,7 +38056,6 @@
       "theLastDays": "der letzte {n} Tag | die letzten {n} Tage",
       "theLastHours": "die letzten {n} h",
       "theLastMinutes": "die letzten {n} min",
-      "tokens": "{tokens} Tokens · {count} Modellaufruf | {tokens} Tokens · {count} Modellaufrufe",
       "tryWider": "Die letzten {duration} versuchen"
     },
     "fork": {
