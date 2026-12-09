@@ -42,6 +42,10 @@ use openobserve_core::{
         AuthExtractor, SESSION_AUTH_MARKER, get_hash, get_user_details,
         is_license_path_without_org, org_from_path, routed_path, try_get_hash,
     },
+    authz::{
+        try_check_permissions,
+        unavailable::{self, AuthzUnavailable},
+    },
     session::NATIVE_SESSION_PREFIX,
     users,
 };
@@ -113,6 +117,15 @@ pub enum AuthError {
     Unavailable(String),
     /// A valid MCP OAuth token for an org whose admin turned MCP off.
     McpDisabled,
+    /// OpenFGA could not answer the route's permission Check; it is not a refusal, so no audit.
+    AuthzUnavailable(AuthzUnavailable),
+}
+
+impl AuthError {
+    /// Logs and counts the outage, as every 503 site does, before it reaches the client.
+    pub fn authz_unavailable(err: AuthzUnavailable) -> Self {
+        Self::AuthzUnavailable(unavailable::unavailable(unavailable::SITE_ROUTE_AUTH, err))
+    }
 }
 
 impl std::fmt::Display for AuthError {
@@ -128,6 +141,7 @@ impl std::fmt::Display for AuthError {
             }
             AuthError::Unavailable(msg) => write!(f, "Unavailable: {}", msg),
             AuthError::McpDisabled => write!(f, "Forbidden: mcp_disabled"),
+            AuthError::AuthzUnavailable(err) => write!(f, "Unavailable: {err}"),
         }
     }
 }
@@ -180,6 +194,7 @@ impl IntoResponse for AuthError {
                 })),
             )
                 .into_response(),
+            AuthError::AuthzUnavailable(err) => unavailable::authz_unavailable_response(err),
         }
     }
 }
@@ -343,32 +358,37 @@ async fn authorize_validated(
             });
         }
 
-        if auth_info.bypass_check
-            || check_permissions(
+        let answer = if auth_info.bypass_check {
+            Ok(true)
+        } else {
+            try_check_permissions(
                 &res.user_email,
                 auth_info.clone(),
                 res.user_role.clone().unwrap_or(get_default_user_role()),
                 !res.is_internal_user,
             )
             .await
-        {
-            let token_name = password
-                .trim()
-                .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
-                .then_some(res.user_name);
-            Ok(AuthValidationResult {
-                user_email: res.user_email,
-                user_role: res.user_role,
-                is_internal_user: res.is_internal_user,
-                token_name,
-                mcp: None,
-                delegation: None,
-            })
-        } else {
-            Err(AuthError::RoleRefused {
+        };
+        match answer {
+            Ok(true) => {
+                let token_name = password
+                    .trim()
+                    .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
+                    .then_some(res.user_name);
+                Ok(AuthValidationResult {
+                    user_email: res.user_email,
+                    user_role: res.user_role,
+                    is_internal_user: res.is_internal_user,
+                    token_name,
+                    mcp: None,
+                    delegation: None,
+                })
+            }
+            Ok(false) => Err(AuthError::RoleRefused {
                 user_email: res.user_email,
                 message: "Unauthorized Access".to_string(),
-            })
+            }),
+            Err(err) => Err(AuthError::authz_unavailable(err)),
         }
     } else {
         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -3835,6 +3855,21 @@ CN5lTowpVXP2OIiiNTGa75Fj
     }
 
     #[test]
+    fn a_route_check_outage_answers_the_authz_503_not_a_refusal() {
+        use openobserve_core::authz::unavailable::UnavailableReason;
+
+        let error = AuthError::authz_unavailable(UnavailableReason::Timeout.into());
+        assert_eq!(
+            error.to_string(),
+            "Unavailable: permission service unavailable: Timeout"
+        );
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+    }
+
+    #[test]
     fn test_get_user_details() {
         // Test valid credentials
         let valid_creds = "username:password".as_bytes().to_vec();
@@ -4174,7 +4209,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
         let auth = AuthExtractor::bypass(format!("Bearer {token}"), String::new());
         let endpoint = mcp_request("/mcp_endpoint/mcp", Method::POST, None, &token);
-        let allow = |_, _, _, _| async { true };
+        let allow = |_, _, _, _| async { Ok::<_, AuthzUnavailable>(true) };
         let caller = validate_mcp_with(&keys, &endpoint, &auth, &token, "", allow)
             .await
             .unwrap();
@@ -4183,7 +4218,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         let asked = std::sync::atomic::AtomicUsize::new(0);
         let count = |_, _, _, _| {
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async { true }
+            async { Ok::<_, AuthzUnavailable>(true) }
         };
         let post = AuthExtractor {
             auth: format!("Bearer {token}"),
@@ -4245,7 +4280,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             let asked = &asked;
             move |_email: String, _auth, role: UserRole, _external| {
                 asked.lock().unwrap().push(role);
-                async move { allow }
+                async move { Ok::<_, AuthzUnavailable>(allow) }
             }
         };
         let now = Utc::now().timestamp();

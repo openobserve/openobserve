@@ -488,7 +488,7 @@ async fn listed_incidents(
     if query.incidents != Some(true) {
         return Ok(None);
     }
-    let allowed = crate::auth::check_permissions(
+    let allowed = crate::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -499,7 +499,11 @@ async fn listed_incidents(
         false,
         false,
     )
-    .await;
+    .await
+    .map_err(|e| {
+        use crate::authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response};
+        unavailable_response(SITE_PERMISSION_CHECK, e)
+    })?;
     if let Some(refusal) = incidents_refusal(allowed) {
         return Err(refusal);
     }

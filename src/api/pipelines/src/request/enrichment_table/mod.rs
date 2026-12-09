@@ -78,15 +78,17 @@ pub async fn save_enrichment_table(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if !openobserve_core::security::intel_list_write_allowed(
-        &org_id,
-        &user_email.user_id,
-        &table_name,
-        "POST",
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden(openobserve_core::security::INTEL_LIST_REFUSED);
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            &org_id,
+            &user_email.user_id,
+            &table_name,
+            "POST",
+        )
+        .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     {
@@ -312,15 +314,17 @@ pub async fn save_enrichment_table_from_url(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if !openobserve_core::security::intel_list_write_allowed(
-        &org_id,
-        &user_email.user_id,
-        &table_name,
-        "POST",
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden(openobserve_core::security::INTEL_LIST_REFUSED);
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            &org_id,
+            &user_email.user_id,
+            &table_name,
+            "POST",
+        )
+        .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    ) {
+        return res;
     }
     if let Some(violation) = infra::file_list::stream_key_violation(
         &org_id,
@@ -712,7 +716,7 @@ pub async fn get_all_enrichment_table_statuses(
         {
             Ok(table_list) => table_list,
             Err(e) => {
-                return MetaHttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
     };
@@ -802,11 +806,11 @@ async fn upload_refusal(
     } else {
         (Target::All, "POST")
     };
-    if allowed(org_id, user_id, "enrichment_tables", target, method).await {
-        None
-    } else {
-        Some(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        allowed(org_id, user_id, "enrichment_tables", target, method).await,
+        "Unauthorized Access",
+    )
+    .err()
 }
 
 #[cfg(test)]

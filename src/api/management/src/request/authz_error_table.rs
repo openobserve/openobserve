@@ -119,8 +119,11 @@ pub(super) async fn security_sources(
         &requested,
         scope,
         |requested| async move {
-            let mut readable =
-                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await?;
+            let Some(mut readable) =
+                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await
+            else {
+                return Ok(None);
+            };
             if let Some(source) = security_source.map(|name| (StreamType::Logs, name.to_string()))
                 && requested.contains(&source)
                 && !readable.contains(&source)
@@ -130,7 +133,7 @@ pub(super) async fn security_sources(
             {
                 readable.insert(source);
             }
-            Some(readable)
+            Ok(Some(readable))
         },
         |denied| {
             admit_security_sources_once_with(checker, org_id, user_id, denied, true, |name| {

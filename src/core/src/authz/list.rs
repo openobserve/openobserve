@@ -26,11 +26,6 @@ use std::{
     time::Duration,
 };
 
-use axum::{
-    Json,
-    http::{HeaderName, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-};
 use config::{
     meta::stream::{ALL_STREAM_TYPES, StreamType},
     metrics::authz as metrics,
@@ -43,6 +38,10 @@ pub use self::outcome::{
     Calls, ErrorDenials, Folded, Outcome, Scope, all_of, error_denials_of, without_error_denials,
 };
 pub(crate) use self::outcome::{object_outcome, record_error_denial};
+pub use super::unavailable::{
+    AuthzUnavailable, AuthzUnavailableBody, Site, UnavailableReason, authz_unavailable_response,
+    unavailable,
+};
 use super::{
     SharedAnswers, StreamAccessChecker, check_each, org_wide_shortcut_covers, shared_cell,
 };
@@ -74,9 +73,6 @@ static SHADOW_BUSY: AtomicBool = AtomicBool::new(false);
 // The node-wide shadow slot and metrics are shared, so shadow tests run one at a time.
 #[cfg(test)]
 pub(crate) static SHADOW_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Static site name; it becomes a metric label, so it must come from a fixed set.
-pub type Site = &'static str;
 
 /// `(type, name)` pairs of one org's streams.
 pub type StreamSet = HashSet<(StreamType, String)>;
@@ -333,79 +329,6 @@ impl Readable {
             Self::Only(streams) => Some(streams),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnavailableReason {
-    NotInitialized,
-    Timeout,
-    Transport,
-    Server(u16),
-    MissingAnswer,
-}
-
-impl UnavailableReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NotInitialized => "not_initialized",
-            Self::Timeout => "timeout",
-            Self::Transport => "transport",
-            Self::Server(_) => "server",
-            Self::MissingAnswer => "missing_answer",
-        }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-impl From<o2_openfga::authorizer::decision::Unavailable> for UnavailableReason {
-    fn from(err: o2_openfga::authorizer::decision::Unavailable) -> Self {
-        use o2_openfga::authorizer::decision::Unavailable;
-
-        match err {
-            Unavailable::NotInitialized => Self::NotInitialized,
-            Unavailable::Timeout => Self::Timeout,
-            Unavailable::Transport => Self::Transport,
-            Unavailable::Server(status) => Self::Server(status),
-            Unavailable::MissingAnswer => Self::MissingAnswer,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthzUnavailable {
-    pub reason: UnavailableReason,
-}
-
-impl From<UnavailableReason> for AuthzUnavailable {
-    fn from(reason: UnavailableReason) -> Self {
-        Self { reason }
-    }
-}
-
-#[cfg(feature = "enterprise")]
-impl From<o2_openfga::authorizer::decision::Unavailable> for AuthzUnavailable {
-    fn from(err: o2_openfga::authorizer::decision::Unavailable) -> Self {
-        Self { reason: err.into() }
-    }
-}
-
-impl std::fmt::Display for AuthzUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "permission service unavailable: {:?}", self.reason)
-    }
-}
-
-impl std::error::Error for AuthzUnavailable {}
-
-/// OpenAPI shape of [`authz_unavailable_response`]'s body.
-#[derive(utoipa::ToSchema)]
-pub struct AuthzUnavailableBody {
-    #[schema(example = 503)]
-    pub code: u16,
-    #[schema(example = "authz_unavailable")]
-    pub error_code: String,
-    #[schema(example = "Permission service unavailable, try again")]
-    pub message: String,
 }
 
 /// First failure of an infallible callback chain; only the AutoObserve streams site uses it.
@@ -1229,39 +1152,6 @@ pub async fn shadow_verdict<
         Err(_) => shadow_skipped(site, "new_timeout"),
     }
     legacy.verdict
-}
-
-/// Logs and counts an unavailable answer that the site turns into a 503.
-pub fn unavailable(site: Site, err: AuthzUnavailable) -> AuthzUnavailable {
-    log::warn!(
-        "[authz] {site}: permission service unavailable ({:?})",
-        err.reason
-    );
-    metrics::AUTHZ_UNAVAILABLE_TOTAL
-        .with_label_values(&[site, err.reason.as_str()])
-        .inc();
-    err
-}
-
-pub fn authz_unavailable_response(err: AuthzUnavailable) -> Response {
-    log::debug!("[authz] answering 503: {err}");
-    let body = serde_json::json!({
-        "code": 503,
-        "error_code": "authz_unavailable",
-        "message": "Permission service unavailable, try again",
-    });
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [
-            (header::RETRY_AFTER, HeaderValue::from_static("3")),
-            (
-                HeaderName::from_static("x-o2-authz"),
-                HeaderValue::from_static("unavailable"),
-            ),
-        ],
-        Json(body),
-    )
-        .into_response()
 }
 
 /// True for an id OpenFGA accepts as composed: 1-200 bytes of `[A-Za-z0-9_.=-]`.
@@ -3575,28 +3465,6 @@ pub(crate) mod tests {
         assert_eq!(skipped.get(), skipped_before + 1);
         assert_eq!(compared.get(), compared_before);
         assert_eq!((outer.calls(), outer.errors()), (2, 1));
-    }
-
-    #[tokio::test]
-    async fn the_unavailable_response_carries_the_status_headers_and_body() {
-        let response = authz_unavailable_response(AuthzUnavailable {
-            reason: UnavailableReason::Timeout,
-        });
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
-        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            body,
-            serde_json::json!({
-                "code": 503,
-                "error_code": "authz_unavailable",
-                "message": "Permission service unavailable, try again",
-            })
-        );
     }
 
     #[test]

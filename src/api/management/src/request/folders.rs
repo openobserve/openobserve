@@ -65,6 +65,9 @@ fn folder_error_response(value: FolderError) -> Response {
         FolderError::NotFound => MetaHttpResponse::not_found("Folder not found"),
         FolderError::PermittedFoldersMissingUser => MetaHttpResponse::forbidden(""),
         FolderError::PermittedFoldersValidator(err) => MetaHttpResponse::forbidden(err),
+        FolderError::AuthzUnavailable(err) => {
+            openobserve_core::authz::unavailable::list_error_response(&err)
+        }
         FolderError::FolderNameAlreadyExists => MetaHttpResponse::bad_request(
             "Folder with this name already exists in this organization",
         ),
@@ -239,8 +242,16 @@ pub async fn list_folders(
         Ok(folders) => {
             #[cfg(feature = "enterprise")]
             let folders = if folder_type == config::meta::folder::FolderType::Downtimes {
-                openobserve_core::downtimes::listable_folders(&org_id, &user_email.user_id, folders)
-                    .await
+                match openobserve_core::downtimes::listable_folders(
+                    &org_id,
+                    &user_email.user_id,
+                    folders,
+                )
+                .await
+                {
+                    Ok(folders) => folders,
+                    Err(e) => return crate::request::downtimes::error_response(e),
+                }
             } else {
                 folders
             };
@@ -331,6 +342,10 @@ pub async fn get_folder_by_name(
                     vec![folder],
                 )
                 .await;
+                let listed = match listed {
+                    Ok(listed) => listed,
+                    Err(e) => return crate::request::downtimes::error_response(e),
+                };
                 match listed.into_iter().next() {
                     Some(folder) => folder,
                     None => return MetaHttpResponse::forbidden("Unauthorized Access"),

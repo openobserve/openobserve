@@ -164,6 +164,7 @@ impl ErrorDenials {
         readable: &Option<StreamSet>,
         requested: impl IntoIterator<Item = (StreamType, &'a str)>,
     ) -> Option<UnavailableReason> {
+        self.first?;
         let readable = readable.as_ref()?;
         let mut hidden = requested
             .into_iter()
