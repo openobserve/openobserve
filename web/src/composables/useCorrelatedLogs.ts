@@ -63,6 +63,7 @@ export interface CorrelatedLogsProps {
   hideSearchTermActions?: boolean;
   hideDimensionFilters?: boolean;
   hideResetFiltersButton?: boolean;
+  indentHeader?: boolean;
   placeScope?: PlaceScope | null;
 }
 
