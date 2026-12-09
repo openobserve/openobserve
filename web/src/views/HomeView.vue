@@ -259,7 +259,6 @@ import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import config from "../aws-exports";
 import OverviewTab from "@/views/OverviewTab.vue";
-import UsageTab from "@/views/UsageTab.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { menuState } from "@/utils/featureGate";
 import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
@@ -269,7 +268,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
-import PinnedDashboardTab from "@/views/PinnedDashboardTab.vue";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -282,6 +280,18 @@ import { useOrgHasUserData } from "@/composables/useOrgHasUserData";
 import HomeNoDataState from "@/views/HomeNoDataState.vue";
 import SampleDataHomeBanner from "@/components/sampleData/SampleDataHomeBanner.vue";
 import HomeViewSkeleton from "@/components/shared/HomeViewSkeleton.vue";
+
+// Only the Usage and pinned tabs draw charts, so their chart code loads when one of them opens.
+const UsageTab = defineAsyncComponent({
+  loader: () => import("@/views/UsageTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
+const PinnedDashboardTab = defineAsyncComponent({
+  loader: () => import("@/views/PinnedDashboardTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
 import TrialPeriod from "@/enterprise/components/billings/TrialPeriod.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import analytics from "@/services/product_analytics";
