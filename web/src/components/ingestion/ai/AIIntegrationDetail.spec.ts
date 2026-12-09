@@ -293,5 +293,15 @@ describe("AIIntegrationDetail", () => {
       expect(mountRich(true, "").props("tokenState")).toBe("unavailable");
       expect(banner().exists()).toBe(true);
     });
+
+    it("hands the same state to the coding-agent tab", async () => {
+      await router.push({ path: "/", query: { tab: "agent" } });
+      mountRich(false, "");
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "CodingAgentSetup" }).props("tokenState")).toBe(
+        "loading",
+      );
+      await router.push({ path: "/" });
+    });
   });
 });

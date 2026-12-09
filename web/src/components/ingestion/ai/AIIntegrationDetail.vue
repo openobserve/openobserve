@@ -165,6 +165,7 @@ const agentGuideName = computed(
       :guide-name="agentGuideName"
       :doc-url="richContent?.docUrl ?? docURL"
       :passcode-forbidden="passcodeForbidden"
+      :token-state="tokenState"
     />
     <OBanner
       v-else-if="passcodeForbidden && richContent && richContentNeedsPasscode"
