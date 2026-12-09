@@ -18,6 +18,12 @@ export const MAX_GROWTH_BYTES = 2_000;
 export const OVERRIDE_LABEL = "entry-size-ok";
 export const LABEL_ALLOWANCE_BYTES = 50_000;
 export const EXTERNAL_CONTENT_DIR = "src/assets/ai-datasource-content/";
+// Lazy chunks: only a large net growth fails, so code moved between chunks or a renamed chunk never does.
+export const LAZY_MAX_GROWTH_BYTES = 102_400;
+export const LAZY_CHUNK_WARN_BYTES = 51_200;
+// Translations are report-only; the en-US source strings are app text the entry advice sends to lazy blocks, so they count.
+export const LOCALE_CHUNK_PREFIX = "src/locales/";
+export const SOURCE_LOCALE_KEY = "src/locales/languages/en-US.json";
 
 // `b` is the module minified and gzipped on its own, `d` the entry modules that import it directly, `v` those that
 // reach it only through a module rollup emptied (a barrel can show an importer that does not use it), `c` its chunk.
@@ -37,6 +43,15 @@ export interface EntryReport {
   assets: Record<string, number>;
   externalGz: number;
   modules: Record<string, ModuleEntry>;
+  // Absent in reports written before lazy chunks were measured.
+  lazy?: LazyReport;
+}
+
+// `chunks` is gzip per stable chunk key, translation chunks included; `total` leaves them out.
+export interface LazyReport {
+  total: number;
+  localeTotal: number;
+  chunks: Record<string, number>;
 }
 
 export interface RawChunk {
@@ -47,6 +62,8 @@ export interface RawChunk {
 export interface RawReport {
   dsContentSha: string;
   chunks: Record<string, RawChunk>;
+  // Output file → stable key, for every chunk and CSS file outside the entry.
+  lazy?: Record<string, string>;
 }
 
 export type Status = "pass" | "fail" | "no-base";
@@ -80,12 +97,58 @@ export interface Verdict {
   doors: Door[];
   locales: Array<[string, number]>;
   modules: ModuleRow[];
+  lazy: LazyVerdict;
+}
+
+export interface LazyRow {
+  key: string;
+  base: number;
+  head: number;
+  delta: number;
+  kind: "new" | "grew" | "shrank" | "removed";
+}
+
+export interface LazyVerdict {
+  status: "pass" | "fail" | "skipped";
+  note: string;
+  base: LazyReport | null;
+  head: LazyReport | null;
+  delta: number;
+  // Entry shrinkage (≤ 0) counted against lazy growth, so moving code out of the entry never fails.
+  entryOffset: number;
+  charged: number;
+  overrideApplied: boolean;
+  rows: LazyRow[];
+  warnings: LazyRow[];
 }
 
 const chunkName = (file: string) =>
   file.replace(/^.*\//, "").replace(/[.-][\w-]{8}\.(?:js|css)$/, "");
 
-export function buildReport(raw: RawReport, assetGzip: Record<string, number>): EntryReport {
+const isLocale = (key: string) =>
+  key.startsWith(LOCALE_CHUNK_PREFIX) && !key.startsWith(SOURCE_LOCALE_KEY);
+
+// `lazyGzip` is gzip per output file; files the plugin did not list (workers, public files) are not chunks.
+export function buildLazy(
+  keys: Record<string, string>,
+  lazyGzip: Record<string, number>,
+): LazyReport {
+  const chunks: Record<string, number> = {};
+  for (const [file, bytes] of Object.entries(lazyGzip)) {
+    if (file in keys) chunks[keys[file]] = (chunks[keys[file]] ?? 0) + bytes;
+  }
+  const sum = (locale: boolean) =>
+    Object.entries(chunks)
+      .filter(([k]) => isLocale(k) === locale)
+      .reduce((s, [, n]) => s + n, 0);
+  return { total: sum(false), localeTotal: sum(true), chunks };
+}
+
+export function buildReport(
+  raw: RawReport,
+  assetGzip: Record<string, number>,
+  lazyGzip?: Record<string, number>,
+): EntryReport {
   const modules: Record<string, ModuleEntry> = {};
   let externalGz = 0;
   for (const [file, chunk] of Object.entries(raw.chunks)) {
@@ -111,6 +174,7 @@ export function buildReport(raw: RawReport, assetGzip: Record<string, number>): 
     assets: assetGzip,
     externalGz,
     modules,
+    ...(raw.lazy && lazyGzip ? { lazy: buildLazy(raw.lazy, lazyGzip) } : {}),
   };
 }
 
@@ -220,6 +284,69 @@ function externalBytes(base: EntryReport, head: EntryReport): number {
   return head.externalGz - base.externalGz;
 }
 
+export function diffLazy(
+  base: EntryReport | null,
+  head: EntryReport,
+  labels: string[],
+): LazyVerdict {
+  const overrideApplied = labels.includes(OVERRIDE_LABEL);
+  const b = base?.lazy ?? null;
+  const h = head.lazy ?? null;
+  const skip = (note: string): LazyVerdict => ({
+    status: "skipped",
+    note,
+    base: b,
+    head: h,
+    delta: 0,
+    entryOffset: 0,
+    charged: 0,
+    overrideApplied,
+    rows: [],
+    warnings: [],
+  });
+  if (!base) return skip("No base report, so lazy chunks were not compared.");
+  if (!b)
+    return skip(
+      "The base report has no lazy chunk sizes (written by older tooling), so lazy chunks were not compared.",
+    );
+  if (!h)
+    return skip(
+      "This build's report has no lazy chunk sizes (written by older tooling), so lazy chunks were not compared.",
+    );
+  const rows: LazyRow[] = [];
+  for (const key of new Set([...Object.keys(b.chunks), ...Object.keys(h.chunks)])) {
+    const was = b.chunks[key] ?? 0;
+    const now = h.chunks[key] ?? 0;
+    if (was === now) continue;
+    const kind = !(key in b.chunks)
+      ? "new"
+      : !(key in h.chunks)
+        ? "removed"
+        : now > was
+          ? "grew"
+          : "shrank";
+    rows.push({ key, base: was, head: now, delta: now - was, kind });
+  }
+  rows.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
+  const delta = h.total - b.total;
+  const entryOffset = Math.min(0, head.total - base.total);
+  const charged = delta + entryOffset;
+  return {
+    status: charged > LAZY_MAX_GROWTH_BYTES && !overrideApplied ? "fail" : "pass",
+    note: "",
+    base: b,
+    head: h,
+    delta,
+    entryOffset,
+    charged,
+    overrideApplied,
+    rows: rows.slice(0, 15),
+    warnings: rows.filter(
+      (r) => r.kind === "grew" && r.delta > LAZY_CHUNK_WARN_BYTES && !isLocale(r.key),
+    ),
+  };
+}
+
 export function diffReports(
   base: EntryReport | null,
   head: EntryReport,
@@ -241,6 +368,7 @@ export function diffReports(
       doors: [],
       locales: [],
       modules: [],
+      lazy: diffLazy(base, head, labels),
     };
   }
   const delta = head.total - base.total;
@@ -293,6 +421,7 @@ export function diffReports(
       .filter((r) => r.delta >= 150)
       .sort(bySize)
       .slice(0, 15),
+    lazy: diffLazy(base, head, labels),
   };
 }
 
@@ -411,6 +540,63 @@ function failureAdvice(v: Verdict): string {
     ? `Start with ${fromCell(top)} → \`${labelOf(top.to)}\` (${signed(top.bytes)} B): `
     : "";
   return `${edge}load the new code lazily (dynamic \`import()\` for routes, dialogs and heavy packages; \`?block=\` for locale namespaces). If it must be in the entry, add the \`${OVERRIDE_LABEL}\` label, state the reason in the PR body, then re-run the failed job.`;
+}
+
+const LAZY_HEADINGS = {
+  pass: "### Lazy chunks: ✅ within the growth limit",
+  fail: "### Lazy chunks: ❌ over the growth limit",
+  skipped: "### Lazy chunks: ⚠️ not compared",
+} as const;
+
+export function renderLazyMarkdown(v: LazyVerdict): string {
+  const out: string[] = [LAZY_HEADINGS[v.status]];
+  if (v.status === "skipped" || !v.base || !v.head) {
+    const now = v.head
+      ? ` Lazy chunks now: ${n(v.head.total)} B gzip, translation chunks ${n(v.head.localeTotal)} B.`
+      : "";
+    out.push("", `${v.note}${now}`);
+    return out.join("\n");
+  }
+  const { base, head } = v;
+  out.push(
+    ...table(
+      ["", "base", "head", "Δ gzip B"],
+      [
+        ["lazy total (JS + CSS, no translations)", n(base.total), n(head.total), signed(v.delta)],
+        [
+          "translation chunks (not checked)",
+          n(base.localeTotal),
+          n(head.localeTotal),
+          signed(head.localeTotal - base.localeTotal),
+        ],
+      ],
+    ),
+    "",
+    `Net lazy growth: **${signed(v.charged)} B** (limit ${signed(LAZY_MAX_GROWTH_BYTES)} B). Code that moved between chunks or a renamed chunk does not count; an existing chunk that grew more than ${n(LAZY_CHUNK_WARN_BYTES)} B gets a warning only.`,
+  );
+  if (v.entryOffset < 0)
+    out.push(
+      "",
+      `The entry shrank ${n(-v.entryOffset)} B, so lazy growth of ${signed(v.delta)} B counts as ${signed(v.charged)} B: code moved out of the entry is not charged.`,
+    );
+  if (v.status === "fail" || (v.overrideApplied && v.charged > LAZY_MAX_GROWTH_BYTES))
+    out.push("", lazyAdvice(v));
+  if (v.rows.length)
+    out.push(
+      "",
+      "**Largest lazy chunk changes**",
+      ...table(
+        ["chunk", "", "base", "head", "Δ B"],
+        v.rows.map((r) => [`\`${safe(r.key)}\``, r.kind, n(r.base), n(r.head), signed(r.delta)]),
+      ),
+    );
+  return out.join("\n");
+}
+
+export function lazyAdvice(v: LazyVerdict): string {
+  if (v.overrideApplied)
+    return `The \`${OVERRIDE_LABEL}\` label is set, so this growth is accepted.`;
+  return `Lazy chunks grew ${signed(v.charged)} B gzip (limit ${signed(LAZY_MAX_GROWTH_BYTES)} B). Load heavy packages only where they are used (dynamic \`import()\`), or add the \`${OVERRIDE_LABEL}\` label, state the reason in the PR body, then re-run the failed job.`;
 }
 
 export function annotation(v: Verdict): string {
