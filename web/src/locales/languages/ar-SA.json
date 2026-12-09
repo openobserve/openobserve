@@ -11261,8 +11261,7 @@
     "viewInTarget": "عرض في {target}",
     "viewTarget": "عرض {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "أو جرب واحدة من هذه"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "التنبيهات ومسارات معالجة VRL أثناء الاستيعاب.",
         "prompt": "ساعدني في إنشاء تنبيه أو مسار معالجة"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "أكتب VRL لتحليل JSON من سجلات nginx الخاصة بي",
-      "regexRedact": "إنشاء نمط regex لتنقيب الرسائل الإلكترونية",
-      "mapStreamSchema": "ارسم مخطط التدفق \"default\" الخاص بي",
-      "promqlCpu": "كتابة PromQL للكبسولات باستخدام معالج > 80٪",
-      "lastAlertFired": "لماذا تم إطلاق آخر تنبيه لي؟"
     },
     "placeholderRotation": {
       "one": "أرني أخطاء من الساعة الماضية...",
@@ -38564,8 +38556,6 @@
         "replace": "استبدال"
       },
       "starter": {
-        "otherToolToO2": "حوّل استعلامًا من أداة أخرى إلى OpenObserve SQL",
-        "mapStreamSchema": "تعيين مخطط `{stream}`",
         "alerts": {
           "1": "ما التنبيهات التي أُطلقت أكثر في آخر 24 ساعة؟",
           "2": "صِغ تنبيهًا للأخطاء في `{stream}`",

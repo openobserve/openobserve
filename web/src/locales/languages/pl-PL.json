@@ -11261,8 +11261,7 @@
     "viewInTarget": "Zobacz w {target}",
     "viewTarget": "Zobacz {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Lub wypróbuj jedną z tych opcji"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "Alerty i potoki VRL w czasie ingestii.",
         "prompt": "Pomóż mi utworzyć alert lub potok"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Napisz VRL do parsowania JSON z moich logów nginx",
-      "regexRedact": "Wygeneruj wzorzec regex do maskowania adresów e-mail",
-      "mapStreamSchema": "Zmapuj mój schemat strumienia \"default\"",
-      "promqlCpu": "Napisz PromQL dla podów używających > 80% CPU",
-      "lastAlertFired": "Dlaczego mój ostatni alert został wywołany?"
     },
     "placeholderRotation": {
       "one": "Pokaż mi błędy z ostatniej godziny…",
@@ -38564,8 +38556,6 @@
         "replace": "Zastąp"
       },
       "starter": {
-        "otherToolToO2": "Przekonwertuj zapytanie z innego narzędzia na OpenObserve SQL",
-        "mapStreamSchema": "Zmapuj schemat `{stream}`",
         "alerts": {
           "1": "Które alerty wyzwalały się najczęściej w ciągu ostatnich 24 godzin?",
           "2": "Przygotuj alert dla błędów w `{stream}`",

@@ -122,11 +122,6 @@ const AI_ASSISTANT_KEYS: string[] = [
   "placeholderRotation.three",
   "placeholderRotation.two",
   "responseStoppedByUser",
-  "suggestions.lastAlertFired",
-  "suggestions.mapStreamSchema",
-  "suggestions.promqlCpu",
-  "suggestions.regexRedact",
-  "suggestions.vrlParseJson",
   "turnErrorCode",
   "turnFailed",
   "turnInterrupted",
@@ -135,7 +130,6 @@ const AI_ASSISTANT_KEYS: string[] = [
   "viewInTarget",
   "viewTarget",
   "welcome.taglineHighlight",
-  "welcome.tryOneOfThese",
 ];
 // Status dots and switch tracks only; every composer control is a 6 px square.
 const ROUNDED_FULL_FILES = [

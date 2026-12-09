@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-follow-up"
       @click="emit('pick', item)"
     >
-      <OTruncatedText class="min-w-0">{{ raw(item) }}</OTruncatedText>
+      <OTruncatedText class="min-w-0 leading-normal">{{ raw(item) }}</OTruncatedText>
     </OButton>
   </section>
 </template>

@@ -36,6 +36,10 @@ const GATED_EDGES: [RegExp, RegExp][] = [
   [/\/transcript\/AssistantTranscript\.vue(\?.*)?$/, /\/transcript\/AssistantMessageActions\.vue$/],
   // Ask an admin, which a readonly turn outcome replaces with one line.
   [/\/turn\/AssistantTurnOutcome\.vue(\?.*)?$/, /\/gate\/AssistantAskAdminPopover\.vue$/],
+  // The cell drawer, which opens only on drilldown, and the assistant chart turns drilldown off.
+  [/\/dashboards\/PanelSchemaRenderer\.vue(\?.*)?$/, /\/dashboards\/DashboardLogDrawer\.vue$/],
+  // The logs panel, which only a "logs" panel type mounts, and the assistant chart is always a line.
+  [/\/dashboards\/PanelSchemaRenderer\.vue(\?.*)?$/, /\/panels\/LogsPanelRenderer\.vue$/],
 ];
 
 interface ModuleEdges {

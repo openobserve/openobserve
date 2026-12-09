@@ -11261,8 +11261,7 @@
     "viewInTarget": "Ver en {target}",
     "viewTarget": "Ver {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "O prueba uno de estos"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "Alertas y pipelines VRL en la ingesta.",
         "prompt": "Ayúdame a crear una alerta"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Escriba VRL para analizar JSON desde mis logs de nginx",
-      "regexRedact": "Genere un patrón de expresiones regulares para redactar correos electrónicos",
-      "mapStreamSchema": "Mapear el esquema de mi stream \"default\"",
-      "promqlCpu": "Escriba ProMQL para pods con más del 80% de CPU",
-      "lastAlertFired": "¿Por qué se activó mi última alerta?"
     },
     "placeholderRotation": {
       "one": "Muéstrame los errores de la última hora...",
@@ -38564,8 +38556,6 @@
         "replace": "Sustituir"
       },
       "starter": {
-        "otherToolToO2": "Convierte una consulta de otra herramienta a SQL de OpenObserve",
-        "mapStreamSchema": "Mapea el esquema de `{stream}`",
         "alerts": {
           "1": "¿Qué alertas se dispararon con más frecuencia en las últimas 24 horas?",
           "2": "Redacta una alerta para errores en `{stream}`",

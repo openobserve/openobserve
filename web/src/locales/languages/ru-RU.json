@@ -11261,8 +11261,7 @@
     "viewInTarget": "Просмотреть в {target}",
     "viewTarget": "Просмотреть {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Или попробуйте один из этих"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "Оповещения и конвейеры VRL на этапе приёма данных.",
         "prompt": "Помогите создать оповещение или конвейер"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Написать VRL для парсинга JSON из моих логов nginx",
-      "regexRedact": "Сгенерировать регулярное выражение для удаления email-адресов",
-      "mapStreamSchema": "Сопоставить схему моего потока \"default\"",
-      "promqlCpu": "Написать PromQL для подов, использующих > 80% CPU",
-      "lastAlertFired": "Почему сработало мое последнее оповещение?"
     },
     "placeholderRotation": {
       "one": "Показать ошибки за последний час…",
@@ -38564,8 +38556,6 @@
         "replace": "Заменить"
       },
       "starter": {
-        "otherToolToO2": "Преобразовать запрос из другого инструмента в OpenObserve SQL",
-        "mapStreamSchema": "Сопоставить схему `{stream}`",
         "alerts": {
           "1": "Какие оповещения чаще всего срабатывали за последние 24 часа?",
           "2": "Составьте оповещение об ошибках в `{stream}`",

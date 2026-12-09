@@ -11259,8 +11259,7 @@
     "viewInTarget": "View in {target}",
     "viewTarget": "View {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Or try one of these"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11283,13 +11282,6 @@
         "description": "Alerts and ingest-time VRL pipelines.",
         "prompt": "Help me create an alert or pipeline"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Write VRL to parse JSON from my nginx logs",
-      "regexRedact": "Generate a regex pattern to redact emails",
-      "mapStreamSchema": "Map my \"default\" stream schema",
-      "promqlCpu": "Write PromQL for pods using > 80% CPU",
-      "lastAlertFired": "Why was my last alert fired?"
     },
     "placeholderRotation": {
       "one": "Show me errors from the last hour…",
@@ -38562,8 +38554,6 @@
         "replace": "Replace"
       },
       "starter": {
-        "otherToolToO2": "Convert a query from another tool to OpenObserve SQL",
-        "mapStreamSchema": "Map the schema of `{stream}`",
         "alerts": {
           "1": "Which alerts fired most in the past 24 hours?",
           "2": "Draft an alert for errors in `{stream}`",

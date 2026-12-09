@@ -28,7 +28,7 @@ vi.mock("@/components/dashboards/PanelSchemaRenderer.vue", () => ({
     name: "PanelSchemaRendererStub",
     props: ["panelSchema", "injectedPromqlData", "selectedTimeObj", "variablesData"],
     template:
-      '<div data-test="chart-stub" :data-series="panelSchema.queries[0].fields.y.map((y) => y.label).join(\'|\')" :data-rows="injectedPromqlData.data[0].length" />',
+      '<div data-test="chart-stub" :data-title="panelSchema.title" :data-series="panelSchema.queries[0].fields.y.map((y) => y.label).join(\'|\')" :data-rows="injectedPromqlData.data[0].length" />',
   },
 }));
 
@@ -83,6 +83,9 @@ describe("AssistantChartCard", () => {
     const stub = wrapper.get('[data-test="chart-stub"]');
     expect(stub.attributes("data-series")).toBe("checkout|inventory");
     expect(stub.attributes("data-rows")).toBe("2");
+    expect(stub.attributes("data-title")).toBe(
+      wrapper.get('[data-test="assistant-chart-card"]').attributes("aria-label"),
+    );
   });
 
   it("shows the PromQL in the foot and opens it in Metrics", async () => {

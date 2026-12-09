@@ -11261,8 +11261,7 @@
     "viewInTarget": "Xem trong {target}",
     "viewTarget": "Xem {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Hoặc thử một trong những"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "Cảnh báo và pipeline VRL tại thời điểm tiếp nhận.",
         "prompt": "Giúp tôi tạo cảnh báo hoặc pipeline"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Viết VRL để phân tích JSON từ log nginx của tôi",
-      "regexRedact": "Tạo mẫu regex để ẩn email",
-      "mapStreamSchema": "Ánh xạ lược đồ stream \"default\" của tôi",
-      "promqlCpu": "Viết PromQL cho các pods sử dụng > 80% CPU",
-      "lastAlertFired": "Tại sao cảnh báo cuối cùng của tôi lại kích hoạt?"
     },
     "placeholderRotation": {
       "one": "Hiển thị lỗi từ giờ qua…",
@@ -38564,8 +38556,6 @@
         "replace": "Thay thế"
       },
       "starter": {
-        "otherToolToO2": "Chuyển đổi truy vấn từ công cụ khác sang OpenObserve SQL",
-        "mapStreamSchema": "Ánh xạ lược đồ của `{stream}`",
         "alerts": {
           "1": "Cảnh báo nào đã kích hoạt nhiều nhất trong 24 giờ qua?",
           "2": "Soạn cảnh báo cho lỗi trong `{stream}`",

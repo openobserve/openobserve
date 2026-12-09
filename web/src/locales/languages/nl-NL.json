@@ -11261,8 +11261,7 @@
     "viewInTarget": "Bekijk in {target}",
     "viewTarget": "Bekijk {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Of probeer een van deze"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "Alarmen en VRL-pipelines tijdens ingestie.",
         "prompt": "Help me een alarm of pipeline aan te maken"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Schrijf VRL om JSON uit mijn nginx-logs te parseren",
-      "regexRedact": "Genereer een regex-patroon om e-mails te redigeren",
-      "mapStreamSchema": "Breng het schema van mijn stream \"default\" in kaart",
-      "promqlCpu": "Schrijf PromQL voor pods met een CPU van > 80%",
-      "lastAlertFired": "Waarom is mijn laatste alarm afgegaan?"
     },
     "placeholderRotation": {
       "one": "Laat me fouten zien van het afgelopen uur...",
@@ -38564,8 +38556,6 @@
         "replace": "Vervangen"
       },
       "starter": {
-        "otherToolToO2": "Zet een query uit een ander hulpmiddel om naar OpenObserve SQL",
-        "mapStreamSchema": "Breng het schema van `{stream}` in kaart",
         "alerts": {
           "1": "Welke alarms zijn de afgelopen 24 uur het vaakst afgegaan?",
           "2": "Stel een alarm op voor fouten in `{stream}`",

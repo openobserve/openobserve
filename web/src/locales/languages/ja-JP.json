@@ -11261,8 +11261,7 @@
     "viewInTarget": "{target} で表示",
     "viewTarget": "{target} を表示",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "または、次のいずれかを試してください"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -11285,13 +11284,6 @@
         "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "nginx ログから JSON を解析するために VRL を記述してください",
-      "regexRedact": "正規表現パターンを生成してメールを編集する",
-      "mapStreamSchema": "「default」ストリームのスキーマをマップする",
-      "promqlCpu": "80% 以上の CPU を使用するポッド用の PromQL を記述する",
-      "lastAlertFired": "前回のアラートはなぜ起動されたのですか？"
     },
     "placeholderRotation": {
       "one": "過去 1 時間のエラーを表示...",
@@ -38564,8 +38556,6 @@
         "replace": "置き換え"
       },
       "starter": {
-        "otherToolToO2": "別のツールのクエリを OpenObserve SQL に変換",
-        "mapStreamSchema": "`{stream}` のスキーマをマッピングする",
         "alerts": {
           "1": "過去24時間で最も多く発火したアラートはどれですか？",
           "2": "`{stream}` のエラーに対するアラートを作成してください",
