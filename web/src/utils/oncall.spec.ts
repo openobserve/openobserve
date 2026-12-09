@@ -25,6 +25,15 @@ import type {
 } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_WEEK } from "@/ts/interfaces/oncall";
 import {
+  deviceStatus,
+  isKnownEventKind,
+  kindLabelKey,
+  pushFlag,
+  pushHint,
+  pushedDeviceLine,
+  ringThroughLine,
+  signOutLine,
+  DEFAULT_ACTIVITY_KINDS,
   addPhoneStep,
   matchNumberOf,
   pairingPolls,
@@ -2844,5 +2853,108 @@ describe("addPhoneStep", () => {
   it("accepts only a two-digit match number from 10 to 99", () => {
     expect(matchNumberOf(" 42 ")).toBe(42);
     for (const bad of ["", "7", "07", "100", "4a", "-1"]) expect(matchNumberOf(bad)).toBeNull();
+  });
+});
+
+describe("mobile app lines (A6)", () => {
+  const t = i18n.global.t as unknown as TranslateFn;
+  const NOW = 1_000 * MICROS_PER_DAY;
+  const view = (over = {}) => ({
+    enabled: true,
+    verified_at: 5 as number | null,
+    disabled_reason: null as string | null,
+    not_loud: false,
+    ...over,
+  });
+
+  /// A6-R8: the first true of disabled, unverified, not loud names the phone's status.
+  it.each([
+    [{ disabled_reason: "app_removed" }, "Not reachable: app_removed", "error-soft"],
+    [
+      { disabled_reason: "app_removed", verified_at: null },
+      "Not reachable: app_removed",
+      "error-soft",
+    ],
+    [{ verified_at: null }, "Not verified: send a test and tap It rang", "amber-soft"],
+    [{ not_loud: true }, "Reachable, not loud", "warning-soft"],
+    [{}, "Verified", "success-soft"],
+  ])("device status %o", (over, label, variant) => {
+    expect(deviceStatus(view(over), t)).toEqual({ label, variant });
+  });
+
+  it.each([
+    [1, "Rings for P1, P2"],
+    [2, "Rings for every page"],
+    [3, "Never rings out loud"],
+  ])("ring-through %i", (n, line) => {
+    expect(ringThroughLine(n, t)).toBe(line);
+  });
+
+  /// A6-R8: signed out, signing out within 14 days, or nothing to say.
+  it.each([
+    [null, "Signed out of the app: still rings; sign in again to act"],
+    [NOW + 3 * MICROS_PER_DAY, "Signs out in 3 days"],
+    [NOW + MICROS_PER_DAY / 2, "Signs out in 1 day"],
+    [NOW + 14 * MICROS_PER_DAY, "Signs out in 14 days"],
+    [NOW + 15 * MICROS_PER_DAY, null],
+  ])("sign-out line at %s", (at, line) => {
+    expect(signOutLine(at, NOW, t)).toBe(line);
+  });
+
+  /// A6-R9: one flag per member, not loud first, then signed out, then a near sign-out.
+  it.each([
+    [{ not_loud: 1, signed_out: 1 }, "Reachable, not loud"],
+    [{ signed_out: 1 }, "Signed out of the app"],
+    [{ signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Signs out in 2 days"],
+    [{ signs_out_at: NOW + 30 * MICROS_PER_DAY }, null],
+    [{}, null],
+  ])("member flag %o", (over, line) => {
+    const summary = {
+      devices: 1,
+      verified: 1,
+      not_loud: 0,
+      signed_out: 0,
+      signs_out_at: null,
+      ...over,
+    };
+    expect(pushFlag(summary, NOW, t)).toBe(line);
+  });
+
+  it("has no member flag without a summary", () => {
+    expect(pushFlag(undefined, NOW, t)).toBeNull();
+  });
+
+  /// A6-R7: the hint counts members with the app only when the priority lacks Mobile app.
+  it("counts the members with the app set up", () => {
+    const member = (verified: number) =>
+      ({
+        push: { devices: verified, verified, not_loud: 0, signed_out: 0, signs_out_at: null },
+      }) as any;
+    const reach = { members: [member(1), member(0), member(2)] } as any;
+    expect(pushHint(reach, ["email"], t)).toBe("2 of 3 members have the OpenObserve app set up");
+    expect(pushHint(reach, ["email", "push"], t)).toBeNull();
+    expect(pushHint({ members: [member(0)] } as any, ["email"], t)).toBeNull();
+    expect(pushHint(null, ["email"], t)).toBeNull();
+  });
+
+  /// A6-R10: both new kinds are shown by default; an unknown kind is "Event", never a key.
+  it("labels kinds 14, 15 and an unknown kind", () => {
+    expect(DEFAULT_ACTIVITY_KINDS).toEqual(
+      expect.arrayContaining(["device_receipt", "push_stops_warning"]),
+    );
+    expect(t(kindLabelKey("device_receipt"))).toBe("Phone receipt");
+    expect(t(kindLabelKey("push_stops_warning"))).toBe("Mobile app licence");
+    expect(t(kindLabelKey("from_a_newer_release"))).toBe("Event");
+    expect(isKnownEventKind("flapped")).toBe(true);
+    expect(isKnownEventKind("from_a_newer_release")).toBe(false);
+  });
+
+  /// A6-R11: a device line names the phone and whether it was sent, never its id.
+  it.each([
+    ["accepted", "Pixel 8: sent"],
+    ["unavailable", "Pixel 8: not sent"],
+  ])("pushed device %s", (status, line) => {
+    const d = { registration_id: "reg_secret", device_name: "Pixel 8", status };
+    expect(pushedDeviceLine(d, t)).toBe(line);
   });
 });

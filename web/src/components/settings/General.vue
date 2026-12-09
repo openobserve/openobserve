@@ -130,6 +130,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <OFormSection
+          v-if="mobileAppShown"
+          variant="plain"
+          :title="t('settings.general.mobileAppTitle')"
+          :description="t('settings.general.mobileAppDescription')"
+          data-test="general-settings-mobile-app-section"
+        >
+          <OSettingRow
+            control-at="end"
+            name="oncall_lock_screen"
+            :label="t('settings.general.lockScreenLabel')"
+            :description="t('settings.general.lockScreenHelp')"
+            :loading="!settingsLoaded"
+            data-test="general-settings-lock-screen-row"
+          >
+            <OFormSelect
+              name="oncall_lock_screen"
+              :aria-label="t('settings.general.lockScreenLabel')"
+              :options="lockScreenOptions"
+              data-test="general-settings-lock-screen"
+            />
+          </OSettingRow>
+          <OSettingRow
+            control-at="end"
+            name="oncall_require_unlock"
+            :label="t('settings.general.requireUnlockLabel')"
+            :description="t('settings.general.requireUnlockHelp')"
+            :loading="!settingsLoaded"
+            data-test="general-settings-require-unlock-row"
+          >
+            <OFormSwitch
+              name="oncall_require_unlock"
+              :aria-label="t('settings.general.requireUnlockLabel')"
+              data-test="general-settings-require-unlock"
+            />
+          </OSettingRow>
+        </OFormSection>
+
+        <OFormSection
           v-if="
             !trialExpired &&
             customBrandingAccess.visible &&
@@ -448,6 +486,8 @@ import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OColor from "@/lib/forms/Color/OColor.vue";
+import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeGeneralSettingsSchema, type GeneralSettingsForm } from "./General.schema";
 import { SAVE_BAR_SLOT } from "./saveBarSlot";
@@ -486,6 +526,8 @@ export default defineComponent({
     OSettingRow,
     OSaveBar,
     OColor,
+    OFormSelect,
+    OFormSwitch,
   },
   setup() {
     const { t } = useI18nTyped();
@@ -515,7 +557,21 @@ export default defineComponent({
       scrape_interval: fieldText(orgSettings.value?.scrape_interval),
       max_series_per_query: fieldText(orgSettings.value?.max_series_per_query),
       custom_logo_text: fieldText(store.state.zoConfig?.custom_logo_text),
+      oncall_lock_screen: orgSettings.value?.oncall_lock_screen ?? "full",
+      oncall_require_unlock: orgSettings.value?.oncall_require_unlock ?? false,
     });
+    // The lock-screen settings only mean something where on-call pages phones.
+    const mobileAppShown = computed(
+      () =>
+        !trialExpired.value &&
+        config.isEnterprise == "true" &&
+        store.state.zoConfig?.oncall_enabled === true,
+    );
+    const lockScreenOptions = computed(() => [
+      { label: t("settings.general.lockScreenFull"), value: "full" },
+      { label: t("settings.general.lockScreenTitle"), value: "title" },
+      { label: t("settings.general.lockScreenNone"), value: "none" },
+    ]);
     const form = useOForm<GeneralSettingsForm>({
       defaultValues: savedFormValues(),
       schema: generalSettingsSchema,
@@ -837,6 +893,8 @@ export default defineComponent({
       () => [
         orgSettings.value?.scrape_interval,
         orgSettings.value?.max_series_per_query,
+        orgSettings.value?.oncall_lock_screen,
+        orgSettings.value?.oncall_require_unlock,
         store.state.zoConfig?.custom_logo_text,
       ],
       () => {
@@ -858,6 +916,10 @@ export default defineComponent({
         max_series_per_query: maxSeriesNum,
         light_mode_theme_color: customLightColor.value,
         dark_mode_theme_color: customDarkColor.value,
+        ...(mobileAppShown.value && {
+          oncall_lock_screen: value.oncall_lock_screen,
+          oncall_require_unlock: value.oncall_require_unlock,
+        }),
       };
 
       const base = form.options.defaultValues as GeneralSettingsForm;
@@ -890,10 +952,18 @@ export default defineComponent({
 
       // A failed or unsent part keeps its old baseline, so its edits stay counted as unsaved.
       const orgFields = (
-        from: Pick<GeneralSettingsForm, "scrape_interval" | "max_series_per_query">,
+        from: Pick<
+          GeneralSettingsForm,
+          | "scrape_interval"
+          | "max_series_per_query"
+          | "oncall_lock_screen"
+          | "oncall_require_unlock"
+        >,
       ) => ({
         scrape_interval: from.scrape_interval,
         max_series_per_query: from.max_series_per_query,
+        oncall_lock_screen: from.oncall_lock_screen,
+        oncall_require_unlock: from.oncall_require_unlock,
       });
       rebaseSavedValues(
         form,
@@ -903,6 +973,8 @@ export default defineComponent({
               ? {
                   scrape_interval: fieldText(owned.scrape_interval),
                   max_series_per_query: fieldText(owned.max_series_per_query),
+                  oncall_lock_screen: value.oncall_lock_screen,
+                  oncall_require_unlock: value.oncall_require_unlock,
                 }
               : base,
           ),
@@ -1330,6 +1402,8 @@ export default defineComponent({
       orgScopeLoading,
       customBrandingAccess,
       onLockedBrandingClick,
+      mobileAppShown,
+      lockScreenOptions,
     };
   },
 });

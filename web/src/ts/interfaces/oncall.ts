@@ -132,7 +132,11 @@ export type ResponseEventKind =
    * "This was dampened" is the one thing a smoothed record must not hide — the
    * responder has to see that the condition came back and nobody was woken.
    */
-  | "flapped";
+  | "flapped"
+  /** A phone reported that a page reached it or rang (storage id 14). */
+  | "device_receipt"
+  /** The push licence is running out, so phones may soon stop ringing (storage id 15). */
+  | "push_stops_warning";
 
 /**
  * Why this team was paged. The owner fixes the thing; an impacted team contains
@@ -665,6 +669,62 @@ export interface MemberReachability {
   would_a_page_land: boolean;
   /** A finished sentence. Render verbatim. */
   why_not?: string | null;
+  push: PushSummary;
+}
+
+/** One member's phones in the org, counted. */
+export interface PushSummary {
+  devices: number;
+  /** Phones a page by push reaches. */
+  verified: number;
+  not_loud: number;
+  signed_out: number;
+  /** Micros; the earliest sign-out among phones still signed in. */
+  signs_out_at: number | null;
+}
+
+/** One device's answer to a push send; the id is never shown. */
+export interface PushedDevice {
+  registration_id: string;
+  device_name: string;
+  /** The relay's word; `accepted` means it was sent. */
+  status: string;
+}
+
+/** `GET /oncall/my/devices` and `/oncall/members/{email}/devices`: one phone, no secrets. */
+export interface DeviceView {
+  registration_id: string;
+  install_id: string;
+  /** 1 iOS, 2 Android. */
+  platform: number;
+  device_type: "phone" | "tablet" | string;
+  device_name: string;
+  os_version?: string | null;
+  app_version?: string | null;
+  sound: string;
+  /** 1 P1–P2, 2 every page, 3 never. */
+  ring_through: number;
+  critical_alerts: boolean;
+  enabled: boolean;
+  /** Micros. */
+  verified_at?: number | null;
+  disabled_reason?: string | null;
+  last_seen_at?: number | null;
+  created_at: number;
+  stale: boolean;
+  not_loud: boolean;
+  /** Micros; `null` once the app is signed out. */
+  signs_out_at: number | null;
+}
+
+export interface DeviceList {
+  devices: DeviceView[];
+}
+
+/** `POST /oncall/my/devices/{install_id}/test`. */
+export interface DeviceTestSent {
+  test_id: string;
+  relay_status: string;
 }
 
 export interface TeamReachability {
@@ -672,6 +732,8 @@ export interface TeamReachability {
   team_name: string;
   /** One `false` here explains every unreachable row beneath it. */
   smtp_configured: boolean;
+  /** The deployment can page by the mobile app at all. */
+  push_on: boolean;
   members: MemberReachability[];
   reachable: number;
   total: number;
@@ -1158,6 +1220,8 @@ export interface DeliveryRecord {
   delivered?: boolean | null;
   /** The template each destination rendered with; absent on rows written before it was recorded. */
   templates?: SentTemplate[];
+  /** A push send: what each of the person's phones answered. */
+  devices?: PushedDevice[];
 }
 
 /** `GET /oncall/responses/{id}/deliveries`. `total` is exact; `deliveries` is a page. */

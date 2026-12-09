@@ -1424,4 +1424,92 @@ describe("OnCallMembers", () => {
       expect(wrapper.find('[data-test="oncall-members-away-save"]').exists()).toBe(true);
     });
   });
+
+  /// A6-R9: one flag line from the member's phones, and an admin-only "Phones" drawer.
+  describe("phones", () => {
+    const DAY = MICROS_PER_DAY;
+    const drawerStub = {
+      name: "OnCallMemberDevicesDrawer",
+      props: ["open", "userEmail", "name"],
+      template: "<div data-test='devices-drawer' :data-open='String(open)'>{{ userEmail }}</div>",
+    };
+    const summary = (over = {}) => ({
+      devices: 1,
+      verified: 1,
+      not_loud: 0,
+      signed_out: 0,
+      signs_out_at: null,
+      ...over,
+    });
+    function renderPhones(push: ReturnType<typeof summary>) {
+      return mount(OnCallMembers, {
+        props: {
+          teamId: "team_1",
+          members: [member("bob@o2.ai")],
+          timezone: "UTC",
+          reachability: reachability([
+            { ...reach("bob@o2.ai", true, [ready("email")]), push },
+          ]) as unknown as TeamReachability,
+        },
+        global: {
+          plugins: [i18n, store],
+          stubs: {
+            ...stubs,
+            OnCallMemberDevicesDrawer: drawerStub,
+            ODropdown: {
+              name: "ODropdown",
+              template: "<div><slot name='trigger' /><slot /></div>",
+            },
+            ODropdownItem: { name: "ODropdownItem", template: "<button><slot /></button>" },
+          },
+        },
+      });
+    }
+    const flag = (wrapper: ReturnType<typeof renderPhones>) =>
+      wrapper.find('[data-test="oncall-members-push-flag-bob@o2.ai"]');
+    const setAdmin = (admin: boolean | undefined) => {
+      (store.state.selectedOrganization as Record<string, unknown>).is_org_admin = admin;
+    };
+
+    it.each([
+      [summary({ not_loud: 1, signed_out: 1 }), "Reachable, not loud"],
+      [summary({ signed_out: 1 }), "Signed out of the app"],
+      [summary({ signs_out_at: Date.now() * 1000 + 3 * DAY - 1000 }), "Signs out in 3 days"],
+    ])("flags %o", async (push, line) => {
+      const wrapper = renderPhones(push);
+      await flushPromises();
+      expect(flag(wrapper).text()).toBe(line);
+    });
+
+    it("has no flag for a member whose phones are fine", async () => {
+      const wrapper = renderPhones(summary());
+      await flushPromises();
+      expect(flag(wrapper).exists()).toBe(false);
+    });
+
+    it("offers an org admin the member's phones in a drawer", async () => {
+      setAdmin(true);
+      const wrapper = renderPhones(summary());
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-members-phones-bob@o2.ai"]').trigger("click");
+      const drawer = wrapper.find('[data-test="devices-drawer"]');
+      expect(drawer.attributes("data-open")).toBe("true");
+      expect(drawer.text()).toBe("bob@o2.ai");
+      expect(wrapper.find('[data-test="oncall-members-phones-bob@o2.ai-menu"]').exists()).toBe(
+        true,
+      );
+      setAdmin(undefined);
+    });
+
+    it("never offers the drawer to anybody else", async () => {
+      setAdmin(false);
+      const wrapper = renderPhones(summary());
+      await flushPromises();
+      expect(wrapper.find('[data-test="oncall-members-phones-bob@o2.ai"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="oncall-members-phones-bob@o2.ai-menu"]').exists()).toBe(
+        false,
+      );
+      setAdmin(undefined);
+    });
+  });
 });

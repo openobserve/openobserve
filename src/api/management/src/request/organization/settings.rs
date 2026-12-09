@@ -546,6 +546,11 @@ fn validate_settings_payload(settings: &OrganizationSettingPayload) -> Result<()
             return Err("Cross-link URL is required");
         }
     }
+    if let Some(content) = settings.oncall_lock_screen.as_deref()
+        && !config::meta::oncall::LOCK_SCREEN_CONTENTS.contains(&content)
+    {
+        return Err("oncall_lock_screen must be full, title or none");
+    }
     Ok(())
 }
 
@@ -841,6 +846,14 @@ fn apply_settings_payload(
         field_found = true;
         data.domain_management_config = config;
     }
+    if let Some(content) = settings.oncall_lock_screen {
+        field_found = true;
+        data.oncall_lock_screen = content;
+    }
+    if let Some(require_unlock) = settings.oncall_require_unlock {
+        field_found = true;
+        data.oncall_require_unlock = require_unlock;
+    }
     // this will always be taken from orgs table, never from settings
     data.free_trial_expiry = None;
     field_found
@@ -1048,6 +1061,49 @@ mod tests {
         })
         .unwrap();
         assert!(body["data"].get("ai").is_none(), "{body}");
+    }
+
+    /// A6-R5: both lock-screen fields round-trip; an unknown content is refused; unset is default.
+    #[test]
+    fn test_oncall_lock_screen_settings_round_trip() {
+        let payload = |json: serde_json::Value| -> OrganizationSettingPayload {
+            serde_json::from_value(json).unwrap()
+        };
+        let unset: OrganizationSetting = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            (
+                unset.oncall_lock_screen.as_str(),
+                unset.oncall_require_unlock
+            ),
+            ("full", false)
+        );
+        let refused = payload(serde_json::json!({"oncall_lock_screen": "loud"}));
+        assert!(validate_settings_payload(&refused).is_err());
+
+        let mut data = OrganizationSetting::default();
+        for content in ["full", "title", "none"] {
+            let set = payload(
+                serde_json::json!({"oncall_lock_screen": content, "oncall_require_unlock": true}),
+            );
+            assert!(validate_settings_payload(&set).is_ok(), "{content}");
+            assert!(apply_settings_payload(&mut data, set));
+            let stored: OrganizationSetting =
+                serde_json::from_value(serde_json::to_value(&data).unwrap()).unwrap();
+            assert_eq!(
+                (
+                    stored.oncall_lock_screen.as_str(),
+                    stored.oncall_require_unlock
+                ),
+                (content, true)
+            );
+        }
+        let other = payload(serde_json::json!({"scrape_interval": 30}));
+        assert!(apply_settings_payload(&mut data, other));
+        assert_eq!(
+            data.oncall_lock_screen, "none",
+            "a write without it leaves it"
+        );
+        assert!(data.oncall_require_unlock);
     }
 
     #[test]

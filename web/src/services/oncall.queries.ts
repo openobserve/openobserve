@@ -46,6 +46,7 @@ import type {
   Override,
   OwnershipRule,
   OwnershipStats,
+  DeviceView,
   PairingCreated,
   PairingStatus,
   PresetDescriptor,
@@ -1021,6 +1022,53 @@ export const setContactMutation = (org: string, userEmail: string) =>
     mutationFn: (phone: string) =>
       oncallService.setContact({ org_identifier: org, user_email: userEmail, data: { phone } }),
     meta: { invalidates: phoneWriteScopes(org, userEmail), silentError: true },
+  });
+
+export const myDevicesQuery = (org: string) =>
+  queryOptions({
+    queryKey: oncallKeys.myDevices(org),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMyDevices({ org_identifier: org })).data?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const memberDevicesQuery = (org: string, userEmail: string) =>
+  queryOptions({
+    queryKey: oncallKeys.memberDevices(org, userEmail),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMemberDevices({ org_identifier: org, user_email: userEmail })).data
+        ?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A removed phone also leaves every team's reachability. */
+export const deleteMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { invalidates: [oncallKeys.myDevices(org), oncallKeys.teamsAll(org)], silentError: true },
+  });
+
+/** A test changes nothing stored until the phone confirms it, so it invalidates nothing. */
+export const testMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.testMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { silentError: true },
+  });
+
+export const deleteMemberDeviceMutation = (org: string, userEmail: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMemberDevice({
+        org_identifier: org,
+        user_email: userEmail,
+        install_id: installId,
+      }),
+    meta: {
+      invalidates: [oncallKeys.memberDevices(org, userEmail), oncallKeys.teamsAll(org)],
+      silentError: true,
+    },
   });
 
 /** A new code reads nothing already cached, so it invalidates nothing. */

@@ -373,7 +373,11 @@
                     :key="channel"
                     :model-value="current.channels.includes(channel)"
                     :label="t(`oncall.channel_${channel}`)"
-                    :disabled="!canConfigure || (channel === 'email' && emailLocked)"
+                    :disabled="
+                      !canConfigure ||
+                      (channel === 'email' && emailLocked) ||
+                      (channel === 'push' && pushOff && !current.channels.includes('push'))
+                    "
                     :data-test="`oncall-policy-channel-${current.priority}-${channel}`"
                     @update:model-value="
                       (on: CheckboxModelValue) => toggleChannel(current!, channel, on === true)
@@ -381,6 +385,16 @@
                   />
                 </div>
                 <div class="flex flex-col items-start gap-2 ps-34 max-md:ps-0">
+                  <OText v-if="pushOff" variant="meta" data-test="oncall-policy-push-off">
+                    {{ t("oncall.policyPushOff") }}
+                  </OText>
+                  <OText
+                    v-else-if="pushHint(reachRead.data.value, current.channels, t)"
+                    variant="meta"
+                    data-test="oncall-policy-push-hint"
+                  >
+                    {{ pushHint(reachRead.data.value, current.channels, t) }}
+                  </OText>
                   <OText
                     v-if="current.channels.includes('slack')"
                     variant="meta"
@@ -638,6 +652,7 @@ import {
   setTeamChannelMutation,
   setTeamPolicyMutation,
   teamMembersQuery,
+  teamReachabilityQuery,
   whoIsOnCallQuery,
 } from "@/services/oncall.queries";
 import { useMutation, useQuery } from "@tanstack/vue-query";
@@ -663,6 +678,7 @@ import {
   describeTarget,
   phoneWithoutEmail,
   priorityLabel,
+  pushHint,
   resolveLadder,
 } from "@/utils/oncall";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
@@ -907,18 +923,20 @@ async function saveChannelAfterPolicy(): Promise<boolean> {
 
 const slackEnabled = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
 
-// No phone can receive push until devices exist, so the box shows only so a save keeps a stored push tick.
-const loadedHasPush = computed(
-  () => props.policy?.rungs.some((rung) => rung.channels.includes("push")) ?? false,
-);
 // Only channels a Notifier can send; a stored Slack tick stays while Slack is off so it can be unticked.
 const channels = computed(() =>
   DELIVERABLE_CHANNELS.filter(
-    (c) =>
-      (c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack")) &&
-      (c !== "push" || loadedHasPush.value),
+    (c) => c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack"),
   ),
 );
+// Until reachability answers, push counts as on: a wrong "off" would block a tick that works.
+const reachRead = useQuery(() =>
+  Object.assign(teamReachabilityQuery(orgId.value, props.teamId), {
+    enabled: !!props.open && !!orgId.value,
+  }),
+);
+watch(reachRead.error, noteDenial);
+const pushOff = computed(() => reachRead.data.value?.push_on === false);
 /// DM-2, MP-3: a page never goes by Slack or Mobile app alone, so Email stays ticked and locked while either is.
 const emailLocked = computed(() =>
   EMAIL_LOCKING.some((c) => current.value?.channels.includes(c) ?? false),

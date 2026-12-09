@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import { queryClient } from "@/composables/query/queryClient";
 import oncallService from "@/services/oncall";
 import { PAIRING_POLL_MS, pairingStatusQuery } from "@/services/oncall.queries";
+import { oncallKeys } from "@/services/oncall.querykeys";
 import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import type { PairingStatus } from "@/ts/interfaces/oncall";
@@ -156,6 +157,40 @@ describe("OnCallAddPhoneDialog", () => {
     const wrapper = render();
     await flushPromises();
     expect(text(wrapper)).toBe(t("oncall.addPhoneTooMany"));
+  });
+
+  /// The device row exists only after the app's own save, so the lists refresh when the dialog closes.
+  it("refreshes my phones and the teams' reach when closed after the phone was added", async () => {
+    service.getPairing.mockResolvedValue(
+      axiosReply({ status: "approved", device_name: "Pixel 8" }),
+    );
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = render();
+    await flushPromises();
+    expect(invalidate).not.toHaveBeenCalled();
+
+    await wrapper.find('[data-test="primary"]').trigger("click");
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+
+    expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      oncallKeys.myDevices(ORG),
+      oncallKeys.teamsAll(ORG),
+    ]);
+    invalidate.mockRestore();
+  });
+
+  it("refreshes nothing when closed before a phone was added", async () => {
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = render();
+    await flushPromises();
+    await wrapper.find('[data-test="secondary"]').trigger("click");
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+
+    expect(invalidate).not.toHaveBeenCalled();
+    invalidate.mockRestore();
   });
 
   it("polls every two seconds until the code has ended", () => {

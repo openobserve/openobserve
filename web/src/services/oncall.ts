@@ -44,6 +44,8 @@ import type {
   EscalationPreview,
   PairingCreated,
   PairingStatus,
+  DeviceList,
+  DeviceTestSent,
   CauseGroup,
   ResolutionCause,
   SubjectType,
@@ -888,6 +890,51 @@ const oncall = {
     http().post<void>(
       `/api/${org_identifier}/oncall/my/devices/pairing/${encodeURIComponent(code_id)}/approve`,
       { match_number },
+    ),
+
+  listMyDevices: ({ org_identifier }: { org_identifier: string }) =>
+    http().get<DeviceList>(`/api/${org_identifier}/oncall/my/devices`),
+
+  deleteMyDevice: ({
+    org_identifier,
+    install_id,
+  }: {
+    org_identifier: string;
+    install_id: string;
+  }) =>
+    http().delete<{ deleted: boolean }>(
+      `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}`,
+    ),
+
+  /// 409 `device_disabled` and 503 `push_off` carry a `PairingRefusalBody`.
+  testMyDevice: ({ org_identifier, install_id }: { org_identifier: string; install_id: string }) =>
+    http().post<DeviceTestSent>(
+      `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}/test`,
+    ),
+
+  /// Org admins only; anybody else gets 403.
+  listMemberDevices: ({
+    org_identifier,
+    user_email,
+  }: {
+    org_identifier: string;
+    user_email: string;
+  }) =>
+    http().get<DeviceList>(
+      `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices`,
+    ),
+
+  deleteMemberDevice: ({
+    org_identifier,
+    user_email,
+    install_id,
+  }: {
+    org_identifier: string;
+    user_email: string;
+    install_id: string;
+  }) =>
+    http().delete<{ deleted: boolean }>(
+      `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices/${encodeURIComponent(install_id)}`,
     ),
 
   /// The server refuses any email but the caller's own (403), so only the signed-in user's is passed.

@@ -86,10 +86,12 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OnCallClampedText from "@/components/oncall/OnCallClampedText.vue";
 import { useOnCallClock } from "@/composables/useOnCallClock";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
-import { raw, useI18nTyped, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText, type TranslateFn } from "@/types/i18n";
 import { getActivityAvatarColor } from "@/utils/activityTimeline";
 import {
   DEFAULT_ACTIVITY_KINDS,
+  isKnownEventKind,
+  kindLabelKey,
   mergeTimelineEvents,
   rungStillRetrying,
   timelineSentence,
@@ -153,7 +155,10 @@ const CLAMPED_KINDS: ResponseEventKind[] = ["ai_verdict", "rca"];
 
 const visibleEvents = computed(() => {
   const merged = mergeTimelineEvents(props.events);
-  return showAll.value ? merged : merged.filter((e) => DEFAULT_ACTIVITY_KINDS.includes(e.kind));
+  // A kind from a newer release may matter, so hiding system activity never hides it.
+  return showAll.value
+    ? merged
+    : merged.filter((e) => DEFAULT_ACTIVITY_KINDS.includes(e.kind) || !isKnownEventKind(e.kind));
 });
 
 const isCommentEvent = (event: OnCallResponseEvent): boolean => event.kind === "note";
@@ -186,6 +191,10 @@ const getEventIcon = (event: OnCallResponseEvent): string => {
       return "warning";
     case "flapped":
       return "replay";
+    case "device_receipt":
+      return "phone-iphone";
+    case "push_stops_warning":
+      return "warning";
     default:
       return "circle";
   }
@@ -197,6 +206,7 @@ const getEventBadgeColor = (event: OnCallResponseEvent): string => {
     case "severity_promoted":
       return "var(--color-error-500)";
     case "ack":
+    case "device_receipt":
       return "var(--color-blue-500)";
     case "recovery":
     case "state":
@@ -204,6 +214,7 @@ const getEventBadgeColor = (event: OnCallResponseEvent): string => {
     case "rca":
     case "ai_verdict":
     case "flapped":
+    case "push_stops_warning":
       return "var(--color-amber-500)";
     case "handoff":
       return "var(--color-orange-500)";
@@ -212,8 +223,7 @@ const getEventBadgeColor = (event: OnCallResponseEvent): string => {
   }
 };
 
-const getEventBadgeText = (event: OnCallResponseEvent): string =>
-  t(`oncall.eventKind_${event.kind}` as I18nKey);
+const getEventBadgeText = (event: OnCallResponseEvent): string => t(kindLabelKey(event.kind));
 
 const getEventLayout = (): "no-badge" | "before" | "after" => "no-badge";
 

@@ -50,6 +50,8 @@ export function ackSourceLabel(source: string | null | undefined, t: TranslateFn
       return t("alerts.ack.sources.oncall");
     case "incident":
       return t("alerts.ack.sources.incident");
+    case "mobile":
+      return t("alerts.ack.sources.mobile");
     default:
       return raw(source ?? "");
   }

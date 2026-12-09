@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    device::PushDevice,
+    device::{IOS, PushDevice, device_not_loud, device_reachable},
     policy::Channel,
     response::{Response, ResponseEvent, ResponseEventKind},
 };
@@ -32,10 +32,14 @@ pub const ACCEPTED: &str = "accepted";
 /// A receipt shows how long after the delivery it came only within this many seconds (Q6).
 pub const MAX_RECEIPT_LATENCY_SECS: i64 = 600;
 
+/// What an org may show of a page on a locked phone, as `oncall_lock_screen` stores it (MP-15).
+pub const LOCK_SCREEN_CONTENTS: [&str; 3] = ["full", "title", "none"];
+
+/// The lock-screen content of an org that never chose one.
+pub const DEFAULT_LOCK_SCREEN: &str = "full";
+
 /// How long a test id verifies the phone it was pushed to (A4-R9, Q2).
 pub const TEST_ID_TTL_MICROS: i64 = 10 * 60 * 1_000_000;
-
-const IOS: i16 = 1;
 
 tokio::task_local! {
     static PUSHED: RefCell<Vec<PushedDevice>>;
@@ -49,6 +53,18 @@ pub struct PushedDevice {
     pub device_name: String,
     /// The relay's wire status for this device, kept as text so a newer value still decodes.
     pub status: String,
+}
+
+/// One member's phones in an org as the Members page shows them (A6-R3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PushSummary {
+    pub devices: u32,
+    /// Devices a page by push reaches on their own.
+    pub verified: u32,
+    pub not_loud: u32,
+    pub signed_out: u32,
+    /// The earliest sign-out among devices still signed in, in microseconds.
+    pub signs_out_at: Option<i64>,
 }
 
 /// What the app reports about one push on endpoint 11.
@@ -242,10 +258,24 @@ impl PhoneAck {
 
 /// True iff push is on and a device is enabled, verified and not disabled. [pure][no-fail]
 pub fn push_reachable(devices: &[PushDevice], push_on: bool) -> bool {
-    push_on
-        && devices
-            .iter()
-            .any(|d| d.enabled && d.verified_at.is_some() && d.disabled_reason.is_none())
+    push_on && devices.iter().any(device_reachable)
+}
+
+/// A member's devices, each with its signs-out time (`None` = signed out), counted. [pure][no-fail]
+pub fn push_summary(rows: &[(PushDevice, Option<i64>)]) -> PushSummary {
+    rows.iter()
+        .fold(PushSummary::default(), |sum, (device, out_at)| {
+            PushSummary {
+                devices: sum.devices + 1,
+                verified: sum.verified + u32::from(device_reachable(device)),
+                not_loud: sum.not_loud + u32::from(device_not_loud(device)),
+                signed_out: sum.signed_out + u32::from(out_at.is_none()),
+                signs_out_at: match (sum.signs_out_at, *out_at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
+            }
+        })
 }
 
 /// The registrations a page's push rows say took it, in run `run` or in any run. [pure][no-fail]
@@ -516,6 +546,57 @@ mod tests {
         ];
         for (name, devices, push_on, want) in cases {
             assert_eq!(push_reachable(devices, *push_on), *want, "{name}");
+        }
+    }
+
+    /// A6-R3: counts per device, and the earliest sign-out among the devices still signed in.
+    #[test]
+    fn test_push_summary_table() {
+        let quiet = PushDevice {
+            ring_through: 3,
+            ..device()
+        };
+        let unverified = PushDevice {
+            verified_at: None,
+            ..device()
+        };
+        let summary = |devices, verified, not_loud, signed_out, signs_out_at| PushSummary {
+            devices,
+            verified,
+            not_loud,
+            signed_out,
+            signs_out_at,
+        };
+        type Rows = Vec<(PushDevice, Option<i64>)>;
+        let cases: &[(&str, Rows, PushSummary)] = &[
+            ("no devices", vec![], summary(0, 0, 0, 0, None)),
+            (
+                "one verified loud",
+                vec![(device(), Some(50))],
+                summary(1, 1, 0, 0, Some(50)),
+            ),
+            (
+                "one not loud",
+                vec![(quiet, Some(50))],
+                summary(1, 1, 1, 0, Some(50)),
+            ),
+            (
+                "one signed out",
+                vec![(device(), None)],
+                summary(1, 1, 0, 1, None),
+            ),
+            (
+                "earliest of two times",
+                vec![
+                    (device(), Some(90)),
+                    (unverified, Some(40)),
+                    (device(), None),
+                ],
+                summary(3, 2, 0, 1, Some(40)),
+            ),
+        ];
+        for (name, rows, want) in cases {
+            assert_eq!(push_summary(rows), *want, "{name}");
         }
     }
 
