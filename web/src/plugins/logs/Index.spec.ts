@@ -2549,26 +2549,28 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
     });
 
-    it("keeps the stream select above the pick-a-stream state", async () => {
+    it("keeps the stream select in the field rail above the pick-a-stream state", async () => {
       await enterDrillDown({ withHits: false, selectedStream: [] });
 
       expect(
         wrapper
-          .find('[data-test="logs-drill-down-stream-row"]')
+          .find('[data-test="logs-drill-down-idle-fields"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
-    it("holds a disabled Compare button beside the stream select when Drill down is not mounted", async () => {
+    it("keeps the field rail beside the no-events state and pins a field from it", async () => {
       await enterDrillDown({ withHits: false, searchApplied: true });
 
-      const row = wrapper.find('[data-test="logs-drill-down-stream-row"]');
-      expect(row.find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(true);
-      const compare = row.find('[data-test="logs-drill-down-stream-row-compare"]');
-      expect(compare.text()).toBe("Compare");
-      expect(compare.attributes("disabled")).toBeDefined();
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(rail.exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
+      wrapper.vm.searchObj.meta.drillDownDimensions = [];
+      rail.vm.$emit("toggle", "level");
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["level"]);
     });
 
     it("says what Drill down needs when no query has run yet", async () => {

@@ -516,7 +516,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="border-border-default flex h-full flex-col overflow-hidden border-t"
             data-test="logs-drill-down-page"
           >
-            <DrilldownStreamRow v-if="!drillDownShowsDashboard">
+            <DrilldownStreamRow v-if="!drillDownShowsDashboard && isMobile">
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
                 :streams="drillDownPickerStreams"
@@ -524,169 +524,206 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @update:model-value="onDrillDownStreamChange"
               />
             </DrilldownStreamRow>
-            <div class="min-h-0 flex-1">
-              <!-- Same no-stream / error / no-events states as the results pane. -->
-              <OEmptyState
-                v-if="searchObj.meta.sqlMode"
-                size="hero"
-                :title="t('search.drillDownUnavailableInSqlMode')"
-                :description="t('search.drillDownSqlModeDescription')"
-                :action-label="t('search.drillDownTurnOffSqlMode')"
-                action-id="turn-off-sql-mode"
-                data-test="logs-drill-down-sql-mode-text"
-                @action="searchBarRef?.setSqlMode?.(false)"
-              />
-              <LogsNoDataState
-                v-else-if="
-                  !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
-                "
-                data-test="logs-drill-down-no-streams-in-org-text"
-              >
-                <template #ai-door>
-                  <AiEntryButton v-bind="noStreamDoor" appearance="chip" />
-                </template>
-              </LogsNoDataState>
-              <LogsNoStreamState
-                v-else-if="
-                  !noUserStreamsInOrg &&
-                  searchObj.data.stream.selectedStream.length == 0 &&
-                  searchObj.data.filterErrMsg === ''
-                "
-                :org-id="store.state.selectedOrganization.identifier"
-                :stream-type="searchObj.data.stream.streamType"
-                :auto-run="isAutoRunOn"
-                data-test="logs-drill-down-no-stream-selected-text"
-                @select-stream="onSelectStream"
-                @pick-stream="onPickStream"
-              />
-              <LogsErrorState
-                v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
-                data-test="logs-drill-down-filter-error-message"
-                :error-code="0"
-                :error-msg="searchObj.data.filterErrMsg"
-                @fix-query="onFixQuery"
-                @configure-stream="onConfigureStream"
-                @widen-range="onWidenRange"
-              >
-                <template #ai-door>
-                  <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
-                </template>
-              </LogsErrorState>
-              <LogsErrorState
-                v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading == false"
-                data-test="logs-drill-down-error-state"
-                :error-code="parseInt(searchObj.data.errorCode) || 0"
-                :error-msg="searchObj.data.errorMsg"
-                :error-detail="searchObj.data.errorDetail"
-                :stream-name="searchObj.data.stream.selectedStream[0]"
-                @fix-query="onFixQuery"
-                @configure-stream="onConfigureStream"
-                @widen-range="onWidenRange"
-              >
-                <template #ai-door>
-                  <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
-                </template>
-              </LogsErrorState>
-              <!-- Stays mounted across re-runs (incl. auto-refresh) and re-analyses on each runKey bump. -->
-              <LogsDrillDown
-                v-else-if="drillDownShowsDashboard"
-                ref="drillDownRef"
-                :stream-name="drillDownStream"
-                :stream-type="searchObj.data.stream.streamType || 'logs'"
-                :range="drillDownRange"
-                :base-filter="drillDownBaseFilter ?? ''"
-                :fields="drillDownFields"
-                :samples="drillDownStreamSamples"
-                :pinned="searchObj.meta.drillDownDimensions ?? []"
-                :selection="searchObj.meta.drillDownSelection"
-                :preset="searchObj.meta.drillDownPreset"
-                :custom-selection="drillDownCustomSelection"
-                :baseline-mode="searchObj.meta.drillDownBaselineMode"
-                :hide-group-by="drillDownMultiStream"
-                :sidebar-width="
-                  searchObj.config.splitterModel ||
-                  searchObj.config.lastSplitterPosition ||
-                  undefined
-                "
-                :histogram-breakdown="drillDownHistogramBreakdown"
-                :page-histogram="drillDownPageHistogram"
-                :page-histogram-pending="drillDownPageHistogramPending"
-                :run-key="drillDownRunKey"
-                @update:selection="onDrillDownSelectionChange"
-                @update:preset="onDrillDownPresetChange"
-                @update:custom-selection="onDrillDownCustomSelectionChange"
-                @update:baseline-mode="onDrillDownBaselineModeChange"
-                @update:sidebar-width="searchObj.config.splitterModel = $event"
-                @update:pinned="onDrillDownDimensionsChange"
-                @action="onDrillDownAction"
-                @summary="onDrillDownSummary"
-                @sides="onDrillDownSides"
-                @update:analyzing="drillDownAnalyzing = $event"
-              >
-                <template #sidebar-top>
-                  <div class="pt-2.5">
-                    <LogsDrillDownStreamSelect
-                      ref="drillDownStreamSelectRef"
-                      :streams="drillDownPickerStreams"
-                      :model-value="drillDownStream || null"
-                      @update:model-value="onDrillDownStreamChange"
-                    />
+            <OSplitter
+              :model-value="drillDownIdleRail ? drillDownSidebarWidth : 0"
+              :limits="drillDownIdleRail ? [15, 40] : [0, 0]"
+              :disable="!drillDownIdleRail"
+              class="min-h-0 flex-1"
+              separator-class="field-list-separator"
+              :separator-style="drillDownSeparatorStyle"
+              @update:model-value="searchObj.config.splitterModel = $event"
+            >
+              <template #before>
+                <DrilldownDimensionList
+                  v-if="drillDownIdleRail"
+                  :items="drillDownIdleItems"
+                  :selected-count="(searchObj.meta.drillDownDimensions ?? []).length"
+                  :comparing="false"
+                  data-test="logs-drill-down-idle-fields"
+                  @toggle="onDrillDownIdleToggle"
+                  @clear="onDrillDownDimensionsChange([])"
+                >
+                  <template #top>
+                    <div class="pt-2.5">
+                      <LogsDrillDownStreamSelect
+                        ref="drillDownStreamSelectRef"
+                        :streams="drillDownPickerStreams"
+                        :model-value="drillDownStream || null"
+                        @update:model-value="onDrillDownStreamChange"
+                      />
+                    </div>
+                  </template>
+                </DrilldownDimensionList>
+              </template>
+              <template #after>
+                <div class="h-full min-h-0">
+                  <!-- Same no-stream / error / no-events states as the results pane. -->
+                  <OEmptyState
+                    v-if="searchObj.meta.sqlMode"
+                    size="hero"
+                    :title="t('search.drillDownUnavailableInSqlMode')"
+                    :description="t('search.drillDownSqlModeDescription')"
+                    :action-label="t('search.drillDownTurnOffSqlMode')"
+                    action-id="turn-off-sql-mode"
+                    data-test="logs-drill-down-sql-mode-text"
+                    @action="searchBarRef?.setSqlMode?.(false)"
+                  />
+                  <LogsNoDataState
+                    v-else-if="
+                      !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
+                    "
+                    data-test="logs-drill-down-no-streams-in-org-text"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="noStreamDoor" appearance="chip" />
+                    </template>
+                  </LogsNoDataState>
+                  <LogsNoStreamState
+                    v-else-if="
+                      !noUserStreamsInOrg &&
+                      searchObj.data.stream.selectedStream.length == 0 &&
+                      searchObj.data.filterErrMsg === ''
+                    "
+                    :org-id="store.state.selectedOrganization.identifier"
+                    :stream-type="searchObj.data.stream.streamType"
+                    :auto-run="isAutoRunOn"
+                    data-test="logs-drill-down-no-stream-selected-text"
+                    @select-stream="onSelectStream"
+                    @pick-stream="onPickStream"
+                  />
+                  <LogsErrorState
+                    v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
+                    data-test="logs-drill-down-filter-error-message"
+                    :error-code="0"
+                    :error-msg="searchObj.data.filterErrMsg"
+                    @fix-query="onFixQuery"
+                    @configure-stream="onConfigureStream"
+                    @widen-range="onWidenRange"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                    </template>
+                  </LogsErrorState>
+                  <LogsErrorState
+                    v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading == false"
+                    data-test="logs-drill-down-error-state"
+                    :error-code="parseInt(searchObj.data.errorCode) || 0"
+                    :error-msg="searchObj.data.errorMsg"
+                    :error-detail="searchObj.data.errorDetail"
+                    :stream-name="searchObj.data.stream.selectedStream[0]"
+                    @fix-query="onFixQuery"
+                    @configure-stream="onConfigureStream"
+                    @widen-range="onWidenRange"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                    </template>
+                  </LogsErrorState>
+                  <!-- Stays mounted across re-runs (incl. auto-refresh) and re-analyses on each runKey bump. -->
+                  <LogsDrillDown
+                    v-else-if="drillDownShowsDashboard"
+                    ref="drillDownRef"
+                    :stream-name="drillDownStream"
+                    :stream-type="searchObj.data.stream.streamType || 'logs'"
+                    :range="drillDownRange"
+                    :base-filter="drillDownBaseFilter ?? ''"
+                    :fields="drillDownFields"
+                    :samples="drillDownStreamSamples"
+                    :pinned="searchObj.meta.drillDownDimensions ?? []"
+                    :selection="searchObj.meta.drillDownSelection"
+                    :preset="searchObj.meta.drillDownPreset"
+                    :custom-selection="drillDownCustomSelection"
+                    :baseline-mode="searchObj.meta.drillDownBaselineMode"
+                    :hide-group-by="drillDownMultiStream"
+                    :sidebar-width="
+                      searchObj.config.splitterModel ||
+                      searchObj.config.lastSplitterPosition ||
+                      undefined
+                    "
+                    :histogram-breakdown="drillDownHistogramBreakdown"
+                    :page-histogram="drillDownPageHistogram"
+                    :page-histogram-pending="drillDownPageHistogramPending"
+                    :run-key="drillDownRunKey"
+                    @update:selection="onDrillDownSelectionChange"
+                    @update:preset="onDrillDownPresetChange"
+                    @update:custom-selection="onDrillDownCustomSelectionChange"
+                    @update:baseline-mode="onDrillDownBaselineModeChange"
+                    @update:sidebar-width="searchObj.config.splitterModel = $event"
+                    @update:pinned="onDrillDownDimensionsChange"
+                    @action="onDrillDownAction"
+                    @summary="onDrillDownSummary"
+                    @sides="onDrillDownSides"
+                    @update:analyzing="drillDownAnalyzing = $event"
+                  >
+                    <template #sidebar-top>
+                      <div class="pt-2.5">
+                        <LogsDrillDownStreamSelect
+                          ref="drillDownStreamSelectRef"
+                          :streams="drillDownPickerStreams"
+                          :model-value="drillDownStream || null"
+                          @update:model-value="onDrillDownStreamChange"
+                        />
+                      </div>
+                    </template>
+                    <template v-if="drillDownSummary" #header-end>
+                      <AiEntryButton v-bind="drillDownExplainDoor" />
+                    </template>
+                  </LogsDrillDown>
+                  <div
+                    v-else-if="searchObj.loading"
+                    class="flex h-full items-center justify-center"
+                  >
+                    <OSpinner size="lg" />
                   </div>
-                </template>
-                <template v-if="drillDownSummary" #header-end>
-                  <AiEntryButton v-bind="drillDownExplainDoor" />
-                </template>
-              </LogsDrillDown>
-              <div v-else-if="searchObj.loading" class="flex h-full items-center justify-center">
-                <OSpinner size="lg" />
-              </div>
-              <LogsAutoRunGuard
-                v-else-if="
-                  searchObj.meta.autoRunBlocked && !searchObj.data.queryResults.hits?.length
-                "
-                :blocked="searchObj.meta.autoRunBlocked"
-                :auto-run-on="isAutoRunOn"
-                :show-search-job="showGuardSearchJob"
-                @run="onGuardRunAnyway"
-                @narrow="onGuardNarrow"
-                @search-job="onGuardSearchJob"
-                @select-stream="onSelectStream"
-              />
-              <OEmptyState
-                v-else-if="drillDownRunCancelled"
-                preset="search-cancelled"
-                size="hero"
-                data-test="logs-drill-down-search-cancelled"
-                @action="() => searchBarRef?.handleRunQueryFn?.()"
-              />
-              <LogsNoEventsState
-                v-else-if="searchObj.meta.searchApplied == true"
-                data-test="logs-drill-down-no-events-found-text"
-                :sql-mode="shownResultsQuery.sqlMode"
-                :query="shownResultsQuery.query"
-                :relative-time-period="searchObj.data.datetime.relativeTimePeriod || ''"
-                :date-type="searchObj.data.datetime.type || 'relative'"
-                :stream-doc-time-range="streamDocTimeRange"
-                :query-window-us="queryWindowUs"
-                :timezone="store.state.timezone"
-                :function-error="searchObj.data.functionError"
-                @jump-to-stream-data="onJumpToStreamData"
-                @open-history="openSearchHistory"
-              >
-                <template #ai-door>
-                  <AiEntryButton v-bind="emptyResultDoor" appearance="chip" />
-                </template>
-              </LogsNoEventsState>
-              <OEmptyState
-                v-else
-                preset="no-query-applied"
-                size="hero"
-                :title="t('search.drillDownRunTitle')"
-                :description="t('search.drillDownRunDescription')"
-                data-test="logs-drill-down-apply-search-text"
-                @action="() => searchBarRef?.handleRunQueryFn?.()"
-              />
-            </div>
+                  <LogsAutoRunGuard
+                    v-else-if="
+                      searchObj.meta.autoRunBlocked && !searchObj.data.queryResults.hits?.length
+                    "
+                    :blocked="searchObj.meta.autoRunBlocked"
+                    :auto-run-on="isAutoRunOn"
+                    :show-search-job="showGuardSearchJob"
+                    @run="onGuardRunAnyway"
+                    @narrow="onGuardNarrow"
+                    @search-job="onGuardSearchJob"
+                    @select-stream="onSelectStream"
+                  />
+                  <OEmptyState
+                    v-else-if="drillDownRunCancelled"
+                    preset="search-cancelled"
+                    size="hero"
+                    data-test="logs-drill-down-search-cancelled"
+                    @action="() => searchBarRef?.handleRunQueryFn?.()"
+                  />
+                  <LogsNoEventsState
+                    v-else-if="searchObj.meta.searchApplied == true"
+                    data-test="logs-drill-down-no-events-found-text"
+                    :sql-mode="shownResultsQuery.sqlMode"
+                    :query="shownResultsQuery.query"
+                    :relative-time-period="searchObj.data.datetime.relativeTimePeriod || ''"
+                    :date-type="searchObj.data.datetime.type || 'relative'"
+                    :stream-doc-time-range="streamDocTimeRange"
+                    :query-window-us="queryWindowUs"
+                    :timezone="store.state.timezone"
+                    :function-error="searchObj.data.functionError"
+                    @jump-to-stream-data="onJumpToStreamData"
+                    @open-history="openSearchHistory"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="emptyResultDoor" appearance="chip" />
+                    </template>
+                  </LogsNoEventsState>
+                  <OEmptyState
+                    v-else
+                    preset="no-query-applied"
+                    size="hero"
+                    :title="t('search.drillDownRunTitle')"
+                    :description="t('search.drillDownRunDescription')"
+                    data-test="logs-drill-down-apply-search-text"
+                    @action="() => searchBarRef?.handleRunQueryFn?.()"
+                  />
+                </div>
+              </template>
+            </OSplitter>
           </div>
           <div
             v-if="searchObj.meta.logsVisualizeToggle == 'build'"
@@ -786,7 +823,7 @@ import {
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
@@ -871,6 +908,9 @@ import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue"
 import LogsAutoRunGuard from "@/plugins/logs/LogsAutoRunGuard.vue";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
 import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
+import DrilldownDimensionList, {
+  type DrilldownDimensionItem,
+} from "@/plugins/logs/drilldown/DrilldownDimensionList.vue";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import LogsPermalinkBanner from "@/plugins/logs/LogsPermalinkBanner.vue";
 import LogsPermalinkDrawer from "@/plugins/logs/LogsPermalinkDrawer.vue";
@@ -999,6 +1039,7 @@ export default defineComponent({
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
     DrilldownStreamRow,
+    DrilldownDimensionList,
     LogsErrorState,
     LogsAutoRunGuard,
     OBadge,
@@ -2453,6 +2494,41 @@ export default defineComponent({
     const onDrillDownDimensionsChange = (dimensions: string[]) => {
       searchObj.meta.drillDownDimensions = dimensions;
       patchUrlViewState();
+    };
+
+    // Before the analysis mounts, the field rail stays put so the page keeps the Search tab's layout.
+    const drillDownIdleRail = computed(() => !drillDownShowsDashboard.value && !isMobile.value);
+
+    const drillDownSidebarWidth = computed<number>(
+      () => searchObj.config.splitterModel || searchObj.config.lastSplitterPosition || 22,
+    );
+
+    const drillDownSeparatorStyle = {
+      width: "0.625rem",
+      marginLeft: "-0.3125rem",
+      marginRight: "-0.3125rem",
+      zIndex: "10",
+    };
+
+    const drillDownIdleItems = computed<DrilldownDimensionItem[]>(() => {
+      const ts = store.state.zoConfig?.timestamp_column || "_timestamp";
+      const pinned = new Set<string>(searchObj.meta.drillDownDimensions ?? []);
+      return drillDownFields.value
+        .filter((field) => field.label !== true && field.name !== ts && !field.name.startsWith("_"))
+        .map((field) => ({
+          field: field.name,
+          label: raw(field.name),
+          checked: pinned.has(field.name),
+          metric: "—",
+        }))
+        .sort((a, b) => a.field.localeCompare(b.field));
+    });
+
+    const onDrillDownIdleToggle = (field: string) => {
+      const pinned: string[] = searchObj.meta.drillDownDimensions ?? [];
+      onDrillDownDimensionsChange(
+        pinned.includes(field) ? pinned.filter((name) => name !== field) : [...pinned, field],
+      );
     };
 
     const onDrillDownSelectionChange = (selection: DrillDownRange | null) => {
@@ -5051,6 +5127,11 @@ export default defineComponent({
       onSelectStream,
       onPickStream,
       drillDownStreamSelectRef,
+      drillDownIdleRail,
+      drillDownSidebarWidth,
+      drillDownSeparatorStyle,
+      drillDownIdleItems,
+      onDrillDownIdleToggle,
       drillDownRef,
       drillDownAnalyzing,
       cancelDrillDownAnalysis,
