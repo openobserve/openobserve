@@ -60,7 +60,9 @@ import {
   bash,
   collectorMachines,
   collectorPlace,
+  COLLECTOR_NAME_INPUT_ID,
   collectorRunCommands,
+  withCollectorNameInput,
   coverageChips,
   dbmPageLinks,
   endpointInputs as dbEndpointInputs,
@@ -506,6 +508,7 @@ const runCommands = (h: MssqlHosting) =>
   collectorRunCommands({
     collectorName: COLLECTOR_NAME,
     namespace: K8S_NAMESPACE,
+    collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
     env: ENV,
     network: h.id === "self-hosted" ? "host" : h.id === "docker" ? "gateway" : "none",
   });
@@ -775,7 +778,10 @@ done`),
     completeOn: "copy",
     variantGroup: "os",
     variantToggle: false,
-    variants: collectorRunVariants(runCommands(h), collectorPlace(h)),
+    variants: withCollectorNameInput(
+      collectorRunVariants(runCommands(h), collectorPlace(h)),
+      COLLECTOR_NAME,
+    ),
   });
 
   // Linux only has a unit to show; other machines read the description and get no code block.

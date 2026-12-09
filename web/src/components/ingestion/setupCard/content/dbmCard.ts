@@ -260,8 +260,11 @@ export function collectorRunCommands(opts: {
   logPathId?: string;
   /** Input id of a user-defined Docker network to join, replacing `network`: a collector reaches other containers by name only on their network. */
   dockerNetworkInputId?: string;
+  /** Input id whose value names the Docker container and the Kubernetes resources instead of `collectorName`. */
+  collectorNameInputId?: string;
 }): { unix: string; windows: string; docker: string; kubernetes: string } {
-  const { collectorName: name, namespace: ns, env } = opts;
+  const { namespace: ns, env } = opts;
+  const name = opts.collectorNameInputId ? `{${opts.collectorNameInputId}}` : opts.collectorName;
   const image = contribImage(DBM_CONTRIB_VERSION);
   // The log directory is mounted at its own path so the glob in config.yaml resolves unchanged inside the container.
   const logMount = opts.logPathId
@@ -332,6 +335,30 @@ EOF
 kubectl -n ${ns} rollout restart deployment/${name}`,
   };
 }
+
+export const COLLECTOR_NAME_INPUT_ID = "collectorName";
+
+// A second collector on one Docker host or namespace fails with "name already in use" unless it gets its own name.
+/** The editable container / Kubernetes resource name, defaulting to the card's fixed collector name. */
+export const collectorNameInput = (defaultName: string): RichCardInput => ({
+  id: COLLECTOR_NAME_INPUT_ID,
+  labelKey: "dbmSources.collectorNameLabel",
+  default: defaultName,
+  placeholder: raw(defaultName),
+  helpKey: "dbmSources.collectorNameHelp",
+  sanitize: "slug",
+});
+
+/** Shows the collector-name input on the Docker and Kubernetes run variants, the only ones that render it. */
+export const withCollectorNameInput = (
+  variants: RichCardStepVariant[],
+  defaultName: string,
+): RichCardStepVariant[] =>
+  variants.map((v) =>
+    v.id === "docker" || v.id === "kubernetes"
+      ? { ...v, inputs: [...(v.inputs ?? []), collectorNameInput(defaultName)] }
+      : v,
+  );
 
 // The env file keeps the password out of the unit, which `systemctl cat` prints to anyone who can read units.
 /** Install the collector as a systemd service that reads its credentials from a 600-mode env file. */
