@@ -42,9 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :label="t('traces.noData.otlp', { product: raw('OTLP') })"
         :sublabel="
           t('traces.noData.otlpDesc', {
-            product1: raw('Jaeger'),
-            product2: raw('Zipkin'),
-            product3: raw('OpenTelemetry'),
+            product: raw('OpenTelemetry'),
           })
         "
         icon-variant="purple"
