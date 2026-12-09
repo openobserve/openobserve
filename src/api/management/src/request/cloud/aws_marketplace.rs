@@ -172,7 +172,9 @@ pub async fn link_subscription(
                 "This organization is already linked to AWS Marketplace",
             );
         }
-        Ok(existing) => existing.is_some(),
+        Ok(existing) => existing.is_some_and(|e| {
+            e.marketplace_status == aws_mp_api::MarketplaceStatus::PendingActivation
+        }),
         Err(e) => {
             log::error!("[AWS SAAS] Database error checking org: {}", e);
             return MetaHttpResponse::internal_error("Failed to check organization status");

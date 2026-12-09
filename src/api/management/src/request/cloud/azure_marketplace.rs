@@ -113,7 +113,7 @@ pub async fn link_subscription(
 
     if subscription.is_some() {
         return MetaHttpResponse::bad_request(
-            "Only free tier organizations can be linked to Azure Marketplace",
+            "This organization already has a subscription and cannot be linked to Azure Marketplace",
         );
     }
 
