@@ -194,6 +194,8 @@ export interface RichCardStepLink {
   labelKey?: I18nKey;
   /** In-app route path, e.g. "/infra/databases/blocking"; the renderer keeps the current org query. Exactly one of `to` / `href`. */
   to?: string;
+  /** Extra query for an in-app `to` link; the current `org_identifier` always overrides a same-named key. */
+  query?: Record<string, string>;
   /** External URL, opened in a new tab. Exactly one of `to` / `href`. */
   href?: string;
 }

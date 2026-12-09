@@ -29,7 +29,7 @@ import { applySubs, applySubsMasked } from "../subs";
 import { DBM_CONTRIB_VERSION } from "./dbmShared";
 
 const SCRIPT_BASE =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/d23d6b7cfb34b6c09f2583318063da82c84eafa3/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
 
 /** The installer's `--db` values. */
 export type InstallerDb = "postgres" | "mysql" | "mariadb" | "sqlserver" | "mongodb" | "redis";
@@ -61,6 +61,8 @@ export interface DbQuickInstallOptions {
   dbmLogPath?: { id?: string; default: string; labelKey: I18nKey; helpKey: I18nKey };
   /** Host shown before the user types (default `localhost`); a managed tab shows its endpoint shape instead. */
   hostDefault?: string;
+  /** Postgres only: the installer's `--sslmode`; omitted, the script connects with `require`. */
+  sslmode?: "disable" | "require" | "verify-full";
 }
 
 const SERVICE_INPUT = "serviceName";
@@ -73,9 +75,10 @@ const installCommand = (opts: DbQuickInstallOptions, withDbm: boolean) => {
   const dbmFlags = withDbm
     ? ` \\\n  --dbm${opts.dbmLogPath !== undefined ? `{flag:${opts.dbmLogPath.id ?? "logpath"}}` : ""}`
     : "";
+  const sslFlag = opts.sslmode ? ` \\\n  --sslmode=${opts.sslmode}` : "";
   return `curl -fsSLo o2-db-install.sh ${SCRIPT_BASE}/install.sh && \\
 O2_ACCESS_KEY={token} sudo --preserve-env=O2_ACCESS_KEY bash o2-db-install.sh \\
-  --db=${opts.db}${userFlags} \\
+  --db=${opts.db}${userFlags}${sslFlag} \\
   --o2-url={url} \\
   --org-id={org}${dbmFlags}`;
 };

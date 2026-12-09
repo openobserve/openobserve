@@ -2072,6 +2072,12 @@ describe("SetupCardRenderer — step links", () => {
         links: [
           { id: "activity", label: "Activity", to: "/infra/databases/activity" },
           { id: "blocking", label: "Blocked queries", to: "/infra/databases/blocking" },
+          {
+            id: "filtered",
+            label: "Filtered",
+            to: "/infra/databases/activity",
+            query: { db_system: "mysql", org_identifier: "spoofed" },
+          },
         ],
       },
       {
@@ -2098,6 +2104,7 @@ describe("SetupCardRenderer — step links", () => {
     expect(links.map((l) => l.attributes("data-test"))).toEqual([
       "ai-step-link-activity",
       "ai-step-link-blocking",
+      "ai-step-link-filtered",
     ]);
     expect(links[0].text()).toContain("Activity");
     expect(links[0].attributes("title")).toBe("Activity");
@@ -2117,6 +2124,17 @@ describe("SetupCardRenderer — step links", () => {
     expect(push).toHaveBeenCalledWith({
       path: "/infra/databases/blocking",
       query: { org_identifier: "acme" },
+    });
+  });
+
+  it("merges the link's own query with the current org, and the org wins", async () => {
+    await router.push({ path: "/", query: { org_identifier: "acme", hosting: "rds" } });
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mountLinked();
+    await wrapper.find('[data-test="ai-step-link-filtered"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      path: "/infra/databases/activity",
+      query: { db_system: "mysql", org_identifier: "acme" },
     });
   });
 

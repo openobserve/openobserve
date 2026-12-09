@@ -600,18 +600,14 @@ describe("the role step", () => {
 });
 
 describe("what the rig proved is written where the user acts on it", () => {
-  it.each(LOG_TABS)(
-    "%s: the installer step says it needs SSL on the server, before the command",
-    (tab) => {
-      const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"))!;
-      expect(quick.descriptionKey).toBe("dbmSources.pgQuickInstallSslDesc");
-    },
-  );
-
-  it("keeps the shared installer description where the card itself connects with SSL", () => {
-    for (const tab of NETWORK_TABS) {
-      const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"));
-      if (quick) expect(quick.descriptionKey).toBe("ingestion.setupCard.dbQuickInstallDesc");
+  it.each(TABS)("%s: the installer connects with the tab's own sslmode", (tab) => {
+    const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"));
+    if (!quick) return;
+    expect(quick.descriptionKey).toBe("ingestion.setupCard.dbQuickInstallDesc");
+    const mode = LOG_TABS.includes(tab) ? "disable" : "require";
+    for (const v of variants(quick)) {
+      expect(v.code.raw).toContain(`--sslmode=${mode}`);
+      expect(v.code.raw).not.toContain(`--sslmode=${mode === "disable" ? "require" : "disable"}`);
     }
   });
 
