@@ -59,3 +59,20 @@ fn scheduler_config() -> worker::SchedulerConfig {
         keep_alive_interval_secs,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_lease_survives_a_missed_renewal() {
+        let cfg = scheduler_config();
+        let interval = cfg.keep_alive_interval_secs as i64;
+        // One late or failed renewal must not let watch_timeout hand a running job to another node.
+        assert!(
+            cfg.alert_schedule_timeout >= 2 * interval,
+            "lease {}s, renewal every {interval}s",
+            cfg.alert_schedule_timeout
+        );
+    }
+}
