@@ -175,6 +175,22 @@ impl ErrorDenials {
                 .or(self.unattributed)
         })
     }
+
+    /// [`Self::hidden_error`] for an answer drawn only from `requested` objects, so their count
+    /// tells whether one is hidden; the caller keeps the names it moved into the check.
+    pub fn hidden_error_among(
+        &self,
+        readable: &Option<StreamSet>,
+        requested: usize,
+    ) -> Option<UnavailableReason> {
+        let readable = readable.as_ref()?;
+        let object = self
+            .objects
+            .iter()
+            .find(|(object, _)| !readable.contains(*object))
+            .map(|(_, reason)| *reason);
+        object.or(self.unattributed.filter(|_| readable.len() < requested))
+    }
 }
 
 /// Folds a unit that holds only when every part does: a deny decides it, even after an error.

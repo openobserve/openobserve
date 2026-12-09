@@ -1875,19 +1875,6 @@ pub async fn readable_related_streams(
     Ok(keep_related_streams(streams, readable))
 }
 
-/// The `origin/main` [`readable_related_streams`]: an errored check denies. [no-fail]
-#[cfg(any(feature = "enterprise", test))]
-pub async fn legacy_readable_related_streams(
-    checker: &dyn StreamAccessChecker,
-    user_id: &str,
-    org_id: &str,
-    streams: RelatedStreams,
-) -> RelatedStreams {
-    let wanted = related_stream_set(&streams);
-    let readable = list::legacy_readable_streams(checker, user_id, org_id, wanted).await;
-    keep_related_streams(streams, readable)
-}
-
 /// Keeps the services with a stream the user can read, each listing only those streams.
 #[cfg(any(feature = "enterprise", test))]
 pub async fn readable_service_records(
@@ -3745,7 +3732,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn on_mode_service_lists_fail_whole_on_a_failed_answer_and_off_mode_drops_rows() {
+    async fn service_lists_fail_whole_on_a_failed_answer_in_on_and_off_mode() {
         use list::{ListMode, UnavailableReason};
 
         let fake = FakeStreamChecker::default();
@@ -3790,15 +3777,15 @@ mod tests {
 
         fake.set_list_mode(user, ListMode::Off);
         fake.fail_stream_read_once(user, "l1");
-        let dropped = within_budget(
+        let failed = within_budget(
             3,
             readable_service_records(&fake, SITE, user, "o1", records()),
         )
-        .await
-        .unwrap();
-        assert!(
-            dropped.is_empty(),
-            "off keeps today's deny on a failed Check"
+        .await;
+        assert_eq!(
+            failed.unwrap_err().reason,
+            UnavailableReason::Timeout,
+            "off answers a failed Check as an outage, not a deny"
         );
     }
 
