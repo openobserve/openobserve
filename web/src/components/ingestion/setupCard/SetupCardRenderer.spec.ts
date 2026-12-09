@@ -29,6 +29,7 @@ import { SETUP_STEPS_HOST } from "./stepsHost";
 import { SETUP_CARD_ONBOARDING, type RichCardContent, type SetupCardPresets } from "./types";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
+import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import linuxCard from "./content/linux";
@@ -1254,7 +1255,7 @@ describe("SetupCardRenderer — setup modes", () => {
     );
   });
 
-  it("drives the Postgres card: installer by default, DBM variant adds --dbm and the log path", async () => {
+  it("drives the Postgres card: installer with --dbm by default, the Metrics variant drops it and the log path", async () => {
     const PG_SUBS = { ...SUBS, token: "dGVzdEB0b2tlbg==" };
     wrapper = mount(SetupCardRenderer, {
       props: { content: postgresCard(PG_SUBS, gt), subs: PG_SUBS },
@@ -1262,21 +1263,29 @@ describe("SetupCardRenderer — setup modes", () => {
       attachTo: document.body,
     });
     expect(stepIds()).not.toContain("install");
-    expect(stepIds()).not.toContain("dbm-configure");
-    expect(stepIds().slice(0, 3)).toEqual(["prepare", "quick-install", "verify"]);
+    expect(stepIds()).toEqual([
+      "prepare",
+      "params",
+      "dbm-auto-explain",
+      "check",
+      "quick-install",
+      "verify",
+      "verify-dbm",
+    ]);
     const quick = () => wrapper.find('[data-test="ai-step-quick-install"]');
     const code = () => quick().findComponent(OCodeBlock);
     expect(code().props("code")).toContain("--db=postgres");
-    expect(code().props("code")).not.toContain("--dbm");
-    // Shown masked; the raw token is only in the copied text.
-    expect(code().props("codeMasked")).not.toContain(PG_SUBS.token);
-    expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(false);
-
-    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "metrics-dbm");
-    await flushPromises();
     expect(code().props("code")).toContain("--dbm");
     expect(code().props("code")).toContain("--log-path='/var/log/postgresql/postgresql*.log'");
     expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(true);
+    // Shown masked; the raw token is only in the copied text.
+    expect(code().props("codeMasked")).not.toContain(PG_SUBS.token);
+
+    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "metrics");
+    await flushPromises();
+    expect(code().props("code")).not.toContain("--dbm");
+    expect(code().props("code")).not.toContain("--log-path");
+    expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(false);
 
     // Typed values are quoted and sanitised as the script will; a cleared field drops its flag.
     await quick().find('[data-test="ai-input-serviceName"] input').setValue("Prod DB");
@@ -1294,18 +1303,370 @@ describe("SetupCardRenderer — setup modes", () => {
     expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(false);
     expect(stepIds()).toEqual([
       "prepare",
+      "params",
+      "dbm-auto-explain",
+      "check",
       "install",
       "configure",
       "run",
+      "run-service",
       "verify",
-      "dbm-grant",
-      "dbm-logging",
-      "dbm-logging-verify",
-      "dbm-auto-explain",
-      "dbm-configure",
-      "dbm-run",
       "verify-dbm",
     ]);
+  });
+});
+
+describe("SetupCardRenderer — hosting tabs", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const HOSTED: RichCardContent = {
+    provider: { id: "demo-pg", name: "Demo PG", tagline: "A demo.", logo: "", tone: "#000" },
+    hostings: [
+      {
+        id: "self",
+        label: "Self-hosted",
+        description: "You own the server.",
+        coverage: [
+          { id: "metrics", label: "Metrics", state: "yes" },
+          { id: "deadlocks", label: "Deadlocks", state: "yes" },
+        ],
+      },
+      {
+        id: "rds",
+        label: "Amazon RDS",
+        icon: "/rds.png",
+        description: "No log file to tail.",
+        coverage: [
+          { id: "metrics", label: "Metrics", state: "yes" },
+          { id: "deadlocks", label: "Deadlocks", state: "no", why: "needs the server log file" },
+          { id: "plans", label: "Executed plans", state: "optional", why: "through a pipeline" },
+        ],
+      },
+    ],
+    setupModes: [
+      { id: "auto", label: "Automatic" },
+      { id: "manual", label: "Manual" },
+    ],
+    steps: [
+      {
+        id: "grant",
+        title: "Grant",
+        completeOn: "copy",
+        code: { lang: "sql", raw: "GRANT pg_monitor TO o2" },
+      },
+      {
+        id: "logging",
+        hostings: ["self"],
+        title: "Logging",
+        completeOn: "copy",
+        code: { lang: "ini", raw: "logging_collector = on" },
+      },
+      {
+        id: "param-group",
+        hostings: ["rds"],
+        title: "Parameter group",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "aws rds modify-db-parameter-group" },
+      },
+      {
+        id: "quick",
+        mode: "auto",
+        title: "Quick install",
+        completeOn: "copy",
+        variants: [
+          { id: "linux", label: "Linux", code: { lang: "bash", raw: "install --linux" } },
+          { id: "docker", label: "Docker", code: { lang: "bash", raw: "docker run" } },
+        ],
+        variantGroup: "os",
+      },
+      {
+        id: "run",
+        mode: "manual",
+        title: "Run",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "run" },
+      },
+      { id: "verify", title: "Verify", completeOn: "detect", detectionAnchor: true },
+    ],
+    detect: { streamType: "metrics", match: "keyword", streamName: "demo", filter: "" },
+    extras: {
+      advanced: { label: "Helm", hostings: ["self"], code: { lang: "bash", raw: "helm install" } },
+      uninstall: { label: "Uninstall", hostings: ["rds"], code: { lang: "bash", raw: "rm" } },
+    },
+  };
+
+  const stepIds = () =>
+    wrapper
+      .findAllComponents(OStep)
+      .map((s) => String(s.vm.$attrs["data-test"]).replace("ai-step-", ""));
+  const pickHosting = async (id: string) => {
+    await wrapper
+      .find(`[data-test="setup-card-hosting-${id}"]`)
+      .trigger("mousedown", { button: 0 });
+    await flushPromises();
+  };
+  const pickMode = async (id: string) => {
+    wrapper
+      .find('[data-test="ai-setup-mode-tabs"]')
+      .findComponent(OToggleGroup)
+      .vm.$emit("update:modelValue", id);
+    await flushPromises();
+  };
+  const copyStep = async (id: string) => {
+    wrapper.find(`[data-test="ai-step-${id}"]`).findComponent(OCodeBlock).vm.$emit("copy", {});
+    await flushPromises();
+  };
+  const activeStep = () => wrapper.findComponent(OStepper).props("modelValue");
+  const description = () => wrapper.find('[data-test="setup-card-hosting-desc"]');
+
+  it("renders no tab bar and ignores step hostings on a card without hostings", () => {
+    wrapper = mountCard({ ...HOSTED, hostings: undefined });
+    expect(wrapper.find('[data-test="setup-card-hosting-tabs"]').exists()).toBe(false);
+    expect(stepIds()).toEqual(["grant", "logging", "param-group", "quick", "verify"]);
+  });
+
+  it("shows the selected tab's coverage as chips that carry their state and reason", async () => {
+    wrapper = mountCard(HOSTED);
+    const chips = () => wrapper.findAll('[data-test^="setup-card-coverage-"]');
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(true);
+    expect(chips().map((c) => c.attributes("data-state"))).toEqual(["yes", "yes"]);
+    expect(chips()[1].text()).toBe("✓ Deadlocks");
+
+    await pickHosting("rds");
+    expect(chips().map((c) => c.attributes("data-state"))).toEqual(["yes", "no", "optional"]);
+    expect(chips()[1].text()).toBe("✗ Deadlocks");
+    expect(chips()[1].attributes("title")).toBe("needs the server log file");
+    expect(chips()[2].text()).toBe("Executed plans · optional");
+    expect(chips()[2].attributes("title")).toBe("through a pipeline");
+  });
+
+  it("renders no coverage row for a tab that declares none", () => {
+    wrapper = mountCard({
+      ...HOSTED,
+      hostings: HOSTED.hostings!.map((h) => ({ ...h, coverage: undefined })),
+    });
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(false);
+  });
+
+  it("opens on the first tab, shows its description, and filters steps by hosting and mode", async () => {
+    wrapper = mountCard(HOSTED);
+    const bar = wrapper.find('[data-test="setup-card-hosting-tabs"]');
+    expect(bar.text()).toContain("Where does your database run?");
+    expect(bar.find('[data-test="setup-card-hosting-rds"] img').attributes("src")).toBe("/rds.png");
+    expect(description().text()).toBe("You own the server.");
+    expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+
+    await pickHosting("rds");
+    expect(description().text()).toBe("No log file to tail.");
+    expect(stepIds()).toEqual(["grant", "param-group", "quick", "verify"]);
+    await pickMode("manual");
+    expect(stepIds()).toEqual(["grant", "param-group", "run", "verify"]);
+  });
+
+  it("counts only the selected tab's steps toward completion and the active step", async () => {
+    wrapper = mountCard(HOSTED);
+    await copyStep("grant");
+    await copyStep("logging");
+    expect(activeStep()).toBe(3);
+    // The RDS tab has its own second step, still undone; the copied grant step stays done.
+    await pickHosting("rds");
+    expect(activeStep()).toBe(2);
+    await copyStep("param-group");
+    await copyStep("quick");
+    expect(activeStep()).toBe(4);
+  });
+
+  it("keeps the chosen variant across tabs", async () => {
+    wrapper = mountCard(HOSTED);
+    const quick = () => wrapper.find('[data-test="ai-step-quick"]');
+    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "docker");
+    await flushPromises();
+    expect(quick().findComponent(OCodeBlock).props("code")).toBe("docker run");
+    await pickHosting("rds");
+    expect(quick().findComponent(OCodeBlock).props("code")).toBe("docker run");
+  });
+
+  it("scopes the advanced and uninstall sections to their hostings", async () => {
+    wrapper = mountCard(HOSTED);
+    expect(wrapper.find('[data-test="ai-advanced-accordion"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(false);
+    await pickHosting("rds");
+    expect(wrapper.find('[data-test="ai-advanced-accordion"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(true);
+  });
+
+  it("emits hosting-change with the tab id, once per switch", async () => {
+    wrapper = mountCard(HOSTED);
+    await pickHosting("rds");
+    await pickHosting("rds");
+    expect(wrapper.emitted("hosting-change")).toEqual([["rds"]]);
+  });
+
+  it("hides the mode toggle and shows the manual path on a tab with no automatic step", async () => {
+    wrapper = mountCard({
+      ...HOSTED,
+      steps: HOSTED.steps.map((s) => (s.id === "quick" ? { ...s, hostings: ["self"] } : s)),
+    });
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(true);
+    await pickHosting("rds");
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(false);
+    expect(stepIds()).toEqual(["grant", "param-group", "run", "verify"]);
+    // Back on a tab with an installer, the user's earlier choice (automatic) is restored.
+    await pickHosting("self");
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(true);
+    expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+  });
+
+  it("opens the tab a ?hosting= query names, and the first tab for an unknown one", async () => {
+    await router.push({ path: "/", query: { hosting: "rds" } });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("param-group");
+    wrapper.unmount();
+
+    await router.push({ path: "/", query: { hosting: "nope" } });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("logging");
+  });
+
+  describe("machine picker", () => {
+    const MACHINES: RichCardContent = {
+      ...HOSTED,
+      hostings: [
+        { ...HOSTED.hostings![0], placementHint: "Usually the database server itself." },
+        {
+          ...HOSTED.hostings![1],
+          placementHint: "A VM in the same VPC.",
+          defaultMachine: "docker",
+        },
+      ],
+      machines: [
+        { id: "linux", label: "Linux", icon: "/linux.png" },
+        { id: "docker", label: "Docker", modes: ["manual"] },
+      ],
+      steps: HOSTED.steps.map((s) =>
+        s.id === "run"
+          ? {
+              ...s,
+              variantGroup: "os",
+              variants: [
+                { id: "linux", label: "Linux", code: { lang: "bash", raw: "run --linux" } },
+                { id: "docker", label: "Docker", code: { lang: "bash", raw: "docker run app" } },
+              ],
+            }
+          : s,
+      ),
+    };
+    const picker = () => wrapper.find('[data-test="setup-card-machines"]');
+    const pickMachine = (id: string) =>
+      picker().findComponent(OToggleGroup).vm.$emit("update:modelValue", id);
+    const hint = () => wrapper.find('[data-test="setup-card-placement-hint"]');
+    const modeItem = (id: string) =>
+      wrapper
+        .find('[data-test="ai-setup-mode-tabs"]')
+        .findAllComponents(OToggleGroupItem)
+        .find((c) => c.props("value") === id)!;
+    const stepCode = (id: string) =>
+      wrapper.find(`[data-test="ai-step-${id}"]`).findComponent(OCodeBlock).props("code");
+
+    it("renders the picker with the tab's placement hint and leaves a card without machines alone", () => {
+      wrapper = mountCard(HOSTED);
+      expect(picker().exists()).toBe(false);
+      wrapper.unmount();
+
+      wrapper = mountCard(MACHINES);
+      expect(picker().text()).toContain("Where will the collector run?");
+      expect(picker().find('[data-test="setup-card-machine-linux"] img').attributes("src")).toBe(
+        "/linux.png",
+      );
+      expect(hint().text()).toBe("Usually the database server itself.");
+    });
+
+    it("drives the grouped steps' code and hides their own toggle", async () => {
+      wrapper = mountCard(MACHINES);
+      await pickMode("manual");
+      const run = () => wrapper.find('[data-test="ai-step-run"]');
+      expect(run().find('[data-test="ai-variant-tabs"]').exists()).toBe(false);
+      expect(stepCode("run")).toBe("run --linux");
+      pickMachine("docker");
+      await flushPromises();
+      expect(stepCode("run")).toBe("docker run app");
+    });
+
+    it("disables the installer path for a manual-only machine and switches to the manual steps", async () => {
+      wrapper = mountCard(MACHINES);
+      expect(stepIds()).toContain("quick");
+      expect(modeItem("auto").props("disabled")).toBe(false);
+      pickMachine("docker");
+      await flushPromises();
+      expect(modeItem("auto").props("disabled")).toBe(true);
+      expect(wrapper.find('[data-test="ai-setup-mode-reason"]').text()).toContain(
+        "one-command installer needs a Linux or macOS host",
+      );
+      expect(stepIds()).toEqual(["grant", "logging", "run", "verify"]);
+      // Back on a machine that supports it, the user's earlier choice (automatic) returns.
+      pickMachine("linux");
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-setup-mode-reason"]').exists()).toBe(false);
+      expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+    });
+
+    it("applies a tab's default machine every time the tab opens, even after an explicit pick", async () => {
+      wrapper = mountCard(MACHINES);
+      await pickMode("manual");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("docker run app");
+      expect(hint().text()).toBe("A VM in the same VPC.");
+      pickMachine("linux");
+      await flushPromises();
+      expect(stepCode("run")).toBe("run --linux");
+      // No default on the first tab, so the explicit pick travels with the user.
+      await pickHosting("self");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("docker run app");
+    });
+
+    const SUBSET: RichCardContent = {
+      ...MACHINES,
+      hostings: [
+        { ...MACHINES.hostings![0], machines: ["docker", "linux"] },
+        { ...MACHINES.hostings![1], defaultMachine: undefined, machines: ["linux"] },
+      ],
+      machines: [...MACHINES.machines!, { id: "k8s", label: "Kubernetes" }],
+    };
+    const pickerIds = () =>
+      picker()
+        .findAllComponents(OToggleGroupItem)
+        .map((c) => c.props("value"));
+
+    it("renders only the tab's machines, in the tab's order, and opens on the first of them", async () => {
+      wrapper = mountCard(SUBSET);
+      expect(pickerIds()).toEqual(["docker", "linux"]);
+      await pickMode("manual");
+      expect(stepCode("run")).toBe("docker run app");
+      await pickHosting("rds");
+      expect(pickerIds()).toEqual(["linux"]);
+    });
+
+    it("keeps the current machine across tabs that offer it and falls back to the tab's first when not", async () => {
+      wrapper = mountCard(SUBSET);
+      await pickMode("manual");
+      pickMachine("linux");
+      await flushPromises();
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("self");
+      pickMachine("docker");
+      await flushPromises();
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("run --linux");
+    });
   });
 });
 
@@ -1559,5 +1920,190 @@ describe("SetupCardRenderer — requireAll gating (VMware install step)", () => 
     expect(warning().exists()).toBe(false);
     const code = step().findComponent(OCodeBlock).props("code");
     expect(code).toContain("--vcenter 'https://vc.example.com' --username 'ro@vsphere.local'");
+  });
+});
+
+describe("SetupCardRenderer — step sections", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const SECTIONED: RichCardContent = {
+    provider: { id: "demo-sections", name: "Demo", tagline: "A demo.", logo: "", tone: "#000" },
+    hostings: [
+      { id: "self", label: "Self-hosted" },
+      { id: "azure", label: "Azure" },
+    ],
+    setupModes: [
+      { id: "auto", label: "Automatic" },
+      { id: "manual", label: "Manual" },
+    ],
+    steps: [
+      { id: "role", section: "Prepare", completeOn: "copy", code: { lang: "sql", raw: "GRANT" } },
+      { id: "params", section: "Prepare", completeOn: "copy", code: { lang: "ini", raw: "x=1" } },
+      {
+        id: "quick",
+        section: "Collector",
+        mode: "auto",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "install" },
+      },
+      {
+        id: "run",
+        section: "Collector",
+        mode: "manual",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "run" },
+      },
+      {
+        id: "pipeline",
+        section: "Azure pipeline",
+        hostings: ["azure"],
+        completeOn: "copy",
+        code: { lang: "bash", raw: "az deployment" },
+      },
+      { id: "verify", section: "Verify", completeOn: "detect", detectionAnchor: true },
+    ],
+    detect: { streamType: "metrics", match: "keyword", streamName: "demo", filter: "" },
+  };
+
+  const mountSectioned = (content: RichCardContent = SECTIONED) =>
+    mount(SetupCardRenderer, {
+      props: { content, subs: SUBS },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+  const dividers = () =>
+    wrapper.findAll('[data-test^="ai-step-section-"]').map((d) => d.attributes("data-test"));
+  const pickMode = async (id: string) => {
+    wrapper
+      .find('[data-test="ai-setup-mode-tabs"]')
+      .findComponent(OToggleGroup)
+      .vm.$emit("update:modelValue", id);
+    await flushPromises();
+  };
+
+  it("shows one divider per run of equal sections among the visible steps", () => {
+    wrapper = mountSectioned();
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-quick",
+      "ai-step-section-verify",
+    ]);
+    expect(wrapper.find('[data-test="ai-step-section-quick"]').text()).toContain("Collector");
+  });
+
+  it("re-derives the dividers when the tab or the mode changes which steps are visible", async () => {
+    wrapper = mountSectioned();
+    await wrapper.find('[data-test="setup-card-hosting-azure"]').trigger("mousedown");
+    await flushPromises();
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-quick",
+      "ai-step-section-pipeline",
+      "ai-step-section-verify",
+    ]);
+    await pickMode("manual");
+    expect(dividers()).toEqual([
+      "ai-step-section-role",
+      "ai-step-section-run",
+      "ai-step-section-pipeline",
+      "ai-step-section-verify",
+    ]);
+  });
+
+  it("renders no divider on a card whose steps declare no section", () => {
+    const plain: RichCardContent = {
+      ...SECTIONED,
+      steps: SECTIONED.steps.map(({ section: _section, ...s }) => s),
+    };
+    wrapper = mountSectioned(plain);
+    expect(dividers()).toEqual([]);
+  });
+});
+
+describe("SetupCardRenderer — step links", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    vi.restoreAllMocks();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const LINKED: RichCardContent = {
+    provider: { id: "demo-links", name: "Demo", tagline: "A demo.", logo: "", tone: "#000" },
+    steps: [
+      { id: "plain", title: "Plain", completeOn: "copy", code: { lang: "sh", raw: "echo" } },
+      {
+        id: "verify",
+        title: "Verify",
+        completeOn: "copy",
+        code: { lang: "sh", raw: "echo" },
+        pills: ["Activity"],
+        links: [
+          { id: "activity", label: "Activity", to: "/infra/databases/activity" },
+          { id: "blocking", label: "Blocked queries", to: "/infra/databases/blocking" },
+        ],
+      },
+      {
+        id: "deploy",
+        title: "Deploy",
+        completeOn: "copy",
+        code: { lang: "sh", raw: "echo" },
+        links: [{ id: "portal", label: "Deploy to Azure", href: "https://portal.example/#create" }],
+      },
+    ],
+  };
+
+  const mountLinked = () =>
+    mount(SetupCardRenderer, {
+      props: { content: LINKED, subs: SUBS },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+
+  it("renders a link button per entry, ahead of inputs and code, and none on a step without links", () => {
+    wrapper = mountLinked();
+    const verify = wrapper.find('[data-test="ai-step-verify"]');
+    const links = verify.findAll('[data-test^="ai-step-link-"]');
+    expect(links.map((l) => l.attributes("data-test"))).toEqual([
+      "ai-step-link-activity",
+      "ai-step-link-blocking",
+    ]);
+    expect(links[0].text()).toContain("Activity");
+    expect(links[0].attributes("title")).toBe("Activity");
+    expect(wrapper.find('[data-test="ai-step-plain"] [data-test^="ai-step-link-"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("navigates to the link's path with only the org carried over from the query", async () => {
+    await router.push({
+      path: "/",
+      query: { org_identifier: "acme", hosting: "rds", port: "5432" },
+    });
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mountLinked();
+    await wrapper.find('[data-test="ai-step-link-blocking"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      path: "/infra/databases/blocking",
+      query: { org_identifier: "acme" },
+    });
+  });
+
+  it("renders an external link as a new-tab anchor and never routes for it", async () => {
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mountLinked();
+    const link = wrapper.find('[data-test="ai-step-link-portal"]');
+    expect(link.element.tagName).toBe("A");
+    expect(link.attributes("href")).toBe("https://portal.example/#create");
+    expect(link.attributes("target")).toBe("_blank");
+    expect(link.attributes("rel")).toBe("noopener");
+    await link.trigger("click");
+    expect(push).not.toHaveBeenCalled();
   });
 });

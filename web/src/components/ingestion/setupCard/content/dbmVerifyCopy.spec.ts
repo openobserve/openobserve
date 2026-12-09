@@ -42,7 +42,11 @@ import sqlServerCard from "./sqlServer";
 
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
 
-const setupCard = messages.ingestion.setupCard as Record<string, string>;
+// The Postgres-only strings ship in the lazily loaded dbmSources block; the rest stay under setupCard.
+const setupCard = { ...messages.ingestion.setupCard, ...messages.dbmSources } as Record<
+  string,
+  string
+>;
 
 /**
  * Every step of a card. `steps` is top-level on RichCardContent; a card may
@@ -168,6 +172,7 @@ describe("the verify copy stays consistent with the shipped recipes", () => {
       "dbmVerifyBlockingDesc",
       "dbmVerifyFullNoSampleTextDesc",
       "dbmVerifyFullPlainPlansDesc",
+      "dbmVerifyNetworkDesc",
     ]) {
       expect(setupCard[key], `${key} names the wrong nav path`).not.toContain("Traces → Databases");
       expect(setupCard[key]).toContain("Infra → Databases");
