@@ -460,32 +460,6 @@ pub async fn search_partition(
     Ok(resp)
 }
 
-/// Keeps the streaming plan only if the id is still cached after its registration; otherwise
-/// `resp` stays the single whole-window partition, since followers cannot find a missing id.
-fn admit_streaming_plan(
-    cache: &streaming_aggs_exec::registry::StreamingAggsCache,
-    resp: &mut search::SearchPartitionResponse,
-    streaming_id: String,
-    strategy: &StreamingAggsPartitionStrategy,
-    user_id: Option<&str>,
-) {
-    cache
-        .id_cache
-        .set_owner(&streaming_id, user_id.map(str::to_string));
-    if !cache.id_cache.exists(&streaming_id) {
-        log::warn!(
-            "[trace_id {}] search_partition: return single partition because streaming_id {streaming_id} is not in the aggregation cache after registration",
-            resp.trace_id
-        );
-        cache.remove(&streaming_id);
-        return;
-    }
-    resp.streaming_output = true;
-    resp.streaming_aggs = true;
-    resp.partitions = strategy.to_time_partitions(resp.order_by);
-    resp.streaming_id = Some(streaming_id);
-}
-
 #[cfg(feature = "enterprise")]
 pub async fn query_status() -> Result<search::QueryStatusResponse, Error> {
     // get nodes from cluster
@@ -992,6 +966,32 @@ fn search_blocked_message(license_id: Option<&str>) -> String {
     }
 }
 
+/// Keeps the streaming plan only if the id is still cached after its registration; otherwise
+/// `resp` stays the single whole-window partition, since followers cannot find a missing id.
+fn admit_streaming_plan(
+    cache: &streaming_aggs_exec::registry::StreamingAggsCache,
+    resp: &mut search::SearchPartitionResponse,
+    streaming_id: String,
+    strategy: &StreamingAggsPartitionStrategy,
+    user_id: Option<&str>,
+) {
+    cache
+        .id_cache
+        .set_owner(&streaming_id, user_id.map(str::to_string));
+    if !cache.id_cache.exists(&streaming_id) {
+        log::warn!(
+            "[trace_id {}] search_partition: return single partition because streaming_id {streaming_id} is not in the aggregation cache after registration",
+            resp.trace_id
+        );
+        cache.remove(&streaming_id);
+        return;
+    }
+    resp.streaming_output = true;
+    resp.streaming_aggs = true;
+    resp.partitions = strategy.to_time_partitions(resp.order_by);
+    resp.streaming_id = Some(streaming_id);
+}
+
 fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
     (!value.is_null()).then(|| config::utils::flatten::flatten(value).unwrap())
 }
@@ -1464,7 +1464,6 @@ mod tests {
         }
     }
 
-    // Runs the same registration steps as `prepare_streaming_aggregate`, then the admission.
     fn register_and_admit(
         cache: &streaming_aggs_exec::registry::StreamingAggsCache,
         id: &str,
