@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("queries.byUser") }}
       </OToggleGroupItem>
     </OToggleGroup>
-    <div class="w-38 shrink-0">
+    <div class="w-34 shrink-0">
       <OSelect
         :model-value="field"
         :options="fieldOptions"
@@ -66,34 +66,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OInput>
     </div>
-    <OSelect
-      v-model="sources"
-      :options="sourceOptions"
-      multiple
-      clearable
-      chips-in-option-order
-      :searchable="false"
-      :max-visible-chips="1"
-      size="sm"
-      width="sm"
-      :placeholder="t('queries.allSources')"
-      :aria-label="t('queries.source')"
-      data-test="running-queries-source-filter"
+    <div
+      class="order-last flex min-w-0 basis-full items-center gap-2"
+      data-test="running-queries-filter-row"
     >
-      <template #icon-left><OIcon name="filter-list" size="sm" /></template>
-    </OSelect>
-    <OStatStrip
-      :items="stateStats"
-      compact
-      selectable
-      multiple
-      :row="false"
-      :selected-keys="states"
-      default-key="total"
-      class="max-md:order-last"
-      data-test="running-queries-state-filter"
-      @update:selected-keys="states = $event as QueryStateKey[]"
-    />
+      <OSelect
+        v-model="sources"
+        :options="sourceOptions"
+        multiple
+        clearable
+        chips-in-option-order
+        :searchable="false"
+        :max-visible-chips="1"
+        size="sm"
+        width="sm"
+        :placeholder="t('queries.allSources')"
+        :aria-label="t('queries.source')"
+        data-test="running-queries-source-filter"
+      >
+        <template #icon-left><OIcon name="filter-list" size="sm" /></template>
+      </OSelect>
+      <!-- The strip reorders itself (order-last) when it does not fit; its own box keeps it after the source select. -->
+      <div class="min-w-0 flex-1">
+        <OStatStrip
+          :items="stateStats"
+          compact
+          selectable
+          multiple
+          :row="false"
+          :selected-keys="states"
+          default-key="total"
+          data-test="running-queries-state-filter"
+          @update:selected-keys="states = $event as QueryStateKey[]"
+        />
+      </div>
+    </div>
   </div>
 </template>
 
