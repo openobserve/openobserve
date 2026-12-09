@@ -11464,6 +11464,7 @@ dependencies = [
  "rand 0.10.4",
  "rayon",
  "search",
+ "serde",
  "serde_json",
  "sqlparser",
  "tokio",

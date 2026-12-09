@@ -282,7 +282,7 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
     ),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(|\bpatterns::extract\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bcollect::search(?:_multi)?\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
 const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition|search_partition_multi)(?:\s+as\s+(\w+))?\b[^;]*;";
@@ -296,7 +296,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/alerts/history_summary.rs", "get_alert_history_summary", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/dashboards/reports_history.rs", "run_search", Caller::Exempt("the org's own report run history; its route stays open")),
     ("api/management/src/request/db_monitoring/service/common.rs", "run_events_search", Caller::Routed("db_monitoring::handler::")),
-    ("api/management/src/request/db_monitoring/service/common.rs", "stats_search_once", Caller::Routed("db_monitoring::handler::")),
+    ("api/management/src/request/db_monitoring/service/common.rs", "run_stats_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/db_monitoring/service/instance_metrics.rs", "run_metrics_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/gen_ai_health.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
@@ -316,7 +316,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/search/src/search/mod.rs", "search", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_history", Caller::InHandler),
     ("api/search/src/search/mod.rs", "search_partition", Caller::InHandler),
-    ("api/search/src/search/mod.rs", "values_inner", Caller::InHandler),
+    ("api/search/src/search/mod.rs", "values", Caller::InHandler),
     ("api/search/src/search/multi_streams.rs", "_search_partition_multi", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/multi_streams.rs", "search_multi", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/multi_streams.rs", "search_multi_stream", Caller::Routed("search::multi_streams::")),
@@ -377,7 +377,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
 
 /// How a search call site is licence-gated.
 enum Caller {
-    /// The file calls `check_search_allowed` itself.
+    /// The file calls `check_search_allowed` itself, or through `authorize` or `prepare_search`.
     InHandler,
     /// The file serves handlers under this prefix, which sit in the gated group.
     Routed(&'static str),
@@ -710,7 +710,9 @@ fn every_search_call_site_is_classified() {
                 let text = caller_source(file);
                 assert!(
                     text.contains("check_search_allowed(")
-                        || text.contains("check_org_search_allowed("),
+                        || text.contains("check_org_search_allowed(")
+                        || text.contains("context::authorize(")
+                        || text.contains("context::prepare_search("),
                     "{file}"
                 )
             }
