@@ -72,4 +72,25 @@ describe("resolveModelVendorLogo", () => {
     }
     expect(logo.startsWith("data:")).toBe(true);
   });
+
+  // One model per vendor rule: the logo glob is limited to these slugs, so a
+  // rule whose folder is missing from the glob would silently lose its logo.
+  const oneModelPerRule: Array<[string, string]> = [
+    ["gpt-4o", "openai"],
+    ["claude-3-5-sonnet", "anthropic"],
+    ["gemini-1.5-pro", "gemini"],
+    ["mistral-large", "mistral"],
+    ["llama-3-70b", "litellm"],
+    ["command-r-plus", "openrouter"],
+  ];
+
+  it.each(oneModelPerRule)("returns a data: URI for %s (%s) in light and dark", (model, slug) => {
+    expect(modelVendorSlug(model)).toBe(slug);
+    if (resolveModelVendorLogo("gpt-4o") === "") return; // assets not fetched here
+    for (const darkVariant of [false, true]) {
+      const logo = resolveModelVendorLogo(model, darkVariant);
+      expect(logo.startsWith("data:image/")).toBe(true);
+      expect(logo.length).toBeGreaterThan("data:image/".length);
+    }
+  });
 });
