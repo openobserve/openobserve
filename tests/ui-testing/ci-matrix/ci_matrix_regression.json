@@ -55,6 +55,8 @@
       "logs-17219-download-and-field-values.spec.js",
       "logs-17052-filter-bar.spec.js",
       "logs-17052-display-and-streams.spec.js",
+      "logs-17734-filter-builder-draft.spec.js",
+      "logs-17734-drilldown-sql-mode-toggle.spec.js",
       "logs-view-trace-from-row.spec.js",
       "logs-create-alert-from-logs.spec.js",
       "logs-multistream-base64-sql.spec.js",
