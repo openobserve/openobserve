@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     self_reporting::{protected_streams::is_read_protected_stream, usage::is_system_stream},
+    service_graph::PROCESSED_TIMESTAMP_STREAM,
     stream::StreamType,
 };
 
@@ -197,9 +198,10 @@ pub struct StreamSample {
 pub struct FieldStats {
     pub field: String,
     pub field_type: String,
-    /// Absent when the sampled files had no per-column sizes.
+    /// Absent without per-column sizes; not `compressed_bytes`, which `stream_volume` stores as a
+    /// float in the same stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compressed_bytes: Option<u64>,
+    pub column_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<f64>,
     /// Sampled rows where the field is null, missing or an empty string.
@@ -359,7 +361,9 @@ pub fn retention_too_short(stream_name: &str, data_retention: i64, default_days:
 
 /// Streams product features read without a saved object; the Advisor never lists or judges them.
 pub fn is_product_owned_stream(org_id: &str, stream_name: &str) -> bool {
-    is_system_stream(org_id, stream_name) || is_read_protected_stream(stream_name)
+    is_system_stream(org_id, stream_name)
+        || is_read_protected_stream(stream_name)
+        || stream_name == PROCESSED_TIMESTAMP_STREAM
 }
 
 #[cfg(test)]
@@ -410,6 +414,64 @@ mod tests {
     }
 
     #[test]
+    fn a_column_shared_by_two_fact_kinds_has_one_json_type() {
+        let rows = [
+            serde_json::to_value(RunSummary {
+                _timestamp: 1,
+                run_id: "r".into(),
+                region: "us".into(),
+                kind: FactKind::RunSummary,
+                streams_total: 1,
+                streams_failed: 0,
+                duration_ms: 1,
+                error: Some("e".into()),
+            }),
+            serde_json::to_value(RowHead::default()),
+            serde_json::to_value(StreamVolume::default()),
+            serde_json::to_value(FieldRefs {
+                field: "f".into(),
+                role: RefRole::Filter,
+                day: 1,
+                queries: 1,
+            }),
+            serde_json::to_value(ObjectRef {
+                object_kind: "dashboard".into(),
+                object_id: "d".into(),
+                object_name: "n".into(),
+                folder_id: "f".into(),
+                fields: "a".into(),
+                parsed: true,
+                stream_only: false,
+            }),
+            serde_json::to_value(StreamSample::default()),
+            serde_json::to_value(FieldStats {
+                column_bytes: Some(1),
+                share: Some(0.5),
+                ..Default::default()
+            }),
+            serde_json::to_value(SensitiveHits::default()),
+        ];
+        let json_type = |v: &serde_json::Value| match v {
+            serde_json::Value::Number(n) if n.is_f64() => "float",
+            serde_json::Value::Number(_) => "integer",
+            serde_json::Value::String(_) => "string",
+            serde_json::Value::Bool(_) => "bool",
+            other => panic!("unexpected {other}"),
+        };
+        let mut seen: std::collections::HashMap<String, &str> = Default::default();
+        for row in rows {
+            for (column, value) in row.unwrap().as_object().unwrap() {
+                let kind = json_type(value);
+                let first = *seen.entry(column.clone()).or_insert(kind);
+                assert_eq!(
+                    first, kind,
+                    "{column} is {first} in one kind and {kind} in another"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn advisor_streams_carry_the_reserved_prefix() {
         for s in STREAMS {
             assert!(s.starts_with("_o2_advisor_"), "{s}");
@@ -450,6 +512,7 @@ mod tests {
                 "triggers",
                 "_anomalies",
                 "_agent_signals",
+                PROCESSED_TIMESTAMP_STREAM,
             ] {
                 assert!(is_product_owned_stream(org, stream), "{org}/{stream}");
             }
@@ -468,7 +531,14 @@ mod tests {
 
     #[test]
     fn customer_streams_are_analysed() {
-        for stream in ["default", "k8s_logs", "o2_app", "_my_logs", "advisor_facts"] {
+        for stream in [
+            "default",
+            "k8s_logs",
+            "o2_app",
+            "_my_logs",
+            "advisor_facts",
+            "traces_service_graph_request_total",
+        ] {
             assert!(!is_product_owned_stream("acme", stream), "{stream}");
         }
     }

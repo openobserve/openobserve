@@ -68,6 +68,8 @@ impl CoreAdvisorPort {
 impl AdvisorPort for CoreAdvisorPort {
     async fn streams(&self, org: &str) -> Result<Vec<StreamEntry>, anyhow::Error> {
         let mut entries = Vec::new();
+        // Before the first load every stream looks empty; failing them keeps their last rows.
+        let stats_loaded = infra::cache::stats::is_loaded();
         for stream_type in ANALYSED_STREAM_TYPES {
             let mut names = crate::db::schema::list_streams_from_cache(org, stream_type).await;
             names.sort_unstable();
@@ -75,9 +77,13 @@ impl AdvisorPort for CoreAdvisorPort {
                 if is_product_owned_stream(org, &name) {
                     continue;
                 }
-                let inventory = inventory(org, &name, stream_type)
-                    .await
-                    .map_err(|e| e.to_string());
+                let inventory = if stats_loaded {
+                    inventory(org, &name, stream_type)
+                        .await
+                        .map_err(|e| e.to_string())
+                } else {
+                    Err("stream stats are not loaded yet on this node".to_string())
+                };
                 entries.push(StreamEntry {
                     stream_type,
                     name,
@@ -229,9 +235,9 @@ impl AdvisorPort for CoreAdvisorPort {
         file: &StoredFile,
         metadata: Arc<ParquetMetaData>,
         window: RowWindow,
-        estimate: usize,
     ) -> Result<SampledRows, anyhow::Error> {
-        let reservation = reserve_sample_memory(estimate).await?;
+        let cost = sample_io::window_cost(&metadata, window.row_group, window.offset, window.len);
+        let reservation = reserve_sample_memory(cost.memory_bytes).await?;
         let reader = stored(file);
         let fetched = reader.fetched.clone();
         let batch = sample_io::read_window(
@@ -274,21 +280,24 @@ pub fn sample_bytes_held() -> usize {
 }
 
 /// Waits for room in the node's sample memory; a window larger than the quota waits for all of it.
-async fn reserve_sample_memory(bytes: usize) -> Result<OwnedSemaphorePermit, anyhow::Error> {
+async fn reserve_sample_memory(bytes: u64) -> Result<OwnedSemaphorePermit, anyhow::Error> {
     let (semaphore, quota) = &*SAMPLE_MEMORY;
     if *quota == 0 {
         anyhow::bail!(
             "sampling is off on this node: ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE is 0"
         );
     }
+    let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
     let permits = u32::try_from(bytes.clamp(1, *quota)).unwrap_or(u32::MAX);
     Ok(semaphore.clone().acquire_many_owned(permits).await?)
 }
 
 fn stored(file: &StoredFile) -> sample_io::StoredFile {
     sample_io::StoredFile {
-        account: file.account.clone(),
-        key: file.key.clone(),
+        source: sample_io::ObjectStore {
+            account: file.account.clone(),
+            key: file.key.clone(),
+        },
         size: file.size,
         fetched: Arc::new(AtomicU64::new(0)),
     }

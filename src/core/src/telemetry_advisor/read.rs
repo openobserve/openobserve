@@ -593,7 +593,7 @@ pub fn field_views(
                 filtered,
                 grouped,
                 selected,
-                compressed_bytes: stats.and_then(|s| s.compressed_bytes),
+                compressed_bytes: stats.and_then(|s| s.column_bytes),
                 share: stats.and_then(|s| s.share),
                 empty_ratio: stats.map(|s| s.null_ratio),
                 avg_value_bytes: stats.map(|s| s.avg_value_bytes),
@@ -925,7 +925,7 @@ mod tests {
         let stats = |field: &str, bytes: u64, distinct: u64| FieldStats {
             field: field.into(),
             field_type: "Utf8".into(),
-            compressed_bytes: Some(bytes),
+            column_bytes: Some(bytes),
             share: Some(bytes as f64 / 100.0),
             null_ratio: 0.1,
             avg_value_bytes: 9.0,

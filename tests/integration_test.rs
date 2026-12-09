@@ -62,7 +62,7 @@ mod tests {
     use ingestion_common::IngestionResponse;
     use openobserve::migration;
     use openobserve_api_grpc::handler::grpc::{
-        auth::check_internal_auth,
+        auth::{check_ingest_auth, check_internal_auth},
         flight::FlightServiceImpl,
         request::{ingest::Ingester, logs::LogsServer},
     };
@@ -410,12 +410,24 @@ mod tests {
             .accept_compressed(CompressionEncoding::Gzip);
 
         log::info!("starting gRPC server at {}", gaddr);
+        // As in production: the ingest RPC also accepts a feature writer's own org token.
         tonic::transport::Server::builder()
-            .layer(tonic::service::InterceptorLayer::new(check_internal_auth))
-            .add_service(search_svc)
-            .add_service(flight_svc)
-            .add_service(logs_svc)
-            .add_service(ingest_svc)
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                search_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                flight_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                logs_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                ingest_svc,
+                check_ingest_auth,
+            ))
             .serve(gaddr)
             .await
             .expect("gRPC server init failed");
@@ -576,6 +588,7 @@ mod tests {
         // search
         e2e_search().await;
         e2e_search_around().await;
+        e2e_telemetry_advisor_reads_its_own_stream().await;
 
         // users
         e2e_post_user().await;
@@ -5451,6 +5464,58 @@ mod tests {
         )
         .await;
         assert!(status.is_success());
+    }
+
+    // Through the real search path: unit tests never left the process or hit the default row cap.
+    async fn e2e_telemetry_advisor_reads_its_own_stream() {
+        use config::meta::telemetry_advisor::FACTS_STREAM;
+        use openobserve_core::{
+            ingestion::feature_writer::{self, FeatureWriter, GrpcTransport},
+            telemetry_advisor::read_rows,
+        };
+
+        let org = "e2e";
+        let now = chrono::Utc::now().timestamp_micros();
+        let limit = config::get_config().limit.query_default_limit;
+        let rows: Vec<serde_json::Value> = (0..limit + 200)
+            .map(|i| json!({"_timestamp": now - i, "kind": "field_refs", "run_id": "e2e", "stream_name": format!("s{i}")}))
+            .collect();
+        let token = feature_writer::token(FeatureWriter::TelemetryAdvisor, org)
+            .await
+            .unwrap();
+        let body = serde_json::to_vec(&rows).unwrap();
+        // A new token reaches the ingester's cache a moment after it is made.
+        let mut written = Err(feature_writer::WriteError::NotReady(
+            FeatureWriter::TelemetryAdvisor,
+        ));
+        for _ in 0..40 {
+            written =
+                feature_writer::write(&GrpcTransport, &token, FACTS_STREAM, body.clone()).await;
+            if written.is_ok() {
+                break;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+        }
+        written.unwrap();
+        let sql = format!("SELECT stream_name FROM \"{FACTS_STREAM}\" WHERE run_id = 'e2e'");
+        let mut read = Vec::new();
+        for _ in 0..40 {
+            read = read_rows(
+                org,
+                FACTS_STREAM,
+                sql.clone(),
+                &["run_id"],
+                now - 3_600_000_000,
+                now + 1,
+            )
+            .await
+            .expect("the Advisor reads its own protected stream");
+            if read.len() == rows.len() {
+                break;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+        }
+        assert_eq!(read.len(), rows.len());
     }
 
     async fn e2e_list_users() {
