@@ -1248,7 +1248,7 @@ export interface OnCallTeamContext {
 export interface PairingCreated {
   code_id: string;
   pairing_code: string;
-  /** The verified pairing link the QR encodes. */
+  /** The QR payload `O2PAIR1 <server> <code>`, read only by the app's scanner. */
   qr_payload: string;
   /** Micros. */
   expires_at: number;
