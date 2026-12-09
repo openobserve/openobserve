@@ -616,7 +616,7 @@ async fn permitted_report_ids(
                 }
                 Err(e) => return Err(MetaHttpResponse::internal_error(e)),
             };
-        if !o2_openfga::authorizer::authz::is_allowed(
+        let answer = o2_openfga::authorizer::authz::try_is_allowed(
             org_id,
             user_id,
             "GET",
@@ -628,13 +628,15 @@ async fn permitted_report_ids(
             false,
         )
         .await
-        {
-            return Err(MetaHttpResponse::forbidden("Access denied to this report"));
-        }
+        .map_err(openobserve_core::authz::unavailable::AuthzUnavailable::from);
+        openobserve_core::authz::unavailable::require_permission(
+            answer,
+            "Access denied to this report",
+        )?;
         return Ok(None);
     }
     if matches!(role.as_str(), "admin" | "editor" | "viewer") {
-        if o2_openfga::authorizer::authz::is_allowed(
+        let answer = o2_openfga::authorizer::authz::try_is_allowed(
             org_id,
             user_id,
             "GET",
@@ -646,16 +648,18 @@ async fn permitted_report_ids(
             false,
         )
         .await
-        {
-            return Ok(None);
-        }
-        return Err(MetaHttpResponse::forbidden("Access denied to reports"));
+        .map_err(openobserve_core::authz::unavailable::AuthzUnavailable::from);
+        openobserve_core::authz::unavailable::require_permission(
+            answer,
+            "Access denied to reports",
+        )?;
+        return Ok(None);
     }
     // History is an authorization boundary independent of list visibility preferences.
     let permitted =
         o2_openfga::authorizer::authz::list_objects(user_id, "GET", "report", org_id, &role)
             .await
-            .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+            .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     let reports = if permitted.iter().any(|entry| {
         entry
             .strip_prefix("report:")

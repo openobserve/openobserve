@@ -292,7 +292,7 @@ pub(crate) async fn read_server_metrics_body(
             stream,
             required_stream_for(DbmVantage::Server),
         )
-        .await
+        .await?
         {
             return Err(unauthorized_response());
         }

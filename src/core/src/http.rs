@@ -23,6 +23,7 @@ use infra::errors;
 
 use crate::{
     alerts::alert::AlertError,
+    authz::unavailable::{self, unavailable_response},
     common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse},
     dashboards::{DashboardError, reports::ReportError},
     pipeline::db::PipelineError,
@@ -157,6 +158,9 @@ impl From<AlertError> for Response {
             AlertError::PermissionDenied | AlertError::UserNotFound => {
                 MetaHttpResponse::forbidden("Unauthorized access")
             }
+            AlertError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, *err)
+            }
         }
     }
 }
@@ -231,6 +235,9 @@ impl From<DashboardError> for Response {
             DashboardError::ListPermittedDashboardsError(err) => MetaHttpResponse::forbidden(err),
             DashboardError::UserNotFound => MetaHttpResponse::unauthorized("User not found"),
             DashboardError::PermissionDenied => MetaHttpResponse::forbidden("Permission denied"),
+            DashboardError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, err)
+            }
             DashboardError::PanelUnsupportedVersion => MetaHttpResponse::bad_request(
                 "Panel operations are only supported for v8 dashboards",
             ),
@@ -380,5 +387,21 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
+    }
+
+    #[test]
+    fn an_alert_or_dashboard_outage_is_a_503_and_a_deny_stays_a_403() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp: Response = AlertError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let resp: Response = AlertError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp: Response = DashboardError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let resp: Response = DashboardError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

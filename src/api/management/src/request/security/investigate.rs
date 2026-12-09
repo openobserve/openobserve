@@ -450,11 +450,10 @@ async fn guard(
     end_time: i64,
     plans: &[StreamPlan],
 ) -> Result<(), Response> {
-    if !super::security_allowed(org_id, user_id, "GET").await {
-        return Err(MetaHttpResponse::forbidden(
-            "Security investigation needs the Security permission",
-        ));
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        super::try_security_allowed(org_id, user_id, "GET").await,
+        "Security investigation needs the Security permission",
+    )?;
     if let Err(e) = SearchService::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }

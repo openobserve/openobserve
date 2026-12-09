@@ -17,6 +17,7 @@
 pub mod accounting;
 #[cfg(any(feature = "enterprise", test))]
 pub mod list;
+pub mod unavailable;
 
 #[cfg(any(feature = "enterprise", test))]
 use std::collections::{HashMap, HashSet};
@@ -155,7 +156,32 @@ pub enum Denial {
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamAccessDenied {
+    /// Sources OpenFGA refused, or that cannot be checked at all.
     pub denials: Vec<Denial>,
+    /// Sources OpenFGA could not answer for; they deny but are not refusals.
+    pub unanswered: Vec<(Denial, AuthzUnavailable)>,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl StreamAccessDenied {
+    pub fn refused(denials: Vec<Denial>) -> Self {
+        Self {
+            denials,
+            unanswered: Vec::new(),
+        }
+    }
+
+    /// The outage to answer with; a refusal already decides the request, so it wins.
+    pub fn outage(&self) -> Option<AuthzUnavailable> {
+        if !self.denials.is_empty() {
+            return None;
+        }
+        self.unanswered.first().map(|(_, err)| *err)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.denials.is_empty() && self.unanswered.is_empty()
+    }
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -979,13 +1005,18 @@ impl StreamAccessChecker for OpenFgaStreamChecker {
                     .map_or(type_str, |model| model.key)
             })
             .collect();
+        // No org-wide answer only sends each stream to its own Check, which reports the outage.
         let readable = o2_openfga::authorizer::authz::org_wide_readable_types(
             org_id,
             &user.email,
             &role,
             &models,
         )
-        .await;
+        .await
+        .unwrap_or_else(|err| {
+            log::warn!("[authz] org-wide stream read unavailable ({err:?}), checking each stream");
+            HashSet::new()
+        });
         wanted
             .iter()
             .zip(models)
@@ -998,7 +1029,12 @@ impl StreamAccessChecker for OpenFgaStreamChecker {
         let Some(user) = crate::users::get_user(Some(org_id), user_id).await else {
             return false;
         };
-        cipher_key_allowed(org_id, user_id, &user, key).await
+        cipher_key_allowed(org_id, user_id, &user, key)
+            .await
+            .unwrap_or_else(|err| {
+                list::record_error_denial(err.reason);
+                false
+            })
     }
 
     async fn can_read_dashboard(
@@ -1175,11 +1211,7 @@ impl SentCheck<'_> {
             use_self_context: self.use_self_context,
             use_self_parent: self.use_self_parent,
         };
-        match check_decision(&args, Some(cfg.request_timeout())).await {
-            Ok(allowed) => Ok(allowed),
-            Err(err) if offline_check_allows(&args, err) => Ok(true),
-            Err(err) => Err(err.into()),
-        }
+        decide(&args).await
     }
 }
 
@@ -1342,8 +1374,8 @@ impl StreamReadAnswer {
 #[cfg(any(feature = "enterprise", test))]
 type SharedAnswers<K, V> = std::sync::Mutex<HashMap<K, Arc<tokio::sync::OnceCell<V>>>>;
 
-/// Checks stream permissions, returning `Some(forbidden response)` when the
-/// user is not permitted and `None` when access is allowed.
+/// Checks stream permissions: `None` when allowed, 403 when denied, 503 when OpenFGA cannot
+/// answer.
 #[cfg(feature = "enterprise")]
 pub async fn check_stream_permissions(
     stream_name: &str,
@@ -1352,8 +1384,38 @@ pub async fn check_stream_permissions(
     stream_type: &StreamType,
     permission_resource_type: StreamPermissionResourceType,
 ) -> Option<Response> {
+    match try_check_stream_permissions(
+        stream_name,
+        org_id,
+        user_id,
+        stream_type,
+        permission_resource_type,
+    )
+    .await
+    {
+        Ok(true) => None,
+        Ok(false) => Some(MetaHttpResponse::forbidden("Unauthorized Access")),
+        Err(err) => {
+            list::record_error_denial(err.reason);
+            Some(unavailable::unavailable_response(
+                unavailable::SITE_STREAM_CHECK,
+                err,
+            ))
+        }
+    }
+}
+
+/// [`check_stream_permissions`] as a typed answer, for callers that filter instead of respond.
+#[cfg(feature = "enterprise")]
+pub async fn try_check_stream_permissions(
+    stream_name: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: &StreamType,
+    permission_resource_type: StreamPermissionResourceType,
+) -> Result<bool, AuthzUnavailable> {
     if is_root_user(user_id) {
-        return None;
+        return Ok(true);
     }
 
     use o2_openfga::{config::get_config, meta::mapping::OFGA_MODELS};
@@ -1362,7 +1424,7 @@ pub async fn check_stream_permissions(
     // profile endpoint always checks against _meta), so a missing user is a
     // deny, not a panic.
     let Some(user) = crate::users::get_user(Some(org_id), user_id).await else {
-        return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
+        return Ok(false);
     };
     let stream_type_str = stream_type.as_str();
     let stream_model = OFGA_MODELS
@@ -1375,7 +1437,7 @@ pub async fn check_stream_permissions(
     );
 
     for model in models {
-        let allowed = check_permissions(
+        let allowed = try_check_permissions(
             user_id,
             AuthExtractor {
                 auth: "".to_string(),
@@ -1396,12 +1458,23 @@ pub async fn check_stream_permissions(
             user.role.clone(),
             user.is_external,
         )
-        .await;
+        .await?;
         if !allowed {
-            return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
+            return Ok(false);
         }
     }
-    None
+    Ok(true)
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub async fn try_check_stream_permissions(
+    _stream_name: &str,
+    _org_id: &str,
+    _user_id: &str,
+    _stream_type: &config::meta::stream::StreamType,
+    _permission_resource_type: StreamPermissionResourceType,
+) -> Result<bool, unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// Requires GET permission on every cipher key the SQL references; `None` means allowed.
@@ -1421,12 +1494,22 @@ pub async fn check_cipher_key_permissions_multi(
     user_id: &str,
     sqls: &[&str],
 ) -> Option<Response> {
-    match denied_cipher_keys(org_id, user_id, sqls).await {
-        Err(e) => Some(MetaHttpResponse::bad_request(e)),
+    let keys = match cipher_keys_used(sqls) {
+        Ok(keys) => keys,
+        Err(e) => return Some(MetaHttpResponse::bad_request(e)),
+    };
+    match try_denied_named_cipher_keys(org_id, user_id, &keys).await {
         Ok(denied) if !denied.is_empty() => {
             Some(MetaHttpResponse::forbidden("Unauthorized Access to key"))
         }
         Ok(_) => None,
+        Err(err) => {
+            list::record_error_denial(err.reason);
+            Some(unavailable::unavailable_response(
+                unavailable::SITE_CIPHER_KEY_CHECK,
+                err,
+            ))
+        }
     }
 }
 
@@ -1436,52 +1519,87 @@ pub async fn denied_cipher_keys(
     user_id: &str,
     sqls: &[&str],
 ) -> Result<Vec<String>, String> {
-    let mut keys_used = Vec::new();
-    for sql in sqls {
-        match search::sql::visitor::cipher_key::get_cipher_key_names(sql) {
-            Ok(v) => keys_used.extend(v),
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    keys_used.sort_unstable();
-    keys_used.dedup();
-    log::info!("keys used : {keys_used:?}");
+    let keys_used = cipher_keys_used(sqls)?;
     Ok(denied_named_cipher_keys(org_id, user_id, &keys_used).await)
 }
 
 /// The named cipher keys `user_id` may not read; a user that cannot be loaded may read none.
+/// An OpenFGA outage denies every key; [`try_denied_named_cipher_keys`] keeps it apart.
 #[cfg(feature = "enterprise")]
 pub async fn denied_named_cipher_keys(org_id: &str, user_id: &str, keys: &[String]) -> Vec<String> {
+    try_denied_named_cipher_keys(org_id, user_id, keys)
+        .await
+        .unwrap_or_else(|err| {
+            list::record_error_denial(err.reason);
+            keys.to_vec()
+        })
+}
+
+/// [`denied_named_cipher_keys`] that answers an OpenFGA outage as an error.
+#[cfg(feature = "enterprise")]
+pub async fn try_denied_named_cipher_keys(
+    org_id: &str,
+    user_id: &str,
+    keys: &[String],
+) -> Result<Vec<String>, AuthzUnavailable> {
     if keys.is_empty() || is_root_user(user_id) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let Some(user) = crate::users::get_user(Some(org_id), user_id).await else {
-        return keys.to_vec();
+        return Ok(keys.to_vec());
     };
     let mut denied = Vec::new();
     for key in keys {
-        if !cipher_key_allowed(org_id, user_id, &user, key).await {
+        if !cipher_key_allowed(org_id, user_id, &user, key).await? {
             denied.push(key.clone());
         }
     }
-    denied
+    Ok(denied)
 }
 
+/// Fails closed: an OpenFGA outage is a deny here; [`try_check_permissions`] keeps it apart.
 #[cfg(feature = "enterprise")]
 pub async fn check_permissions(
     user_id: &str,
     auth_info: AuthExtractor,
     role: UserRole,
+    is_external: bool,
+) -> bool {
+    try_check_permissions(user_id, auth_info, role, is_external)
+        .await
+        .unwrap_or_else(|err| {
+            list::record_error_denial(err.reason);
+            false
+        })
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub async fn check_permissions(
+    _user_id: &str,
+    _auth_info: AuthExtractor,
+    _role: UserRole,
     _is_external: bool,
 ) -> bool {
+    true
+}
+
+/// One Check with the request timeout: `Err` only when OpenFGA cannot answer and the offline
+/// rule does not admit the role.
+#[cfg(feature = "enterprise")]
+pub async fn try_check_permissions(
+    user_id: &str,
+    auth_info: AuthExtractor,
+    role: UserRole,
+    _is_external: bool,
+) -> Result<bool, AuthzUnavailable> {
     if !o2_openfga::config::get_config().enabled {
-        return true;
+        return Ok(true);
     }
 
     let object_str = auth_info.o2_type;
     log::debug!("Role of user {user_id} is {role:#?}");
     let role = if role == UserRole::Root {
-        return true;
+        return Ok(true);
     } else {
         role.to_string()
     };
@@ -1491,7 +1609,7 @@ pub async fn check_permissions(
             "permission denied for {user_id}: {} route has no permission mapping",
             auth_info.method
         );
-        return false;
+        return Ok(false);
     }
 
     let org_id = &auth_info.org_id;
@@ -1508,26 +1626,17 @@ pub async fn check_permissions(
         use_self_context: auth_info.use_self_context,
         use_self_parent: auth_info.use_self_parent,
     };
-    match check_decision(&args, None).await {
-        Ok(allowed) => allowed,
-        Err(err) => {
-            let allowed = offline_check_allows(&args, err);
-            if !allowed {
-                list::record_error_denial(err.into());
-            }
-            allowed
-        }
-    }
+    decide(&args).await
 }
 
 #[cfg(not(feature = "enterprise"))]
-pub async fn check_permissions(
+pub async fn try_check_permissions(
     _user_id: &str,
     _auth_info: AuthExtractor,
     _role: UserRole,
     _is_external: bool,
-) -> bool {
-    true
+) -> Result<bool, unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 pub async fn list_objects_for_user(
@@ -1677,36 +1786,45 @@ pub async fn authorize_with(
                 .map(|(org, folder, id)| checker.can_read_dashboard(org, user_id, folder, id)),
         )
         .collect::<Vec<_>>();
-    let mut stream_ok = stream::iter(checks)
+    let outcomes = checks.into_iter().map(check_outcome).collect::<Vec<_>>();
+    let mut stream_ok = stream::iter(outcomes)
         .buffered(MAX_CONCURRENT_CHECKS)
-        .collect::<Vec<bool>>()
+        .collect::<Vec<list::Outcome>>()
         .await;
     let dashboard_ok = stream_ok.split_off(streams.len() + keys.len());
     let key_ok = stream_ok.split_off(streams.len());
 
-    let mut denials: Vec<Denial> = streams
+    let mut answered = streams
         .into_iter()
         .zip(stream_ok)
-        .filter(|(_, ok)| !ok)
-        .map(|(s, _)| Denial::Stream(s.clone()))
-        .collect();
-    denials.extend(
+        .map(|(s, ok)| (Denial::Stream(s.clone()), ok))
+        .collect::<Vec<_>>();
+    answered.extend(
         keys.into_iter()
             .zip(key_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, key), _)| Denial::CipherKey(key.clone())),
+            .map(|((_, key), ok)| (Denial::CipherKey(key.clone()), ok)),
     );
-    denials.extend(
+    answered.extend(
         dashboards
             .into_iter()
             .zip(dashboard_ok)
-            .filter(|(_, ok)| !ok)
-            .map(|((_, folder, id), _)| Denial::Dashboard {
-                folder: folder.clone(),
-                id: id.clone(),
+            .map(|((_, folder, id), ok)| {
+                let denial = Denial::Dashboard {
+                    folder: folder.clone(),
+                    id: id.clone(),
+                };
+                (denial, ok)
             }),
     );
-    denials.extend(
+    let mut denied = StreamAccessDenied::refused(Vec::new());
+    for (denial, outcome) in answered {
+        match outcome {
+            list::Outcome::Allow => {}
+            list::Outcome::Deny => denied.denials.push(denial),
+            list::Outcome::Error(reason) => denied.unanswered.push((denial, reason.into())),
+        }
+    }
+    denied.denials.extend(
         resolved
             .unparseable
             .into_iter()
@@ -1717,10 +1835,21 @@ pub async fn authorize_with(
                 _ => true,
             }),
     );
-    if denials.is_empty() {
+    if denied.is_empty() {
         Ok(())
     } else {
-        Err(StreamAccessDenied { denials })
+        Err(denied)
+    }
+}
+
+/// One source Check as an [`list::Outcome`]: a false the check charged to an outage is an error.
+#[cfg(any(feature = "enterprise", test))]
+async fn check_outcome(check: impl Future<Output = bool>) -> list::Outcome {
+    let (allowed, errors) = list::error_denials_of(check).await;
+    match (allowed, errors.first()) {
+        (true, _) => list::Outcome::Allow,
+        (false, None) => list::Outcome::Deny,
+        (false, Some(reason)) => list::Outcome::Error(reason),
     }
 }
 
@@ -1875,13 +2004,23 @@ pub fn stream_access_message(request_org: &str, denied: &StreamAccessDenied) -> 
     if !unparseable.is_empty() {
         parts.push(format!("unparseable: {}", unparseable.join(", ")));
     }
+    if !denied.unanswered.is_empty() {
+        parts.push(format!(
+            "permission service unavailable for {} source(s), try again",
+            denied.unanswered.len()
+        ));
+    }
     format!("Unauthorized Access: {}", parts.join("; "))
 }
 
+/// 403 naming the refused sources, or 503 when only an OpenFGA outage denied the request.
 #[cfg(feature = "enterprise")]
 pub fn stream_access_forbidden(request_org: &str, denied: &StreamAccessDenied) -> Response {
     use axum::{Json, http::StatusCode, response::IntoResponse};
 
+    if let Some(err) = denied.outage() {
+        return unavailable::unavailable_response(unavailable::SITE_STREAM_CHECK, err);
+    }
     let mut body = MetaHttpResponse::error(
         StatusCode::FORBIDDEN,
         stream_access_message(request_org, denied),
@@ -1891,14 +2030,38 @@ pub fn stream_access_forbidden(request_org: &str, denied: &StreamAccessDenied) -
 }
 
 /// [`list::legacy_readable_streams`] with the live checker, for callers outside this crate.
+/// `Err` when an outage hid a requested stream.
 #[cfg(feature = "enterprise")]
-pub async fn readable_org_streams(
+pub async fn try_readable_org_streams(
     user_id: &str,
     org_id: &str,
     streams: HashSet<(StreamType, String)>,
-) -> Option<HashSet<(StreamType, String)>> {
+) -> Result<Option<HashSet<(StreamType, String)>>, AuthzUnavailable> {
     let checker = active_checker();
-    list::legacy_readable_streams(checker.as_ref(), user_id, org_id, streams).await
+    readable_or_outage(checker.as_ref(), user_id, org_id, streams).await
+}
+
+/// The legacy readable set, or the outage that hid one of `streams` from it.
+#[cfg(any(feature = "enterprise", test))]
+async fn readable_or_outage(
+    checker: &dyn StreamAccessChecker,
+    user_id: &str,
+    org_id: &str,
+    streams: HashSet<(StreamType, String)>,
+) -> Result<Option<HashSet<(StreamType, String)>>, AuthzUnavailable> {
+    let requested: Vec<(StreamType, String)> = streams.iter().cloned().collect();
+    let (readable, errors) = list::error_denials_of(list::legacy_readable_streams(
+        checker, user_id, org_id, streams,
+    ))
+    .await;
+    let hidden = errors.hidden_error(
+        &readable,
+        requested.iter().map(|(kind, name)| (*kind, name.as_str())),
+    );
+    match hidden {
+        Some(reason) => Err(reason.into()),
+        None => Ok(readable),
+    }
 }
 
 /// One Check per stream, 16 at a time; the streams that pass.
@@ -1956,6 +2119,33 @@ fn effective_role(org_id: &str, user_id: &str, role: String) -> String {
     }
 }
 
+/// One Check with the request timeout; only the offline rule turns an outage into an allow.
+#[cfg(feature = "enterprise")]
+async fn decide(args: &CheckArgs<'_>) -> Result<bool, AuthzUnavailable> {
+    let timeout = o2_openfga::config::get_config().request_timeout();
+    match check_decision(args, Some(timeout)).await {
+        Ok(allowed) => Ok(allowed),
+        Err(err) if offline_check_allows(args, err) => Ok(true),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// The distinct cipher keys `sqls` name, sorted; a statement that does not parse is an error.
+#[cfg(feature = "enterprise")]
+fn cipher_keys_used(sqls: &[&str]) -> Result<Vec<String>, String> {
+    let mut keys_used = Vec::new();
+    for sql in sqls {
+        match search::sql::visitor::cipher_key::get_cipher_key_names(sql) {
+            Ok(v) => keys_used.extend(v),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    keys_used.sort_unstable();
+    keys_used.dedup();
+    log::info!("keys used : {keys_used:?}");
+    Ok(keys_used)
+}
+
 /// OFGA models needing GET: the stream's, plus the feature's when its RBAC is on. [pure]
 #[cfg(feature = "enterprise")]
 fn stream_permission_models(
@@ -2007,13 +2197,13 @@ async fn cipher_key_allowed(
     user_id: &str,
     user: &config::meta::user::User,
     key: &str,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
     let key_model = OFGA_MODELS
         .get("cipher_keys")
         .map_or("cipher_keys", |model| model.key);
-    check_permissions(
+    try_check_permissions(
         user_id,
         AuthExtractor {
             auth: "".to_string(),
@@ -2716,6 +2906,84 @@ mod tests {
         assert_eq!(
             stream_access_message("o1", &denied),
             "Unauthorized Access: no read permission on logs/secret, logs/other"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_a_source_is_unanswered_not_a_refusal() {
+        let checker = FakeStreamChecker::default();
+        checker.fail_stream_read_once("u1", "flaky");
+        let denied = authorize_with(&checker, "u1", &[stream("o1", StreamType::Logs, "flaky")])
+            .await
+            .unwrap_err();
+        assert!(denied.denials.is_empty(), "{denied:?}");
+        assert_eq!(
+            denied.outage(),
+            Some(AuthzUnavailable {
+                reason: UnavailableReason::Timeout
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_beside_an_outage_still_decides_the_request() {
+        let checker = FakeStreamChecker::default();
+        checker.fail_stream_read_once("u1", "flaky");
+        let denied = authorize_with(
+            &checker,
+            "u1",
+            &[
+                stream("o1", StreamType::Logs, "flaky"),
+                stream("o1", StreamType::Logs, "secret"),
+            ],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(denied.unanswered.len(), 1);
+        assert_eq!(denied.outage(), None);
+        assert!(
+            stream_access_message("o1", &denied).contains("logs/secret"),
+            "{denied:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_outage_hiding_a_requested_stream_is_an_error_not_a_narrower_set() {
+        let checker = FakeStreamChecker::default();
+        let readable = TypedStream {
+            org_id: "o1".to_string(),
+            stream_type: StreamType::Logs,
+            name: "ok".to_string(),
+        };
+        checker.grant_read("u1", &readable);
+        checker.fail_stream_read_once("u1", "flaky");
+        let wanted: HashSet<(StreamType, String)> = ["ok", "flaky"]
+            .iter()
+            .map(|name| (StreamType::Logs, name.to_string()))
+            .collect();
+        let err = readable_or_outage(&checker, "u1", "o1", wanted.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.reason, UnavailableReason::Timeout);
+        let answer = readable_or_outage(&checker, "u1", "o1", wanted)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            answer,
+            HashSet::from([(StreamType::Logs, "ok".to_string())])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_offline_admitted_source_is_allowed_during_an_outage() {
+        let checker = FakeStreamChecker::default();
+        checker.fail_every_call("u1", UnavailableReason::Transport);
+        checker.set_role("o1", "u1", "admin");
+        assert!(
+            authorize_with(&checker, "u1", &[stream("o1", StreamType::Logs, "any")])
+                .await
+                .is_ok()
         );
     }
 
@@ -3583,5 +3851,68 @@ mod tests {
         )));
         assert!(!allowed);
         assert_eq!(denials.first(), Some(UnavailableReason::NotInitialized));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_unanswered_check_is_an_outage_not_a_deny() {
+        const CHILD: &str = "O2_AUTHZ_TRY_CHECK_CHILD";
+        // The OpenFGA switch is read once per process, so only a child can turn it on.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "authz::tests::an_unanswered_check_is_an_outage_not_a_deny",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("O2_OPENFGA_ENABLED", "true")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        assert!(o2_openfga::config::get_config().enabled);
+        let auth = |o2_type: &str| AuthExtractor {
+            auth: String::new(),
+            method: "GET".to_string(),
+            o2_type: o2_type.to_string(),
+            org_id: "o1".to_string(),
+            bypass_check: false,
+            parent_id: String::new(),
+            use_all_org: false,
+            use_self_context: false,
+            use_self_parent: true,
+            feature: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let not_initialized = Err(AuthzUnavailable::from(UnavailableReason::NotInitialized));
+            for role in [UserRole::Admin, UserRole::User, UserRole::ServiceAccount] {
+                let answer = try_check_permissions("u1", auth("logs:app"), role.clone(), false);
+                assert_eq!(answer.await, not_initialized, "{role:?}");
+            }
+            let root = try_check_permissions("u1", auth("logs:app"), UserRole::Root, false);
+            assert_eq!(root.await, Ok(true));
+            let unmapped = try_check_permissions("u1", auth(""), UserRole::Admin, false);
+            assert_eq!(unmapped.await, Ok(false));
+
+            let answer = try_check_permissions("u1", auth("logs:app"), UserRole::User, false);
+            let response = unavailable::require_permission(answer.await, "Unauthorized Access");
+            let response = response.unwrap_err();
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+        });
     }
 }

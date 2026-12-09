@@ -36,7 +36,11 @@ pub mod tuning;
 
 use std::collections::HashSet;
 
-use axum::{Json, extract::Path, response::Response};
+use axum::{
+    Json,
+    extract::Path,
+    response::{IntoResponse, Response},
+};
 pub use config::meta::alerts::alert::SIEM_ATTRIBUTE;
 use hashbrown::HashMap;
 #[cfg(feature = "enterprise")]
@@ -45,9 +49,11 @@ use o2_enterprise::enterprise::security::ocsf::{self, OcsfPack};
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::UserEmail;
+use openobserve_core::authz::unavailable::{AuthzUnavailable, require_permission};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+#[cfg(feature = "enterprise")]
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 #[cfg(feature = "enterprise")]
@@ -67,18 +73,27 @@ pub struct SecurityAccessResponse {
 }
 
 /// True when the user holds `method` on the org's `security` module; always true without RBAC.
+/// An OpenFGA outage is `Err`, not a refusal.
 #[cfg(feature = "enterprise")]
-pub async fn security_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
+pub async fn try_security_allowed(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(test)]
     if let Some(allowed) = tests::granted(user_id, method) {
-        return allowed;
+        return Ok(allowed);
     }
-    openobserve_core::security::security_allowed(org_id, user_id, method).await
+    openobserve_core::security::try_security_allowed(org_id, user_id, method).await
 }
 
 #[cfg(not(feature = "enterprise"))]
-pub async fn security_allowed(_org_id: &str, _user_id: &str, _method: &str) -> bool {
-    true
+pub async fn try_security_allowed(
+    _org_id: &str,
+    _user_id: &str,
+    _method: &str,
+) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// True when an alert's context attributes mark it as a SIEM detection.
@@ -123,15 +138,19 @@ pub async fn guard_siem_case(
     guard_security(org_id, user_id, method, is_case, case_refusal(method)).await
 }
 
-/// True when the user holds `method` on the org's incidents; a test grant spells it
-/// `incidents:PUT`.
+/// Whether the user holds `method` on the org's incidents; a test grant spells it
+/// `incidents:PUT`. An OpenFGA outage is `Err`, never a refusal.
 #[cfg(feature = "enterprise")]
-pub async fn incidents_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
+pub async fn try_incidents_allowed(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(test)]
     if let Some(allowed) = tests::granted(user_id, &format!("incidents:{method}")) {
-        return allowed;
+        return Ok(allowed);
     }
-    openobserve_core::auth::check_permissions(
+    openobserve_core::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -195,11 +214,11 @@ pub async fn incident_touches_siem(org_id: &str, incident_id: &str) -> bool {
 pub async fn visible_cases(
     org_id: &str,
     user_id: &str,
-) -> infra::table::alert_incidents::CaseFilter {
-    if security_allowed(org_id, user_id, "GET").await {
-        infra::table::alert_incidents::CaseFilter::All
+) -> Result<infra::table::alert_incidents::CaseFilter, AuthzUnavailable> {
+    if try_security_allowed(org_id, user_id, "GET").await? {
+        Ok(infra::table::alert_incidents::CaseFilter::All)
     } else {
-        infra::table::alert_incidents::CaseFilter::NoCases
+        Ok(infra::table::alert_incidents::CaseFilter::NoCases)
     }
 }
 
@@ -227,7 +246,7 @@ pub async fn guard_case_or_incidents(
     if incident_touches_siem(org_id, incident_id).await {
         return guard_siem_case(org_id, user_id, method, true).await;
     }
-    let allowed = openobserve_core::auth::check_permissions(
+    let answer = openobserve_core::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -239,11 +258,7 @@ pub async fn guard_case_or_incidents(
         false,
     )
     .await;
-    if allowed {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    require_permission(answer, "Unauthorized Access")
 }
 
 /// Refuses unless the caller may read every named logs stream, since the search service checks
@@ -291,21 +306,24 @@ pub async fn guard_own_stream_read(
 }
 
 /// The named logs streams the caller may not read, judged as a search on them would be.
+/// An OpenFGA outage is `Err`, so no stream is hidden because of it.
 #[cfg(feature = "enterprise")]
 pub async fn unreadable_streams<'a>(
     org_id: &str,
     user_id: &str,
     streams: impl IntoIterator<Item = &'a str>,
-) -> HashSet<String> {
+) -> Result<HashSet<String>, AuthzUnavailable> {
     use config::meta::stream::StreamType;
-    use openobserve_core::authz::{Denial, StreamAccessDenied, TypedStream, readable_org_streams};
+    use openobserve_core::authz::{
+        Denial, StreamAccessDenied, TypedStream, try_readable_org_streams,
+    };
 
     let wanted: HashSet<(StreamType, String)> = streams
         .into_iter()
         .map(|name| (StreamType::Logs, name.to_string()))
         .collect();
-    let Some(readable) = readable_org_streams(user_id, org_id, wanted.clone()).await else {
-        return HashSet::new();
+    let Some(readable) = try_readable_org_streams(user_id, org_id, wanted.clone()).await? else {
+        return Ok(HashSet::new());
     };
     let denials: Vec<Denial> = wanted
         .into_iter()
@@ -319,22 +337,30 @@ pub async fn unreadable_streams<'a>(
         })
         .collect();
     if denials.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
-    let admitted =
-        openobserve_core::security::admit_security_sources(user_id, StreamAccessDenied { denials })
-            .await;
-    match admitted {
-        Ok(()) => HashSet::new(),
-        Err(denied) => denied
-            .denials
-            .into_iter()
-            .filter_map(|d| match d {
-                Denial::Stream(s) => Some(s.name),
-                _ => None,
-            })
-            .collect(),
+    let admitted = openobserve_core::security::admit_security_sources(
+        user_id,
+        StreamAccessDenied::refused(denials),
+    )
+    .await;
+    let denied = match admitted {
+        Ok(()) => return Ok(HashSet::new()),
+        Err(denied) => denied,
+    };
+    if let Some(outage) = denied.outage() {
+        return Err(outage);
     }
+    let unanswered = denied.unanswered.into_iter().map(|(d, _)| d);
+    Ok(denied
+        .denials
+        .into_iter()
+        .chain(unanswered)
+        .filter_map(|d| match d {
+            Denial::Stream(s) => Some(s.name),
+            _ => None,
+        })
+        .collect())
 }
 
 /// Refuses a caller who may not read the alert in its folder, as the alert's own `GET` route does.
@@ -345,7 +371,7 @@ pub async fn guard_alert_read(
     alert_id: &str,
     folder_id: &str,
 ) -> Result<(), Response> {
-    let allowed = openobserve_core::auth::check_permissions(
+    let answer = openobserve_core::auth::try_check_permissions(
         alert_id,
         org_id,
         user_id,
@@ -357,11 +383,7 @@ pub async fn guard_alert_read(
         false,
     )
     .await;
-    if allowed {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    require_permission(answer, "Unauthorized Access")
 }
 
 /// Refuses unplannable SQL or a taken name; `folder_id` is `None` on an update (stored folder).
@@ -437,7 +459,7 @@ pub async fn guard_detection_definition(
         return Ok(());
     };
     // The edit right is checked first, so a refusal never reveals that the alert is a detection.
-    if !openobserve_core::auth::check_permissions(
+    let answer = openobserve_core::auth::try_check_permissions(
         &alert_id.to_string(),
         org_id,
         user_id,
@@ -448,10 +470,8 @@ pub async fn guard_detection_definition(
         true,
         false,
     )
-    .await
-    {
-        return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
-    }
+    .await;
+    require_permission(answer, "Unauthorized Access")?;
     if marks_siem(stored.context_attributes.as_ref())
         && o2_enterprise::enterprise::security::authoring::edits_definition(&stored, edited)
     {
@@ -463,35 +483,46 @@ pub async fn guard_detection_definition(
 }
 
 /// SIEM detection ids a user may not see, so alert lists and histories can drop them.
+/// An OpenFGA outage is `Err`, never a silently shorter list.
 #[cfg(feature = "enterprise")]
-pub async fn hidden_siem_alert_ids(org_id: &str, user_id: &str) -> HashSet<String> {
-    if security_allowed(org_id, user_id, "GET").await {
-        return HashSet::new();
+pub async fn hidden_siem_alert_ids(
+    org_id: &str,
+    user_id: &str,
+) -> Result<HashSet<String>, AuthzUnavailable> {
+    if try_security_allowed(org_id, user_id, "GET").await? {
+        return Ok(HashSet::new());
     }
-    db::alerts::alert::resolve_siem_alert_ids(org_id)
+    Ok(db::alerts::alert::resolve_siem_alert_ids(org_id)
         .await
         .into_iter()
-        .collect()
+        .collect())
 }
 
 /// SIEM detection ids a user may not see, so alert lists and histories can drop them.
 #[cfg(not(feature = "enterprise"))]
-pub async fn hidden_siem_alert_ids(_org_id: &str, _user_id: &str) -> HashSet<String> {
-    HashSet::new()
+pub async fn hidden_siem_alert_ids(
+    _org_id: &str,
+    _user_id: &str,
+) -> Result<HashSet<String>, AuthzUnavailable> {
+    Ok(HashSet::new())
 }
 
 /// The SIEM detections and marked composites among `alert_ids` that the user may not read.
 #[cfg(feature = "enterprise")]
-pub async fn hidden_siem_among(org_id: &str, user_id: &str, alert_ids: &[&str]) -> HashSet<String> {
+pub async fn hidden_siem_among(
+    org_id: &str,
+    user_id: &str,
+    alert_ids: &[&str],
+) -> Result<HashSet<String>, AuthzUnavailable> {
     if alert_ids.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
     let (mut siem, uncached) = db::alerts::alert::cached_siem_alerts_among(org_id, alert_ids).await;
     siem.extend(siem_composites_among(org_id, &uncached).await);
-    if siem.is_empty() || security_allowed(org_id, user_id, "GET").await {
-        return HashSet::new();
+    if siem.is_empty() || try_security_allowed(org_id, user_id, "GET").await? {
+        return Ok(HashSet::new());
     }
-    siem
+    Ok(siem)
 }
 
 /// Drops the SIEM-marked composites from a list for a user without the Security read grant.
@@ -500,13 +531,13 @@ pub async fn visible_composites(
     org_id: &str,
     user_id: &str,
     mut composites: Vec<infra::table::entity::alert_composites::Model>,
-) -> Vec<infra::table::entity::alert_composites::Model> {
+) -> Result<Vec<infra::table::entity::alert_composites::Model>, AuthzUnavailable> {
     if composites.iter().any(composite_marks_siem)
-        && !security_allowed(org_id, user_id, "GET").await
+        && !try_security_allowed(org_id, user_id, "GET").await?
     {
         composites.retain(|composite| !composite_marks_siem(composite));
     }
-    composites
+    Ok(composites)
 }
 
 /// GetSecurityAccess
@@ -535,27 +566,35 @@ pub async fn visible_composites(
 pub async fn get_security_access(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
-) -> Json<SecurityAccessResponse> {
+) -> Response {
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = org_id;
-        Json(SecurityAccessResponse::default())
+        Json(SecurityAccessResponse::default()).into_response()
     }
     #[cfg(feature = "enterprise")]
     {
         let user_id = user_email.user_id;
-        let (read, triage, author, admin) = tokio::join!(
-            security_allowed(&org_id, &user_id, "GET"),
-            security_allowed(&org_id, &user_id, "PUT"),
-            security_allowed(&org_id, &user_id, "POST"),
-            security_allowed(&org_id, &user_id, "DELETE"),
+        let answers = tokio::try_join!(
+            try_security_allowed(&org_id, &user_id, "GET"),
+            try_security_allowed(&org_id, &user_id, "PUT"),
+            try_security_allowed(&org_id, &user_id, "POST"),
+            try_security_allowed(&org_id, &user_id, "DELETE"),
         );
+        let (read, triage, author, admin) = match answers {
+            Ok(answers) => answers,
+            Err(err) => {
+                use openobserve_core::authz::unavailable as authz;
+                return authz::unavailable_response(authz::SITE_PERMISSION_CHECK, err);
+            }
+        };
         Json(SecurityAccessResponse {
             read,
             triage,
             author,
             admin,
         })
+        .into_response()
     }
 }
 
@@ -600,9 +639,7 @@ async fn guard_security(
     if !gated {
         return Ok(());
     }
-    if !security_allowed(org_id, user_id, method).await {
-        return Err(MetaHttpResponse::forbidden(refusal));
-    }
+    require_permission(try_security_allowed(org_id, user_id, method).await, refusal)?;
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::security::audit::mark();
     Ok(())
@@ -682,8 +719,15 @@ pub(crate) mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn test_security_access_is_closed_in_oss() {
-        let Json(access) = get_security_access(Path("org".to_string())).await;
-        assert_eq!(access, SecurityAccessResponse::default());
+        let response = get_security_access(Path("org".to_string())).await;
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let access: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            access,
+            serde_json::to_value(SecurityAccessResponse::default()).unwrap()
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -882,10 +926,10 @@ pub(crate) mod tests {
                 refusal_message(refused).await,
                 "Security detections need the Security permission"
             );
-            assert_eq!(
+            assert!(matches!(
                 visible_cases(&org, &ops).await,
-                infra::table::alert_incidents::CaseFilter::NoCases
-            );
+                Ok(infra::table::alert_incidents::CaseFilter::NoCases)
+            ));
 
             let triager = Headers(UserEmail {
                 user_id: format!("triager-{}", outsider.user_id),
@@ -1170,20 +1214,36 @@ pub(crate) mod tests {
             let Headers(user) = stranger();
             assert_eq!(
                 unreadable_streams(&org, &user.user_id, ["okta", "edr"]).await,
-                HashSet::from(["okta".to_string(), "edr".to_string()]),
+                Ok(HashSet::from(["okta".to_string(), "edr".to_string()])),
                 "a Security grant alone reads no stream"
             );
             checker.grant_read(&user.user_id, &logs(&org, "okta"));
             assert_eq!(
                 unreadable_streams(&org, &user.user_id, ["okta", "edr"]).await,
-                HashSet::from(["edr".to_string()])
+                Ok(HashSet::from(["edr".to_string()]))
             );
             checker.grant_admin(&org, &user.user_id);
             assert!(
                 unreadable_streams(&org, &user.user_id, ["okta", "edr"])
                     .await
+                    .unwrap()
                     .is_empty()
             );
+        }
+
+        #[tokio::test]
+        async fn test_unreadable_streams_answers_an_outage_as_an_error_not_a_hidden_stream() {
+            use openobserve_core::authz::unavailable::UnavailableReason;
+
+            let checker = openobserve_core::authz::fake_checker();
+            let org = format!("gate_{}", config::ider::ksuid());
+            let Headers(user) = stranger();
+            checker.fail_every_call(&user.user_id, UnavailableReason::Timeout);
+            assert_eq!(
+                unreadable_streams(&org, &user.user_id, ["okta", "edr"]).await,
+                Err(UnavailableReason::Timeout.into())
+            );
+            assert!(checker.calls(&user.user_id).streams > 0);
         }
 
         // o2-enterprise#3642: a logs read-all grant costs one org-wide question, no Check.
@@ -1199,6 +1259,7 @@ pub(crate) mod tests {
             assert!(
                 unreadable_streams(&org, &user.user_id, names.iter().map(String::as_str))
                     .await
+                    .unwrap()
                     .is_empty()
             );
             let calls = checker.calls(&user.user_id);
@@ -1660,12 +1721,15 @@ pub(crate) mod tests {
             let user = root_user(&org);
 
             tests::grant(&user, &[]);
-            let hidden = hidden_siem_among(&org, &user, &[id.as_str(), "no_such_alert"]).await;
+            let hidden = hidden_siem_among(&org, &user, &[id.as_str(), "no_such_alert"])
+                .await
+                .unwrap();
             assert_eq!(hidden, HashSet::from([id.clone()]));
             tests::grant(&user, &["GET"]);
             assert!(
                 hidden_siem_among(&org, &user, &[id.as_str()])
                     .await
+                    .unwrap()
                     .is_empty()
             );
         }

@@ -24,7 +24,8 @@ use axum::{
 use infra::table::workflow_http_triggers::AuthMode;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
     workflows::http_trigger::{
         enqueue,
         manage::{self, EndpointPermissions, ManageError, UpsertOutcome, UpsertRequest},
@@ -112,7 +113,10 @@ pub async fn get_http_trigger(
     Headers(user): Headers<UserEmail>,
     Path((org_id, id)): Path<(String, String)>,
 ) -> Response {
-    let permissions = endpoint_permissions(&org_id, &id, &user.user_id).await;
+    let permissions = match endpoint_permissions(&org_id, &id, &user.user_id).await {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     match manage::get(&org_id, &id, permissions).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(ManageError::NotConfigured) => {
@@ -181,7 +185,10 @@ pub async fn put_http_trigger(
         max_body_bytes: body.max_body_bytes,
         rate_limit_per_minute: body.rate_limit_per_minute,
     };
-    let permissions = endpoint_permissions(&org_id, &id, &user.user_id).await;
+    let permissions = match endpoint_permissions(&org_id, &id, &user.user_id).await {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     let access = credential_access(&org_id, &user.user_id).await;
     match manage::upsert(&org_id, &id, req, &user.user_id, permissions, access).await {
         Ok(UpsertOutcome::Created { config, secret }) => {
@@ -442,9 +449,9 @@ async fn endpoint_permissions(
     org_id: &str,
     workflow_id: &str,
     user_id: &str,
-) -> EndpointPermissions {
+) -> Result<EndpointPermissions, AuthzUnavailable> {
     let allowed = |method: &'static str| {
-        check_permissions(
+        try_check_permissions(
             workflow_id,
             org_id,
             user_id,
@@ -456,13 +463,13 @@ async fn endpoint_permissions(
             false,
         )
     };
-    let edit = allowed("PUT").await;
-    let test = allowed("POST").await;
-    EndpointPermissions {
+    let edit = allowed("PUT").await?;
+    let test = allowed("POST").await?;
+    Ok(EndpointPermissions {
         edit,
         test,
         reveal: edit && credential_access(org_id, user_id).await,
-    }
+    })
 }
 
 async fn credential_access(org_id: &str, user_id: &str) -> bool {

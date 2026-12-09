@@ -40,7 +40,10 @@ use {
     o2_enterprise::enterprise::common::auditor::{AuditMessage, Protocol, ResponseMeta},
     o2_enterprise::enterprise::password_policy::lockout::{self, LockoutState},
     o2_openfga::config::get_config as get_openfga_config,
-    openobserve_core::auth::check_permissions,
+    openobserve_core::{
+        auth::try_check_permissions,
+        authz::unavailable::{SITE_PERMISSION_CHECK, require_permission, unavailable_response},
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -135,8 +138,8 @@ pub async fn list(
 
     #[cfg(feature = "enterprise")]
     // Check if user has access to get users
-    if get_openfga_config().enabled
-        && check_permissions(
+    if get_openfga_config().enabled {
+        match try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -148,8 +151,11 @@ pub async fn list(
             false,
         )
         .await
-    {
-        _user_list_from_rbac = Some(vec![]);
+        {
+            Ok(true) => _user_list_from_rbac = Some(vec![]),
+            Ok(false) => {}
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        }
     }
 
     match users::list_users(
@@ -568,20 +574,22 @@ pub async fn delete_bulk(
 
     #[cfg(feature = "enterprise")]
     for email in &req.ids {
-        if !check_permissions(
-            email,
-            &org_id,
-            &initiator_id,
-            "users",
-            "DELETE",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                email,
+                &org_id,
+                &initiator_id,
+                "users",
+                "DELETE",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
     }
 

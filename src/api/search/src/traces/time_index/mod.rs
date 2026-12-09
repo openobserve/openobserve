@@ -44,7 +44,10 @@ use futures::{StreamExt, TryStreamExt};
 use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{AuthzUnavailable, SITE_STREAM_CHECK, unavailable_response},
+};
 use search_service::{
     input::{RangeLimit, SearchInput},
     streaming::collect,
@@ -885,7 +888,7 @@ async fn run_org_lookups(
     user_id: &str,
     streams: &mut [String],
     request: &LookupRequest,
-) -> Result<(Vec<TimeRangeResult>, bool)> {
+) -> Result<std::result::Result<(Vec<TimeRangeResult>, bool), AuthzUnavailable>> {
     let stage_one = order_by_affinity(org_id, request.kind, streams);
     let run = LookupRun::new(
         org_id,
@@ -896,12 +899,18 @@ async fn run_org_lookups(
         request.bounds,
     );
     let (outcomes, coverage_missing) = run_staged_lookups(&run, stage_one).await?;
-    let (outcomes, denied) = drop_unpermitted(org_id, user_id, streams, outcomes).await;
+    let readable: &[String] = streams;
+    let permitted =
+        move |index: usize| crate::traces::try_stream_permitted(org_id, &readable[index], user_id);
+    let (outcomes, denied) = match drop_unpermitted(outcomes, permitted).await {
+        Ok(kept) => kept,
+        Err(outage) => return Ok(Err(outage)),
+    };
     remember_streams(org_id, request.kind, streams, &outcomes);
-    Ok((
+    Ok(Ok((
         aggregate_outcomes(streams, request.kind, &request.keys, outcomes),
         coverage_missing || denied,
-    ))
+    )))
 }
 
 fn answering_streams(outcomes: &[LookupOutcome]) -> Vec<usize> {
@@ -955,32 +964,35 @@ fn affinity_key(org_id: &str, kind: TimeIndexKind) -> String {
     format!("{org_id}/{}", kind.label())
 }
 
-/// A denied stream is reported as missing coverage, never named or ranged.
-async fn drop_unpermitted(
-    org_id: &str,
-    user_id: &str,
-    streams: &[String],
+/// A denied stream is reported as missing coverage, never named or ranged; an outage fails it all.
+async fn drop_unpermitted<F, Fut>(
     outcomes: Vec<LookupOutcome>,
-) -> (Vec<LookupOutcome>, bool) {
-    let denied: Vec<usize> = futures::stream::iter(answering_streams(&outcomes).into_iter().map(
-        |index| async move {
-            super::check_stream_permissions(org_id, &streams[index], user_id)
-                .await
-                .map(|_| index)
-        },
-    ))
-    .buffered(LOOKUP_CONCURRENCY)
-    .filter_map(|denied| async move { denied })
-    .collect()
-    .await;
+    permitted: F,
+) -> std::result::Result<(Vec<LookupOutcome>, bool), AuthzUnavailable>
+where
+    F: Fn(usize) -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<bool, AuthzUnavailable>>,
+{
+    let answers: Vec<(usize, bool)> =
+        futures::stream::iter(answering_streams(&outcomes).into_iter().map(|index| {
+            let answer = permitted(index);
+            async move { answer.await.map(|allowed| (index, allowed)) }
+        }))
+        .buffered(LOOKUP_CONCURRENCY)
+        .try_collect()
+        .await?;
+    let denied: Vec<usize> = answers
+        .into_iter()
+        .filter_map(|(index, allowed)| (!allowed).then_some(index))
+        .collect();
     if denied.is_empty() {
-        return (outcomes, false);
+        return Ok((outcomes, false));
     }
     let kept = outcomes
         .into_iter()
         .filter(|outcome| !denied.contains(&outcome.stream_index))
         .collect();
-    (kept, true)
+    Ok((kept, true))
 }
 
 /// Drives one stream's [`BatchScanner`]: asks it for windows, runs them, and
@@ -1624,7 +1636,8 @@ pub async fn get_org_trace_time_range(
     };
     let (results, coverage_missing) =
         match run_org_lookups(&org_id, &user_email.user_id, &mut streams, &request).await {
-            Ok(outcome) => outcome,
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(outage)) => return unavailable_response(SITE_STREAM_CHECK, outage),
             Err(e) => {
                 log::error!(
                     "[trace_id {request_trace_id}] trace time index query failed for {org_id}: {e}"
@@ -2115,5 +2128,46 @@ mod tests {
         );
         let mut next = streams.clone();
         assert_eq!(order_by_affinity(org, TimeIndexKind::Trace, &mut next), 0);
+    }
+
+    fn found_in(streams: &[usize]) -> Vec<LookupOutcome> {
+        let range = TraceTimeRange {
+            start_time: 1,
+            end_time: 2,
+        };
+        streams
+            .iter()
+            .map(|&stream_index| LookupOutcome {
+                key_index: 0,
+                stream_index,
+                range: Some(range),
+                timed_out: false,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_denied_stream_is_dropped_as_missing_coverage() {
+        let (kept, denied) =
+            drop_unpermitted(found_in(&[0, 1, 2]), |index| async move { Ok(index != 1) })
+                .await
+                .unwrap();
+        assert!(denied);
+        assert_eq!(
+            kept.iter().map(|o| o.stream_index).collect::<Vec<_>>(),
+            [0, 2]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_authz_outage_fails_the_whole_lookup_instead_of_dropping_the_stream() {
+        let outage = AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let answer = drop_unpermitted(found_in(&[0, 1, 2]), |index| async move {
+            if index == 1 { Err(outage) } else { Ok(true) }
+        })
+        .await;
+        assert_eq!(answer.err(), Some(outage));
     }
 }

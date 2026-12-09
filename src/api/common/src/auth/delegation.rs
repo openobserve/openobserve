@@ -37,10 +37,13 @@ use config::{
     },
     utils::delegation::{Claims, DelegationError, Keys, SCOPE_ASSISTANT, verify},
 };
-use openobserve_core::auth::AuthExtractor;
+use openobserve_core::{
+    auth::AuthExtractor,
+    authz::{try_check_permissions, unavailable::AuthzUnavailable},
+};
 
 use self::Seg::{Id, Lit, Param, Stream};
-use super::validator::{AuthError, AuthValidationResult, RequestData, check_permissions};
+use super::validator::{AuthError, AuthValidationResult, RequestData};
 use crate::common::meta::user::get_default_user_role;
 
 const V2_API_PREFIX: &str = "v2";
@@ -626,25 +629,31 @@ async fn permitted_with<C, F>(
 ) -> Result<AuthValidationResult, AuthError>
 where
     C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
-    F: std::future::Future<Output = bool>,
+    F: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let role = result.user_role.clone().unwrap_or(get_default_user_role());
-    let allowed = auth_info.bypass_check
-        || check_permissions(
+    let answer = if auth_info.bypass_check {
+        Ok(true)
+    } else {
+        check_permissions(
             result.user_email.clone(),
             auth_info.clone(),
             role,
             !result.is_internal_user,
         )
-        .await;
-    if !allowed {
-        log::debug!("delegated token refused: permission denied");
-        return Err(AuthError::RoleRefused {
-            user_email: result.user_email,
-            message: "Unauthorized Access".to_string(),
-        });
+        .await
+    };
+    match answer {
+        Ok(true) => Ok(result),
+        Ok(false) => {
+            log::debug!("delegated token refused: permission denied");
+            Err(AuthError::RoleRefused {
+                user_email: result.user_email,
+                message: "Unauthorized Access".to_string(),
+            })
+        }
+        Err(err) => Err(AuthError::authz_unavailable(err)),
     }
-    Ok(result)
 }
 
 /// The signature, then the route, then `grant::check`, then the route's RBAC. On a REST route
@@ -660,7 +669,7 @@ pub(crate) async fn validate_mcp_with<C, F>(
 ) -> Result<AuthValidationResult, AuthError>
 where
     C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
-    F: std::future::Future<Output = bool>,
+    F: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     use config::utils::mcp_marker::read_only_tool_method;
     use openobserve_core::{
@@ -693,7 +702,14 @@ where
         Ok(Ok(caller)) => caller,
         Ok(Err(Refusal::McpDisabled)) => return Err(AuthError::McpDisabled),
         Ok(Err(refusal)) => return Err(mcp_refused(refusal.code())),
-        Err(e) => return Err(mcp_unavailable(e)),
+        Err(e) => {
+            return Err(
+                match openobserve_core::authz::unavailable::list_unavailable(&e) {
+                    Some(outage) => AuthError::authz_unavailable(outage),
+                    None => mcp_unavailable(e),
+                },
+            );
+        }
     };
     if caller.access == ACCESS_READ
         && tool
@@ -750,8 +766,13 @@ fn loopback_tool(
     }
 }
 
-async fn route_rbac(email: String, auth: AuthExtractor, role: UserRole, external: bool) -> bool {
-    check_permissions(&email, auth, role, external).await
+async fn route_rbac(
+    email: String,
+    auth: AuthExtractor,
+    role: UserRole,
+    external: bool,
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(&email, auth, role, external).await
 }
 
 const fn v1(segments: &'static [Seg], methods: &'static [&'static str]) -> ScopeRoute {
@@ -1086,7 +1107,7 @@ mod tests {
             ) => 403,
             Err(AuthError::NotFound(_)) => 404,
             Err(AuthError::Locked { .. }) => 429,
-            Err(AuthError::Unavailable(_)) => 503,
+            Err(AuthError::Unavailable(_) | AuthError::AuthzUnavailable(_)) => 503,
         }
     }
 
@@ -1674,6 +1695,37 @@ mod tests {
             Err(anyhow::anyhow!("database is down"))
         });
         assert_eq!(status(failed.await), 503);
+    }
+
+    #[tokio::test]
+    async fn a_route_check_outage_is_a_503_and_only_a_deny_is_refused() {
+        let caller = || AuthValidationResult {
+            user_email: "alice@acme.io".to_string(),
+            user_role: Some(UserRole::Editor),
+            is_internal_user: true,
+            token_name: None,
+            delegation: None,
+            mcp: None,
+        };
+        let route = AuthExtractor {
+            bypass_check: false,
+            ..AuthExtractor::bypass(String::new(), String::new())
+        };
+        let outage = AuthzUnavailable::from(
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        );
+        let answers = [(Ok(true), 200), (Ok(false), 403), (Err(outage), 503)];
+        for (answer, want) in answers {
+            let rbac = move |_, _, _, _| async move { answer };
+            let result = permitted_with(caller(), &route, rbac).await;
+            if want == 503 {
+                assert!(matches!(result, Err(AuthError::AuthzUnavailable(_))));
+            }
+            assert_eq!(status(result), want, "{answer:?}");
+        }
+        let bypass = AuthExtractor::bypass(String::new(), String::new());
+        let never = |_, _, _, _| async { Err::<bool, _>(outage) };
+        assert_eq!(status(permitted_with(caller(), &bypass, never).await), 200);
     }
 
     #[cfg(not(feature = "enterprise"))]

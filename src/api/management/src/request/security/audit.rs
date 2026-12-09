@@ -32,7 +32,7 @@ use o2_enterprise::enterprise::{
     security::audit::{SecurityAuditEvent, audit_count_sql, audit_sql, event},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -104,8 +104,11 @@ pub async fn list_security_audit(
     Query(query): Query<SecurityAuditQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !super::security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security audit needs the Security permission");
+    if let Err(res) = require_permission(
+        super::try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security audit needs the Security permission",
+    ) {
+        return res;
     }
     let (start_time, end_time, from, size) = match page(&query) {
         Ok(page) => page,

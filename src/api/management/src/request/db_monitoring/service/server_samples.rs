@@ -247,7 +247,7 @@ pub(crate) async fn read_server_samples_body(
     // who may see nothing gets the 403.
     let mut streams: Vec<&str> = Vec::with_capacity(candidates.len());
     for s in candidates {
-        if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Server)).await {
+        if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Server)).await? {
             streams.push(s);
         }
     }

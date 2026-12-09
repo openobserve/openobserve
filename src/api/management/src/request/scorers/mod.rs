@@ -21,8 +21,14 @@ use db::authz::{remove_ownership, set_ownership};
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{
-    ReadCheck, UserEmail, UserReads, check_permissions, first_unreadable, is_ofga_object_visible,
+use openobserve_core::{
+    auth::{
+        ReadCheck, UserEmail, UserReads, is_ofga_object_visible, try_check_permissions,
+        try_first_unreadable,
+    },
+    authz::unavailable::{
+        AuthzUnavailable, SITE_PERMISSION_CHECK, list_error_response, unavailable_response,
+    },
 };
 
 use crate::{
@@ -44,6 +50,30 @@ pub(crate) const MAX_SCORERS_PER_REQUEST: usize = 50;
 
 /// Per-scorer PUT checks in flight at once when the org-wide one fails.
 const PERMISSION_CONCURRENCY: usize = 16;
+
+/// A provider read refused by the scorer rules, or unanswered because OpenFGA is unavailable.
+#[cfg(feature = "enterprise")]
+enum ProviderReadError {
+    Scorer(ScorerError),
+    Unavailable(AuthzUnavailable),
+}
+
+#[cfg(feature = "enterprise")]
+impl ProviderReadError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Scorer(err) => scorer_error_response(err),
+            Self::Unavailable(err) => unavailable_response(SITE_PERMISSION_CHECK, err),
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl From<ScorerError> for ProviderReadError {
+    fn from(err: ScorerError) -> Self {
+        Self::Scorer(err)
+    }
+}
 
 fn scorer_error_response(value: ScorerError) -> Response {
     match value {
@@ -68,7 +98,11 @@ fn scorer_error_response(value: ScorerError) -> Response {
 }
 
 /// Remote scorer credentials stay with those who may change the scorer.
-async fn redact_unwritable(org_id: &str, user_id: &str, scorers: &mut [ScorerResponseBody]) {
+async fn redact_unwritable(
+    org_id: &str,
+    user_id: &str,
+    scorers: &mut [ScorerResponseBody],
+) -> Result<(), AuthzUnavailable> {
     use futures::StreamExt;
 
     let mut ids: Vec<String> = scorers
@@ -77,33 +111,37 @@ async fn redact_unwritable(org_id: &str, user_id: &str, scorers: &mut [ScorerRes
         .map(|s| s.entity_id.clone())
         .collect();
     if ids.is_empty()
-        || check_permissions(
+        || try_check_permissions(
             org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
         )
-        .await
+        .await?
     {
-        return;
+        return Ok(());
     }
     ids.sort_unstable();
     ids.dedup();
-    let writable: std::collections::HashSet<String> = futures::stream::iter(ids)
+    let answers: Vec<_> = futures::stream::iter(ids)
         .map(|id| async move {
-            check_permissions(
+            try_check_permissions(
                 &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
             )
             .await
-            .then_some(id)
+            .map(|allowed| allowed.then_some(id))
         })
         .buffer_unordered(PERMISSION_CONCURRENCY)
-        .filter_map(|id| async move { id })
         .collect()
         .await;
+    let mut writable = std::collections::HashSet::new();
+    for answer in answers {
+        writable.extend(answer?);
+    }
     for scorer in scorers
         .iter_mut()
         .filter(|s| s.has_credentials() && !writable.contains(&s.entity_id))
     {
         scorer.redact_credentials();
     }
+    Ok(())
 }
 
 /// ListScorers
@@ -143,7 +181,7 @@ pub async fn list_scorers(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return list_error_response(&e),
         }
     };
     match scorers::list_scorers(&org_id, query.scorer_type.as_ref()).await {
@@ -160,7 +198,10 @@ pub async fn list_scorers(
                 })
                 .collect();
             let mut body: ListScorersResponseBody = list.into();
-            redact_unwritable(&org_id, &user_email.user_id, &mut body.list).await;
+            if let Err(err) = redact_unwritable(&org_id, &user_email.user_id, &mut body.list).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(body)
         }
         Err(err) => scorer_error_response(err),
@@ -198,7 +239,7 @@ pub async fn create_scorer(
     let scorer: infra::table::scorers::Scorer = body.into();
     #[cfg(feature = "enterprise")]
     if let Err(err) = require_provider_read(&org_id, &user_email.user_id, &scorer).await {
-        return scorer_error_response(err);
+        return err.into_response();
     }
     match scorers::save_scorer(&org_id, scorer).await {
         Ok(s) => {
@@ -239,12 +280,15 @@ pub async fn get_scorer(
     match scorers::get_scorer(&org_id, &entity_id).await {
         Ok(s) => {
             let mut resp: ScorerResponseBody = s.into();
-            redact_unwritable(
+            if let Err(err) = redact_unwritable(
                 &org_id,
                 &user_email.user_id,
                 std::slice::from_mut(&mut resp),
             )
-            .await;
+            .await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(resp)
         }
         Err(err) => scorer_error_response(err),
@@ -279,7 +323,11 @@ pub async fn list_scorer_versions(
     match scorers::get_scorer_versions(&org_id, &entity_id).await {
         Ok(versions) => {
             let mut body: ListScorerVersionsResponseBody = versions.into();
-            redact_unwritable(&org_id, &user_email.user_id, &mut body.versions).await;
+            if let Err(err) =
+                redact_unwritable(&org_id, &user_email.user_id, &mut body.versions).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(body)
         }
         Err(err) => scorer_error_response(err),
@@ -320,7 +368,7 @@ pub async fn update_scorer(
     if let Err(err) =
         require_changed_provider_read(&org_id, &user_email.user_id, &entity_id, &scorer).await
     {
-        return scorer_error_response(err);
+        return err.into_response();
     }
     match scorers::update_scorer(&org_id, &entity_id, scorer).await {
         Ok(s) => {
@@ -393,7 +441,7 @@ pub async fn test_scorer(
 ) -> Response {
     match run_scorer_test(&org_id, &user_email.user_id, &body).await {
         Ok(resp) => MetaHttpResponse::json(resp),
-        Err(err) => scorer_error_response(err),
+        Err(err) => err.into_response(),
     }
 }
 
@@ -445,17 +493,26 @@ pub(crate) fn judge_provider_ids(
 #[cfg(feature = "enterprise")]
 pub(crate) async fn authorize_references(
     objects: &[(&'static str, &str)],
-    reads: &impl ReadCheck,
+    reads: &(impl ReadCheck + Sync),
     scorer_definitions: impl Future<Output = Result<Vec<infra::table::scorers::Scorer>, Response>>,
 ) -> Result<(), Response> {
-    if first_unreadable(objects, reads).await.is_some() {
+    let outage = |err| unavailable_response(SITE_PERMISSION_CHECK, err);
+    if try_first_unreadable(objects, reads)
+        .await
+        .map_err(outage)?
+        .is_some()
+    {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
     let definitions = scorer_definitions.await?;
     let providers: Vec<_> = judge_provider_ids(&definitions)
         .map(|id| ("providers", id))
         .collect();
-    if first_unreadable(&providers, reads).await.is_some() {
+    if try_first_unreadable(&providers, reads)
+        .await
+        .map_err(outage)?
+        .is_some()
+    {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
     Ok(())
@@ -466,13 +523,14 @@ async fn require_provider_read(
     org_id: &str,
     user_id: &str,
     scorer: &infra::table::scorers::Scorer,
-) -> Result<(), ScorerError> {
+) -> Result<(), ProviderReadError> {
     let providers: Vec<_> = judge_provider_ids(std::slice::from_ref(scorer))
         .map(|id| ("providers", id))
         .collect();
-    match first_unreadable(&providers, &UserReads { org_id, user_id }).await {
-        Some((_, id)) => Err(ScorerError::ProviderNotReadable(id.to_string())),
-        None => Ok(()),
+    match try_first_unreadable(&providers, &UserReads { org_id, user_id }).await {
+        Ok(Some((_, id))) => Err(ScorerError::ProviderNotReadable(id.to_string()).into()),
+        Ok(None) => Ok(()),
+        Err(e) => Err(ProviderReadError::Unavailable(e)),
     }
 }
 
@@ -483,11 +541,11 @@ async fn require_changed_provider_read(
     user_id: &str,
     entity_id: &str,
     incoming: &infra::table::scorers::Scorer,
-) -> Result<(), ScorerError> {
+) -> Result<(), ProviderReadError> {
     let existing = match scorers::get_scorer(org_id, entity_id).await {
         Ok(existing) => Some(existing),
         Err(ScorerError::NotFound) => None,
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     };
     let unchanged = existing.as_ref().is_some_and(|existing| {
         judge_provider_ids(std::slice::from_ref(existing))
@@ -595,7 +653,7 @@ async fn run_scorer_test(
     org_id: &str,
     user_id: &str,
     body: &ScorerTestRequestBody,
-) -> Result<ScorerTestResponseBody, ScorerError> {
+) -> Result<ScorerTestResponseBody, ProviderReadError> {
     use std::collections::HashMap;
 
     let mut scorer = scorer_for_test(org_id, body)?;

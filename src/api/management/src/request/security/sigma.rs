@@ -37,12 +37,14 @@ use o2_enterprise::enterprise::security::sigma::{
     types::SigmaRule,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
+use openobserve_core::{
+    alerts::alert::get_by_id, auth::UserEmail, authz::unavailable::require_permission,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::{IntoParams, ToSchema};
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Pasted rules are hand-written YAML; anything larger is not a rule.
@@ -180,8 +182,11 @@ pub async fn get_catalog(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("The detection catalog needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "The detection catalog needs the Security permission",
+    ) {
+        return res;
     }
     let errors = catalog::catalog_errors()
         .iter()
@@ -232,8 +237,11 @@ pub async fn compile(
     Headers(user_email): Headers<UserEmail>,
     body: Result<Json<SigmaCompileRequest>, JsonRejection>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Compiling detections needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Compiling detections needs the Security permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -310,8 +318,11 @@ pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("ATT&CK coverage needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "ATT&CK coverage needs the Security permission",
+    ) {
+        return res;
     }
     let detections = siem_detections(&org_id).await;
     MetaHttpResponse::json(sigma::coverage(&detections, &[]))
@@ -350,8 +361,11 @@ pub async fn get_detection_evidence(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Detection evidence needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        "Detection evidence needs the Security permission",
+    ) {
+        return res;
     }
     let Ok(id) = alert_id.parse() else {
         return MetaHttpResponse::not_found(format!("No detection {alert_id}"));

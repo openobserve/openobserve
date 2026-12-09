@@ -26,7 +26,10 @@ use {
     o2_enterprise::enterprise::cipher::{Cipher, CipherData, http_repr::merge_updates},
     openobserve_api_common::extractors::Headers,
     openobserve_cipher::enterprise::{KeyAddRequest, KeyGetResponse, KeyInfo, KeyListResponse},
-    openobserve_core::auth::{UserEmail, check_permissions},
+    openobserve_core::{
+        auth::{UserEmail, try_check_permissions},
+        authz::unavailable::require_permission,
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -393,7 +396,7 @@ pub async fn delete_bulk(
     let org_id = path;
     let user_id = &user_email.user_id;
     for key in &body.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             key,
             &org_id,
             user_id,
@@ -404,9 +407,9 @@ pub async fn delete_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
     let mut successful = Vec::with_capacity(body.ids.len());

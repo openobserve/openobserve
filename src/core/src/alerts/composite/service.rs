@@ -33,7 +33,7 @@ use svix_ksuid::{Ksuid, KsuidLike as _};
 
 use crate::alerts::composite_graph_lock;
 #[cfg(feature = "enterprise")]
-use crate::auth::check_permissions;
+use crate::auth::try_check_permissions;
 
 /// Create/update payload for a composite alert — the internal form the API layer
 /// builds from a `CreateAlertRequestBody` / `UpdateAlertRequestBody`.
@@ -103,6 +103,9 @@ pub enum CompositeServiceError {
     WritesDisabled,
     #[error("permission denied")]
     PermissionDenied,
+    /// OpenFGA could not answer a permission check; a 503, never a refusal.
+    #[error("{0}")]
+    AuthzUnavailable(crate::authz::unavailable::AuthzUnavailable),
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -218,7 +221,7 @@ pub async fn check_move_composite(
         .ok_or(CompositeServiceError::NotFound)?;
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled
-        && !check_permissions(
+        && !try_check_permissions(
             id,
             org,
             editor,
@@ -230,6 +233,7 @@ pub async fn check_move_composite(
             false,
         )
         .await
+        .map_err(CompositeServiceError::AuthzUnavailable)?
     {
         return Err(CompositeServiceError::PermissionDenied);
     }

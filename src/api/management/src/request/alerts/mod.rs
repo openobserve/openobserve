@@ -47,7 +47,12 @@ use openobserve_core::{
 use svix_ksuid::Ksuid;
 #[cfg(feature = "enterprise")]
 use {
-    openobserve_core::auth::{check_folder_write_permissions, check_permissions},
+    openobserve_core::auth::{
+        check_permissions, try_check_folder_write_permissions, try_check_permissions,
+    },
+    openobserve_core::authz::unavailable::{
+        AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
+    },
     openobserve_core::authz::{StreamPermissionResourceType, check_stream_permissions},
     openobserve_core::background_access::{alert_sources, anomaly_config_sources, guard_write},
 };
@@ -537,10 +542,10 @@ async fn create_composite_alert(
         );
     };
     #[cfg(feature = "enterprise")]
-    if let Some(children) =
-        composite_unauthorized_children(org_id, &user_id, &condition.expression).await
-    {
-        return composite_access_error(children);
+    match composite_unauthorized_children(org_id, &user_id, &condition.expression).await {
+        Ok(Some(children)) => return composite_access_error(children),
+        Ok(None) => {}
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
     }
     #[cfg(feature = "enterprise")]
     if let Err(resp) = security::guard_siem(
@@ -585,10 +590,10 @@ async fn update_composite_alert(
         );
     };
     #[cfg(feature = "enterprise")]
-    if let Some(children) =
-        composite_unauthorized_children(org_id, &user_id, &condition.expression).await
-    {
-        return composite_access_error(children);
+    match composite_unauthorized_children(org_id, &user_id, &condition.expression).await {
+        Ok(Some(children)) => return composite_access_error(children),
+        Ok(None) => {}
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
     }
     // A failed read must not pass for "no stored composite": the checks below read the stored row.
     let current = match openobserve_core::alerts::composite::get_composite(org_id, id).await {
@@ -597,9 +602,9 @@ async fn update_composite_alert(
     };
     #[cfg(feature = "enterprise")]
     if let Some(current) = &current
-        && composite_subject_unauthorized(&current.definition, &user_id, "PUT").await
+        && let Err(res) = composite_subject_guard(&current.definition, &user_id, "PUT").await
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Err(resp) = security::guard_siem(
@@ -698,40 +703,39 @@ async fn composite_unauthorized_children(
     org_id: &str,
     user_id: &str,
     expression: &str,
-) -> Option<Vec<String>> {
+) -> Result<Option<Vec<String>>, AuthzUnavailable> {
     use config::meta::alerts::composite::{collect_references, parse_expr};
     let Ok(parsed) = parse_expr(expression) else {
-        return None;
+        return Ok(None);
     };
     let Ok(references) = collect_references(&parsed) else {
-        return None;
+        return Ok(None);
     };
     let ids: Vec<&str> = references.iter().map(String::as_str).collect();
-    let hidden_siem = security::hidden_siem_among(org_id, user_id, &ids).await;
+    let hidden_siem = security::hidden_siem_among(org_id, user_id, &ids).await?;
     let mut unauthorized = Vec::new();
     for id in references {
         if hidden_siem.contains(&id)
-            || !check_permissions(
+            || !try_check_permissions(
                 &id, org_id, user_id, "alerts", "GET", None, false, true, false,
             )
-            .await
+            .await?
         {
             unauthorized.push(id);
         }
     }
-    (!unauthorized.is_empty()).then_some(unauthorized)
+    Ok((!unauthorized.is_empty()).then_some(unauthorized))
 }
 
-/// Authorize the composite itself (not just its children) for a read/mutation.
-/// Returns `true` when the caller may not access the composite, so callers can
-/// short-circuit with a 403. Mirrors `move_composite`'s subject check.
+/// Authorize the composite itself (not just its children): 403 when the caller may not access
+/// it, 503 when OpenFGA cannot answer. Mirrors `move_composite`'s subject check.
 #[cfg(feature = "enterprise")]
-async fn composite_subject_unauthorized(
+async fn composite_subject_guard(
     definition: &infra::table::entity::alert_composites::Model,
     user_id: &str,
     method: &str,
-) -> bool {
-    !check_permissions(
+) -> Result<(), Response> {
+    let answer = try_check_permissions(
         &definition.id,
         &definition.org,
         user_id,
@@ -742,7 +746,8 @@ async fn composite_subject_unauthorized(
         true,
         false,
     )
-    .await
+    .await;
+    require_permission(answer, "Unauthorized Access")
 }
 
 fn composite_input(
@@ -789,9 +794,9 @@ async fn composite_detail_response(
     let definition = composite.definition;
     #[cfg(feature = "enterprise")]
     if let Some(user_id) = _user_id
-        && composite_subject_unauthorized(&definition, user_id, "GET").await
+        && let Err(res) = composite_subject_guard(&definition, user_id, "GET").await
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Some(user_id) = _user_id
@@ -857,7 +862,10 @@ async fn composite_detail_response(
     let hidden_siem = match _user_id {
         Some(user_id) => {
             let ids: Vec<&str> = child_ids.iter().map(String::as_str).collect();
-            security::hidden_siem_among(&definition.org, user_id, &ids).await
+            match security::hidden_siem_among(&definition.org, user_id, &ids).await {
+                Ok(hidden) => hidden,
+                Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+            }
         }
         None => Default::default(),
     };
@@ -865,21 +873,25 @@ async fn composite_detail_response(
     for child in composite.children {
         #[cfg(feature = "enterprise")]
         let child_authorized = match _user_id {
-            Some(user_id) => {
-                !hidden_siem.contains(&child.child_alert_id)
-                    && check_permissions(
-                        &child.child_alert_id,
-                        &definition.org,
-                        user_id,
-                        "alerts",
-                        "GET",
-                        None,
-                        false,
-                        true,
-                        false,
-                    )
-                    .await
+            Some(user_id) if !hidden_siem.contains(&child.child_alert_id) => {
+                match try_check_permissions(
+                    &child.child_alert_id,
+                    &definition.org,
+                    user_id,
+                    "alerts",
+                    "GET",
+                    None,
+                    false,
+                    true,
+                    false,
+                )
+                .await
+                {
+                    Ok(allowed) => allowed,
+                    Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+                }
             }
+            Some(_) => false,
             None => false,
         };
         #[cfg(not(feature = "enterprise"))]
@@ -1089,6 +1101,12 @@ fn composite_error_response(
         CompositeServiceError::PermissionDenied => {
             composite_machine_error(StatusCode::FORBIDDEN, "permission_denied", error)
         }
+        CompositeServiceError::AuthzUnavailable(e) => {
+            openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                e,
+            )
+        }
         CompositeServiceError::Database(_) | CompositeServiceError::Scheduler(_) => {
             composite_machine_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1201,25 +1219,33 @@ pub async fn validate_composite_alert(
     #[cfg(feature = "enterprise")]
     let hidden_siem = {
         let ids: Vec<&str> = references.iter().map(String::as_str).collect();
-        security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await
+        match security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await {
+            Ok(hidden) => hidden,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        }
     };
     #[cfg(feature = "enterprise")]
     for id in &references {
-        if hidden_siem.contains(id)
-            || !check_permissions(
-                id,
-                &org_id,
-                &user_email.user_id,
-                "alerts",
-                "GET",
-                None,
-                false,
-                true,
-                false,
-            )
-            .await
-        {
+        if hidden_siem.contains(id) {
             inaccessible.push(id.clone());
+            continue;
+        }
+        match try_check_permissions(
+            id,
+            &org_id,
+            &user_email.user_id,
+            "alerts",
+            "GET",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => inaccessible.push(id.clone()),
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
         }
     }
     let db = get_orm_client_ro().await;
@@ -1372,9 +1398,10 @@ pub async fn get_composite_references(
         .flatten();
     #[cfg(feature = "enterprise")]
     if let Some(_composite) = &subject
-        && composite_subject_unauthorized(&_composite.definition, &user_email.user_id, "GET").await
+        && let Err(res) =
+            composite_subject_guard(&_composite.definition, &user_email.user_id, "GET").await
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Some(composite) = &subject
@@ -1389,7 +1416,8 @@ pub async fn get_composite_references(
         // caller who cannot read it doesn't learn which composites reference it.
         if let Ok(infra::table::alert_composites::Resolution::Alert(alert)) =
             infra::table::alert_composites::resolve_by_id(db, &org_id, &alert_id).await
-            && !check_permissions(
+        {
+            let answer = try_check_permissions(
                 &alert_id,
                 &org_id,
                 &user_email.user_id,
@@ -1400,9 +1428,10 @@ pub async fn get_composite_references(
                 true,
                 false,
             )
-            .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                return res;
+            }
         }
         if let Err(resp) =
             security::guard_siem_ids(&org_id, &user_email.user_id, "GET", [alert_id.as_str()]).await
@@ -1425,12 +1454,15 @@ pub async fn get_composite_references(
             #[cfg(feature = "enterprise")]
             let hidden_siem = {
                 let ids: Vec<&str> = parents.iter().map(|parent| parent.id.as_str()).collect();
-                security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await
+                match security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await {
+                    Ok(hidden) => hidden,
+                    Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+                }
             };
             for parent in parents {
                 #[cfg(feature = "enterprise")]
-                if hidden_siem.contains(&parent.id)
-                    || !check_permissions(
+                let readable = !hidden_siem.contains(&parent.id)
+                    && match try_check_permissions(
                         &parent.id,
                         &org_id,
                         &user_email.user_id,
@@ -1442,7 +1474,12 @@ pub async fn get_composite_references(
                         false,
                     )
                     .await
-                {
+                    {
+                        Ok(allowed) => allowed,
+                        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+                    };
+                #[cfg(feature = "enterprise")]
+                if !readable {
                     hidden_reference_count += 1;
                     continue;
                 }
@@ -1507,8 +1544,10 @@ pub async fn get_composite_timeline(
         return MetaHttpResponse::not_found(format!("composite alert not found: {alert_id}"));
     };
     #[cfg(feature = "enterprise")]
-    if composite_subject_unauthorized(&composite.definition, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) =
+        composite_subject_guard(&composite.definition, &user_email.user_id, "GET").await
+    {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Err(resp) =
@@ -1558,14 +1597,18 @@ pub async fn get_composite_timeline(
     .unwrap_or_default();
 
     #[cfg(feature = "enterprise")]
-    let reads_security = security::security_allowed(&org_id, &user_email.user_id, "GET").await;
+    let reads_security =
+        match security::try_security_allowed(&org_id, &user_email.user_id, "GET").await {
+            Ok(reads) => reads,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        };
     let mut children = Vec::with_capacity(composite.children.len());
     for (slot, child) in composite.children.into_iter().enumerate() {
         let id = child.child_alert_id;
         // A SIEM child's labels and transitions are Security data, so it is a hidden lane.
         #[cfg(feature = "enterprise")]
         let authorized = (reads_security || !security::is_siem_alert(&org_id, &id).await)
-            && check_permissions(
+            && match try_check_permissions(
                 &id,
                 &org_id,
                 &user_email.user_id,
@@ -1576,7 +1619,11 @@ pub async fn get_composite_timeline(
                 true,
                 false,
             )
-            .await;
+            .await
+            {
+                Ok(allowed) => allowed,
+                Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+            };
         #[cfg(not(feature = "enterprise"))]
         let authorized = true;
         let name = if !authorized {
@@ -2285,20 +2332,22 @@ pub async fn clone_alert(
             // authorized too — the destination check alone would let a caller
             // lift an alert out of a folder they cannot read.
             #[cfg(feature = "enterprise")]
-            if !check_permissions(
-                &alert_id_str,
-                &org_id,
-                &user_email.user_id,
-                "alerts",
-                "GET",
-                Some(&folder.folder_id),
-                false,
-                true,
-                false,
-            )
-            .await
             {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+                let answer = try_check_permissions(
+                    &alert_id_str,
+                    &org_id,
+                    &user_email.user_id,
+                    "alerts",
+                    "GET",
+                    Some(&folder.folder_id),
+                    false,
+                    true,
+                    false,
+                )
+                .await;
+                if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                    return res;
+                }
             }
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
@@ -2323,15 +2372,17 @@ pub async fn clone_alert(
                 .filter(|f| !f.is_empty())
                 .unwrap_or_else(|| folder.folder_id.clone());
             #[cfg(feature = "enterprise")]
-            if !check_folder_write_permissions(
-                &org_id,
-                &user_email.user_id,
-                "alert_folders",
-                &dst_folder,
-            )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            if let Err(res) = require_permission(
+                try_check_folder_write_permissions(
+                    &org_id,
+                    &user_email.user_id,
+                    "alert_folders",
+                    &dst_folder,
+                )
+                .await,
+                "Unauthorized Access",
+            ) {
+                return res;
             }
             src_alert.name = new_name;
             // Clear the ID so a new one is assigned on insert
@@ -2364,7 +2415,7 @@ pub async fn clone_alert(
                 #[cfg(feature = "enterprise")]
                 {
                     // The composite itself, not only the alerts it references.
-                    if !check_permissions(
+                    let answer = try_check_permissions(
                         &alert_id_str,
                         &org_id,
                         &user_email.user_id,
@@ -2375,18 +2426,15 @@ pub async fn clone_alert(
                         true,
                         false,
                     )
-                    .await
-                    {
-                        return MetaHttpResponse::forbidden("Unauthorized Access");
+                    .await;
+                    if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                        return res;
                     }
-                    if composite_subject_unauthorized(
-                        &_composite.definition,
-                        &user_email.user_id,
-                        "GET",
-                    )
-                    .await
+                    if let Err(res) =
+                        composite_subject_guard(&_composite.definition, &user_email.user_id, "GET")
+                            .await
                     {
-                        return MetaHttpResponse::forbidden("Unauthorized Access");
+                        return res;
                     }
                     if let Err(resp) = security::guard_siem_composite(
                         &_composite.definition,
@@ -2397,15 +2445,17 @@ pub async fn clone_alert(
                     {
                         return resp;
                     }
-                    if !check_folder_write_permissions(
-                        &org_id,
-                        &user_email.user_id,
-                        "alert_folders",
-                        &dst_folder,
-                    )
-                    .await
-                    {
-                        return MetaHttpResponse::forbidden("Unauthorized Access");
+                    if let Err(res) = require_permission(
+                        try_check_folder_write_permissions(
+                            &org_id,
+                            &user_email.user_id,
+                            "alert_folders",
+                            &dst_folder,
+                        )
+                        .await,
+                        "Unauthorized Access",
+                    ) {
+                        return res;
                     }
                 }
                 return match openobserve_core::alerts::composite::clone_composite(
@@ -2454,7 +2504,7 @@ pub async fn clone_alert(
                 else {
                     return MetaHttpResponse::forbidden("Unauthorized Access");
                 };
-                if !check_permissions(
+                let answer = try_check_permissions(
                     &alert_id_str,
                     &org_id,
                     &user_email.user_id,
@@ -2465,24 +2515,26 @@ pub async fn clone_alert(
                     true,
                     false,
                 )
-                .await
-                {
-                    return MetaHttpResponse::forbidden("Unauthorized Access");
+                .await;
+                if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                    return res;
                 }
                 let dst_folder = req_body
                     .folder_id
                     .clone()
                     .filter(|f| !f.is_empty())
                     .unwrap_or(src_folder);
-                if !check_folder_write_permissions(
-                    &org_id,
-                    &user_email.user_id,
-                    "alert_folders",
-                    &dst_folder,
-                )
-                .await
-                {
-                    return MetaHttpResponse::forbidden("Unauthorized Access");
+                if let Err(res) = require_permission(
+                    try_check_folder_write_permissions(
+                        &org_id,
+                        &user_email.user_id,
+                        "alert_folders",
+                        &dst_folder,
+                    )
+                    .await,
+                    "Unauthorized Access",
+                ) {
+                    return res;
                 }
                 if let Err(resp) = guard_write(
                     &org_id,
@@ -2708,9 +2760,12 @@ async fn build_and_run_anomaly_update(
     }
     // A folder_id on the update is a move, and the route gate only covers `?folder=`.
     if let Some(folder) = fields.folder_id.as_deref().filter(|f| !f.is_empty())
-        && !check_folder_write_permissions(org_id, &user_id, "alert_folders", folder).await
+        && let Err(res) = require_permission(
+            try_check_folder_write_permissions(org_id, &user_id, "alert_folders", folder).await,
+            "Unauthorized Access",
+        )
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
 
     // only a named owner moves ownership; an omitted or empty one keeps the stored owner
@@ -2878,10 +2933,10 @@ pub async fn delete_alert(
             .flatten()
     {
         #[cfg(feature = "enterprise")]
-        if composite_subject_unauthorized(&_composite.definition, &user_email.user_id, "DELETE")
-            .await
+        if let Err(res) =
+            composite_subject_guard(&_composite.definition, &user_email.user_id, "DELETE").await
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
         return match openobserve_core::alerts::composite::delete_composite(&org_id, &alert_id_str)
             .await
@@ -2939,7 +2994,10 @@ async fn readable_parent_snapshot(
     #[cfg(feature = "enterprise")]
     let hidden_siem = {
         let ids: Vec<&str> = parents.iter().map(|(id, ..)| id.as_str()).collect();
-        security::hidden_siem_among(org_id, user_id, &ids).await
+        // The 409 already refuses the request, so an outage only counts every parent as hidden.
+        security::hidden_siem_among(org_id, user_id, &ids)
+            .await
+            .unwrap_or_else(|_| ids.iter().map(|id| id.to_string()).collect())
     };
     for (alert_id, name, folder_id) in parents {
         #[cfg(feature = "enterprise")]
@@ -3031,7 +3089,7 @@ pub async fn delete_alert_bulk(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -3042,9 +3100,9 @@ pub async fn delete_alert_bulk(
             true,
             false,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
     #[cfg(feature = "enterprise")]
@@ -3099,8 +3157,10 @@ pub async fn delete_alert_bulk(
                 .flatten()
         {
             #[cfg(feature = "enterprise")]
-            if composite_subject_unauthorized(&_composite.definition, &_user_id, "DELETE").await {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            if let Err(res) =
+                composite_subject_guard(&_composite.definition, &_user_id, "DELETE").await
+            {
+                return res;
             }
             match openobserve_core::alerts::composite::delete_composite(&org_id, &id).await {
                 Ok(()) => Ok(()),
@@ -3229,12 +3289,11 @@ pub async fn list_alert_tags(
     }
     #[cfg(feature = "enterprise")]
     {
-        params = params.without_alert_ids(
-            security::hidden_siem_alert_ids(&org_id, &user_email.user_id)
-                .await
-                .into_iter()
-                .collect(),
-        );
+        let hidden = match security::hidden_siem_alert_ids(&org_id, &user_email.user_id).await {
+            Ok(hidden) => hidden,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        };
+        params = params.without_alert_ids(hidden.into_iter().collect());
     }
     let client = get_orm_client_ro().await;
     let visible_ids: Vec<String> = match alert::list_v2(client, user_id, params).await {
@@ -3260,7 +3319,10 @@ pub async fn list_alert_tags(
     if let Ok(composites) = infra::table::alert_composites::list_by_org(client, &org_id).await {
         #[cfg(feature = "enterprise")]
         let composites =
-            security::visible_composites(&org_id, &user_email.user_id, composites).await;
+            match security::visible_composites(&org_id, &user_email.user_id, composites).await {
+                Ok(composites) => composites,
+                Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+            };
         for composite in composites.into_iter().filter(|composite| {
             query
                 .folder
@@ -3415,12 +3477,11 @@ pub async fn list_alerts(
     }
     #[cfg(feature = "enterprise")]
     {
-        params = params.without_alert_ids(
-            security::hidden_siem_alert_ids(&org_id, &user_email.user_id)
-                .await
-                .into_iter()
-                .collect(),
-        );
+        let hidden = match security::hidden_siem_alert_ids(&org_id, &user_email.user_id).await {
+            Ok(hidden) => hidden,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        };
+        params = params.without_alert_ids(hidden.into_iter().collect());
     }
 
     let alert_type = params.alert_type;
@@ -3453,7 +3514,12 @@ pub async fn list_alerts(
     };
     #[cfg(feature = "enterprise")]
     let composite_definitions =
-        security::visible_composites(&org_id, &user_email.user_id, composite_definitions).await;
+        match security::visible_composites(&org_id, &user_email.user_id, composite_definitions)
+            .await
+        {
+            Ok(composites) => composites,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        };
 
     // Only force a full fetch when an extra kind is actually being merged in.
     // A single-kind list keeps SQL LIMIT/OFFSET so we don't fetch and sort
@@ -3666,7 +3732,13 @@ pub async fn list_alerts(
     // over the page that is actually being returned — not per alert.
     let mut list = list;
     let status_unavailable = enrich_with_run_state(&org_id, &mut list).await;
-    enrich_with_composite_metadata(&org_id, user_id, &visibility, &mut list).await;
+    if let Err(err) = enrich_with_composite_metadata(&org_id, user_id, &visibility, &mut list).await
+    {
+        return openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        );
+    }
     crate::models::alerts::responses::fill_active_downtimes(&org_id, &mut list).await;
     crate::models::alerts::responses::fill_active_leases(&org_id, &mut list).await;
 
@@ -3771,7 +3843,7 @@ async fn enrich_with_composite_metadata(
     _user_id: Option<&str>,
     visibility: &AlertVisibility,
     list: &mut [ListAlertsResponseBodyItem],
-) {
+) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
     let db = get_orm_client_ro().await;
 
     // Split the page by kind and resolve everything in bulk: one child-count
@@ -3853,7 +3925,7 @@ async fn enrich_with_composite_metadata(
                         .map(|p| p.id.as_str()),
                 )
                 .collect();
-            security::hidden_siem_among(org_id, user_id, &ids).await
+            security::hidden_siem_among(org_id, user_id, &ids).await?
         }
         None => Default::default(),
     };
@@ -3921,6 +3993,7 @@ async fn enrich_with_composite_metadata(
             .unwrap_or(0);
         item.referenced_by_composite_count = Some(readable);
     }
+    Ok(())
 }
 
 /// Attach `last_outcome` / `last_outcome_at` / `last_outcome_since` to a page of
@@ -4234,14 +4307,11 @@ pub async fn enable_alert(
                     .flatten()
             {
                 #[cfg(feature = "enterprise")]
-                if composite_subject_unauthorized(
-                    &_composite.definition,
-                    &user_email.user_id,
-                    "PUT",
-                )
-                .await
+                if let Err(res) =
+                    composite_subject_guard(&_composite.definition, &user_email.user_id, "PUT")
+                        .await
                 {
-                    return MetaHttpResponse::forbidden("Unauthorized Access");
+                    return res;
                 }
                 return match openobserve_core::alerts::composite::set_composite_enabled(
                     &org_id,
@@ -4337,7 +4407,7 @@ pub async fn enable_alert_bulk(
         let user_id = &user_email.user_id;
 
         for id in &req.ids {
-            if !check_permissions(
+            let answer = try_check_permissions(
                 &id.to_string(),
                 &org_id,
                 user_id,
@@ -4348,9 +4418,9 @@ pub async fn enable_alert_bulk(
                 true,
                 false,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                return res;
             }
         }
         let ids: Vec<String> = req.ids.iter().map(ToString::to_string).collect();
@@ -4361,6 +4431,29 @@ pub async fn enable_alert_bulk(
         }
     }
 
+    // Every source check runs before any write, so an outage answers 503 with nothing enabled.
+    #[cfg(feature = "enterprise")]
+    let mut denials: StdHashMap<String, String> = StdHashMap::new();
+    #[cfg(feature = "enterprise")]
+    if should_enable {
+        for id in &req.ids {
+            let id = id.to_string();
+            let denial = openobserve_core::background_access::try_loaded_denial_message(
+                &org_id,
+                &user_email.user_id,
+                openobserve_core::background_access::stored_alert_sources(&org_id, &id),
+            )
+            .await;
+            match denial {
+                Ok(Some(message)) => {
+                    denials.insert(id, message);
+                }
+                Ok(None) => {}
+                Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+            }
+        }
+    }
+
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
@@ -4368,14 +4461,7 @@ pub async fn enable_alert_bulk(
     let client = get_orm_client_rw().await;
     for id in req.ids {
         #[cfg(feature = "enterprise")]
-        if should_enable
-            && let Some(message) = openobserve_core::background_access::loaded_denial_message(
-                &org_id,
-                &user_email.user_id,
-                openobserve_core::background_access::stored_alert_sources(&org_id, &id.to_string()),
-            )
-            .await
-        {
+        if let Some(message) = denials.remove(&id.to_string()) {
             unsuccessful.push(id);
             err = Some(message);
             continue;
@@ -4392,14 +4478,11 @@ pub async fn enable_alert_bulk(
                         .flatten()
                 {
                     #[cfg(feature = "enterprise")]
-                    if composite_subject_unauthorized(
-                        &_composite.definition,
-                        &user_email.user_id,
-                        "PUT",
-                    )
-                    .await
+                    if let Err(res) =
+                        composite_subject_guard(&_composite.definition, &user_email.user_id, "PUT")
+                            .await
                     {
-                        return MetaHttpResponse::forbidden("Unauthorized Access");
+                        return res;
                     }
                     match openobserve_core::alerts::composite::set_composite_enabled(
                         &org_id,
@@ -4541,14 +4624,11 @@ pub async fn trigger_alert(
                     .flatten()
             {
                 #[cfg(feature = "enterprise")]
-                if composite_subject_unauthorized(
-                    &_composite.definition,
-                    &user_email.user_id,
-                    "PUT",
-                )
-                .await
+                if let Err(res) =
+                    composite_subject_guard(&_composite.definition, &user_email.user_id, "PUT")
+                        .await
                 {
-                    return MetaHttpResponse::forbidden("Unauthorized Access");
+                    return res;
                 }
                 return match openobserve_core::alerts::composite::trigger_composite(
                     &org_id,
@@ -4759,15 +4839,17 @@ pub async fn move_alerts(
     // The route is bypass:true, so the destination is only authorized here — the
     // anomaly and composite branches below have no folder check of their own.
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "alert_folders",
-        &req_body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "alert_folders",
+            &req_body.dst_folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     // Every item is checked before any moves, so a batch with one bad id moves nothing.
@@ -4864,7 +4946,7 @@ async fn check_anomaly_move(org_id: &str, user_id: &str, id: &str) -> Result<(),
     let Some(src_folder) = src_folder else {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     };
-    if check_permissions(
+    let answer = try_check_permissions(
         id,
         org_id,
         user_id,
@@ -4875,12 +4957,8 @@ async fn check_anomaly_move(org_id: &str, user_id: &str, id: &str) -> Result<(),
         true,
         false,
     )
-    .await
-    {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    .await;
+    require_permission(answer, "Unauthorized Access")
 }
 
 /// GenerateSql

@@ -773,13 +773,22 @@ async fn check_unredacted_access(job: &JobModel, org_id: &str, user_id: &str) ->
     let stream_type = StreamType::from(job.stream_type.as_str());
     let allowed = match json::from_str::<Request>(&job.payload) {
         Ok(req) => {
-            search_service::raw_streams::may_read_unredacted(
+            match search_service::raw_streams::try_may_read_unredacted(
                 org_id,
                 stream_type,
                 &req.query.sql,
                 user_id,
             )
             .await
+            {
+                Ok(allowed) => allowed,
+                Err(e) => {
+                    return Some(openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        e.into(),
+                    ));
+                }
+            }
         }
         Err(_) => false,
     };

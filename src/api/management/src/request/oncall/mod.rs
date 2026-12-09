@@ -37,7 +37,10 @@ use openobserve_api_common::extractors::ValidatedJson;
 use serde::{Deserialize, Deserializer};
 
 #[cfg(feature = "enterprise")]
-use crate::service::auth::{UserEmail, check_permissions};
+use crate::service::{
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable::require_permission,
+};
 
 // ── Authorization ─────────────────────────────────────────────────────────────
 
@@ -84,11 +87,17 @@ const ACK_UNLICENSED: &str =
 
 /// A second lock behind `route_permissions`, which is first-match-wins and silently shadowable.
 #[cfg(feature = "enterprise")]
-async fn allowed(org_id: &str, user_id: &str, resource: &str, permission: &str) -> bool {
-    check_permissions(
+async fn allowed(
+    org_id: &str,
+    user_id: &str,
+    resource: &str,
+    permission: &str,
+) -> Result<(), Response> {
+    let answer = try_check_permissions(
         org_id, org_id, user_id, resource, permission, None, true, false, false,
     )
-    .await
+    .await;
+    require_permission(answer, "Forbidden")
 }
 
 /// Fails closed: any verb but GET on `/telephony` changes how the org is paged, so it needs PUT.
@@ -778,7 +787,7 @@ fn phone_answer_to(
 
     match e {
         AckError::Refused(_) | AckError::NotFound => Ok(PressOutcome::Refused),
-        e @ (AckError::Conflict(_) | AckError::Internal(_)) => {
+        e @ (AckError::Conflict(_) | AckError::Internal(_) | AckError::Unavailable(_)) => {
             Err(anyhow::anyhow!("the rule could not be run: {e:?}"))
         }
     }
@@ -887,8 +896,8 @@ pub async fn create_team(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::create_team(
             &org_id,
@@ -930,8 +939,8 @@ pub async fn list_teams(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::list_teams(&org_id).await {
             Ok(teams) => MetaHttpResponse::json(teams),
@@ -969,8 +978,8 @@ pub async fn get_team(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::get_team(&org_id, &team_id).await {
             Ok(team) => MetaHttpResponse::json(team),
@@ -1010,8 +1019,8 @@ pub async fn update_team(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::update_team(
             &org_id,
@@ -1061,8 +1070,8 @@ pub async fn delete_team(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::delete_team(&org_id, &team_id).await {
             Ok(()) => MetaHttpResponse::ok("Team deleted"),
@@ -1100,8 +1109,8 @@ pub async fn list_members(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::list_members(&org_id, &team_id).await {
             Ok(members) => MetaHttpResponse::json(members),
@@ -1141,8 +1150,8 @@ pub async fn add_member(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         // Refused, not 200: a caller who mistyped the key must not find an empty roster at 3am.
         if body.names_nobody() {
@@ -1191,8 +1200,8 @@ pub async fn remove_member(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::remove_member(
             &org_id,
@@ -1244,8 +1253,8 @@ pub async fn get_schedule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::get_schedule(&org_id, &team_id).await {
             Ok(schedule) => MetaHttpResponse::json(schedule),
@@ -1285,8 +1294,8 @@ pub async fn set_schedule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::set_schedule(
             &org_id,
@@ -1328,8 +1337,8 @@ pub async fn list_schedule_presets(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         // Each entry carries its own input schema, so a form can be built from this response alone.
         MetaHttpResponse::json(config::meta::oncall::preset_catalogue())
@@ -1372,8 +1381,8 @@ pub async fn apply_schedule_preset(
     #[cfg(feature = "enterprise")]
     {
         // It writes the schedule via `PUT /schedule`'s path, so the same authority.
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::apply_schedule_preset(
             &org_id,
@@ -1426,8 +1435,8 @@ pub async fn who_is_on_call(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::who_is_on_call(&org_id, &team_id, q.at)
             .await
@@ -1476,8 +1485,8 @@ pub async fn create_override(
     #[cfg(feature = "enterprise")]
     {
         // A cover decides who is woken for its window, as much as editing the rotation does.
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::create_override(
             &org_id,
@@ -1532,8 +1541,8 @@ pub async fn list_overrides(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::list_overrides(
             &org_id, &team_id, q.from, q.to,
@@ -1579,8 +1588,8 @@ pub async fn delete_override(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
+            return res;
         }
         let _ = &team_id;
         match o2_enterprise::enterprise::oncall::service::delete_override(&org_id, &override_id)
@@ -1630,8 +1639,8 @@ pub async fn get_resolved_schedule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::resolved_schedule(
             &org_id,
@@ -1683,8 +1692,8 @@ pub async fn preview_resolved_schedule(
     #[cfg(feature = "enterprise")]
     {
         // A read: nothing is written, so it costs what the GET costs.
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::preview_resolved_schedule(
             &org_id,
@@ -1730,8 +1739,8 @@ pub async fn get_policy(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::get_policy_view(&org_id, &team_id).await {
             Ok(policy) => MetaHttpResponse::json(policy),
@@ -1771,8 +1780,8 @@ pub async fn set_policy(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         let nodes = infra::cluster::get_cached_online_nodes()
             .await
@@ -1913,8 +1922,8 @@ pub async fn get_team_channel(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match infra::table::oncall_teams::get(&org_id, &team_id).await {
             Ok(Some(team)) => team_channel_response(team).await,
@@ -1959,8 +1968,8 @@ pub async fn set_team_channel(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         let requested = body.destinations.map(|d| {
             d.into_iter()
@@ -2033,8 +2042,8 @@ pub async fn test_team_slack_channel(
     #[cfg(feature = "enterprise")]
     {
         use o2_enterprise::enterprise::{oncall::chat::room, slack};
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         let team = match infra::table::oncall_teams::get(&org_id, &team_id).await {
             Ok(Some(team)) => team,
@@ -2118,7 +2127,7 @@ fn ack_link_problem(e: openobserve_core::alerts::ack::AckError) -> Response {
             "You can't acknowledge this page from this link",
         ),
         AckError::NotFound => MetaHttpResponse::not_found("Response not found"),
-        e @ (AckError::Conflict(_) | AckError::Internal(_)) => {
+        e @ (AckError::Conflict(_) | AckError::Internal(_) | AckError::Unavailable(_)) => {
             crate::request::alerts::ack::error_response(e)
         }
     }
@@ -2638,8 +2647,8 @@ pub async fn list_responses(
         use config::meta::oncall::ResolutionCause;
         use infra::table::oncall_responses::ResponseFilter;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         // Same clamp shape as `get_response_history` below.
         let limit = q.limit.unwrap_or(100).clamp(1, 200);
@@ -2810,8 +2819,8 @@ pub async fn get_response(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
+            return res;
         }
         let record = match infra::table::oncall_responses::get(&org_id, &response_id).await {
             Ok(Some(r)) => r,
@@ -2874,8 +2883,8 @@ pub async fn resolve_response(
     {
         use crate::request::alerts::ack::{ack_source, error_response};
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let problem = match page_problem_for(
             &org_id,
@@ -2959,8 +2968,8 @@ pub async fn add_note(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         if let Err(resp) = page_problem(&org_id, &response_id, &user_email.user_id).await {
             return resp;
@@ -3008,8 +3017,8 @@ pub async fn list_responses_for_incident(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         match infra::table::oncall_responses::list_for_incident(&org_id, &incident_id).await {
             Ok(rows) => {
@@ -3049,8 +3058,8 @@ pub async fn get_escalation_progress(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::escalation::progress(&org_id, &response_id).await {
             Ok(p) => MetaHttpResponse::json(p),
@@ -3095,8 +3104,8 @@ pub async fn list_escalation_progress(
     {
         use futures::StreamExt;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
+            return res;
         }
         let ids = match batch_ids(q.response_ids.as_deref(), Vec::new()) {
             Ok(ids) => ids,
@@ -3168,8 +3177,8 @@ pub async fn get_prior_causes(
     // Grouped, not a list of dates: "3x config change / deploy" is what is worth reading mid-page.
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::escalation::prior_causes(&org_id, &response_id)
             .await
@@ -3209,8 +3218,8 @@ pub async fn get_response_report(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "GET").await {
+            return res;
         }
         match infra::table::oncall_response_reports::get(&org_id, &response_id).await {
             // A record with no report is the ordinary case — no agent, or it never answered.
@@ -3269,8 +3278,8 @@ pub async fn acknowledge_response(
 
         use crate::request::alerts::ack::{ack_source, take_over_of};
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let verb = match take_over_of(&body) {
             Ok(true) => Verb::TakeOver,
@@ -3345,8 +3354,8 @@ pub async fn unacknowledge_response(
 
         use crate::request::alerts::ack::{ack_source, act, error_response};
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let problem = match page_problem_for(
             &org_id,
@@ -3409,8 +3418,8 @@ pub async fn snooze_response(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         if let Err(resp) = page_problem(&org_id, &response_id, &user_email.user_id).await {
             return resp;
@@ -3460,8 +3469,8 @@ pub async fn unsnooze_response(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         if let Err(resp) = page_problem(&org_id, &response_id, &user_email.user_id).await {
             return resp;
@@ -3514,8 +3523,8 @@ pub async fn handoff_response(
     {
         use o2_enterprise::enterprise::oncall::escalation;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let problem = match page_problem_for(
             &org_id,
@@ -3619,8 +3628,8 @@ pub async fn confirm_recovery(
     // Recovery is ordered: without this verb the engine waits for a confirmation nothing sends.
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         if let Err(resp) = page_problem(&org_id, &response_id, &user_email.user_id).await {
             return resp;
@@ -3692,8 +3701,8 @@ pub async fn escalate_response(
     {
         use o2_enterprise::enterprise::oncall::escalation::EscalatedTo;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         if let Err(resp) = page_problem_for(
             &org_id,
@@ -3782,8 +3791,8 @@ pub async fn send_test_page(
     // `oncall`, not `oncall_responses`: this puts a real page out with no real firing.
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         let body = body.unwrap_or_default();
         match o2_enterprise::enterprise::oncall::service::send_test_page(
@@ -3838,8 +3847,8 @@ pub async fn get_response_history(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         let Ok(Some(current)) = infra::table::oncall_responses::get(&org_id, &response_id).await
         else {
@@ -3899,8 +3908,8 @@ pub async fn list_ownership_rules(
     {
         use o2_enterprise::enterprise::oncall::routing;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         let result = match q.team_id.as_deref() {
             Some(team_id) => routing::list_rules_for_team(&org_id, team_id).await,
@@ -3945,8 +3954,8 @@ pub async fn create_ownership_rule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
+            return res;
         }
         // The firing path's own source, so a rule can name only what extraction produces.
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
@@ -4000,8 +4009,8 @@ pub async fn update_ownership_rule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         let semantic_groups = db::system_settings::get_semantic_field_groups(&org_id).await;
         match o2_enterprise::enterprise::oncall::routing::update_rule(
@@ -4050,8 +4059,8 @@ pub async fn delete_ownership_rule(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::routing::delete_rule(&org_id, &rule_id).await {
             Ok(true) => MetaHttpResponse::ok("Rule deleted"),
@@ -4109,8 +4118,8 @@ pub async fn get_routing_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::routing::get_config(&org_id).await {
             Ok(config) => MetaHttpResponse::json(routing_config_body(&config).await),
@@ -4151,8 +4160,8 @@ pub async fn set_routing_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "PUT").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::routing::set_default_team(
             &org_id,
@@ -4196,8 +4205,8 @@ pub async fn preview_routing(
     #[cfg(feature = "enterprise")]
     {
         // Changes nothing; a POST only because the dimensions travel in a body, so it costs a read.
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         let routed = match o2_enterprise::enterprise::oncall::routing::decide(
             &org_id,
@@ -4287,8 +4296,8 @@ pub async fn get_team_reachability(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::reachability::team_reachability(&org_id, &team_id)
             .await
@@ -4337,8 +4346,8 @@ pub async fn list_team_config_risks(
     {
         use o2_enterprise::enterprise::oncall::insight;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         // Bounded harder than history windows: past a month it is not news about anybody's rota.
         let days = q
@@ -4404,8 +4413,8 @@ pub async fn get_team_overview(
     {
         use o2_enterprise::enterprise::oncall::insight;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         let days = insight::bounded_days(q.days, insight::DEFAULT_LOOKBACK_DAYS);
         match insight::team_overview(&org_id, &team_id, days, config::utils::time::now_micros())
@@ -4454,8 +4463,8 @@ pub async fn get_team_load(
     {
         use o2_enterprise::enterprise::oncall::insight;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         let days = insight::bounded_days(q.days, 30);
         match insight::team_load(&org_id, &team_id, days, config::utils::time::now_micros()).await {
@@ -4504,8 +4513,8 @@ pub async fn get_escalation_preview(
     {
         use o2_enterprise::enterprise::oncall::insight;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         let priority = match insight::parse_priority(q.priority.as_deref().unwrap_or("P1")) {
             Ok(p) => p,
@@ -4555,8 +4564,8 @@ pub async fn list_ownership_rule_stats(
     {
         use o2_enterprise::enterprise::oncall::insight;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         let days = insight::bounded_days(q.days, 30);
         let now = config::utils::time::now_micros();
@@ -4627,8 +4636,8 @@ pub async fn list_unrouted_signals(
         use o2_enterprise::enterprise::oncall::routing;
 
         // Configuration, not a page: the fix for an entry here is an ownership rule.
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         // Same clamp as `list_responses`: a week of paging into a hole accumulates a lot.
         let limit = q.limit.unwrap_or(100).clamp(1, 200);
@@ -4680,8 +4689,8 @@ pub async fn dismiss_unrouted_signal(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "DELETE").await {
+            return res;
         }
         match o2_enterprise::enterprise::oncall::routing::dismiss_unrouted(&org_id, &signal_id)
             .await
@@ -4725,8 +4734,8 @@ pub async fn list_coverage_gaps(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "LIST").await {
+            return res;
         }
         // Resolved here so the response names its instant; a banner with no "as of" is unreadable.
         let at = q.at.unwrap_or_else(config::utils::time::now_micros);
@@ -4787,8 +4796,8 @@ pub async fn list_deliveries(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         // Keyed on the record alone, so another tenant's id would otherwise read straight through.
         match infra::table::oncall_responses::get(&org_id, &response_id).await {
@@ -4826,9 +4835,14 @@ pub async fn list_deliveries(
 
 /// Your own always, others only with the config permission: self-service must not need an admin.
 #[cfg(feature = "enterprise")]
-async fn may_touch_unavailability(org_id: &str, caller: &str, subject: &str, verb: &str) -> bool {
+async fn may_touch_unavailability(
+    org_id: &str,
+    caller: &str,
+    subject: &str,
+    verb: &str,
+) -> Result<(), Response> {
     if caller.eq_ignore_ascii_case(subject) {
-        return true;
+        return Ok(());
     }
     allowed(org_id, caller, CONFIG, verb).await
 }
@@ -4876,8 +4890,8 @@ pub async fn list_unavailability(
             _ if q.from.is_none() && q.to.is_none() => user_email.user_id.clone(),
             _ => String::new(),
         };
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         let permitted = if subject.is_empty() {
             // An org-wide window reads everybody's leave calendar, which is configuration.
@@ -4885,8 +4899,8 @@ pub async fn list_unavailability(
         } else {
             may_touch_unavailability(&org_id, &user_email.user_id, &subject, "LIST").await
         };
-        if !permitted {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = permitted {
+            return res;
         }
         let who = (!subject.is_empty()).then_some(subject);
         match o2_enterprise::enterprise::oncall::service::list_unavailability(
@@ -4938,10 +4952,13 @@ pub async fn create_unavailability(
             Some(email) if !email.trim().is_empty() => email.trim().to_string(),
             _ => user_email.user_id.clone(),
         };
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await
-            || !may_touch_unavailability(&org_id, &user_email.user_id, &subject, "POST").await
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
+        }
+        if let Err(res) =
+            may_touch_unavailability(&org_id, &user_email.user_id, &subject, "POST").await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
         match o2_enterprise::enterprise::oncall::service::create_unavailability(
             &org_id,
@@ -4994,8 +5011,8 @@ pub async fn delete_unavailability(
     #[cfg(feature = "enterprise")]
     {
         // The grant that entering one takes: the common case is somebody withdrawing their own.
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         // Read before the inner lock: once the row is gone, whose absence it was is unanswerable.
         let existing = match o2_enterprise::enterprise::oncall::service::get_unavailability(
@@ -5009,8 +5026,8 @@ pub async fn delete_unavailability(
             Err(e) => return to_response(e),
         };
         for (resource, verb) in withdrawal_grants(&user_email.user_id, &existing.user_email) {
-            if !allowed(&org_id, &user_email.user_id, resource, verb).await {
-                return MetaHttpResponse::forbidden("Forbidden");
+            if let Err(res) = allowed(&org_id, &user_email.user_id, resource, verb).await {
+                return res;
             }
         }
         match o2_enterprise::enterprise::oncall::service::delete_unavailability(
@@ -5406,8 +5423,8 @@ pub async fn list_my_deliveries(
     {
         use infra::table::oncall_deliveries;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         // The caller, never a parameter: an inbox's "whose" is not a client's to assert.
         let me = &user_email.user_id;
@@ -5475,8 +5492,8 @@ pub async fn mark_deliveries_read(
     {
         use infra::table::oncall_deliveries;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let body = body.unwrap_or_default();
         let me = &user_email.user_id;
@@ -5545,8 +5562,8 @@ pub async fn list_my_teams(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         let me = &user_email.user_id;
         let at = q.at.unwrap_or_else(config::utils::time::now_micros);
@@ -5637,8 +5654,8 @@ pub async fn list_team_context(
     {
         use futures::StreamExt;
 
-        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return res;
         }
         let mine = if q.include_mine {
             match infra::table::oncall_teams::list_for_user(&org_id, &user_email.user_id).await {
@@ -5744,8 +5761,8 @@ pub async fn cause_analytics(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "LIST").await {
+            return res;
         }
         let (from, to) = match analytics_window(q.from, q.to) {
             Ok(w) => w,
@@ -5952,8 +5969,8 @@ pub async fn promote_to_incident(
     {
         use config::meta::alerts::incidents::IncidentSeverity;
 
-        if !allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = allowed(&org_id, &user_email.user_id, RESPONSES, "POST").await {
+            return res;
         }
         let body = body.unwrap_or_default();
 
@@ -6089,7 +6106,7 @@ pub async fn get_telephony(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(
+        if let Err(res) = allowed(
             &org_id,
             &user_email.user_id,
             SETTINGS,
@@ -6097,7 +6114,7 @@ pub async fn get_telephony(
         )
         .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
         match o2_enterprise::enterprise::oncall::telephony_settings::get_telephony(&org_id).await {
             Ok(view) => MetaHttpResponse::json(view),
@@ -6136,7 +6153,7 @@ pub async fn get_telephony_status(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(
+        if let Err(res) = allowed(
             &org_id,
             &user_email.user_id,
             SETTINGS,
@@ -6144,7 +6161,7 @@ pub async fn get_telephony_status(
         )
         .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
         MetaHttpResponse::json(
             o2_enterprise::enterprise::oncall::telephony_settings::get_telephony_status(&org_id)
@@ -6188,7 +6205,7 @@ pub async fn put_telephony(
     {
         use o2_enterprise::enterprise::oncall::telephony_settings::{PutTelephony, put_telephony};
 
-        if !allowed(
+        if let Err(res) = allowed(
             &org_id,
             &user_email.user_id,
             SETTINGS,
@@ -6196,7 +6213,7 @@ pub async fn put_telephony(
         )
         .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
         let req = PutTelephony {
             provider: body.provider,
@@ -6241,7 +6258,7 @@ pub async fn delete_telephony(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed(
+        if let Err(res) = allowed(
             &org_id,
             &user_email.user_id,
             SETTINGS,
@@ -6249,7 +6266,7 @@ pub async fn delete_telephony(
         )
         .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
         match o2_enterprise::enterprise::oncall::telephony_settings::delete_telephony(&org_id).await
         {
@@ -6338,6 +6355,17 @@ mod tests {
                 "{body:?}"
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_an_ack_link_answers_503_when_the_permission_service_is_down() {
+        use openobserve_core::alerts::ack::AckError;
+
+        let outage = openobserve_core::authz::unavailable::UnavailableReason::Timeout.into();
+        let resp = ack_link_problem(AckError::Unavailable(outage));
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
     }
 
     /// A refused link click lands on the link page, 403, and names nobody who could act.
@@ -6549,6 +6577,8 @@ mod tests {
             PressOutcome::Refused
         );
         assert!(phone_answer_to(AckError::Internal("db down".into())).is_err());
+        let outage = openobserve_core::authz::unavailable::UnavailableReason::Timeout.into();
+        assert!(phone_answer_to(AckError::Unavailable(outage)).is_err());
     }
 
     #[test]
@@ -6715,7 +6745,7 @@ mod tests {
                 continue;
             }
             // `own_contact` is the gate for the self-only contact handlers (A2).
-            if !body.contains("if !allowed(") && !body.contains("if !own_contact(") {
+            if !body.contains("if let Err(res) = allowed(") && !body.contains("if !own_contact(") {
                 ungated.push(name.to_string());
             }
         }

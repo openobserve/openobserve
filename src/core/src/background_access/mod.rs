@@ -38,7 +38,7 @@ use {
 };
 
 #[cfg(feature = "enterprise")]
-use crate::authz::{StreamAccessChecker, WriteCheck};
+use crate::authz::{StreamAccessChecker, WriteCheck, unavailable::AuthzUnavailable};
 use crate::{authz::QuerySource, dashboards::prom_variables::PromVariableQuery};
 
 /// The stream check a save runs through its write hook, after every check of the save's own.
@@ -746,39 +746,43 @@ pub async fn guard_loaded(
     .await
 }
 
-/// The bulk form of [`guard_loaded`].
+/// The bulk form of [`guard_loaded`]; an OpenFGA outage is `Err`.
 #[cfg(feature = "enterprise")]
-pub async fn loaded_denial_message(
+pub async fn try_loaded_denial_message(
     org_id: &str,
     user_id: &str,
     load: impl Future<Output = Result<Option<Vec<QuerySource>>, anyhow::Error>>,
-) -> Option<String> {
+) -> Result<Option<String>, AuthzUnavailable> {
     if !rbac_enforced().await {
-        return None;
+        return Ok(None);
     }
     match load.await {
-        Ok(Some(sources)) => denial_message(org_id, user_id, &sources).await,
-        Ok(None) => None,
+        Ok(Some(sources)) => try_denial_message(org_id, user_id, &sources).await,
+        Ok(None) => Ok(None),
         Err(e) => {
             log::warn!("[background_access] {org_id}: source load failed, left to the action: {e}");
-            None
+            Ok(None)
         }
     }
 }
 
+/// The refusal message for `sources`; an OpenFGA outage, with no refusal, is `Err`.
 #[cfg(feature = "enterprise")]
-pub async fn denial_message(
+pub async fn try_denial_message(
     org_id: &str,
     user_id: &str,
     sources: &[QuerySource],
-) -> Option<String> {
+) -> Result<Option<String>, AuthzUnavailable> {
     if sources.is_empty() {
-        return None;
+        return Ok(None);
     }
-    crate::authz::authorize_query_sources(user_id, sources)
-        .await
-        .err()
-        .map(|denied| crate::authz::stream_access_message(org_id, &denied))
+    match crate::authz::authorize_query_sources(user_id, sources).await {
+        Ok(()) => Ok(None),
+        Err(denied) => match denied.outage() {
+            Some(err) => Err(err),
+            None => Ok(Some(crate::authz::stream_access_message(org_id, &denied))),
+        },
+    }
 }
 
 /// A body no runtime form of which compiles is left to the caller's compile, which answers it.
@@ -1815,7 +1819,10 @@ mod tests {
         let failed = async { Err(anyhow::anyhow!("replica unavailable")) };
         assert!(guard_loaded("o1", &user, failed).await.is_ok());
         let failed = async { Err(anyhow::anyhow!("replica unavailable")) };
-        assert_eq!(loaded_denial_message("o1", &user, failed).await, None);
+        assert_eq!(
+            try_loaded_denial_message("o1", &user, failed).await,
+            Ok(None)
+        );
         assert!(guard_loaded("o1", &user, async { Ok(None) }).await.is_ok());
 
         let secret = vec![QuerySource::Stream {

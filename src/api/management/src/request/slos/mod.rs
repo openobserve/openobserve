@@ -28,9 +28,9 @@ use axum::{
 };
 use config::meta::slo::{Slo, SloStatusView};
 use openobserve_api_common::extractors::Headers;
-#[cfg(feature = "enterprise")]
-use openobserve_core::auth::{check_folder_write_permissions, check_permissions};
 use openobserve_core::{auth::UserEmail, slo::service as slo_service};
+#[cfg(feature = "enterprise")]
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 #[cfg(feature = "enterprise")]
 use openobserve_core::{
     authz::WriteCheck,
@@ -169,15 +169,17 @@ pub async fn create_slo(
         slo.folder_id = config::meta::folder::DEFAULT_FOLDER.to_string();
     }
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &slo.org,
-        &user_email.user_id,
-        "alert_folders",
-        &slo.folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &slo.org,
+            &user_email.user_id,
+            "alert_folders",
+            &slo.folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     if slo.owner.is_none() {
         slo.owner = Some(user_email.user_id.clone());
@@ -255,15 +257,18 @@ pub async fn update_slo(
             .ok()
             .and_then(|mut found| found.pop().map(|(_, folder_id)| folder_id));
         if current.as_deref() != Some(slo.folder_id.as_str())
-            && !check_folder_write_permissions(
-                &slo.org,
-                &user_email.user_id,
-                "alert_folders",
-                &slo.folder_id,
+            && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                openobserve_core::auth::try_check_folder_write_permissions(
+                    &slo.org,
+                    &user_email.user_id,
+                    "alert_folders",
+                    &slo.folder_id,
+                )
+                .await,
+                "Unauthorized Access",
             )
-            .await
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -392,35 +397,39 @@ pub async fn move_slos(
             Err(e) => return save_error(e),
         };
         for (slo_id, folder_id) in &sources {
-            if !check_permissions(
-                slo_id,
-                &org_id,
-                &user_email.user_id,
-                "alerts",
-                "PUT",
-                Some(folder_id),
-                false,
-                true,
-                false,
-            )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            if let Err(res) = require_permission(
+                try_check_permissions(
+                    slo_id,
+                    &org_id,
+                    &user_email.user_id,
+                    "alerts",
+                    "PUT",
+                    Some(folder_id),
+                    false,
+                    true,
+                    false,
+                )
+                .await,
+                "Unauthorized Access",
+            ) {
+                return res;
             }
         }
     }
 
     // SLOs share the alert folder namespace, so the destination is an alert folder.
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "alert_folders",
-        &req_body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "alert_folders",
+            &req_body.dst_folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     match slo_service::move_to_folder(

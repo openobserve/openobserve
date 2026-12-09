@@ -613,7 +613,7 @@ pub async fn list(
                     _stream_list_from_rbac = stream_list;
                 }
                 Err(e) => {
-                    return common::meta::http::HttpResponse::forbidden(e.to_string());
+                    return openobserve_core::authz::unavailable::list_error_response(&e);
                 }
             }
         }
@@ -697,10 +697,17 @@ pub async fn list(
         let role = openobserve_core::users::get_user(Some(org_id), user_id)
             .await
             .map(|user| user.role.to_string());
-        let granted = granted_ids_by_type(&indices, |stream_type| {
+        let granted = match granted_ids_by_type(&indices, |stream_type| {
             list_readable_stream_ids(org_id, user_id, role.as_deref(), stream_type)
         })
-        .await;
+        .await
+        {
+            Ok(granted) => granted,
+            Err(err) => {
+                use openobserve_core::authz::unavailable as authz;
+                return authz::unavailable_response(authz::SITE_LIST_OBJECTS, err);
+            }
+        };
         hide_unreadable_schemas(&mut indices, |s| is_readable(&granted, org_id, s));
     }
 
@@ -738,11 +745,10 @@ pub(crate) async fn prepare_security_setting(
     use o2_enterprise::enterprise::security::streams::admits_security_read;
 
     // Source administration is the author grant, kept apart from the analyst's PUT triage.
-    if !security::security_allowed(org_id, user_id, "POST").await {
-        return Err(MetaHttpResponse::forbidden(
-            "Changing a security source needs the Security permission",
-        ));
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        security::try_security_allowed(org_id, user_id, "POST").await,
+        "Changing a security source needs the Security permission",
+    )?;
     // Opening a stream to Security readers is only for someone who reads it already.
     if stream_type == StreamType::Logs
         && admits_security_read(security.as_ref())
@@ -832,22 +838,22 @@ fn hide_unreadable_schemas(
 
 /// Granted object ids per stream type, looked up once per type present in `streams`.
 #[cfg(any(feature = "enterprise", test))]
-async fn granted_ids_by_type<F, Fut>(
+async fn granted_ids_by_type<F, Fut, E>(
     streams: &[meta::stream::Stream],
     list_granted: F,
-) -> HashMap<StreamType, Vec<String>>
+) -> Result<HashMap<StreamType, Vec<String>>, E>
 where
     F: Fn(StreamType) -> Fut,
-    Fut: std::future::Future<Output = Vec<String>>,
+    Fut: std::future::Future<Output = Result<Vec<String>, E>>,
 {
     let mut granted = HashMap::new();
     for stream in streams {
         if !granted.contains_key(&stream.stream_type) {
-            let ids = list_granted(stream.stream_type).await;
+            let ids = list_granted(stream.stream_type).await?;
             granted.insert(stream.stream_type, ids);
         }
     }
-    granted
+    Ok(granted)
 }
 
 /// Mirrors `check_stream_permissions`: a grant on the stream or on all streams of its type.
@@ -865,18 +871,18 @@ fn is_readable(
     ids.iter().any(|id| *id == all || *id == own)
 }
 
-/// An unknown user or a failed lookup grants nothing, as the per-stream check denies both.
+/// An unknown user or a refused lookup grants nothing, as the per-stream check denies both.
 #[cfg(feature = "enterprise")]
 async fn list_readable_stream_ids(
     org_id: &str,
     user_id: &str,
     role: Option<&str>,
     stream_type: StreamType,
-) -> Vec<String> {
+) -> Result<Vec<String>, openobserve_core::authz::unavailable::AuthzUnavailable> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
     let Some(role) = role else {
-        return vec![];
+        return Ok(vec![]);
     };
     let object_type = OFGA_MODELS
         .get(stream_type.as_str())
@@ -884,13 +890,16 @@ async fn list_readable_stream_ids(
     match o2_openfga::authorizer::authz::list_objects(user_id, "GET", object_type, org_id, role)
         .await
     {
-        Ok(objects) => objects
+        Ok(objects) => Ok(objects
             .into_iter()
             .filter_map(|object| object.split_once(':').map(|(_, id)| id.to_string()))
-            .collect(),
+            .collect()),
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!("stream list: listing {object_type} grants for {user_id} failed: {e}");
-            vec![]
+            Ok(vec![])
         }
     }
 }
@@ -1480,9 +1489,10 @@ mod tests {
                 StreamType::Metrics => vec!["s1".into(), "s4".into(), "http.requests".into()],
                 _ => vec!["_all_org2".into(), "s2x".into()],
             };
-            async move { ids }
+            async move { Ok::<_, ()>(ids) }
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), types.len());
 
         let per_stream_check = |s: &meta::stream::Stream| match s.stream_type {

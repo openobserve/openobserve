@@ -7449,6 +7449,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_route_check_outage_is_a_503_even_on_a_locked_route() {
+        use openobserve_core::authz::unavailable::UnavailableReason;
+
+        let outage = || AuthError::authz_unavailable(UnavailableReason::Transport.into());
+        for denied in [true, false] {
+            let (status, body) = refusal_parts(outage(), denied).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            assert!(body.contains("authz_unavailable"), "{body}");
+        }
+        let (status, _) = refusal_parts_on(outage(), false, "autoresolve:myorg").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
     async fn a_refused_role_on_autoresolve_is_told_which_permission_it_lacks() {
         let role = || AuthError::RoleRefused {
             user_email: "editor@example.com".to_string(),

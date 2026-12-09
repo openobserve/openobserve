@@ -30,7 +30,10 @@ use svix_ksuid::KsuidLike;
 #[cfg(feature = "enterprise")]
 use {
     openobserve_api_common::extractors::Headers,
-    openobserve_core::auth::{UserEmail, check_permissions},
+    openobserve_core::{
+        auth::{UserEmail, try_check_permissions},
+        authz::unavailable::require_permission,
+    },
 };
 
 use crate::{
@@ -74,20 +77,22 @@ pub async fn list(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "LIST",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     // Collect all items from all sources without deduplication.
     // We will group them by match_pattern and build a parent-children hierarchy.
@@ -197,20 +202,22 @@ pub async fn get(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "GET",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "GET",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     match model_pricing::get_by_id(&model_id).await {
         Ok(Some(item))
@@ -254,20 +261,22 @@ pub async fn create(
     Json(mut item): Json<ModelPricingDefinition>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "PUT",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     // The built-in org is managed exclusively by the background GitHub sync job.
     if org_id == BUILT_IN_ORG {
@@ -342,20 +351,22 @@ pub async fn update(
     Json(mut item): Json<ModelPricingDefinition>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "PUT",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     // Verify the model exists and belongs to this org
     match model_pricing::get_by_id(&model_id).await {
@@ -417,20 +428,22 @@ pub async fn delete(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "DELETE",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "DELETE",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     match model_pricing::delete_by_id(&org_id, &model_id).await {
         Ok(true) => MetaHttpResponse::ok("Model pricing definition deleted"),
@@ -510,20 +523,22 @@ pub async fn get_built_in(
     Query(query): Query<BuiltInQuery>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &_org_id,
-        &_org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &_org_id,
+            &_org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "LIST",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     let source_url = config::get_config().common.model_pricing_source_url.clone();
@@ -613,20 +628,22 @@ pub async fn refresh_built_in(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &_org_id,
-        &_org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "PUT",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &_org_id,
+            &_org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "PUT",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     let last_sync = openobserve_builtins::model_pricing::last_sync_timestamp();
@@ -775,20 +792,22 @@ pub async fn list_unpriced(
 ) -> Response {
     let user_id = &user_email.user_id;
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        user_id,
-        "model_pricing",
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            user_id,
+            "model_pricing",
+            "LIST",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     if let Err(resp) =
         crate::request::gen_ai_health::authorize_unpriced(&org_id, user_id, &query).await
@@ -1055,20 +1074,22 @@ pub async fn test_model_match(
     Json(req): Json<TestModelMatchRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &org_id,
-        &org_id,
-        &user_email.user_id,
-        "model_pricing",
-        "LIST",
-        None,
-        true,
-        false,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &org_id,
+            &org_id,
+            &user_email.user_id,
+            "model_pricing",
+            "LIST",
+            None,
+            true,
+            false,
+            false,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     let saved = model_pricing::get_org_pricing_entries(&org_id);

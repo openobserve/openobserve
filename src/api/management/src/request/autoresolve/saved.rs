@@ -33,7 +33,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use super::{
-    autoresolve_error, connection_refusal, disabled, failed, parse_body, refusal,
+    autoresolve_error, connection_refusal, db_failed, disabled, parse_body, refusal,
     runs::{StartedRun, approve_error},
 };
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
@@ -443,7 +443,7 @@ pub async fn remove_correction(
 fn saved_error(context: &str, e: SavedError) -> Response {
     let message = e.to_string();
     match e {
-        SavedError::Db(e) => failed(context, e),
+        SavedError::Db(e) => db_failed(context, &e),
         SavedError::Run(e) => autoresolve_error(context, e),
         SavedError::NoPermission {
             connection,

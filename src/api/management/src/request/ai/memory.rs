@@ -44,7 +44,8 @@ use o2_enterprise::enterprise::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     ai_chat::admission::{AdmitError, resolve_owner},
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -273,25 +274,25 @@ struct Grants {
 
 impl Grants {
     /// `allowed(resource, verb)` checks one org-wide grant.
-    async fn check<F, Fut>(readers: &[&'static str], allowed: F) -> Self
+    async fn check<F, Fut>(readers: &[&'static str], allowed: F) -> Result<Self, AuthzUnavailable>
     where
         F: Fn(&'static str, &'static str) -> Fut,
-        Fut: std::future::Future<Output = bool>,
+        Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
     {
-        Self {
-            can_read: any_allows(readers, |resource| allowed(resource, "LIST")).await,
+        Ok(Self {
+            can_read: any_allows(readers, |resource| allowed(resource, "LIST")).await?,
             can_save: {
                 let mut can_save = false;
                 for &(resource, verb) in SHARED_WRITERS {
-                    if allowed(resource, verb).await {
+                    if allowed(resource, verb).await? {
                         can_save = true;
                         break;
                     }
                 }
                 can_save
             },
-            is_memory_admin: allowed("ai_memory", "PUT").await,
-        }
+            is_memory_admin: allowed("ai_memory", "PUT").await?,
+        })
     }
 
     fn access(self) -> Access {
@@ -336,7 +337,10 @@ pub async fn get_org_memory(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    let grants = grants(&org_id, &user_email.user_id, ORG_READERS).await;
+    let grants = match grants(&org_id, &user_email.user_id, ORG_READERS).await {
+        Ok(grants) => grants,
+        Err(err) => return authz_down(err),
+    };
     if !grants.can_read {
         return org_read_refused();
     }
@@ -398,8 +402,10 @@ pub async fn list_org_memory_revisions(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
-        return org_read_refused();
+    match may_read(&org_id, &user_email.user_id, ORG_READERS).await {
+        Ok(true) => {}
+        Ok(false) => return org_read_refused(),
+        Err(err) => return authz_down(err),
     }
     list_revisions(&MemoryKey::org(&org_id)).await
 }
@@ -430,8 +436,10 @@ pub async fn get_org_memory_revision(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
-        return org_read_refused();
+    match may_read(&org_id, &user_email.user_id, ORG_READERS).await {
+        Ok(true) => {}
+        Ok(false) => return org_read_refused(),
+        Err(err) => return authz_down(err),
     }
     get_revision(&MemoryKey::org(&org_id), &id).await
 }
@@ -494,7 +502,10 @@ pub async fn accept_org_memory_revision(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide(&MemoryKey::org(&org_id), &id, Decision::Accept, admin).await
 }
 
@@ -524,7 +535,10 @@ pub async fn discard_org_memory_revision(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide(&MemoryKey::org(&org_id), &id, Decision::Discard, admin).await
 }
 
@@ -610,7 +624,10 @@ pub async fn accept_pending_memory_edits(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide_many(&org_id, body.ids, Decision::Accept, admin).await
 }
 
@@ -636,7 +653,10 @@ pub async fn discard_pending_memory_edits(
     if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
         return refused;
     }
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide_many(&org_id, body.ids, Decision::Discard, admin).await
 }
 
@@ -677,7 +697,10 @@ pub async fn get_toolset_memory(
         Ok(key) => key,
         Err(resp) => return resp,
     };
-    let access = grants(&org_id, &user_email.user_id, TOOLSET_READERS).await;
+    let access = match grants(&org_id, &user_email.user_id, TOOLSET_READERS).await {
+        Ok(access) => access,
+        Err(err) => return authz_down(err),
+    };
     read_memory(&key, access.access()).await
 }
 
@@ -857,7 +880,10 @@ pub async fn accept_toolset_memory_revision(
         Ok(key) => key,
         Err(resp) => return resp,
     };
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide(&key, &rev_id, Decision::Accept, admin).await
 }
 
@@ -892,7 +918,10 @@ pub async fn discard_toolset_memory_revision(
         Ok(key) => key,
         Err(resp) => return resp,
     };
-    let admin = is_memory_admin(&org_id, &user_email.user_id).await;
+    let admin = match is_memory_admin(&org_id, &user_email.user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return authz_down(err),
+    };
     decide(&key, &rev_id, Decision::Discard, admin).await
 }
 
@@ -926,9 +955,13 @@ pub async fn get_my_memory(
         Ok(key) => key,
         Err(resp) => return resp,
     };
+    let can_edit = match holds(&org_id, &user_email.user_id, "ai", "PUT").await {
+        Ok(can_edit) => can_edit,
+        Err(err) => return authz_down(err),
+    };
     let access = Access {
         can_apply: true,
-        can_edit: holds(&org_id, &user_email.user_id, "ai", "PUT").await,
+        can_edit,
     };
     read_memory(&key, access).await
 }
@@ -1221,25 +1254,42 @@ fn write_failed() -> (StatusCode, Value) {
 }
 
 /// Holding `ai_memory` PUT is what makes someone a memory admin.
-async fn is_memory_admin(org_id: &str, user_email: &str) -> bool {
+async fn is_memory_admin(org_id: &str, user_email: &str) -> Result<bool, AuthzUnavailable> {
     holds(org_id, user_email, "ai_memory", "PUT").await
 }
 
-async fn holds(org_id: &str, user_email: &str, resource: &str, verb: &str) -> bool {
-    check_permissions(
+async fn holds(
+    org_id: &str,
+    user_email: &str,
+    resource: &str,
+    verb: &str,
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org_id, org_id, user_email, resource, verb, None, true, false, false,
     )
     .await
 }
 
-async fn grants(org_id: &str, user_email: &str, readers: &[&'static str]) -> Grants {
+fn authz_down(err: AuthzUnavailable) -> Response {
+    unavailable_response(SITE_PERMISSION_CHECK, err)
+}
+
+async fn grants(
+    org_id: &str,
+    user_email: &str,
+    readers: &[&'static str],
+) -> Result<Grants, AuthzUnavailable> {
     Grants::check(readers, |resource, verb| {
         holds(org_id, user_email, resource, verb)
     })
     .await
 }
 
-async fn may_read(org_id: &str, user_email: &str, readers: &[&str]) -> bool {
+async fn may_read(
+    org_id: &str,
+    user_email: &str,
+    readers: &[&str],
+) -> Result<bool, AuthzUnavailable> {
     any_allows(readers, |resource| {
         holds(org_id, user_email, resource, "LIST")
     })
@@ -1281,17 +1331,17 @@ fn save_refused() -> Response {
     MetaHttpResponse::forbidden("editing this memory needs the ai or ai_memory permission")
 }
 
-async fn any_allows<'a, F, Fut>(resources: &[&'a str], allowed: F) -> bool
+async fn any_allows<'a, F, Fut>(resources: &[&'a str], allowed: F) -> Result<bool, AuthzUnavailable>
 where
     F: Fn(&'a str) -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     for resource in resources {
-        if allowed(resource).await {
-            return true;
+        if allowed(resource).await? {
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
 /// `readers`: the scope's readers, as [`ORG_READERS`] or [`TOOLSET_READERS`].
@@ -1301,7 +1351,9 @@ async fn caller(
     readers: &[&'static str],
 ) -> Result<Caller, Response> {
     let user_id = resolve_owner(user_email).await.map_err(owner_error)?;
-    let grants = grants(org_id, user_email, readers).await;
+    let grants = grants(org_id, user_email, readers)
+        .await
+        .map_err(authz_down)?;
     Ok(Caller {
         author: Author::User(user_id),
         is_memory_admin: grants.is_memory_admin,
@@ -2030,11 +2082,29 @@ pub(crate) mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
+    #[tokio::test]
+    async fn an_outage_on_one_grant_fails_the_check_instead_of_denying() {
+        let outage = AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let got = Grants::check(ORG_READERS, |resource, _| async move {
+            if resource == "ai" {
+                Err(outage)
+            } else {
+                Ok(true)
+            }
+        })
+        .await;
+        assert_eq!(got, Err(outage));
+        assert_eq!(authz_down(outage).status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
     /// A fake org-wide grant check for a caller holding exactly `held`.
     fn granted(
         held: &'static [(&'static str, &'static str)],
-    ) -> impl Fn(&'static str, &'static str) -> std::future::Ready<bool> {
-        move |resource, verb| std::future::ready(held.contains(&(resource, verb)))
+    ) -> impl Fn(&'static str, &'static str) -> std::future::Ready<Result<bool, AuthzUnavailable>>
+    {
+        move |resource, verb| std::future::ready(Ok(held.contains(&(resource, verb))))
     }
 
     #[tokio::test]
@@ -2082,9 +2152,11 @@ pub(crate) mod tests {
             ),
         ];
         for (role, held, read_org, save, read_toolset, flags) in cases {
-            let org = Grants::check(ORG_READERS, granted(held)).await;
-            let toolset = Grants::check(TOOLSET_READERS, granted(held)).await;
-            let history = any_allows(ORG_READERS, |r| granted(held)(r, "LIST")).await;
+            let org = Grants::check(ORG_READERS, granted(held)).await.unwrap();
+            let toolset = Grants::check(TOOLSET_READERS, granted(held)).await.unwrap();
+            let history = any_allows(ORG_READERS, |r| granted(held)(r, "LIST"))
+                .await
+                .unwrap();
             assert_eq!((org.can_read, history), (read_org, read_org), "{role}");
             assert_eq!((org.can_save, toolset.can_save), (save, save), "{role}");
             assert_eq!(toolset.can_read, read_toolset, "{role}");

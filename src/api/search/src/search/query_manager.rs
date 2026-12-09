@@ -27,7 +27,10 @@ use config::{
 };
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{AuthzUnavailable, require_permission},
+};
 
 /// A query to cancel and the org it runs in.
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -70,8 +73,17 @@ pub async fn cancel_query(
         return (StatusCode::BAD_REQUEST, Json("Invalid trace_id")).into_response();
     }
     let other_org = queries.iter().any(|query| query.org_id != org_id);
-    if other_org && !(org_id == META_ORG_ID && can_cancel_other_orgs(user_id).await) {
-        return MetaHttpResponse::forbidden("Not allowed to cancel other organizations' queries");
+    if other_org {
+        let answer = if org_id == META_ORG_ID {
+            can_cancel_other_orgs(user_id).await
+        } else {
+            Ok(false)
+        };
+        if let Err(res) =
+            require_permission(answer, "Not allowed to cancel other organizations' queries")
+        {
+            return res;
+        }
     }
     let mut res = Vec::with_capacity(queries.len());
     for query in queries.iter().filter(|query| !query.trace_id.is_empty()) {
@@ -128,33 +140,34 @@ pub async fn cancel_in_cluster(
 }
 
 /// Root, a `_meta` Admin or Editor, or an enforced `settings` write grant in `_meta`.
-async fn can_cancel_other_orgs(user_id: &str) -> bool {
+async fn can_cancel_other_orgs(user_id: &str) -> Result<bool, AuthzUnavailable> {
     if db::user::is_root_user(user_id) {
-        return true;
+        return Ok(true);
     }
     if matches!(
         openobserve_core::users::get_user(Some(META_ORG_ID), user_id).await,
         Some(user) if matches!(user.role, UserRole::Admin | UserRole::Editor)
     ) {
-        return true;
+        return Ok(true);
     }
     // Under the cloud check bypass every permission check passes, so it proves no grant.
     let cloud_check_bypassed =
         cfg!(feature = "cloud") && o2_openfga::config::get_config().cloud_ofga_check_disabled;
-    !cloud_check_bypassed
-        && openobserve_core::authz::rbac_enforced().await
-        && openobserve_core::auth::check_permissions(
-            META_ORG_ID,
-            META_ORG_ID,
-            user_id,
-            "settings",
-            "PUT",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
+    if cloud_check_bypassed || !openobserve_core::authz::rbac_enforced().await {
+        return Ok(false);
+    }
+    openobserve_core::auth::try_check_permissions(
+        META_ORG_ID,
+        META_ORG_ID,
+        user_id,
+        "settings",
+        "PUT",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await
 }
 
 #[cfg(test)]

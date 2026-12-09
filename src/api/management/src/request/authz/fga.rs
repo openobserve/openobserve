@@ -21,7 +21,7 @@ use axum::{extract::Path, response::Response};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::check_permissions};
+use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::try_check_permissions};
 
 use crate::{
     common::meta::{
@@ -213,7 +213,7 @@ pub async fn delete_role_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -224,9 +224,11 @@ pub async fn delete_role_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -346,7 +348,7 @@ pub async fn get_roles(
             permitted = list;
         }
         Err(e) => {
-            return MetaHttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -1115,7 +1117,7 @@ pub async fn get_groups(
             permitted = list;
         }
         Err(e) => {
-            return common::meta::http::HttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -1391,7 +1393,7 @@ pub async fn delete_group_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -1402,9 +1404,11 @@ pub async fn delete_group_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 

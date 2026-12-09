@@ -398,6 +398,10 @@ pub(crate) fn error_response(e: AckError) -> Response {
         AckError::Refused(refusal) => (StatusCode::FORBIDDEN, Json(refusal)).into_response(),
         AckError::Conflict(conflict) => (StatusCode::CONFLICT, Json(conflict)).into_response(),
         AckError::Internal(message) => MetaHttpResponse::internal_error(message),
+        AckError::Unavailable(e) => openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        ),
     }
 }
 

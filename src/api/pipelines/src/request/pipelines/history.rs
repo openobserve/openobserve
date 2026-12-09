@@ -30,6 +30,10 @@ use config::{
 #[cfg(feature = "enterprise")]
 use o2_openfga::{config::get_config as get_openfga_config, meta::mapping::OFGA_MODELS};
 use openobserve_api_common::extractors::Headers;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, list_error_response, require_permission,
+};
 use openobserve_core::{
     auth::UserEmail, pipeline::list_user_pipelines,
     self_reporting::triggers_schema as trigger_stream,
@@ -274,7 +278,7 @@ pub async fn get_pipeline_history(
                     pipeline_name
                 );
 
-                let has_permission = o2_openfga::authorizer::authz::is_allowed(
+                let answer = o2_openfga::authorizer::authz::try_is_allowed(
                     &org_id,
                     user_id,
                     "GET",
@@ -285,12 +289,13 @@ pub async fn get_pipeline_history(
                     false,
                     true,
                 )
-                .await;
-
-                if !has_permission {
-                    return MetaHttpResponse::forbidden(format!(
-                        "Access denied to pipeline '{pipeline_name}'"
-                    ));
+                .await
+                .map_err(AuthzUnavailable::from);
+                if let Err(res) = require_permission(
+                    answer,
+                    &format!("Access denied to pipeline '{pipeline_name}'"),
+                ) {
+                    return res;
                 }
 
                 // Means the user has the permission
@@ -364,7 +369,7 @@ pub async fn get_pipeline_history(
                         None
                     }
                     Err(e) => {
-                        return MetaHttpResponse::forbidden(e.to_string());
+                        return list_error_response(&e);
                     }
                 }
             }

@@ -23,9 +23,12 @@ use config::meta::function::{FunctionList, TestVRLRequest, Transform};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
-#[cfg(feature = "enterprise")]
 use openobserve_core::background_access::StreamReadCheck;
+#[cfg(feature = "enterprise")]
+use openobserve_core::{
+    auth::try_check_permissions,
+    authz::unavailable::{list_error_response, require_permission},
+};
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -150,7 +153,7 @@ pub async fn list_functions(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -261,7 +264,7 @@ pub async fn delete_function_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             name,
             &org_id,
             &_user_id,
@@ -272,9 +275,9 @@ pub async fn delete_function_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
 

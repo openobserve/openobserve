@@ -410,7 +410,7 @@ pub(crate) async fn read_instance_metrics_body(
         .first()
         .map(|spec| spec.stream)
         .unwrap_or("postgresql_backends");
-    if !can_read_stream(org_id, user_id, probe_stream, StreamType::Metrics).await {
+    if !can_read_stream(org_id, user_id, probe_stream, StreamType::Metrics).await? {
         return Err(unauthorized_response());
     }
     let (start_time, end_time) = resolve_range(q.start_time, q.end_time)?;

@@ -131,7 +131,7 @@ async fn authorize_dex_identity(
     iat: Option<i64>,
     token: &str,
 ) -> Result<AuthValidationResult, AuthError> {
-    use openobserve_core::{auth::routed_path, authz::check_permissions};
+    use openobserve_core::{auth::routed_path, authz::try_check_permissions};
 
     let path = routed_path(req_data.uri.path());
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -242,28 +242,31 @@ async fn authorize_dex_identity(
             let user_email = user.email.clone();
             let user_role = user.role;
             let is_external = user.is_external;
-            if auth_info.bypass_check
-                || check_permissions(
+            let answer = if auth_info.bypass_check {
+                Ok(true)
+            } else {
+                try_check_permissions(
                     &user_email,
                     auth_info.clone(),
                     user_role.clone(),
                     is_external,
                 )
                 .await
-            {
-                Ok(AuthValidationResult {
+            };
+            match answer {
+                Ok(true) => Ok(AuthValidationResult {
                     user_email,
                     user_role: Some(user_role),
                     is_internal_user: !is_external,
                     token_name: None,
                     mcp: None,
                     delegation: None,
-                })
-            } else {
-                Err(AuthError::RoleRefused {
+                }),
+                Ok(false) => Err(AuthError::RoleRefused {
                     user_email,
                     message: "Forbidden".to_string(),
-                })
+                }),
+                Err(err) => Err(AuthError::authz_unavailable(err)),
             }
         }
         _ => Err(AuthError::Unauthorized("Unauthorized Access".to_string())),

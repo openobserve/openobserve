@@ -35,7 +35,9 @@ use crate::service::auth::UserEmail;
 // rather than relying on it — per-resource RBAC is enterprise, and an OSS build
 // must not 403 its way through a feature it ships.
 #[cfg(feature = "enterprise")]
-use crate::service::auth::{check_folder_write_permissions, check_permissions};
+use crate::service::auth::try_check_permissions;
+#[cfg(feature = "enterprise")]
+use crate::service::authz::unavailable::{AuthzUnavailable, require_permission};
 
 // ── Local query / body types ──────────────────────────────────────────────────
 
@@ -112,8 +114,10 @@ async fn require_env_access(
 ) -> Result<(), Response> {
     for id in environments {
         let name = env_name(org_id, id).await?;
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        match can_use_env(org_id, user_id, &name).await {
+            Ok(true) => {}
+            Ok(false) => return Err(env_forbidden(&name)),
+            Err(err) => return Err(authz_outage_response(err)),
         }
     }
     Ok(())
@@ -138,8 +142,10 @@ async fn require_update_env_access(
                 return Err(env_load_failed());
             }
         };
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        match can_use_env(org_id, user_id, &name).await {
+            Ok(true) => {}
+            Ok(false) => return Err(env_forbidden(&name)),
+            Err(err) => return Err(authz_outage_response(err)),
         }
     }
     Ok(())
@@ -174,8 +180,8 @@ async fn env_name(org_id: &str, id: &str) -> Result<String, Response> {
 
 /// Running in an environment hands the check its secrets, so it takes the same PUT that edits them.
 #[cfg(feature = "enterprise")]
-async fn can_use_env(org_id: &str, user_id: &str, name: &str) -> bool {
-    check_permissions(
+async fn can_use_env(org_id: &str, user_id: &str, name: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         name,
         org_id,
         user_id,
@@ -198,6 +204,13 @@ fn env_load_failed() -> Response {
     .into_response()
 }
 
+fn authz_outage_response(err: openobserve_core::authz::unavailable::AuthzUnavailable) -> Response {
+    openobserve_core::authz::unavailable::unavailable_response(
+        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+        err,
+    )
+}
+
 #[cfg(feature = "enterprise")]
 fn env_forbidden(name: &str) -> Response {
     MetaHttpResponse::forbidden(format!(
@@ -206,10 +219,13 @@ fn env_forbidden(name: &str) -> Response {
 }
 
 /// The install command embeds an `o2syn_` token, gated like `agent-setup`: default-folder PUT.
-async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
+async fn can_deploy_agents(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        try_check_permissions(
             config::meta::folder::DEFAULT_FOLDER,
             org_id,
             user_id,
@@ -225,7 +241,7 @@ async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id);
-        true
+        Ok(true)
     }
 }
 
@@ -680,7 +696,7 @@ async fn listable_synthetics_folders(
         .map_or("synthetic_folder", |model| model.key);
     let listable = db::authz::listable_folders(org_id, user_id, folder_type)
         .await
-        .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+        .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     admit_listable(listable, folder, allow_empty).map_err(MetaHttpResponse::forbidden)
 }
 
@@ -785,7 +801,7 @@ async fn caller_can_read_children(
         else {
             continue;
         };
-        if !check_permissions(
+        if !try_check_permissions(
             &child_id,
             org_id,
             user_id,
@@ -796,7 +812,7 @@ async fn caller_can_read_children(
             true,
             false,
         )
-        .await
+        .await?
         {
             return Ok(Some(child_id));
         }
@@ -809,7 +825,8 @@ async fn readable_parents(
     org_id: &str,
     user_id: &str,
     parents: Vec<infra::table::synthetics_refs::ParentRef>,
-) -> (Vec<serde_json::Value>, usize) {
+) -> Result<(Vec<serde_json::Value>, usize), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     #[cfg(not(feature = "enterprise"))]
     let _ = (org_id, user_id);
     let mut references = Vec::new();
@@ -819,7 +836,7 @@ async fn readable_parents(
     let hidden = 0;
     for parent in parents {
         #[cfg(feature = "enterprise")]
-        if !check_permissions(
+        if !try_check_permissions(
             &parent.id,
             org_id,
             user_id,
@@ -830,7 +847,7 @@ async fn readable_parents(
             true,
             false,
         )
-        .await
+        .await?
         {
             hidden += 1;
             continue;
@@ -841,7 +858,7 @@ async fn readable_parents(
             "folder_id": parent.folder_id,
         }));
     }
-    (references, hidden)
+    Ok((references, hidden))
 }
 
 /// Adds `undefined_placeholders` to every readable parent; an empty list means it defines them all.
@@ -902,7 +919,11 @@ async fn composition_error_response(
         )
             .into_response(),
         CE::ReferencedBy(parents) => {
-            let (references, hidden) = readable_parents(org_id, user_id, parents.clone()).await;
+            let (references, hidden) =
+                match readable_parents(org_id, user_id, parents.clone()).await {
+                    Ok(readable) => readable,
+                    Err(err) => return Ok(authz_outage_response(err)),
+                };
             composition_conflict(
                 "child_referenced",
                 "this check is referenced by other checks; remove those references first",
@@ -911,7 +932,11 @@ async fn composition_error_response(
             )
         }
         CE::ReferencedCannotHoldSubtest(parents) => {
-            let (references, hidden) = readable_parents(org_id, user_id, parents.clone()).await;
+            let (references, hidden) =
+                match readable_parents(org_id, user_id, parents.clone()).await {
+                    Ok(readable) => readable,
+                    Err(err) => return Ok(authz_outage_response(err)),
+                };
             composition_conflict(
                 "referenced_check_cannot_hold_subtest",
                 "this check is used as a subtest, so it cannot contain a subtest of its own",
@@ -1005,6 +1030,9 @@ pub async fn create_synthetic(
             ));
         }
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return authz_outage_response(outage);
+            }
             return MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 e.to_string(),
@@ -1062,20 +1090,22 @@ pub async fn get_synthetic(
 ) -> Response {
     // get_by_id returns full decrypted credentials — requires write permission.
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     match openobserve_synthetics::service::get_synthetic(&org_id, &id).await {
         Ok(Some(check)) => MetaHttpResponse::json(check),
@@ -1157,20 +1187,22 @@ pub async fn update_synthetic(
     #[cfg(feature = "enterprise")]
     let body = &update.check;
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        _folder_query.folder.as_deref(),
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            _folder_query.folder.as_deref(),
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
 
     // An update that changes folder_id is also a move, so the destination needs
@@ -1183,15 +1215,18 @@ pub async fn update_synthetic(
             .ok()
             .flatten();
         if current.as_deref() != Some(body.folder_id.as_str())
-            && !check_folder_write_permissions(
-                &org_id,
-                &user_email.user_id,
-                "synthetic_folder",
-                &body.folder_id,
+            && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                openobserve_core::auth::try_check_folder_write_permissions(
+                    &org_id,
+                    &user_email.user_id,
+                    "synthetic_folder",
+                    &body.folder_id,
+                )
+                .await,
+                "Forbidden",
             )
-            .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
     }
 
@@ -1218,6 +1253,9 @@ pub async fn update_synthetic(
             ));
         }
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return authz_outage_response(outage);
+            }
             return MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 e.to_string(),
@@ -1298,20 +1336,22 @@ pub async fn delete_synthetic(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "DELETE",
-        _folder_query.folder.as_deref(),
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "DELETE",
+            _folder_query.folder.as_deref(),
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     let user_id = user_email.user_id.as_str();
@@ -1371,20 +1411,22 @@ pub async fn delete_synthetics_bulk(
             Ok(None) => return MetaHttpResponse::forbidden("Forbidden"),
             Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
         };
-        if !check_permissions(
-            id,
-            &org_id,
-            &user_email.user_id,
-            "synthetics",
-            "DELETE",
-            Some(&folder),
-            false,
-            true,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                id,
+                &org_id,
+                &user_email.user_id,
+                "synthetics",
+                "DELETE",
+                Some(&folder),
+                false,
+                true,
+                false,
+            )
+            .await,
+            "Forbidden",
+        ) {
+            return res;
         }
     }
 
@@ -1449,33 +1491,37 @@ pub async fn move_synthetics(
     // in-handler check is the only gate.
     #[cfg(feature = "enterprise")]
     for id in &body.synthetic_ids {
-        if !check_permissions(
-            id,
-            &org_id,
-            &user_email.user_id,
-            "synthetics",
-            "PUT",
-            None,
-            false,
-            true,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                id,
+                &org_id,
+                &user_email.user_id,
+                "synthetics",
+                "PUT",
+                None,
+                false,
+                true,
+                false,
+            )
+            .await,
+            "Forbidden",
+        ) {
+            return res;
         }
     }
 
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "synthetic_folder",
-        &body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "synthetic_folder",
+            &body.dst_folder_id,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
 
     match openobserve_synthetics::service::move_synthetics(
@@ -1524,20 +1570,22 @@ pub async fn set_synthetic_enabled(
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     let enabled = match body.get("enabled").and_then(|v| v.as_bool()) {
         Some(v) => v,
@@ -1585,20 +1633,22 @@ pub async fn run_synthetic_now(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     {
@@ -1657,7 +1707,10 @@ pub async fn get_referenced_by(
             let parents =
                 openobserve_synthetics::service::composition::to_public_refs(parents).await;
             let (mut references, hidden) =
-                readable_parents(&org_id, &user_email.user_id, parents).await;
+                match readable_parents(&org_id, &user_email.user_id, parents).await {
+                    Ok(readable) => readable,
+                    Err(err) => return authz_outage_response(err),
+                };
             // After redaction only: evaluating first would leak unreadable parents through timing.
             if let Some(names) = query.placeholder_names() {
                 let shared =
@@ -2397,7 +2450,11 @@ pub async fn create_location(
     };
     match create_location(&org_id, is_root, req).await {
         Ok(mut loc) => {
-            if !can_deploy_agents(&org_id, &user_email.user_id).await {
+            // The location already exists, so an outage withholds the token instead of failing.
+            if !matches!(
+                can_deploy_agents(&org_id, &user_email.user_id).await,
+                Ok(true)
+            ) {
                 loc.token = None;
                 loc.install = None;
             }
@@ -2663,8 +2720,10 @@ pub async fn get_location(
 ) -> Response {
     match openobserve_synthetics::service::location_detail(&org_id, &id).await {
         Ok(mut detail) => {
-            if !can_deploy_agents(&org_id, &user_email.user_id).await {
-                detail.install = None;
+            match can_deploy_agents(&org_id, &user_email.user_id).await {
+                Ok(true) => {}
+                Ok(false) => detail.install = None,
+                Err(err) => return authz_outage_response(err),
             }
             MetaHttpResponse::json(detail)
         }

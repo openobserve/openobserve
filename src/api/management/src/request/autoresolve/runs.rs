@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{autoresolve_error, disabled, failed, parse_body, refusal, status_of};
+use super::{autoresolve_error, db_failed, disabled, failed, parse_body, refusal, status_of};
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::auth::UserEmail};
 
 const DEFAULT_PAGE_SIZE: u64 = 25;
@@ -716,7 +716,7 @@ fn decided(result: Result<(), ApproveError>) -> Response {
 pub(super) fn approve_error(e: ApproveError) -> Response {
     let message = e.to_string();
     match e {
-        ApproveError::Db(e) => failed("decision", e),
+        ApproveError::Db(e) => db_failed("decision", &e),
         ApproveError::NoPermission { approvers } | ApproveError::CannotChange { approvers, .. } => {
             let body = json!({ "code": 403, "message": message, "approvers": approvers });
             (StatusCode::FORBIDDEN, Json(body)).into_response()
@@ -779,6 +779,7 @@ mod tests {
             ("not found", ApproveError::NotFound("That correction is not on this AutoResolve.".into()), 404, None),
             ("turn", ApproveError::Turn("The AI turn could not start.".into()), 503, None),
             ("db", ApproveError::Db(anyhow::anyhow!("relation autoresolve_runs is locked")), 500, Some(super::super::FAILED_MESSAGE)),
+            ("authz outage", ApproveError::Db(anyhow::Error::new(openobserve_core::authz::unavailable::AuthzUnavailable::from(openobserve_core::authz::unavailable::UnavailableReason::Timeout))), 503, Some("Permission service unavailable, try again")),
         ];
         for (label, error, status, message) in cases {
             let want_message = message.map_or_else(|| error.to_string(), str::to_string);

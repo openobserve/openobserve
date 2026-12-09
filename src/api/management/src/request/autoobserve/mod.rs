@@ -59,12 +59,16 @@ use o2_enterprise::enterprise::autoobserve::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     alerts::alert,
-    auth::check_permissions,
+    auth::try_check_permissions,
     authz::{
         StreamAccessChecker,
         list::{
             self, AuthzLatch, ListMode, SITE_AUTOOBSERVE_STREAMS, Scope, StreamSet,
             authz_unavailable_response,
+        },
+        unavailable::{
+            AuthzUnavailable, SITE_PERMISSION_CHECK, list_unavailable, unavailable,
+            unavailable_response,
         },
     },
     background_access::rbac_enforced,
@@ -77,7 +81,9 @@ use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{
         alert_calibration::digests::{latest_alert_findings, offer_reader_changes},
-        alert_grants::{AlertAuthority, AlertGrants, LiveAuthority, org_wide_allows},
+        alert_grants::{
+            AlertAuthority, AlertGrants, LiveAuthority, VisibilityError, try_org_wide_allows,
+        },
     },
     service::auth::UserEmail,
 };
@@ -214,6 +220,19 @@ struct LiveReader<'a> {
     latch: &'a AuthzLatch,
 }
 
+impl LiveReader<'_> {
+    /// An outage is latched, so the read answers 503 instead of a narrower view.
+    async fn org_wide(&self, resource: &str) -> bool {
+        match try_org_wide_allows(self.org_id, self.user_id, resource, "GET").await {
+            Ok(allowed) => allowed,
+            Err(err) => {
+                self.latch.record(unavailable(SITE_PERMISSION_CHECK, err));
+                false
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl CoverageReader for LiveReader<'_> {
     async fn all_streams(&self, types: Vec<String>) -> bool {
@@ -221,7 +240,7 @@ impl CoverageReader for LiveReader<'_> {
             return true;
         }
         for t in &types {
-            if !org_wide_allows(self.org_id, self.user_id, t, "GET").await {
+            if !self.org_wide(t).await {
                 return false;
             }
         }
@@ -234,7 +253,7 @@ impl CoverageReader for LiveReader<'_> {
     }
 
     async fn monitors(&self, subjects: Vec<EntityRef>) -> Vec<bool> {
-        readable_subjects(self.org_id, self.user_id, subjects).await
+        readable_subjects(self.org_id, self.user_id, subjects, self.latch).await
     }
 
     async fn all_monitors(&self) -> bool {
@@ -242,7 +261,7 @@ impl CoverageReader for LiveReader<'_> {
             return true;
         }
         for resource in ["alerts", "synthetics"] {
-            if !org_wide_allows(self.org_id, self.user_id, resource, "GET").await {
+            if !self.org_wide(resource).await {
                 return false;
             }
         }
@@ -295,9 +314,16 @@ impl AlertFindingsRead for LiveDigest {
     async fn latest(&self, org: &str, now: i64) -> Result<Option<DigestRun>, ApiError> {
         latest_alert_findings(org, None, now.saturating_sub(RUN_LOOKBACK_US), now)
             .await
-            .map_err(|e| {
-                log::error!("[AUTOOBSERVE] org {org}: reading calibration findings failed: {e}");
-                ApiError::Storage(STORAGE_FAILED.into())
+            .map_err(|e| match e {
+                VisibilityError::Unavailable(err) => {
+                    ApiError::AuthzUnavailable(viewer::to_decision(err))
+                }
+                VisibilityError::Infra(e) => {
+                    log::error!(
+                        "[AUTOOBSERVE] org {org}: reading calibration findings failed: {e}"
+                    );
+                    ApiError::Storage(STORAGE_FAILED.into())
+                }
             })
     }
 }
@@ -310,7 +336,9 @@ impl AlertFindingsRead for ReaderDigest<'_> {
     async fn latest(&self, org: &str, now: i64) -> Result<Option<DigestRun>, ApiError> {
         let mut run = LiveDigest.latest(org, now).await?;
         if let Some(run) = run.as_mut() {
-            offer_reader_changes(org, self.0, &mut run.records).await;
+            offer_reader_changes(org, self.0, &mut run.records)
+                .await
+                .map_err(|err| ApiError::AuthzUnavailable(viewer::to_decision(err)))?;
         }
         Ok(run)
     }
@@ -325,9 +353,9 @@ pub struct WritableFolders {
 /// The check alert creation makes on its folder; tests answer it from a table.
 trait FolderWrites {
     async fn enforced(&self) -> bool;
-    async fn every_folder(&self) -> bool;
+    async fn every_folder(&self) -> Result<bool, AuthzUnavailable>;
     async fn readable(&self, ids: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>>;
-    async fn folder(&self, folder_id: &str) -> bool;
+    async fn folder(&self, folder_id: &str) -> Result<bool, AuthzUnavailable>;
 }
 
 struct LiveFolderWrites<'a> {
@@ -340,8 +368,8 @@ impl FolderWrites for LiveFolderWrites<'_> {
         rbac_enforced().await
     }
 
-    async fn every_folder(&self) -> bool {
-        org_wide_allows(self.org_id, self.user_id, "alert_folders", "POST").await
+    async fn every_folder(&self) -> Result<bool, AuthzUnavailable> {
+        try_org_wide_allows(self.org_id, self.user_id, "alert_folders", "POST").await
     }
 
     async fn readable(&self, ids: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
@@ -362,8 +390,8 @@ impl FolderWrites for LiveFolderWrites<'_> {
     }
 
     // The `POST /v2/{org}/alerts` route row: the folder itself, with self-parent.
-    async fn folder(&self, folder_id: &str) -> bool {
-        check_permissions(
+    async fn folder(&self, folder_id: &str) -> Result<bool, AuthzUnavailable> {
+        try_check_permissions(
             folder_id,
             self.org_id,
             self.user_id,
@@ -547,6 +575,9 @@ pub async fn writable_folders(
     match folder_writes(&auth, ids).await {
         Ok(folders) => MetaHttpResponse::json(WritableFolders { folders }),
         Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return unavailable_response(SITE_PERMISSION_CHECK, outage);
+            }
             log::error!("[AUTOOBSERVE] org {org_id}: reading folder grants failed: {e}");
             MetaHttpResponse::internal_error("the alert folder permissions could not be read")
         }
@@ -653,8 +684,11 @@ pub async fn suggestions(
         subject: query.subject,
         sort: query.sort,
     };
-    serve(|deps| async move {
-        let readable = |subjects| readable_subjects(&org_id, &user.user_id, subjects);
+    let latch = AuthzLatch::default();
+    let subjects_latch = &latch;
+    let response = serve(|deps| async move {
+        let readable =
+            |subjects| readable_subjects(&org_id, &user.user_id, subjects, subjects_latch);
         let viewer = viewer::WebViewer {
             user_id: user.user_id.clone(),
         };
@@ -670,7 +704,8 @@ pub async fn suggestions(
         )
         .await
     })
-    .await
+    .await;
+    with_authz_failure(&latch, response)
 }
 
 #[utoipa::path(
@@ -714,11 +749,15 @@ pub async fn list_marks(
         entity_type: query.entity_type,
         entity_id: query.entity_id,
     };
-    serve(|deps| async move {
-        let readable = |subjects| readable_subjects(&org_id, &user.user_id, subjects);
+    let latch = AuthzLatch::default();
+    let subjects_latch = &latch;
+    let response = serve(|deps| async move {
+        let readable =
+            |subjects| readable_subjects(&org_id, &user.user_id, subjects, subjects_latch);
         api::list_marks(&deps, &org_id, &filter, page, readable).await
     })
-    .await
+    .await;
+    with_authz_failure(&latch, response)
 }
 
 #[utoipa::path(
@@ -766,8 +805,11 @@ pub async fn put_mark(
         Ok(body) => body,
         Err(e) => return MetaHttpResponse::bad_request(e),
     };
-    if !may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    let answer = try_may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await;
+    if let Err(res) =
+        openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+    {
+        return res;
     }
     let put = MarkPut {
         target: MarkTarget {
@@ -831,8 +873,11 @@ pub async fn delete_mark(
     if let Err(refused) = refuse_body(body).await {
         return refused;
     }
-    if !may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    let answer = try_may_change_mark(&org_id, &user.user_id, &entity_type, &entity_id).await;
+    if let Err(res) =
+        openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+    {
+        return res;
     }
     let target = MarkTarget {
         mark,
@@ -934,6 +979,10 @@ fn respond<T: Serialize>(result: Result<T, ApiError>) -> Response {
 }
 
 fn failed(e: &ApiError) -> Response {
+    // ENT already logged the outage; this adds the retry headers a 503 for it carries.
+    if let ApiError::AuthzUnavailable(err) = e {
+        return authz_unavailable_response(AuthzUnavailable::from(*err));
+    }
     error_response(e.status(), e)
 }
 
@@ -1013,36 +1062,57 @@ fn refuse_query(query: Option<&str>) -> Result<(), Response> {
 }
 
 /// The newest calibration run, its `finding_ids` scoped as this reader's page lists them.
-async fn run_read_by(org_id: &str, user_id: &str, now: i64) -> Option<DigestRun> {
+async fn run_read_by(
+    org_id: &str,
+    user_id: &str,
+    now: i64,
+) -> Result<Option<DigestRun>, AuthzUnavailable> {
     let since = now.saturating_sub(RUN_LOOKBACK_US);
-    latest_alert_findings(org_id, Some(user_id), since, now)
-        .await
-        .inspect_err(|e| {
-            log::error!("[AUTOOBSERVE] org {org_id}: reading calibration findings failed: {e}")
-        })
-        .ok()
-        .flatten()
+    match latest_alert_findings(org_id, Some(user_id), since, now).await {
+        Ok(run) => Ok(run),
+        Err(VisibilityError::Unavailable(err)) => Err(err),
+        Err(VisibilityError::Infra(e)) => {
+            log::error!("[AUTOOBSERVE] org {org_id}: reading calibration findings failed: {e}");
+            Ok(None)
+        }
+    }
 }
 
 /// An alert subject a role cannot read org-wide is still readable through its folder or own grant.
-async fn readable_subjects(org_id: &str, user_id: &str, subjects: Vec<EntityRef>) -> Vec<bool> {
+/// An outage is latched and hides every subject, so the caller answers 503.
+async fn readable_subjects(
+    org_id: &str,
+    user_id: &str,
+    subjects: Vec<EntityRef>,
+    latch: &AuthzLatch,
+) -> Vec<bool> {
+    if latch.failure().is_some() {
+        return vec![false; subjects.len()];
+    }
     if !rbac_enforced().await {
         return vec![true; subjects.len()];
     }
     let subjects: Vec<Subject<'_>> = subjects.iter().map(Subject::of).collect();
-    readable_mask(&LiveAuthority { org_id, user_id }, &subjects).await
+    match readable_mask(&LiveAuthority { org_id, user_id }, &subjects).await {
+        Ok(mask) => mask,
+        Err(err) => {
+            latch.record(unavailable(SITE_PERMISSION_CHECK, err));
+            vec![false; subjects.len()]
+        }
+    }
 }
 
-/// Each stream needs the read right a search of it needs, decided by `readable_org_streams`.
+/// Each stream needs the read right a search of it needs, decided by `try_readable_org_streams`.
 async fn raw_readable_streams(
     org_id: &str,
     user_id: &str,
     ids: Vec<(String, String)>,
-) -> Vec<bool> {
+) -> Result<Vec<bool>, AuthzUnavailable> {
     let typed = known_stream_ids(ids);
     let wanted = typed.iter().flatten().cloned().collect();
-    let readable = openobserve_core::authz::readable_org_streams(user_id, org_id, wanted).await;
-    readable_mask_of(&typed, readable)
+    let readable =
+        openobserve_core::authz::try_readable_org_streams(user_id, org_id, wanted).await?;
+    Ok(readable_mask_of(&typed, readable))
 }
 
 fn known_stream_ids(ids: Vec<(String, String)>) -> Vec<Option<(StreamType, String)>> {
@@ -1070,11 +1140,14 @@ fn readable_mask_of(
 }
 
 /// One org-wide check per resource, then one grant listing and one folder read for the alerts left.
-async fn readable_mask<A: AlertAuthority>(auth: &A, subjects: &[Subject<'_>]) -> Vec<bool> {
+async fn readable_mask<A: AlertAuthority>(
+    auth: &A,
+    subjects: &[Subject<'_>],
+) -> Result<Vec<bool>, AuthzUnavailable> {
     let mut org_wide: HashMap<&'static str, bool> = HashMap::new();
     for subject in subjects {
         if !org_wide.contains_key(subject.resource) {
-            let allowed = auth.org_wide(subject.resource).await;
+            let allowed = auth.org_wide(subject.resource).await?;
             org_wide.insert(subject.resource, allowed);
         }
     }
@@ -1087,7 +1160,7 @@ async fn readable_mask<A: AlertAuthority>(auth: &A, subjects: &[Subject<'_>]) ->
     let grants = if pending.is_empty() {
         AlertGrants::default()
     } else {
-        auth.grants().await
+        auth.grants().await?
     };
     let folders = if grants.is_empty() {
         HashMap::new()
@@ -1095,7 +1168,7 @@ async fn readable_mask<A: AlertAuthority>(auth: &A, subjects: &[Subject<'_>]) ->
         let ids = pending.iter().map(|id| id.to_string()).collect();
         auth.folders_of(ids).await
     };
-    subjects
+    Ok(subjects
         .iter()
         .map(|s| {
             wide(s)
@@ -1105,7 +1178,7 @@ async fn readable_mask<A: AlertAuthority>(auth: &A, subjects: &[Subject<'_>]) ->
                         .is_some_and(|folder| grants.allows(id, folder))
                 })
         })
-        .collect()
+        .collect())
 }
 
 /// A create grant need not include a read grant; unreadable, unwritable folders stay hidden.
@@ -1115,39 +1188,50 @@ async fn folder_writes<W: FolderWrites>(
 ) -> anyhow::Result<BTreeMap<String, bool>> {
     // A draft with no team lands in the default folder, which a folder-scoped role may not list.
     ids.insert(DEFAULT_FOLDER.to_string());
-    if !auth.enforced().await || auth.every_folder().await {
+    if !auth.enforced().await || auth.every_folder().await? {
         return Ok(ids.into_iter().map(|id| (id, true)).collect());
     }
     let readable = auth.readable(&ids).await?;
-    Ok(stream::iter(ids)
+    let answers: Vec<_> = stream::iter(ids)
         .map(|id| {
             let readable = id == DEFAULT_FOLDER || readable.contains(&id);
             async move {
-                let allowed = auth.folder(&id).await;
-                (readable || allowed).then_some((id, allowed))
+                let allowed = auth.folder(&id).await?;
+                Ok::<_, AuthzUnavailable>((readable || allowed).then_some((id, allowed)))
             }
         })
         .buffer_unordered(PERMISSION_CHECK_CONCURRENCY)
-        .filter_map(std::future::ready)
         .collect()
-        .await)
+        .await;
+    let mut folders = BTreeMap::new();
+    for answer in answers {
+        folders.extend(answer?);
+    }
+    Ok(folders)
 }
 
 /// A mark whose alert is gone has no per-alert grant left, so it needs a grant over every alert.
-async fn may_change_mark(org_id: &str, user_id: &str, entity_type: &str, entity_id: &str) -> bool {
+/// An OpenFGA outage is `Err`, never a deny.
+async fn try_may_change_mark(
+    org_id: &str,
+    user_id: &str,
+    entity_type: &str,
+    entity_id: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(test)]
     if let Some(allowed) = tests::MAY_CHANGE.with(std::cell::Cell::get) {
-        return allowed;
+        return Ok(allowed);
     }
     if !rbac_enforced().await {
-        return true;
+        return Ok(true);
     }
     if entity_type == ENTITY_TYPE_ALERT
-        && let Some(allowed) = alert_allows(org_id, user_id, entity_id, "PUT").await
+        && let Some(allowed) = try_alert_allows(org_id, user_id, entity_id, "PUT").await?
     {
-        return allowed;
+        return Ok(allowed);
     }
-    changes_every_mark(|resource, method| org_wide_allows(org_id, user_id, resource, method)).await
+    Ok(try_org_wide_allows(org_id, user_id, "alerts", "PUT").await?
+        || try_org_wide_allows(org_id, user_id, "alert_folders", "PUT").await?)
 }
 
 /// Alerts PUT org-wide, or PUT on every alert folder: `alert:_all_{org}` has no folder parent,
@@ -1161,25 +1245,32 @@ where
 }
 
 /// The per-alert check the alert handlers make; `None` when no alert has this id.
-async fn alert_allows(org_id: &str, user_id: &str, alert_id: &str, method: &str) -> Option<bool> {
-    let ksuid = Ksuid::from_str(alert_id).ok()?;
-    let (folder, _) = alert::get_by_id(get_orm_client_ro().await, org_id, ksuid)
-        .await
-        .ok()?;
-    Some(
-        check_permissions(
-            alert_id,
-            org_id,
-            user_id,
-            "alerts",
-            method,
-            Some(&folder.folder_id),
-            false,
-            true,
-            false,
-        )
-        .await,
+/// An OpenFGA outage is `Err`, never a deny.
+async fn try_alert_allows(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    method: &str,
+) -> Result<Option<bool>, AuthzUnavailable> {
+    let Ok(ksuid) = Ksuid::from_str(alert_id) else {
+        return Ok(None);
+    };
+    let Ok((folder, _)) = alert::get_by_id(get_orm_client_ro().await, org_id, ksuid).await else {
+        return Ok(None);
+    };
+    try_check_permissions(
+        alert_id,
+        org_id,
+        user_id,
+        "alerts",
+        method,
+        Some(&folder.folder_id),
+        false,
+        true,
+        false,
     )
+    .await
+    .map(Some)
 }
 
 #[cfg(test)]
@@ -1565,7 +1656,7 @@ mod tests {
             resource: "alerts",
             alert_id: None,
         });
-        let mask = readable_mask(&auth, &subjects).await;
+        let mask = readable_mask(&auth, &subjects).await.unwrap();
         assert_eq!(&mask[..4], [true, false, true, false]);
         assert!(mask[..5_000].chunks(4).all(|c| c == &mask[..4]));
         assert_eq!(
@@ -1591,7 +1682,7 @@ mod tests {
             folders: auth.folders.clone(),
             ..Default::default()
         };
-        let mask = readable_mask(&ungranted, &subjects).await;
+        let mask = readable_mask(&ungranted, &subjects).await.unwrap();
         assert!(mask[..5_000].iter().all(|ok| !ok));
         assert_eq!(&mask[5_000..], [true, false]);
         assert_eq!(
@@ -1613,18 +1704,24 @@ mod tests {
             org_wide: HashMap::from([("alerts", true), ("logs", false)]),
             ..Default::default()
         };
-        assert_eq!(readable_mask(&alerts_only, &subjects).await, [false, true]);
+        assert_eq!(
+            readable_mask(&alerts_only, &subjects).await.unwrap(),
+            [false, true]
+        );
         let logs_too = CountingAuthority {
             org_wide: HashMap::from([("alerts", true), ("logs", true)]),
             ..Default::default()
         };
-        assert_eq!(readable_mask(&logs_too, &subjects).await, [true, true]);
+        assert_eq!(
+            readable_mask(&logs_too, &subjects).await.unwrap(),
+            [true, true]
+        );
         let logs_only = CountingAuthority {
             org_wide: HashMap::from([("logs", true)]),
             ..Default::default()
         };
         assert_eq!(
-            readable_mask(&logs_only, &subjects).await,
+            readable_mask(&logs_only, &subjects).await.unwrap(),
             [true, false],
             "an alert subject still needs alerts read"
         );
@@ -1637,11 +1734,17 @@ mod tests {
             ..Default::default()
         };
         let subjects: Vec<Subject<'_>> = (0..1_000).map(|_| alert_subject("a0")).collect();
-        assert!(readable_mask(&auth, &subjects).await.iter().all(|ok| *ok));
+        assert!(
+            readable_mask(&auth, &subjects)
+                .await
+                .unwrap()
+                .iter()
+                .all(|ok| *ok)
+        );
         assert_eq!(auth.org_wide_calls.load(Ordering::SeqCst), 1);
         assert_eq!(auth.grant_calls.load(Ordering::SeqCst), 0);
         assert_eq!(auth.folder_reads.load(Ordering::SeqCst), 0);
-        assert!(readable_mask(&auth, &[]).await.is_empty());
+        assert!(readable_mask(&auth, &[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1657,12 +1760,28 @@ mod tests {
             grants: vec!["afolder:ops".into()],
             ..Default::default()
         };
-        assert_eq!(readable_mask(&folder_reader, &[subject]).await, [false]);
+        assert_eq!(
+            readable_mask(&folder_reader, &[subject]).await.unwrap(),
+            [false]
+        );
         let org_reader = CountingAuthority {
             org_wide: HashMap::from([("logs", true)]),
             ..Default::default()
         };
-        assert_eq!(readable_mask(&org_reader, &[subject]).await, [true]);
+        assert_eq!(
+            readable_mask(&org_reader, &[subject]).await.unwrap(),
+            [true]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_grant_listing_outage_fails_the_mask_instead_of_hiding_the_alert() {
+        let alert = EntityRef::new(ENTITY_TYPE_ALERT, &[(dims::ENTITY_ID, "a0")]);
+        let auth = CountingAuthority {
+            grants_unavailable: true,
+            ..Default::default()
+        };
+        assert!(readable_mask(&auth, &[Subject::of(&alert)]).await.is_err());
     }
 
     #[tokio::test]
@@ -1709,8 +1828,8 @@ mod tests {
             self.allowed.is_some()
         }
 
-        async fn every_folder(&self) -> bool {
-            self.every_folder
+        async fn every_folder(&self) -> Result<bool, AuthzUnavailable> {
+            Ok(self.every_folder)
         }
 
         async fn readable(&self, ids: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
@@ -1722,9 +1841,9 @@ mod tests {
                 .collect())
         }
 
-        async fn folder(&self, folder_id: &str) -> bool {
+        async fn folder(&self, folder_id: &str) -> Result<bool, AuthzUnavailable> {
             self.folder_checks.fetch_add(1, Ordering::SeqCst);
-            self.allowed.is_some_and(|ids| ids.contains(&folder_id))
+            Ok(self.allowed.is_some_and(|ids| ids.contains(&folder_id)))
         }
     }
 

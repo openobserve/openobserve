@@ -58,8 +58,14 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
-    authz::list::{AuthzUnavailableBody, ListMode, Scope, StreamSet, authz_unavailable_response},
+    auth::{UserEmail, try_check_permissions},
+    authz::{
+        list::{AuthzUnavailableBody, ListMode, Scope, StreamSet, authz_unavailable_response},
+        unavailable::{
+            AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, SITE_STREAM_CHECK,
+            list_error_response, list_unavailable, require_permission, unavailable_response,
+        },
+    },
     background_access::StreamReadCheck,
     pipeline as pipeline_service,
     pipeline::db::PipelineError,
@@ -69,7 +75,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const SAMPLE_ROWS: i64 = 30;
@@ -256,7 +262,10 @@ pub async fn list_sources(
             }
         })
         .collect();
-    let pipelines = readable_pipelines(&org_id, &user_id).await;
+    let pipelines = match readable_pipelines(&org_id, &user_id).await {
+        Ok(pipelines) => pipelines,
+        Err(unavailable) => return unavailable,
+    };
     Json(SourcesResponse {
         listing: build_listing(&org_id, &inputs, pipelines.as_deref(), now),
         streams_readable,
@@ -647,14 +656,12 @@ pub async fn set_source_type(
 }
 
 async fn require(org_id: &str, user_id: &str, method: &str) -> Result<(), Response> {
-    if security_allowed(org_id, user_id, method).await {
-        o2_enterprise::enterprise::security::audit::mark();
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            "Security sources need the Security permission",
-        ))
-    }
+    require_permission(
+        try_security_allowed(org_id, user_id, method).await,
+        "Security sources need the Security permission",
+    )?;
+    o2_enterprise::enterprise::security::audit::mark();
+    Ok(())
 }
 
 fn stream_lock(org_id: &str, stream: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -704,7 +711,7 @@ async fn readable_streams(
     let permitted =
         openobserve_api_common::auth::validator::list_objects_for_user(org_id, user_id, "GET", key)
             .await
-            .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+            .map_err(|e| list_error_response(&e))?;
     let mut streams: Vec<common::meta::stream::Stream> =
         stream::get_streams(org_id, Some(StreamType::Logs), false, None)
             .await
@@ -717,9 +724,13 @@ async fn readable_streams(
     streams.retain(|s| scope.shows(StreamType::Logs, &s.name));
     // With list_only_permitted off the list above is every stream, so ask what the caller holds.
     let readable = if needs_stream_grant_lookup(permitted.as_deref(), non_protected_logs) {
-        db::authz::list_permitted_objects(org_id, user_id, "GET", key)
-            .await
-            .map_or(true, |held| any_stream_readable(held.as_deref()))
+        match db::authz::list_permitted_objects(org_id, user_id, "GET", key).await {
+            Ok(held) => any_stream_readable(held.as_deref()),
+            Err(e) => match list_unavailable(&e) {
+                Some(outage) => return Err(unavailable_response(SITE_LIST_OBJECTS, outage)),
+                None => true,
+            },
+        }
     } else {
         any_stream_readable(permitted.as_deref())
     };
@@ -746,7 +757,8 @@ async fn readable_streams(
     if checker.list_settings(user_id).mode == ListMode::Off {
         let denied =
             super::unreadable_streams(org_id, user_id, streams.iter().map(|s| s.name.as_str()))
-                .await;
+                .await
+                .map_err(|err| unavailable_response(SITE_STREAM_CHECK, err))?;
         streams.retain(|s| !denied.contains(s.name.as_str()));
         let readable = !streams.is_empty();
         return Ok((streams, readable));
@@ -791,15 +803,15 @@ async fn legacy_sources(
     org_id: &str,
     user_id: &str,
     mut requested: StreamSet,
-) -> Option<StreamSet> {
+) -> Result<Option<StreamSet>, AuthzUnavailable> {
     let denied = super::unreadable_streams(
         org_id,
         user_id,
         requested.iter().map(|(_, name)| name.as_str()),
     )
-    .await;
+    .await?;
     requested.retain(|(_, name)| !denied.contains(name));
-    Some(requested)
+    Ok(Some(requested))
 }
 
 fn needs_stream_grant_lookup(permitted: Option<&[String]>, non_protected_logs: usize) -> bool {
@@ -817,24 +829,33 @@ fn any_stream_readable(permitted: Option<&[String]>) -> bool {
 }
 
 /// The org's pipelines the caller may read, as JSON; `None` when they may read none.
-async fn readable_pipelines(org_id: &str, user_id: &str) -> Option<Vec<Value>> {
+async fn readable_pipelines(org_id: &str, user_id: &str) -> Result<Option<Vec<Value>>, Response> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
     let key = OFGA_MODELS
         .get("pipelines")
         .map_or("pipelines", |model| model.key);
-    let permitted =
-        openobserve_api_common::auth::validator::list_objects_for_user(org_id, user_id, "GET", key)
-            .await
-            .ok()?;
-    let list = pipeline_service::list_user_pipelines(org_id, permitted)
-        .await
-        .ok()?;
-    Some(
+    let permitted = match openobserve_api_common::auth::validator::list_objects_for_user(
+        org_id, user_id, "GET", key,
+    )
+    .await
+    {
+        Ok(permitted) => permitted,
+        Err(e) => {
+            return match list_unavailable(&e) {
+                Some(outage) => Err(unavailable_response(SITE_LIST_OBJECTS, outage)),
+                None => Ok(None),
+            };
+        }
+    };
+    let Ok(list) = pipeline_service::list_user_pipelines(org_id, permitted).await else {
+        return Ok(None);
+    };
+    Ok(Some(
         list.iter()
             .filter_map(|p| serde_json::to_value(p).ok())
             .collect(),
-    )
+    ))
 }
 
 /// Readable or not, so an unreadable realtime pipeline is never mistaken for none.
@@ -848,8 +869,14 @@ async fn all_pipelines(org_id: &str) -> Result<Vec<Value>, Response> {
         .collect())
 }
 
-async fn can(org_id: &str, user_id: &str, object_type: &str, method: &str, id: &str) -> bool {
-    check_permissions(
+async fn can(
+    org_id: &str,
+    user_id: &str,
+    object_type: &str,
+    method: &str,
+    id: &str,
+) -> Result<bool, Response> {
+    try_check_permissions(
         id,
         org_id,
         user_id,
@@ -861,6 +888,7 @@ async fn can(org_id: &str, user_id: &str, object_type: &str, method: &str, id: &
         true,
     )
     .await
+    .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))
 }
 
 /// Runs `sql` over the stream with the caller's permissions; `None` when it cannot be read.
@@ -1101,7 +1129,7 @@ async fn attach(
         ("pipelines", "POST"),
         ("pipelines", "PUT"),
     ] {
-        if !can(org_id, user_id, object_type, method, org_id).await {
+        if !can(org_id, user_id, object_type, method, org_id).await? {
             return Err(denied(
                 AttachErrorCode::PermissionDenied,
                 "You need permission to edit functions and pipelines for this stream.",
@@ -1132,7 +1160,7 @@ async fn attach(
         }));
     }
     if let Some(pipeline) = existing.as_ref()
-        && !can(org_id, user_id, "pipelines", "PUT", pipeline_id(pipeline)).await
+        && !can(org_id, user_id, "pipelines", "PUT", pipeline_id(pipeline)).await?
     {
         return Err(denied(
             AttachErrorCode::PipelineNoAccess,
@@ -1390,7 +1418,7 @@ async fn detach(
                 });
             }
             DetachPlan::DeletePipeline => {
-                if !can(org_id, user_id, "pipelines", "DELETE", &target.pipeline_id).await {
+                if !can(org_id, user_id, "pipelines", "DELETE", &target.pipeline_id).await? {
                     return Err(denied(
                         AttachErrorCode::PermissionDenied,
                         "You need permission to delete this stream's pipeline.",
@@ -1401,7 +1429,7 @@ async fn detach(
                     .map_err(Response::from)?;
             }
             DetachPlan::Update(json) => {
-                if !can(org_id, user_id, "pipelines", "PUT", &target.pipeline_id).await {
+                if !can(org_id, user_id, "pipelines", "PUT", &target.pipeline_id).await? {
                     return Err(denied(
                         AttachErrorCode::PermissionDenied,
                         "You need permission to edit this stream's pipeline.",
@@ -1430,7 +1458,11 @@ async fn detach(
         None => None,
     };
     let function = setting_function_name(&target, stream_name);
-    if can(org_id, user_id, "functions", "DELETE", &function).await {
+    // Best-effort cleanup after the detach is stored, so an outage keeps the function.
+    if can(org_id, user_id, "functions", "DELETE", &function)
+        .await
+        .unwrap_or(false)
+    {
         // A function another pipeline still uses refuses deletion; detach succeeds either way.
         if let Err(e) = openobserve_core::functions::delete_function(org_id, &function).await {
             use openobserve_core::functions::FunctionDeleteError;
@@ -1539,6 +1571,7 @@ mod tests {
                 );
                 let legacy = legacy_sources(&org_id, &user_id, requested.clone())
                     .await
+                    .unwrap()
                     .unwrap();
                 let expected_len = if matches!(role, "editor" | "admin") {
                     requested.len()
@@ -1690,7 +1723,9 @@ mod tests {
         checker.set_shadow_sample(user_id, 1.0);
         checker.list_extra_once(user_id, StreamType::Logs, "private");
         let requested = source_streams();
-        let legacy = legacy_sources("org", user_id, requested.clone()).await;
+        let legacy = legacy_sources("org", user_id, requested.clone())
+            .await
+            .unwrap();
         let readable = fake_sources_in_mode(&checker, "org", user_id, &requested)
             .await
             .unwrap();
@@ -2122,7 +2157,9 @@ mod tests {
                 unread_stream(&org, name).await;
             }
             let refused =
-                crate::request::security::unreadable_streams(&org, &user, ["edr", "billing"]).await;
+                crate::request::security::unreadable_streams(&org, &user, ["edr", "billing"])
+                    .await
+                    .unwrap();
             assert_eq!(refused.len(), 2, "no stream grant and no source yet");
             write_security(
                 &org,
@@ -2154,8 +2191,9 @@ mod tests {
                 },
             )
             .await;
-            let refused =
-                crate::request::security::unreadable_streams(&org, &user, ["noisy"]).await;
+            let refused = crate::request::security::unreadable_streams(&org, &user, ["noisy"])
+                .await
+                .unwrap();
             assert!(
                 refused.contains("noisy"),
                 "a classifier verdict alone opens no stream to Security readers"

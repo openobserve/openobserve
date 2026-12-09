@@ -23,6 +23,8 @@ use config::meta::{
 };
 use hashbrown::HashMap;
 use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::require_permission;
 use search::{
     sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field},
     utils::is_permissable_function_error,
@@ -143,7 +145,7 @@ impl SearchCtx {
     /// The response to `refusal`, audited when the request is.
     pub(crate) async fn refuse(&self, refusal: Refusal) -> Response {
         #[cfg(feature = "enterprise")]
-        {
+        if !super::is_authz_outage(&refusal.response) {
             let code = refusal.response.status().into();
             self.report_audit(code, Some(refusal.reason)).await;
         }
@@ -382,7 +384,8 @@ pub(crate) async fn authorize(
         &ctx.trace_id,
     )
     .await
-        && !super::security_scope_admits(
+    {
+        match super::security_scope_admits(
             sql,
             org_id,
             user_id,
@@ -391,8 +394,11 @@ pub(crate) async fn authorize(
             &ctx.url_query,
         )
         .await
-    {
-        return Err(Refusal::refused(res, "Unauthorized Access"));
+        {
+            Ok(true) => {}
+            Ok(false) => return Err(Refusal::refused(res, "Unauthorized Access")),
+            Err(outage) => return Err(Refusal::refused(outage, "Unauthorized Access")),
+        }
     }
 
     if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
@@ -400,10 +406,13 @@ pub(crate) async fn authorize(
     }
 
     if let Some(stream_names) = clear_cache
-        && !super::can_clear_cache(org_id, user_id, stream_type, stream_names).await
+        && let Err(res) = require_permission(
+            super::can_clear_cache(org_id, user_id, stream_type, stream_names).await,
+            "Unauthorized Access",
+        )
     {
         return Err(Refusal::refused(
-            MetaHttpResponse::forbidden("Unauthorized Access"),
+            res,
             "Unauthorized to clear cache - requires stream edit permission",
         ));
     }

@@ -36,14 +36,15 @@ use o2_enterprise::enterprise::security::{
     sigma::{self, catalog, types::SigmaRule},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use utoipa::ToSchema;
 
 use super::{
-    guard_stream_reads, marks_siem, security_allowed,
+    guard_stream_reads, marks_siem,
     sigma::{schema_fields, search_rows, stream_source},
+    try_security_allowed,
 };
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -172,10 +173,11 @@ pub async fn update_detection(
     body: Result<Json<UpdateDetectionRequest>, JsonRejection>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden(
-            "Editing detections needs the Security write permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Editing detections needs the Security write permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -332,8 +334,11 @@ pub async fn preview_detection(
     body: Result<Json<DetectionPreviewRequest>, JsonRejection>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Previewing detections needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        "Previewing detections needs the Security permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -563,7 +568,7 @@ async fn guard_alert_update(
     alert_id: &str,
     folder_id: &str,
 ) -> Result<(), Response> {
-    let allowed = openobserve_core::auth::check_permissions(
+    let answer = openobserve_core::auth::try_check_permissions(
         alert_id,
         org_id,
         user_id,
@@ -575,11 +580,7 @@ async fn guard_alert_update(
         false,
     )
     .await;
-    if allowed {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    require_permission(answer, "Unauthorized Access")
 }
 
 #[cfg(test)]
