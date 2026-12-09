@@ -918,7 +918,6 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
-import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
@@ -1061,7 +1060,8 @@ export default defineComponent({
     OSpinner,
     LogsNoEventsState,
     LogsNoDataState,
-    FirstDataPanel,
+    // Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
+    FirstDataPanel: defineAsyncComponent(() => import("@/components/ingestion/FirstDataPanel.vue")),
     AnomalyOriginBanner,
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
