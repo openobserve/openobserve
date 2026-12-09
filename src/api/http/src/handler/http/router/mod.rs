@@ -3706,6 +3706,10 @@ fn oncall_routes(router: Router) -> Router {
             delete(oncall::devices::delete_member_device),
         )
         .route(
+            "/{org_id}/oncall/push/relay",
+            get(oncall::devices::get_relay_status),
+        )
+        .route(
             "/{org_id}/oncall/analytics/causes",
             get(oncall::cause_analytics),
         )

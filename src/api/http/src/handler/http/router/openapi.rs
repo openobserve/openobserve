@@ -1667,6 +1667,7 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::delete_contact,
     openobserve_api_management::request::oncall::devices::delete_member_device,
     openobserve_api_management::request::oncall::devices::delete_my_device,
+    openobserve_api_management::request::oncall::devices::get_relay_status,
     openobserve_api_management::request::oncall::devices::list_member_devices,
     openobserve_api_management::request::oncall::devices::list_my_devices,
     openobserve_api_management::request::oncall::devices::put_my_device,

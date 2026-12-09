@@ -13,9 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Leader-only sweeps: abandoned escalation timers, coming-week schedule gaps, and retention.
+//! Leader-only sweeps: lost escalation timers, week-ahead gaps, retention, app sign-out reminders.
 
-use config::{cluster::LOCAL_NODE, spawn_pausable_job, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE, meta::oncall::pairing::MobileSession, spawn_pausable_job,
+    utils::time::now_micros,
+};
 
 /// A lost timer is not urgent, and a pass over a healthy org costs two queries.
 const INTERVAL_SECS: u64 = 60;
@@ -28,6 +31,9 @@ const COVERAGE_RENOTIFY_MICROS: i64 = 12 * 60 * 60 * 1_000_000;
 
 /// Hourly is what makes the `DISTINCT` the sweep leans on affordable.
 const RETENTION_INTERVAL_SECS: u64 = 60 * 60;
+
+/// A reminder is due 14 days ahead, so an hour late costs nothing.
+const SESSION_REMINDER_INTERVAL_SECS: u64 = 60 * 60;
 
 const MICROS_PER_DAY: i64 = 24 * 60 * 60 * 1_000_000;
 
@@ -111,6 +117,28 @@ pub fn run() {
             log::error!("[ONCALL_COVERAGE] sweep failed: {e}");
         }
     });
+
+    log::info!(
+        "[ONCALL_SESSION_REMINDERS] initialized with interval: {SESSION_REMINDER_INTERVAL_SECS}s"
+    );
+
+    spawn_pausable_job!(
+        "oncall_session_reminders",
+        SESSION_REMINDER_INTERVAL_SECS,
+        {
+            if !o2_enterprise::enterprise::oncall::is_enabled() {
+                continue;
+            }
+            if !is_leader().await {
+                log::debug!("[ONCALL_SESSION_REMINDERS] not leader, skipping this pass");
+                continue;
+            }
+
+            if let Err(e) = session_reminder_sweep(now_micros(), &remind_session).await {
+                log::error!("[ONCALL_SESSION_REMINDERS] sweep failed: {e}");
+            }
+        }
+    );
 }
 
 /// From the alert-manager set: the query set excludes the asking node, so sweeps never ran.
@@ -302,6 +330,85 @@ async fn warn_about(
     }
 }
 
+/// Claims, then `send`s, each due reminder (MD-12). [weak: claimed first; a failed send is lost]
+async fn session_reminder_sweep(
+    now: i64,
+    send: &impl AsyncFn(&str, &MobileSession) -> Result<(), anyhow::Error>,
+) -> Result<(), anyhow::Error> {
+    use config::meta::oncall::pairing::REMINDER_BEFORE_MICROS;
+    use infra::table::mobile_sessions;
+
+    let mut claimed = 0usize;
+    for (session, reminded_for) in
+        mobile_sessions::list_ending(now, now + REMINDER_BEFORE_MICROS).await?
+    {
+        // One session's failure must not stop the rest from being reminded.
+        let org_id = match mobile_sessions::claim_reminder(&session, reminded_for, now).await {
+            Ok(Some(org_id)) => org_id,
+            Ok(None) => continue,
+            Err(e) => {
+                log::warn!(
+                    "[ONCALL_SESSION_REMINDERS] could not claim session {}: {e}",
+                    session.id
+                );
+                continue;
+            }
+        };
+        claimed += 1;
+        // Already claimed, so an SMTP outage never mails hourly (Q1).
+        if let Err(e) = send(&org_id, &session).await {
+            log::warn!(
+                "[ONCALL_SESSION_REMINDERS] could not email {} about session {}: {e}",
+                session.user_email,
+                session.id
+            );
+        }
+    }
+
+    if claimed > 0 {
+        log::info!("[ONCALL_SESSION_REMINDERS] claimed {claimed} sign-out reminder(s)");
+    }
+    Ok(())
+}
+
+/// Emails `session`'s person that it signs out at its refresh expiry.
+async fn remind_session(org_id: &str, session: &MobileSession) -> Result<(), anyhow::Error> {
+    use o2_enterprise::enterprise::oncall::{
+        notify::{self, Notifier},
+        sender::OnCallStage,
+    };
+
+    let web_url = notify::web_root();
+    let rendered = notify::render_session_expiring(
+        org_id,
+        &session.device_name,
+        session.refresh_expires_at,
+        &web_url,
+    );
+    let addressed = notify::Addressed {
+        page: notify::Page {
+            org_id: org_id.to_string(),
+            response_id: String::new(),
+            team_name: String::new(),
+            title: "session reminder".to_string(),
+            priority: config::meta::alerts::priority::AlertPriority::P3,
+            reason: "your OpenObserve app session on a device ends soon".to_string(),
+            detail_url: web_url,
+            runbook_url: None,
+            investigation: vec![],
+            requested_by: None,
+            stage: OnCallStage::DeviceNotice,
+        },
+        recipient: session.user_email.clone(),
+        channel: config::meta::oncall::Channel::Email,
+        // A notice, not a page, so there is nothing to acknowledge.
+        ack_url: None,
+        phone: None,
+        voice_ack_url: None,
+    };
+    notify::EmailNotifier.send(&addressed, &rendered).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +458,85 @@ mod tests {
         assert_eq!(retention_batch(0), 1, "a pass must make progress");
         assert_eq!(retention_batch(500), 500);
         assert_eq!(retention_batch(u64::MAX), MAX_RETENTION_BATCH);
+    }
+
+    /// The sweep's [weak] tag: a failed send is not retried, since the claim already stands (Q1).
+    #[tokio::test]
+    async fn test_a_failed_reminder_send_is_not_retried() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use config::meta::oncall::{PushDevice, pairing::SessionDevice};
+        use infra::table::{mobile_sessions, oncall_push_devices};
+
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+
+        let tag = now_micros();
+        let device = SessionDevice {
+            install_id: format!("i_{tag}"),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: "k".into(),
+        };
+        let owner = format!("ana_{tag}@o2.ai");
+        let (access, refresh) = (format!("o2m.{tag}"), format!("o2mr.{tag}"));
+        let session =
+            MobileSession::issue(&format!("s_{tag}"), &owner, &device, &access, &refresh, tag);
+        let id = mobile_sessions::issue_for_login(&session, tag)
+            .await
+            .unwrap();
+        oncall_push_devices::upsert_own(&PushDevice {
+            id: format!("d_{tag}"),
+            org_id: format!("acme_{tag}"),
+            user_email: owner.clone(),
+            install_id: device.install_id.clone(),
+            session_id: Some(id.clone()),
+            platform: 2,
+            device_type: "phone".into(),
+            push_token: format!("tok_{tag}"),
+            payload_key: "plain:k".into(),
+            device_public_key: "k".into(),
+            device_name: "Pixel 8".into(),
+            os_version: None,
+            app_version: None,
+            sound: "default".into(),
+            ring_through: 1,
+            critical_alerts: true,
+            health: None,
+            enabled: true,
+            verified_at: Some(tag),
+            disabled_reason: None,
+            last_seen_at: Some(tag),
+            created_at: tag,
+            updated_at: tag,
+        })
+        .await
+        .unwrap();
+
+        let tries = AtomicUsize::new(0);
+        let send = async |_org: &str, s: &MobileSession| {
+            if s.id == id {
+                tries.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(anyhow::anyhow!("smtp down"))
+        };
+        let expiry = session.refresh_expires_at;
+        let now = expiry - 3 * MICROS_PER_DAY;
+        session_reminder_sweep(now, &send).await.unwrap();
+        session_reminder_sweep(now, &send).await.unwrap();
+
+        assert_eq!(tries.load(Ordering::SeqCst), 1, "one send, never retried");
+        let reminded_for = mobile_sessions::list_ending(now, expiry)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(s, _)| s.id == id)
+            .and_then(|(_, reminded_for)| reminded_for);
+        assert_eq!(reminded_for, Some(expiry));
     }
 }

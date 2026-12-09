@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    device::{IOS, PushDevice, device_not_loud, device_reachable},
+    device::{IOS, PushDevice, device_not_loud, device_reachable, device_stale},
     policy::Channel,
     response::{Response, ResponseEvent, ResponseEventKind},
 };
@@ -63,6 +63,8 @@ pub struct PushSummary {
     pub verified: u32,
     pub not_loud: u32,
     pub signed_out: u32,
+    /// Reachable devices not seen for more than 30 days; they still ring (MD-9).
+    pub stale: u32,
     /// The earliest sign-out among devices still signed in, in microseconds.
     pub signs_out_at: Option<i64>,
 }
@@ -261,15 +263,17 @@ pub fn push_reachable(devices: &[PushDevice], push_on: bool) -> bool {
     push_on && devices.iter().any(device_reachable)
 }
 
-/// A member's devices, each with its signs-out time (`None` = signed out), counted. [pure][no-fail]
-pub fn push_summary(rows: &[(PushDevice, Option<i64>)]) -> PushSummary {
+/// A member's devices at `now`, each with its sign-out (`None` = out), counted. [pure][no-fail]
+pub fn push_summary(rows: &[(PushDevice, Option<i64>)], now: i64) -> PushSummary {
     rows.iter()
         .fold(PushSummary::default(), |sum, (device, out_at)| {
+            let reachable = device_reachable(device);
             PushSummary {
                 devices: sum.devices + 1,
-                verified: sum.verified + u32::from(device_reachable(device)),
+                verified: sum.verified + u32::from(reachable),
                 not_loud: sum.not_loud + u32::from(device_not_loud(device)),
                 signed_out: sum.signed_out + u32::from(out_at.is_none()),
+                stale: sum.stale + u32::from(reachable && device_stale(device, now)),
                 signs_out_at: match (sum.signs_out_at, *out_at) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
@@ -549,9 +553,11 @@ mod tests {
         }
     }
 
-    /// A6-R3: counts per device, and the earliest sign-out among the devices still signed in.
+    /// A6-R3, A8-R2: counts per device, stale ones included, and the earliest sign-out.
     #[test]
     fn test_push_summary_table() {
+        let day = 24 * 60 * 60 * 1_000_000;
+        let now = 100 * day;
         let quiet = PushDevice {
             ring_through: 3,
             ..device()
@@ -560,43 +566,58 @@ mod tests {
             verified_at: None,
             ..device()
         };
-        let summary = |devices, verified, not_loud, signed_out, signs_out_at| PushSummary {
+        let seen = |days_ago: i64, d: PushDevice| PushDevice {
+            last_seen_at: Some(now - days_ago * day),
+            ..d
+        };
+        let summary = |devices, verified, not_loud, signed_out, stale, signs_out_at| PushSummary {
             devices,
             verified,
             not_loud,
             signed_out,
+            stale,
             signs_out_at,
         };
         type Rows = Vec<(PushDevice, Option<i64>)>;
         let cases: &[(&str, Rows, PushSummary)] = &[
-            ("no devices", vec![], summary(0, 0, 0, 0, None)),
+            ("no devices", vec![], summary(0, 0, 0, 0, 0, None)),
             (
                 "one verified loud",
                 vec![(device(), Some(50))],
-                summary(1, 1, 0, 0, Some(50)),
+                summary(1, 1, 0, 0, 0, Some(50)),
             ),
             (
                 "one not loud",
                 vec![(quiet, Some(50))],
-                summary(1, 1, 1, 0, Some(50)),
+                summary(1, 1, 1, 0, 0, Some(50)),
             ),
             (
                 "one signed out",
                 vec![(device(), None)],
-                summary(1, 1, 0, 1, None),
+                summary(1, 1, 0, 1, 0, None),
             ),
             (
                 "earliest of two times",
                 vec![
                     (device(), Some(90)),
-                    (unverified, Some(40)),
+                    (unverified.clone(), Some(40)),
                     (device(), None),
                 ],
-                summary(3, 2, 0, 1, Some(40)),
+                summary(3, 2, 0, 1, 0, Some(40)),
+            ),
+            (
+                "stale only when reachable and not seen for over 30 days",
+                vec![
+                    (seen(31, device()), Some(50)),
+                    (seen(30, device()), Some(50)),
+                    (seen(31, unverified), Some(50)),
+                    (device(), Some(50)),
+                ],
+                summary(4, 3, 0, 0, 1, Some(50)),
             ),
         ];
         for (name, rows, want) in cases {
-            assert_eq!(push_summary(rows), *want, "{name}");
+            assert_eq!(push_summary(rows, now), *want, "{name}");
         }
     }
 
