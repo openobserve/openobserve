@@ -3,6 +3,8 @@
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 
+const contentLoad = vi.hoisted(() => ({ run: (): Promise<void> => Promise.resolve() }));
+
 vi.mock("@/composables/useIngestion", () => ({
   default: () => ({
     aiContent: "mock-ai-content",
@@ -17,7 +19,9 @@ vi.mock("@/components/ingestion/ai/content/manifest", () => ({
 }));
 
 // Content is fetched at build time (no committed snapshot), so stub it here.
-vi.mock("./content", () => ({
+vi.mock("./content", async () => ({
+  aiCardContentReady: (await import("vue")).ref(true),
+  loadAICardContent: () => contentLoad.run(),
   getAICardRaw: (slug: string) => {
     if (slug === "langchain") return "# LangChain\n\nbody";
     if (slug === "openai")
@@ -71,6 +75,31 @@ describe("AIIntegrationDetail", () => {
   afterEach(() => {
     wrapper?.unmount();
     vi.clearAllMocks();
+  });
+
+  describe("content load failure", () => {
+    it("falls back to the legacy snippet instead of a blank page", async () => {
+      const content = await import("./content");
+      (content.aiCardContentReady as any).value = false;
+      contentLoad.run = () => Promise.reject(new Error("chunk failed"));
+      wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "agno" });
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-integration-detail-skeleton"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="ai-integration-detail-copy-content"]').exists()).toBe(true);
+      (content.aiCardContentReady as any).value = true;
+      contentLoad.run = () => Promise.resolve();
+    });
+
+    it("shows a skeleton while content is loading", async () => {
+      const content = await import("./content");
+      (content.aiCardContentReady as any).value = false;
+      contentLoad.run = () => new Promise<void>(() => {});
+      wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "agno" });
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-integration-detail-skeleton"]').exists()).toBe(true);
+      (content.aiCardContentReady as any).value = true;
+      contentLoad.run = () => Promise.resolve();
+    });
   });
 
   describe("legacy fallback (integration without rich content)", () => {

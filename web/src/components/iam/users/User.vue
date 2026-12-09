@@ -47,7 +47,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="min-h-0 w-full flex-1 overflow-hidden">
       <div class="bg-card-glass-bg h-full">
         <OTable
-          :key="tableKey"
           :frame="false"
           :data="displayedRows"
           :columns="columns"
@@ -401,7 +400,6 @@ export default defineComponent({
     const bulkDeleteCount = ref(0);
     const bulkDeleteLoading = ref(false);
     const rows = ref<any[]>([]);
-    const tableKey = ref(0);
 
     onActivated(() => {
       if (router.currentRoute.value.query.action == "add") {
@@ -932,8 +930,8 @@ export default defineComponent({
           token: data?.token || null,
         };
       });
+      // Same table instance on every data pass, so rows swap in place instead of remounting the table.
       rows.value = usersState.users;
-      tableKey.value++;
     };
 
     const getOrgMembers = (force = false) => {
@@ -1001,18 +999,19 @@ export default defineComponent({
                 .then((resp: any) => {
                   // Response is a map of user email -> role list.
                   const roleMap: Record<string, any> = resp || {};
-                  usersState.users.forEach((u: any) => {
-                    if (u.status === "pending") return;
+                  // New row objects, so the table re-renders the merged roles without a remount.
+                  usersState.users = usersState.users.map((u: any) => {
+                    if (u.status === "pending") return u;
                     const fetched: string[] = Array.isArray(roleMap[u.rawEmail])
                       ? roleMap[u.rawEmail].filter(Boolean).map(String)
                       : [];
-                    if (fetched.length) {
-                      const merged = new Set<string>([...(u.roles || []), ...fetched]);
-                      u.roles = Array.from(merged);
-                    }
+                    if (!fetched.length) return u;
+                    return {
+                      ...u,
+                      roles: Array.from(new Set<string>([...(u.roles || []), ...fetched])),
+                    };
                   });
-                  rows.value = [...usersState.users];
-                  tableKey.value++;
+                  rows.value = usersState.users;
                 })
                 .catch(() => {
                   // Batched role fetch failures are non-fatal — fall back to
@@ -1864,7 +1863,6 @@ export default defineComponent({
       roleFilters,
       onStatSelect,
       summaryStats,
-      tableKey,
       // showAddUserBtn,
     };
   },

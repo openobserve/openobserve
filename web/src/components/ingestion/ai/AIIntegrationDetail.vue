@@ -19,12 +19,13 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
 import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
-import { getAICardRaw } from "./content";
+import { aiCardContentReady, getAICardRaw, loadAICardContent } from "./content";
 import { safeHttpUrl, type CardSubstitutions } from "./content/renderMarkdown";
 import { getRichCardContent } from "./content/richCard/registry";
 import AIIntegrationCard from "./content/AIIntegrationCard.vue";
@@ -39,6 +40,13 @@ const props = defineProps<{
   categorySlug: string;
   integrationSlug: string;
 }>();
+
+// On a failed load, settle on the legacy snippet instead of a skeleton that never clears.
+const contentFailed = ref(false);
+const contentSettled = computed(() => aiCardContentReady.value || contentFailed.value);
+loadAICardContent().catch(() => {
+  contentFailed.value = true;
+});
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -139,7 +147,7 @@ const agentGuideName = computed(
       />
     </OTabs>
     <CodingAgentSetup
-      v-if="activeTab === CODING_AGENT_TAB"
+      v-if="contentSettled && activeTab === CODING_AGENT_TAB"
       :key="`agent-${integrationSlug}`"
       :subs="subs"
       :default-stream="agentDefaultStream"
@@ -163,6 +171,10 @@ const agentGuideName = computed(
       :logo-url-dark="integration.logoDark"
     />
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
+    <div v-else-if="!contentSettled" data-test="ai-integration-detail-skeleton">
+      <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+      <OSkeleton type="rect" class="my-3 h-60 w-full" aria-hidden="true" />
+    </div>
     <div v-else class="text-base">
       <CredentialCodeBlock slug="ai-integration" :content="aiContent" />
       <div class="pt-6 pb-2 font-bold">
