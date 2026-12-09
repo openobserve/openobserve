@@ -270,7 +270,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- A run clears errorMsg as it starts, so the re-run keeps the last shown error until rows or a new error land. -->
                     <div
                       v-else-if="
-                        (searchObj.data.errorMsg !== '' && searchObj.loading === false) ||
+                        (!streamListPending &&
+                          searchObj.data.errorMsg !== '' &&
+                          searchObj.loading === false) ||
                         (searchObj.loading &&
                           !searchObj.data.queryResults?.hits?.length &&
                           shownError.msg !== '')
