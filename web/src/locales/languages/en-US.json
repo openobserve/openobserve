@@ -217,10 +217,10 @@
       "actionDesc": "Write a notice and schedule it"
     },
     "noAiToolsets": {
-      "title": "No AI toolsets yet",
-      "description": "AI toolsets connect your organization to external AI capabilities.",
+      "title": "No @:{'brand.autobot'} toolsets yet",
+      "description": "@:{'brand.autobot'} toolsets connect your organization to external AI capabilities.",
       "action": "New toolset",
-      "actionDesc": "Add an AI toolset"
+      "actionDesc": "Add an @:{'brand.autobot'} toolset"
     },
     "noLlmProviders": {
       "title": "No LLM providers configured",
@@ -509,7 +509,7 @@
       "enrichmentTables": "enrichment tables",
       "cipherKeys": "cipher keys",
       "announcementBanners": "announcement banners",
-      "aiToolsets": "AI toolsets",
+      "aiToolsets": "@:{'brand.autobot'} toolsets",
       "llmProviders": "LLM providers",
       "sourceMaps": "source maps",
       "backfillJobs": "backfill jobs",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "No MCPs you can use",
-      "aiToolsets": "No AI toolsets you can use",
+      "aiToolsets": "No @:{'brand.autobot'} toolsets you can use",
       "askAdmin": "Ask an admin for access in IAM › Roles."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "experiment",
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13343,7 +13343,7 @@
         "toolsets": "{count} toolset | {count} toolsets",
         "contextPastCause": "Past cause",
         "contextSkill": "Skill",
-        "contextToolset": "AI Toolset",
+        "contextToolset": "@:{'brand.autobot'} Toolset",
         "leadsNotEvidence": "Leads, not evidence",
         "working": "Working. Messages sent now are read after this turn.",
         "resumableNote": "This run stopped before it finished. Resume run continues from the last finished step.",
@@ -13667,7 +13667,7 @@
         "noBlindSpots": "None. The agent reported no gaps.",
         "noBlindSpotsLive": "None so far. Gaps appear here as checks run.",
         "fix": {
-          "connectToolset": "Connect AI Toolset",
+          "connectToolset": "Connect @:{'brand.autobot'} Toolset",
           "ingestData": "Ingest data",
           "openPipeline": "Open pipeline",
           "samplingRules": "Sampling rules",
@@ -19160,7 +19160,7 @@
     "drillDownShowSpans": "Show spans"
   },
   "aiToolset": {
-    "header": "AI Toolsets",
+    "header": "@:{'brand.autobot'} Toolsets",
     "name": "Name",
     "nameRequired": "Name is required",
     "nameInvalid": "Use lowercase letters, digits and single hyphens, not at the start or end (e.g. search-prod)",
@@ -19286,7 +19286,7 @@
     "regionOnly": "This region only",
     "regionOnlyHint": "Don't copy this toolset to other regions or take their changes to it",
     "resync": "Re-sync AI settings",
-    "resyncMessage": "Send this org's AI toolsets and recent deletes to the other regions again? Nothing is deleted that another region still has.",
+    "resyncMessage": "Send this org's @:{'brand.autobot'} toolsets and recent deletes to the other regions again? Nothing is deleted that another region still has.",
     "resynced": "Sent {count} updates to the other regions",
     "resyncFailed": "Could not re-sync AI settings",
     "skillContent": "Skill definition (Markdown)",
@@ -25154,8 +25154,8 @@
       "scoreConfigs": "Online Evals — Score Configs",
       "actions": "Actions",
       "llmProviders": "LLM Providers",
-      "aiToolsets": "AI Toolsets",
-      "aiMemory": "AI Memory",
+      "aiToolsets": "@:{'brand.autobot'} Toolsets",
+      "aiMemory": "@:{'brand.autobot'} Memory",
       "orgManagement": "Organization Management",
       "userManagement": "User Management",
       "rumErrors": "RUM — Error Tracking",
@@ -35973,7 +35973,7 @@
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
-      "noneYet": "This organization has no MCPs yet. Add one in Settings › AI Toolsets first."
+      "noneYet": "This organization has no MCPs yet. Add one in Settings › @:{'brand.autobot'} Toolsets first."
     },
     "runs": {
       "regionNote": "Runs and saved AutoResolves belong to the region where they were created.",
@@ -36067,7 +36067,7 @@
         "refusedReason": "Why the last plan was refused: {reason}",
         "causeFound": "Cause the agent found: {cause}",
         "unreachableNext": "Next:",
-        "checkToolsets": "Check the MCP in AI Toolsets",
+        "checkToolsets": "Check the MCP in @:{'brand.autobot'} Toolsets",
         "startNew": "Start a new run"
       },
       "timeline": {
@@ -38828,14 +38828,14 @@
   "aiMemory": {
     "searchMemories": "Search memories",
     "searchPending": "Search changes",
-    "header": "AI Memory",
+    "header": "@:{'brand.autobot'} Memory",
     "subtitle": "Notes @:{'brand.autobot'} reads in every chat and incident analysis",
     "notes": "Notes",
     "historyTitle": "History · {name}",
     "pendingTitle": "Pending changes",
     "orgMemory": "Org memory",
     "yourNotes": "Your notes",
-    "openPage": "Open AI Memory",
+    "openPage": "Open @:{'brand.autobot'} Memory",
     "rev": "Revision {rev}",
     "savedAt": "Saved",
     "orgDescription": "Everyone in this org shares these. The AI reads them in every chat.",
@@ -38898,7 +38898,7 @@
     "noPendingHint": "Changes the AI proposes appear here for review.",
     "noHistory": "No history yet",
     "noHistoryHint": "Saved and proposed changes to this memory appear here.",
-    "loadFailed": "Could not load AI memory",
+    "loadFailed": "Could not load @:{'brand.autobot'} memory",
     "changeAdd": "Add to {section}: {text}",
     "changeReplace": "Replace \"{old}\" with \"{new}\"",
     "changeRemove": "Remove \"{old}\"",

@@ -527,8 +527,8 @@ struct UpdatedData {
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
-    summary = "Create an AI toolset",
-    description = "Creates a new AI toolset (MCP server, skill, or generic config). \
+    summary = "Create an Autobot toolset",
+    description = "Creates a new Autobot toolset (MCP server, skill, or generic config). \
                    The name must match `^[a-z0-9]+(-[a-z0-9]+)*$` and be at most 64 characters; \
                    a new MCP toolset's may not be the first word of one of the AI assistant's own \
                    tools. The `data` field is encrypted at rest using per-org envelope encryption. \
@@ -651,8 +651,8 @@ pub async fn create(
     context_path = "/api",
     tag = "AI",
     operation_id = "GetAiToolset",
-    summary = "Get an AI toolset",
-    description = "Retrieves a single AI toolset by its id. Only available in enterprise deployments.",
+    summary = "Get an Autobot toolset",
+    description = "Retrieves a single Autobot toolset by its id. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -708,8 +708,8 @@ pub struct ListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiToolsets",
-    summary = "List AI toolsets",
-    description = "Lists the org's AI toolsets the caller may list (or update), with optional filtering. \
+    summary = "List Autobot toolsets",
+    description = "Lists the org's Autobot toolsets the caller may list (or update), with optional filtering. \
                    Org admins, and deployments without role-based access, get every toolset; a caller \
                    with no grant gets an empty list. `can_create` says whether the caller may create \
                    toolsets. Only available in enterprise deployments.",
@@ -789,8 +789,8 @@ impl AgentListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "list_toolsets",
-    summary = "List AI toolsets for the agent",
-    description = "Lists each AI toolset's tool limits, credential type and health status, without \
+    summary = "List Autobot toolsets for the agent",
+    description = "Lists each Autobot toolset's tool limits, credential type and health status, without \
                    URLs, credentials, skill content or error texts; a turned-off toolset is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
@@ -809,7 +809,7 @@ impl AgentListQuery {
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List the org's AI toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
+            "description": "List the org's Autobot toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
             "category": "ai",
             "pinned": true
         }))
@@ -839,8 +839,8 @@ pub async fn list_for_agent(
     context_path = "/api",
     tag = "AI",
     operation_id = "UpdateAiToolset",
-    summary = "Update an AI toolset",
-    description = "Updates the description and/or data of an existing AI toolset. \
+    summary = "Update an Autobot toolset",
+    description = "Updates the description and/or data of an existing Autobot toolset. \
                    `data` is merged over the stored config, keeping top-level keys it omits, \
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
@@ -896,7 +896,7 @@ pub async fn update(
     context_path = "/api",
     tag = "AI",
     operation_id = "PatchAiToolset",
-    summary = "Turn an AI toolset on or off",
+    summary = "Turn an Autobot toolset on or off",
     description = "Body `{enabled}` only. A disabled toolset is not given to Autobot or \
                    incident analysis from their next turn on; its status reads `disabled`. \
                    Only available in enterprise deployments.",
@@ -945,7 +945,7 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     context_path = "/api",
     tag = "AI",
     operation_id = "TestAiToolset",
-    summary = "Check that an AI toolset works",
+    summary = "Check that an Autobot toolset works",
     description = "Org admins and root only. An MCP toolset is asked to list its tools with \
                    its stored credentials; a skill toolset has its configuration \
                    checked, since only Autobot runs it. Creates no chat, spends no \
@@ -1029,7 +1029,7 @@ pub async fn test(
     context_path = "/api",
     tag = "AI",
     operation_id = "ListPrebuiltAiToolsets",
-    summary = "List AI toolset presets",
+    summary = "List Autobot toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
                    URL template, header names, tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
@@ -1120,8 +1120,8 @@ pub async fn discover(
     context_path = "/api",
     tag = "AI",
     operation_id = "DeleteAiToolset",
-    summary = "Delete an AI toolset",
-    description = "Permanently deletes an AI toolset and an MCP one's AI memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
+    summary = "Delete an Autobot toolset",
+    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -1188,7 +1188,7 @@ pub struct ResyncResponse {
     context_path = "/api",
     tag = "AI",
     operation_id = "ResyncAiToolsets",
-    summary = "Re-send the org's AI toolsets to the other regions",
+    summary = "Re-send the org's Autobot toolsets to the other regions",
     description = "Republishes every toolset not marked \"this region only\", without secret \
                    values, plus the deletes of the last 30 days, so a region that missed changes \
                    catches up. Adds and updates only; never deletes a row another region lacks. \

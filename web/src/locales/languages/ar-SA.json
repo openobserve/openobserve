@@ -217,10 +217,10 @@
       "actionDesc": "اكتب إشعارًا وجدوله"
     },
     "noAiToolsets": {
-      "title": "لا توجد مجموعات أدوات ذكاء اصطناعي حتى الآن",
-      "description": "تربط مجموعات أدوات الذكاء الاصطناعي مؤسستك بقدرات الذكاء الاصطناعي الخارجية.",
+      "title": "لا توجد مجموعات أدوات @:{'brand.autobot'} حتى الآن",
+      "description": "تربط مجموعات أدوات @:{'brand.autobot'} مؤسستك بقدرات الذكاء الاصطناعي الخارجية.",
       "action": "مجموعة أدوات جديدة",
-      "actionDesc": "إضافة مجموعة أدوات ذكاء اصطناعي"
+      "actionDesc": "إضافة مجموعة أدوات @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "لا يوجد مزودو LLM مكوّنون",
@@ -509,7 +509,7 @@
       "enrichmentTables": "جداول الإثراء",
       "cipherKeys": "مفاتيح التشفير",
       "announcementBanners": "لافتات الإعلانات",
-      "aiToolsets": "مجموعات أدوات الذكاء الاصطناعي",
+      "aiToolsets": "مجموعات أدوات @:{'brand.autobot'}",
       "llmProviders": "مزودو LLM",
       "sourceMaps": "خرائط المصدر",
       "backfillJobs": "مهام التعبئة الخلفية",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "لا توجد MCPs يمكنك استخدامها",
-      "aiToolsets": "لا توجد مجموعات أدوات ذكاء اصطناعي يمكنك استخدامها",
+      "aiToolsets": "لا توجد مجموعات أدوات @:{'brand.autobot'} يمكنك استخدامها",
       "askAdmin": "اطلب من أحد المسؤولين منحك حق الوصول في IAM › الأدوار."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "التجربة",
         "dashboard_settings": "لوحة المعلومات",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13345,7 +13345,7 @@
         "toolsets": "{count} مجموعة أدوات | {count} مجموعات أدوات",
         "contextPastCause": "سبب سابق",
         "contextSkill": "مهارة",
-        "contextToolset": "مجموعة أدوات الذكاء الاصطناعي",
+        "contextToolset": "مجموعة أدوات @:{'brand.autobot'}",
         "leadsNotEvidence": "مؤشرات لا أدلة",
         "working": "جارٍ العمل. الرسائل المرسلة الآن ستُقرأ بعد هذا الدور.",
         "resumableNote": "توقف هذا التشغيل قبل اكتماله. يتابع «استئناف التشغيل» من آخر خطوة مكتملة.",
@@ -13669,7 +13669,7 @@
         "noBlindSpots": "لا شيء. لم يُبلّغ الوكيل عن أي ثغرات.",
         "noBlindSpotsLive": "لا شيء حتى الآن. تظهر الثغرات هنا أثناء تشغيل الفحوص.",
         "fix": {
-          "connectToolset": "وصّل مجموعة أدوات الذكاء الاصطناعي",
+          "connectToolset": "وصّل مجموعة أدوات @:{'brand.autobot'}",
           "ingestData": "استوعب البيانات",
           "openPipeline": "افتح مسار المعالجة",
           "samplingRules": "قواعد أخذ العينات",
@@ -19162,7 +19162,7 @@
     "drillDownShowSpans": "عرض الامتدادات"
   },
   "aiToolset": {
-    "header": "مجموعات أدوات الذكاء الاصطناعي",
+    "header": "مجموعات أدوات @:{'brand.autobot'}",
     "name": "الاسم",
     "nameRequired": "الاسم مطلوب",
     "nameInvalid": "استخدم أحرفًا لاتينية صغيرة وأرقامًا وشرطات مفردة، لا في البداية أو النهاية (مثال: search-prod)",
@@ -19288,7 +19288,7 @@
     "regionOnly": "هذه المنطقة فقط",
     "regionOnlyHint": "لا تنسخ مجموعة الأدوات هذه إلى مناطق أخرى أو تنقل تغييراتها إليها",
     "resync": "إعادة مزامنة إعدادات الذكاء الاصطناعي",
-    "resyncMessage": "هل تريد إرسال مجموعات أدوات الذكاء الاصطناعي لهذه المؤسسة وعمليات الحذف الأخيرة إلى المناطق الأخرى مجددًا؟ لن يُحذف أي شيء لا تزال منطقة أخرى تملكه.",
+    "resyncMessage": "هل تريد إرسال مجموعات أدوات @:{'brand.autobot'} لهذه المؤسسة وعمليات الحذف الأخيرة إلى المناطق الأخرى مجددًا؟ لن يُحذف أي شيء لا تزال منطقة أخرى تملكه.",
     "resynced": "تم إرسال {count} تحديثًا إلى المناطق الأخرى",
     "resyncFailed": "تعذّرت إعادة مزامنة إعدادات الذكاء الاصطناعي",
     "skillContent": "تعريف المهارة (ماركداون)",
@@ -25156,8 +25156,8 @@
       "scoreConfigs": "التقييمات الإلكترونية — إعدادات النقاط",
       "actions": "الإجراءات",
       "llmProviders": "مزودو LLM",
-      "aiToolsets": "مجموعات أدوات الذكاء الاصطناعي",
-      "aiMemory": "ذاكرة الذكاء الاصطناعي",
+      "aiToolsets": "مجموعات أدوات @:{'brand.autobot'}",
+      "aiMemory": "ذاكرة @:{'brand.autobot'}",
       "orgManagement": "إدارة المؤسسة",
       "userManagement": "إدارة المستخدمين",
       "rumErrors": "RUM — تتبع الأخطاء",
@@ -35975,7 +35975,7 @@
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
-      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا."
+      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات @:{'brand.autobot'} أولًا."
     },
     "runs": {
       "regionNote": "تنتمي عمليات التشغيل و AutoResolves المحفوظة إلى المنطقة التي أُنشئت فيها.",
@@ -36069,7 +36069,7 @@
         "refusedReason": "سبب رفض آخر خطة: {reason}",
         "causeFound": "السبب الذي وجده الوكيل: {cause}",
         "unreachableNext": "التالي:",
-        "checkToolsets": "تحقق من MCP في أدوات الذكاء الاصطناعي",
+        "checkToolsets": "تحقق من MCP في أدوات @:{'brand.autobot'}",
         "startNew": "بدء تشغيل جديد"
       },
       "timeline": {
@@ -38824,14 +38824,14 @@
   "aiMemory": {
     "searchMemories": "البحث في الذكريات",
     "searchPending": "البحث في التغييرات",
-    "header": "ذاكرة الذكاء الاصطناعي",
+    "header": "ذاكرة @:{'brand.autobot'}",
     "subtitle": "ملاحظات يقرأها @:{'brand.autobot'} في كل محادثة وتحليل حوادث",
     "notes": "الملاحظات",
     "historyTitle": "السجل · {name}",
     "pendingTitle": "التغييرات المعلّقة",
     "orgMemory": "ذاكرة المؤسسة",
     "yourNotes": "ملاحظاتك",
-    "openPage": "فتح ذاكرة الذكاء الاصطناعي",
+    "openPage": "فتح ذاكرة @:{'brand.autobot'}",
     "rev": "المراجعة {rev}",
     "savedAt": "تم الحفظ",
     "orgDescription": "يشترك فيها الجميع في هذه المؤسسة. يقرأها الذكاء الاصطناعي في كل دردشة.",
@@ -38894,7 +38894,7 @@
     "noPendingHint": "تظهر هنا التغييرات التي يقترحها الذكاء الاصطناعي للمراجعة.",
     "noHistory": "لا يوجد سجل بعد",
     "noHistoryHint": "تظهر هنا التغييرات المحفوظة والمقترحة على هذه الذاكرة.",
-    "loadFailed": "تعذّر تحميل ذاكرة الذكاء الاصطناعي",
+    "loadFailed": "تعذّر تحميل ذاكرة @:{'brand.autobot'}",
     "changeAdd": "إضافة إلى {section}: {text}",
     "changeReplace": "استبدال \"{old}\" بـ \"{new}\"",
     "changeRemove": "إزالة \"{old}\"",

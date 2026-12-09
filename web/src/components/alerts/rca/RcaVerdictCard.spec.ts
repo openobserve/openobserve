@@ -40,6 +40,7 @@ vi.mock("vuex", async (importOriginal) => ({
 
 import { createStore } from "vuex";
 import i18n from "@/locales";
+import en from "@/locales/languages/en-US.json";
 import RcaVerdictCard from "./RcaVerdictCard.vue";
 import {
   rcaBlindSpot,
@@ -831,7 +832,9 @@ describe("RcaVerdictCard", () => {
         ...PAUSED,
         summary: rcaRunSummaryLive({ blind_spots: [rcaBlindSpot()] }),
       });
-      expect(byTest(withSpot, "rca-paused-connect-btn").text()).toBe("Connect AI Toolset");
+      expect(byTest(withSpot, "rca-paused-connect-btn").text()).toBe(
+        `Connect ${en.brand.autobot} Toolset`,
+      );
 
       const without = mountCard({ ...PAUSED, summary: rcaRunSummaryLive({ blind_spots: [] }) });
       expect(byTest(without, "rca-paused-connect-btn").exists()).toBe(false);

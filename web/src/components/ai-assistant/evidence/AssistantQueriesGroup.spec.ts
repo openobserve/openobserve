@@ -30,6 +30,7 @@ import AssistantQueriesGroup from "./AssistantQueriesGroup.vue";
 import AssistantWalkthroughPane from "./AssistantWalkthroughPane.vue";
 import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import { revealStep } from "./evidenceText";
+import en from "@/locales/languages/en-US.json";
 
 vi.mock("@/components/QueryEditor.vue", () => ({
   default: { props: ["query"], template: "<pre>{{ query }}</pre>" },
@@ -220,7 +221,7 @@ describe("AssistantQueriesGroup", () => {
     const row = offered.get('[data-test="assistant-queries-row-m1"]');
     expect(row.text()).toContain("Saved to org memory · rev 4");
     const link = row.get('[data-test="assistant-queries-memory-link-m1"]');
-    expect(link.text()).toBe("Open AI Memory");
+    expect(link.text()).toBe(`Open ${en.brand.autobot} Memory`);
     expect(link.attributes("href")).toContain("/ai_memory");
     const absent = mountWith([]);
     await absent.get('[data-test="assistant-queries-line"]').trigger("click");
