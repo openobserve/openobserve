@@ -15,7 +15,19 @@
 
 import { describe, it, expect } from "vitest";
 
-import { type CollectorNetwork, collectorRunCommands } from "./dbmCard";
+import { gt } from "@/types/i18n";
+
+import type { RichCardStep, RichCardStepVariant } from "../types";
+import {
+  type CollectorNetwork,
+  COLLECTOR_NAME_INPUT_ID,
+  collectorRunCommands,
+  withCollectorNameInput,
+} from "./dbmCard";
+import mongodbCard from "./mongodb";
+import mysqlCard from "./mysql";
+import postgresCard from "./postgres";
+import sqlServerCard from "./sqlServer";
 
 const run = (network: CollectorNetwork, dockerNetworkInputId?: string) =>
   collectorRunCommands({
@@ -65,4 +77,66 @@ describe("collectorRunCommands kubernetes", () => {
   it("is not affected by the docker network input", () => {
     expect(run("none", "dockerNetwork").kubernetes).toBe(run("none").kubernetes);
   });
+});
+
+describe("collector name input", () => {
+  const named = collectorRunCommands({
+    collectorName: "o2-mysql-dbm",
+    namespace: "observability",
+    env: [["MYSQL_USER", "{user}"]],
+    network: "gateway",
+    collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
+  });
+
+  it("names the container and every Kubernetes resource from the input", () => {
+    expect(named.docker).toContain("docker run -d --name {collectorName} ");
+    expect(named.kubernetes).not.toContain("o2-mysql-dbm");
+    for (const part of [
+      "create secret generic {collectorName}",
+      "create configmap {collectorName}",
+      "  name: {collectorName}\n",
+      "app: {collectorName}",
+      "rollout restart deployment/{collectorName}",
+    ])
+      expect(named.kubernetes).toContain(part);
+    expect(named.unix).toBe(run("gateway").unix);
+  });
+
+  it("shows the input only on the Docker and Kubernetes variants", () => {
+    const variants = [
+      { id: "linux-amd64" },
+      { id: "docker", inputs: [{ id: "dockerNetwork" }] },
+      { id: "kubernetes" },
+    ] as RichCardStepVariant[];
+    const out = withCollectorNameInput(variants, "o2-x-collector");
+    expect(out.map((v) => (v.inputs ?? []).map((i) => i.id))).toEqual([
+      [],
+      ["dockerNetwork", "collectorName"],
+      ["collectorName"],
+    ]);
+    expect(out[2].inputs![0]).toMatchObject({ default: "o2-x-collector", sanitize: "slug" });
+  });
+
+  const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "test-token" };
+  it.each([
+    ["postgres", postgresCard(SUBS, gt), "o2-postgres-collector"],
+    ["mysql", mysqlCard(SUBS, gt), "o2-mysql-collector"],
+    ["sqlserver", sqlServerCard(SUBS, gt), "o2-sqlserver-collector"],
+    ["mongodb", mongodbCard(SUBS, gt), "o2-mongodb-collector"],
+  ] as const)(
+    "%s: every container run step takes the name, defaulting to today's",
+    (_db, card, fixed) => {
+      const leaves = (s: RichCardStep) => (s.variants ?? []) as RichCardStepVariant[];
+      const runs = card.steps
+        .filter((s) => /^run(-|$)/.test(s.id) && !s.id.startsWith("run-service"))
+        .flatMap(leaves)
+        .filter((v) => v.id === "docker" || v.id === "kubernetes");
+      expect(runs.length).toBeGreaterThan(0);
+      for (const v of runs) {
+        expect(v.code.raw).toContain("{collectorName}");
+        expect(v.code.raw).not.toContain(fixed);
+        expect(v.inputs!.find((i) => i.id === COLLECTOR_NAME_INPUT_ID)!.default).toBe(fixed);
+      }
+    },
+  );
 });

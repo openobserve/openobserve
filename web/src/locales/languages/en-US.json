@@ -8515,6 +8515,8 @@
     }
   },
   "dbmSources": {
+    "collectorNameLabel": "Collector name",
+    "collectorNameHelp": "Docker container and Kubernetes resource name. Give each collector its own name to run a second one on the same Docker host or namespace.",
     "mysql": {
       "tagline": "Metrics and Database Monitoring for MySQL — activity, top queries, blocking, deadlocks and table health, collected by the OpenTelemetry Collector.",
       "hostingSelfHostedDesc": "Everything that MySQL can report works here: metrics, activity, top queries, blocked queries and table health over the network, plus deadlocks from the error log.",

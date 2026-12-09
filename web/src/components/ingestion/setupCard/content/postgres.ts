@@ -73,7 +73,9 @@ import {
   bash,
   collectorMachines,
   collectorPlace,
+  COLLECTOR_NAME_INPUT_ID,
   collectorRunCommands,
+  withCollectorNameInput,
   dbmCoverage,
   dbmPageLinks,
   endpointInputs as dbEndpointInputs,
@@ -555,6 +557,7 @@ const runCommands = (h: PgHosting) =>
   collectorRunCommands({
     collectorName: COLLECTOR_NAME,
     namespace: K8S_NAMESPACE,
+    collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
     env: [
       ["PGUSER", "{user}"],
       ["PGPASS", PASSWORD_PLACEHOLDER],
@@ -739,7 +742,10 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     completeOn: "copy",
     variantGroup: "os",
     variantToggle: false,
-    variants: collectorRunVariants(runCommands(h), containers(h)),
+    variants: withCollectorNameInput(
+      collectorRunVariants(runCommands(h), containers(h)),
+      COLLECTOR_NAME,
+    ),
   });
 
   // Linux only has a unit to show; other machines read the description and get no code block.

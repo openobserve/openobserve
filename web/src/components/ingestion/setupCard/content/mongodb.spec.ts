@@ -209,7 +209,7 @@ describe("MongoDB card — commands", () => {
   it("puts the Docker collector on the members' network", () => {
     const docker = leaf(step("docker", "run"), "docker")!;
     expect(docker.code.raw).toContain("--network {dockerNetwork}");
-    expect(docker.inputs!.map((i) => i.id)).toEqual(["dockerNetwork"]);
+    expect(docker.inputs!.map((i) => i.id)).toEqual(["dockerNetwork", "collectorName"]);
     expect(codeOf(step("self-hosted", "run"), "docker")).not.toContain("{dockerNetwork}");
   });
 

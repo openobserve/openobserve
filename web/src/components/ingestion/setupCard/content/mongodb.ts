@@ -55,7 +55,9 @@ import {
   bash,
   collectorMachines,
   collectorPlace,
+  COLLECTOR_NAME_INPUT_ID,
   collectorRunCommands,
+  withCollectorNameInput,
   coverageChips,
   endpointInputs,
   systemdServiceScript,
@@ -428,6 +430,7 @@ const runVariants = (h: MongoHosting): RichCardStepVariant[] => {
   const cmds = collectorRunCommands({
     collectorName: COLLECTOR_NAME,
     namespace: K8S_NAMESPACE,
+    collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
     env: collectorEnv(h),
     network: h.id === "self-hosted" ? "host" : h.id === "docker" ? "gateway" : "none",
     logPathId: h.logPath?.id,
@@ -439,8 +442,11 @@ const runVariants = (h: MongoHosting): RichCardStepVariant[] => {
           "--add-host=host.docker.internal:host-gateway --network {dockerNetwork}",
         )
       : cmds.docker;
-  return collectorRunVariants({ ...cmds, docker }, collectorPlace(h)).map((v) =>
-    h.id === "docker" && v.id === "docker" ? { ...v, inputs: [DOCKER_NETWORK_INPUT] } : v,
+  return withCollectorNameInput(
+    collectorRunVariants({ ...cmds, docker }, collectorPlace(h)).map((v) =>
+      h.id === "docker" && v.id === "docker" ? { ...v, inputs: [DOCKER_NETWORK_INPUT] } : v,
+    ),
+    COLLECTOR_NAME,
   );
 };
 
