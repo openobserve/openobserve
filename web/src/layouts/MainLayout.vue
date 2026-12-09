@@ -499,12 +499,12 @@ export default defineComponent({
     const { t } = useI18nTyped();
     // Once, here: the mixin calls inject() and onMounted(), which outside setup() warn and do nothing.
     const layoutMixin = mainLayoutMixin.setup();
-    const { enterClass: routeEnterClass, forgetKeptViews } = useRouteEnterFade(
-      router,
-      KEPT_ALIVE_VIEWS,
-    );
-    // The route view's short fade is the only page entrance; a second body slide made each click feel slower.
-    provide(PAGE_ENTRANCE_KEY, () => false);
+    const {
+      enterClass: routeEnterClass,
+      forgetKeptViews,
+      entering: routeEntering,
+    } = useRouteEnterFade(router, KEPT_ALIVE_VIEWS);
+    provide(PAGE_ENTRANCE_KEY, routeEntering);
     const miniMode = ref(false);
     const signOutDraftsOpen = ref(false);
     const signOutDraftCount = ref(0);

@@ -123,14 +123,38 @@ describe("MainLayout — route fade", () => {
     expect(classesOf("AppTraces")).toContain("h-full");
   });
 
-  it("never slides a page body in: the route view's fade is the only page entrance", async () => {
+  it("slides a page body in on a fresh navigation but not when Back restores it", async () => {
+    const router = await mountAt("/page");
+    const bodyClasses = () =>
+      wrapper!.find('[data-test="page-body"]').element.parentElement!.className;
+    expect(bodyClasses()).toContain(SLIDE_CLASS);
+    await router.push("/trace-details");
+    await flushPromises();
+    router.back();
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/page");
+    expect(bodyClasses()).not.toContain(SLIDE_CLASS);
+  });
+
+  it("slides a child route's body in on a fresh navigation but not when Back or Forward restores it under the same parent", async () => {
     const router = await mountAt("/pipeline/functions");
     const bodyClasses = (name: string) =>
       wrapper!.find(`[data-test="${name}-body"]`).element.parentElement!.className;
-    expect(bodyClasses("FunctionsChild")).not.toContain(SLIDE_CLASS);
+    expect(bodyClasses("FunctionsChild")).toContain(SLIDE_CLASS);
     await router.push("/pipeline/enrichment");
     await flushPromises();
+    expect(bodyClasses("EnrichmentChild")).toContain(SLIDE_CLASS);
+    router.back();
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/pipeline/functions");
+    expect(bodyClasses("FunctionsChild")).not.toContain(SLIDE_CLASS);
+    router.forward();
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/pipeline/enrichment");
     expect(bodyClasses("EnrichmentChild")).not.toContain(SLIDE_CLASS);
+    await router.push("/pipeline/functions");
+    await flushPromises();
+    expect(bodyClasses("FunctionsChild")).toContain(SLIDE_CLASS);
   });
 
   it("does not fade a page restored by Back", async () => {
