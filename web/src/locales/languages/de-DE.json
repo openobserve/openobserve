@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Paket prüfen",
       "reviewSetUpLabel": "Das Paket {title} prüfen",
       "bestStart": "Bester Einstieg",
+      "setUpCard": {
+        "title": "Starter-Pakete einrichten",
+        "description": "Dashboards und Alarme, zugeschnitten auf Ihre Daten."
+      },
       "cards": {
         "andMore": "{list} und {count} weitere",
         "panels": "{count} Panel | {count} Panels",

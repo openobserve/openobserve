@@ -15997,6 +15997,10 @@
       "reviewSetUp": "ตรวจสอบแพ็ก",
       "reviewSetUpLabel": "ตรวจสอบแพ็ก {title}",
       "bestStart": "จุดเริ่มต้นที่ดีที่สุด",
+      "setUpCard": {
+        "title": "ตั้งค่าชุดเริ่มต้น",
+        "description": "แดชบอร์ดและการแจ้งเตือนที่สร้างขึ้นสำหรับข้อมูลของคุณ"
+      },
       "cards": {
         "andMore": "{list} และอีก {count}",
         "panels": "{count} พาเนล | {count} พาเนล",

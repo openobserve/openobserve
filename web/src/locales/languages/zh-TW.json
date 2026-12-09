@@ -15994,6 +15994,10 @@
       "reviewSetUp": "檢視套件",
       "reviewSetUpLabel": "檢視 {title} 套件",
       "bestStart": "最佳起點",
+      "setUpCard": {
+        "title": "設定入門套件",
+        "description": "為您的資料打造的儀表板與警示。"
+      },
       "cards": {
         "andMore": "{list} 以及另外 {count} 個",
         "panels": "{count} 個面板 | {count} 個面板",

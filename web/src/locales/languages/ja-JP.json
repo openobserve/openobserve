@@ -15999,6 +15999,10 @@
       "reviewSetUp": "パックを確認",
       "reviewSetUpLabel": "{title} パックを確認",
       "bestStart": "開始に最適",
+      "setUpCard": {
+        "title": "スターターパックをセットアップ",
+        "description": "お使いのデータに合わせて作成されたダッシュボードとアラートです。"
+      },
       "cards": {
         "andMore": "{list} と他 {count} 件",
         "panels": "{count} パネル | {count} パネル",

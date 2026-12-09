@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Revisar paquete",
       "reviewSetUpLabel": "Revisar el paquete {title}",
       "bestStart": "El mejor punto de partida",
+      "setUpCard": {
+        "title": "Configurar paquetes de inicio",
+        "description": "Dashboards y alertas creados para tus datos."
+      },
       "cards": {
         "andMore": "{list} y {count} más",
         "panels": "{count} panel | {count} paneles",

@@ -15999,6 +15999,10 @@
       "reviewSetUp": "راجع الحزمة",
       "reviewSetUpLabel": "راجع حزمة {title}",
       "bestStart": "أفضل نقطة للبدء",
+      "setUpCard": {
+        "title": "إعداد الحزم الأولية",
+        "description": "لوحات معلومات وتنبيهات مصممة لبياناتك."
+      },
       "cards": {
         "andMore": "{list} و{count} أخرى",
         "panels": "{count} لوحة | {count} لوحات",

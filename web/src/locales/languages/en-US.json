@@ -15997,6 +15997,10 @@
       "reviewSetUp": "Review pack",
       "reviewSetUpLabel": "Review the {title} pack",
       "bestStart": "Best place to start",
+      "setUpCard": {
+        "title": "Set up starter packs",
+        "description": "Dashboards and alerts built for your data."
+      },
       "cards": {
         "andMore": "{list} and {count} more",
         "panels": "{count} panel | {count} panels",

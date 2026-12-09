@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Просмотреть набор",
       "reviewSetUpLabel": "Просмотреть набор {title}",
       "bestStart": "Лучше всего начать с этого",
+      "setUpCard": {
+        "title": "Настройте стартовые наборы",
+        "description": "Дашборды и оповещения, созданные для ваших данных."
+      },
       "cards": {
         "andMore": "{list} и ещё {count}",
         "panels": "{count} панель | {count} панелей",
