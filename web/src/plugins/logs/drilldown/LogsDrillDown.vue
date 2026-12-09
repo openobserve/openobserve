@@ -131,7 +131,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </ODropdownGroup>
               </template>
             </ODropdown>
-            <!-- Side panels narrow this pane, not the viewport: 58rem is the toolbar at xl with fields open, 45rem its lg minimum. -->
+            <!-- Side panels narrow this pane, not the viewport, so the breakpoints are container queries. -->
             <div
               v-if="selectedRule && !awaitingWindow"
               data-test="logs-drilldown-chips"
@@ -1059,6 +1059,7 @@ const showEmpty = computed(
       ? filteredRows.value.length === 0 && waitingFields.value.length === 0
       : defaultCandidates.value.length === 0 &&
         waitingFields.value.length === 0 &&
+        absentShown.value === 0 &&
         (state.value.remainingFields ?? 0) === 0),
 );
 

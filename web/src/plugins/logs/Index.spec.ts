@@ -2549,12 +2549,13 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
     });
 
-    it("keeps the stream select in the field rail above the pick-a-stream state", async () => {
+    it("keeps the stream select in its own row above the pick-a-stream state", async () => {
       await enterDrillDown({ withHits: false, selectedStream: [] });
 
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
       expect(
         wrapper
-          .find('[data-test="logs-drilldown-dimensions"]')
+          .find('[data-test="logs-drill-down-stream-row"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
@@ -2562,7 +2563,25 @@ describe("Logs Index", async () => {
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
+    it.each([
+      ["the field list is hidden", { showFields: false, sqlMode: false }],
+      ["SQL mode is on", { showFields: true, sqlMode: true }],
+    ])("keeps the stream select in its own row, not the rail, when %s", async (_, opts) => {
+      wrapper.vm.searchObj.meta.showFields = opts.showFields;
+      await enterDrillDown({ withHits: false, searchApplied: true, sqlMode: opts.sqlMode });
+
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+      expect(
+        wrapper
+          .find('[data-test="logs-drill-down-stream-row"]')
+          .find('[data-test="logs-drilldown-stream-select-trigger"]')
+          .exists(),
+      ).toBe(true);
+      wrapper.vm.searchObj.meta.showFields = true;
+    });
+
     it("keeps the field rail beside the no-events state and pins a field from it", async () => {
+      wrapper.vm.searchObj.meta.showFields = true;
       await enterDrillDown({ withHits: false, searchApplied: true });
 
       const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
@@ -2583,6 +2602,7 @@ describe("Logs Index", async () => {
         { name: "level" },
       ];
       wrapper.vm.searchObj.meta.drillDownDimensions = ["service"];
+      wrapper.vm.searchObj.meta.showFields = true;
       await enterDrillDown({ withHits: false, searchApplied: true });
 
       const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });

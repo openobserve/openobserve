@@ -513,7 +513,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="border-border-default flex h-full flex-col overflow-hidden border-t"
             data-test="logs-drill-down-page"
           >
-            <DrilldownStreamRow v-if="!drillDownShowsDashboard && isMobile">
+            <DrilldownStreamRow v-if="!drillDownShowsDashboard && !drillDownIdleRail">
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
                 :streams="drillDownPickerStreams"
@@ -2499,7 +2499,14 @@ export default defineComponent({
     };
 
     // Before the analysis mounts, the field rail stays put so the page keeps the Search tab's layout.
-    const drillDownIdleRail = computed(() => !drillDownShowsDashboard.value && !isMobile.value);
+    const drillDownIdleRail = computed(
+      () =>
+        !drillDownShowsDashboard.value &&
+        !isMobile.value &&
+        searchObj.meta.showFields &&
+        !searchObj.meta.sqlMode &&
+        searchObj.data.stream.selectedStream.length > 0,
+    );
 
     const drillDownSidebarWidth = computed<number>(
       () =>

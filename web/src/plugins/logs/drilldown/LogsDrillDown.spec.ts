@@ -566,7 +566,6 @@ describe("LogsDrillDown", () => {
     expect(toolbar.classList).toContain("@container");
     expect(toolbar.classList).toContain("flex-wrap");
     expect(toolbar.querySelectorAll('[class*="max-xl:"]')).toHaveLength(0);
-    // 58rem is the toolbar's width at xl with the field list open, so without a side panel counts still show from xl.
     const counts = [...toolbar.querySelectorAll<HTMLElement>(".tabular-nums")];
     expect(counts).toHaveLength(2);
     for (const count of counts) expect(count.classList).toContain("@max-[58rem]:hidden");
@@ -1947,6 +1946,28 @@ describe("LogsDrillDown", () => {
           .find('[data-test="logs-drilldown-card-no-data"]')
           .exists(),
       ).toBe(true);
+    });
+
+    it("drops the no-fields state once Load more lays out the absent fields", async () => {
+      // An id-like field is never a default panel, so the only candidate left is the empty one.
+      mocks.state!.value = {
+        ...makeState(),
+        rows: [
+          categoricalRow("request_id", 0.5),
+          { ...categoricalRow("zone", 0), selectionCoverage: 0, baselineCoverage: 0 },
+        ],
+        candidateFields: ["request_id", "zone"],
+      };
+      mountDrillDown(null, {
+        fields: [{ name: "request_id" }, { name: "zone" }],
+        samples: [{ request_id: "r1", zone: null }],
+      });
+      await flushPromises();
+      expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(true);
+
+      await wrapper!.find('[data-test="logs-drilldown-load-more"]').trigger("click");
+      expect(shown()).toEqual(["zone"]);
+      expect(wrapper!.find('[data-test="logs-drilldown-empty"]').exists()).toBe(false);
     });
 
     it("shows and queries an absent field once it is ticked", async () => {
