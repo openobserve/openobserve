@@ -15,15 +15,12 @@
 
 pub mod aggregate;
 pub mod cpu_cores;
-pub mod regular_partition;
 pub mod sql_context;
 pub mod stream_files;
 
 use config::{get_config, meta::sql::OrderBy};
 
-use crate::partition::{
-    regular_partition::generate_partitions_with_mini_partition, sql_context::PartitionSqlContext,
-};
+use crate::partition::sql_context::PartitionSqlContext;
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
 const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
@@ -73,24 +70,30 @@ pub fn time_step(
     step
 }
 
-/// Cuts a time-ordered row query into partitions of `step`, newest or oldest first as it reads.
-pub fn time_partitions(ctx: &PartitionSqlContext, step: i64) -> Vec<[i64; 2]> {
-    let (start_time, end_time) = ctx.sql.time_range;
-    generate_partitions_with_mini_partition(
-        start_time,
-        end_time,
-        step,
-        ctx.sql_order_by,
-        get_config().limit.search_mini_partition_duration_secs,
-    )
-}
-
-/// Cuts `window` on the row cache grid around the `cached` cells, in read order; `None` when
-/// `step` is under one cell or the window holds no whole cell.
-pub fn cell_partitions(
+/// Cuts a time-ordered row query into partitions no longer than `step`, in read order, on the row
+/// cache grid around the `cached` cells; a step under one cell is cut plainly and caches nothing.
+pub fn row_partitions(
     window: (i64, i64),
     step: i64,
     order: OrderBy,
+    cached: &[[i64; 2]],
+    cacheable_before: i64,
+) -> Vec<RowsPartition> {
+    let mut parts = grid_partitions(window, step, cached, cacheable_before)
+        .unwrap_or_else(|| plain_partitions(window, step));
+    if order == OrderBy::Desc {
+        parts.reverse();
+    }
+
+    let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
+    split_first_partition(&mut parts, order, mini);
+    parts
+}
+
+/// Oldest first; `None` when `step` is under one cell or the window holds no whole cell.
+fn grid_partitions(
+    window: (i64, i64),
+    step: i64,
     cached: &[[i64; 2]],
     cacheable_before: i64,
 ) -> Option<Vec<RowsPartition>> {
@@ -124,13 +127,20 @@ pub fn cell_partitions(
     }
     push_cells(&mut parts, (at, cells_end), chunk, cacheable_before);
     push_uncached(&mut parts, cells_end, end);
-
-    if order == OrderBy::Desc {
-        parts.reverse();
-    }
-    let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
-    split_first_partition(&mut parts, order, mini);
     Some(parts)
+}
+
+/// Oldest first, every partition `step` long but the newest.
+fn plain_partitions((start, end): (i64, i64), step: i64) -> Vec<RowsPartition> {
+    let mut parts = Vec::new();
+    push_cells(&mut parts, (start, end), step.max(1), i64::MIN);
+    if parts.is_empty() {
+        parts.push(RowsPartition {
+            range: [start, end],
+            source: RowsSource::Uncached,
+        });
+    }
+    parts
 }
 
 fn push_uncached(parts: &mut Vec<RowsPartition>, start: i64, end: i64) {
@@ -208,8 +218,7 @@ mod tests {
     #[test]
     fn cells_snap_to_the_grid_and_fragments_stay_uncached() {
         // 07:07..10:07 with a 30 minute step, everything past the delay window.
-        let parts =
-            cell_partitions((427 * M, 607 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        let parts = row_partitions((427 * M, 607 * M), 30 * M, OrderBy::Asc, &[], i64::MAX);
         assert_eq!(parts.first().unwrap().range[0], 427 * M);
         assert_eq!(parts.last().unwrap().range[1], 607 * M);
         let cells = ranges(&parts, RowsSource::Cell);
@@ -221,8 +230,7 @@ mod tests {
     #[test]
     fn cached_cells_split_the_gaps_newest_first() {
         let cached = [[540 * M, 570 * M], [570 * M, 600 * M]];
-        let parts =
-            cell_partitions((427 * M, 607 * M), 30 * M, OrderBy::Desc, &cached, i64::MAX).unwrap();
+        let parts = row_partitions((427 * M, 607 * M), 30 * M, OrderBy::Desc, &cached, i64::MAX);
         assert_eq!(
             ranges(&parts, RowsSource::Cached),
             vec![[570 * M, 600 * M], [540 * M, 570 * M]]
@@ -233,7 +241,7 @@ mod tests {
 
     #[test]
     fn cells_inside_the_delay_window_are_not_cached() {
-        let parts = cell_partitions((0, 120 * M), 30 * M, OrderBy::Asc, &[], 60 * M).unwrap();
+        let parts = row_partitions((0, 120 * M), 30 * M, OrderBy::Asc, &[], 60 * M);
         assert_eq!(
             ranges(&parts, RowsSource::Cell),
             vec![[0, 30 * M], [30 * M, 60 * M]]
@@ -243,16 +251,30 @@ mod tests {
 
     #[test]
     fn a_partition_never_grows_past_the_step() {
-        let parts = cell_partitions((0, 600 * M), 47 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        let parts = row_partitions((0, 600 * M), 47 * M, OrderBy::Asc, &[], i64::MAX);
         assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 47 * M));
-        assert!(cell_partitions((0, 600 * M), 4 * M, OrderBy::Asc, &[], i64::MAX).is_none());
-        assert!(cell_partitions((M, 4 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).is_none());
+    }
+
+    #[test]
+    fn a_step_under_one_cell_is_cut_plainly_and_never_cached() {
+        let parts = row_partitions((0, 600 * M), 4 * M, OrderBy::Desc, &[], i64::MAX);
+        assert!(parts.iter().all(|p| p.source == RowsSource::Uncached));
+        assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 4 * M));
+        assert_eq!(parts[0].range, [599 * M, 600 * M]);
+        assert!(parts.windows(2).all(|w| w[0].range[0] == w[1].range[1]));
+        assert_eq!(parts.last().unwrap().range[0], 0);
+
+        let short = row_partitions((M, 4 * M), 30 * M, OrderBy::Asc, &[], i64::MAX);
+        assert_eq!(
+            short.iter().map(|p| p.range).collect::<Vec<_>>(),
+            vec![[M, 2 * M], [2 * M, 4 * M]]
+        );
     }
 
     #[test]
     fn partitions_stay_close_to_the_step() {
         // 119 minutes is just under two hours, which must not halve the partitions.
-        let parts = cell_partitions((0, 1200 * M), 119 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        let parts = row_partitions((0, 1200 * M), 119 * M, OrderBy::Asc, &[], i64::MAX);
         assert!(
             parts
                 .iter()

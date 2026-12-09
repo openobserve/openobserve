@@ -69,11 +69,11 @@ use crate::{
     partition::{
         RowsPartition,
         aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
-        cell_partitions,
         cpu_cores::estimated_secs,
+        row_partitions,
         sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
-        time_partitions, time_step,
+        time_step,
     },
 };
 
@@ -497,8 +497,8 @@ pub(crate) async fn plan_partitions(
     Ok((resp, None))
 }
 
-/// Cuts a time-ordered row query on the row cache grid, around the cells already cached when the
-/// request may use the cache; a step under one cell keeps the plain cut, which caches nothing.
+/// Cuts a time-ordered row query, around the cells the row cache already holds when the request
+/// may use the cache.
 async fn time_ordered_partitions(
     trace_id: &str,
     ctx: &PartitionSqlContext,
@@ -514,15 +514,13 @@ async fn time_ordered_partitions(
         .as_ref()
         .map_or(&[][..], |(_, cached)| cached.as_slice());
     let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
-    let Some(parts) = cell_partitions(
+    let parts = row_partitions(
         ctx.sql.time_range,
         step,
         ctx.sql_order_by,
         cached,
         cacheable_before,
-    ) else {
-        return (time_partitions(ctx, step), None);
-    };
+    );
 
     let partitions = parts.iter().map(|part| part.range).collect();
     let Some((key, _)) = lookup else {
