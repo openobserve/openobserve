@@ -88,55 +88,33 @@ export default defineComponent({
       }
     });
 
+    const devopsTab = (name: string, image: string, label: string) => ({
+      name,
+      to: {
+        name,
+        query: {
+          org_identifier: store.state.selectedOrganization.identifier,
+        },
+      },
+      icon: "img:" + getImageURL(`images/ingestion/${image}`),
+      label: raw(label),
+      contentClass: "tab_content",
+    });
+
     const devopsTabs = [
-      {
-        name: "jenkins",
-        to: {
-          name: "jenkins",
-          query: {
-            org_identifier: store.state.selectedOrganization.identifier,
-          },
-        },
-        icon: "img:" + getImageURL("images/ingestion/jenkins.svg"),
-        label: raw("Jenkins"),
-        contentClass: "tab_content",
-      },
-      {
-        name: "ansible",
-        to: {
-          name: "ansible",
-          query: {
-            org_identifier: store.state.selectedOrganization.identifier,
-          },
-        },
-        icon: "img:" + getImageURL("images/ingestion/ansible.svg"),
-        label: raw("Ansible"),
-        contentClass: "tab_content",
-      },
-      {
-        name: "terraform",
-        to: {
-          name: "terraform",
-          query: {
-            org_identifier: store.state.selectedOrganization.identifier,
-          },
-        },
-        icon: "img:" + getImageURL("images/ingestion/terraform.svg"),
-        label: raw("Terraform"),
-        contentClass: "tab_content",
-      },
-      {
-        name: "github-actions",
-        to: {
-          name: "github-actions",
-          query: {
-            org_identifier: store.state.selectedOrganization.identifier,
-          },
-        },
-        icon: "img:" + getImageURL("images/ingestion/github-actions.svg"),
-        label: raw("GitHub Actions"),
-        contentClass: "tab_content",
-      },
+      devopsTab("jenkins", "jenkins.svg", "Jenkins"),
+      devopsTab("github-actions", "github.svg", "GitHub"),
+      devopsTab("gitlab", "gitlab.svg", "GitLab CI"),
+      devopsTab("circleci", "circleci.svg", "CircleCI"),
+      devopsTab("buildkite", "buildkite.svg", "Buildkite"),
+      devopsTab("azure-devops", "azure-devops.svg", "Azure DevOps"),
+      devopsTab("argocd", "argo.svg", "Argo CD"),
+      devopsTab("argo-rollouts", "argo.svg", "Argo Rollouts"),
+      devopsTab("argo-workflows", "argo.svg", "Argo Workflows"),
+      devopsTab("fluxcd", "flux.svg", "Flux CD"),
+      devopsTab("tekton", "tekton.svg", "Tekton"),
+      devopsTab("ansible", "ansible.svg", "Ansible"),
+      devopsTab("terraform", "terraform.svg", "Terraform"),
     ];
 
     return {

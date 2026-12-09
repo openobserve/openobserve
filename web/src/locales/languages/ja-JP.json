@@ -217,10 +217,10 @@
       "actionDesc": "お知らせを作成してスケジュールを設定"
     },
     "noAiToolsets": {
-      "title": "AI ツールセットはまだありません",
-      "description": "AI ツールセットは、組織を外部 AI 機能に接続します。",
+      "title": "@:{'brand.autobot'} ツールセットはまだありません",
+      "description": "@:{'brand.autobot'} ツールセットは、組織を外部 AI 機能に接続します。",
       "action": "新しいツールセット",
-      "actionDesc": "AI ツールセットの追加"
+      "actionDesc": "@:{'brand.autobot'} ツールセットの追加"
     },
     "noLlmProviders": {
       "title": "LLM プロバイダーは設定されていません",
@@ -509,7 +509,7 @@
       "enrichmentTables": "エンリッチメントテーブル",
       "cipherKeys": "暗号化キー",
       "announcementBanners": "お知らせバナー",
-      "aiToolsets": "AIツールセット",
+      "aiToolsets": "@:{'brand.autobot'} ツールセット",
       "llmProviders": "LLMプロバイダー",
       "sourceMaps": "ソースマップ",
       "backfillJobs": "バックフィルジョブ",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "使用できる MCP がありません",
-      "aiToolsets": "使用できる AI ツールセットがありません",
+      "aiToolsets": "使用できる @:{'brand.autobot'} ツールセットがありません",
       "askAdmin": "IAM › ロールで管理者にアクセス権を依頼してください。"
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "実験",
         "dashboard_settings": "ダッシュボード",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -2140,7 +2140,7 @@
     "synthetic": "合成モニタリング",
     "experience": "エクスペリエンス",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "信頼性",
     "onCall": "オンコール",
     "response": "対応",
@@ -4182,7 +4182,7 @@
           "note": "インシデントの効率的な追跡と管理"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "自動化されたSRE運用と洞察"
         },
         "ai_assistant": {
@@ -8199,7 +8199,315 @@
     "redfishTroubleCertA": "BMC が自己署名証明書を使用しています。自己署名証明書オプション（またはデバイスファイルの insecure_skip_verify）を指定して再実行するか、BMC の CA をコレクターのトラストストアに追加してください。",
     "redfishTroubleTimeoutQ": "BMC がタイムアウトするか、接続を拒否する場合",
     "redfishTroubleTimeoutA": "コレクターから BMC のアドレスに到達できること、および両者間で HTTPS（別のポートを設定していない限り 443 番）が許可されていることを確認してください。",
-    "redfishUninstallLabel": "Redfish コレクターを削除する"
+    "redfishUninstallLabel": "Redfish コレクターを削除する",
+    "vmwareTagline": "vCenter Server またはスタンドアロン ESXi ホストから CPU、メモリ、データストア、VM のメトリクスを収集し、必要に応じて ESXi syslog も OpenTelemetry Collector で収集します。",
+    "vmwareRuntime": "Linux、Docker、Kubernetes",
+    "vmwareDashboardBadge": "vSphere ダッシュボード",
+    "vmwareInstallTitle": "vSphere コレクターをインストール",
+    "vmwareInstallDesc": "コレクターを実行する場所を選択し、vCenter アドレスと **読み取り専用** ユーザーを入力して、生成される **単一のコマンド** を実行します。コマンドはパスワードを要求します。",
+    "vmwareVcenterLabel": "vCenter アドレス",
+    "vmwareVcenterHelp": "vCenter Server またはスタンドアロン ESXi ホスト（例: https://vcenter.example.com）。スタンドアロン ESXi ホストではクラスタや vSAN のメトリクスは取得できません。",
+    "vmwareUsernameLabel": "ユーザー名",
+    "vmwareUsernameHelp": "vCenter Server、クラスタ、およびその配下すべてに対して組み込みの読み取り専用ロールを持つユーザー。",
+    "vmwareLoginRequired": "vCenter アドレスとユーザー名を入力すると、コマンドが表示されます。",
+    "vmwareVerifiedVariant": "信頼された証明書",
+    "vmwareSelfSignedVariant": "自己署名証明書",
+    "vmwareSelfSignedNote": "vCenter の TLS 証明書の検証をスキップするため、ログインはそのアドレスで応答する任意の相手に対して行われます。信頼できるネットワークでのみ使用してください。",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "コレクター 0.166.0 を `openobserve-vmware` サービスとしてインストールし、TCP ポート 1514 で ESXi syslog を待ち受けます。ポートを変更するには `--syslog-port` を、無効にするには `--no-syslog` を使用します。プライベート CA の場合は `--ca-file <path>` を追加します。パスワードの入力をスキップするには、`VCENTER_PASSWORD` をエクスポートして `sudo --preserve-env=VCENTER_PASSWORD ./install.sh` を実行します。",
+    "vmwareDockerInstallNote": "コレクター 0.166.0 を `openobserve-vmware` コンテナとして実行し、TCP ポート 1514 で ESXi syslog を待ち受けます。ポートを変更するには `--syslog-port` を、無効にするには `--no-syslog` を使用します。プライベート CA の場合は `--ca-file <path>` を追加します。パスワードの入力をスキップするには、先に `VCENTER_PASSWORD` をエクスポートしてください。",
+    "vmwareK8sInstallNote": "コレクター 0.166.0 を `openobserve-vmware` 名前空間に適用します。ターミナルで実行してください。コマンドはパスワードを要求するか、事前にエクスポートしていれば `VCENTER_PASSWORD` を読み取ります。生成された設定は、シークレットに格納されると削除されます。",
+    "vmwareManualHint": "コレクター設定を自分で記述したい場合は、代わりに [手動](#manual) セットアップを使用してください。",
+    "vmwareConfigTitle": "コレクター設定を記述する",
+    "vmwareConfigDesc": "これを `config.yaml` として保存します。vCenter アドレスと、vCenter Server、クラスタ、およびその配下すべてに対して **読み取り専用** ロールを持つユーザーを設定します。",
+    "vmwareConfigNote": "コレクター 0.166.0 以降が必要です。以前のバージョンでは、ユーザーが組み込みの読み取り専用ロールを持っている場合、スクレイプのたびに再ログインし、vCenter セッションがリークします。証明書はデフォルトで検証されます。自己署名証明書の場合は `insecure_skip_verify: true` を設定するか、`ca_file` を CA に指定してください。ESXi syslog を転送しない場合は、`syslog` レシーバーとログパイプラインを削除してください。",
+    "vmwareRunDesc": "前の手順の設定でコレクターを起動します。パスワードは `VCENTER_PASSWORD` から取得し、ファイルからは取得しません。",
+    "vmwareRunNote": "プロンプトでパスワードを入力すると、シェル履歴に残りません。",
+    "vmwareSyslogTitle": "ESXi syslog を転送（オプション）",
+    "vmwareSyslogDesc": "各 ESXi ホストでこれらを実行し、そのログをコレクターの syslog ポートに送信します。`<collector>` はコレクターのアドレスに置き換え、別のポートを設定した場合は `1514` を変更します（ESXi 8.0 U2b 以降が必要です）。`--loghost` はホストのリモートログホスト一覧全体を置き換えるため、先に `esxcli system syslog config get` を実行し、既存のターゲットと今回のターゲットをカンマ区切りでまとめて指定してください。",
+    "vmwareSyslogNote": "RFC 5424 出力には ESXi 8.0 以降が必要です。ESXi 7 は RFC 3164 のみを送信します。ESXi は UDP syslog メッセージを 480 バイトに制限するため、UDP は避けてください。ログは `vmware_syslog` ストリームに格納されます。",
+    "vmwareVerifyDesc": "初回収集後、ポーリングされたメトリクスは `vcenter_*` ストリームとして格納されます。到着すると、**VMware vSphere** ダッシュボードをデフォルトフォルダーに追加します。",
+    "vmwareVerifyNote": "一部のディスクメトリクスには、より高い vCenter 統計レベルが必要です。ホストのディスクレイテンシ（平均はレベル 2、最大はレベル 3）、ホストのディスクスループット（レベル 4）、VM のディスクレイテンシ平均とスループット（レベル 2）です。",
+    "pillVmwareHostCpu": "ホスト CPU",
+    "pillVmwareHostMemory": "ホストメモリ",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM メモリ",
+    "pillVmwareDatastores": "データストア",
+    "vmwareOpenDashboard": "vSphere ダッシュボードを開く",
+    "vmwareFixTitle": "コレクターログを確認",
+    "vmwareFixBody": "ログには、vCenter ログインの失敗、TLS 検証エラー、到達できないアドレス、および OpenObserve への送信エラーが記録されます。",
+    "vmwareTroubleAuthQ": "ログに「Cannot complete login」と表示される",
+    "vmwareTroubleAuthA": "ユーザー名またはパスワードが間違っているか、ユーザーに vCenter Server の読み取り専用ロールがありません。ドメインを含む完全なユーザー名を使用してください。",
+    "vmwareTroubleCertQ": "ログに「certificate signed by unknown authority」と表示される",
+    "vmwareTroubleCertA": "vCenter が自己署名証明書を使用しています。自己署名証明書オプションを付けて再実行するか、`--ca-file`（設定では `ca_file`）で CA を信頼してください。",
+    "vmwareTroubleSessionsQ": "vCenter にコレクターからのセッションが多数表示される",
+    "vmwareTroubleSessionsA": "0.166.0 より前のコレクターでは、ユーザーが組み込みの読み取り専用ロールを持っている場合、スクレイプのたびに再ログインします。0.166.0 以降にアップグレードしてください。",
+    "vmwareTroubleDiskQ": "一部のディスクメトリクスが欠落している",
+    "vmwareTroubleDiskA": "これらには、より高い vCenter 統計レベルが必要です。ホストのディスクレイテンシ平均（レベル 2）と最大（レベル 3）、ホストのディスクスループット（レベル 4）、VM のディスクレイテンシ平均とスループット（レベル 2）です。",
+    "vmwareTroubleSyslogQ": "ESXi ログが届かない",
+    "vmwareTroubleSyslogA": "ホストがコレクターの TCP syslog ポートに到達できること、および `esxcli network firewall ruleset set -r syslog -e true` でファイアウォールルールが有効になっていることを確認してください。ESXi 7 は RFC 3164 のみを送信します。ESXi 8.0 以降を使用してください。",
+    "vmwareUninstallLabel": "vSphere コレクターを削除"
+  },
+  "cicdSources": {
+    "shared": {
+      "tokenNote": "このソース用に組織の取り込みトークンを1つ作成し（データソース > トークンの管理）、トークンセレクターで選択してください。このカードのすべてのスニペットがそれを使用します。取り込みトークンはデータを書き込めますが、読み取ることはできません。",
+      "passcodeNote": "このカードは個人用パスコードを使用しており、カード上のすべてのスニペットがそのパスコードを保存します。このソースだけのために無効化することはできません。ローテーションすると、それを使用している他のすべてが壊れるためです。何かをコピーする前に、トークンの管理で組織の取り込みトークンを作成し、トークンセレクターで選択してください。",
+      "runCollectorNote": "コレクターはポート {port} で待ち受けます。Webhook を送信するツールから HTTPS 経由で到達できるようにしてください。",
+      "runBinaryLabel": "Linux と macOS",
+      "runWindowsLabel": "Windows",
+      "runDockerLabel": "Docker",
+      "annotateTitle": "コレクターが Pod をスクレイプできるようにアノテーションを付ける",
+      "annotateDesc": "OpenObserve Kubernetes コレクターは、`prometheus.io/scrape: \"true\"` というアノテーションが付いたすべての Pod をスクレイプします（Helm チャートのジョブ `prometheus-autodiscovery`）。このパッチはアノテーションを Pod テンプレートに追加するため、Pod は一度再起動します。",
+      "annotateNote": "OpenObserve Kubernetes コレクターが必要です。まだお持ちでない場合は、データソース > 推奨 > Kubernetes から先にセットアップしてください。GitOps ツールがこれらのワークロードを管理している場合は、アノテーションをそのソースにも入れてください。そうしないと、次回の同期で削除されます。",
+      "checkTitle": "Pod にスクレイプ用のアノテーションが付いていることを確認する",
+      "checkDesc": "上流のマニフェストはすでに `prometheus.io/scrape` と `prometheus.io/port` を Pod テンプレートに追加しているため、OpenObserve Kubernetes コレクターは変更なしでこれらの Pod をスクレイプします。アノテーションがまだ存在することを確認してください。",
+      "checkNote": "OpenObserve Kubernetes コレクターが必要です。まだお持ちでない場合は、データソース > 推奨 > Kubernetes から先にセットアップしてください。マニフェストからアノテーションを削除した場合は、元に戻してください。"
+    },
+    "jenkins": {
+      "tagline": "Jenkins OpenTelemetry プラグインから、ビルドのトレース、Jenkins とパイプラインのログ、メトリクスを収集します。",
+      "installTitle": "OpenTelemetry プラグインをインストールする",
+      "installDesc": "Jenkins で **Jenkins の管理 > プラグイン > 利用可能なプラグイン** を開き、`OpenTelemetry` を検索してインストールし、求められたら Jenkins を再起動します。以下の設定はプラグイン 3.1605.v37c3e29857e5 でテストされており、これには Jenkins 2.516.3 以降が必要です。",
+      "configureTitle": "プラグインを OpenObserve に向ける",
+      "configureDesc": "**Jenkins の管理 > システム** で **OpenTelemetry** セクションを開き、これらのフィールドを入力します。または、Configuration as Code プラグインで `unclassified` の下に同じ設定を読み込みます。ビルドはトレースとして `jenkins` ストリームに格納されます。各メトリクスは、`ci_pipeline_run_completed` のようにそれぞれ独自のストリームに格納されます。",
+      "configureNote": "認証は「認証なし」のままにしてください。プラグインのヘッダー認証は汎用ヘッダーを設定しますが、それは以下のシグナルごとのヘッダーに置き換えられるため、ここでは何も追加しません。ヘッダー内のトークンは、プラグインの Java SDK がデコードするためにパーセントエンコードされています。そのため、表示されたとおりに貼り付けてください。トークンは Jenkins のグローバル設定に平文で保存され、すべての Jenkins 管理者が読むことができ、プラグインはこの設定をトークンを含めてすべてのビルドエージェントに送信します。また、プラグインは Jenkins 自身のログを `jenkins` ログストリームに送信し、最後のプロパティは Jenkins 自身の Web リクエストのスパンをトレースから除外します。",
+      "logsTitle": "任意: パイプラインのコンソールログを送信する",
+      "logsDesc": "上記の手順の構成プロパティに次の2行を追加して保存します。ビルドのコンソール出力は、そのトレースにリンクされたレコードとして `jenkins` ログストリームに格納されます。`otel.logs.mirror_to_disk` はビルドログのローカルコピーを保持するため、Jenkins のコンソールは引き続き出力を表示します。",
+      "logsNote": "これらのログはエージェント自身が送信するため、すべてのエージェントが OpenObserve に到達できる必要があります。`jenkins` ログストリームを読める人は誰でもこの出力を読むことができ、Jenkins がマスクしないシークレットも含まれます。",
+      "verifyDesc": "任意のパイプラインジョブを実行します。スパンが `jenkins` トレースストリームに到達すると、以下のチェックが緑になります。ビルドは、ルートスパンの名前が `BUILD` にジョブ名を続けたもので、その下に `Phase:`、`Stage:`、`Agent` と各ステップのスパンがあり、`ci.pipeline.*` 属性を持つトレースです。ログとメトリクスはチェックしません。",
+      "troubleTracesQ": "`jenkins` にトレースがない",
+      "troubleTracesA": "ビルドを実行して完了させてください。`BUILD` スパンはビルドの終了時に送信されます。OTLP エンドポイントが `/api/<org>` で終わっていること、Jenkins が OpenObserve に到達できること、構成プロパティを保存したことを確認してください。**Jenkins の管理 > システムログ** で `Failed to export` の警告を探してください。",
+      "troubleAuthQ": "Jenkins が 401 をログに出力する",
+      "troubleAuthA": "`Authorization` ヘッダーがこの組織のトークンと一致していません。`%20`、`%2F`、`%3D` を含め、このカードのプロパティを表示されたとおりにコピーし、認証は「認証なし」のままにしてください。",
+      "troubleConsoleQ": "Jenkins のコンソールにビルド出力が表示されない",
+      "troubleConsoleA": "構成プロパティに `otel.logs.mirror_to_disk=true` を追加するか、`otel.logs.exporter=otlp` を削除してください。ミラーがないと Jenkins はビルドログのローカルコピーを保持しないため、コンソールに表示するものがありません。"
+    },
+    "github": {
+      "tagline": "GitHub Actions から、ワークフロー、ジョブ、ステップのトレース、ジョブログ、リポジトリのメトリクスを収集します。",
+      "configureDesc": "`config.yaml` を書き込みます。`<WEBHOOK_SECRET>` をランダムな文字列に置き換え、GitHub Webhook 用に保管しておきます。トレースは `github` ストリームに格納されます。",
+      "configureNote": "レシーバーはトレースのみの場合でも `scrapers` エントリが必要なので、`placeholder` はそのままにしてください。GitHub レシーバーはアルファ版です。ジョブ内のステップには一意の名前を付けてください。そうしないと、それらのスパンが同じ ID を共有します。",
+      "webhookTitle": "ワークフローイベントをコレクターに送信する",
+      "webhookDesc": "GitHub でリポジトリまたは組織を開き、**Settings > Webhooks > Add webhook** に進みます。**Payload URL** にこの URL を設定し、`<COLLECTOR_HOST>` をコレクターの公開 HTTPS ホストに置き換えます。**Content type** を `application/json`、**Secret** を先ほどの同じランダム文字列にします。**Let me select individual events** を選択し、**Workflow jobs** と **Workflow runs** にチェックを入れて、Webhook を追加します。",
+      "webhookNote": "コレクターは GitHub から HTTPS 経由で到達可能である必要があります。実行とそのジョブ、ステップ、キュー時間は、完了するとスパンとして `github` ストリームに届きます。",
+      "metricsTitle": "任意: リポジトリのメトリクスを追加する",
+      "metricsDesc": "`config.yaml` を、`vcs.*` リポジトリメトリクスもスクレイプするものに置き換えます。`<GITHUB_ORG>` をスクレイプ対象の組織またはユーザーに、`<GITHUB_PAT>` をパーソナルアクセストークンに置き換え、`<WEBHOOK_SECRET>` はこれまでどおりに設定してから、コレクターを再起動します。",
+      "metricsNote": "トークンは、リポジトリを所有する組織またはユーザーに対して、それらへの読み取り権限付きで作成してください。これがないと、利用できるのはリポジトリ数のみです。各メトリクスはそれぞれ独自の `vcs_*` ストリームに格納され、以下のチェックでは確認されません。",
+      "secretsTitle": "任意: ジョブログ用のシークレットを追加する",
+      "secretsDesc": "リポジトリのクローンで GitHub CLI を使ってこれを実行します。OpenObserve のユーザー名とキーが、リポジトリのシークレット `OPENOBSERVE_USERNAME` と `OPENOBSERVE_KEY` として保存されます。",
+      "actionTitle": "任意: Action でジョブログを送信する",
+      "actionDesc": "このジョブをワークフローの `jobs:` セクションにマージし、ログを取得したいすべてのジョブを `needs` に列挙します。この Action は実行のジョブログを `githubactions` ストリームに投稿し、GitHub スターターパックがそれを読み取ります。",
+      "actionNote": "これはコミュニティ製の Action であり、OpenObserve の一部ではありません。`if: always()` は失敗した実行のログも送信し、`actions: read` はジョブがそれらを読めるようにします。フォークからのプルリクエストにはシークレットが渡らないため、そこではアップロードが失敗します。この Action は特定のコミットに固定されています。変更する前に、より新しいものを確認してください。実行のジョブのうち最初のページのみを読み取り、かつ完了したジョブのみを対象とします。",
+      "verifyDesc": "Webhook を設定したリポジトリで短いワークフローを実行します。トレースが `github` トレースストリームに到達すると、以下のチェックが緑になります。ジョブログ（`githubactions`）とリポジトリメトリクス（`vcs_*`）はチェックしません。",
+      "troubleTracesQ": "`github` にトレースがない",
+      "troubleTracesA": "GitHub で Webhook を開き、**Recent Deliveries** を確認します。接続エラーは、GitHub が HTTPS 経由でコレクターに到達できないことを意味します。`https://<COLLECTOR_HOST>/health` を開いて確認してください。400 応答は、コレクターが配信を拒否したことを意味し、多くの場合 Secret が `config.yaml` の `secret` と異なるためです。トレースは実行が完了した後にのみ表示されます。",
+      "troubleMetricsQ": "`vcs_*` ストリームがない",
+      "troubleMetricsA": "スクレイパーは5分ごとに GitHub を読み取ります。`github_org` がトークンで読み取れる組織またはユーザーを指していること、およびトークンがそのリポジトリへの読み取りアクセスを持っていることを確認してください。",
+      "troubleLogsQ": "`githubactions` にログがない",
+      "troubleLogsA": "GitHub Actions で `send_logs_to_openobserve` ジョブを開き、そのログを確認します。実行のログの読み取りに失敗する場合は、ジョブに `actions: read` がありません。401 は、2つのシークレットがこのカードの認証情報と一致しないことを意味します。"
+    },
+    "gitlab": {
+      "tagline": "GitLab CI から、パイプラインのトレースと、ジョブ、デプロイ、マージリクエストのイベントを収集します。",
+      "webhookTitle": "ジョブ、デプロイ、マージリクエストのイベントを送信",
+      "webhookDesc": "GitLab でプロジェクトまたはグループを開き、**Settings > Webhooks > Add new webhook** に移動します。URL を貼り付け、**Custom headers** にヘッダーを追加し（GitLab 17.0 以降）、**Secret token** は空のままにします。**Job events**、**Deployment events**、**Merge request events** をオンにして、**Add webhook** を選択します。各イベントは `gitlab_events` ストリームに 1 件のログとして格納されます。",
+      "installTitle": "任意: パイプラインのトレース用に OpenTelemetry Collector をインストール",
+      "installDesc": "パイプラインのトレースには GitLab レシーバーを備えたコレクターが必要で、これは Contrib ビルドにのみ含まれます。上記のイベントで十分な場合は、このステップと次の 3 ステップをスキップしてください。",
+      "configureDesc": "`config.yaml` を書き出します。`<WEBHOOK_SECRET>` をランダムな文字列に置き換え、GitLab Webhook 用に保持します。トレースは `gitlab` ストリームに格納されます。",
+      "configureNote": "GitLab レシーバーはアルファ版です。トレースはパイプラインの完了時に格納され、子パイプラインは親にリンクされません。それぞれが独立したトレースになります。",
+      "pipelineTitle": "パイプラインイベントをコレクターに送信",
+      "pipelineDesc": "GitLab で、この URL を使って 2 つ目の Webhook を追加します。その際、`<COLLECTOR_HOST>` の代わりにコレクターの公開 HTTPS ホストを指定します。**Secret token** には同じランダム文字列を設定し、**Pipeline events** のみをオンにして、**Signing token** は未設定のままにします。",
+      "pipelineNote": "通常の Secret token を使用してください。レシーバーは `X-Gitlab-Token` ヘッダーのみを確認するため、GitLab 19.0 で追加された署名トークンは無視します。GitLab はシークレットを平文で送信するため、コレクターは HTTPS 経由で到達可能である必要があります。",
+      "verifyDesc": "プロジェクトでジョブを実行するか、マージリクエストを開きます。イベントが `gitlab_events` ログストリームに格納されると、下のチェックが緑になります。パイプライントレースはチェックしません。パイプライン完了後に `gitlab` トレースストリームを確認してください。",
+      "troubleEventsQ": "`gitlab_events` にイベントがありません",
+      "troubleEventsA": "GitLab で Webhook を開き、**Recent events** を確認します。401 はヘッダーまたはトークンが正しくないことを意味します。GitLab は失敗が繰り返されると Webhook を無効化します。原因を修正してから、テストリクエストを送信して再度有効にします。セルフマネージド GitLab では、管理者がローカルネットワークへのリクエストを許可しない限り、プライベートネットワーク上の OpenObserve またはコレクターのアドレスはブロックされます。",
+      "troubleTracesQ": "`gitlab` にトレースがありません",
+      "troubleTracesA": "`https://<COLLECTOR_HOST>/health` を開いて、GitLab がコレクターに到達できることを確認します。Webhook の Secret token が `config.yaml` の `secret` と一致していること、および **Pipeline events** がオンになっていることを確認します。トレースはパイプラインの完了後にのみ表示されます。"
+    },
+    "circleci": {
+      "tagline": "CircleCI からのパイプライン、ワークフロー、ジョブ、ステップのトレース。",
+      "exporterTitle": "CircleCI で OpenTelemetry エクスポーターを追加",
+      "exporterDesc": "これは CircleCI クラウドでのみ動作し、CircleCI Server では動作しません。また、組織の管理者である必要があります。CircleCI で組織を開き、次に Org、OpenTelemetry Configuration を開いて、`Add exporter` をクリックします。プロトコルを `http` に設定し、エンドポイントを貼り付け、2 つのヘッダーを追加し、`Use insecure connection` はオフのままにして保存します。`/v1/traces` を含む完全なエンドポイントを入力してください。CircleCI は指定したパスをそのまま使用します。",
+      "apiTitle": "または API でエクスポーターを作成",
+      "apiDesc": "CircleCI API 経由で同じエクスポーターを作成します。この API は試験運用中で、組織ごとに 5 つのエクスポーターが許可されます。2 つのプレースホルダーを、CircleCI の個人用 API トークンと組織 ID に置き換えてください。",
+      "verifyDesc": "CircleCI でパイプラインを実行します。パイプライン、そのワークフロー、ジョブ、ステップのスパンは `circleci` トレースストリームに格納され、すべて `service.name` が `CircleCI Pipelines` に設定されます。下のチェックは、特定の実行ではなく、いずれかのスパンがそのストリームに格納されると緑になります。",
+      "verifyNote": "CircleCI はトレースのみをエクスポートします。ログとメトリクスはありません。属性は `cicd.`、`vcs.`、`com.circleci.` で始まります。",
+      "fixTitle": "CircleCI でエクスポーターを確認",
+      "fixBody": "エクスポーターを一覧表示します。CircleCI が使用できないエクスポーターは、`issues` に問題が表示されます。",
+      "troubleNoSpansQ": "スパンが届きません",
+      "troubleNoSpansA": "エクスポーターを保存してから、新しいパイプラインを実行します。エクスポーターが存在し、`issues` がないこと、および組織の管理者が作成したことを確認します。OpenObserve が IP でアクセスを制限している場合は、CircleCI のコアサービス範囲を許可します（`dig core.knownips.circleci.com A +short`）。",
+      "troubleEndpointQ": "スパンが 404 で失敗します",
+      "troubleEndpointA": "エンドポイントは `/v1/traces` で終わる完全な URL である必要があります。CircleCI がパスを追加するのは、ホストとポートのみを入力した場合だけなので、パスのない URL は記述どおりに呼び出されます。",
+      "troubleAuthQ": "スパンが 401 で失敗します",
+      "troubleAuthA": "`Authorization` ヘッダーが `Basic` にこのカードのトークンを続けたものであること、およびトークンがこの組織の取り込みトークンであることを確認します。ヘッダー値は URL エンコードせず、平文で入力してください。"
+    },
+    "buildkite": {
+      "tagline": "Buildkite からのジョブトレース、ジョブログ、キューメトリクス。",
+      "environmentTitle": "Buildkite エージェントの OTLP 環境を設定",
+      "environmentDesc": "これらの変数を、すべての `buildkite-agent` プロセスの環境（たとえば systemd の `EnvironmentFile` やコンテナ環境）に設定します。systemd の `Environment=` 行には入れないでください。これは `%20` を指定子として読み取るためです。エージェントはデフォルトで gRPC を使用するため、プロトコル `http/protobuf` が必要です。トレースとジョブログはそれぞれ `Authorization` と独自の `stream-name` を持ち、どちらもストリーム `buildkite` に送られます。エージェントはその環境をすべてのジョブに渡すため、フォークからのプルリクエストのビルドを含め、どのジョブスクリプトもこのトークンを読み取れます。ジョブからトークンを除外するには、「ジョブ環境からトークンを除外する」のコレクター設定を使用します。",
+      "enableTitle": "トレースとジョブログのエクスポートを有効化",
+      "enableDesc": "エージェントの起動コマンドにこれらのフラグを追加します。systemd サービスの場合は、`ExecStart` または設定ファイルを変更して再起動します。ジョブログのエクスポートにはエージェント v3.135.0 以降が必要です。コマンドには両方のフラグが含まれているため、不要な方のフラグを外してください。トレースはジョブトレースを `buildkite` トレースストリームに送信し、ジョブログのエクスポートは出力行ごとに 1 件のレコードを `buildkite` ログストリームに送信します。",
+      "enableNote": "各フラグには、`buildkite-agent.cfg` に同じ名前の設定ファイルキーもあります。ジョブ出力は全面的にエクスポートされます。Buildkite はシークレットと認識している値のみをマスクするため、ビルドが出力するそれ以外の内容は OpenObserve に届きます。",
+      "agentV4Label": "エージェント v4",
+      "agentV3Label": "エージェント v3",
+      "enableV4Note": "トレース: `--opentelemetry-tracing`、設定キー `opentelemetry-tracing=true`、または `BUILDKITE_OPENTELEMETRY_TRACING=true`。ジョブログ: `--job-logs-otlp`、設定キー `job-logs-otlp=true`、または `BUILDKITE_JOB_LOGS_OTLP=true`。",
+      "enableV3Note": "トレース: `--tracing-backend=opentelemetry`、設定キー `tracing-backend=\"opentelemetry\"`、または `BUILDKITE_TRACING_BACKEND=opentelemetry`。ジョブログにはエージェント v3.135.0 以降が必要です: `--job-logs-otlp`、設定キー `job-logs-otlp=true`、または `BUILDKITE_JOB_LOGS_OTLP=true`。",
+      "metricsTitle": "任意: キューとエージェントのメトリクスを送信",
+      "metricsDesc": "ビルドジョブの外にあるホストで、`buildkite-agent-metrics` を OpenTelemetry バックエンド付きで実行します。`buildkite-agent-metrics` v5.10.0 以降が必要です。トークンを Buildkite エージェント登録トークンに置き換えます。メトリクスは `buildkite_*` メトリクスとして届きます。",
+      "metricsNote": "このツールは自身のトレースも同じエンドポイントに送信します。`stream-name` ヘッダーがない場合、それらは `default` トレースストリームに格納されます。",
+      "verifyDesc": "トレースを有効にして起動したエージェントでビルドを実行します。各ジョブは `buildkite` トレースストリーム内のトレースになり、`checkout`、`command`、`artifacts` などの子スパンを持ちます。下のチェックは、特定のジョブではなく、いずれかのスパンがそのストリームに格納されると緑になります。ジョブログやメトリクスはチェックしません。",
+      "verifyNote": "ジョブログは `buildkite` ログストリームに、メトリクスは `buildkite_*` メトリクスに届きます。Buildkite Webhook は `Authorization` ヘッダーを送信できないため、提供されていません。",
+      "collectorLabel": "ジョブ環境からトークンを除外する",
+      "collectorDesc": "トークンを保持する OpenTelemetry Collector Contrib を実行し、エージェントには `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318` と `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` のみを、ヘッダーなしで設定します。これを `config.yaml` として保存し、`otelcol-contrib --config ./config.yaml` で起動します。コレクターは認証なしでデータを受け入れるため、コレクターに到達できるジョブはテレメトリを書き込めます。ジョブの隣にある設定ファイルはジョブから読み取れるため、プライベートネットワーク上、またはジョブとは別のホストに配置してください。",
+      "fixTitle": "エージェントを確認",
+      "fixBody": "エージェントのバージョンを確認し、起動ログでエクスポーターのエラーを確認します。",
+      "troubleNoSpansQ": "トレースが届きません",
+      "troubleNoSpansA": "エージェントがそのメジャーバージョン用のトレースフラグを付けて起動されたこと、および変数がシェルだけでなくエージェントプロセス自身の環境にあることを確認します。`OTEL_EXPORTER_OTLP_PROTOCOL` が `http/protobuf` であることを確認します。",
+      "troubleNoLogsQ": "トレースは届きますが、ジョブログは届きません",
+      "troubleNoLogsA": "ジョブログのエクスポートは別のフラグ `--job-logs-otlp` で、エージェント v3.135.0 以降が必要です。ログは `buildkite` ログストリームに送られますが、上記のチェックはそこを見ていません。",
+      "troubleAuthQ": "エージェントが 401 をログに出力する",
+      "troubleAuthA": "トレース用とログ用の各ヘッダー変数に、`Authorization=Basic%20` に続けてトークンとそれぞれの `stream-name` が含まれていることを確認してください。シグナル固有の変数は汎用変数を置き換えるため、それぞれに両方を含める必要があります。"
+    },
+    "azureDevops": {
+      "tagline": "Azure DevOps からのビルド、パイプライン実行、承認、リリースデプロイのイベント。",
+      "subscriptionTitle": "Web Hooks サブスクリプションを追加",
+      "subscriptionDesc": "プロジェクトで、Project settings、Service hooks、Create subscription を開き、Web Hooks を選択します。イベントを選択し、Action 画面で URL を貼り付け、HTTP headers の下にヘッダー行を追加し、Resource details を All に送信するよう設定してから、Test と Finish を選択します。イベントは `azure_devops_events` ログストリームに格納されます。",
+      "eventsTitle": "イベントごとに繰り返します",
+      "eventsDesc": "Azure DevOps はサブスクリプションごとに 1 つのイベントタイプを送信するため、以下の各イベントに対してサブスクリプションを 1 つずつ作成します。各行には Trigger 画面でのイベント名と、そのイベント ID が表示されます。",
+      "eventsNote": "サブスクリプションは 1 つのプロジェクトに属するため、表示したいすべてのプロジェクトで繰り返します。Run job state changed は Azure DevOps Services にのみ存在します。ヘッダーにトークンが含まれるため、HTTPS アドレスを使用してください。サブスクリプションを開けるユーザーは、その HTTP ヘッダーを読み取れます。",
+      "scriptTitle": "またはスクリプトでサブスクリプションを作成します",
+      "scriptDesc": "これはイベントごとに 1 回、上記と同じ URL とヘッダーで Service Hooks REST API を呼び出し、最初の失敗で停止します。Azure DevOps 組織、プロジェクト ID、個人用アクセストークンを入力してください。`resourceDetailsToSend` が空の場合は All を意味します。",
+      "scriptNote": "個人用アクセストークンには、Create subscription API が受け入れるスコープ（たとえば Build (read)）が必要で、その所有者にはプロジェクトでサービスフックを管理する権限が必要です（プロジェクト管理者は既定で許可されています）。サブスクリプションを作成したらトークンを取り消してください。スクリプトが停止した場合は、再実行する前に、Service hooks で既に作成されたサブスクリプションを確認してください。",
+      "verifyDesc": "プロジェクトでパイプラインを実行するか、サブスクリプションの Action 画面で Test を選択します。イベントが `azure_devops_events` ログストリームに到達すると、以下のチェックが緑になります。",
+      "verifyNote": "これは `azure_devops_events` ログストリームのみをチェックします。1 つのサブスクリプションが配信した時点で成功するため、各イベントタイプをそれぞれのサブスクリプションの History で個別に確認してください。",
+      "troubleHistoryQ": "azure_devops_events ストリームが表示されない",
+      "troubleHistoryA": "Project settings、Service hooks でサブスクリプションを選択し、History を開きます。各イベントについて、完全なリクエストと OpenObserve が返したレスポンスが表示されます。",
+      "troubleProbationQ": "サブスクリプションが Enabled (restricted) または Disabled と表示される",
+      "troubleProbationA": "Azure DevOps は配信失敗（たとえば OpenObserve からの 401）の後、サブスクリプションを猶予状態にしたか無効化し、その間は新しいイベントを破棄します。History でレスポンスを確認し、ヘッダーまたは URL を修正してから、サブスクリプションを再度有効にしてください。",
+      "troubleReachQ": "Test ボタンが失敗する",
+      "troubleReachA": "Azure DevOps は HTTPS 経由で OpenObserve に到達する必要があり、localhost や特殊なアドレス範囲には送信できません。OpenObserve がファイアウォールや VPN の内側にある場合は、Azure DevOps の IP アドレスからの受信を許可してください。"
+    },
+    "argocd": {
+      "tagline": "Argo CD からのデプロイ、同期、ヘルスイベントとコントローラーメトリクス。",
+      "secretTitle": "トークンを通知用シークレットに保存する",
+      "secretDesc": "トークンを `openobserve-token` として `argocd-notifications-secret` に追加し、ConfigMap に含まれないようにします。コマンドは、Argo CD が `argocd` 名前空間で実行され、組み込みの通知コントローラーを使用することを前提としています。",
+      "serviceTitle": "Webhook サービスとテンプレートを追加",
+      "serviceDesc": "`argocd_events` ストリームに投稿する `openobserve` という名前の Webhook サービスと、アプリケーション、プロジェクト、リビジョン、同期ステータス、ヘルスステータス、操作フェーズ、宛先を 1 つの JSON オブジェクトとして送信するテンプレートを追加します。",
+      "triggersTitle": "トリガーを追加してすべてのアプリケーションをサブスクライブする",
+      "triggersDesc": "カタログトリガー `on-deployed`、`on-sync-succeeded`、`on-sync-failed`、`on-health-degraded` の条件をコピーした 4 つのトリガーを追加し、それぞれが `openobserve` テンプレートを送信します。既定のサブスクリプションがすべてのアプリケーションを対象とするため、アプリごとのアノテーションは不要です。",
+      "triggersNote": "カタログトリガーは webhook セクションを持たないカタログテンプレートを送信するため、このカードは独自のテンプレートを定義します。これは `subscriptions` キーを設定します。ConfigMap に既にキーがある場合は、エントリを手動でマージしてください。",
+      "annotateTitle": "任意: コントローラーメトリクスをスクレイプする",
+      "verifyDesc": "アプリケーションを同期するか、次回の同期を待ちます。各トリガーはリビジョンごとに最大 1 回送信します。イベントが `argocd_events` ログストリームに到達すると、以下のチェックが緑になります。",
+      "verifyNote": "これは `argocd_events` ログストリームのみをチェックします。上記の任意ステップで取得するコントローラーメトリクスはチェックしません。"
+    },
+    "argoRollouts": {
+      "tagline": "Argo Rollouts からのロールアウトイベントと、ロールアウトおよび分析実行のメトリクス。",
+      "secretTitle": "トークンを通知用シークレットに保存する",
+      "secretDesc": "トークンを `openobserve-token` として `argo-rollouts-notification-secret` に追加し、ConfigMap に含まれないようにします。Helm チャートは既定でシークレットを作成しないため、コマンドは存在しない場合にシークレットを作成します。コマンドは、Argo Rollouts が `argo-rollouts` 名前空間で実行されることを前提としています。",
+      "serviceTitle": "Webhook サービスを追加する",
+      "serviceDesc": "`argo_rollouts_events` ストリームに投稿する `openobserve` という名前の Webhook サービスを追加します。インストールマニフェストにはシークレットが含まれますが `argo-rollouts-notification-configmap` は含まれないため、存在しない場合はコマンドが ConfigMap を作成します。",
+      "templatesTitle": "イベントテンプレートとトリガーを追加する",
+      "templatesDesc": "Argo Rollouts は各イベントを `on-<event>` という名前のトリガーにのみ送信するため、新しいトリガーは発火しません。これは、組み込みテンプレート `rollout-completed`、`rollout-aborted`、`rollout-paused`、`analysis-run-failed` を webhook セクション付きで再定義し、その他のセクションはアップストリームの提供どおりに維持します。",
+      "templatesNote": "これらは同じ名前の組み込みテンプレートとトリガーをすべてのサブスクライバーに対して置き換え、Slack とメールの内容は同じままです。いずれかを変更している場合は、変更をマージしてください。`notifications-install.yaml` を使用する場合は、先に適用してください。後から適用すると webhook セクションが削除されます。",
+      "subscribeTitle": "4 つのイベントを既定でサブスクライブする",
+      "subscribeDesc": "4 つのトリガーを `openobserve` に送信する既定のサブスクリプションを追加するため、Rollout にアノテーションは不要です。各イベントは、イベント、ロールアウト、名前空間、戦略、フェーズを含む 1 つの JSON オブジェクトです。",
+      "subscribeNote": "これは `subscriptions` キーを設定します。ConfigMap に既にキーがある場合は、エントリを手動でマージしてください。Rollout 内で失敗した分析実行は、Rollout 用と分析実行用の 2 回送信されることがあり、分析実行の名前は `rollout` に入ります。",
+      "annotateTitle": "任意: コントローラーメトリクスをスクレイプする",
+      "verifyDesc": "ロールアウトの更新を開始します。ロールアウトが一時停止、完了、中止するか、分析が失敗したときです。イベントが `argo_rollouts_events` ログストリームに到達すると、以下のチェックが緑になります。",
+      "verifyNote": "これは `argo_rollouts_events` ログストリームのみをチェックします。上記の任意ステップで取得するコントローラーメトリクスはチェックしません。"
+    },
+    "argoWorkflows": {
+      "tagline": "Argo Workflows からのワークフロー数、実行時間、キューの深さ。",
+      "metricsTitle": "コントローラーメトリクスをプレーン HTTP で提供する",
+      "metricsDesc": "Argo Workflows コントローラーは既定で TLS 経由でメトリクスを提供し、コレクターのスクレイプはその証明書を受け入れません。これは `argo` 名前空間で、`secure: false` を指定してポート 9090 でメトリクスを有効にします。kubectl コマンドは、既に設定した `metricsConfig` を置き換えるため、先に独自の値をマージしてください。Helm インストールのように ConfigMap に既に `config` キーがある場合は、そのキー内に `metricsConfig` を追加します（または Helm 値を使用します）。コントローラーは `config` と他のキーを混在させた ConfigMap を拒否します。**その後、メトリクスはクラスター内で暗号化されずに転送されます。**",
+      "kubectlLabel": "kubectl",
+      "helmLabel": "Helm の値",
+      "helmNote": "これらを values ファイルに追加し、通常のフラグで `helm upgrade` を実行してください。Helm は Deployment をリリース名で命名するため、値にはスクレイプアノテーションが含まれます。次のステップのコマンドはスキップしてください。",
+      "verifyTitle": "OpenObserve でメトリクスを確認",
+      "verifyDesc": "任意のワークフローを送信してください。名前が `argo_workflows_` を含むメトリクスストリーム（例: `argo_workflows_total_count`（フェーズ別ワークフロー）、`argo_workflows_queue_depth_gauge`）が存在すると、以下のチェックが緑になります。ワークフロー仕様で定義されたカスタムメトリクスも、それぞれの名前で同様に取り込まれます。",
+      "verifyNote": "メトリクスはこのスクレイプからのみ取得されます。ワークフローのトレースとコントローラーによる OTLP プッシュは提供されません。チェックは、そのテキストを含む任意のストリームで合格し、コレクター自体を対象としません。"
+    },
+    "fluxcd": {
+      "tagline": "Flux CD からのリコンサイルイベントとコントローラーメトリクス。",
+      "secretTitle": "OpenObserve のアドレスとトークンを Secret に保存する",
+      "secretDesc": "Flux が動作するクラスターでこれを実行してください。通知コントローラーが到達できる HTTPS アドレスを使用します。Secret にはストリームのアドレスと `Authorization` ヘッダー行が保持されるため、トークンは Provider に含まれません。Flux イベントは `flux_events` ログストリームに取り込まれます。",
+      "providerTitle": "Flux イベントを OpenObserve に送信する",
+      "providerDesc": "`generic` タイプの `Provider` が各イベントを 1 つの JSON オブジェクトとしてそのアドレスに送信します。`eventSeverity: info` を指定した 1 つの `Alert` が、以下の Flux 種別のすべてのリコンサイルイベント（成功と失敗）を送信します。Flux 2.10 以降が必要です。",
+      "providerNote": "Alert は自身の namespace 内のオブジェクトのみに一致し、`name: '*'` はその namespace 内のその種別のすべてのオブジェクトを意味します。他の namespace のオブジェクトについては、`namespace` を指定したエントリを追加してください。Flux が `--no-cross-namespace-refs` で動作している場合、各 namespace に独自の Alert、Provider、Secret が必要です。Flux はイベントをレート制限します。デフォルトでは、同じイベント（同じオブジェクト、メッセージ、メタデータ）の繰り返しを 5 分間ドロップします。",
+      "verifyDesc": "Flux に何かをリコンサイルさせます（`flux reconcile source git flux-system`、または監視対象リポジトリへのプッシュ）。イベントが `flux_events` ログストリームに到達すると、以下のチェックが緑になります。",
+      "verifyNote": "これは `flux_events` ログストリームのみを確認し、コントローラーメトリクスは確認しません。コントローラーメトリクスには `gotk_reconcile_duration_seconds_bucket` や `controller_runtime_reconcile_errors_total` などの名前があります。`gotk_resource_info` には kube-state-metrics が必要です。以下の Flux モニタリングガイドに設定方法が示されています。",
+      "monitoringGuideLink": "Flux モニタリングガイド",
+      "fixTitle": "Provider とコントローラーログを確認する",
+      "fixBody": "これらをクラスターで実行してください。通知コントローラーは、配信に失敗するたびに failed to send notification という行をログに記録します。",
+      "troubleNoEventsQ": "flux_events ストリームが表示されない",
+      "troubleNoEventsA": "Flux はオブジェクトがリコンサイルされたときにのみイベントを送信し、さらに Alert が選択したオブジェクトに対してのみ送信します（`namespace` を設定しない場合は自身の namespace のみ）。リコンサイルをトリガーし、通知コントローラーのログで `failed to send notification` を確認してください。",
+      "troubleApiQ": "kubectl apply で「no matches for kind Provider or Alert in version v1」と表示される",
+      "troubleApiA": "お使いの Flux リリースは 2.10 より古いです。2.10 が Provider と Alert に対して `notification.toolkit.fluxcd.io/v1` を提供する最初のリリースです。Flux をアップグレードしてください。",
+      "troubleKindQ": "kubectl apply が eventSources 配下の kind を拒否する",
+      "troubleKindA": "お使いの Flux リリースはまだその kind を認識していません。`ExternalArtifact` と `ArtifactGenerator` が最新です。Flux バージョンに一覧されないエントリを削除して、再適用してください。",
+      "troubleAuthQ": "コントローラーログにステータスコード 401 が表示される",
+      "troubleAuthA": "Secret の `headers` キーに、誤ったトークンまたは取り消されたトークンが含まれています。トークンセレクターで選択したトークンを使用して Secret を再適用してください。"
+    },
+    "tekton": {
+      "tagline": "Tekton の PipelineRun と TaskRun の実行時間と件数。",
+      "verifyTitle": "OpenObserve でメトリクスを確認",
+      "verifyDesc": "任意の PipelineRun または TaskRun を実行してください。名前が `tekton_pipelines_controller_` を含むメトリクスストリーム（例: `pipelinerun_total`、`pipelinerun_duration_seconds`、`pipelinerun_taskrun_duration_seconds`、`taskrun_total`、`taskrun_duration_seconds`、`running_pipelineruns`、`running_taskruns`、`taskruns_pod_latency_milliseconds`）が存在すると、以下のチェックが緑になります。ヒストグラムには `_bucket`、`_sum`、`_count` が付加されます。",
+      "verifyNote": "Tekton v1.10.0 以降、ワークキューと Go ランタイムのメトリクスは `kn_workqueue_*` と `go_*` という名前になるため、このプレフィックスの配下にはありません。コントローラーのトレースと CloudEvents は提供されません。チェックは、そのテキストを含む任意のストリームで合格します。"
+    },
+    "ansible": {
+      "tagline": "Ansible のプレイブック実行トレース。タスクとホストごとに 1 スパン。",
+      "quickInstallTitle": "スクリプトでインストール",
+      "quickInstallDesc": "`ansible-playbook` を実行するマシンで、プレイブックを実行するディレクトリから、通常ユーザーとして（`sudo` なしで）これを実行してください。ansible-core 2.13 以降が必要で、pip、pipx、または仮想環境でインストールされている必要があります。最初に OpenObserve に対してキーを検証し、次に不足している場合は OpenTelemetry パッケージと `community.general` をインストールし、Ansible がそのディレクトリで読み取る `ansible.cfg`（または `~/.ansible.cfg`。元のファイルはバックアップされます）でコールバックを有効にして `[callback_opentelemetry]` 配下の `otel_service_name` とプロトコルを設定し（そこで設定した値は置き換えられます）、エンドポイントとキーを `~/.config/openobserve/ansible.env` に保存し、それを読み込む行を zsh または bash の起動ファイルに追加し、`localhost` でテストプレイブックを実行します。Ansible が書き込みできないファイルを読み取る場合、インストーラーは停止します。`--config PATH` を追加し、`ANSIBLE_CONFIG` をそのパスに設定してください。信頼できるプロジェクトでのみ実行してください。テスト実行ではそのプロジェクトの `ansible.cfg` とプラグインが使用されます。",
+      "quickInstallNote": "キーはインストーラーのコマンドラインに含まれるため、実行中は `ps` とシェル履歴に表示されます。タスクの引数、結果、失敗したタスクのエラーテキストが送信されます。`ansible.cfg` の `[callback_opentelemetry]` 配下で `hide_task_arguments = true` と `disable_logs = true` を設定すると、引数と結果イベントは除外されますが、そのエラーテキストは除外されません。",
+      "loadEnvTitle": "シェルで認証情報を読み込む",
+      "loadEnvDesc": "新しいシェルを開くか、現在のシェルでこの行を実行すると、プレイブックの実行がトレースを送信します。その後、そのシェルから起動されたすべてのプロセスがキーを継承します。スクリプトや cron ジョブは自身でこの行を実行する必要があります。CI では、インストールコマンドに `--no-profile` を追加して起動ファイルへの書き込みをスキップし、プレイブックの前にジョブでこの行を実行してください。",
+      "installTitle": "OpenTelemetry ライブラリとコレクションをインストールする",
+      "installDesc": "`ansible-playbook` を実行する Python 環境でこれらを実行してください。`community.general.opentelemetry` プラグインは gRPC と HTTP の両方のエクスポーターをインポートするため、このカードが HTTP で送信する場合でも `opentelemetry-exporter-otlp` パッケージが必要です。`community.general` 9.0.0 以降（HTTP プロトコル設定が追加されたリリース）が必要です。最新リリースには ansible-core 2.19 以降が必要です。古い ansible-core では、2.18 向けに `'community.general<14.0.0'`（シェルが `<` を解釈しないように引用符付き）のような古いリリースをインストールしてください。コレクションがすでに古いバージョンでインストールされている場合は、`--upgrade` を追加してください。",
+      "configureTitle": "ansible.cfg でコールバックを有効にする",
+      "configureDesc": "これを、`ansible-playbook` を実行するディレクトリ内の `ansible.cfg` として、または `ANSIBLE_CONFIG` が指すファイルとして保存してください。`callbacks_enabled` にすでにプラグインが列挙されている場合は、そのカンマ区切りリストに `community.general.opentelemetry` を追加してください。プラグインのデフォルトは gRPC のため、プロトコル行が必要です。これを設定できるのはこのキーまたは `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` のみで、汎用の `OTEL_EXPORTER_OTLP_PROTOCOL` は無視されます。",
+      "configureNote": "タスクの引数とタスク結果は OpenObserve に送信されます。`[callback_opentelemetry]` 配下で `hide_task_arguments = true` を設定すると引数が除外され、`disable_logs = true` を設定すると結果イベントが除外されます。タスク名、モジュール、ホスト、ステータス、リターンコードは引き続き送信され、失敗したタスクはエラーメッセージ、stderr、例外の詳細を引き続き含む場合があります。`no_log: true` のタスクは、いずれの場合も引数と結果が非表示になります。",
+      "environmentTitle": "エンドポイントとヘッダーを設定する",
+      "environmentDesc": "`ansible.cfg` はヘッダーを保持できないため、`ansible-playbook` を実行する場所でこれらの変数を設定してください。CI では、ヘッダーはシークレットに、エンドポイントは変数に保持します。OpenTelemetry Python SDK がそれらを読み取り、すべての実行を `ansible` トレースストリームに送信します。`Basic` の後の値はスペースではなく `%20` で区切ります。",
+      "environmentNote": "ヘッダーにはトークンが含まれます。リポジトリにコミットしないでください。",
+      "verifyDesc": "`localhost` で `command: echo hi` タスクを含むプレイブックなど、任意のプレイブックを実行してください。インストーラー自身のテスト実行は `test.yml` という名前のトレースです。各実行は `ansible` トレースストリーム内のトレースになります。プレイブックのスパンはプレイブックファイル名にちなんで命名され、タスクとホストごとに 1 つの子スパンがあり、タスク名にちなんで命名されます。`ansible.task.*` 属性は `ansible_task_*` フィールドとして届き、タスク結果はスパンイベントです。以下のチェックは、特定の実行ではなく、任意のスパンがそのストリームに到達すると緑になります。また、過去 10 分以内に開始したスパンのみをカウントするため、10 分より長く実行されるプレイブックでは待機状態のままになることがあります。プレイブック、ホスト、タスクが対象になっているかは確認しません。",
+      "verifyNote": "スパンは実行終了時に送信されます。終了前に強制終了または中断された実行は何も送信しませんが、失敗したタスクを含む実行はトレースを送信し、`ignore_errors` なしで失敗したタスクのスパンはエラーとしてマークされます。",
+      "fixTitle": "コレクションとコールバックを確認する",
+      "fixBody": "`community.general` が 9.0.0 以降であること、および Ansible が読み取る設定にコールバックが表示されることを確認してください。",
+      "troubleNoTracesQ": "プレイブックは実行されるがトレースが届かない",
+      "troubleNoTracesA": "`ansible-playbook` 出力の先頭を確認してください。`community.general.opentelemetry` コールバックの読み込みに失敗したという警告は、通常、Ansible を実行する Python 環境に OpenTelemetry パッケージがないことを意味します。プレイブックは引き続き実行されます。`callbacks_enabled` にプラグインが列挙されていること、および実行が強制終了されずに最後まで到達したことを確認してください。",
+      "troubleCfgQ": "Ansible が ansible.cfg を読み取らない",
+      "troubleCfgA": "Ansible は、誰でも書き込み可能なディレクトリ内の `ansible.cfg` を無視し、その旨を警告します。ディレクトリを所有者のみが書き込み可能にするか、`ANSIBLE_CONFIG` をそのファイルのパスに設定してください。",
+      "troubleAuthQ": "実行がエクスポートエラーで終了します",
+      "troubleAuthA": "`code: 401` に言及した `Failed to export` の行は、ヘッダーまたはエンドポイントが拒否されたことを意味します。`OTEL_EXPORTER_OTLP_TRACES_HEADERS` に `Authorization=Basic%20` とそれに続くトークンが入っていること、およびエンドポイントが `/v1/traces` で終わっていることを確認してください。",
+      "uninstallLabel": "Ansible のセットアップを削除する",
+      "uninstallDesc": "インストーラーを実行したディレクトリで、同じユーザーとして実行し、インストール時に指定した `--config PATH` があればそれも追加してください。`ansible.cfg` からコールバックと 2 つの `[callback_opentelemetry]` キー（自分で設定したものでも）、認証情報ファイル、スタートアップファイルの行を削除し、編集した各ファイルはバックアップします。OpenTelemetry パッケージと `community.general` はインストールされたまま残り、すでに開いているシェルは変数を保持します。他で使用していない場合は、OpenObserve で取り込みトークンを取り消してください。"
+    },
+    "terraform": {
+      "tagline": "CI ジョブでの Terraform 実行から plan と apply のイベントを送信します。",
+      "quickInstallTitle": "スクリプトでラッパーをインストールする",
+      "quickInstallDesc": "Terraform を実行してそのイベントを `terraform` ログストリームに送信するラッパー `o2-terraform` をインストールします。まずキーを OpenObserve で検証し、その後ラッパーを `~/.local/bin`（root の場合は `/usr/local/bin`）に、URL とキーを `~/.config/openobserve/terraform.env`（モード 600）に書き込みます。`terraform` と `curl` または `wget` が必要で、root は不要です。",
+      "workstationLabel": "ワークステーション",
+      "workstationNote": "Terraform を実行するユーザーとして実行してください。キーはインストーラーのコマンドラインに含まれるため、実行中は `ps` やシェル履歴に表示されます。bin ディレクトリが PATH にない場合、インストーラーがその旨を通知します。",
+      "ciLabel": "CI",
+      "ciNote": "`wget` はあるが `curl` がない `hashicorp/terraform` イメージ向けです。`{url}` を CI シークレット `OPENOBSERVE_URL` として、トークンを `OPENOBSERVE_AUTH` として保存し、両方を同名の変数としてジョブに渡します。これはイメージのビルド時ではなくジョブ内で実行してください。ビルド時に実行するとトークンがイメージに保存されます。インストーラーはキーを `~/.config/openobserve/terraform.env` にも保存します。ジョブ間でホームディレクトリを保持するランナーでは、ジョブの最後にそのファイルを削除してください。インストーラーはキーを引数として受け取るため、実行中はコマンドラインに含まれ、`curl` がない場合はチェックとアップロードの間、`wget` のコマンドラインにも含まれます。コンテナ内の他のプロセスからも両方を見ることができ、BusyBox の `wget` はリダイレクト時にヘッダーを再送信します。`wget` の部分を避けるには、イメージに `curl` を追加してください。フォークからのプルリクエストにはシークレットが渡らないため、インストーラーはそこで停止します。",
+      "useTitle": "ラッパー経由で Terraform を実行する",
+      "useDesc": "`terraform` を実行していた場所で、同じ引数を付けて `o2-terraform` を使用します。たとえば CI では `o2-terraform apply -auto-approve` です。`plan`、`apply`、`destroy`、`refresh` では、イベントごとに読みやすい 1 行を出力し、実行終了時に（失敗した場合も）イベントを送信します。`init` などの他のコマンドはそのまま実行され、何も送信されず、終了コードは Terraform のものです。`apply` にはここで示す保存済みプランか `-auto-approve` が必要で、`destroy` には `-auto-approve` が必要です。保存済みプラン `tfplan` は機密値を平文で保持する可能性があるため、成果物に含めないでください。",
+      "runTitle": "Terraform を JSON 出力付きで実行し、保存する",
+      "runDesc": "`terraform init` の後に、CI ジョブまたはシェルで実行します。`-json` は 1 行につき 1 つの JSON イベントを出力し、プロンプトを無効にするため、すべての変数を指定してください。`tee` は各実行をファイルに保存します。`apply -json` にはここで示す保存済みプランか `-auto-approve` が必要です。これは確認なしで適用するため、パイプラインがすでに実行しているコマンドに `-json` と `tee` を追加してください。保存済みプラン `tfplan` は機密値を平文で保持する可能性があるため、成果物に含めないでください。これは Terraform が自社のジョブ内で実行される場合を対象とします。HCP Terraform または Terraform Enterprise（`cloud` バックエンド）によって実行されるものは対象外です。",
+      "shipTitle": "実行が失敗した場合も含め、ファイルを OpenObserve に送信する",
+      "shipDesc": "Terraform の後に、成功・失敗にかかわらず実行します。すべての `terraform-*.jsonl` ファイルを改行区切り JSON として POST し、各行が `terraform` ログストリームの 1 レコードになります。GitHub Actions では `if: always()` を付けたステップとして追加してください。そうしないと失敗した実行は送信されません。クリーンなワークスペースで実行してください。古い `terraform-*.jsonl` ファイルが再送信されます。",
+      "shipNote": "イベントには、リソースアドレスとアクション、リソース ID、プロビジョナー出力、機密指定のない出力の値、および診断情報（設定を引用する場合があります）が含まれます。`planned_change` はリソースアドレスとアクションを保持し、属性値は含みません。機密出力は値を含めずに送信されます。apply 後に Terraform がステートを保存できない場合、ステート全体を出力に表示し、それも送信されます。",
+      "shellLabel": "シェル",
+      "githubNote": "同じジョブ内の Terraform ステップの後に、それらがファイルを保存したディレクトリで、このステップを追加します。トークンは次のステップで作成されるリポジトリシークレット `{secret}` から読み取ります。",
+      "secretTitle": "GitHub Actions: トークンをシークレットとして保存する",
+      "secretDesc": "GitHub CLI を使って、リポジトリのクローン内で実行します。トークンをリポジトリシークレット `OPENOBSERVE_TOKEN` として保存するため、ワークフローファイルにトークンが含まれることはありません。",
+      "secretNote": "フォークからのプルリクエストにはシークレットが渡らないため、そこではアップロードが失敗します。",
+      "verifyDesc": "Terraform を実行してその出力を送信します。`type` を持つレコードが `terraform` ログストリームに届くと、以下のチェックが緑になります。各レコードには `type`（`planned_change`、`change_summary`、`apply_complete`、`apply_errored`、`diagnostic` など）、`_level`、`_message`、`_module` が含まれ、`_timestamp` は Terraform がイベントに付けた時刻です。HCP Terraform または Terraform Enterprise での実行はチェックしません。",
+      "verifyNote": "失敗を見つけるには、ストリームで `type = 'apply_errored'` を検索するか、エラーメッセージを読むには `_level = 'error'` を検索します。",
+      "troubleNoDataQ": "`terraform` にレコードがない",
+      "troubleNoDataA": "`o2-terraform` の場合は、実行後に出力される `OpenObserve stream terraform` の行を確認してください。警告があれば何が問題だったかが示されます。手動セットアップの場合は、`curl` コマンドを手で実行して応答を確認してください。`successful` と `failed` は受け入れられた行数と拒否された行数です。401 はトークンが間違っているか、GitHub シークレットが空であることを意味します。GitHub Actions ではステップに `if: always()` が必要で、フォークからのプルリクエストにはシークレットが渡りません。ファイルが空の場合は、すべての Terraform コマンドが `-json` 付きで実行されたか確認してください。",
+      "troubleFieldsQ": "フィールド名が Terraform と異なる",
+      "troubleFieldsA": "OpenObserve は `{'@'}level`、`{'@'}message`、`{'@'}module` を `_level`、`_message`、`_module` に、`{'@'}timestamp` を `_timestamp` に変換します。ネストしたオブジェクトはアンダースコアでフラット化されるため、`changes.add` は `changes_add`、`diagnostic.summary` は `diagnostic_summary` になります。",
+      "uninstallLabel": "Terraform ラッパーを削除する",
+      "uninstallDesc": "インストーラーが作成した場合に限り、`o2-terraform` と `terraform.env` を削除します。Terraform、バックアップ、および OpenObserve にすでにあるデータは残ります。他で使用していない場合は、OpenObserve で取り込みトークンを取り消してください。"
+    }
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8525,10 @@
       "keepDraft": "下書きを残す",
       "addPanelDot": "パネルを追加 · 未保存の下書き",
       "panelDot": "このブラウザーに未保存の変更があります",
-      "panelActionsDot": "パネルの操作 · 未保存の下書き",
+      "panelActionsDot": "{title} の操作 · 未保存の下書き",
       "keepFailed": "このブラウザーのストレージがいっぱいか利用できないため、下書きを残せませんでした。パネルを保存するか、変更を破棄してください。",
-      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。"
+      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。",
+      "tabMissingOnSave": "このタブはダッシュボードに存在しなくなりました。別のタブを選択して再試行してください。"
     },
     "sortByClear": "並べ替えを解除",
     "sortByAsc": "昇順で並べ替え",
@@ -10103,6 +10412,8 @@
       "addAnnotations": "注釈を追加",
       "dependentAdhocVariableWarning": "一部の動的変数が適用されていません。フィールドがクエリのストリームに存在しないためです。このパネルをレンダリングするために実行された変数とクエリの詳細は、クエリインスペクタを開いて確認してください。",
       "refreshCacheReload": "キャッシュを更新して再読み込み",
+      "editPanel": "パネルを編集",
+      "actionsFor": "{title} の操作",
       "exploreCreateAlert": "アラートを作成",
       "exploreAddToDashboard": "ダッシュボードに追加",
       "redirectingToLogs": "ログページにリダイレクト中",
@@ -10728,11 +11039,11 @@
     "editLayout": "レイアウトを編集",
     "duplicate": "複製",
     "deletePanel": "パネルを削除",
-    "queryInspector": "クエリ・インスペクター",
+    "queryInspector": "クエリインスペクター",
     "downloadAsCSV": "CSV としてダウンロード",
     "downloadAsJSON": "JSON としてダウンロード",
-    "goToLogs": "ログに移動",
-    "moveToAnotherTab": "別のタブに移動",
+    "goToLogs": "ログへ移動",
+    "moveToAnotherTab": "別のタブへ移動",
     "deletePanelTitle": "パネルを削除",
     "deletePanelMessage": "{name} パネルを削除してもよろしいですか？",
     "movePanelTitle": "パネルを別のタブに移動",
@@ -10953,8 +11264,7 @@
       "openAlert": "アラートを開く",
       "creditsUsedUp": "AI クレジットを使い切ったため、何も送信されませんでした",
       "firstRun": {
-        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう",
-        "note": "サービスがデータを送信すると、ホームは自動的に埋まります。「現在」と、アラートのない「問題」です。表示の構築に AI は使用しません。"
+        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11528,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、RUM向けのSQL、またはメトリクス向けのPromQL。",
+        "description": "ログ、トレース、メトリクス向けの SQL または PromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログ、トレース、アラートにわたる根本原因分析 — 例: 「gateway-5xx が発火したのはなぜ?」",
+        "description": "ログとトレースを横断してアラートの根本原因を特定。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックから — 例:「K8s ノードの状態:CPU、メモリ、再起動」パネルも作成します。",
+        "description": "トピックからダッシュボードとパネルを生成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "しきい値またはスケジュールされたアラート、および取り込み時間の VRL パイプライン。",
+        "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },
@@ -11785,7 +12095,7 @@
       }
     },
     "dismiss": {
-      "button": "非表示にする…",
+      "button": "閉じる",
       "title": "{alert} の検出結果を非表示にする",
       "alertFallback": "このアラート",
       "scopeUntil": "{org} の全員に対して {date} まで非表示になります。その後、まだ失敗している場合は再び表示されます。あなたの名前と理由が記録されます。非表示済みから元に戻せます。",
@@ -12615,7 +12925,11 @@
       "nameUnsupportedChars": "アラート名にスペースまたは : # ? ' \" % & / を含めることはできません。",
       "linkUrlUnsupportedScheme": "サポートされていない URL スキーム \"{scheme}\" です。http、https、mailto を使用してください。相対パスや {'{'}変数{'}'} も使用できます。",
       "linkUrlInvalid": "リンク \"{label}\": {reason}",
-      "linkUrlNotAUrl": "有効な URL を入力してください。例: https://example.com/runbook、/web/logs のようなパス、または {'{'}変数{'}'}。"
+      "linkUrlNotAUrl": "有効な URL を入力してください。例: https://example.com/runbook、/web/logs のようなパス、または {'{'}変数{'}'}。",
+      "runbookUrlScheme": "ランブックのリンクは http:// または https:// で始めてください",
+      "runbookUrlHost": "ランブックのリンクにホストがありません",
+      "runbookUrlWhitespace": "ランブックのリンクにスペースは使用できません",
+      "runbookUrlTooLong": "ランブックのリンクが 2048 文字を超えています"
     },
     "header": "アラート",
     "subtitle": "アラートルールと通知チャネル",
@@ -12958,6 +13272,8 @@
       "loadingCorrelatedTraces": "関連トレースを読み込み中...",
       "disambiguationChangedMessage": "このインシデントの作成後に、サービスディスカバリ設定（曖昧性解消フィールド）が変更されました。",
       "noActivityYet": "まだアクティビティがありません",
+      "noActiveDescription": "この組織のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
+      "noActiveLoadedDescription": "最新の {count} 件のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
@@ -13077,9 +13393,9 @@
       "rawPayloadError": "このアラートの生ペイロードを読み込めませんでした",
       "externalSourceTooltip": "外部アラートソースによってトリガーされました",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "ディメンション",
-      "correlatedBySemanticGroups": "ディメンション",
-      "correlatedByAlertId": "アラートID",
+      "correlatedByServiceDiscovery": "同じサービス",
+      "correlatedBySemanticGroups": "共有ラベル",
+      "correlatedByAlertId": "同じアラート",
       "errorLoading": "インシデントを読み込めませんでした",
       "statusUpdated": "インシデントステータスが更新されました",
       "statusUpdateFailed": "インシデントステータスの更新に失敗しました",
@@ -13294,7 +13610,7 @@
         "toolsets": "{count} ツールセット | {count} ツールセット",
         "contextPastCause": "過去の原因",
         "contextSkill": "スキル",
-        "contextToolset": "AI ツールセット",
+        "contextToolset": "@:{'brand.autobot'} ツールセット",
         "leadsNotEvidence": "手がかりであり、証拠ではありません",
         "working": "処理中です。今送信したメッセージは、このターンの終了後に読み取られます。",
         "resumableNote": "この実行は完了前に停止しました。「実行を再開」で最後に完了したステップから続行します。",
@@ -13443,7 +13759,14 @@
         "justNow": "たった今",
         "minuteAgo": "{count}分前 | {count}分前",
         "hourAgo": "{count}時間前 | {count}時間前",
-        "dayAgo": "{count}日前 | {count}日前"
+        "dayAgo": "{count}日前 | {count}日前",
+        "runSteps": "{badge} · {count} ステップ | {badge} · {count} ステップ",
+        "runAnalyzed": "インシデントを分析しました",
+        "runAnalyzedAgain": "インシデントを再分析しました",
+        "runAnalyzing": "インシデントを分析中",
+        "runReplaced": "新しい分析に置き換えられました",
+        "showSteps": "ステップを表示",
+        "hideSteps": "ステップを非表示"
       },
       "byAssistant": "インシデント分析 · {product} による",
       "rcaLight": {
@@ -13611,7 +13934,7 @@
         "noBlindSpots": "ありません。エージェントはギャップを報告していません。",
         "noBlindSpotsLive": "現時点ではありません。チェックの実行に伴い、ギャップがここに表示されます。",
         "fix": {
-          "connectToolset": "AI ツールセットを接続",
+          "connectToolset": "@:{'brand.autobot'} ツールセットを接続",
           "ingestData": "データを取り込む",
           "openPipeline": "パイプラインを開く",
           "samplingRules": "サンプリングルール",
@@ -13738,7 +14061,12 @@
       "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
       "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
       "linkedCaseUnavailable": "ケースは利用できません",
-      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました",
+      "correlatedByFinding": "AutoObserve の検出結果",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "ストリームタイプ",
+      "findingStreamName": "ストリーム名"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14428,6 +14756,9 @@
     "oncallTeamPlaceholder": "所有権ルールからルーティング",
     "oncallTeamTooltip": "このアラートが呼び出すチーム。通常は未設定のままにして、アラートのアイデンティティディメンションからチームを判定します。ディメンションで所有者を表すことができない場合のみ設定してください。",
     "oncallTeamNoTeams": "まだオンコールチームがありません。オンコールチームのページから作成してください。",
+    "runbook": "ランブック",
+    "runbookUrl": "ランブック URL",
+    "runbookUrlTooltip": "このアラートが開くすべての呼び出しに表示されるため、対応者は修正手順から始められます。",
     "lockedTeamFallback": "ロックされたチーム",
     "oncallTeamAtFireTime": "所有権から",
     "oncallTeamFromRules": "このアラートにはチームが設定されていないため、担当者は発火する行の識別ディメンションから導出されます。それらは発火するまで不明です。",
@@ -15398,7 +15729,12 @@
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
       "open": "セキュリティで編集"
-    }
+    },
+    "noAlertsThisFolder": "このフォルダーにアラートはありません",
+    "noAlertsThisFolderDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、フィルターをクリアしてここにアラートを追加してください。",
+    "noAlertsThisFolderAddDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、ここにアラートを追加してください。",
+    "searchAllFoldersAction": "すべてのフォルダーを検索",
+    "tileNoAlerts": "ここにはカウントするアラートがありません"
   },
   "alert_dependencies": {
     "actionOpen": "開く",
@@ -19120,7 +19456,7 @@
     "drillDownShowSpans": "スパンを表示"
   },
   "aiToolset": {
-    "header": "AI ツールセット",
+    "header": "@:{'brand.autobot'} ツールセット",
     "name": "名前",
     "nameRequired": "名前が必要です",
     "nameInvalid": "小文字、数字、単一のハイフンのみ使用できます。先頭と末尾には使用できません（例: search-prod）",
@@ -19246,7 +19582,7 @@
     "regionOnly": "このリージョンのみ",
     "regionOnlyHint": "このツールセットを他のリージョンにコピーしたり、他のリージョンの変更を取り込んだりしないでください",
     "resync": "AI 設定を再同期",
-    "resyncMessage": "この組織の AI ツールセットと最近の削除を他のリージョンに再度送信しますか？他のリージョンにまだ存在するものが削除されることはありません。",
+    "resyncMessage": "この組織の @:{'brand.autobot'} ツールセットと最近の削除を他のリージョンに再度送信しますか？他のリージョンにまだ存在するものが削除されることはありません。",
     "resynced": "他のリージョンに {count} 件の更新を送信しました",
     "resyncFailed": "AI 設定を再同期できませんでした",
     "skillContent": "スキル定義 (マークダウン)",
@@ -22762,7 +23098,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * クエリは可視化でサポートされていません。",
-      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。"
+      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。",
+      "histogramQueryUnavailable": "このチャートはまだ追加できません。ログに切り替えて検索を実行してから、可視化から追加してください。"
     },
     "buildQueryPage": {
       "validationErrors": "いくつかのエラーがあります。修正して再試行してください。",
@@ -25113,8 +25450,8 @@
       "scoreConfigs": "オンライン評価 — スコア構成",
       "actions": "アクション",
       "llmProviders": "LLM プロバイダー",
-      "aiToolsets": "AI ツールセット",
-      "aiMemory": "AI メモリ",
+      "aiToolsets": "@:{'brand.autobot'} ツールセット",
+      "aiMemory": "@:{'brand.autobot'} メモリ",
       "orgManagement": "組織管理",
       "userManagement": "ユーザー管理",
       "rumErrors": "RUM — エラートラッキング",
@@ -29403,6 +29740,7 @@
     "firingHistory": "最近の発火",
     "firingHistoryNone": "以前の発火はありません",
     "neverAcknowledged": "一度も対応されていません",
+    "notAcknowledgedYet": "まだ確認応答されていません",
     "age": "経過時間",
     "openedAt": "発生日時",
     "timeline": "タイムライン",
@@ -29559,7 +29897,6 @@
     "removeStep": "ステップを削除",
     "channels": "チャネル",
     "policySaved": "ポリシーが保存されました",
-    "verdictTitle": "@:{'brand.autobot'} の判定",
     "reportTitle": "@:{'brand.autobot'} が見つけた内容",
     "l0P1Lead": "アラートを即時送信。",
     "l0P1Desc": "AI分析は並行して実行され、重要な呼び出しが遅延することはありません。",
@@ -29856,7 +30193,7 @@
     "bulkResolveConfirm": "{count} 件の呼び出しを解決しますか？各レコードをクローズし、それ以上のエスカレーションを停止します。",
     "bulkResolveTitle": "選択した呼び出しを解決",
     "retry": "再試行",
-    "listTruncatedNoTotal": "最初の {count} 件を表示しています — さらに存在します。フィルターを絞り込んで残りを表示してください。",
+    "listTruncatedNoTotal": "最初の {count} 件の呼び出しを読み込みました — さらに存在します。フィルターを絞り込むと残りを確認できます。",
     "liveRefreshPaused": "行が選択されている間、ライブ更新は一時停止されます。",
     "snooze15m": "15分",
     "snooze30m": "30分",
@@ -30370,7 +30707,7 @@
     "allSchedules": "すべてのスケジュール",
     "section_ringing": "呼び出し中",
     "section_snoozed": "スヌーズ中",
-    "section_handled": "対応中",
+    "section_handled": "確認応答済み",
     "section_resolved": "解決済み",
     "sectionHint_ringing": "誰も対応していません — まだ呼び出し中です",
     "sectionHint_ringingRouted": "誰も確認応答していません — そのうち {count} 件はまだ呼び出し中です | 誰も確認応答していません — そのうち {count} 件はまだ呼び出し中です",
@@ -30402,6 +30739,74 @@
     "rungLostTimes": "失敗 ×{count}",
     "routingDetails": "ルーティング詳細",
     "whatFired": "発火元",
+    "overviewAiRunning": "@:{'brand.autobot'} is investigating · started {ago} ago",
+    "overviewAiOff": "この呼び出しの AI 分析はありません",
+    "overviewConfidence": "信頼度 {level}",
+    "overviewEvidence": "根拠: {source}",
+    "overviewFalsePage": "誤った呼び出しの可能性",
+    "overviewNextStep": "次のステップ",
+    "overviewFullReport": "完全なレポート",
+    "overviewRulePromql": "{stream} の値が {op} {value}",
+    "overviewRuleGroups": "{stream} の {condition}",
+    "overviewRuleGroupsPer": "{stream} の {per} あたりの {condition}",
+    "overviewRuleRows": "{stream} で一致する行が {op} {value} | {stream} で一致する行が {op} {value}",
+    "overviewRuleGeneric": "{stream} の {condition}",
+    "overviewEvery": "{every} ごと",
+    "overviewEveryOver": "{over} にわたって {every} ごと",
+    "overviewOpenLogs": "ログで開く",
+    "overviewOpenMetrics": "メトリクスで開く",
+    "overviewRunbook": "ランブック",
+    "overviewCopyRunbook": "ランブックのリンクをコピー",
+    "overviewAddRunbook": "ランブックを追加",
+    "overviewEditAlert": "アラートを編集",
+    "overviewSqlQuery": "SQL クエリ",
+    "overviewPromqlQuery": "PromQL クエリ",
+    "overviewAlertGone": "アラートは削除されました",
+    "overviewNoise": "直近 {count} 回の発火: 確認応答されたことはなく · 毎回自然に解消されています",
+    "overviewSeriesCrossed": "{total} 件の系列のうち {crossed} 件が {op} {value} を超えました",
+    "overviewSeriesRows": "一致した行",
+    "overviewSeriesGroupsMet": "条件を満たしたグループ",
+    "overviewSeriesWorst": "{expr} · 最悪のグループ",
+    "overviewNoRows": "{window} に一致する行はありません",
+    "overviewNoRowsLastMatch": "{window} に一致する行はありません · 最後の一致は {when}",
+    "overviewNoSeries": "{window} のデータはありません",
+    "overviewTuneAlert": "アラートを調整",
+    "overviewLastTime": "最後に発火した日時",
+    "overviewOpenThatPage": "その呼び出しを開く",
+    "overviewAllCauses": "過去の原因すべて",
+    "overviewMore": "もっと見る",
+    "overviewLess": "折りたたむ",
+    "recordedNobodyPaged": "記録済み · 誰も呼び出されていません",
+    "statOpenFor": "未解決の期間",
+    "routingShowLabels": "ラベル ({count})",
+    "routingShowDetails": "詳細",
+    "tabActivityCount": "アクティビティ · {count}",
+    "reportOngoingWhenWritten": "作成時点で継続中",
+    "reportResolvedWhenWritten": "作成時点で解決済み",
+    "reportStatusWhenWritten": "レポート作成時点の状態です。現在の状態はページヘッダーに表示されます",
+    "reportAtTime": "レポート作成時点",
+    "reportDataLoss": "データ損失",
+    "reportSlaBreach": "SLA 違反",
+    "reportImpact": "影響",
+    "reportResolution": "解決",
+    "reportDoNow": "今すぐ対応",
+    "reportLater": "後で",
+    "reportEvidence": "エビデンス",
+    "reportDetails": "詳細",
+    "reportAnswer": "回答",
+    "reportSections": "レポートセクション",
+    "reportSubjectSummary": "対象の概要",
+    "reportImpactAssessment": "影響評価",
+    "reportSkipped": "スキップ: {names}",
+    "reportNoneFound": "見つかりません: {names}",
+    "reportEvidenceRef": "エビデンス {n}",
+    "reportEvidence_dependencies": "依存関係",
+    "reportEvidence_traces": "トレース",
+    "reportEvidence_logs": "ログ",
+    "reportEvidence_metrics": "メトリクス",
+    "reportEvidence_changes": "変更",
+    "reportEvidence_factors": "寄与要因",
+    "reportEvidence_earlierFaults": "以前の障害",
     "alertId": "アラートID",
     "responseSubtitle": "{team} · {opened} に発生",
     "onCallNowCount": "オンコールチーム ({count})",
@@ -31225,7 +31630,9 @@
         "analyzed": "分析完了",
         "analysisFailed": "分析停止",
         "by": "{user} による",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完了 · {count} 回の実行 | 分析完了 · {count} 回の実行",
+        "runsFirstLast": "最初: {first}、最後: {last}"
       },
       "unfold": {
         "back": "データを再送信中",
@@ -31265,7 +31672,8 @@
         "irregular": "{stream} は変動が大きすぎて通常の水準を定められません。",
         "noData": "AutoObserve には {stream} の履歴がまだないため、通常の水準はありません。",
         "approximate": "通常の水準は概算です。履歴の一部が欠けています。"
-      }
+      },
+      "copyId": "ID をコピー"
     }
   },
   "autoobserveLive": {
@@ -31435,7 +31843,8 @@
         "alertNotifyFailedNoCounts": "{monitor} が発火し、通知が失敗しました。",
         "alertStreamGone": "{monitor} はストリームが存在しないため失敗し続けています",
         "alertFieldGone": "{monitor} は使用するフィールドが存在しないため失敗し続けています",
-        "other": "このページではまだ表示できないものを検出しました"
+        "other": "このページではまだ表示できないものを検出しました",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31450,7 +31859,7 @@
       "neverFired": "未発火",
       "lastFired": "最終発火 {time}",
       "accept": "採用",
-      "dismiss": "却下…",
+      "dismiss": "閉じる",
       "accepted": "このプレビューで採用しました。何も送信されていません",
       "dismissed": "このプレビューで却下しました。何も送信されていません",
       "loading": "提案を読み込み中",
@@ -34443,7 +34852,7 @@
     "actions": {
       "openInLogs": "ログで開く",
       "openInCalibration": "アラートキャリブレーションで開く",
-      "dismiss": "非表示…"
+      "dismiss": "閉じる"
     },
     "note": {
       "reviewQuery": "アラートエディターをクエリの箇所で開きます。保存するまで何も保存されません。",
@@ -34743,7 +35152,7 @@
       "openInCalibration": "アラートキャリブレーションで開く",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "管理者に問い合わせる",
-      "dismiss": "非表示…",
+      "dismiss": "閉じる",
       "markIntendedReport": "意図したレポートとしてマーク",
       "reviewAndMarkIntendedReports": "レポートを確認して意図したものとしてマーク",
       "undo": "元に戻す",
@@ -35796,6 +36205,7 @@
     "offline": "オフラインです。最近のアクセスは表示できます。",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
+    "askAutobot": "@:{'brand.autobot'} に質問: {question}",
     "globalShortcut": "グローバル検索を開く",
     "trigger": "検索またはジャンプ…",
     "allTypes": "すべて",
@@ -35876,6 +36286,7 @@
       "worked": "成功",
       "noChange": "変更なし",
       "cantFix": "これらの MCP では修正できません",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました",
       "notNeeded": "不要",
       "worse": "悪化",
       "declined": "拒否",
@@ -35889,8 +36300,7 @@
       "done": "完了",
       "held": "保留",
       "notRun": "未実行",
-      "superseded": "置き換え済み",
-      "plansRefused": "プランは OpenObserve のチェックに失敗しました"
+      "superseded": "置き換え済み"
     },
     "subtitle": "やりたいことを入力してください。調査し、変更前に承認を求め、実行してチェックします。",
     "tabs": {
@@ -35920,10 +36330,11 @@
     "connectionPicker": {
       "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
       "docs": "ツールセットの仕組み",
+      "addToolset": "ツールセットを追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
-      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › AI ツールセット で追加してください。"
+      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › @:{'brand.autobot'} ツールセット で追加してください。"
     },
     "runs": {
       "regionNote": "実行と保存された AutoResolve は、作成されたリージョンに属します。",
@@ -36017,17 +36428,17 @@
         "refusedReason": "前回のプランが拒否された理由: {reason}",
         "causeFound": "エージェントが特定した原因: {cause}",
         "unreachableNext": "次:",
-        "checkToolsets": "AI ツールセットで MCP を確認",
+        "checkToolsets": "@:{'brand.autobot'} ツールセットで MCP を確認",
         "startNew": "新しい実行を開始"
       },
       "timeline": {
         "title": "タイムライン",
         "planned": "エージェントが計画を提案しました",
+        "plannedNoOption": "エージェントは変更を提案しませんでした",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
-        "attemptEnded": "終了: {result}",
-        "plannedNoOption": "エージェントは変更を提案しませんでした"
+        "attemptEnded": "終了: {result}"
       },
       "evidence": {
         "started": "{name} が開始",
@@ -36326,6 +36737,7 @@
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "{product}です。アラート、インシデント、エラーの急増を、ログ、トレース、メトリクスから原因までたどることができます。",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
     "cards": {
       "whyAlertFired": {
@@ -36373,6 +36785,8 @@
       "undoUnconfirmed": "元に戻す操作は送信されましたが、結果を確認できませんでした。",
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
+      "undoneCreate": "元に戻しました · {name} を削除しました",
+      "undoneMark": "元に戻しました",
       "you": "あなた"
     },
     "announce": {
@@ -36523,8 +36937,19 @@
         "tool": "{tool} では常に"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "実行後",
+        "disabled": "無効",
+        "enabled": "有効",
+        "gone": "{org} の全員から削除されます。元に戻せません",
+        "goneNoOrg": "全員から削除されます。元に戻せません",
+        "now": "現在",
+        "object": "{entity} {name}",
+        "what": "対象"
+      },
       "verb": {
         "create": "{entity} を作成",
+        "delete": "{entity} を削除",
         "pause": "{entity} を一時停止",
         "resume": "{entity} を再開",
         "update": "{entity} を更新"
@@ -36661,9 +37086,10 @@
     },
     "claim": {
       "name": "根拠 {n}、{step}",
-      "notAvailable": "このビューでは根拠を利用できません",
-      "citation": "引用 {n}、クエリ {n}、{rows}",
-      "range": "引用 {from} から {to}"
+      "sourceName": "出典 {n}: {title}",
+      "sourceRange": "出典 {from}〜{to}",
+      "sources": "出典",
+      "sourcesCount": "出典（{count}）"
     },
     "client": {
       "copyManually": "コピーできませんでした。テキストを選択してコピーしてください。",
@@ -36692,7 +37118,9 @@
           "dashboards": "ダッシュボード",
           "pipelines": "パイプライン",
           "streams": "ストリーム",
-          "agents": "エージェント"
+          "agents": "エージェント",
+          "page": "このページ",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "アラート",
@@ -36745,6 +37173,8 @@
       "followUpAt": "追加で質問 · {'@'} でコンテキストを追加",
       "queued": "{count} 件キュー済み",
       "promptCap": "メッセージの上限に達しました · {max} 文字",
+      "promptCount": "{count} / {max} 文字",
+      "promptOver": "{over} 文字超過しています。短くしてから送信してください。 | {over} 文字超過しています。短くしてから送信してください。",
       "queuedEdit": "編集",
       "steerPlaceholder": "この実行を誘導",
       "strip": {
@@ -36765,8 +37195,11 @@
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
         "runningQueues": "回答を実行中 · Enter でキューに追加",
-        "escToStop": "停止するには Esc を再度押してください"
+        "escToStop": "停止するには Esc を再度押してください",
+        "editing": "メッセージ {n} を編集中"
       },
+      "editHelper": "メッセージ {n} を編集中です。送信すると新しいメッセージとして追加され、キャンセルすると下書きに戻ります。",
+      "queueLabel": "メッセージをキューに追加",
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
       "queue": {
@@ -37000,6 +37433,7 @@
       "addLogRow": "ログ行をチャットに追加",
       "addPanel": "パネルをチャットに追加",
       "addPreviewRow": "プレビュー行をチャットに追加",
+      "addQuery": "クエリをチャットに追加",
       "addRecord": "ログ行をチャットに追加",
       "addSeries": "シリーズをチャットに追加",
       "addSpan": "スパンをチャットに追加",
@@ -37052,6 +37486,7 @@
       "title": {
         "dependency": "依存関係 · {name}",
         "emptyResult": "結果なし · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "取り込みを設定",
         "setUpTracing": "トレースを設定"
       },
@@ -37494,7 +37929,7 @@
       "announceFailed": "回答に失敗しました: {title}。",
       "announceNeedsYou": "{product} が対応を求めています: {title}。",
       "announceReady": "回答の準備ができました: {title}。",
-      "announceWorkingElsewhere": "別のタブで回答中: {title}。",
+      "announceWorkingElsewhere": "別のセッションで回答中: {title}。",
       "answeringName": "{product}、回答中",
       "answeringNameOpen": "{product}、回答中、開いています",
       "enterpriseName": "{product}、Enterprise および Cloud の機能",
@@ -37571,7 +38006,7 @@
       "deleted": "チャットを削除しました",
       "details": "詳細",
       "download": "ダウンロード",
-      "exportMarkdown": "Markdown をエクスポート",
+      "downloadAs": "{format} をダウンロード",
       "downloadAll": "すべてをダウンロード",
       "downloadFailed": "ダウンロードを作成できませんでした",
       "downloaded": "ダウンロードしました",
@@ -37771,6 +38206,7 @@
       "firstVersion": "これは最初のバージョンです",
       "imageRemoved": "外部サイトの画像は削除されました",
       "latestVersion": "これは最新バージョンです",
+      "loadingAnswer": "回答を読み込み中",
       "meta": "{who} · {time}",
       "more": "その他の操作",
       "nextVersion": "次のバージョン",
@@ -37778,6 +38214,8 @@
       "openImage": "画像 {name} を開く",
       "previousVersion": "前のバージョン",
       "regenerate": "再生成",
+      "showLess": "表示を減らす",
+      "showMore": "さらに表示",
       "tableName": "テーブル",
       "versionName": "バージョン {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37794,7 +38232,18 @@
       "branchTitle": "{title} の分岐",
       "branchedFrom": "分岐元",
       "branchFailed": "このチャットを分岐できませんでした",
-      "newTag": "新規"
+      "newTag": "新規",
+      "helpful": "役に立った",
+      "notHelpful": "役に立たなかった",
+      "notHelpfulBecause": "役に立たなかった: {reason}",
+      "whatWentWrong": "何が問題でしたか?",
+      "feedbackFailed": "フィードバックを保存できませんでした。もう一度お試しください。",
+      "feedbackReason": {
+        "wrongData": "データが間違っている",
+        "wrongQuery": "クエリが間違っている",
+        "tooSlow": "遅すぎる",
+        "other": "その他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +38316,8 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +38395,7 @@
       "managerTitle": "共有リンク",
       "never": "なし",
       "noStoredMessages": "このチャットには保存されたメッセージがないため、共有できません。",
+      "turnedOffForOrg": "組織でこの種類のリンクがオフになっています。",
       "notSavedBlocked": "このチャットの最新の回答が保存されていないため、まだ共有できません。",
       "nothingToShare": "先にメッセージを送信してください",
       "offline": "オフラインです",
@@ -38047,8 +38498,8 @@
       "updated": "新しいメッセージで更新されました"
     },
     "shell": {
-      "answeringElsewhere": "別のタブで回答中",
-      "answeringElsewherePolling": "別のタブで引き続き回答中",
+      "answeringElsewhere": "別のセッションで回答中",
+      "answeringElsewherePolling": "引き続き別のセッションで回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38209,7 +38660,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",
@@ -38217,7 +38678,6 @@
       "reviewLabel": "レビュー"
     },
     "thread": {
-      "delete": "チャットを削除",
       "download": "ダウンロード",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38225,13 +38685,14 @@
       "historyUnavailable": "履歴を利用できません",
       "keepsAnswering": "「{title}」は応答を続けています",
       "loadToContinue": "続行するにはチャットを読み込んでください",
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く",
       "newAnnounce": "新しいチャット",
       "newChat": "新規チャット",
       "alreadyNew": "このチャットはすでに新規です",
       "windowsFull": "新しいチャットを開始するにはチャットを閉じてください",
       "newChatTitle": "新規チャット",
       "notSaved": "未保存",
-      "pin": "ピン留め",
       "rename": "名前を変更",
       "renameFailed": "チャットの名前を変更できませんでした",
       "renameLabel": "チャットタイトル",
@@ -38240,7 +38701,6 @@
       "thisChat": "このチャット",
       "renaming": "名前を変更中…",
       "titleCounter": "{count}/200",
-      "unpin": "ピン留めを解除",
       "allChats": "すべてのチャット",
       "moreChats": "他 {count} 件",
       "noOtherChats": "他のチャットはまだありません",
@@ -38257,8 +38717,6 @@
         "newChat": "新しいチャット",
         "openAs": "開く形式"
       },
-      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く",
       "copyForAgent": "コーディングエージェント用にコピー",
       "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
@@ -38361,7 +38819,7 @@
       "done": "完了",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "別のタブで回答中",
+      "elsewhere": "別のセッションで回答中",
       "messageRestored": "メッセージを復元しました",
       "moreRunning": "{label} と他 {count} 件",
       "noResponse": "{n} 秒間応答がありません",
@@ -38399,7 +38857,8 @@
       "dataAge": "{age}前のデータ",
       "rerun": "再実行",
       "stoppedAfter": "{n} ステップで停止、不完全 | {n} ステップで停止、不完全",
-      "stoppedIncomplete": "停止、不完全"
+      "stoppedIncomplete": "停止、不完全",
+      "stoppedElsewhere": "別のセッションで停止"
     },
     "voice": {
       "allowTitle": "マイクを許可",
@@ -38453,6 +38912,7 @@
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
+        "recentChatName": "{title}、{detail}",
         "askEmpty": "質問を入力するか、画像を添付して質問してください",
         "askInWindow": "フローティングウィンドウで質問"
       },
@@ -38657,6 +39117,7 @@
       "summary": "要約プロンプト",
       "full": "会話全体",
       "generating": "要約を生成中…",
+      "preparing": "会話を準備中…",
       "partial": "{total} 件中最新 {used} 件のターンを要約しました",
       "partialCut": "最新のターンの一部を要約しました。全体を含めるには長すぎます",
       "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
@@ -38685,7 +39146,8 @@
       "incident": "インシデント",
       "details": "詳細",
       "repeated": "×{count}",
-      "repeatedName": "{count} 回連続"
+      "repeatedName": "{count} 回連続",
+      "noSteps": "この回答にはステップがありません"
     }
   },
   "llmObservability": {
@@ -38721,14 +39183,14 @@
   "aiMemory": {
     "searchMemories": "メモリを検索",
     "searchPending": "変更を検索",
-    "header": "AI メモリ",
+    "header": "@:{'brand.autobot'} メモリ",
     "subtitle": "@:{'brand.autobot'} がすべてのチャットとインシデント分析で読み取るノート",
     "notes": "ノート",
     "historyTitle": "履歴 · {name}",
     "pendingTitle": "保留中の変更",
     "orgMemory": "組織メモリ",
     "yourNotes": "あなたのメモ",
-    "openPage": "AI メモリを開く",
+    "openPage": "@:{'brand.autobot'} メモリを開く",
     "rev": "リビジョン {rev}",
     "savedAt": "保存済み",
     "orgDescription": "この組織の全員が共有します。AI はすべてのチャットでこれを読みます。",
@@ -38791,7 +39253,7 @@
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
-    "loadFailed": "AI メモリを読み込めませんでした",
+    "loadFailed": "@:{'brand.autobot'} メモリを読み込めませんでした",
     "changeAdd": "{section} に追加: {text}",
     "changeReplace": "\"{old}\" を \"{new}\" に置き換え",
     "changeRemove": "\"{old}\" を削除",
@@ -39387,7 +39849,7 @@
     "revokeAll": "すべての接続を取り消す",
     "revokeAllOk": "すべて取り消す",
     "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
-    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アクセストークンとユーザー自身のサインイン済みセッションは引き続き機能します。",
+    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アプリのトークンは即座に使用できなくなりますが、サービスアカウントのトークンとユーザー自身のサインインセッションは引き続き有効です。",
     "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
     "myApps": {
       "menuItem": "接続済みアプリ",
@@ -39431,7 +39893,7 @@
     },
     "policy": {
       "mcpAccess": "MCP アクセス",
-      "mcpAccessOff": "オフ: この組織では、接続済みのアプリとアクセストークンが MCP で機能しなくなります。ユーザー自身のサインイン済みセッションは引き続き機能します。",
+      "mcpAccessOff": "オフ: この組織では、接続済みアプリとサービスアカウントのトークンが MCP で使用できなくなります。ユーザー自身のサインインセッションは引き続き有効です。",
       "mcpAccessIsOff": "この組織では MCP がオフになっています。",
       "localApps": "ユーザーのコンピューター上のアプリ",
       "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",

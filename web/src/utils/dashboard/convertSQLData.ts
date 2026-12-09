@@ -52,7 +52,8 @@ import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
-import { breakdownValueLabel } from "./sqlProcessData";
+import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
+import { hasTopLevelOrderBy } from "./sqlOrderBy";
 import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
 import {
   TRELLIS_VALUE_LABEL_ROW_PX,
@@ -766,12 +767,35 @@ export const convertMultiSQLData = async (
       xData.forEach((v: any) => mergedXAxisSet.add(v));
     });
 
-    // Horizontal charts keep query 1's row order, which can be its ORDER BY stack-total order.
-    const mergedXAxis = isHorizontal
-      ? Array.from(mergedXAxisSet)
-      : Array.from(mergedXAxisSet).sort((a: any, b: any) =>
-          typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
-        );
+    // Categories keep query 1's ORDER BY order; without one they sort, and time buckets always sort.
+    const unionXAxis = Array.from(mergedXAxisSet);
+    const firstQuerySql =
+      metadata?.queries?.[0]?.query ??
+      panelSchema.queries?.[metadata?.queries?.[0]?.panelQueryIndex ?? 0]?.query;
+    // A NULL or "" bucket must not hide that the rest of the axis is time.
+    const emptyBucketLabels = [categoryAxisLabel(null), categoryAxisLabel("")];
+    const isEmptyBucket = (v: unknown) =>
+      v === null || v === undefined || v === "" || emptyBucketLabels.includes(v as string);
+    const filledXAxis = unionXAxis.filter((v: unknown) => !isEmptyBucket(v));
+    const isTimeAxis =
+      !isHorizontal &&
+      filledXAxis.length > 0 &&
+      (isTimeSeries(filledXAxis) || isTimeStamp(filledXAxis, null));
+    const mergedXAxis = isTimeAxis
+      ? [
+          ...filledXAxis.sort((a: any, b: any) =>
+            typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+          ),
+          ...unionXAxis.filter(isEmptyBucket),
+        ]
+      : isHorizontal || hasTopLevelOrderBy(String(firstQuerySql ?? ""))
+        ? unionXAxis
+        : [
+            ...filledXAxis.sort((a: any, b: any) =>
+              typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+            ),
+            ...unionXAxis.filter(isEmptyBucket),
+          ];
 
     // Optimization: skip reindexing if merged === original Q1 xAxis
     const q1Unchanged =

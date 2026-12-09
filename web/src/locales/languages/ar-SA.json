@@ -217,10 +217,10 @@
       "actionDesc": "اكتب إشعارًا وجدوله"
     },
     "noAiToolsets": {
-      "title": "لا توجد مجموعات أدوات ذكاء اصطناعي حتى الآن",
-      "description": "تربط مجموعات أدوات الذكاء الاصطناعي مؤسستك بقدرات الذكاء الاصطناعي الخارجية.",
+      "title": "لا توجد مجموعات أدوات @:{'brand.autobot'} حتى الآن",
+      "description": "تربط مجموعات أدوات @:{'brand.autobot'} مؤسستك بقدرات الذكاء الاصطناعي الخارجية.",
       "action": "مجموعة أدوات جديدة",
-      "actionDesc": "إضافة مجموعة أدوات ذكاء اصطناعي"
+      "actionDesc": "إضافة مجموعة أدوات @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "لا يوجد مزودو LLM مكوّنون",
@@ -509,7 +509,7 @@
       "enrichmentTables": "جداول الإثراء",
       "cipherKeys": "مفاتيح التشفير",
       "announcementBanners": "لافتات الإعلانات",
-      "aiToolsets": "مجموعات أدوات الذكاء الاصطناعي",
+      "aiToolsets": "مجموعات أدوات @:{'brand.autobot'}",
       "llmProviders": "مزودو LLM",
       "sourceMaps": "خرائط المصدر",
       "backfillJobs": "مهام التعبئة الخلفية",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "لا توجد MCPs يمكنك استخدامها",
-      "aiToolsets": "لا توجد مجموعات أدوات ذكاء اصطناعي يمكنك استخدامها",
+      "aiToolsets": "لا توجد مجموعات أدوات @:{'brand.autobot'} يمكنك استخدامها",
       "askAdmin": "اطلب من أحد المسؤولين منحك حق الوصول في IAM › الأدوار."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "التجربة",
         "dashboard_settings": "لوحة المعلومات",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -2140,7 +2140,7 @@
     "synthetic": "المراقبة الاصطناعية",
     "experience": "الخبرة",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "الموثوقية",
     "onCall": "المناوبة",
     "response": "الاستجابة",
@@ -4182,7 +4182,7 @@
           "note": "تتبع وإدارة الحوادث بكفاءة"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "عمليات SRE الآلية والرؤى"
         },
         "ai_assistant": {
@@ -8199,7 +8199,315 @@
     "redfishTroubleCertA": "لدى جهاز BMC شهادة موقّعة ذاتيًا. أعد التشغيل بخيار الشهادة الموقّعة ذاتيًا (أو insecure_skip_verify في ملف الأجهزة)، أو أضف CA الخاص بجهاز BMC إلى مخزن الثقة لدى المجمّع.",
     "redfishTroubleTimeoutQ": "انتهت مهلة جهاز BMC أو رفض الاتصال",
     "redfishTroubleTimeoutA": "تحقق من إمكانية الوصول إلى عنوان جهاز BMC من المجمّع، ومن السماح بـ HTTPS (المنفذ 443 ما لم تحدد غيره) بينهما.",
-    "redfishUninstallLabel": "إزالة مجمّع Redfish"
+    "redfishUninstallLabel": "إزالة مجمّع Redfish",
+    "vmwareTagline": "مقاييس CPU والذاكرة ومخازن البيانات والأجهزة الافتراضية من vCenter Server أو مضيف ESXi مستقل، بالإضافة إلى syslog ESXi الاختياري، تُجمع باستخدام OpenTelemetry Collector.",
+    "vmwareRuntime": "Linux أو Docker أو Kubernetes",
+    "vmwareDashboardBadge": "لوحة معلومات vSphere",
+    "vmwareInstallTitle": "ثبّت مُجمِّع vSphere",
+    "vmwareInstallDesc": "اختر مكان تشغيل المُجمِّع، وأدخل عنوان vCenter ومستخدمًا **للقراءة فقط**، ثم شغِّل **الأمر الواحد** الذي يُنشئه. يطلب الأمر كلمة المرور.",
+    "vmwareVcenterLabel": "عنوان vCenter",
+    "vmwareVcenterHelp": "خادم vCenter أو مضيف ESXi مستقل، مثال: https://vcenter.example.com. لا يوفر مضيف ESXi المستقل مقاييس الكتلة أو vSAN.",
+    "vmwareUsernameLabel": "اسم المستخدم",
+    "vmwareUsernameHelp": "مستخدم لديه الدور المدمج للقراءة فقط على خادم vCenter والكتلة وكل ما يندرج تحتها.",
+    "vmwareLoginRequired": "أدخل عنوان vCenter واسم المستخدم لعرض الأمر.",
+    "vmwareVerifiedVariant": "شهادة موثوقة",
+    "vmwareSelfSignedVariant": "شهادة موقعة ذاتيًا",
+    "vmwareSelfSignedNote": "يتخطى التحقق من شهادة TLS الخاصة بـ vCenter، لذا يذهب تسجيل الدخول إلى أي جهة تستجيب على ذلك العنوان. استخدمه فقط على شبكة تثق بها.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "يثبّت المُجمِّع 0.166.0 كخدمة `openobserve-vmware` ويستمع إلى syslog الخاص بـ ESXi على منفذ TCP 1514؛ استخدم `--syslog-port` لتغيير المنفذ أو `--no-syslog` لإيقاف ذلك. لجهة إصدار شهادات (CA) خاصة، أضف `--ca-file <path>`. لتخطي مطالبة كلمة المرور، صدّر `VCENTER_PASSWORD` وشغّل `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`.",
+    "vmwareDockerInstallNote": "يشغّل المُجمِّع 0.166.0 كحاوية `openobserve-vmware` ويستمع إلى syslog الخاص بـ ESXi على منفذ TCP 1514؛ استخدم `--syslog-port` لتغيير المنفذ أو `--no-syslog` لإيقاف ذلك. لجهة إصدار شهادات (CA) خاصة، أضف `--ca-file <path>`. لتخطي مطالبة كلمة المرور، صدّر `VCENTER_PASSWORD` أولًا.",
+    "vmwareK8sInstallNote": "يطبّق المُجمِّع 0.166.0 على مساحة الأسماء `openobserve-vmware`. شغّله في طرفية: يطلب الأمر كلمة المرور، أو يقرأ `VCENTER_PASSWORD` إذا صدّرتها أولًا. تُحذف الإعدادات المُنشأة بمجرد أن يخزّنها السر.",
+    "vmwareManualHint": "تفضل كتابة إعدادات المُجمِّع بنفسك؟ استخدم إعداد [اليدوي](#manual) بدلًا من ذلك.",
+    "vmwareConfigTitle": "اكتب إعدادات المُجمِّع",
+    "vmwareConfigDesc": "احفظ هذا باسم `config.yaml`. عيّن عنوان vCenter ومستخدمًا لديه دور **للقراءة فقط** على خادم vCenter والكتلة وكل ما يندرج تحتها.",
+    "vmwareConfigNote": "يتطلب المُجمِّع 0.166.0 أو أحدث: تسجّل الإصدارات الأقدم الدخول مرة أخرى عند كل عملية سحب عندما يكون لدى المستخدم الدور المدمج للقراءة فقط، ما يؤدي إلى تسريب جلسات vCenter. يتم التحقق من الشهادات افتراضيًا؛ لشهادة موقعة ذاتيًا، عيّن `insecure_skip_verify: true`، أو وجّه `ca_file` إلى جهة إصدار الشهادات (CA) الخاصة بك. أزل مستقبل `syslog` ومسار معالجة السجلات إذا كنت لا تمرر syslog الخاص بـ ESXi.",
+    "vmwareRunDesc": "ابدأ المُجمِّع باستخدام الإعدادات من الخطوة السابقة. تأتي كلمة المرور من `VCENTER_PASSWORD`، وليس من الملف مطلقًا.",
+    "vmwareRunNote": "إدخال كلمة المرور عند المطالبة يبقيها خارج سجل shell.",
+    "vmwareSyslogTitle": "أعد توجيه syslog الخاص بـ ESXi (اختياري)",
+    "vmwareSyslogDesc": "شغّل هذه الأوامر على كل مضيف ESXi لإرسال سجلاته إلى منفذ syslog الخاص بالمُجمِّع. استبدل `<collector>` بعنوان المُجمِّع، وغيّر `1514` إذا عيّنت منفذًا آخر (يتطلب ذلك ESXi 8.0 U2b أو أحدث). يستبدل `--loghost` قائمة المضيف بأكملها لمضيفي السجلات البعيدين، لذا شغّل `esxcli system syslog config get` أولًا ومرّر الأهداف الموجودة وهذا الهدف معًا، مفصولة بفواصل.",
+    "vmwareSyslogNote": "يتطلب إخراج RFC 5424 الإصدار ESXi 8.0 أو أحدث؛ لا يرسل ESXi 7 سوى RFC 3164. تجنّب UDP، لأن ESXi يحدّ رسائل syslog عبر UDP عند 480 بايت. تصل السجلات إلى تدفق `vmware_syslog`.",
+    "vmwareVerifyDesc": "تصل المقاييس المستطلعة كتدفقات `vcenter_*` بعد أول عملية جمع. عند وصولها نضيف لوحة معلومات **VMware vSphere** إلى مجلدك الافتراضي.",
+    "vmwareVerifyNote": "تحتاج بعض مقاييس القرص إلى مستوى إحصاءات أعلى في vCenter: زمن استجابة قرص المضيف (المستوى 2 للمتوسط، والمستوى 3 للحد الأقصى)، وإنتاجية قرص المضيف (المستوى 4)، ومتوسط زمن استجابة قرص الجهاز الافتراضي وإنتاجيته (المستوى 2).",
+    "pillVmwareHostCpu": "CPU المضيف",
+    "pillVmwareHostMemory": "ذاكرة المضيف",
+    "pillVmwareVmCpu": "CPU الجهاز الافتراضي",
+    "pillVmwareVmMemory": "ذاكرة الجهاز الافتراضي",
+    "pillVmwareDatastores": "مخازن البيانات",
+    "vmwareOpenDashboard": "افتح لوحة معلومات vSphere",
+    "vmwareFixTitle": "تحقق من سجل المُجمِّع",
+    "vmwareFixBody": "يذكر السجل فشل تسجيل الدخول إلى vCenter، وخطأ التحقق من TLS، وعنوانًا غير قابل للوصول، وأي خطأ في الإرسال إلى OpenObserve.",
+    "vmwareTroubleAuthQ": "يذكر السجل \"Cannot complete login\"",
+    "vmwareTroubleAuthA": "اسم المستخدم أو كلمة المرور غير صحيحين، أو يفتقر المستخدم إلى دور القراءة فقط على خادم vCenter. استخدم اسم المستخدم الكامل، بما في ذلك النطاق.",
+    "vmwareTroubleCertQ": "يذكر السجل \"certificate signed by unknown authority\"",
+    "vmwareTroubleCertA": "لدى vCenter شهادة موقعة ذاتيًا. أعد التشغيل باستخدام خيار الشهادة الموقعة ذاتيًا، أو وثِق بجهة إصدار الشهادات (CA) الخاصة بك عبر `--ca-file` (`ca_file` في الإعدادات).",
+    "vmwareTroubleSessionsQ": "يعرض vCenter جلسات كثيرة من المُجمِّع",
+    "vmwareTroubleSessionsA": "تسجّل المُجمِّعات الأقدم من 0.166.0 الدخول مرة أخرى عند كل عملية سحب عندما يكون لدى المستخدم الدور المدمج للقراءة فقط. قم بالترقية إلى 0.166.0 أو أحدث.",
+    "vmwareTroubleDiskQ": "بعض مقاييس القرص مفقودة",
+    "vmwareTroubleDiskA": "تحتاج إلى مستوى إحصاءات أعلى في vCenter: متوسط زمن استجابة قرص المضيف (المستوى 2) والحد الأقصى (المستوى 3)، وإنتاجية قرص المضيف (المستوى 4)، ومتوسط زمن استجابة قرص الجهاز الافتراضي وإنتاجيته (المستوى 2).",
+    "vmwareTroubleSyslogQ": "لا تصل أي سجلات ESXi",
+    "vmwareTroubleSyslogA": "تحقق من أن المضيف يستطيع الوصول إلى منفذ syslog عبر TCP الخاص بالمُجمِّع، وأن قاعدة جدار الحماية ممكّنة عبر `esxcli network firewall ruleset set -r syslog -e true`. لا يرسل ESXi 7 سوى RFC 3164؛ استخدم ESXi 8.0 أو أحدث.",
+    "vmwareUninstallLabel": "أزل مُجمِّع vSphere"
+  },
+  "cicdSources": {
+    "shared": {
+      "tokenNote": "أنشئ رمز استيعاب واحدًا للمؤسسة لهذا المصدر (مصادر البيانات، إدارة الرموز) واختره في محدد الرموز. كل مقتطف في هذه البطاقة يستخدمه. يمكن لرمز الاستيعاب كتابة البيانات لكن لا يمكنه قراءتها.",
+      "passcodeNote": "هذه البطاقة تستخدم رمز المرور الشخصي الخاص بك، وكل مقتطف عليها يخزّن رمز المرور هذا. لا يمكن إبطاله لهذا المصدر وحده، لأن تدويره يعطّل كل شيء آخر يستخدمه. أنشئ رمز استيعاب للمؤسسة ضمن إدارة الرموز واختره في محدد الرموز قبل نسخ أي شيء.",
+      "runCollectorNote": "يستمع المجمع على المنفذ {port}. اجعله قابلًا للوصول عبر HTTPS من الأداة التي ترسل خطاف الويب.",
+      "runBinaryLabel": "Linux وmacOS",
+      "runWindowsLabel": "Windows",
+      "runDockerLabel": "Docker",
+      "annotateTitle": "أضف تعليقات توضيحية إلى البودات حتى يجمع المجمع بياناتها.",
+      "annotateDesc": "يجمع مجمع Kubernetes الخاص بـ OpenObserve بيانات كل بود يحمل التعليق `prometheus.io/scrape: \"true\"` (مهمة مخطط Helm `prometheus-autodiscovery`). يضيف هذا التعديل التعليقات التوضيحية إلى قالب البود، لذا تُعاد البودات إلى التشغيل مرة واحدة.",
+      "annotateNote": "يتطلب مجمع Kubernetes الخاص بـ OpenObserve. إذا لم يكن لديك بعد، فقم بإعداده أولًا من مصادر البيانات، الموصى به، Kubernetes. إذا كانت أداة GitOps تدير أحمال العمل هذه، فضع التعليقات التوضيحية في مصدرها أيضًا، وإلا فستزيلها المزامنة التالية.",
+      "checkTitle": "تحقق من أن البودات تحمل تعليقات scrape.",
+      "checkDesc": "تضيف ملفات التعريف الأصلية بالفعل `prometheus.io/scrape` و`prometheus.io/port` إلى قالب البود، لذا يجمع مجمع Kubernetes الخاص بـ OpenObserve بيانات هذه البودات دون أي تغيير. تأكد من أن التعليقات التوضيحية لا تزال موجودة.",
+      "checkNote": "يتطلب مجمع Kubernetes الخاص بـ OpenObserve. إذا لم يكن لديك بعد، فقم بإعداده أولًا من مصادر البيانات، الموصى به، Kubernetes. إذا أزلت التعليقات التوضيحية من ملفات التعريف، فأعد إضافتها."
+    },
+    "jenkins": {
+      "tagline": "تتبعات عمليات البناء، وسجلات Jenkins ومسارات المعالجة، والمقاييس من إضافة Jenkins OpenTelemetry.",
+      "installTitle": "ثبّت إضافة OpenTelemetry",
+      "installDesc": "في Jenkins، افتح **إدارة Jenkins > الإضافات > الإضافات المتاحة**، وابحث عن `OpenTelemetry`، ثم ثبّتها وأعد تشغيل Jenkins إذا طُلب منك ذلك. تم اختبار الإعدادات أدناه مع الإضافة 3.1605.v37c3e29857e5، والتي تتطلب Jenkins 2.516.3 أو أحدث.",
+      "configureTitle": "وجّه الإضافة إلى OpenObserve",
+      "configureDesc": "في **إدارة Jenkins > النظام**، افتح قسم **OpenTelemetry** واملأ هذه الحقول، أو حمّل الإعدادات نفسها باستخدام إضافة Configuration as Code، ضمن `unclassified`. تصل عمليات البناء كتتبعات في تدفق `jenkins`. يصل كل مقياس في تدفقه الخاص، مثل `ci_pipeline_run_completed`.",
+      "configureNote": "أبقِ المصادقة على No Authentication: إذ تعيّن ميزة Header Authentication في الإضافة الترويسة العامة، التي تستبدلها ترويسات كل إشارة أدناه، لذا لا تضيف شيئًا هنا. الرمز في الترويسات مُرمّز بنسبة مئوية لأن Java SDK الخاص بالإضافة يفك ترميزه، لذا الصقه كما هو مطبوع. إنه موجود بنص صريح في التكوين العام لـ Jenkins، حيث يمكن لكل مسؤول Jenkins قراءته، وترسل الإضافة هذا التكوين، بما فيه الرمز، إلى كل وكيل بناء. ترسل الإضافة أيضًا سجلات Jenkins الخاصة إلى تدفق سجلات `jenkins`، وتُبقي الخاصية الأخيرة امتدادات طلبات الويب الخاصة بـ Jenkins خارج التتبعات.",
+      "logsTitle": "اختياري: إرسال سجلات وحدة تحكم مسار المعالجة",
+      "logsDesc": "أضف هذين السطرين إلى خصائص التكوين من الخطوة أعلاه واحفظ. تصبح مخرجات وحدة تحكم البناء سجلات في تدفق سجلات `jenkins`، مرتبطة بتتبعه. تُبقي `otel.logs.mirror_to_disk` نسخة محلية من سجل البناء، لذا تستمر وحدة تحكم Jenkins في عرض المخرجات.",
+      "logsNote": "ترسل الوكلاء هذه السجلات بنفسها، لذا يجب أن يتمكن كل وكيل من الوصول إلى OpenObserve. يمكن لكل من يستطيع قراءة تدفق سجلات `jenkins` قراءة هذه المخرجات، بما في ذلك الأسرار التي لا يحجبها Jenkins.",
+      "verifyDesc": "شغّل أي مهمة مسار معالجة. يتحول الفحص أدناه إلى الأخضر عندما يصل امتداد إلى تدفق تتبعات `jenkins`. البناء هو تتبع يحمل امتداده الجذري اسم `BUILD` متبوعًا باسم المهمة، مع امتدادات `Phase:` و`Stage:` و`Agent` والخطوات تحته وسمات `ci.pipeline.*`. لا يفحص السجلات أو المقاييس.",
+      "troubleTracesQ": "لا توجد تتبعات في `jenkins`",
+      "troubleTracesA": "شغّل عملية بناء واتركها تكتمل: يُرسل امتداد `BUILD` عند انتهاء البناء. تحقق من أن نقطة نهاية OTLP تنتهي بـ `/api/<org>` وأن Jenkins يستطيع الوصول إلى OpenObserve، وأنك حفظت خصائص التكوين. ضمن **إدارة Jenkins > سجل النظام**، ابحث عن تحذيرات `Failed to export`.",
+      "troubleAuthQ": "يسجّل Jenkins خطأ 401",
+      "troubleAuthA": "لا تطابق ترويسة `Authorization` أي رمز في هذه المؤسسة. انسخ الخصائص من هذه البطاقة كما هي مطبوعة، بما في ذلك `%20` و`%2F` و`%3D`، وأبقِ المصادقة على No Authentication.",
+      "troubleConsoleQ": "لا تعرض وحدة تحكم Jenkins أي مخرجات للبناء",
+      "troubleConsoleA": "أضف `otel.logs.mirror_to_disk=true` إلى خصائص التكوين، أو أزل `otel.logs.exporter=otlp`. بدون المرآة لا يحتفظ Jenkins بأي نسخة محلية من سجل البناء، لذا لا يوجد لدى وحدة التحكم ما تعرضه."
+    },
+    "github": {
+      "tagline": "تتبعات سير العمل والمهام والخطوات، وسجلات المهام، ومقاييس المستودعات من GitHub Actions.",
+      "configureDesc": "يكتب ملف `config.yaml`. استبدل `<WEBHOOK_SECRET>` بسلسلة عشوائية واحتفظ بها لخطاف ويب GitHub. تصل التتبعات في تدفق `github`.",
+      "configureNote": "يحتاج المستقبِل إلى إدخال `scrapers` حتى للتتبعات فقط، لذا اترك `placeholder` كما هو. مستقبِل GitHub في مرحلة ألفا. أعطِ الخطوات في المهمة أسماء فريدة، وإلا فستتشارك امتداداتها معرّفًا واحدًا.",
+      "webhookTitle": "أرسل أحداث سير العمل إلى المجمع",
+      "webhookDesc": "في GitHub، افتح المستودع أو المؤسسة، ثم **الإعدادات > خطافات الويب > إضافة خطاف ويب**. اضبط **عنوان URL للحِمل** على عنوان URL هذا، مع وضع مضيف HTTPS العام الخاص بالمجمع مكان `<COLLECTOR_HOST>`، و**نوع المحتوى** على `application/json` و**السر** على السلسلة العشوائية نفسها. اختر **اسمح لي بتحديد أحداث فردية**، وحدد **مهام سير العمل** و**تشغيلات سير العمل**، ثم أضف خطاف الويب.",
+      "webhookNote": "يجب أن يكون المجمع قابلًا للوصول من GitHub عبر HTTPS. يصل التشغيل ومهامه وخطواته وزمن قائمة الانتظار كامتدادات في تدفق `github` بمجرد اكتمالها.",
+      "metricsTitle": "اختياري: إضافة مقاييس المستودعات",
+      "metricsDesc": "يستبدل `config.yaml` بملف يجمع أيضًا مقاييس المستودعات `vcs.*`. استبدل `<GITHUB_ORG>` بالمؤسسة أو المستخدم المطلوب جمع بياناته و`<GITHUB_PAT>` برمز وصول شخصي، إضافة إلى `<WEBHOOK_SECRET>` كما في السابق، ثم أعد تشغيل المجمع.",
+      "metricsNote": "أنشئ الرمز للمؤسسة أو المستخدم المالك للمستودعات، مع إذن قراءة عليها. من دون ذلك، يتوفر عدد المستودعات فقط. يصل كل مقياس إلى تدفقه الخاص `vcs_*`، الذي لا يفحصه الفحص أدناه.",
+      "secretsTitle": "اختياري: إضافة أسرار سجلات المهام",
+      "secretsDesc": "شغّل هذا في نسخة مستنسخة من المستودع باستخدام GitHub CLI. يخزّن اسم مستخدم OpenObserve ومفتاحه كأسرار للمستودع هما `OPENOBSERVE_USERNAME` و`OPENOBSERVE_KEY`.",
+      "actionTitle": "اختياري: إرسال سجلات المهام باستخدام الإجراء",
+      "actionDesc": "ادمج هذه المهمة في قسم `jobs:` في سير عمل، واذكر كل مهمة تريد سجلاتها في `needs`. ينشر الإجراء سجلات مهام التشغيل إلى تدفق `githubactions`، الذي تقرأه حزمة بدء GitHub.",
+      "actionNote": "هذا إجراء مجتمعي، وليس جزءًا من OpenObserve. ترسل `if: always()` سجلات التشغيلات الفاشلة أيضًا، وتتيح `actions: read` للمهمة قراءتها. لا تحصل طلبات السحب من الشوكات على أسرار، لذا يفشل الرفع هناك. الإجراء مثبّت على إيداع معيّن: راجع إيداعًا أحدث قبل تغييره. يقرأ الصفحة الأولى من مهام التشغيل، والمهام المنتهية فقط.",
+      "verifyDesc": "شغّل سير عمل قصيرًا في مستودع لديه خطاف الويب. يتحول الفحص أدناه إلى الأخضر عندما يصل تتبع إلى تدفق تتبعات `github`. لا يفحص سجلات المهام (`githubactions`) أو مقاييس المستودعات (`vcs_*`).",
+      "troubleTracesQ": "لا توجد تتبعات في `github`",
+      "troubleTracesA": "افتح خطاف الويب في GitHub، ثم **عمليات التسليم الأخيرة**. يعني خطأ الاتصال أن GitHub لا يستطيع الوصول إلى المجمع عبر HTTPS: افتح `https://<COLLECTOR_HOST>/health`. تعني استجابة 400 أن المجمع رفض التسليم، غالبًا لأن السر يختلف عن `secret` في `config.yaml`. لا تظهر التتبعات إلا بعد اكتمال التشغيل.",
+      "troubleMetricsQ": "لا توجد تدفقات `vcs_*`",
+      "troubleMetricsA": "يقرأ جامع البيانات GitHub كل 5 دقائق. تحقق من أن `github_org` يشير إلى مؤسسة أو مستخدم يستطيع الرمز قراءته، وأن الرمز لديه صلاحية قراءة مستودعاته.",
+      "troubleLogsQ": "لا توجد سجلات في `githubactions`",
+      "troubleLogsA": "افتح المهمة `send_logs_to_openobserve` في GitHub Actions واقرأ سجلها. يعني تعذّر قراءة سجلات التشغيل أن المهمة تفتقد `actions: read`. تعني الاستجابة 401 أن السرّين لا يطابقان بيانات الاعتماد في هذه البطاقة."
+    },
+    "gitlab": {
+      "tagline": "تتبعات مسارات المعالجة، وأحداث المهام وعمليات النشر وطلبات الدمج من GitLab CI.",
+      "webhookTitle": "إرسال أحداث المهمة والنشر وطلب الدمج",
+      "webhookDesc": "في GitLab، افتح مشروعك أو مجموعتك، ثم **الإعدادات > Webhooks > إضافة Webhook جديد**. الصق URL، وأضف الترويسة ضمن **الترويسات المخصصة** (GitLab 17.0 أو أحدث)، واترك **الرمز السري** فارغًا. حدّد **أحداث المهام** و**أحداث النشر** و**أحداث طلبات الدمج**، ثم اختر **إضافة Webhook**. يُسجَّل كل حدث كسجل واحد في تدفق `gitlab_events`.",
+      "installTitle": "اختياري: تثبيت OpenTelemetry Collector لتتبعات مسار المعالجة",
+      "installDesc": "تحتاج تتبعات مسار المعالجة إلى جامع مزوّد بمستقبِل GitLab، وهو موجود في إصدار Contrib فقط. تخطَّ هذه الخطوة والخطوات الثلاث التالية إذا كانت الأحداث أعلاه كافية.",
+      "configureDesc": "يكتب `config.yaml`. استبدل `<WEBHOOK_SECRET>` بسلسلة عشوائية واحتفظ بها لـ Webhook GitLab. تصل التتبعات إلى تدفق `gitlab`.",
+      "configureNote": "مستقبِل GitLab في مرحلة ألفا. تصل التتبعات عند انتهاء مسار المعالجة الخاص بها، ولا ترتبط مسارات المعالجة الفرعية بمسارها الرئيسي: يصبح كل منها تتبعًا مستقلًا.",
+      "pipelineTitle": "إرسال أحداث مسار المعالجة إلى الجامع",
+      "pipelineDesc": "في GitLab، أضف Webhook ثانيًا بهذا URL، مع استبدال `<COLLECTOR_HOST>` بمضيف HTTPS العام الخاص بالجامع. اضبط **الرمز السري** على السلسلة العشوائية نفسها، وحدّد **أحداث مسار المعالجة** فقط، واترك **رمز التوقيع** دون تعيين.",
+      "pipelineNote": "استخدم الرمز السري العادي. يتحقق المستقبِل من ترويسة `X-Gitlab-Token` فقط، لذا يتجاهل رمز التوقيع المضاف في GitLab 19.0. يرسل GitLab السر كنص عادي، لذلك يجب أن يكون الجامع متاحًا عبر HTTPS.",
+      "verifyDesc": "شغّل مهمة أو افتح طلب دمج في المشروع. يتحول الفحص أدناه إلى الأخضر عندما يصل حدث إلى تدفق السجلات `gitlab_events`. لا يتحقق من تتبعات مسار المعالجة: ابحث في تدفق التتبعات `gitlab` بعد انتهاء مسار المعالجة.",
+      "troubleEventsQ": "لا توجد أحداث في `gitlab_events`",
+      "troubleEventsA": "افتح Webhook في GitLab وتحقق من **الأحداث الأخيرة**. تعني الاستجابة 401 أن الترويسة أو الرمز غير صحيح. يعطّل GitLab الـ Webhook بعد تكرار الإخفاقات: أصلح السبب، ثم أرسل طلب اختبار لإعادة تفعيله. في GitLab المُستضاف ذاتيًا، تُحظر عناوين OpenObserve أو الجامع الموجودة على شبكة خاصة ما لم يسمح مسؤول بالطلبات إلى الشبكة المحلية.",
+      "troubleTracesQ": "لا توجد تتبعات في `gitlab`",
+      "troubleTracesA": "افتح `https://<COLLECTOR_HOST>/health` للتأكد من أن GitLab يستطيع الوصول إلى الجامع. تحقق من أن الرمز السري للـ Webhook يطابق `secret` في `config.yaml` وأن **أحداث مسار المعالجة** محددة. لا يظهر التتبع إلا بعد انتهاء مسار المعالجة الخاص به."
+    },
+    "circleci": {
+      "tagline": "تتبعات مسار المعالجة وسير العمل والمهمة والخطوة من CircleCI.",
+      "exporterTitle": "إضافة مصدّر OpenTelemetry في CircleCI",
+      "exporterDesc": "يعمل هذا على CircleCI cloud فقط، وليس CircleCI Server، ويجب أن تكون مسؤول مؤسسة. في CircleCI، افتح مؤسستك، ثم Org، ثم OpenTelemetry Configuration، وانقر `Add exporter`. اضبط البروتوكول على `http`، والصق نقطة النهاية، وأضف الترويستين، واترك `Use insecure connection` معطّلًا، ثم احفظ. أدخل نقطة النهاية الكاملة مع `/v1/traces`: يستخدم CircleCI المسار الذي تدخله كما هو.",
+      "apiTitle": "أو أنشئ المصدّر عبر API",
+      "apiDesc": "المصدّر نفسه عبر CircleCI API، وهي تجريبية وتسمح بخمسة مصدّرات لكل مؤسسة. استبدل العنصرين النائبين برمز API الشخصي الخاص بك في CircleCI ومعرّف مؤسستك.",
+      "verifyDesc": "شغّل مسار معالجة في CircleCI. تصل امتدادات مسار المعالجة وسير العمل والمهام والخطوات إلى تدفق التتبعات `circleci`، وكلها تحمل `service.name` مضبوطًا على `CircleCI Pipelines`. يتحول الفحص أدناه إلى الأخضر عندما يصل أي امتداد إلى ذلك التدفق، وليس تشغيلًا محددًا. لا يتحقق من سجلات المهام أو المقاييس.",
+      "verifyNote": "يصدّر CircleCI التتبعات فقط: لا سجلات ولا مقاييس. تبدأ السمات بـ `cicd.` أو `vcs.` أو `com.circleci.`.",
+      "fixTitle": "تحقق من المصدّر في CircleCI",
+      "fixBody": "اسرد مصدّراتك. يظهر المصدّر الذي لا يستطيع CircleCI استخدامه مشكلته تحت `issues`.",
+      "troubleNoSpansQ": "لا تصل امتدادات",
+      "troubleNoSpansA": "احفظ المصدّر، ثم شغّل مسار معالجة جديدًا. تحقق من وجود المصدّر وعدم وجود `issues` لديه، ومن أن مسؤول مؤسسة أنشأه. إذا كان OpenObserve يقيّد الوصول حسب IP، فاسمح بنطاقات خدمة CircleCI الأساسية (`dig core.knownips.circleci.com A +short`).",
+      "troubleEndpointQ": "تفشل الامتدادات بالاستجابة 404",
+      "troubleEndpointA": "يجب أن تكون نقطة النهاية هي URL الكامل المنتهي بـ `/v1/traces`. يضيف CircleCI مسارًا فقط عندما تدخل مضيفًا ومنفذًا مجرّدين، لذا يُستدعى URL بدون المسار كما هو مكتوب.",
+      "troubleAuthQ": "تفشل الامتدادات بالاستجابة 401",
+      "troubleAuthA": "تحقق من أن ترويسة `Authorization` هي `Basic` متبوعة بالرمز من هذه البطاقة، وأن الرمز هو رمز استيعاب لهذه المؤسسة. أدخل قيم الترويسات كنص عادي، وليس بترميز URL."
+    },
+    "buildkite": {
+      "tagline": "تتبعات المهام وسجلات المهام ومقاييس قائمة الانتظار من Buildkite.",
+      "environmentTitle": "ضبط بيئة OTLP لوكيل Buildkite",
+      "environmentDesc": "اضبط هذه المتغيرات في بيئة كل عملية `buildkite-agent`، على سبيل المثال في `EnvironmentFile` الخاص بـ systemd أو في بيئة الحاوية. لا تضعها في سطر `Environment=` في systemd، لأنه يقرأ `%20` كمحدد. البروتوكول `http/protobuf` مطلوب لأن الوكيل يستخدم gRPC افتراضيًا. تحمل كل من التتبعات وسجلات المهام ترويسة `Authorization` و`stream-name` الخاص به، وكلاهما يذهب إلى التدفق `buildkite`. يمرّر الوكيل بيئته إلى كل مهمة، بما في ذلك عمليات بناء طلبات الدمج من الشوكات، لذا يمكن لأي نص برمجي للمهمة قراءة هذا الرمز. لإبقائه خارج المهام، استخدم إعداد الجامع ضمن إبقاء الرمز خارج بيئات المهام.",
+      "enableTitle": "تفعيل التتبع وتصدير سجلات المهام",
+      "enableDesc": "أضف هذه العلامات إلى أمر بدء الوكيل؛ في خدمة systemd، غيّر `ExecStart` الخاص بها أو ملف الإعدادات وأعد تشغيلها. يتطلب تصدير سجلات المهام الوكيل الإصدار v3.135.0 أو أحدث. يحتوي الأمر على العلامتين معًا، لذا احذف العلامة التي لا تريدها: يرسل التتبع تتبعات المهام إلى تدفق التتبعات `buildkite`، ويرسل تصدير سجلات المهام سجلًا واحدًا لكل سطر إخراج إلى تدفق السجلات `buildkite`.",
+      "enableNote": "لكل علامة أيضًا مفتاح في ملف الإعدادات بالاسم نفسه في `buildkite-agent.cfg`. يُصدَّر إخراج المهمة كاملًا: يخفي Buildkite فقط القيم التي يعرف أنها أسرار، لذا يصل أي شيء آخر يطبعه البناء إلى OpenObserve.",
+      "agentV4Label": "الوكيل v4",
+      "agentV3Label": "الوكيل v3",
+      "enableV4Note": "التتبع: `--opentelemetry-tracing`، أو مفتاح الإعدادات `opentelemetry-tracing=true`، أو `BUILDKITE_OPENTELEMETRY_TRACING=true`. سجلات المهام: `--job-logs-otlp`، أو مفتاح الإعدادات `job-logs-otlp=true`، أو `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "enableV3Note": "التتبع: `--tracing-backend=opentelemetry`، أو مفتاح الإعدادات `tracing-backend=\"opentelemetry\"`، أو `BUILDKITE_TRACING_BACKEND=opentelemetry`. تتطلب سجلات المهام الوكيل الإصدار v3.135.0 أو أحدث: `--job-logs-otlp`، أو مفتاح الإعدادات `job-logs-otlp=true`، أو `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "metricsTitle": "اختياري: إرسال مقاييس قائمة الانتظار والوكيل",
+      "metricsDesc": "شغّل `buildkite-agent-metrics` مع خلفيته OpenTelemetry على مضيف خارج مهام البناء لديك. يتطلب `buildkite-agent-metrics` الإصدار v5.10.0 أو أحدث. استبدل الرمز برمز تسجيل وكيل Buildkite. تصل المقاييس كمقاييس `buildkite_*`.",
+      "metricsNote": "ترسل هذه الأداة أيضًا تتبعاتها الخاصة إلى نقطة النهاية نفسها. بدون ترويسة `stream-name`، تصل إلى تدفق التتبعات `default`.",
+      "verifyDesc": "شغّل عملية بناء على وكيل بدأته مع التتبع. تصبح كل مهمة تتبعًا في تدفق التتبعات `buildkite`، مع امتدادات فرعية مثل `checkout` و`command` و`artifacts`. يتحول الفحص أدناه إلى الأخضر عندما يصل أي امتداد إلى ذلك التدفق، وليس مهمة محددة. لا يتحقق من سجلات المهام أو المقاييس.",
+      "verifyNote": "تصل سجلات المهام إلى تدفق السجلات `buildkite`، والمقاييس إلى مقاييس `buildkite_*`. لا تتوفر Webhooks الخاصة بـ Buildkite لأنها لا تستطيع إرسال ترويسة `Authorization`.",
+      "collectorLabel": "إبقاء الرمز خارج بيئات المهام",
+      "collectorDesc": "شغّل OpenTelemetry Collector Contrib الذي يحمل الرمز، وامنح الوكلاء فقط `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318` و`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`، بدون ترويسات. احفظ هذا باسم `config.yaml` وابدأه باستخدام `otelcol-contrib --config ./config.yaml`. يقبل الجامع البيانات دون مصادقة، لذا يمكن لأي مهمة تستطيع الوصول إليه كتابة بيانات التليمترية. أبقِه على شبكة خاصة، أو على مضيف منفصل عن المهام، لأن ملف الإعدادات الموجود بجوار المهام يمكن للمهام قراءته.",
+      "fixTitle": "تحقق من الوكيل",
+      "fixBody": "تأكد من إصدار الوكيل واقرأ سجل بدء تشغيله بحثًا عن أخطاء المصدّر.",
+      "troubleNoSpansQ": "لا تصل تتبعات",
+      "troubleNoSpansA": "تحقق من أن الوكيل بدأ بعلامة التتبع الخاصة بإصداره الرئيسي، وأن المتغيرات موجودة في بيئة عملية الوكيل نفسها، وليس في shell لديك فقط. تحقق من أن `OTEL_EXPORTER_OTLP_PROTOCOL` هو `http/protobuf`.",
+      "troubleNoLogsQ": "تصل التتبعات لكن سجلات المهمة لا تصل",
+      "troubleNoLogsA": "تصدير سجلات المهمة هو خيار منفصل، `--job-logs-otlp`، ويحتاج إلى الوكيل v3.135.0 أو أحدث. تذهب السجلات إلى تدفق السجلات `buildkite`، الذي لا يفحصه الفحص أعلاه.",
+      "troubleAuthQ": "يسجّل الوكيل استجابة 401",
+      "troubleAuthA": "تحقق من أن كل متغير ترويسة للتتبعات والسجلات يحمل `Authorization=Basic%20` متبوعًا بالرمز المميز و`stream-name` الخاص به. يحل المتغير الخاص بالإشارة محل المتغير العام، لذا يجب أن يحمل كل منهما كليهما."
+    },
+    "azureDevops": {
+      "tagline": "أحداث البناء وتشغيل مسار المعالجة والموافقة ونشر الإصدار من Azure DevOps.",
+      "subscriptionTitle": "إضافة اشتراك خطافات الويب",
+      "subscriptionDesc": "في مشروعك، افتح إعدادات المشروع، ثم خطافات الخدمة، ثم إنشاء اشتراك، واختر خطافات الويب. اختر الحدث، ثم في شاشة الإجراء الصق عنوان URL، وأضف سطر الترويسة ضمن ترويسات HTTP، واضبط تفاصيل المورد على الإرسال إلى الكل، ثم اختر اختبار وإنهاء. تصل الأحداث إلى تدفق السجلات `azure_devops_events`.",
+      "eventsTitle": "كرّر لكل حدث",
+      "eventsDesc": "يرسل Azure DevOps نوع حدث واحدًا لكل اشتراك، لذا أنشئ اشتراكًا واحدًا لكل حدث أدناه. يعرض كل سطر اسم الحدث في شاشة المشغّل، ثم معرّف الحدث الخاص به.",
+      "eventsNote": "تنتمي الاشتراكات إلى مشروع واحد، لذا كرّرها في كل مشروع تريد رؤيته. يوجد الحدث Run job state changed فقط في Azure DevOps Services. استخدم عنوان HTTPS، لأن الترويسة تحمل الرمز المميز. يمكن لأي شخص يستطيع فتح اشتراك قراءة ترويسات HTTP الخاصة به.",
+      "scriptTitle": "أو أنشئ الاشتراكات باستخدام برنامج نصي",
+      "scriptDesc": "يستدعي هذا واجهة Service Hooks REST API مرة واحدة لكل حدث، بنفس عنوان URL والترويسة كما أعلاه، ويتوقف عند أول فشل. املأ مؤسسة Azure DevOps لديك، ومعرّف المشروع، ورمز وصول شخصي. تعني `resourceDetailsToSend` الفارغة اختيار الكل.",
+      "scriptNote": "يحتاج رمز الوصول الشخصي إلى نطاق تقبله واجهة Create subscription API، مثل Build (read)، ويجب أن يُسمح لمالكه بإدارة خطافات الخدمة في المشروع (مسؤولو المشروع مسموح لهم افتراضيًا). أبطِل الرمز المميز بعد إنشاء الاشتراكات. إذا توقف البرنامج النصي، فتحقق من خطافات الخدمة بحثًا عن الاشتراكات التي أنشأها بالفعل قبل تشغيله مرة أخرى.",
+      "verifyDesc": "شغّل مسار المعالجة في المشروع، أو اختر اختبار في شاشة الإجراء الخاصة بالاشتراك. يتحول الفحص أدناه إلى الأخضر عندما يصل حدث إلى تدفق السجلات `azure_devops_events`.",
+      "verifyNote": "يفحص هذا تدفق السجلات `azure_devops_events` فقط. ينجح بمجرد أن يسلّم اشتراك واحد، لذا تحقق من كل نوع حدث على حدة في سجل الاشتراك الخاص به.",
+      "troubleHistoryQ": "لا يظهر تدفق azure_devops_events",
+      "troubleHistoryA": "في إعدادات المشروع، خطافات الخدمة، اختر الاشتراك ثم السجل. يعرض الطلب الكامل والاستجابة التي أرسلها OpenObserve لكل حدث.",
+      "troubleProbationQ": "يظهر الاشتراك بحالة ممكّن (مقيّد) أو معطّل",
+      "troubleProbationA": "ضع Azure DevOps الاشتراك تحت المراقبة أو عطّله بعد عمليات تسليم فاشلة، مثل استجابة 401 من OpenObserve، ويتجاهل الأحداث الجديدة في هذه الأثناء. تحقق من السجل لمعرفة الاستجابة، وأصلح الترويسة أو URL، ثم أعد تمكين الاشتراك.",
+      "troubleReachQ": "يفشل زر الاختبار",
+      "troubleReachA": "يجب أن يصل Azure DevOps إلى OpenObserve عبر HTTPS، ولا يمكنه الإرسال إلى localhost أو نطاقات العناوين الخاصة. إذا كان OpenObserve خلف جدار حماية أو VPN، فاسمح بالاتصالات الواردة من عناوين IP الخاصة بـ Azure DevOps."
+    },
+    "argocd": {
+      "tagline": "أحداث النشر والمزامنة والصحة ومقاييس المتحكم من Argo CD.",
+      "secretTitle": "تخزين الرمز المميز في سر الإشعارات",
+      "secretDesc": "يضيف الرمز المميز الخاص بك إلى `argocd-notifications-secret` باسم `openobserve-token`، ليبقى خارج ConfigMap. تفترض الأوامر أن Argo CD يعمل في مساحة الاسم `argocd` ويستخدم متحكم الإشعارات المدمج.",
+      "serviceTitle": "إضافة خدمة webhook والقالب",
+      "serviceDesc": "يضيف خدمة webhook باسم `openobserve` ترسل إلى تدفق `argocd_events`، وقالبًا يرسل التطبيق والمشروع والمراجعة وحالة المزامنة وحالة الصحة ومرحلة العملية والوجهة ككائن JSON واحد.",
+      "triggersTitle": "إضافة المشغّلات والاشتراك لكل تطبيق",
+      "triggersDesc": "يضيف أربعة مشغّلات تنسخ شروط مشغّلات الكتالوج `on-deployed` و`on-sync-succeeded` و`on-sync-failed` و`on-health-degraded`، ويرسل كل منها قالب `openobserve`. يغطي اشتراك افتراضي كل تطبيق، لذا لا حاجة إلى تعليقات توضيحية لكل تطبيق.",
+      "triggersNote": "ترسل مشغّلات الكتالوج قوالب كتالوج لا تحتوي على قسم webhook، لذا تعرّف هذه البطاقة قسمها الخاص. يضبط هذا المفتاح `subscriptions`: إذا كان ConfigMap لديك يحتوي عليه بالفعل، فادمج الإدخالات يدويًا.",
+      "annotateTitle": "اختياري: جمع مقاييس المتحكم",
+      "verifyDesc": "زامن تطبيقًا أو انتظر مزامنته التالية. يرسل كل مشغّل مرة واحدة على الأكثر لكل مراجعة. يتحول الفحص أدناه إلى الأخضر عندما يصل حدث إلى تدفق السجلات `argocd_events`.",
+      "verifyNote": "يفحص هذا تدفق السجلات `argocd_events` فقط. ولا يفحص مقاييس المتحكم من الخطوة الاختيارية أعلاه."
+    },
+    "argoRollouts": {
+      "tagline": "أحداث Rollout ومقاييس Rollout وتشغيلات التحليل من Argo Rollouts.",
+      "secretTitle": "تخزين الرمز المميز في سر الإشعارات",
+      "secretDesc": "يضيف الرمز المميز الخاص بك إلى `argo-rollouts-notification-secret` باسم `openobserve-token`، ليبقى خارج ConfigMap. ينشئ الأمر السر إذا كان مفقودًا، لأن مخطط Helm لا ينشئ واحدًا افتراضيًا. تفترض الأوامر أن Argo Rollouts يعمل في مساحة الاسم `argo-rollouts`.",
+      "serviceTitle": "إضافة خدمة webhook",
+      "serviceDesc": "يضيف خدمة webhook باسم `openobserve` ترسل إلى تدفق `argo_rollouts_events`. يتضمن بيان التثبيت السر لكن ليس `argo-rollouts-notification-configmap`، لذا ينشئ الأمر ConfigMap إذا كان مفقودًا.",
+      "templatesTitle": "إضافة قوالب الأحداث والمشغّلات",
+      "templatesDesc": "يرسل Argo Rollouts كل حدث فقط إلى المشغّل المسمى `on-<event>`، لذا لن يُطلق مشغّل جديد أبدًا. يعيد هذا تعريف القوالب المدمجة `rollout-completed` و`rollout-aborted` و`rollout-paused` و`analysis-run-failed` مع إضافة قسم webhook، ويحافظ على أقسامها الأخرى كما يشحنها upstream.",
+      "templatesNote": "تستبدل هذه القوالب والمشغّلات المدمجة ذات الأسماء نفسها لكل مشترك، بنفس محتوى Slack والبريد الإلكتروني. إذا غيّرت أيًا منها، فادمج تغييراتك فيها. إذا كنت تستخدم `notifications-install.yaml`، فطبّقه أولًا: تطبيقه لاحقًا يزيل قسم webhook.",
+      "subscribeTitle": "الاشتراك في الأحداث الأربعة افتراضيًا",
+      "subscribeDesc": "يضيف اشتراكًا افتراضيًا يرسل المشغّلات الأربعة إلى `openobserve`، لذا لا يحتاج أي Rollout إلى تعليق توضيحي. كل حدث هو كائن JSON واحد يتضمن الحدث وrollout ومساحة الاسم والاستراتيجية والمرحلة.",
+      "subscribeNote": "يضبط هذا المفتاح `subscriptions`: إذا كان ConfigMap لديك يحتوي عليه بالفعل، فادمج الإدخالات يدويًا. يمكن إرسال تشغيل تحليل يفشل داخل Rollout مرتين، مرة من أجل Rollout ومرة من أجل تشغيل التحليل، الذي يصل اسمه في `rollout`.",
+      "annotateTitle": "اختياري: جمع مقاييس المتحكم",
+      "verifyDesc": "ابدأ تحديث Rollout. عندما يتوقف Rollout مؤقتًا، أو يكتمل، أو يُجهض، أو يفشل تحليل. يتحول الفحص أدناه إلى الأخضر عندما يصل حدث إلى تدفق السجلات `argo_rollouts_events`.",
+      "verifyNote": "يفحص هذا تدفق السجلات `argo_rollouts_events` فقط. ولا يفحص مقاييس المتحكم من الخطوة الاختيارية أعلاه."
+    },
+    "argoWorkflows": {
+      "tagline": "أعداد سير العمل ومددها وعمق قائمة الانتظار من Argo Workflows.",
+      "metricsTitle": "تقديم مقاييس المتحكم عبر HTTP عادي",
+      "metricsDesc": "يقدّم متحكم Argo Workflows المقاييس عبر TLS افتراضيًا، ولا يقبل جمع المجمّع شهادته. يشغّل هذا المقاييس على المنفذ 9090 مع `secure: false`، في مساحة الاسم `argo`. يستبدل أمر kubectl أي `metricsConfig` قمت بتعيينه بالفعل، لذا ادمج قيمك فيه أولًا. إذا كان ConfigMap يحتوي بالفعل على مفتاح `config`، كما تفعل عمليات تثبيت Helm، فأضف `metricsConfig` داخل ذلك المفتاح (أو استخدم قيم Helm): يرفض المتحكم ConfigMap يمزج `config` بمفاتيح أخرى. **تنتقل المقاييس بعد ذلك غير مشفرة داخل العنقود.**",
+      "kubectlLabel": "kubectl",
+      "helmLabel": "قيم Helm",
+      "helmNote": "ضع هذه في ملف القيم الخاص بك وشغّل `helm upgrade` بالخيارات المعتادة. تتضمن القيم تعليقات scrape، لأن Helm يسمّي Deployment باسم الإصدار: تخطَّ أمر الخطوة التالية.",
+      "verifyTitle": "تحقق من المقاييس في OpenObserve",
+      "verifyDesc": "أرسل أي سير عمل. يتحول الفحص أدناه إلى الأخضر عند وجود تدفق مقاييس يحتوي اسمه على `argo_workflows_`، مثل `argo_workflows_total_count` (سير العمل حسب المرحلة) و`argo_workflows_queue_depth_gauge`. تصل المقاييس المخصصة المعرّفة في مواصفات سير العمل بالطريقة نفسها، تحت أسمائها الخاصة.",
+      "verifyNote": "تأتي المقاييس من عملية scrape هذه فقط. لا يتم توفير تتبعات سير العمل ودفع OTLP من المتحكم. ينجح الفحص على أي تدفق يحتوي على ذلك النص ولا يغطي المجمّع نفسه."
+    },
+    "fluxcd": {
+      "tagline": "أحداث المطابقة (reconcile) ومقاييس المتحكم من Flux CD.",
+      "secretTitle": "خزّن عنوان OpenObserve والرمز المميز في Secret",
+      "secretDesc": "شغّل هذا في العنقود الذي يشغّل Flux. استخدم عنوان HTTPS يمكن لمتحكم الإشعارات الوصول إليه. يحتفظ Secret بعنوان التدفق وسطر ترويسة `Authorization`، لذا يبقى الرمز خارج Provider. تصل أحداث Flux إلى تدفق السجلات `flux_events`.",
+      "providerTitle": "أرسل أحداث Flux إلى OpenObserve",
+      "providerDesc": "يرسل `Provider` من النوع `generic` كل حدث إلى ذلك العنوان ككائن JSON واحد. يرسل `Alert` واحد ذو `eventSeverity: info` كل حدث مطابقة، ناجحًا كان أو فاشلًا، لأنواع Flux أدناه. يتطلب Flux 2.10 أو أحدث.",
+      "providerNote": "يطابق Alert الكائنات في نطاقه (namespace) الخاص فقط، وتعني `name: '*'` كل كائن من ذلك النوع في ذلك النطاق. للكائنات في نطاقات أخرى، أضف مدخلًا يحتوي على `namespace`؛ إذا كان Flux يعمل مع `--no-cross-namespace-refs`، فيحتاج كل نطاق إلى Alert وProvider وSecret خاصين به. يحد Flux من معدل الأحداث: يسقط تكرار الحدث نفسه (الكائن والرسالة والبيانات الوصفية نفسها) لمدة خمس دقائق افتراضيًا.",
+      "verifyDesc": "اجعل Flux يطابق شيئًا ما (`flux reconcile source git flux-system`، أو ادفع إلى مستودع مراقَب). يتحول الفحص أدناه إلى الأخضر عندما يصل حدث إلى تدفق السجلات `flux_events`.",
+      "verifyNote": "يتحقق هذا من تدفق السجلات `flux_events` فقط، وليس من مقاييس المتحكم. لمقاييس المتحكم أسماء مثل `gotk_reconcile_duration_seconds_bucket` و`controller_runtime_reconcile_errors_total`. يحتاج `gotk_resource_info` إلى kube-state-metrics؛ يوضح دليل مراقبة Flux أدناه كيفية إعداده.",
+      "monitoringGuideLink": "دليل مراقبة Flux",
+      "fixTitle": "تحقق من Provider وسجل المتحكم",
+      "fixBody": "شغّل هذه في العنقود. يسجّل متحكم الإشعارات سطر failed to send notification عند كل تسليم فاشل.",
+      "troubleNoEventsQ": "لا يظهر تدفق flux_events",
+      "troubleNoEventsA": "يرسل Flux حدثًا فقط عندما تتم مطابقة كائن، وفقط للكائنات التي يحددها Alert (نطاقه الخاص ما لم تضبط `namespace`). أطلق عملية مطابقة، ثم ابحث في سجل متحكم الإشعارات عن `failed to send notification`.",
+      "troubleApiQ": "يقول kubectl apply إنه لا توجد مطابقات للنوع Provider أو Alert في الإصدار v1",
+      "troubleApiA": "إصدار Flux لديك أقدم من 2.10، وهو أول إصدار يقدّم `notification.toolkit.fluxcd.io/v1` لـ Provider وAlert. قم بترقية Flux.",
+      "troubleKindQ": "يرفض kubectl apply نوعًا ضمن eventSources",
+      "troubleKindA": "إصدار Flux لديك لا يعرف ذلك النوع بعد. `ExternalArtifact` و`ArtifactGenerator` هما الأحدث؛ احذف المدخلات التي لا يسردها إصدار Flux لديك ثم طبّق مرة أخرى.",
+      "troubleAuthQ": "يعرض سجل المتحكم رمز الحالة 401",
+      "troubleAuthA": "يحمل مفتاح `headers` في Secret رمزًا خاطئًا أو ملغى. أعد تطبيق Secret باستخدام الرمز المحدد في محدد الرموز."
+    },
+    "tekton": {
+      "tagline": "مدد وأعداد PipelineRun وTaskRun من Tekton.",
+      "verifyTitle": "تحقق من المقاييس في OpenObserve",
+      "verifyDesc": "شغّل أي PipelineRun أو TaskRun. يتحول الفحص أدناه إلى الأخضر عند وجود تدفق مقاييس يحتوي اسمه على `tekton_pipelines_controller_`، مثل `pipelinerun_total` و`pipelinerun_duration_seconds` و`pipelinerun_taskrun_duration_seconds` و`taskrun_total` و`taskrun_duration_seconds` و`running_pipelineruns` و`running_taskruns` و`taskruns_pod_latency_milliseconds`. تضيف المدرجات التكرارية `_bucket` و`_sum` و`_count`.",
+      "verifyNote": "بدءًا من Tekton v1.10.0، تُسمّى مقاييس قائمة انتظار العمل وبيئة تشغيل Go `kn_workqueue_*` و`go_*`، لذا فهي ليست تحت هذه البادئة. لا يتم توفير تتبعات المتحكم وCloudEvents. ينجح الفحص على أي تدفق يحتوي على ذلك النص."
+    },
+    "ansible": {
+      "tagline": "تتبعات تشغيل Playbook من Ansible، امتداد واحد لكل مهمة ومضيف.",
+      "quickInstallTitle": "ثبّت باستخدام السكربت",
+      "quickInstallDesc": "شغّل هذا على الجهاز الذي يشغّل `ansible-playbook`، من الدليل الذي تشغّل فيه playbooks الخاصة بك، كمستخدمك العادي (بدون `sudo`). يحتاج إلى ansible-core 2.13 أو أحدث، مثبتًا باستخدام pip أو pipx أو في بيئة افتراضية. يتحقق من المفتاح مقابل OpenObserve أولًا، ثم يثبّت حزم OpenTelemetry و`community.general` إذا كانت مفقودة، ويفعّل callback في `ansible.cfg` الذي يقرأه Ansible هناك (أو `~/.ansible.cfg`؛ تُنسخ النسخة الأصلية احتياطيًا) ويضبط `otel_service_name` والبروتوكول ضمن `[callback_opentelemetry]`، مستبدلًا القيم التي ضبطتها هناك، ويحفظ نقطة النهاية والمفتاح في `~/.config/openobserve/ansible.env`، ويضيف سطرًا يحمّله إلى ملف بدء التشغيل zsh أو bash لديك، ويشغّل playbook اختباريًا على `localhost`. إذا قرأ Ansible ملفًا لا يمكنك الكتابة فيه، يتوقف المثبّت: أضف `--config PATH` واضبط `ANSIBLE_CONFIG` على ذلك المسار. شغّله فقط في مشروع تثق به: يستخدم التشغيل التجريبي `ansible.cfg` وإضافات ذلك المشروع.",
+      "quickInstallNote": "يظهر المفتاح في سطر أوامر المثبّت، لذا يعرضه `ps` وسجل الصدفة لديك أثناء تشغيله. تُرسَل وسائط المهام ونتائجها ونص خطأ المهمة الفاشلة: `hide_task_arguments = true` و`disable_logs = true` ضمن `[callback_opentelemetry]` في `ansible.cfg` تُسقط الوسائط وأحداث النتائج، وليس نص الخطأ ذلك.",
+      "loadEnvTitle": "حمّل بيانات الاعتماد في الصدفة لديك",
+      "loadEnvDesc": "افتح صدفة جديدة، أو شغّل هذا السطر في الصدفة الحالية، حتى ترسل تشغيلات playbook الخاصة بك التتبعات. كل عملية تبدأ من تلك الصدفة ترث المفتاح بعد ذلك. يجب أن يشغّله سكربت أو مهمة cron بنفسه. في CI، أضف `--no-profile` إلى أمر التثبيت لتخطي ملف بدء التشغيل، وشغّل هذا السطر في المهمة قبل playbooks.",
+      "installTitle": "ثبّت مكتبات OpenTelemetry والمجموعة",
+      "installDesc": "شغّل هذه في بيئة Python التي تشغّل `ansible-playbook`. تستورد إضافة `community.general.opentelemetry` كلا مصدّري gRPC وHTTP، لذا تحتاج إلى حزمة `opentelemetry-exporter-otlp` رغم أن هذه البطاقة ترسل عبر HTTP. تحتاج إلى `community.general` 9.0.0 أو أحدث، الإصدار الذي أضاف إعداد بروتوكول HTTP. يحتاج أحدث إصدار إلى ansible-core 2.19 أو أحدث؛ على ansible-core أقدم، ثبّت إصدارًا أقدم، مثل `'community.general<14.0.0'` (بين علامات اقتباس، حتى لا تقرأ الصدفة `<`) لـ 2.18. إذا كانت المجموعة مثبتة بالفعل بإصدار أقدم، أضف `--upgrade`.",
+      "configureTitle": "فعّل callback في ansible.cfg",
+      "configureDesc": "احفظ هذا باسم `ansible.cfg` في الدليل الذي تشغّل منه `ansible-playbook`، أو في الملف الذي يشير إليه `ANSIBLE_CONFIG`. إذا كانت `callbacks_enabled` تسرد إضافات بالفعل، فأضف `community.general.opentelemetry` إلى تلك القائمة المفصولة بفواصل. سطر البروتوكول مطلوب لأن الإضافة تعتمد افتراضيًا على gRPC. لا يضبطه سوى هذا المفتاح أو `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`: يتم تجاهل `OTEL_EXPORTER_OTLP_PROTOCOL` العام.",
+      "configureNote": "تُرسَل وسائط المهام ونتائجها إلى OpenObserve. ضمن `[callback_opentelemetry]`، تُسقط `hide_task_arguments = true` الوسائط وتُسقط `disable_logs = true` أحداث النتائج. لا تزال تُرسَل أسماء المهام والوحدات والمضيفون والحالات ورموز الإرجاع، ويمكن أن تحمل المهمة الفاشلة رسالة الخطأ وstderr وتفاصيل الاستثناء. المهمة ذات `no_log: true` تُخفى وسائطها ونتيجتها في كلتا الحالتين.",
+      "environmentTitle": "اضبط نقطة النهاية والترويسات",
+      "environmentDesc": "لا يمكن لـ `ansible.cfg` أن يحتوي على ترويسات، لذا اضبط هذه المتغيرات حيث يعمل `ansible-playbook`. في CI، احتفظ بالترويسة في سر ونقطة النهاية في متغير. تقرؤها حزمة OpenTelemetry Python SDK وترسل كل تشغيل إلى تدفق التتبعات `ansible`. تُفصل القيمة بعد `Basic` بـ `%20`، وليس بمسافة.",
+      "environmentNote": "تحمل الترويسة الرمز الخاص بك. لا تثبّته في مستودع.",
+      "verifyDesc": "شغّل أي playbook، مثل playbook فيه مهمة `command: echo hi` على `localhost`. التشغيل التجريبي الخاص بالمثبّت هو تتبع باسم `test.yml`. يصبح كل تشغيل تتبعًا في تدفق التتبعات `ansible`. يُسمّى امتداد playbook باسم ملف playbook، مع امتداد فرعي واحد لكل مهمة ومضيف، مسمّى باسم المهمة. تصل سمات `ansible.task.*` كحقول `ansible_task_*`، ونتيجة المهمة هي حدث امتداد. يتحول الفحص أدناه إلى الأخضر عندما يصل أي امتداد إلى ذلك التدفق، وليس تشغيلًا محددًا، ويعدّ فقط الامتدادات التي بدأت في الدقائق العشر الأخيرة، لذا قد يتركه playbook الذي يستغرق وقتًا أطول منتظرًا. لا يتحقق من أن playbooks أو مضيفيك أو مهامك مغطاة.",
+      "verifyNote": "تُرسَل الامتدادات عند انتهاء التشغيل. التشغيل الذي يُقتل أو يُقاطَع قبل النهاية لا يرسل شيئًا، بينما التشغيل الذي فيه مهمة فاشلة لا يزال يرسل تتبعه، مع تمييز امتداد المهمة التي فشلت دون `ignore_errors` كخطأ.",
+      "fixTitle": "تحقق من المجموعة وcallback",
+      "fixBody": "تأكد من أن `community.general` إصدار 9.0.0 أو أحدث وأن callback يظهر في الإعدادات التي يقرؤها Ansible.",
+      "troubleNoTracesQ": "تعمل playbooks لكن لا تصل أي تتبعات",
+      "troubleNoTracesA": "اقرأ أعلى مخرجات `ansible-playbook`. تحذير بأن callback `community.general.opentelemetry` فشل في التحميل يعني عادةً أن حزم OpenTelemetry مفقودة من بيئة Python التي تشغّل Ansible؛ لا يزال playbook يعمل. تحقق من أن `callbacks_enabled` تسرد الإضافة، وأن التشغيل وصل إلى نهايته بدلًا من أن يُقتل.",
+      "troubleCfgQ": "Ansible لا يقرأ ansible.cfg",
+      "troubleCfgA": "يتجاهل Ansible ملف `ansible.cfg` في دليل قابل للكتابة من الجميع ويحذر بشأنه. اجعل الدليل قابلًا للكتابة من مالكه فقط، أو اضبط `ANSIBLE_CONFIG` على مسار الملف.",
+      "troubleAuthQ": "ينتهي التشغيل بخطأ في التصدير.",
+      "troubleAuthA": "وجود سطر `Failed to export` يذكر `code: 401` يعني أن الترويسة أو نقطة النهاية قد رُفضت. تحقق من أن `OTEL_EXPORTER_OTLP_TRACES_HEADERS` يحتوي على `Authorization=Basic%20` متبوعًا بالرمز، وأن نقطة النهاية تنتهي بـ `/v1/traces`.",
+      "uninstallLabel": "إزالة إعداد Ansible",
+      "uninstallDesc": "شغّله من الدليل الذي شغّلت منه المثبّت، وبنفس المستخدم، وأضف `--config PATH` الذي ثبّتت به، إن وُجد. يزيل callback والمفتاحين `[callback_opentelemetry]` من `ansible.cfg`، حتى لو عيّنتهما بنفسك، وملف بيانات الاعتماد وسطر ملف بدء التشغيل، مع أخذ نسخة احتياطية من كل ملف يعدّله. تبقى حزم OpenTelemetry و`community.general` مثبتة، وتحتفظ الصدفة المفتوحة بالفعل بالمتغيرات. ألغِ رمز الاستيعاب في OpenObserve إذا لم يستخدمه أي شيء آخر."
+    },
+    "terraform": {
+      "tagline": "أحداث plan وapply من عمليات تشغيل Terraform في مهمة CI الخاصة بك.",
+      "quickInstallTitle": "تثبيت الغلاف باستخدام السكربت",
+      "quickInstallDesc": "يثبّت `o2-terraform`، وهو غلاف يشغّل Terraform ويرسل أحداثه إلى تدفق السجلات `terraform`. يتحقق من المفتاح لدى OpenObserve أولًا، ثم يكتب الغلاف إلى `~/.local/bin` (`/usr/local/bin` بصلاحيات الجذر) ويكتب URL والمفتاح إلى `~/.config/openobserve/terraform.env` (الوضع 600). يحتاج إلى `terraform` و`curl` أو `wget`، ولا يحتاج إلى صلاحيات الجذر.",
+      "workstationLabel": "محطة العمل",
+      "workstationNote": "شغّله بالمستخدم الذي يشغّل Terraform. المفتاح موجود على سطر أوامر المثبّت، لذا يُظهره `ps` وسجل الصدفة لديك أثناء تشغيله. إذا لم يكن دليل bin ضمن PATH لديك، فسيخبرك المثبّت بذلك.",
+      "ciLabel": "CI",
+      "ciNote": "لصورة `hashicorp/terraform`، التي تتضمن `wget` لكن ليس `curl`. خزّن `{url}` كسر CI باسم `OPENOBSERVE_URL` والرمز كـ `OPENOBSERVE_AUTH`، ومرّر كليهما إلى المهمة كمتغيرين بهذين الاسمين. شغّل هذا في المهمة، لا أثناء بناء صورة، لأن ذلك سيخزّن الرمز في الصورة. يحفظ المثبّت المفتاح أيضًا في `~/.config/openobserve/terraform.env`: على runner يحتفظ بدليل home الخاص به بين المهام، احذف ذلك الملف في نهاية المهمة. يأخذ المثبّت المفتاح كوسيطة، لذا يكون على سطر أوامره أثناء تشغيله، وبدون `curl` يكون على سطر أوامر `wget` أيضًا، أثناء الفحص والرفع. يمكن لعمليات أخرى في الحاوية رؤية كليهما، ويعيد BusyBox `wget` إرسال الترويسة عند إعادة التوجيه؛ أضف `curl` إلى الصورة لتجنب جزء `wget`. لا تحصل طلبات السحب من forks على أسرار، لذا يتوقف المثبّت هناك.",
+      "useTitle": "تشغيل Terraform عبر الغلاف",
+      "useDesc": "استخدم `o2-terraform` حيثما شغّلت `terraform`، بالوسائط نفسها، مثل `o2-terraform apply -auto-approve` في CI. بالنسبة إلى `plan` و`apply` و`destroy` و`refresh`، يطبع سطرًا مقروءًا واحدًا لكل حدث ويرسل الأحداث عند انتهاء التشغيل، حتى عند فشله. الأوامر الأخرى، مثل `init`، تعمل دون تغيير ولا ترسل شيئًا، ورمز الخروج هو رمز Terraform. يحتاج `apply` إلى خطة محفوظة، كما هنا، أو `-auto-approve`، ويحتاج `destroy` إلى `-auto-approve`. قد تحتوي الخطة المحفوظة `tfplan` على قيم حساسة بنص واضح، لذا أبقِها خارج المخرجات.",
+      "runTitle": "تشغيل Terraform بمخرجات JSON والاحتفاظ بها",
+      "runDesc": "شغّل هذا في مهمة CI أو الصدفة لديك، بعد `terraform init`. يطبع `-json` حدث JSON واحدًا لكل سطر ويوقف المطالبات، لذا وفّر كل متغير. يحفظ `tee` كل تشغيل في ملف. يحتاج `apply -json` إلى خطة محفوظة، كما هنا، أو `-auto-approve`: فهو يطبّق دون سؤال، لذا أضف `-json` و`tee` إلى الأوامر التي يشغّلها مسار المعالجة لديك بالفعل. قد تحتوي الخطة المحفوظة `tfplan` على قيم حساسة بنص واضح، لذا أبقِها خارج المخرجات. يغطي هذا عمليات التشغيل التي ينفّذ فيها Terraform داخل مهمتك. لا يغطي عمليات التشغيل التي ينفّذها HCP Terraform أو Terraform Enterprise (الخلفية `cloud`).",
+      "shipTitle": "إرسال الملفات إلى OpenObserve، حتى عند فشل التشغيل",
+      "shipDesc": "شغّل هذا بعد Terraform، سواء نجح أو فشل. يرسل كل ملف `terraform-*.jsonl` كـ JSON مفصول بأسطر جديدة، ويصبح كل سطر سجلًا واحدًا في تدفق السجلات `terraform`. في GitHub Actions، أضفه كخطوة باستخدام `if: always()`، وإلا فلن يُرسل التشغيل الفاشل أبدًا. شغّله في مساحة عمل نظيفة: وإلا فستُرسل ملفات `terraform-*.jsonl` القديمة مرة أخرى.",
+      "shipNote": "تحتوي الأحداث على عناوين الموارد والإجراءات، ومعرّفات الموارد، ومخرجات provisioner، وقيم المخرجات غير المعلّمة كحساسة، والتشخيصات، التي قد تقتبس إعداداتك. يحمل `planned_change` عنوان المورد والإجراء، لا قيم السمات. تُرسل المخرجات الحساسة دون قيمتها. إذا تعذّر على Terraform حفظ حالته بعد عملية apply، فإنه يطبع الحالة كاملة في مخرجاته، ويُرسل ذلك أيضًا.",
+      "shellLabel": "الصدفة",
+      "githubNote": "أضف هذه الخطوة بعد خطوات Terraform في المهمة نفسها، في الدليل الذي حفظت فيه الملفات. تقرأ الرمز من سر المستودع `{secret}`، الذي تنشئه الخطوة التالية.",
+      "secretTitle": "GitHub Actions: خزّن الرمز كسر",
+      "secretDesc": "شغّل هذا في نسخة مستنسخة من المستودع باستخدام GitHub CLI. يخزّن الرمز كسر المستودع `OPENOBSERVE_TOKEN`، لذا لا يحتفظ ملف سير العمل به أبدًا.",
+      "secretNote": "لا تحصل طلبات السحب من forks على أسرار، لذا يفشل الرفع هناك.",
+      "verifyDesc": "شغّل Terraform وأرسل مخرجاته. يتحول الفحص أدناه إلى الأخضر عندما يصل سجل يحمل `type` إلى تدفق السجلات `terraform`. يحمل كل سجل `type` (مثل `planned_change` أو `change_summary` أو `apply_complete` أو `apply_errored` أو `diagnostic`)، و`_level`، و`_message`، و`_module`، و`_timestamp` هو الوقت الذي أعطاه Terraform للحدث. لا يفحص عمليات التشغيل على HCP Terraform أو Terraform Enterprise.",
+      "verifyNote": "للعثور على الإخفاقات، ابحث في التدفق عن `type = 'apply_errored'`، أو عن `_level = 'error'` لقراءة رسائل الخطأ.",
+      "troubleNoDataQ": "لا توجد سجلات في `terraform`",
+      "troubleNoDataA": "مع `o2-terraform`، اقرأ سطر `OpenObserve stream terraform` الذي يطبعه بعد التشغيل: أي تحذير هناك يوضح ما الذي حدث خطأ. في الإعداد اليدوي، شغّل أمر `curl` يدويًا واقرأ ردّه: `successful` و`failed` تعدّان الأسطر المقبولة والمرفوضة. يعني 401 أن الرمز خاطئ، أو أن سر GitHub فارغ. في GitHub Actions تحتاج الخطوة إلى `if: always()`، وطلب السحب من fork لا يحصل على أسرار. إذا كانت الملفات فارغة، فتحقق من أن كل أمر Terraform نُفّذ باستخدام `-json`.",
+      "troubleFieldsQ": "أسماء الحقول تختلف عن أسماء Terraform",
+      "troubleFieldsA": "يحوّل OpenObserve `{'@'}level` و`{'@'}message` و`{'@'}module` إلى `_level` و`_message` و`_module`، و`{'@'}timestamp` إلى `_timestamp`. تُسطّح الكائنات المتداخلة باستخدام شرطات سفلية، لذا يصبح `changes.add` هو `changes_add` ويصبح `diagnostic.summary` هو `diagnostic_summary`.",
+      "uninstallLabel": "إزالة غلاف Terraform",
+      "uninstallDesc": "يزيل `o2-terraform` و`terraform.env`، فقط إذا كتبهما المثبّت. يبقى Terraform، وتبقى النسخ الاحتياطية والبيانات الموجودة بالفعل في OpenObserve. ألغِ رمز الاستيعاب في OpenObserve إذا لم يستخدمه أي شيء آخر."
+    }
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8525,10 @@
       "keepDraft": "الاحتفاظ بالمسودة",
       "addPanelDot": "إضافة لوحة · مسودة غير محفوظة",
       "panelDot": "تغييرات غير محفوظة في هذا المتصفح",
-      "panelActionsDot": "إجراءات اللوحة · مسودة غير محفوظة",
+      "panelActionsDot": "إجراءات {title} · مسودة غير محفوظة",
       "keepFailed": "تعذّر الاحتفاظ بالمسودة لأن مساحة تخزين هذا المتصفح ممتلئة أو غير متاحة. احفظ اللوحة أو تجاهل تغييراتك.",
-      "panelMissingOnSave": "لم تعد هذه اللوحة موجودة في لوحة المعلومات. أعد تحميل لوحة المعلومات وأضفها مرة أخرى."
+      "panelMissingOnSave": "لم تعد هذه اللوحة موجودة في لوحة المعلومات. أعد تحميل لوحة المعلومات وأضفها مرة أخرى.",
+      "tabMissingOnSave": "لم يعد هذا التبويب موجودًا على لوحة المعلومات. اختر تبويبًا آخر وحاول مرة أخرى."
     },
     "sortByClear": "مسح الفرز",
     "sortByAsc": "فرز تصاعدي",
@@ -10103,6 +10412,8 @@
       "addAnnotations": "إضافة تعليقات توضيحية",
       "dependentAdhocVariableWarning": "بعض المتغيرات الديناميكية لا تطبق لأن الحقل غير موجود في تدفق الاستعلام. افتح مفتش الاستعلامات لرؤية جميع تفاصيل المتغيرات والاستعلامات التي تم تنفيذها لعرض هذه اللوحة",
       "refreshCacheReload": "تحديث ذاكرة التخزين المؤقت وإعادة التحميل",
+      "editPanel": "تعديل اللوحة",
+      "actionsFor": "إجراءات {title}",
       "exploreCreateAlert": "إنشاء تنبيه",
       "exploreAddToDashboard": "إضافة إلى لوحة المعلومات",
       "redirectingToLogs": "إعادة التوجيه إلى صفحة السجلات",
@@ -10727,12 +11038,12 @@
     "refresh": "تحديث",
     "editLayout": "تعديل التخطيط",
     "duplicate": "تكرار",
-    "deletePanel": "حذف لوحة",
-    "queryInspector": "مراقب الاستعلام",
+    "deletePanel": "حذف اللوحة",
+    "queryInspector": "فاحص الاستعلام",
     "downloadAsCSV": "تحميل CSV",
     "downloadAsJSON": "تحميل JSON",
-    "goToLogs": "اذهب إلى السجلات",
-    "moveToAnotherTab": "الانتقال إلى تبويب آخر",
+    "goToLogs": "الانتقال إلى السجلات",
+    "moveToAnotherTab": "نقل إلى علامة تبويب أخرى",
     "deletePanelTitle": "حذف لوحة",
     "deletePanelMessage": "هل أنت متأكد من أنك تريد حذف اللوحة {name}؟",
     "movePanelTitle": "نقل اللوحة إلى تبويب آخر",
@@ -10953,8 +11264,7 @@
       "openAlert": "فتح التنبيه",
       "creditsUsedUp": "تم استهلاك أرصدة الذكاء الاصطناعي، لذا لم يُرسل شيء",
       "firstRun": {
-        "title": "لا توجد بيانات بعد · أرسل أول سجلاتك أو مقاييسك أو تتبعاتك",
-        "note": "تمتلئ الرئيسية تلقائيًا بمجرد أن ترسل خدمة بيانات: الآن والمشكلات دون تنبيه. لا يستخدم بناؤها الذكاء الاصطناعي."
+        "title": "لا توجد بيانات بعد · أرسل أول سجلاتك أو مقاييسك أو تتبعاتك"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11528,22 @@
     "capabilities": {
       "query": {
         "title": "كتابة استعلام",
-        "description": "SQL للسجلات أو التتبع أو RUM أو PromQL للمقاييس.",
+        "description": "SQL أو PromQL للسجلات أو التتبعات أو المقاييس.",
         "prompt": "ساعدني في كتابة استعلام"
       },
       "incident": {
         "title": "التحقيق في المشكلات",
-        "description": "السبب الجذري عبر السجلات والتتبعات والتنبيهات — مثل \"لماذا أُطلق gateway-5xx؟\"",
+        "description": "تحديد السبب الجذري للتنبيهات عبر السجلات والتتبعات.",
         "prompt": "ساعدني في التحقيق في حادث"
       },
       "dashboard": {
         "title": "إنشاء لوحة معلومات",
-        "description": "من موضوع — مثل \"صحة عقدة K8s: وحدة المعالجة المركزية، الذاكرة، إعادة التشغيل\". كما أنها تنشئ لوحات.",
+        "description": "لوحات المعلومات واللوحات من موضوع.",
         "prompt": "ساعدني في بناء لوحة معلومات أو لوحة"
       },
       "alert": {
         "title": "إنشاء تنبيه",
-        "description": "التنبيهات العتبية أو المجدولة، ومسارات معالجة VRL وقت الاستقبال.",
+        "description": "التنبيهات ومسارات معالجة VRL أثناء الاستيعاب.",
         "prompt": "ساعدني في إنشاء تنبيه أو مسار معالجة"
       }
     },
@@ -11785,7 +12095,7 @@
       }
     },
     "dismiss": {
-      "button": "تجاهل…",
+      "button": "تجاهل",
       "title": "تجاهل النتيجة في {alert}",
       "alertFallback": "هذا التنبيه",
       "scopeUntil": "مخفي للجميع في {org} حتى {date}، ثم تظهر مرة أخرى إذا استمر التنبيه في الفشل. يُسجَّل باسمك وسببك. تراجع من المتجاهلة.",
@@ -12615,7 +12925,11 @@
       "nameUnsupportedChars": "أسماء التنبيهات لا يمكن أن تحتوي على مسافات أو : # ؟ ' \" % & /",
       "linkUrlUnsupportedScheme": "مخطط URL غير مدعوم \"{scheme}\". استخدم http أو https أو mailto — فالمسار النسبي أو {'{'}variable{'}'} يعمل أيضا.",
       "linkUrlInvalid": "رابط \"{label}\": {reason}",
-      "linkUrlNotAUrl": "أدخل عنوان URL صالح — على سبيل المثال https://example.com/runbook, مسار مثل /web/logs، أو {'{'}variable{'}'}."
+      "linkUrlNotAUrl": "أدخل عنوان URL صالح — على سبيل المثال https://example.com/runbook, مسار مثل /web/logs، أو {'{'}variable{'}'}.",
+      "runbookUrlScheme": "ابدأ رابط دليل التشغيل بـ http:// أو https://",
+      "runbookUrlHost": "لا يحتوي رابط دليل التشغيل على مضيف",
+      "runbookUrlWhitespace": "لا يمكن أن يحتوي رابط دليل التشغيل على مسافات",
+      "runbookUrlTooLong": "رابط دليل التشغيل أطول من 2048 حرفًا"
     },
     "header": "تنبيهات",
     "subtitle": "قواعد التنبيه وقنوات الإشعار",
@@ -12958,6 +13272,8 @@
       "loadingCorrelatedTraces": "تحميل تتبعات مرتبطة...",
       "disambiguationChangedMessage": "تم تغيير تكوين اكتشاف الخدمة (حقول التوضيح) بعد إنشاء هذا الحادث.",
       "noActivityYet": "لا نشاط حتى الآن",
+      "noActiveDescription": "كل حادث في هذه المؤسسة تم حله. اختر «تم الحل» أو «الكل» لعرضها.",
+      "noActiveLoadedDescription": "أحدث {count} حادث تم حلها جميعًا. اختر «تم الحل» أو «الكل» لعرضها.",
       "eventsAndCommentsAppearHere": "ستظهر الأحداث والتعليقات هنا",
       "scrollToTop": "التمرير إلى الأعلى",
       "scrollToBottom": "التمرير إلى الأسفل",
@@ -13077,9 +13393,9 @@
       "rawPayloadError": "فشل في تحميل الحمولة الخام لهذا التنبيه",
       "externalSourceTooltip": "يتم تفعيله بواسطة مصدر تنبيه خارجي",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "الأبعاد",
-      "correlatedBySemanticGroups": "الأبعاد",
-      "correlatedByAlertId": "معرف التنبيه",
+      "correlatedByServiceDiscovery": "نفس الخدمة",
+      "correlatedBySemanticGroups": "تسميات مشتركة",
+      "correlatedByAlertId": "نفس التنبيه",
       "errorLoading": "فشل في تحميل الحوادث",
       "statusUpdated": "تم تحديث حالة الحادث",
       "statusUpdateFailed": "فشل تحديث حالة الحادث",
@@ -13294,7 +13610,7 @@
         "toolsets": "{count} مجموعة أدوات | {count} مجموعات أدوات",
         "contextPastCause": "سبب سابق",
         "contextSkill": "مهارة",
-        "contextToolset": "مجموعة أدوات الذكاء الاصطناعي",
+        "contextToolset": "مجموعة أدوات @:{'brand.autobot'}",
         "leadsNotEvidence": "مؤشرات لا أدلة",
         "working": "جارٍ العمل. الرسائل المرسلة الآن ستُقرأ بعد هذا الدور.",
         "resumableNote": "توقف هذا التشغيل قبل اكتماله. يتابع «استئناف التشغيل» من آخر خطوة مكتملة.",
@@ -13443,7 +13759,14 @@
         "justNow": "الآن فقط",
         "minuteAgo": "منذ {count} دقيقة | منذ {count} من الدقائق",
         "hourAgo": "منذ {count} ساعة | منذ {count} من الساعات",
-        "dayAgo": "منذ {count} يوم | منذ {count} من الأيام"
+        "dayAgo": "منذ {count} يوم | منذ {count} من الأيام",
+        "runSteps": "{badge} · {count} خطوة | {badge} · {count} خطوات",
+        "runAnalyzed": "تم تحليل الحادث",
+        "runAnalyzedAgain": "تم تحليل الحادث مرة أخرى",
+        "runAnalyzing": "جارٍ تحليل الحادث",
+        "runReplaced": "تم استبداله بتحليل أحدث",
+        "showSteps": "عرض الخطوات",
+        "hideSteps": "إخفاء الخطوات"
       },
       "byAssistant": "تحليل الحادث · بواسطة {product}",
       "rcaLight": {
@@ -13611,7 +13934,7 @@
         "noBlindSpots": "لا شيء. لم يُبلّغ الوكيل عن أي ثغرات.",
         "noBlindSpotsLive": "لا شيء حتى الآن. تظهر الثغرات هنا أثناء تشغيل الفحوص.",
         "fix": {
-          "connectToolset": "وصّل مجموعة أدوات الذكاء الاصطناعي",
+          "connectToolset": "وصّل مجموعة أدوات @:{'brand.autobot'}",
           "ingestData": "استوعب البيانات",
           "openPipeline": "افتح مسار المعالجة",
           "samplingRules": "قواعد أخذ العينات",
@@ -13738,7 +14061,12 @@
       "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن",
       "linkedCase": "حالة مرتبطة | {n} حالات مرتبطة",
       "linkedCaseUnavailable": "الحالة غير متاحة",
-      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية"
+      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية",
+      "correlatedByFinding": "اكتشاف AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "نوع التدفق",
+      "findingStreamName": "اسم التدفق"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14428,6 +14756,9 @@
     "oncallTeamPlaceholder": "التوجيه وفقًا لقواعد الملكية",
     "oncallTeamTooltip": "أي فريق يستدعيه هذا التنبيه. اتركه غير محدد لاستنتاج الفريق من أبعاد هوية التنبيه، وهو الوضع الطبيعي — لا تحدده إلا عندما لا يمكن لهذه الأبعاد التعبير عن المالك.",
     "oncallTeamNoTeams": "لا توجد فرق مناوبة بعد. أنشئ فريقًا من قسم فرق المناوبة.",
+    "runbook": "دليل التشغيل",
+    "runbookUrl": "رابط دليل التشغيل",
+    "runbookUrlTooltip": "يظهر في كل نداء مناوبة يفتحه هذا التنبيه، ليبدأ المستجيب من الحل.",
     "lockedTeamFallback": "فريق مقفل",
     "oncallTeamAtFireTime": "من الملكية",
     "oncallTeamFromRules": "لا يوجد فريق محدد على هذا التنبيه، لذلك يُستنتج المالك من أبعاد هوية الصف الذي يُطلق التنبيه. ولا تُعرف هذه الأبعاد حتى يُطلق التنبيه.",
@@ -15398,7 +15729,12 @@
     "siemDetection": {
       "notice": "هذا التنبيه اكتشاف من Security. يُترجَم استعلامه من قاعدة Sigma الخاصة به، لذا تُحرَّر القاعدة والتدفق والجدولة في Security، مما يُبقي القاعدة والاستعلام متطابقين.",
       "open": "التحرير في Security"
-    }
+    },
+    "noAlertsThisFolder": "لا توجد تنبيهات في هذا المجلد",
+    "noAlertsThisFolderDescription": "لا يحتوي هذا المجلد على تنبيهات بعد. ابحث في جميع المجلدات، أو امسح الفلتر لإضافة تنبيه هنا.",
+    "noAlertsThisFolderAddDescription": "لا يحتوي هذا المجلد على تنبيهات بعد. ابحث في جميع المجلدات، أو أضف تنبيهًا هنا.",
+    "searchAllFoldersAction": "البحث في جميع المجلدات",
+    "tileNoAlerts": "لا توجد تنبيهات لحسابها هنا"
   },
   "alert_dependencies": {
     "actionOpen": "فتح",
@@ -19120,7 +19456,7 @@
     "drillDownShowSpans": "عرض الامتدادات"
   },
   "aiToolset": {
-    "header": "مجموعات أدوات الذكاء الاصطناعي",
+    "header": "مجموعات أدوات @:{'brand.autobot'}",
     "name": "الاسم",
     "nameRequired": "الاسم مطلوب",
     "nameInvalid": "استخدم أحرفًا لاتينية صغيرة وأرقامًا وشرطات مفردة، لا في البداية أو النهاية (مثال: search-prod)",
@@ -19246,7 +19582,7 @@
     "regionOnly": "هذه المنطقة فقط",
     "regionOnlyHint": "لا تنسخ مجموعة الأدوات هذه إلى مناطق أخرى أو تنقل تغييراتها إليها",
     "resync": "إعادة مزامنة إعدادات الذكاء الاصطناعي",
-    "resyncMessage": "هل تريد إرسال مجموعات أدوات الذكاء الاصطناعي لهذه المؤسسة وعمليات الحذف الأخيرة إلى المناطق الأخرى مجددًا؟ لن يُحذف أي شيء لا تزال منطقة أخرى تملكه.",
+    "resyncMessage": "هل تريد إرسال مجموعات أدوات @:{'brand.autobot'} لهذه المؤسسة وعمليات الحذف الأخيرة إلى المناطق الأخرى مجددًا؟ لن يُحذف أي شيء لا تزال منطقة أخرى تملكه.",
     "resynced": "تم إرسال {count} تحديثًا إلى المناطق الأخرى",
     "resyncFailed": "تعذّرت إعادة مزامنة إعدادات الذكاء الاصطناعي",
     "skillContent": "تعريف المهارة (ماركداون)",
@@ -22762,7 +23098,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "اختيار * استعلام غير مدعوم للتصور.",
-      "fixErrorsAndRetry": "هناك بعض الأخطاء، يرجى تصحيحها والمحاولة مرة أخرى"
+      "fixErrorsAndRetry": "هناك بعض الأخطاء، يرجى تصحيحها والمحاولة مرة أخرى",
+      "histogramQueryUnavailable": "لا يمكن إضافة هذا الرسم البياني بعد. انتقل إلى السجلات، ونفّذ البحث، ثم أضفه من العرض المرئي."
     },
     "buildQueryPage": {
       "validationErrors": "هناك بعض الأخطاء، يرجى تصحيحها والمحاولة مرة أخرى",
@@ -25113,8 +25450,8 @@
       "scoreConfigs": "التقييمات الإلكترونية — إعدادات النقاط",
       "actions": "الإجراءات",
       "llmProviders": "مزودو LLM",
-      "aiToolsets": "مجموعات أدوات الذكاء الاصطناعي",
-      "aiMemory": "ذاكرة الذكاء الاصطناعي",
+      "aiToolsets": "مجموعات أدوات @:{'brand.autobot'}",
+      "aiMemory": "ذاكرة @:{'brand.autobot'}",
       "orgManagement": "إدارة المؤسسة",
       "userManagement": "إدارة المستخدمين",
       "rumErrors": "RUM — تتبع الأخطاء",
@@ -29403,6 +29740,7 @@
     "firingHistory": "آخر الإطلاقات",
     "firingHistoryNone": "لا توجد عمليات إطلاق سابقة",
     "neverAcknowledged": "لم يتم الإقرار به أبدًا.",
+    "notAcknowledgedYet": "لم يتم الإقرار به بعد",
     "age": "العمر",
     "openedAt": "وقت الفتح",
     "timeline": "الخط الزمني",
@@ -29559,7 +29897,6 @@
     "removeStep": "إزالة الخطوة",
     "channels": "القنوات",
     "policySaved": "تم حفظ السياسة",
-    "verdictTitle": "حكم @:{'brand.autobot'}",
     "reportTitle": "ما وجده @:{'brand.autobot'}",
     "l0P1Lead": "أرسل تنبيهًا فورًا.",
     "l0P1Desc": "يعمل تحليل الذكاء الاصطناعي بالتوازي — لا يتم تأخير الاستدعاءات الحرجة أبدًا.",
@@ -29856,7 +30193,7 @@
     "bulkResolveConfirm": "هل تريد حل {count} من النداءات؟ سيؤدي هذا إلى إغلاق كل سجل وإيقاف المزيد من التصعيد.",
     "bulkResolveTitle": "حل النداءات المحددة",
     "retry": "حاول مرة أخرى",
-    "listTruncatedNoTotal": "يتم عرض أول {count} فقط — يوجد المزيد. ضيّق عوامل التصفية لعرض الباقي.",
+    "listTruncatedNoTotal": "تم تحميل أول {count} من نداءات المناوبة — توجد المزيد. ضيّق الفلاتر لرؤية الباقي.",
     "liveRefreshPaused": "التحديث المباشر متوقف مؤقتًا أثناء تحديد الصفوف.",
     "snooze15m": "15 دقيقة",
     "snooze30m": "30 دقيقة",
@@ -30370,7 +30707,7 @@
     "allSchedules": "كل الجداول",
     "section_ringing": "رنين",
     "section_snoozed": "مؤجل",
-    "section_handled": "تمت المعالجة",
+    "section_handled": "تم الإقرار",
     "section_resolved": "تم الحل",
     "sectionHint_ringing": "لم يُقرّ بها أحد — لا تزال تستدعي المناوبين",
     "sectionHint_ringingRouted": "لم يتولَّ أحد المسؤولية — {count} منها لا يزال قيد الاستدعاء | لم يتولَّ أحد المسؤولية — {count} منها لا يزال قيد الاستدعاء",
@@ -30402,6 +30739,74 @@
     "rungLostTimes": "فشل ×{count}",
     "routingDetails": "تفاصيل التوجيه",
     "whatFired": "التنبيه المُطلق",
+    "overviewAiRunning": "@:{'brand.autobot'} is investigating · started {ago} ago",
+    "overviewAiOff": "لا يوجد تحليل بالذكاء الاصطناعي لهذا النداء",
+    "overviewConfidence": "ثقة {level}",
+    "overviewEvidence": "الدليل: {source}",
+    "overviewFalsePage": "نداء مناوبة زائف على الأرجح",
+    "overviewNextStep": "الخطوة التالية",
+    "overviewFullReport": "التقرير الكامل",
+    "overviewRulePromql": "القيمة {op} {value} على {stream}",
+    "overviewRuleGroups": "{condition} في {stream}",
+    "overviewRuleGroupsPer": "{condition} لكل {per} في {stream}",
+    "overviewRuleRows": "{op} {value} صف مطابق في {stream} | {op} {value} صفوف مطابقة في {stream}",
+    "overviewRuleGeneric": "{condition} على {stream}",
+    "overviewEvery": "كل {every}",
+    "overviewEveryOver": "كل {every} على مدى {over}",
+    "overviewOpenLogs": "فتح في السجلات",
+    "overviewOpenMetrics": "فتح في المقاييس",
+    "overviewRunbook": "دليل التشغيل",
+    "overviewCopyRunbook": "نسخ رابط دليل التشغيل",
+    "overviewAddRunbook": "إضافة دليل تشغيل",
+    "overviewEditAlert": "تعديل التنبيه",
+    "overviewSqlQuery": "استعلام SQL",
+    "overviewPromqlQuery": "استعلام PromQL",
+    "overviewAlertGone": "تم حذف التنبيه",
+    "overviewNoise": "آخر {count} عمليات إطلاق: لم يُقرّ بها قط · تُمسح دائمًا من تلقاء نفسها",
+    "overviewSeriesCrossed": "{crossed} من أصل {total} سلسلة تجاوزت {op} {value}",
+    "overviewSeriesRows": "الصفوف المطابقة",
+    "overviewSeriesGroupsMet": "المجموعات المستوفية للشرط",
+    "overviewSeriesWorst": "{expr} · أسوأ مجموعة",
+    "overviewNoRows": "لا توجد صفوف مطابقة {window}",
+    "overviewNoRowsLastMatch": "لا توجد صفوف مطابقة {window} · آخر تطابق {when}",
+    "overviewNoSeries": "لا توجد بيانات {window}",
+    "overviewTuneAlert": "ضبط التنبيه",
+    "overviewLastTime": "آخر مرة أُطلق فيها",
+    "overviewOpenThatPage": "فتح ذلك النداء",
+    "overviewAllCauses": "جميع الأسباب السابقة",
+    "overviewMore": "المزيد",
+    "overviewLess": "أقل",
+    "recordedNobodyPaged": "مُسجّل · لم يتم استدعاء أحد",
+    "statOpenFor": "مفتوح منذ",
+    "routingShowLabels": "التسميات ({count})",
+    "routingShowDetails": "التفاصيل",
+    "tabActivityCount": "النشاط · {count}",
+    "reportOngoingWhenWritten": "مستمر عند كتابة التقرير",
+    "reportResolvedWhenWritten": "محلول عند كتابة التقرير",
+    "reportStatusWhenWritten": "كما في وقت كتابة التقرير؛ يعرض رأس الصفحة الحالة الآن",
+    "reportAtTime": "في وقت التقرير",
+    "reportDataLoss": "فقدان البيانات",
+    "reportSlaBreach": "خرق SLA",
+    "reportImpact": "التأثير",
+    "reportResolution": "الحل",
+    "reportDoNow": "نفّذ الآن",
+    "reportLater": "لاحقًا",
+    "reportEvidence": "الأدلة",
+    "reportDetails": "التفاصيل",
+    "reportAnswer": "الإجابة",
+    "reportSections": "أقسام التقرير",
+    "reportSubjectSummary": "ملخص الموضوع",
+    "reportImpactAssessment": "تقييم التأثير",
+    "reportSkipped": "تم التخطي: {names}",
+    "reportNoneFound": "لم يُعثر على: {names}",
+    "reportEvidenceRef": "الدليل {n}",
+    "reportEvidence_dependencies": "التبعيات",
+    "reportEvidence_traces": "التتبعات",
+    "reportEvidence_logs": "السجلات",
+    "reportEvidence_metrics": "المقاييس",
+    "reportEvidence_changes": "التغييرات",
+    "reportEvidence_factors": "العوامل المساهمة",
+    "reportEvidence_earlierFaults": "الأعطال السابقة",
     "alertId": "معرّف التنبيه",
     "responseSubtitle": "{team} · فُتح {opened}",
     "onCallNowCount": "فرق المناوبة ({count})",
@@ -31225,7 +31630,9 @@
         "analyzed": "اكتمل التحليل",
         "analysisFailed": "توقف التحليل",
         "by": "بواسطة {user}",
-        "now": "الآن"
+        "now": "الآن",
+        "analyzedRuns": "اكتمل التحليل · {count} تشغيل | اكتمل التحليل · {count} تشغيل",
+        "runsFirstLast": "الأول في {first}، الأخير في {last}"
       },
       "unfold": {
         "back": "إعادة إرسال البيانات",
@@ -31265,7 +31672,8 @@
         "irregular": "{stream} غير منتظم للغاية بحيث لا يكون له مستوى معتاد.",
         "noData": "ليس لدى AutoObserve سجل لـ {stream} بعد، لذا لا يوجد مستوى معتاد له.",
         "approximate": "المستوى المعتاد تقريبي: جزء من سجله مفقود."
-      }
+      },
+      "copyId": "نسخ المعرّف"
     }
   },
   "autoobserveLive": {
@@ -31435,7 +31843,8 @@
         "alertNotifyFailedNoCounts": "{monitor} أُطلق، وفشلت إشعاراته.",
         "alertStreamGone": "{monitor} يفشل باستمرار لأن تدفقه غير موجود",
         "alertFieldGone": "{monitor} يفشل باستمرار لأن حقلًا يستخدمه غير موجود",
-        "other": "وجدت شيئًا لا تستطيع هذه الصفحة عرضه بعد"
+        "other": "وجدت شيئًا لا تستطيع هذه الصفحة عرضه بعد",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31450,7 +31859,7 @@
       "neverFired": "لم يُطلق أبدًا",
       "lastFired": "آخر إطلاق {time}",
       "accept": "قبول",
-      "dismiss": "تجاهل…",
+      "dismiss": "تجاهل",
       "accepted": "تم القبول في هذه المعاينة؛ لم يُرسل أي شيء",
       "dismissed": "تم التجاهل في هذه المعاينة؛ لم يُرسل أي شيء",
       "loading": "جارٍ تحميل الاقتراحات",
@@ -34443,7 +34852,7 @@
     "actions": {
       "openInLogs": "فتح في السجلات",
       "openInCalibration": "فتح في معايرة التنبيهات",
-      "dismiss": "تجاهل…"
+      "dismiss": "تجاهل"
     },
     "note": {
       "reviewQuery": "يفتح محرر التنبيه عند الاستعلام. لا يتم حفظ أي شيء حتى تحفظ.",
@@ -34743,7 +35152,7 @@
       "openInCalibration": "افتح في معايرة التنبيهات",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "اسأل المشرفين",
-      "dismiss": "تجاهل…",
+      "dismiss": "تجاهل",
       "markIntendedReport": "ضع علامة كتقرير متوقّع",
       "reviewAndMarkIntendedReports": "راجع وحدد كتقارير متوقّعة",
       "undo": "تراجع",
@@ -35796,6 +36205,7 @@
     "offline": "أنت غير متصل. الزيارات الأخيرة لا تزال متاحة.",
     "sourceUnavailable": "نوع المورد غير متاح حاليًا",
     "emptyHelp": "أدخل اسمًا أو معرّفًا للبحث",
+    "askAutobot": "اسأل @:{'brand.autobot'}: {question}",
     "globalShortcut": "فتح البحث العام",
     "trigger": "ابحث أو انتقل إلى…",
     "allTypes": "الكل",
@@ -35876,6 +36286,7 @@
       "worked": "نجح",
       "noChange": "لا تغيير",
       "cantFix": "يتعذر الإصلاح باستخدام MCPs هذه",
+      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve",
       "notNeeded": "لم تعد هناك حاجة",
       "worse": "أسوأ",
       "declined": "مرفوض",
@@ -35889,8 +36300,7 @@
       "done": "تم",
       "held": "معلّق",
       "notRun": "لم يتم التشغيل",
-      "superseded": "مستبدل",
-      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve"
+      "superseded": "مستبدل"
     },
     "subtitle": "اكتب ما تريد إنجازه. يتحقق ويسأل قبل أي تغيير، ثم يتابع ويفحص.",
     "tabs": {
@@ -35920,10 +36330,11 @@
     "connectionPicker": {
       "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
       "docs": "كيف تعمل مجموعات الأدوات",
+      "addToolset": "إضافة مجموعة أدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
-      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا."
+      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات @:{'brand.autobot'} أولًا."
     },
     "runs": {
       "regionNote": "تنتمي عمليات التشغيل و AutoResolves المحفوظة إلى المنطقة التي أُنشئت فيها.",
@@ -36017,17 +36428,17 @@
         "refusedReason": "سبب رفض آخر خطة: {reason}",
         "causeFound": "السبب الذي وجده الوكيل: {cause}",
         "unreachableNext": "التالي:",
-        "checkToolsets": "تحقق من MCP في أدوات الذكاء الاصطناعي",
+        "checkToolsets": "تحقق من MCP في أدوات @:{'brand.autobot'}",
         "startNew": "بدء تشغيل جديد"
       },
       "timeline": {
         "title": "الخط الزمني",
         "planned": "اقترح الوكيل خطة",
+        "plannedNoOption": "لم يقترح الوكيل أي تغيير",
         "optionBand": "{title} ({band})",
         "correctionOn": "تم إرسال تصحيح بواسطة {name} بشأن {option}: {kind}",
         "notFixedOn": "{option} لم يُصلح المشكلة: {note}",
-        "attemptEnded": "انتهى: {result}",
-        "plannedNoOption": "لم يقترح الوكيل أي تغيير"
+        "attemptEnded": "انتهى: {result}"
       },
       "evidence": {
         "started": "بدأ بواسطة {name}",
@@ -36326,6 +36737,7 @@
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "أنا {product}. أستطيع تتبع التنبيه أو الحادث أو قفزة الأخطاء وصولًا إلى سببها في سجلاتك وتتبعاتك ومقاييسك.",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
     "cards": {
       "whyAlertFired": {
@@ -36373,6 +36785,8 @@
       "undoUnconfirmed": "تم إرسال التراجع، لكن تعذّر تأكيد نتيجته.",
       "undoing": "جارٍ التراجع…",
       "undone": "تم التراجع · تمت استعادة {name}",
+      "undoneCreate": "تم التراجع · تم حذف {name}",
+      "undoneMark": "تم التراجع",
       "you": "أنت"
     },
     "announce": {
@@ -36389,7 +36803,7 @@
       "closedRunning": "تم إغلاق {product}. لا يزال يرد في الخلفية.",
       "floated": "{title} أصبح الآن نافذة عائمة.",
       "madeRoom": "نُقل {title} إلى شريط الإشعارات لإفساح المجال.",
-      "minimised": "تم تصغير {title} إلى شريط الإشعارات.",
+      "minimised": "تم تصغير {title} إلى شريط النظام.",
       "moveCancelled": "تم إلغاء النقل.",
       "moveStarted": "جارٍ نقل {title}. تستخدم مفاتيح الأسهم لتحريكه. اضغط Enter لتثبيته، وEscape لإعادته.",
       "narrower": "أضيق.",
@@ -36523,8 +36937,19 @@
         "tool": "دائمًا لـ {tool}"
       },
       "seconds": "{count} ثانية | {count} ثوانٍ",
+      "summary": {
+        "after": "بعد ذلك",
+        "disabled": "معطّل",
+        "enabled": "مفعّل",
+        "gone": "يُحذف للجميع في {org}؛ لا يمكن التراجع عنه",
+        "goneNoOrg": "يُحذف للجميع؛ لا يمكن التراجع عنه",
+        "now": "الآن",
+        "object": "{entity} {name}",
+        "what": "ماذا"
+      },
       "verb": {
         "create": "إنشاء {entity}",
+        "delete": "حذف {entity}",
         "pause": "إيقاف {entity} مؤقتًا",
         "resume": "استئناف {entity}",
         "update": "تحديث {entity}"
@@ -36661,9 +37086,10 @@
     },
     "claim": {
       "name": "الدليل {n}، {step}",
-      "notAvailable": "الدليل غير متاح في هذا العرض",
-      "citation": "الاستشهاد {n}، الاستعلام {n}، {rows}",
-      "range": "الاستشهادات من {from} إلى {to}"
+      "sourceName": "المصدر {n}: {title}",
+      "sourceRange": "المصادر من {from} إلى {to}",
+      "sources": "المصادر",
+      "sourcesCount": "المصادر ({count})"
     },
     "client": {
       "copyManually": "تعذّر النسخ. حدّد النص وانسخه.",
@@ -36692,7 +37118,9 @@
           "dashboards": "لوحات المعلومات",
           "pipelines": "مسارات المعالجة",
           "streams": "التدفقات",
-          "agents": "الوكلاء"
+          "agents": "الوكلاء",
+          "page": "في هذه الصفحة",
+          "recent": "الأخيرة"
         },
         "kind": {
           "alerts": "تنبيهات",
@@ -36745,6 +37173,8 @@
       "followUpAt": "اطرح سؤالًا متابعًا · {'@'} لإضافة سياق",
       "queued": "{count} في الانتظار",
       "promptCap": "تم الوصول إلى حد الرسالة · {max} حرف",
+      "promptCount": "{count} من {max} حرف",
+      "promptOver": "أطول بمقدار {over} حرف. اختصرها للإرسال. | أطول بمقدار {over} حرف. اختصرها للإرسال.",
       "queuedEdit": "تعديل",
       "steerPlaceholder": "وجّه هذا التشغيل",
       "strip": {
@@ -36765,8 +37195,11 @@
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
         "pasteInline": "لصق في الرسالة",
         "runningQueues": "الإجابة قيد التشغيل · Enter يضع الرسالة في قائمة الانتظار",
-        "escToStop": "اضغط Esc مجددًا للإيقاف"
+        "escToStop": "اضغط Esc مجددًا للإيقاف",
+        "editing": "تحرير الرسالة {n}"
       },
+      "editHelper": "تحرير الرسالة {n}. الإرسال يضيفها كرسالة جديدة، ويعيدك الإلغاء إلى مسودتك.",
+      "queueLabel": "إضافة الرسالة إلى قائمة الانتظار",
       "queuedSentence": "تُرسل رسالتك التالية عند انتهاء هذه الإجابة.",
       "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل.",
       "queue": {
@@ -37000,6 +37433,7 @@
       "addLogRow": "إضافة صف سجل إلى الدردشة",
       "addPanel": "إضافة لوحة إلى الدردشة",
       "addPreviewRow": "إضافة صف معاينة إلى الدردشة",
+      "addQuery": "إضافة استعلام إلى الدردشة",
       "addRecord": "إضافة صف سجل إلى الدردشة",
       "addSeries": "إضافة سلسلة إلى الدردشة",
       "addSpan": "إضافة الامتداد إلى الدردشة",
@@ -37052,6 +37486,7 @@
       "title": {
         "dependency": "التبعية · {name}",
         "emptyResult": "نتائج فارغة · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "إعداد الاستيعاب",
         "setUpTracing": "إعداد التتبع"
       },
@@ -37494,7 +37929,7 @@
       "announceFailed": "فشلت الإجابة: {title}.",
       "announceNeedsYou": "{product} بحاجة إليك: {title}.",
       "announceReady": "الإجابة جاهزة: {title}.",
-      "announceWorkingElsewhere": "جارٍ الإجابة في علامة تبويب أخرى: {title}.",
+      "announceWorkingElsewhere": "جارٍ الرد في جلسة أخرى: {title}.",
       "answeringName": "{product}، قيد الإجابة",
       "answeringNameOpen": "{product}، قيد الإجابة، مفتوح",
       "enterpriseName": "{product}، ميزة في Enterprise وCloud",
@@ -37571,7 +38006,7 @@
       "deleted": "تم حذف المحادثة",
       "details": "التفاصيل",
       "download": "تنزيل",
-      "exportMarkdown": "تصدير Markdown",
+      "downloadAs": "تنزيل {format}",
       "downloadAll": "تنزيل الكل",
       "downloadFailed": "تعذّر إعداد التنزيل",
       "downloaded": "تم التنزيل",
@@ -37771,6 +38206,7 @@
       "firstVersion": "هذا هو الإصدار الأول",
       "imageRemoved": "تمت إزالة صورة من موقع خارجي",
       "latestVersion": "هذا هو الإصدار الأحدث",
+      "loadingAnswer": "جارٍ تحميل الإجابة",
       "meta": "{who} · {time}",
       "more": "مزيد من الإجراءات",
       "nextVersion": "الإصدار التالي",
@@ -37778,6 +38214,8 @@
       "openImage": "فتح الصورة {name}",
       "previousVersion": "الإصدار السابق",
       "regenerate": "إعادة التوليد",
+      "showLess": "عرض أقل",
+      "showMore": "عرض المزيد",
       "tableName": "الجدول",
       "versionName": "الإصدار {n} من {count}",
       "versionOf": "{n} من {count}",
@@ -37794,7 +38232,18 @@
       "branchTitle": "تفرع من {title}",
       "branchedFrom": "متفرع من",
       "branchFailed": "تعذّر إنشاء تفرع لهذه الدردشة",
-      "newTag": "جديد"
+      "newTag": "جديد",
+      "helpful": "مفيد",
+      "notHelpful": "غير مفيد",
+      "notHelpfulBecause": "غير مفيد: {reason}",
+      "whatWentWrong": "ما الخطأ؟",
+      "feedbackFailed": "تعذّر حفظ ملاحظاتك. حاول مرة أخرى.",
+      "feedbackReason": {
+        "wrongData": "بيانات خاطئة",
+        "wrongQuery": "استعلام خاطئ",
+        "tooSlow": "بطيء جدًا",
+        "other": "أخرى"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +38316,8 @@
       "run": "تشغيل",
       "running": "جارٍ التشغيل… · {n} ث",
       "stop": "إيقاف",
-      "openAll": "فتح الكل ({count}) في {explorer}"
+      "openAll": "فتح الكل ({count}) في {explorer}",
+      "openRange": "فتح في {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +38395,7 @@
       "managerTitle": "الروابط المشتركة",
       "never": "أبدًا",
       "noStoredMessages": "لا تحتوي هذه المحادثة على رسائل محفوظة بعد، لذا لا يمكن مشاركتها.",
+      "turnedOffForOrg": "عطّلت مؤسستك هذا النوع من الروابط.",
       "notSavedBlocked": "لم يتم حفظ أحدث إجابة في هذه المحادثة بعد، لذا لا يمكن مشاركتها الآن.",
       "nothingToShare": "أرسل رسالة أولًا",
       "offline": "أنت غير متصل",
@@ -38047,8 +38498,8 @@
       "updated": "تم التحديث برسائل جديدة"
     },
     "shell": {
-      "answeringElsewhere": "جارٍ الإجابة في علامة تبويب أخرى",
-      "answeringElsewherePolling": "لا تزال الإجابة جارية في علامة تبويب أخرى",
+      "answeringElsewhere": "جارٍ الرد في جلسة أخرى",
+      "answeringElsewherePolling": "لا يزال الرد جاريًا في جلسة أخرى",
       "answeringHerePolling": "لا تزال الإجابة جارية",
       "approvalElsewhere": "بانتظار موافقتك في علامة تبويب أخرى",
       "approvalNotAnswerableHere": "بانتظار موافقتك في علامة تبويب أخرى",
@@ -38122,7 +38573,7 @@
       "dropTray": "تصغير",
       "gripMove": "نقل {title} أو تغيير حجمه",
       "gripResize": "تغيير حجم {title}",
-      "minimise": "تصغير إلى علبة النظام",
+      "minimise": "تصغير إلى شريط النظام",
       "moveKeyboard": "تحريك باستخدام لوحة المفاتيح",
       "moveModeHint": "الأسهم للتحريك · Shift+الأسهم لتغيير الحجم · Enter للتثبيت · Esc للإلغاء",
       "name": "{product}، {title}",
@@ -38209,7 +38660,17 @@
       "streams": "{count} تدفق | {count} تدفقات",
       "summary": "{count} خطوة | {count} خطوات",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف"
+      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف",
+      "work": {
+        "listed": "تم عرض التدفقات",
+        "schema": "تمت قراءة مخطط {stream}",
+        "schemas": "تمت قراءة {count} مخطط | تمت قراءة {count} مخططات",
+        "queries": "تم تشغيل {count} استعلام | تم تشغيل {count} استعلامات",
+        "commands": "تم تشغيل {count} أمر | تم تشغيل {count} أوامر",
+        "changes": "تم إجراء {count} تغيير | تم إجراء {count} تغييرات",
+        "tools": "تم استخدام {count} أداة | تم استخدام {count} أدوات",
+        "failed": "فشلت {count} خطوة | فشلت {count} خطوات"
+      }
     },
     "strip": {
       "review": "طلب المراجعة",
@@ -38217,7 +38678,6 @@
       "reviewLabel": "مراجعة"
     },
     "thread": {
-      "delete": "حذف المحادثة",
       "download": "تنزيل",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38225,13 +38685,14 @@
       "historyUnavailable": "السجل غير متاح",
       "keepsAnswering": "لا يزال “{title}” يرد",
       "loadToContinue": "حمّل المحادثة لمتابعتها",
+      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
+      "openAutoresolveRun": "فتح التشغيل",
       "newAnnounce": "محادثة جديدة",
       "newChat": "محادثة جديدة",
       "alreadyNew": "هذه المحادثة جديدة بالفعل",
       "windowsFull": "أغلق محادثة لبدء محادثة جديدة",
       "newChatTitle": "محادثة جديدة",
       "notSaved": "لم يتم الحفظ",
-      "pin": "تثبيت",
       "rename": "إعادة التسمية",
       "renameFailed": "تعذّرت إعادة تسمية الدردشة",
       "renameLabel": "عنوان الدردشة",
@@ -38240,7 +38701,6 @@
       "thisChat": "هذه الدردشة",
       "renaming": "جارٍ إعادة التسمية…",
       "titleCounter": "{count}/200",
-      "unpin": "إلغاء التثبيت",
       "allChats": "كل الدردشات",
       "moreChats": "{count} أخرى",
       "noOtherChats": "لا توجد دردشات أخرى بعد",
@@ -38257,8 +38717,6 @@
         "newChat": "دردشة جديدة",
         "openAs": "فتح كـ"
       },
-      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
-      "openAutoresolveRun": "فتح التشغيل",
       "copyForAgent": "نسخ لوكيل البرمجة",
       "copyForAgentBusy": "انتظر حتى تكتمل الإجابة"
     },
@@ -38361,7 +38819,7 @@
       "done": "تم",
       "elapsedMinutes": "{m} د {s} ث",
       "elapsedSeconds": "{n} ث",
-      "elsewhere": "يجري الرد في علامة تبويب أخرى",
+      "elsewhere": "جارٍ الرد في جلسة أخرى",
       "messageRestored": "تمت استعادة رسالتك",
       "moreRunning": "{label} و{count} أخرى",
       "noResponse": "لا استجابة لمدة {n} ث",
@@ -38399,7 +38857,8 @@
       "dataAge": "بيانات منذ {age}",
       "rerun": "إعادة التشغيل",
       "stoppedAfter": "توقف بعد {n} خطوة، غير مكتمل | توقف بعد {n} خطوات، غير مكتمل",
-      "stoppedIncomplete": "متوقف، غير مكتمل"
+      "stoppedIncomplete": "متوقف، غير مكتمل",
+      "stoppedElsewhere": "أُوقف من جلسة أخرى"
     },
     "voice": {
       "allowTitle": "السماح بالميكروفون",
@@ -38453,6 +38912,7 @@
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",
+        "recentChatName": "{title}، {detail}",
         "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال",
         "askInWindow": "اسأل في نافذة عائمة"
       },
@@ -38657,6 +39117,7 @@
       "summary": "موجّه الملخص",
       "full": "المحادثة كاملة",
       "generating": "جارٍ إنشاء الملخص…",
+      "preparing": "جارٍ تحضير المحادثة…",
       "partial": "تم تلخيص آخر {used} من {total} أدوار",
       "partialCut": "تم تلخيص جزء من أحدث دورة؛ فهي أطول من أن تُضمَّن كاملة",
       "disclaimer": "ميزة تجريبية. راجع النص قبل لصقه. تظهر الأسرار على شكل [redacted].",
@@ -38685,7 +39146,8 @@
       "incident": "حادث",
       "details": "التفاصيل",
       "repeated": "×{count}",
-      "repeatedName": "{count} مرة على التوالي"
+      "repeatedName": "{count} مرة على التوالي",
+      "noSteps": "لا توجد خطوات لهذه الإجابة"
     }
   },
   "llmObservability": {
@@ -38721,14 +39183,14 @@
   "aiMemory": {
     "searchMemories": "البحث في الذكريات",
     "searchPending": "البحث في التغييرات",
-    "header": "ذاكرة الذكاء الاصطناعي",
+    "header": "ذاكرة @:{'brand.autobot'}",
     "subtitle": "ملاحظات يقرأها @:{'brand.autobot'} في كل محادثة وتحليل حوادث",
     "notes": "الملاحظات",
     "historyTitle": "السجل · {name}",
     "pendingTitle": "التغييرات المعلّقة",
     "orgMemory": "ذاكرة المؤسسة",
     "yourNotes": "ملاحظاتك",
-    "openPage": "فتح ذاكرة الذكاء الاصطناعي",
+    "openPage": "فتح ذاكرة @:{'brand.autobot'}",
     "rev": "المراجعة {rev}",
     "savedAt": "تم الحفظ",
     "orgDescription": "يشترك فيها الجميع في هذه المؤسسة. يقرأها الذكاء الاصطناعي في كل دردشة.",
@@ -38791,7 +39253,7 @@
     "noPendingHint": "تظهر هنا التغييرات التي يقترحها الذكاء الاصطناعي للمراجعة.",
     "noHistory": "لا يوجد سجل بعد",
     "noHistoryHint": "تظهر هنا التغييرات المحفوظة والمقترحة على هذه الذاكرة.",
-    "loadFailed": "تعذّر تحميل ذاكرة الذكاء الاصطناعي",
+    "loadFailed": "تعذّر تحميل ذاكرة @:{'brand.autobot'}",
     "changeAdd": "إضافة إلى {section}: {text}",
     "changeReplace": "استبدال \"{old}\" بـ \"{new}\"",
     "changeRemove": "إزالة \"{old}\"",
@@ -39387,7 +39849,7 @@
     "revokeAll": "ألغِ جميع الاتصالات",
     "revokeAllOk": "ألغِ الكل",
     "revokeAllConfirm": "هل تريد إلغاء كل اتصال MCP في {org}؟ سيتعين على الأشخاص إعادة ربط تطبيقاتهم لمواصلة استخدامها. ينطبق هذا في كل منطقة.",
-    "revokeAllHint": "يقطع اتصال كل تطبيق في {org}، في كل منطقة. تظل رموز الوصول وجلسات تسجيل الدخول الخاصة بالأشخاص تعمل.",
+    "revokeAllHint": "يفصل كل تطبيق في {org}، في كل منطقة. تتوقف رموز التطبيقات عن العمل فورًا؛ وتستمر رموز حسابات الخدمة وجلسات تسجيل الدخول الخاصة بالأشخاص في العمل.",
     "revokeAllFailed": "تعذّر إلغاء الاتصالات. حاول مرة أخرى.",
     "myApps": {
       "menuItem": "التطبيقات المتصلة",
@@ -39431,7 +39893,7 @@
     },
     "policy": {
       "mcpAccess": "وصول MCP",
-      "mcpAccessOff": "إيقاف: تتوقف التطبيقات المتصلة ورموز الوصول عن العمل مع MCP في هذه المؤسسة. تظل جلسات تسجيل الدخول الخاصة بالأشخاص تعمل.",
+      "mcpAccessOff": "إيقاف: تتوقف التطبيقات المتصلة ورموز حسابات الخدمة عن العمل مع MCP في هذه المؤسسة. وتستمر جلسات تسجيل الدخول الخاصة بالأشخاص في العمل.",
       "mcpAccessIsOff": "تم إيقاف MCP لهذه المؤسسة.",
       "localApps": "التطبيقات على حواسيب الأشخاص",
       "localAppsOff": "إيقاف: لا يمكن للتطبيقات العاملة على حواسيب الأشخاص، مثل وكلاء البرمجة، الاتصال.",

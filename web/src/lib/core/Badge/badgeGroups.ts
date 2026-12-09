@@ -2312,18 +2312,6 @@ export const BADGE_GROUPS = {
     fallback: { variant: "default-soft" },
   },
 
-  // O2 Assistant claim chips: the number is the caller's `label`; muted when the step is not in view.
-  assistantClaim: {
-    mode: "plain",
-    shape: "rounded",
-    size: "xs",
-    values: {
-      available: { variant: "primary-soft", class: "text-assistant-link! font-medium" },
-      muted: { variant: "default-soft", class: "text-text-muted! ring-0!" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-
   // O2 Assistant findings confidence; inconclusive is stated, never coloured as a failure (Calm Signal).
   assistantConfidence: {
     mode: "plain",

@@ -3122,7 +3122,7 @@ describe("PanelContainer", () => {
       expect(trigger().element.contains(triggerDot().element)).toBe(true);
       expect(triggerDot().attributes("aria-hidden")).toBe("true");
       expect(trigger().element.tagName).toBe("BUTTON");
-      expect(trigger().attributes("aria-label")).toBe("Panel actions · unsaved draft");
+      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel · unsaved draft");
     });
 
     it("keeps the plain trigger name and no dots without a draft", async () => {
@@ -3131,7 +3131,48 @@ describe("PanelContainer", () => {
 
       expect(triggerDot().exists()).toBe(false);
       expect(itemDot().exists()).toBe(false);
-      expect(trigger().attributes("aria-label")).toBe("More actions");
+      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel");
+    });
+
+    it("names an untitled panel's trigger by the untitled placeholder", async () => {
+      wrapper = mountPanel({ data: { ...mockPanelData, title: "" } });
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="dashboard-edit-panel--dropdown"]').attributes("aria-label"),
+      ).toBe("Actions for Untitled panel");
+    });
+
+    it("words every item of the panel menu in sentence case", async () => {
+      const metaData = { queries: [{ query: "SELECT * FROM test" }] };
+      wrapper = mountPanel({ metaData });
+      await wrapper.vm.metaDataValue(metaData);
+      await flushPromises();
+
+      const labels = wrapper
+        .findAll('[role="menuitem"]')
+        .map((item: { text: () => string }) => item.text().trim());
+      expect(labels).toEqual(
+        expect.arrayContaining([
+          "Edit panel",
+          "Delete panel",
+          "Query inspector",
+          "Go to logs",
+          "Refresh cache & reload",
+          "Move to another tab",
+        ]),
+      );
+      // Acronyms keep their caps; every other word after the first is lower case.
+      for (const label of labels) {
+        const words = label
+          .split(/\s+/)
+          .slice(1)
+          .filter((w) => !/^(CSV|JSON)$/.test(w));
+        expect(
+          words.filter((w) => /^[A-Z]/.test(w)),
+          label,
+        ).toEqual([]);
+      }
     });
 
     it("marks Edit Panel with a labelled dot after its label", async () => {
@@ -3144,7 +3185,7 @@ describe("PanelContainer", () => {
       expect(itemDot().attributes("aria-label")).toBe("Unsaved changes in this browser");
       const item = editItem().element;
       expect(item.contains(itemDot().element)).toBe(true);
-      expect(item.textContent?.trim().startsWith("Edit Panel")).toBe(true);
+      expect(item.textContent?.trim().startsWith("Edit panel")).toBe(true);
       expect(item.lastElementChild).toBe(itemDot().element);
     });
 
@@ -3214,7 +3255,7 @@ describe("PanelContainer", () => {
       await flushPromises();
 
       expect(triggerDot().exists()).toBe(false);
-      expect(trigger().attributes("aria-label")).toBe("More actions");
+      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel");
     });
 
     it("hides the trigger badge in full screen", async () => {

@@ -73,6 +73,22 @@ describe("AssistantUndoControl", () => {
     wrapper.unmount();
   });
 
+  it("says an undone create is Undone and deleted, never restored", async () => {
+    const created = { op: "create" as const, resource: { type: "dashboard", name: "Home" } };
+    const { wrapper, evidence } = mountControl(async (w) => {
+      await w.setProps({ entry: entry({ ...created, status: "undone" }) });
+      return { ok: true };
+    });
+    await wrapper.setProps({ entry: entry(created) });
+    await wrapper.get('[data-test="assistant-undo-led-1"]').trigger("click");
+    await flushPromises();
+    const mark = wrapper.get('[data-test="assistant-undo-restored-led-1"]');
+    expect(mark.text()).toBe("Undone");
+    expect(document.activeElement).toBe(mark.element);
+    expect(evidence.host.announce).toHaveBeenCalledWith(evidence.sid, "Undone · Home deleted");
+    wrapper.unmount();
+  });
+
   it("says when an undo did not work, and keeps Undo", async () => {
     const { wrapper, evidence } = mountControl(async (w) => {
       await w.setProps({ entry: entry({ undoFailed: true }) });

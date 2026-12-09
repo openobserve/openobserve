@@ -328,11 +328,11 @@ describe("IncidentAlertTriggersTable", () => {
       });
       const chips = wrapper.findAll('[data-test="trigger-label-chip"]');
       expect(chips.map((c) => c.text())).toEqual([
-        "pod=api-1",
-        "region=us-east",
-        "service=checkout-api",
-        "zone=a",
-        "env=prod",
+        "pod: api-1",
+        "region: us-east",
+        "service: checkout-api",
+        "zone: a",
+        "env: prod",
       ]);
     });
 

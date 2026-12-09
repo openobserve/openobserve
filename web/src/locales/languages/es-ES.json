@@ -217,10 +217,10 @@
       "actionDesc": "Escribe un aviso y prográmalo"
     },
     "noAiToolsets": {
-      "title": "Aún no hay conjuntos de herramientas de IA",
-      "description": "Los conjuntos de herramientas de IA conectan a su organización con capacidades de IA externas.",
+      "title": "Aún no hay conjuntos de herramientas de @:{'brand.autobot'}",
+      "description": "Los conjuntos de herramientas de @:{'brand.autobot'} conectan a su organización con capacidades de IA externas.",
       "action": "Nuevo conjunto de herramientas",
-      "actionDesc": "Añadir un conjunto de herramientas de IA"
+      "actionDesc": "Añadir un conjunto de herramientas de @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "No hay ningún proveedor de LLM configurado",
@@ -509,7 +509,7 @@
       "enrichmentTables": "tablas de enriquecimiento",
       "cipherKeys": "claves de cifrado",
       "announcementBanners": "banners de anuncio",
-      "aiToolsets": "conjuntos de herramientas de IA",
+      "aiToolsets": "conjuntos de herramientas de @:{'brand.autobot'}",
       "llmProviders": "proveedores de LLM",
       "sourceMaps": "mapas de origen",
       "backfillJobs": "trabajos de reposición",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "No hay MCP que puedas usar",
-      "aiToolsets": "No hay conjuntos de herramientas de IA que puedas usar",
+      "aiToolsets": "No hay conjuntos de herramientas de @:{'brand.autobot'} que puedas usar",
       "askAdmin": "Pide acceso a un administrador en IAM › Roles."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "experimento",
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -2140,7 +2140,7 @@
     "synthetic": "Sintéticos",
     "experience": "Experiencia",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Confiabilidad",
     "onCall": "Guardia",
     "response": "Respuesta",
@@ -4182,7 +4182,7 @@
           "note": "Realice un seguimiento y gestione los incidentes de manera eficiente"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Operaciones e información automatizadas de SRE"
         },
         "ai_assistant": {
@@ -8199,7 +8199,315 @@
     "redfishTroubleCertA": "El BMC tiene un certificado autofirmado. Vuelve a ejecutar con la opción Certificado autofirmado (o insecure_skip_verify en el archivo de dispositivos), o añade la CA del BMC al almacén de confianza del recopilador.",
     "redfishTroubleTimeoutQ": "Un BMC agota el tiempo de espera o rechaza la conexión",
     "redfishTroubleTimeoutA": "Comprueba que la dirección del BMC sea accesible desde el recopilador y que HTTPS (puerto 443 salvo que configures otro) esté permitido entre ambos.",
-    "redfishUninstallLabel": "Eliminar el recopilador de Redfish"
+    "redfishUninstallLabel": "Eliminar el recopilador de Redfish",
+    "vmwareTagline": "Métricas de CPU, memoria, datastore y VM de vCenter Server o de un host ESXi independiente, además del syslog de ESXi opcional, recopiladas con OpenTelemetry Collector.",
+    "vmwareRuntime": "Linux, Docker o Kubernetes",
+    "vmwareDashboardBadge": "Dashboard de vSphere",
+    "vmwareInstallTitle": "Instalar el colector de vSphere",
+    "vmwareInstallDesc": "Elige dónde se ejecuta el colector, introduce la dirección de tu vCenter y un usuario **Solo lectura**, y luego ejecuta el **único comando** que genera. El comando solicita la contraseña.",
+    "vmwareVcenterLabel": "Dirección de vCenter",
+    "vmwareVcenterHelp": "Un vCenter Server o un host ESXi independiente, por ejemplo https://vcenter.example.com. Un host ESXi independiente no proporciona métricas de clúster ni de vSAN.",
+    "vmwareUsernameLabel": "Nombre de usuario",
+    "vmwareUsernameHelp": "Un usuario con el rol integrado Solo lectura en el vCenter Server, el clúster y todo lo que hay debajo.",
+    "vmwareLoginRequired": "Introduce la dirección de vCenter y el nombre de usuario para ver el comando.",
+    "vmwareVerifiedVariant": "Certificado de confianza",
+    "vmwareSelfSignedVariant": "Certificado autofirmado",
+    "vmwareSelfSignedNote": "Omite la verificación del certificado TLS de vCenter, por lo que el inicio de sesión se envía a lo que responda en esa dirección. Úsalo solo en una red de confianza.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Instala el colector 0.166.0 como el servicio `openobserve-vmware` y escucha el syslog de ESXi en el puerto TCP 1514; usa `--syslog-port` para cambiar el puerto o `--no-syslog` para desactivarlo. Para una CA privada, añade `--ca-file <path>`. Para omitir la solicitud de contraseña, exporta `VCENTER_PASSWORD` y ejecuta `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`.",
+    "vmwareDockerInstallNote": "Ejecuta el colector 0.166.0 como el contenedor `openobserve-vmware` y escucha el syslog de ESXi en el puerto TCP 1514; usa `--syslog-port` para cambiar el puerto o `--no-syslog` para desactivarlo. Para una CA privada, añade `--ca-file <path>`. Para omitir la solicitud de contraseña, exporta primero `VCENTER_PASSWORD`.",
+    "vmwareK8sInstallNote": "Aplica el colector 0.166.0 al espacio de nombres `openobserve-vmware`. Ejecútalo en una terminal: el comando solicita la contraseña o lee `VCENTER_PASSWORD` si la exportas primero. La configuración generada se elimina en cuanto el secreto la contiene.",
+    "vmwareManualHint": "¿Prefieres escribir tú mismo la configuración del colector? Usa mejor la configuración [Manual](#manual).",
+    "vmwareConfigTitle": "Escribir la configuración del colector",
+    "vmwareConfigDesc": "Guarda esto como `config.yaml`. Define la dirección de vCenter y un usuario con el rol **Solo lectura** en el vCenter Server, el clúster y todo lo que hay debajo.",
+    "vmwareConfigNote": "Requiere el colector 0.166.0 o posterior: las versiones anteriores inician sesión de nuevo en cada recolección cuando el usuario tiene el rol integrado Solo lectura, lo que filtra sesiones de vCenter. Los certificados se verifican de forma predeterminada; para uno autofirmado, establece `insecure_skip_verify: true` o apunta `ca_file` a tu CA. Elimina el receptor `syslog` y el pipeline de logs si no reenvías el syslog de ESXi.",
+    "vmwareRunDesc": "Inicia el colector con la configuración del paso anterior. La contraseña proviene de `VCENTER_PASSWORD`, nunca del archivo.",
+    "vmwareRunNote": "Escribir la contraseña en la solicitud evita que quede en el historial de tu shell.",
+    "vmwareSyslogTitle": "Reenviar el syslog de ESXi (opcional)",
+    "vmwareSyslogDesc": "Ejecuta estos comandos en cada host ESXi para enviar sus logs al puerto de syslog del colector. Sustituye `<collector>` por la dirección del colector y cambia `1514` si definiste otro puerto (esto requiere ESXi 8.0 U2b o posterior). `--loghost` reemplaza toda la lista de hosts de logs remotos del host, así que ejecuta primero `esxcli system syslog config get` y pasa los destinos existentes y este juntos, separados por comas.",
+    "vmwareSyslogNote": "La salida RFC 5424 requiere ESXi 8.0 o posterior; ESXi 7 solo envía RFC 3164. Evita UDP, ya que ESXi limita los mensajes syslog UDP a 480 bytes. Los logs llegan al stream `vmware_syslog`.",
+    "vmwareVerifyDesc": "Las métricas consultadas periódicamente llegan como streams `vcenter_*` tras la primera recolección. Cuando lleguen, añadimos el dashboard **VMware vSphere** a tu carpeta Predeterminada.",
+    "vmwareVerifyNote": "Algunas métricas de disco necesitan un nivel de estadísticas de vCenter más alto: latencia de disco del host (nivel 2 para la media, nivel 3 para el máximo), rendimiento de disco del host (nivel 4) y latencia media y rendimiento de disco de la VM (nivel 2).",
+    "pillVmwareHostCpu": "CPU del host",
+    "pillVmwareHostMemory": "Memoria del host",
+    "pillVmwareVmCpu": "CPU de la VM",
+    "pillVmwareVmMemory": "Memoria de la VM",
+    "pillVmwareDatastores": "Datastores",
+    "vmwareOpenDashboard": "Abrir el dashboard de vSphere",
+    "vmwareFixTitle": "Revisar el log del colector",
+    "vmwareFixBody": "El log indica un inicio de sesión fallido en vCenter, un error de verificación TLS, una dirección inaccesible y cualquier error al enviar a OpenObserve.",
+    "vmwareTroubleAuthQ": "El log dice «Cannot complete login»",
+    "vmwareTroubleAuthA": "El nombre de usuario o la contraseña son incorrectos, o el usuario no tiene el rol Solo lectura en el vCenter Server. Usa el nombre de usuario completo, incluido el dominio.",
+    "vmwareTroubleCertQ": "El log dice «certificate signed by unknown authority»",
+    "vmwareTroubleCertA": "vCenter tiene un certificado autofirmado. Vuelve a ejecutar con la opción Certificado autofirmado, o confía en tu CA con `--ca-file` (`ca_file` en la configuración).",
+    "vmwareTroubleSessionsQ": "vCenter muestra muchas sesiones del colector",
+    "vmwareTroubleSessionsA": "Los colectores anteriores a 0.166.0 inician sesión de nuevo en cada recolección cuando el usuario tiene el rol integrado Solo lectura. Actualiza a 0.166.0 o posterior.",
+    "vmwareTroubleDiskQ": "Faltan algunas métricas de disco",
+    "vmwareTroubleDiskA": "Necesitan un nivel de estadísticas de vCenter más alto: latencia de disco del host media (nivel 2) y máxima (nivel 3), rendimiento de disco del host (nivel 4), latencia media y rendimiento de disco de la VM (nivel 2).",
+    "vmwareTroubleSyslogQ": "No llegan logs de ESXi",
+    "vmwareTroubleSyslogA": "Comprueba que el host pueda alcanzar el puerto TCP de syslog del colector y que la regla de firewall esté habilitada con `esxcli network firewall ruleset set -r syslog -e true`. ESXi 7 solo envía RFC 3164; usa ESXi 8.0 o posterior.",
+    "vmwareUninstallLabel": "Eliminar el colector de vSphere"
+  },
+  "cicdSources": {
+    "shared": {
+      "tokenNote": "Crea un token de ingesta de la organización para esta fuente (Fuentes de datos, Gestionar tokens) y selecciónalo en el selector de token. Todos los fragmentos de esta tarjeta lo usan. Un token de ingesta puede escribir datos, pero no puede leerlos.",
+      "passcodeNote": "Esta tarjeta usa tu código de acceso personal y todos sus fragmentos almacenan ese código. No se puede revocar solo para esta fuente, porque rotarlo hace que deje de funcionar todo lo demás que lo usa. Crea un token de ingesta de la organización en Gestionar tokens y selecciónalo en el selector de token antes de copiar nada.",
+      "runCollectorNote": "El colector escucha en el puerto {port}. Haz que sea accesible por HTTPS desde la herramienta que envía el webhook.",
+      "runBinaryLabel": "Linux y macOS",
+      "runWindowsLabel": "Windows",
+      "runDockerLabel": "Docker",
+      "annotateTitle": "Anota los pods para que el colector los recolecte",
+      "annotateDesc": "El colector de Kubernetes de OpenObserve recolecta todos los pods anotados con `prometheus.io/scrape: \"true\"` (trabajo del chart de Helm `prometheus-autodiscovery`). Este parche añade las anotaciones a la plantilla del pod, así que los pods se reinician una vez.",
+      "annotateNote": "Requiere el colector de Kubernetes de OpenObserve. Si aún no lo tienes, configúralo primero desde Fuentes de datos, Recomendado, Kubernetes. Si una herramienta GitOps gestiona estas cargas de trabajo, pon las anotaciones también en su origen, o la siguiente sincronización las eliminará.",
+      "checkTitle": "Comprueba que los pods llevan las anotaciones de recolección",
+      "checkDesc": "Los manifiestos upstream ya añaden `prometheus.io/scrape` y `prometheus.io/port` a la plantilla del pod, así que el colector de Kubernetes de OpenObserve recolecta estos pods sin cambios. Confirma que las anotaciones siguen ahí.",
+      "checkNote": "Requiere el colector de Kubernetes de OpenObserve. Si aún no lo tienes, configúralo primero desde Fuentes de datos, Recomendado, Kubernetes. Si quitaste las anotaciones de tus manifiestos, vuelve a añadirlas."
+    },
+    "jenkins": {
+      "tagline": "Trazas de compilación, logs de Jenkins y del pipeline, y métricas del plugin OpenTelemetry de Jenkins.",
+      "installTitle": "Instala el plugin OpenTelemetry",
+      "installDesc": "En Jenkins, abre **Administrar Jenkins > Plugins > Plugins disponibles**, busca `OpenTelemetry`, instálalo y reinicia Jenkins si se te solicita. Los ajustes de abajo se probaron con el plugin 3.1605.v37c3e29857e5, que necesita Jenkins 2.516.3 o posterior.",
+      "configureTitle": "Apunta el plugin a OpenObserve",
+      "configureDesc": "En **Administrar Jenkins > Sistema**, abre la sección **OpenTelemetry** y completa estos campos, o carga los mismos ajustes con el plugin Configuration as Code, en `unclassified`. Las compilaciones llegan como trazas al stream `jenkins`. Cada métrica llega a su propio stream, como `ci_pipeline_run_completed`.",
+      "configureNote": "Mantén Authentication en No Authentication: el Header Authentication del plugin establece la cabecera genérica, que las cabeceras por señal de abajo sustituyen, así que aquí no aporta nada. El token de las cabeceras está codificado en porcentaje porque el SDK de Java del plugin lo decodifica, así que pégalo tal como se muestra. Está en texto plano en la configuración global de Jenkins, donde cualquier administrador de Jenkins puede leerlo, y el plugin envía esta configuración, incluido el token, a cada agente de compilación. El plugin también envía los logs propios de Jenkins al stream de logs `jenkins`, y la última propiedad mantiene los spans de las solicitudes web propias de Jenkins fuera de las trazas.",
+      "logsTitle": "Opcional: enviar logs de consola del pipeline",
+      "logsDesc": "Añade estas dos líneas a las propiedades de configuración del paso anterior y guarda. La salida de consola de una compilación se convierte en registros del stream de logs `jenkins`, vinculados a su traza. `otel.logs.mirror_to_disk` mantiene una copia local del log de compilación, para que la consola de Jenkins siga mostrando la salida.",
+      "logsNote": "Los agentes envían estos logs por sí mismos, así que cada agente debe poder acceder a OpenObserve. Cualquiera que pueda leer el stream de logs `jenkins` puede leer esta salida, incluidos los secretos que Jenkins no enmascara.",
+      "verifyDesc": "Ejecuta cualquier trabajo de pipeline. La comprobación de abajo se pone en verde cuando un span llega al stream de trazas `jenkins`. Una compilación es una traza cuyo span raíz se llama `BUILD` seguido del nombre del trabajo, con spans de `Phase:`, `Stage:`, `Agent` y pasos debajo, y atributos `ci.pipeline.*`. No comprueba logs ni métricas.",
+      "troubleTracesQ": "No hay trazas en `jenkins`",
+      "troubleTracesA": "Ejecuta una compilación y deja que termine: el span `BUILD` se envía cuando termina la compilación. Comprueba que el OTLP Endpoint termine en `/api/<org>` y que Jenkins pueda acceder a OpenObserve, y que hayas guardado las propiedades de configuración. En **Administrar Jenkins > Registro del sistema**, busca advertencias `Failed to export`.",
+      "troubleAuthQ": "Jenkins registra un 401",
+      "troubleAuthA": "La cabecera `Authorization` no coincide con ningún token de esta organización. Copia las propiedades de esta tarjeta tal como se muestran, incluidos `%20`, `%2F` y `%3D`, y mantén Authentication en No Authentication.",
+      "troubleConsoleQ": "La consola de Jenkins no muestra la salida de la compilación",
+      "troubleConsoleA": "Añade `otel.logs.mirror_to_disk=true` a las propiedades de configuración, o elimina `otel.logs.exporter=otlp`. Sin el espejo, Jenkins no conserva una copia local del log de compilación, así que la consola no tiene nada que mostrar."
+    },
+    "github": {
+      "tagline": "Trazas de flujos de trabajo, trabajos y pasos, logs de trabajos y métricas de repositorios de GitHub Actions.",
+      "configureDesc": "Escribe `config.yaml`. Sustituye `<WEBHOOK_SECRET>` por una cadena aleatoria y consérvala para el webhook de GitHub. Las trazas llegan al stream `github`.",
+      "configureNote": "El receptor necesita la entrada `scrapers` incluso solo para trazas, así que deja `placeholder` como está. El receptor de GitHub está en alpha. Asigna nombres únicos a los pasos de un trabajo, o sus spans compartirán un ID.",
+      "webhookTitle": "Enviar eventos de flujo de trabajo al colector",
+      "webhookDesc": "En GitHub, abre el repositorio o la organización y ve a **Configuración > Webhooks > Añadir webhook**. Establece **URL de carga útil** en esta URL, con el host HTTPS público de tu colector en lugar de `<COLLECTOR_HOST>`, **Tipo de contenido** en `application/json` y **Secreto** en la misma cadena aleatoria. Elige **Permitirme seleccionar eventos individuales**, marca **Trabajos de flujo de trabajo** y **Ejecuciones de flujo de trabajo**, y añade el webhook.",
+      "webhookNote": "Se debe poder acceder al colector desde GitHub por HTTPS. Una ejecución y sus trabajos, pasos y tiempo en cola llegan como spans al stream `github` cuando terminan.",
+      "metricsTitle": "Opcional: añadir métricas de repositorio",
+      "metricsDesc": "Sustituye `config.yaml` por uno que también recolecte las métricas de repositorio `vcs.*`. Sustituye `<GITHUB_ORG>` por la organización o el usuario que se va a recolectar y `<GITHUB_PAT>` por un token de acceso personal, además de `<WEBHOOK_SECRET>` como antes, y luego reinicia el colector.",
+      "metricsNote": "Crea el token para la organización o el usuario propietario de los repositorios, con permiso de lectura sobre ellos. Sin eso, solo está disponible el recuento de repositorios. Cada métrica llega a su propio stream `vcs_*`, que la comprobación de abajo no tiene en cuenta.",
+      "secretsTitle": "Opcional: añadir los secretos de los logs de trabajos",
+      "secretsDesc": "Ejecuta esto en un clon del repositorio con la CLI de GitHub. Almacena tu nombre de usuario y clave de OpenObserve como los secretos del repositorio `OPENOBSERVE_USERNAME` y `OPENOBSERVE_KEY`.",
+      "actionTitle": "Opcional: enviar logs de trabajos con la Action",
+      "actionDesc": "Integra este trabajo en la sección `jobs:` de un flujo de trabajo y enumera en `needs` cada trabajo cuyos logs quieras. La Action publica los logs de los trabajos de la ejecución en el stream `githubactions`, que lee el paquete de inicio de GitHub.",
+      "actionNote": "Esta es una Action de la comunidad, no forma parte de OpenObserve. `if: always()` envía también los logs de las ejecuciones fallidas, y `actions: read` permite que el trabajo los lea. Las pull requests de forks no reciben secretos, así que la subida falla allí. La Action está fijada a un commit: revisa uno más reciente antes de cambiarla. Lee la primera página de los trabajos de la ejecución, y solo los que hayan terminado.",
+      "verifyDesc": "Ejecuta un flujo de trabajo corto en un repositorio con el webhook. La comprobación de abajo se pone en verde cuando una traza llega al stream de trazas `github`. No comprueba los logs de trabajos (`githubactions`) ni las métricas de repositorio (`vcs_*`).",
+      "troubleTracesQ": "No hay trazas en `github`",
+      "troubleTracesA": "Abre el webhook en GitHub y luego **Entregas recientes**. Un error de conexión significa que GitHub no puede acceder al colector por HTTPS: abre `https://<COLLECTOR_HOST>/health`. Una respuesta 400 significa que el colector rechazó la entrega, a menudo porque el Secret difiere de `secret` en `config.yaml`. Las trazas aparecen solo después de que termina una ejecución.",
+      "troubleMetricsQ": "No hay streams `vcs_*`",
+      "troubleMetricsA": "El scraper lee GitHub cada 5 minutos. Comprueba que `github_org` nombre una organización o un usuario que el token pueda leer, y que el token tenga acceso de lectura a sus repositorios.",
+      "troubleLogsQ": "No hay logs en `githubactions`",
+      "troubleLogsA": "Abre el trabajo `send_logs_to_openobserve` en GitHub Actions y lee su log. Si no se pueden leer los logs de la ejecución, el trabajo carece de `actions: read`. Un 401 significa que los dos secretos no coinciden con las credenciales de esta tarjeta."
+    },
+    "gitlab": {
+      "tagline": "Trazas de pipeline y eventos de trabajos, despliegues y solicitudes de fusión de GitLab CI.",
+      "webhookTitle": "Enviar eventos de trabajo, despliegue y solicitudes de fusión",
+      "webhookDesc": "En GitLab, abre tu proyecto o grupo y ve a **Ajustes > Webhooks > Añadir nuevo webhook**. Pega la URL, añade la cabecera en **Cabeceras personalizadas** (GitLab 17.0 o posterior) y deja **Token secreto** vacío. Marca **Eventos de trabajo**, **Eventos de despliegue** y **Eventos de solicitud de fusión**; después, selecciona **Añadir webhook**. Cada evento llega como un log en el stream `gitlab_events`.",
+      "installTitle": "Opcional: instalar el OpenTelemetry Collector para las trazas de pipeline",
+      "installDesc": "Las trazas de pipeline necesitan un colector con el receptor de GitLab, que solo está en la compilación Contrib. Omite este paso y los tres siguientes si los eventos anteriores son suficientes.",
+      "configureDesc": "Escribe `config.yaml`. Sustituye `<WEBHOOK_SECRET>` por una cadena aleatoria y consérvala para el webhook de GitLab. Las trazas llegan al stream `gitlab`.",
+      "configureNote": "El receptor de GitLab está en fase alfa. Una traza llega cuando finaliza su pipeline, y los pipelines hijos no se vinculan a su padre: cada uno se convierte en su propia traza.",
+      "pipelineTitle": "Enviar eventos de pipeline al colector",
+      "pipelineDesc": "En GitLab, añade un segundo webhook con esta URL, usando el host HTTPS público de tu colector en lugar de `<COLLECTOR_HOST>`. Establece **Token secreto** con la misma cadena aleatoria, marca solo **Eventos de pipeline** y deja **Token de firma** sin configurar.",
+      "pipelineNote": "Usa el token secreto en texto plano. El receptor solo comprueba la cabecera `X-Gitlab-Token`, así que ignora el token de firma añadido en GitLab 19.0. GitLab envía el secreto en texto plano, por lo que el colector debe ser accesible por HTTPS.",
+      "verifyDesc": "Ejecuta un trabajo o abre una solicitud de fusión en el proyecto. La comprobación siguiente se pone en verde cuando llega un evento al stream de logs `gitlab_events`. No comprueba las trazas de pipeline: busca en el stream de trazas `gitlab` después de que finalice un pipeline.",
+      "troubleEventsQ": "No hay eventos en `gitlab_events`",
+      "troubleEventsA": "Abre el webhook en GitLab y revisa **Eventos recientes**. Un 401 significa que la cabecera o el token son incorrectos. GitLab desactiva un webhook tras fallos repetidos: corrige la causa y luego envía una solicitud de prueba para volver a activarlo. En un GitLab autogestionado, una dirección de OpenObserve o del colector en una red privada está bloqueada a menos que un administrador permita solicitudes a la red local.",
+      "troubleTracesQ": "No hay trazas en `gitlab`",
+      "troubleTracesA": "Abre `https://<COLLECTOR_HOST>/health` para confirmar que GitLab puede acceder al colector. Comprueba que el token secreto del webhook coincide con `secret` en `config.yaml` y que **Eventos de pipeline** está marcado. Una traza solo aparece después de que finalice su pipeline."
+    },
+    "circleci": {
+      "tagline": "Trazas de pipelines, flujos de trabajo, trabajos y pasos de CircleCI.",
+      "exporterTitle": "Añadir un exportador de OpenTelemetry en CircleCI",
+      "exporterDesc": "Esto solo funciona en CircleCI Cloud, no en CircleCI Server, y debes ser administrador de la organización. En CircleCI, abre tu organización y, a continuación, en Org > Configuración de OpenTelemetry, haz clic en `Add exporter`. Establece el protocolo en `http`, pega el endpoint, añade las dos cabeceras, deja `Use insecure connection` desactivado y guarda. Introduce el endpoint completo con `/v1/traces`: CircleCI usa la ruta que indiques tal cual.",
+      "apiTitle": "O bien, crear el exportador con la API",
+      "apiDesc": "El mismo exportador a través de la API de CircleCI, que es experimental y permite cinco exportadores por organización. Sustituye los dos marcadores por tu token personal de API de CircleCI y el ID de tu organización.",
+      "verifyDesc": "Ejecuta un pipeline en CircleCI. Los spans del pipeline, sus flujos de trabajo, trabajos y pasos llegan al stream de trazas `circleci`, todos con `service.name` establecido en `CircleCI Pipelines`. La comprobación siguiente se pone en verde cuando cualquier span llega a ese stream, no una ejecución concreta.",
+      "verifyNote": "CircleCI solo exporta trazas: ni logs ni métricas. Los atributos empiezan por `cicd.`, `vcs.` o `com.circleci.`.",
+      "fixTitle": "Comprobar el exportador en CircleCI",
+      "fixBody": "Enumera tus exportadores. Un exportador que CircleCI no pueda usar muestra su problema en `issues`.",
+      "troubleNoSpansQ": "No llegan spans",
+      "troubleNoSpansA": "Guarda el exportador y luego ejecuta un pipeline nuevo. Comprueba que el exportador existe y no tiene `issues`, y que lo creó un administrador de la organización. Si OpenObserve limita el acceso por IP, permite los rangos del servicio principal de CircleCI (`dig core.knownips.circleci.com A +short`).",
+      "troubleEndpointQ": "Los spans fallan con un 404",
+      "troubleEndpointA": "El endpoint debe ser la URL completa que termina en `/v1/traces`. CircleCI añade una ruta solo cuando introduces un host y un puerto sin ruta, así que una URL sin la ruta se invoca tal como se escribe.",
+      "troubleAuthQ": "Los spans fallan con un 401",
+      "troubleAuthA": "Comprueba que la cabecera `Authorization` sea `Basic` seguida del token de esta tarjeta, y que el token sea un token de ingesta de esta organización. Introduce los valores de las cabeceras como texto plano, no codificados en URL."
+    },
+    "buildkite": {
+      "tagline": "Trazas de trabajos, logs de trabajos y métricas de cola de Buildkite.",
+      "environmentTitle": "Configurar el entorno OTLP del agente de Buildkite",
+      "environmentDesc": "Establece estas variables en el entorno de cada proceso `buildkite-agent`, por ejemplo en un `EnvironmentFile` de systemd o en el entorno del contenedor. No las pongas en una línea `Environment=` de systemd, ya que interpreta `%20` como un especificador. El protocolo `http/protobuf` es obligatorio porque el agente usa gRPC de forma predeterminada. Las trazas y los logs de trabajos llevan cada uno `Authorization` y su propio `stream-name`, y ambos van al stream `buildkite`. El agente pasa su entorno a cada trabajo, incluidos los builds de pull requests desde forks, por lo que cualquier script de trabajo puede leer este token. Para mantenerlo fuera de los trabajos, usa la configuración del colector que aparece en Mantener el token fuera de los entornos de trabajos.",
+      "enableTitle": "Activar las trazas y la exportación de logs de trabajos",
+      "enableDesc": "Añade estas opciones al comando de inicio del agente; para un servicio systemd, cambia su `ExecStart` o el archivo de configuración y reinícialo. La exportación de logs de trabajos requiere el agente v3.135.0 o posterior. El comando incluye ambas opciones, así que quita la que no quieras: la opción de trazas envía las trazas de trabajos al stream de trazas `buildkite`, y la exportación de logs de trabajos envía un registro por cada línea de salida al stream de logs `buildkite`.",
+      "enableNote": "Cada opción también tiene una clave del archivo de configuración con el mismo nombre en `buildkite-agent.cfg`. La salida de los trabajos se exporta completa: Buildkite solo enmascara los valores que sabe que son secretos, así que cualquier otra cosa que imprima un build llega a OpenObserve.",
+      "agentV4Label": "Agente v4",
+      "agentV3Label": "Agente v3",
+      "enableV4Note": "Trazas: `--opentelemetry-tracing`, clave de configuración `opentelemetry-tracing=true`, o `BUILDKITE_OPENTELEMETRY_TRACING=true`. Logs de trabajos: `--job-logs-otlp`, clave de configuración `job-logs-otlp=true`, o `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "enableV3Note": "Trazas: `--tracing-backend=opentelemetry`, clave de configuración `tracing-backend=\"opentelemetry\"`, o `BUILDKITE_TRACING_BACKEND=opentelemetry`. Los logs de trabajos requieren el agente v3.135.0 o posterior: `--job-logs-otlp`, clave de configuración `job-logs-otlp=true`, o `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "metricsTitle": "Opcional: enviar métricas de cola y del agente",
+      "metricsDesc": "Ejecuta `buildkite-agent-metrics` con su backend de OpenTelemetry en un host fuera de tus trabajos de build. Requiere `buildkite-agent-metrics` v5.10.0 o posterior. Sustituye el token por un token de registro de agente de Buildkite. Las métricas llegan como métricas `buildkite_*`.",
+      "metricsNote": "Esta herramienta también envía sus propias trazas al mismo endpoint. Sin una cabecera `stream-name`, llegan al stream de trazas `default`.",
+      "verifyDesc": "Ejecuta un build en un agente que hayas iniciado con las trazas activadas. Cada trabajo se convierte en una traza en el stream de trazas `buildkite`, con spans hijos como `checkout`, `command` y `artifacts`. La comprobación siguiente se pone en verde cuando cualquier span llega a ese stream, no un trabajo concreto. No comprueba los logs de trabajos ni las métricas.",
+      "verifyNote": "Los logs de trabajos llegan al stream de logs `buildkite` y las métricas a las métricas `buildkite_*`. No se ofrecen webhooks de Buildkite porque no pueden enviar una cabecera `Authorization`.",
+      "collectorLabel": "Mantener el token fuera de los entornos de trabajos",
+      "collectorDesc": "Ejecuta un OpenTelemetry Collector Contrib que contiene el token y proporciona a los agentes solo `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318` y `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, sin cabeceras. Guarda esto como `config.yaml` e inícialo con `otelcol-contrib --config ./config.yaml`. El colector acepta datos sin autenticación, así que cualquier trabajo que pueda acceder a él puede escribir telemetría. Mantenlo en una red privada, o en un host distinto al de los trabajos, porque los trabajos pueden leer un archivo de configuración que esté junto a ellos.",
+      "fixTitle": "Comprobar el agente",
+      "fixBody": "Confirma la versión del agente y revisa su log de inicio en busca de errores del exportador.",
+      "troubleNoSpansQ": "No llegan trazas",
+      "troubleNoSpansA": "Comprueba que el agente se inició con la opción de trazas correspondiente a su versión principal y que las variables están en el entorno propio del proceso del agente, no solo en tu shell. Comprueba que `OTEL_EXPORTER_OTLP_PROTOCOL` sea `http/protobuf`.",
+      "troubleNoLogsQ": "Las trazas llegan, pero los logs del trabajo no",
+      "troubleNoLogsA": "La exportación de logs del trabajo es un flag aparte, `--job-logs-otlp`, y necesita el agente v3.135.0 o posterior. Los logs van al stream de logs `buildkite`, que la comprobación anterior no consulta.",
+      "troubleAuthQ": "El agente registra un 401",
+      "troubleAuthA": "Comprueba que cada una de las variables de cabecera de trazas y logs contenga `Authorization=Basic%20` seguido del token y su propio `stream-name`. Una variable específica de una señal sustituye a la genérica, así que cada una debe llevar ambos."
+    },
+    "azureDevops": {
+      "tagline": "Eventos de compilación, ejecución de pipeline, aprobación y despliegue de versiones de Azure DevOps.",
+      "subscriptionTitle": "Añadir una suscripción de Web Hooks",
+      "subscriptionDesc": "En tu proyecto, abre Configuración del proyecto, Enlaces de servicio, Crear suscripción y elige Web Hooks. Elige el evento y, en la pantalla Acción, pega la URL, añade la línea de cabecera en Cabeceras HTTP, define Detalles del recurso para enviar a Todos y, después, selecciona Probar y Finalizar. Los eventos llegan al stream de logs `azure_devops_events`.",
+      "eventsTitle": "Repite el proceso para cada evento",
+      "eventsDesc": "Azure DevOps envía un tipo de evento por suscripción, así que crea una suscripción para cada evento de la lista. Cada línea muestra el nombre del evento en la pantalla Disparador y, a continuación, su ID de evento.",
+      "eventsNote": "Las suscripciones pertenecen a un solo proyecto, así que repítelas en cada proyecto que quieras ver. Run job state changed solo existe en Azure DevOps Services. Usa una dirección HTTPS, porque la cabecera lleva el token. Cualquiera que pueda abrir una suscripción puede leer sus cabeceras HTTP.",
+      "scriptTitle": "O crear las suscripciones con un script",
+      "scriptDesc": "Esto llama a la API REST de Enlaces de servicio una vez por evento, con la misma URL y la misma cabecera que arriba, y se detiene en el primer fallo. Rellena tu organización de Azure DevOps, el ID del proyecto y un token de acceso personal. Un `resourceDetailsToSend` vacío significa Todos.",
+      "scriptNote": "El token de acceso personal necesita un ámbito que acepte la API Crear suscripción, como Build (lectura), y su propietario debe tener permiso para administrar enlaces de servicio en el proyecto (los administradores del proyecto lo tienen de forma predeterminada). Revoca el token cuando existan las suscripciones. Si el script se detiene, revisa en Enlaces de servicio las suscripciones que ya creó antes de volver a ejecutarlo.",
+      "verifyDesc": "Ejecuta una pipeline en el proyecto o selecciona Probar en la pantalla Acción de una suscripción. La comprobación de abajo se pone en verde cuando llega un evento al stream de logs `azure_devops_events`.",
+      "verifyNote": "Esto comprueba solo el stream de logs `azure_devops_events`. Pasa en cuanto una suscripción entrega, así que confirma cada tipo de evento por separado en el Historial de su suscripción.",
+      "troubleHistoryQ": "No aparece ningún stream azure_devops_events",
+      "troubleHistoryA": "En Configuración del proyecto, Enlaces de servicio, selecciona la suscripción y luego Historial. Muestra la solicitud completa y la respuesta que OpenObserve devolvió para cada evento.",
+      "troubleProbationQ": "Una suscripción aparece como Habilitada (restringida) o Deshabilitada",
+      "troubleProbationA": "Azure DevOps marcó la suscripción como restringida o la deshabilitó tras entregas fallidas, por ejemplo un 401 de OpenObserve, y mientras tanto descarta los eventos nuevos. Revisa el Historial para ver la respuesta, corrige la cabecera o la URL y vuelve a habilitar la suscripción.",
+      "troubleReachQ": "El botón Probar falla",
+      "troubleReachA": "Azure DevOps debe llegar a OpenObserve por HTTPS y no puede enviar a localhost ni a rangos de direcciones especiales. Si OpenObserve está detrás de un firewall o una VPN, permite la entrada de las direcciones IP de Azure DevOps."
+    },
+    "argocd": {
+      "tagline": "Eventos de despliegue, sincronización y estado, además de las métricas del controlador de Argo CD.",
+      "secretTitle": "Guardar el token en el secreto de notificaciones",
+      "secretDesc": "Añade tu token a `argocd-notifications-secret` como `openobserve-token`, para que no quede en el ConfigMap. Los comandos suponen que Argo CD se ejecuta en el espacio de nombres `argocd` y usa el controlador de notificaciones integrado.",
+      "serviceTitle": "Añadir el servicio webhook y la plantilla",
+      "serviceDesc": "Añade un servicio webhook llamado `openobserve` que publica en el stream `argocd_events`, y una plantilla que envía la aplicación, el proyecto, la revisión, el estado de sincronización, el estado de salud, la fase de la operación y el destino como un único objeto JSON.",
+      "triggersTitle": "Añadir los disparadores y suscribir todas las aplicaciones",
+      "triggersDesc": "Añade cuatro disparadores que copian las condiciones de los disparadores del catálogo `on-deployed`, `on-sync-succeeded`, `on-sync-failed` y `on-health-degraded`, y cada uno envía la plantilla `openobserve`. Una suscripción predeterminada cubre todas las aplicaciones, así que no hacen falta anotaciones por aplicación.",
+      "triggersNote": "Los disparadores del catálogo envían plantillas del catálogo que no tienen sección webhook, así que esta tarjeta define las suyas. Esto define la clave `subscriptions`: si tu ConfigMap ya tiene una, combina las entradas manualmente.",
+      "annotateTitle": "Opcional: recopilar las métricas del controlador",
+      "verifyDesc": "Sincroniza una aplicación o espera su siguiente sincronización. Cada disparador envía como máximo una vez por revisión. La comprobación de abajo se pone en verde cuando llega un evento al stream de logs `argocd_events`.",
+      "verifyNote": "Esto comprueba solo el stream de logs `argocd_events`. No comprueba las métricas del controlador del paso opcional anterior."
+    },
+    "argoRollouts": {
+      "tagline": "Eventos de rollout y métricas de rollout y de ejecuciones de análisis de Argo Rollouts.",
+      "secretTitle": "Guardar el token en el secreto de notificaciones",
+      "secretDesc": "Añade tu token a `argo-rollouts-notification-secret` como `openobserve-token`, para que no quede en el ConfigMap. El comando crea el secreto si no existe, ya que el chart de Helm no crea ninguno de forma predeterminada. Los comandos suponen que Argo Rollouts se ejecuta en el espacio de nombres `argo-rollouts`.",
+      "serviceTitle": "Añadir el servicio webhook",
+      "serviceDesc": "Añade un servicio webhook llamado `openobserve` que publica en el stream `argo_rollouts_events`. El manifiesto de instalación incluye el secreto pero no `argo-rollouts-notification-configmap`, así que el comando crea el ConfigMap si no existe.",
+      "templatesTitle": "Añadir las plantillas de eventos y los disparadores",
+      "templatesDesc": "Argo Rollouts envía cada evento solo al disparador llamado `on-<event>`, así que un disparador nuevo nunca se activaría. Esto vuelve a declarar las plantillas integradas `rollout-completed`, `rollout-aborted`, `rollout-paused` y `analysis-run-failed` con una sección webhook añadida, y mantiene sus demás secciones tal como las distribuye el proyecto upstream.",
+      "templatesNote": "Estas sustituyen las plantillas y los disparadores integrados con los mismos nombres para todos los suscriptores, con el mismo contenido de Slack y correo electrónico. Si cambiaste alguno, combina tus cambios. Si usas `notifications-install.yaml`, aplícalo primero: aplicarlo después elimina la sección webhook.",
+      "subscribeTitle": "Suscribirse a los cuatro eventos de forma predeterminada",
+      "subscribeDesc": "Añade una suscripción predeterminada que envía los cuatro disparadores a `openobserve`, así que ningún Rollout necesita una anotación. Cada evento es un objeto JSON con el evento, el rollout, el espacio de nombres, la estrategia y la fase.",
+      "subscribeNote": "Esto define la clave `subscriptions`: si tu ConfigMap ya tiene una, combina las entradas manualmente. Una ejecución de análisis que falla dentro de un Rollout puede enviarse dos veces, una por el Rollout y otra por la ejecución de análisis, cuyo nombre llega en `rollout`.",
+      "annotateTitle": "Opcional: recopilar las métricas del controlador",
+      "verifyDesc": "Inicia una actualización de rollout. Cuando un rollout se pausa, se completa, se aborta o falla un análisis. La comprobación de abajo se pone en verde cuando llega un evento al stream de logs `argo_rollouts_events`.",
+      "verifyNote": "Esto comprueba solo el stream de logs `argo_rollouts_events`. No comprueba las métricas del controlador del paso opcional anterior."
+    },
+    "argoWorkflows": {
+      "tagline": "Recuento de workflows, duraciones y profundidad de cola de Argo Workflows.",
+      "metricsTitle": "Servir las métricas del controlador por HTTP sin cifrar",
+      "metricsDesc": "El controlador de Argo Workflows sirve las métricas por TLS de forma predeterminada, y la recopilación del colector no acepta su certificado. Esto activa las métricas en el puerto 9090 con `secure: false`, en el espacio de nombres `argo`. El comando kubectl sustituye cualquier `metricsConfig` que ya hayas definido, así que combina antes tus propios valores en él. Si el ConfigMap ya tiene una clave `config`, como ocurre en las instalaciones con Helm, añade `metricsConfig` dentro de esa clave (o usa los valores de Helm): el controlador rechaza un ConfigMap que mezcle `config` con otras claves. **A partir de entonces, las métricas viajan sin cifrar dentro del clúster.**",
+      "kubectlLabel": "kubectl",
+      "helmLabel": "Valores de Helm",
+      "helmNote": "Coloca estos valores en tu archivo de valores y ejecuta `helm upgrade` con tus opciones habituales. Los valores incluyen las anotaciones de scrape, porque Helm nombra el Deployment a partir del release: omite el comando del paso siguiente.",
+      "verifyTitle": "Verifica las métricas en OpenObserve",
+      "verifyDesc": "Envía cualquier workflow. La comprobación de abajo se pone en verde cuando existe un stream de métricas cuyo nombre contiene `argo_workflows_`, como `argo_workflows_total_count` (workflows por fase) y `argo_workflows_queue_depth_gauge`. Las métricas personalizadas definidas en las especificaciones de los workflows llegan igual, con sus propios nombres.",
+      "verifyNote": "Las métricas provienen solo de este scrape. No se ofrecen las trazas de los workflows ni el envío OTLP del controlador. La comprobación se supera con cualquier stream que contenga ese texto y no cubre al propio colector."
+    },
+    "fluxcd": {
+      "tagline": "Eventos de reconciliación y métricas del controlador de Flux CD.",
+      "secretTitle": "Guarda la dirección y el token de OpenObserve en un Secret",
+      "secretDesc": "Ejecuta esto en el clúster que ejecuta Flux. Usa una dirección HTTPS a la que pueda llegar el controlador de notificaciones. El Secret contiene la dirección del stream y una línea de cabecera `Authorization`, así el token queda fuera del Provider. Los eventos de Flux llegan al stream de logs `flux_events`.",
+      "providerTitle": "Envía los eventos de Flux a OpenObserve",
+      "providerDesc": "Un `Provider` de tipo `generic` envía cada evento a esa dirección como un único objeto JSON. Un `Alert` con `eventSeverity: info` envía todos los eventos de reconciliación, tanto correctos como fallidos, para los tipos de Flux indicados abajo. Requiere Flux 2.10 o posterior.",
+      "providerNote": "Un Alert solo hace coincidir objetos de su propio namespace, y `name: '*'` significa todos los objetos de ese tipo en ese namespace. Para objetos de otros namespaces, añade una entrada con `namespace`; si Flux se ejecuta con `--no-cross-namespace-refs`, cada namespace necesita su propio Alert, Provider y Secret. Flux limita la tasa de eventos: descarta la repetición de un mismo evento (mismo objeto, mensaje y metadatos) durante cinco minutos de forma predeterminada.",
+      "verifyDesc": "Haz que Flux reconcilie algo (`flux reconcile source git flux-system`, o haz push a un repositorio vigilado). La comprobación de abajo se pone en verde cuando llega un evento al stream de logs `flux_events`.",
+      "verifyNote": "Esto comprueba solo el stream de logs `flux_events`, no las métricas del controlador. Las métricas del controlador tienen nombres como `gotk_reconcile_duration_seconds_bucket` y `controller_runtime_reconcile_errors_total`. `gotk_resource_info` necesita kube-state-metrics; la guía de monitorización de Flux de abajo muestra cómo configurarlo.",
+      "monitoringGuideLink": "Guía de monitorización de Flux",
+      "fixTitle": "Revisa el Provider y el log del controlador",
+      "fixBody": "Ejecuta estos comandos en el clúster. El controlador de notificaciones registra una línea «failed to send notification» por cada entrega fallida.",
+      "troubleNoEventsQ": "No aparece ningún stream flux_events",
+      "troubleNoEventsA": "Flux envía un evento solo cuando un objeto se reconcilia, y solo para los objetos que selecciona el Alert (su propio namespace, a menos que definas `namespace`). Provoca una reconciliación y luego busca `failed to send notification` en el log del controlador de notificaciones.",
+      "troubleApiQ": "kubectl apply indica que no hay coincidencias para el tipo Provider o Alert en la versión v1",
+      "troubleApiA": "Tu versión de Flux es anterior a la 2.10, la primera que sirve `notification.toolkit.fluxcd.io/v1` para Provider y Alert. Actualiza Flux.",
+      "troubleKindQ": "kubectl apply rechaza un tipo en eventSources",
+      "troubleKindA": "Tu versión de Flux aún no conoce ese tipo. `ExternalArtifact` y `ArtifactGenerator` son los más recientes; elimina las entradas que tu versión de Flux no enumere y vuelve a aplicar.",
+      "troubleAuthQ": "El log del controlador muestra el código de estado 401",
+      "troubleAuthA": "La clave `headers` del Secret contiene un token incorrecto o revocado. Vuelve a aplicar el Secret con el token elegido en el selector de tokens."
+    },
+    "tekton": {
+      "tagline": "Duraciones y recuentos de PipelineRun y TaskRun de Tekton.",
+      "verifyTitle": "Verifica las métricas en OpenObserve",
+      "verifyDesc": "Ejecuta cualquier PipelineRun o TaskRun. La comprobación de abajo se pone en verde cuando existe un stream de métricas cuyo nombre contiene `tekton_pipelines_controller_`, como `pipelinerun_total`, `pipelinerun_duration_seconds`, `pipelinerun_taskrun_duration_seconds`, `taskrun_total`, `taskrun_duration_seconds`, `running_pipelineruns`, `running_taskruns` y `taskruns_pod_latency_milliseconds`. Los histogramas añaden `_bucket`, `_sum` y `_count`.",
+      "verifyNote": "A partir de Tekton v1.10.0, las métricas de la cola de trabajo y del runtime de Go se llaman `kn_workqueue_*` y `go_*`, por lo que no están bajo este prefijo. No se ofrecen las trazas del controlador ni los CloudEvents. La comprobación se supera con cualquier stream que contenga ese texto."
+    },
+    "ansible": {
+      "tagline": "Trazas de ejecución de playbooks de Ansible, un span por tarea y host.",
+      "quickInstallTitle": "Instala con el script",
+      "quickInstallDesc": "Ejecuta esto en la máquina que ejecuta `ansible-playbook`, desde el directorio en el que ejecutas tus playbooks y con tu usuario habitual (sin `sudo`). Requiere ansible-core 2.13 o posterior, instalado con pip, pipx o en un entorno virtual. Primero comprueba la clave contra OpenObserve, luego instala los paquetes de OpenTelemetry y `community.general` si faltan, activa el callback en el `ansible.cfg` que Ansible lee ahí (o en `~/.ansible.cfg`; se hace una copia de seguridad del original) y define `otel_service_name` y el protocolo bajo `[callback_opentelemetry]`, reemplazando los valores que hayas definido ahí, guarda el endpoint y la clave en `~/.config/openobserve/ansible.env`, añade a tu archivo de inicio de zsh o bash una línea que lo cargue y ejecuta un playbook de prueba en `localhost`. Si Ansible lee un archivo en el que no puedes escribir, el instalador se detiene: añade `--config PATH` y define `ANSIBLE_CONFIG` con esa ruta. Ejecútalo solo en un proyecto de confianza: la ejecución de prueba usa el `ansible.cfg` y los plugins de ese proyecto.",
+      "quickInstallNote": "La clave está en la línea de comandos del instalador, así que `ps` y el historial de tu shell la muestran mientras se ejecuta. Se envían los argumentos y los resultados de las tareas y el texto de error de una tarea fallida: `hide_task_arguments = true` y `disable_logs = true` bajo `[callback_opentelemetry]` en `ansible.cfg` descartan los argumentos y los eventos de resultado, pero no ese texto de error.",
+      "loadEnvTitle": "Carga las credenciales en tu shell",
+      "loadEnvDesc": "Abre un shell nuevo, o ejecuta esta línea en el actual, para que tus ejecuciones de playbooks envíen trazas. A partir de ahí, todos los procesos iniciados desde ese shell heredan la clave. Un script o un trabajo de cron tiene que ejecutarla por su cuenta. En CI, añade `--no-profile` al comando de instalación para omitir el archivo de inicio y ejecuta esta línea en el trabajo antes de los playbooks.",
+      "installTitle": "Instala las bibliotecas de OpenTelemetry y la colección",
+      "installDesc": "Ejecuta estos comandos en el entorno de Python que ejecuta `ansible-playbook`. El plugin `community.general.opentelemetry` importa tanto el exportador gRPC como el HTTP, así que necesita el paquete `opentelemetry-exporter-otlp` aunque esta tarjeta envíe por HTTP. Requiere `community.general` 9.0.0 o posterior, la versión que añadió la opción del protocolo HTTP. La última versión requiere ansible-core 2.19 o posterior; en un ansible-core más antiguo, instala una versión anterior, como `'community.general<14.0.0'` (entre comillas, para que el shell no interprete `<`) para 2.18. Si la colección ya está instalada en una versión anterior, añade `--upgrade`.",
+      "configureTitle": "Activa el callback en ansible.cfg",
+      "configureDesc": "Guarda esto como `ansible.cfg` en el directorio desde el que ejecutas `ansible-playbook`, o en el archivo al que apunta `ANSIBLE_CONFIG`. Si `callbacks_enabled` ya enumera plugins, añade `community.general.opentelemetry` a esa lista separada por comas. La línea del protocolo es obligatoria porque el plugin usa gRPC de forma predeterminada. Solo esta clave o `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` lo definen: la genérica `OTEL_EXPORTER_OTLP_PROTOCOL` se ignora.",
+      "configureNote": "Los argumentos y los resultados de las tareas se envían a OpenObserve. Bajo `[callback_opentelemetry]`, `hide_task_arguments = true` descarta los argumentos y `disable_logs = true` descarta los eventos de resultado. Los nombres de tarea, módulos, hosts, estados y códigos de retorno se siguen enviando, y una tarea fallida puede seguir llevando su mensaje de error, stderr y detalles de la excepción. Una tarea con `no_log: true` tiene sus argumentos y su resultado ocultos en cualquier caso.",
+      "environmentTitle": "Define el endpoint y las cabeceras",
+      "environmentDesc": "`ansible.cfg` no puede contener cabeceras, así que define estas variables donde se ejecuta `ansible-playbook`. En CI, guarda la cabecera en un secreto y el endpoint en una variable. El SDK de Python de OpenTelemetry las lee y envía cada ejecución al stream de trazas `ansible`. El valor que sigue a `Basic` va separado por `%20`, no por un espacio.",
+      "environmentNote": "La cabecera contiene tu token. No la incluyas en un commit a un repositorio.",
+      "verifyDesc": "Ejecuta cualquier playbook, por ejemplo uno con una tarea `command: echo hi` en `localhost`. La propia ejecución de prueba del instalador es una traza llamada `test.yml`. Cada ejecución se convierte en una traza del stream de trazas `ansible`. El span del playbook se nombra con el nombre del archivo del playbook, con un span hijo por tarea y host, nombrado con el nombre de la tarea. Los atributos `ansible.task.*` llegan como campos `ansible_task_*`, y el resultado de la tarea es un evento del span. La comprobación de abajo se pone en verde cuando llega cualquier span a ese stream, no una ejecución concreta, y solo cuenta los spans que comenzaron en los últimos diez minutos, así que un playbook que dure más puede dejarla esperando. No comprueba que tus playbooks, hosts o tareas estén cubiertos.",
+      "verifyNote": "Los spans se envían cuando termina la ejecución. Una ejecución que se mata o se interrumpe antes de terminar no envía nada, mientras que una ejecución con una tarea fallida sigue enviando su traza, con el span de una tarea que falló sin `ignore_errors` marcado como error.",
+      "fixTitle": "Revisa la colección y el callback",
+      "fixBody": "Confirma que `community.general` es 9.0.0 o posterior y que el callback aparece en la configuración que lee Ansible.",
+      "troubleNoTracesQ": "Los playbooks se ejecutan pero no llegan trazas",
+      "troubleNoTracesA": "Lee el principio de la salida de `ansible-playbook`. Un aviso de que el callback `community.general.opentelemetry` no se pudo cargar suele significar que faltan los paquetes de OpenTelemetry en el entorno de Python que ejecuta Ansible; el playbook se ejecuta igualmente. Comprueba que `callbacks_enabled` enumera el plugin y que la ejecución llegó hasta el final en lugar de ser interrumpida.",
+      "troubleCfgQ": "Ansible no lee ansible.cfg",
+      "troubleCfgA": "Ansible ignora un `ansible.cfg` que esté en un directorio con permiso de escritura para todos y avisa de ello. Haz que solo su propietario pueda escribir en el directorio, o define `ANSIBLE_CONFIG` con la ruta del archivo.",
+      "troubleAuthQ": "La ejecución termina con un error de exportación",
+      "troubleAuthA": "Una línea `Failed to export` que menciona `code: 401` significa que se rechazó el encabezado o el endpoint. Comprueba que `OTEL_EXPORTER_OTLP_TRACES_HEADERS` contenga `Authorization=Basic%20` seguido del token, y que el endpoint termine en `/v1/traces`.",
+      "uninstallLabel": "Eliminar la configuración de Ansible",
+      "uninstallDesc": "Ejecútalo desde el directorio en el que ejecutaste el instalador, con el mismo usuario, y añade el `--config PATH` con el que lo instalaste, si usaste uno. Elimina el callback y las dos claves `[callback_opentelemetry]` de `ansible.cfg`, aunque las hayas definido tú mismo, el archivo de credenciales y la línea del archivo de inicio, y hace una copia de seguridad de cada archivo que edita. Los paquetes OpenTelemetry y `community.general` permanecen instalados, y una shell que ya esté abierta conserva las variables. Revoca el token de ingesta en OpenObserve si nada más lo usa."
+    },
+    "terraform": {
+      "tagline": "Eventos de plan y apply de las ejecuciones de Terraform en tu trabajo de CI.",
+      "quickInstallTitle": "Instalar el wrapper con el script",
+      "quickInstallDesc": "Instala `o2-terraform`, un wrapper que ejecuta Terraform y envía sus eventos al stream de logs `terraform`. Primero valida la clave con OpenObserve y después escribe el wrapper en `~/.local/bin` (`/usr/local/bin` como root) y la URL y la clave en `~/.config/openobserve/terraform.env` (modo 600). Necesita `terraform` y `curl` o `wget`, y no necesita root.",
+      "workstationLabel": "Estación de trabajo",
+      "workstationNote": "Ejecútalo como el usuario que ejecuta Terraform. La clave está en la línea de comandos del instalador, así que `ps` y el historial de tu shell la muestran mientras se ejecuta. Si el directorio bin no está en tu PATH, el instalador lo indica.",
+      "ciLabel": "CI",
+      "ciNote": "Para la imagen `hashicorp/terraform`, que tiene `wget` pero no `curl`. Guarda `{url}` como el secreto de CI `OPENOBSERVE_URL` y el token como `OPENOBSERVE_AUTH`, y pasa ambos al trabajo como variables con esos nombres. Ejecuta esto en el trabajo, no mientras compilas una imagen, ya que almacenaría el token en la imagen. El instalador también guarda la clave en `~/.config/openobserve/terraform.env`: en un runner que conserva su directorio home entre trabajos, elimina ese archivo al final del trabajo. El instalador recibe la clave como argumento, así que está en su línea de comandos mientras se ejecuta y, sin `curl`, también en la de `wget`, durante la comprobación y la carga. Otros procesos del contenedor pueden ver ambas cosas, y `wget` de BusyBox reenvía el encabezado en una redirección; añade `curl` a la imagen para evitar la parte de `wget`. Las pull requests de forks no reciben secretos, así que el instalador se detiene ahí.",
+      "useTitle": "Ejecutar Terraform mediante el wrapper",
+      "useDesc": "Usa `o2-terraform` dondequiera que ejecutaras `terraform`, con los mismos argumentos, por ejemplo `o2-terraform apply -auto-approve` en CI. Para `plan`, `apply`, `destroy` y `refresh`, imprime una línea legible por evento y envía los eventos cuando termina la ejecución, también cuando falla. Otros comandos, como `init`, se ejecutan sin cambios y no envían nada, y el código de salida es el de Terraform. `apply` necesita un plan guardado, como aquí, o `-auto-approve`, y `destroy` necesita `-auto-approve`. El plan guardado `tfplan` puede contener valores sensibles en texto sin cifrar, así que mantenlo fuera de los artefactos.",
+      "runTitle": "Ejecutar Terraform con salida JSON y conservarla",
+      "runDesc": "Ejecuta esto en tu trabajo de CI o shell, después de `terraform init`. `-json` imprime un evento JSON por línea y desactiva las preguntas, así que proporciona todas las variables. `tee` guarda cada ejecución en un archivo. `apply -json` necesita un plan guardado, como aquí, o `-auto-approve`: se aplica sin preguntar, así que añade `-json` y `tee` a los comandos que tu pipeline ya ejecuta. El plan guardado `tfplan` puede contener valores sensibles en texto sin cifrar, así que mantenlo fuera de los artefactos. Esto cubre las ejecuciones en las que Terraform se ejecuta en tu propio trabajo. No se cubren las ejecuciones realizadas por HCP Terraform o Terraform Enterprise (el backend `cloud`).",
+      "shipTitle": "Enviar los archivos a OpenObserve, también cuando falla la ejecución",
+      "shipDesc": "Ejecuta esto después de Terraform, tanto si se completó correctamente como si falló. Publica cada archivo `terraform-*.jsonl` como JSON delimitado por saltos de línea, y cada línea se convierte en un registro del stream de logs `terraform`. En GitHub Actions, añádelo como un paso con `if: always()`, o una ejecución fallida nunca se enviará. Ejecútalo en un espacio de trabajo limpio: los archivos `terraform-*.jsonl` antiguos se volverían a enviar.",
+      "shipNote": "Los eventos contienen direcciones y acciones de recursos, IDs de recursos, la salida del provisioner, los valores de las salidas no marcadas como sensibles y diagnósticos, que pueden citar tu configuración. Un `planned_change` lleva la dirección del recurso y la acción, no los valores de los atributos. Las salidas sensibles se envían sin su valor. Si Terraform no puede guardar su estado después de un apply, imprime todo el estado en su salida, y eso también se envía.",
+      "shellLabel": "Shell",
+      "githubNote": "Añade este paso después de los pasos de Terraform en el mismo trabajo, en el directorio donde guardaron los archivos. Lee el token del secreto del repositorio `{secret}`, que crea el siguiente paso.",
+      "secretTitle": "GitHub Actions: guardar el token como secreto",
+      "secretDesc": "Ejecuta esto en un clon del repositorio con la CLI de GitHub. Guarda el token como el secreto del repositorio `OPENOBSERVE_TOKEN`, para que el archivo de flujo de trabajo nunca lo contenga.",
+      "secretNote": "Las pull requests de forks no reciben secretos, así que la carga falla ahí.",
+      "verifyDesc": "Ejecuta Terraform y envía su salida. La comprobación de abajo se pone en verde cuando llega un registro con un `type` al stream de logs `terraform`. Cada registro lleva `type` (como `planned_change`, `change_summary`, `apply_complete`, `apply_errored` o `diagnostic`), `_level`, `_message` y `_module`, y `_timestamp` es la hora que Terraform asignó al evento. No comprueba las ejecuciones en HCP Terraform ni en Terraform Enterprise.",
+      "verifyNote": "Para encontrar fallos, busca en el stream `type = 'apply_errored'`, o `_level = 'error'` para leer los mensajes de error.",
+      "troubleNoDataQ": "No hay registros en `terraform`",
+      "troubleNoDataA": "Con `o2-terraform`, lee la línea `OpenObserve stream terraform` que imprime después de la ejecución: si hay una advertencia, indica qué salió mal. En la configuración manual, ejecuta el comando `curl` a mano y lee su respuesta: `successful` y `failed` cuentan las líneas aceptadas y rechazadas. Un 401 significa que el token es incorrecto o que el secreto de GitHub está vacío. En GitHub Actions, el paso necesita `if: always()`, y una pull request de un fork no recibe secretos. Si los archivos están vacíos, comprueba que todos los comandos de Terraform se ejecutaron con `-json`.",
+      "troubleFieldsQ": "Los nombres de campo difieren de los de Terraform",
+      "troubleFieldsA": "OpenObserve convierte `{'@'}level`, `{'@'}message` y `{'@'}module` en `_level`, `_message` y `_module`, y `{'@'}timestamp` en `_timestamp`. Los objetos anidados se aplanan con guiones bajos, así que `changes.add` es `changes_add` y `diagnostic.summary` es `diagnostic_summary`.",
+      "uninstallLabel": "Eliminar el wrapper de Terraform",
+      "uninstallDesc": "Elimina `o2-terraform` y `terraform.env`, solo si los escribió el instalador. Terraform, las copias de seguridad y los datos que ya están en OpenObserve permanecen. Revoca el token de ingesta en OpenObserve si nada más lo usa."
+    }
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8525,10 @@
       "keepDraft": "Conservar borrador",
       "addPanelDot": "Añadir panel · borrador sin guardar",
       "panelDot": "Cambios sin guardar en este navegador",
-      "panelActionsDot": "Acciones del panel · borrador sin guardar",
+      "panelActionsDot": "Acciones para {title} · borrador sin guardar",
       "keepFailed": "No se pudo conservar el borrador porque el almacenamiento de este navegador está lleno o no está disponible. Guarda el panel o descarta los cambios.",
-      "panelMissingOnSave": "Este panel ya no existe en el panel de control. Vuelve a cargar el panel de control y añádelo de nuevo."
+      "panelMissingOnSave": "Este panel ya no existe en el panel de control. Vuelve a cargar el panel de control y añádelo de nuevo.",
+      "tabMissingOnSave": "Esta pestaña ya no existe en el dashboard. Elige otra pestaña e inténtalo de nuevo."
     },
     "sortByClear": "Quitar ordenación",
     "sortByAsc": "Ordenar ascendente",
@@ -10103,6 +10412,8 @@
       "addAnnotations": "Añadir anotaciones",
       "dependentAdhocVariableWarning": "Algunas variables dinámicas no se aplican porque el campo no está presente en el stream de la consulta. Abra el Inspector de consultas para ver todos los detalles de las variables y consultas ejecutadas para renderizar este panel.",
       "refreshCacheReload": "Actualizar caché y recargar",
+      "editPanel": "Editar panel",
+      "actionsFor": "Acciones para {title}",
       "exploreCreateAlert": "Crear alerta",
       "exploreAddToDashboard": "Añadir al dashboard",
       "redirectingToLogs": "Redirigiendo a la página de logs",
@@ -10731,8 +11042,8 @@
     "queryInspector": "Inspector de consultas",
     "downloadAsCSV": "Descargar como CSV",
     "downloadAsJSON": "Descargar como JSON",
-    "goToLogs": "Ir a Logs",
-    "moveToAnotherTab": "Ir a otra pestaña",
+    "goToLogs": "Ir a los logs",
+    "moveToAnotherTab": "Mover a otra pestaña",
     "deletePanelTitle": "Eliminar panel",
     "deletePanelMessage": "¿Seguro que quieres eliminar el panel {name}?",
     "movePanelTitle": "Mover el panel a otra pestaña",
@@ -10953,8 +11264,7 @@
       "openAlert": "Abrir alerta",
       "creditsUsedUp": "Los créditos de IA se han agotado, así que no se envió nada",
       "firstRun": {
-        "title": "Aún no hay datos · envía tus primeros logs, métricas o trazas",
-        "note": "Inicio se completa solo en cuanto un servicio envía datos: Ahora y Problemas sin alerta. Construirlo no usa IA."
+        "title": "Aún no hay datos · envía tus primeros logs, métricas o trazas"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11528,22 @@
     "capabilities": {
       "query": {
         "title": "Escribir una consulta",
-        "description": "SQL para logs, trazas, RUM o PromQL para métricas.",
+        "description": "SQL o PromQL para logs, trazas o métricas.",
         "prompt": "Ayúdame a escribir una consulta"
       },
       "incident": {
         "title": "Investigar problemas",
-        "description": "Causa raíz en logs, trazas y alertas — p. ej., \"¿Por qué se disparó gateway-5xx?\"",
+        "description": "Alertas de causa raíz en logs y trazas.",
         "prompt": "Ayúdame a investigar los incidentes"
       },
       "dashboard": {
         "title": "Crear un dashboard",
-        "description": "De un tema, por ejemplo, «Estado del nodo K8: CPU, memoria, reinicios». También crea paneles.",
+        "description": "Dashboards y paneles a partir de un tema.",
         "prompt": "Ayúdame a crear un Dashboard o panel"
       },
       "alert": {
         "title": "Crear una alerta",
-        "description": "Alertas de umbral o programadas y pipelines VRL en tiempo de ingesta.",
+        "description": "Alertas y pipelines VRL en la ingesta.",
         "prompt": "Ayúdame a crear una alerta"
       }
     },
@@ -11785,7 +12095,7 @@
       }
     },
     "dismiss": {
-      "button": "Descartar…",
+      "button": "Descartar",
       "title": "Descartar hallazgo en {alert}",
       "alertFallback": "esta alerta",
       "scopeUntil": "Oculto para todos en {org} hasta {date}; después se mostrará de nuevo si sigue fallando. Se registran tu nombre y el motivo. Deshaz desde Descartados.",
@@ -12615,7 +12925,11 @@
       "nameUnsupportedChars": "Los nombres de alertas no pueden contener espacios ni : # ? ' \" % & /",
       "linkUrlUnsupportedScheme": "Esquema de URL no admitido \"{scheme}\". Use http, https o mailto: una ruta relativa o una {'{'}variable{'}'} también funciona.",
       "linkUrlInvalid": "Enlace \"{label}\": {reason}",
-      "linkUrlNotAUrl": "Introduzca una URL válida: por ejemplo https://example.com/runbook, una ruta como /web/logs o una {'{'}variable{'}'}."
+      "linkUrlNotAUrl": "Introduzca una URL válida: por ejemplo https://example.com/runbook, una ruta como /web/logs o una {'{'}variable{'}'}.",
+      "runbookUrlScheme": "El enlace del runbook debe empezar por http:// o https://",
+      "runbookUrlHost": "El enlace del runbook no tiene host",
+      "runbookUrlWhitespace": "El enlace del runbook no puede contener espacios",
+      "runbookUrlTooLong": "El enlace del runbook supera los 2048 caracteres"
     },
     "header": "Alertas",
     "subtitle": "Reglas de alertas y canales de notificación",
@@ -12958,6 +13272,8 @@
       "loadingCorrelatedTraces": "Cargando trazas correlacionadas...",
       "disambiguationChangedMessage": "La configuración de descubrimiento de servicios (campos de desambiguación) se cambió después de que se creara este incidente.",
       "noActivityYet": "Aún no hay actividad",
+      "noActiveDescription": "Todos los incidentes de esta organización están resueltos. Elige Resueltos o Todos para verlos.",
+      "noActiveLoadedDescription": "Los últimos {count} incidentes están todos resueltos. Elige Resueltos o Todos para verlos.",
       "eventsAndCommentsAppearHere": "Los eventos y comentarios aparecerán aquí",
       "scrollToTop": "Desplazarse al principio",
       "scrollToBottom": "Desplazarse al final",
@@ -13077,9 +13393,9 @@
       "rawPayloadError": "Error al cargar el payload sin procesar de esta alerta",
       "externalSourceTooltip": "Activado por fuente(s) de alerta externa(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensiones",
-      "correlatedBySemanticGroups": "Dimensiones",
-      "correlatedByAlertId": "ID de alerta",
+      "correlatedByServiceDiscovery": "Mismo servicio",
+      "correlatedBySemanticGroups": "Etiquetas compartidas",
+      "correlatedByAlertId": "Misma alerta",
       "errorLoading": "No se pudieron cargar los incidentes",
       "statusUpdated": "Estado del incidente actualizado",
       "statusUpdateFailed": "No se pudo actualizar el estado del incidente",
@@ -13294,7 +13610,7 @@
         "toolsets": "{count} conjunto de herramientas | {count} conjuntos de herramientas",
         "contextPastCause": "Causa pasada",
         "contextSkill": "Habilidad",
-        "contextToolset": "Conjunto de herramientas de IA",
+        "contextToolset": "Conjunto de herramientas de @:{'brand.autobot'}",
         "leadsNotEvidence": "Pistas, no pruebas",
         "working": "En curso. Los mensajes enviados ahora se leen después de este turno.",
         "resumableNote": "Esta ejecución se detuvo antes de terminar. Reanudar ejecución continúa desde el último paso terminado.",
@@ -13443,7 +13759,14 @@
         "justNow": "ahora mismo",
         "minuteAgo": "hace {count} minuto | hace {count} minutos",
         "hourAgo": "hace {count} hora | hace {count} horas",
-        "dayAgo": "hace {count} día | hace {count} días"
+        "dayAgo": "hace {count} día | hace {count} días",
+        "runSteps": "{badge} · {count} paso | {badge} · {count} pasos",
+        "runAnalyzed": "Se analizó el incidente",
+        "runAnalyzedAgain": "Se analizó el incidente de nuevo",
+        "runAnalyzing": "Analizando el incidente",
+        "runReplaced": "Reemplazado por un análisis más reciente",
+        "showSteps": "Mostrar pasos",
+        "hideSteps": "Ocultar pasos"
       },
       "byAssistant": "Análisis del incidente · por {product}",
       "rcaLight": {
@@ -13611,7 +13934,7 @@
         "noBlindSpots": "Ninguno. El agente no informó de ninguna laguna.",
         "noBlindSpotsLive": "Ninguno por ahora. Las lagunas aparecen aquí a medida que se ejecutan las comprobaciones.",
         "fix": {
-          "connectToolset": "Conectar el conjunto de herramientas de IA",
+          "connectToolset": "Conectar el conjunto de herramientas de @:{'brand.autobot'}",
           "ingestData": "Ingerir datos",
           "openPipeline": "Abrir pipeline",
           "samplingRules": "Reglas de muestreo",
@@ -13738,7 +14061,12 @@
       "liveQuietSome": "{quiet} de {total} alerta en silencio ahora | {quiet} de {total} alertas en silencio ahora",
       "linkedCase": "Caso vinculado | {n} casos vinculados",
       "linkedCaseUnavailable": "Caso no disponible",
-      "linkedCaseTip": "Escalado desde {n} casos de seguridad"
+      "linkedCaseTip": "Escalado desde {n} casos de seguridad",
+      "correlatedByFinding": "Hallazgo de AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Tipo de stream",
+      "findingStreamName": "Nombre del stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14428,6 +14756,9 @@
     "oncallTeamPlaceholder": "Enrutar desde las reglas de propiedad",
     "oncallTeamTooltip": "Equipo al que esta alerta avisa. Déjalo sin definir para deducir el equipo a partir de las dimensiones de identidad de la alerta, que es el caso normal: defínelo solo cuando esas dimensiones no puedan expresar al propietario.",
     "oncallTeamNoTeams": "Aún no hay equipos de guardia. Crea uno en Equipos de guardia.",
+    "runbook": "Runbook",
+    "runbookUrl": "URL del runbook",
+    "runbookUrlTooltip": "Se muestra en cada aviso que abre esta alerta, para que quien responde empiece por la solución.",
     "lockedTeamFallback": "Equipo bloqueado",
     "oncallTeamAtFireTime": "Según propiedad",
     "oncallTeamFromRules": "Esta alerta no tiene ningún equipo asignado, por lo que el propietario se deduce de las dimensiones de identidad de la fila que la dispara. Estas no se conocen hasta que esto ocurre.",
@@ -15398,7 +15729,12 @@
     "siemDetection": {
       "notice": "Esta alerta es una detección de Seguridad. Su consulta se compila a partir de su regla Sigma, por lo que la regla, el stream y la programación se editan en Seguridad, que mantiene sincronizadas la regla y la consulta.",
       "open": "Editar en Seguridad"
-    }
+    },
+    "noAlertsThisFolder": "No hay alertas en esta carpeta",
+    "noAlertsThisFolderDescription": "Esta carpeta aún no tiene alertas. Busca en todas las carpetas o borra el filtro para añadir una aquí.",
+    "noAlertsThisFolderAddDescription": "Esta carpeta aún no tiene alertas. Busca en todas las carpetas o añade una aquí.",
+    "searchAllFoldersAction": "Buscar en todas las carpetas",
+    "tileNoAlerts": "No hay alertas que contar aquí"
   },
   "alert_dependencies": {
     "actionOpen": "Abrir",
@@ -19120,7 +19456,7 @@
     "drillDownShowSpans": "Mostrar spans"
   },
   "aiToolset": {
-    "header": "Conjuntos de herramientas de IA",
+    "header": "Conjuntos de herramientas de @:{'brand.autobot'}",
     "name": "Nombre",
     "nameRequired": "El nombre es obligatorio",
     "nameInvalid": "Usa letras minúsculas, dígitos y guiones individuales, no al principio ni al final (p. ej., search-prod)",
@@ -19246,7 +19582,7 @@
     "regionOnly": "Solo esta región",
     "regionOnlyHint": "No copies este conjunto de herramientas a otras regiones ni les lleves sus cambios",
     "resync": "Volver a sincronizar la configuración de IA",
-    "resyncMessage": "¿Enviar de nuevo los conjuntos de herramientas de IA de esta organización y las eliminaciones recientes a las demás regiones? No se elimina nada que otra región siga teniendo.",
+    "resyncMessage": "¿Enviar de nuevo los conjuntos de herramientas de @:{'brand.autobot'} de esta organización y las eliminaciones recientes a las demás regiones? No se elimina nada que otra región siga teniendo.",
     "resynced": "Se enviaron {count} actualizaciones a las demás regiones",
     "resyncFailed": "No se pudo volver a sincronizar la configuración de IA",
     "skillContent": "Definición de habilidad (Markdown)",
@@ -22762,7 +23098,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "La consulta SELECT * no es compatible con la visualización.",
-      "fixErrorsAndRetry": "Hay algunos errores, corrígelos e inténtalo de nuevo"
+      "fixErrorsAndRetry": "Hay algunos errores, corrígelos e inténtalo de nuevo",
+      "histogramQueryUnavailable": "Este gráfico aún no se puede añadir. Cambia a Logs, ejecuta la búsqueda y, a continuación, añádelo desde Visualizar."
     },
     "buildQueryPage": {
       "validationErrors": "Hay algunos errores, corrígelos e inténtalo de nuevo",
@@ -25113,8 +25450,8 @@
       "scoreConfigs": "Evaluaciones en línea — Configuraciones de puntuación",
       "actions": "Acciones",
       "llmProviders": "Proveedores de LLM",
-      "aiToolsets": "Conjuntos de herramientas de IA",
-      "aiMemory": "Memoria de IA",
+      "aiToolsets": "Conjuntos de herramientas de @:{'brand.autobot'}",
+      "aiMemory": "Memoria de @:{'brand.autobot'}",
       "orgManagement": "Administración de la organización",
       "userManagement": "Gestión de usuarios",
       "rumErrors": "RUM — Seguimiento de errores",
@@ -29403,6 +29740,7 @@
     "firingHistory": "Disparos recientes",
     "firingHistoryNone": "Sin activaciones anteriores",
     "neverAcknowledged": "Nunca reconocido",
+    "notAcknowledgedYet": "Aún sin confirmar",
     "age": "Antigüedad",
     "openedAt": "Abierto",
     "timeline": "Cronología",
@@ -29559,7 +29897,6 @@
     "removeStep": "Eliminar paso",
     "channels": "Canales",
     "policySaved": "Política guardada",
-    "verdictTitle": "Veredicto de @:{'brand.autobot'}",
     "reportTitle": "Lo que encontró @:{'brand.autobot'}",
     "l0P1Lead": "Alerta inmediata.",
     "l0P1Desc": "El análisis de IA se ejecuta en paralelo — los avisos críticos nunca se retrasan.",
@@ -29856,7 +30193,7 @@
     "bulkResolveConfirm": "¿Resolver {count} avisos? Esto cierra cada registro y detiene una escalada posterior.",
     "bulkResolveTitle": "Resolver avisos seleccionados",
     "retry": "Reintentar",
-    "listTruncatedNoTotal": "Mostrando los primeros {count} — hay más. Ajusta los filtros para ver el resto.",
+    "listTruncatedNoTotal": "Se han cargado los primeros {count} avisos; hay más. Acota los filtros para ver el resto.",
     "liveRefreshPaused": "La actualización en tiempo real se pausa mientras hay filas seleccionadas.",
     "snooze15m": "15 minutos",
     "snooze30m": "30 minutos",
@@ -30370,7 +30707,7 @@
     "allSchedules": "Todos los horarios",
     "section_ringing": "Sonando",
     "section_snoozed": "Pospuesto",
-    "section_handled": "Atendidas",
+    "section_handled": "Confirmados",
     "section_resolved": "Resueltas",
     "sectionHint_ringing": "nadie ha confirmado — siguen avisando",
     "sectionHint_ringingRouted": "nadie lo ha reconocido — {count} de estos sigue avisando | nadie lo ha reconocido — {count} de estos siguen avisando",
@@ -30402,6 +30739,74 @@
     "rungLostTimes": "fallido ×{count}",
     "routingDetails": "Detalles de enrutamiento",
     "whatFired": "Qué se disparó",
+    "overviewAiRunning": "@:{'brand.autobot'} is investigating · started {ago} ago",
+    "overviewAiOff": "No hay análisis de IA para este aviso",
+    "overviewConfidence": "Confianza: {level}",
+    "overviewEvidence": "Evidencia: {source}",
+    "overviewFalsePage": "Probable aviso falso",
+    "overviewNextStep": "Siguiente paso",
+    "overviewFullReport": "Informe completo",
+    "overviewRulePromql": "Valor {op} {value} en {stream}",
+    "overviewRuleGroups": "{condition} en {stream}",
+    "overviewRuleGroupsPer": "{condition} por {per} en {stream}",
+    "overviewRuleRows": "{op} {value} fila coincidente en {stream} | {op} {value} filas coincidentes en {stream}",
+    "overviewRuleGeneric": "{condition} en {stream}",
+    "overviewEvery": "cada {every}",
+    "overviewEveryOver": "cada {every} durante {over}",
+    "overviewOpenLogs": "Abrir en Logs",
+    "overviewOpenMetrics": "Abrir en Métricas",
+    "overviewRunbook": "Runbook",
+    "overviewCopyRunbook": "Copiar enlace del runbook",
+    "overviewAddRunbook": "Añadir runbook",
+    "overviewEditAlert": "Editar alerta",
+    "overviewSqlQuery": "Consulta SQL",
+    "overviewPromqlQuery": "Consulta PromQL",
+    "overviewAlertGone": "Alerta eliminada",
+    "overviewNoise": "Últimos {count} disparos: nunca confirmados · siempre se resolvieron solos.",
+    "overviewSeriesCrossed": "{crossed} de {total} series cruzaron {op} {value}",
+    "overviewSeriesRows": "Filas coincidentes",
+    "overviewSeriesGroupsMet": "Grupos que cumplen la condición",
+    "overviewSeriesWorst": "{expr} · peor grupo",
+    "overviewNoRows": "No hay filas coincidentes {window}",
+    "overviewNoRowsLastMatch": "No hay filas coincidentes {window} · última coincidencia {when}",
+    "overviewNoSeries": "No hay datos {window}",
+    "overviewTuneAlert": "Ajustar alerta",
+    "overviewLastTime": "Última vez que se disparó",
+    "overviewOpenThatPage": "Abrir ese aviso",
+    "overviewAllCauses": "Todas las causas anteriores",
+    "overviewMore": "Más",
+    "overviewLess": "Menos",
+    "recordedNobodyPaged": "Registrado · no se avisó a nadie",
+    "statOpenFor": "Abierto desde hace",
+    "routingShowLabels": "Etiquetas ({count})",
+    "routingShowDetails": "Detalles",
+    "tabActivityCount": "Actividad · {count}",
+    "reportOngoingWhenWritten": "En curso al redactarse",
+    "reportResolvedWhenWritten": "Resuelto al redactarse",
+    "reportStatusWhenWritten": "Según el momento en que se redactó el informe; el encabezado del aviso muestra el estado actual",
+    "reportAtTime": "en el momento del informe",
+    "reportDataLoss": "Pérdida de datos",
+    "reportSlaBreach": "Incumplimiento de SLA",
+    "reportImpact": "Impacto",
+    "reportResolution": "Resolución",
+    "reportDoNow": "Hacer ahora",
+    "reportLater": "Más tarde",
+    "reportEvidence": "Evidencia",
+    "reportDetails": "Detalles",
+    "reportAnswer": "Respuesta",
+    "reportSections": "Secciones del informe",
+    "reportSubjectSummary": "Resumen del asunto",
+    "reportImpactAssessment": "Evaluación del impacto",
+    "reportSkipped": "Se omitieron: {names}",
+    "reportNoneFound": "No se encontraron: {names}",
+    "reportEvidenceRef": "Evidencia {n}",
+    "reportEvidence_dependencies": "Dependencias",
+    "reportEvidence_traces": "Trazas",
+    "reportEvidence_logs": "Logs",
+    "reportEvidence_metrics": "Métricas",
+    "reportEvidence_changes": "Cambios",
+    "reportEvidence_factors": "Factores contribuyentes",
+    "reportEvidence_earlierFaults": "Fallos anteriores",
     "alertId": "ID de alerta",
     "responseSubtitle": "{team} · abierto {opened}",
     "onCallNowCount": "Equipos de guardia ({count})",
@@ -31225,7 +31630,9 @@
         "analyzed": "Análisis finalizado",
         "analysisFailed": "Análisis detenido",
         "by": "por {user}",
-        "now": "Ahora"
+        "now": "Ahora",
+        "analyzedRuns": "Análisis finalizado · {count} ejecución | Análisis finalizado · {count} ejecuciones",
+        "runsFirstLast": "primera: {first}, última: {last}"
       },
       "unfold": {
         "back": "Vuelve a enviar datos",
@@ -31265,7 +31672,8 @@
         "irregular": "{stream} es demasiado irregular para tener un nivel habitual.",
         "noData": "AutoObserve aún no tiene historial de {stream}, así que no tiene un nivel habitual.",
         "approximate": "El nivel habitual es aproximado: falta parte de su historial."
-      }
+      },
+      "copyId": "Copiar ID"
     }
   },
   "autoobserveLive": {
@@ -31435,7 +31843,8 @@
         "alertNotifyFailedNoCounts": "{monitor} se disparó y sus notificaciones fallaron.",
         "alertStreamGone": "{monitor} falla repetidamente porque su stream no existe",
         "alertFieldGone": "{monitor} falla repetidamente porque un campo que utiliza no existe",
-        "other": "He encontrado algo que esta página aún no puede mostrar"
+        "other": "He encontrado algo que esta página aún no puede mostrar",
+        "quotedName": "«{name}»"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31450,7 +31859,7 @@
       "neverFired": "Nunca disparada",
       "lastFired": "Se disparó por última vez {time}",
       "accept": "Aceptar",
-      "dismiss": "Descartar…",
+      "dismiss": "Descartar",
       "accepted": "Aceptada en esta vista previa; no se envió nada",
       "dismissed": "Descartada en esta vista previa; no se envió nada",
       "loading": "Cargando sugerencias",
@@ -34443,7 +34852,7 @@
     "actions": {
       "openInLogs": "Abrir en Logs",
       "openInCalibration": "Abrir en Calibración de alertas",
-      "dismiss": "Descartar…"
+      "dismiss": "Descartar"
     },
     "note": {
       "reviewQuery": "Abre el editor de alertas en la consulta. No se guarda nada hasta que guardes.",
@@ -34743,7 +35152,7 @@
       "openInCalibration": "Abrir en Calibración de alertas",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Preguntar a los administradores",
-      "dismiss": "Descartar…",
+      "dismiss": "Descartar",
       "markIntendedReport": "Marcar como informe intencionado",
       "reviewAndMarkIntendedReports": "Revisar y marcar como informes intencionados",
       "undo": "Deshacer",
@@ -35796,6 +36205,7 @@
     "offline": "Sin conexión. Las visitas recientes siguen disponibles.",
     "sourceUnavailable": "Este tipo de recurso no está disponible",
     "emptyHelp": "Introduce un nombre o ID para buscar",
+    "askAutobot": "Preguntar a @:{'brand.autobot'}: {question}",
     "globalShortcut": "Abrir búsqueda global",
     "trigger": "Buscar o ir a…",
     "allTypes": "Todos",
@@ -35920,10 +36330,11 @@
     "connectionPicker": {
       "whatIsMcp": "Un MCP es un conjunto de herramientas que conecta AutoResolve con un sistema, como un clúster o un host de código, para que pueda leerlo y realizar cambios.",
       "docs": "Cómo funcionan los conjuntos de herramientas",
+      "addToolset": "Añadir un conjunto de herramientas",
       "chooseOne": "Elige al menos un MCP.",
       "upTo": "Hasta {mcps}",
       "noneYouCanUse": "No hay MCP que puedas usar. Pide acceso a un administrador en IAM › Roles.",
-      "noneYet": "Esta organización aún no tiene MCP. Añade uno primero en Ajustes › AI Toolsets."
+      "noneYet": "Esta organización aún no tiene MCP. Añade uno primero en Ajustes › @:{'brand.autobot'} Toolsets."
     },
     "runs": {
       "regionNote": "Las ejecuciones y los AutoResolve guardados pertenecen a la región donde se crearon.",
@@ -36017,7 +36428,7 @@
         "refusedReason": "Por qué se rechazó el último plan: {reason}",
         "causeFound": "Causa encontrada por el agente: {cause}",
         "unreachableNext": "A continuación:",
-        "checkToolsets": "Comprueba el MCP en Conjuntos de herramientas de IA",
+        "checkToolsets": "Comprueba el MCP en Conjuntos de herramientas de @:{'brand.autobot'}",
         "startNew": "Iniciar una nueva ejecución"
       },
       "timeline": {
@@ -36326,6 +36737,7 @@
     "greeting": "¿Qué deberíamos investigar?",
     "greetingNamed": "¿Qué deberíamos investigar, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Soy {product}. Puedo rastrear una alerta, un incidente o un pico de errores hasta su causa en tus logs, trazas y métricas.",
     "placeholder": "Describe qué falló o pega un enlace de alerta o incidente",
     "cards": {
       "whyAlertFired": {
@@ -36373,6 +36785,8 @@
       "undoUnconfirmed": "Se envió la acción de deshacer, pero no se pudo confirmar su resultado.",
       "undoing": "Deshaciendo…",
       "undone": "Deshecho · {name} restaurado",
+      "undoneCreate": "Deshecho · {name} eliminado",
+      "undoneMark": "Deshecho",
       "you": "tú"
     },
     "announce": {
@@ -36389,7 +36803,7 @@
       "closedRunning": "{product} cerrado. Aún respondiendo en segundo plano.",
       "floated": "{title} ahora es una ventana flotante.",
       "madeRoom": "{title} se movió a la bandeja para hacer sitio.",
-      "minimised": "{title} minimizado en la bandeja.",
+      "minimised": "{title} minimizado a la bandeja.",
       "moveCancelled": "Movimiento cancelado.",
       "moveStarted": "Moviendo {title}. Las teclas de flecha lo mueven. Intro lo coloca, Escape lo devuelve.",
       "narrower": "Más estrecho.",
@@ -36523,8 +36937,19 @@
         "tool": "Siempre para {tool}"
       },
       "seconds": "{count} segundo | {count} segundos",
+      "summary": {
+        "after": "Después",
+        "disabled": "Desactivado",
+        "enabled": "Activado",
+        "gone": "Desaparece para todos en {org}; no se puede deshacer",
+        "goneNoOrg": "Desaparece para todos; no se puede deshacer",
+        "now": "Ahora",
+        "object": "{entity} {name}",
+        "what": "Qué"
+      },
       "verb": {
         "create": "Crear {entity}",
+        "delete": "Eliminar {entity}",
         "pause": "Pausar {entity}",
         "resume": "Reanudar {entity}",
         "update": "Actualizar {entity}"
@@ -36661,9 +37086,10 @@
     },
     "claim": {
       "name": "Evidencia {n}, {step}",
-      "notAvailable": "Evidencia no disponible en esta vista",
-      "citation": "Cita {n}, consulta {n}, {rows}",
-      "range": "Citas de {from} a {to}"
+      "sourceName": "Fuente {n}: {title}",
+      "sourceRange": "Fuentes {from} a {to}",
+      "sources": "Fuentes",
+      "sourcesCount": "Fuentes ({count})"
     },
     "client": {
       "copyManually": "No se pudo copiar. Selecciona el texto y cópialo.",
@@ -36692,7 +37118,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agentes"
+          "agents": "Agentes",
+          "page": "En esta página",
+          "recent": "Recientes"
         },
         "kind": {
           "alerts": "alertas",
@@ -36745,6 +37173,8 @@
       "followUpAt": "Haz una pregunta de seguimiento · {'@'} para añadir contexto",
       "queued": "{count} en cola",
       "promptCap": "Límite de mensaje alcanzado · {max} caracteres",
+      "promptCount": "{count} de {max} caracteres",
+      "promptOver": "{over} carácter de más. Acórtalo para enviarlo. | {over} caracteres de más. Acórtalo para enviarlo.",
       "queuedEdit": "Editar",
       "steerPlaceholder": "Guía esta ejecución",
       "strip": {
@@ -36765,8 +37195,11 @@
         "busyFor": "Ocupado · vuelve a enviar en {s} s",
         "pasteInline": "Pegar en el mensaje",
         "runningQueues": "Respuesta en curso · Intro encola",
-        "escToStop": "Pulsa Esc de nuevo para detener"
+        "escToStop": "Pulsa Esc de nuevo para detener",
+        "editing": "Editando el mensaje {n}"
       },
+      "editHelper": "Editando el mensaje {n}. Enviar lo añade como un mensaje nuevo y Cancelar recupera tu borrador.",
+      "queueLabel": "Poner mensaje en cola",
       "queuedSentence": "Tu próximo mensaje se enviará cuando termine esta respuesta.",
       "queuedAlreadySentence": "Ya hay un mensaje en cola.",
       "queue": {
@@ -37000,6 +37433,7 @@
       "addLogRow": "Añadir fila de log al chat",
       "addPanel": "Añadir panel al chat",
       "addPreviewRow": "Añadir fila de vista previa al chat",
+      "addQuery": "Añadir consulta al chat",
       "addRecord": "Añadir fila de log al chat",
       "addSeries": "Añadir serie al chat",
       "addSpan": "Añadir span al chat",
@@ -37052,6 +37486,7 @@
       "title": {
         "dependency": "Dependencia · {name}",
         "emptyResult": "Resultados vacíos · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configurar la ingesta",
         "setUpTracing": "Configurar el trazado"
       },
@@ -37494,7 +37929,7 @@
       "announceFailed": "La respuesta falló: {title}.",
       "announceNeedsYou": "{product} te necesita: {title}.",
       "announceReady": "Respuesta lista: {title}.",
-      "announceWorkingElsewhere": "Respondiendo en otra pestaña: {title}.",
+      "announceWorkingElsewhere": "Respondiendo en otra sesión: {title}.",
       "answeringName": "{product}, respondiendo",
       "answeringNameOpen": "{product}, respondiendo, abierto",
       "enterpriseName": "{product}, función de Enterprise y Cloud",
@@ -37571,7 +38006,7 @@
       "deleted": "Chat eliminado",
       "details": "Detalles",
       "download": "Descargar",
-      "exportMarkdown": "Exportar Markdown",
+      "downloadAs": "Descargar {format}",
       "downloadAll": "Descargar todo",
       "downloadFailed": "No se pudo generar la descarga",
       "downloaded": "Descargado",
@@ -37771,6 +38206,7 @@
       "firstVersion": "Esta es la primera versión",
       "imageRemoved": "Se ha eliminado una imagen de un sitio externo",
       "latestVersion": "Esta es la versión más reciente",
+      "loadingAnswer": "Cargando respuesta",
       "meta": "{who} · {time}",
       "more": "Más acciones",
       "nextVersion": "Versión siguiente",
@@ -37778,6 +38214,8 @@
       "openImage": "Abrir imagen {name}",
       "previousVersion": "Versión anterior",
       "regenerate": "Regenerar",
+      "showLess": "Mostrar menos",
+      "showMore": "Mostrar más",
       "tableName": "Tabla",
       "versionName": "Versión {n} de {count}",
       "versionOf": "{n} de {count}",
@@ -37794,7 +38232,18 @@
       "branchTitle": "Ramificación de {title}",
       "branchedFrom": "Ramificado desde",
       "branchFailed": "No se pudo ramificar este chat",
-      "newTag": "Nuevo"
+      "newTag": "Nuevo",
+      "helpful": "Útil",
+      "notHelpful": "No es útil",
+      "notHelpfulBecause": "No es útil: {reason}",
+      "whatWentWrong": "¿Qué salió mal?",
+      "feedbackFailed": "No se pudo guardar tu valoración. Inténtalo de nuevo.",
+      "feedbackReason": {
+        "wrongData": "Datos incorrectos",
+        "wrongQuery": "Consulta incorrecta",
+        "tooSlow": "Demasiado lento",
+        "other": "Otro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +38316,8 @@
       "run": "Ejecutar",
       "running": "Ejecutando… · {n} s",
       "stop": "Detener",
-      "openAll": "Abrir en {explorer} para los {count}"
+      "openAll": "Abrir en {explorer} para los {count}",
+      "openRange": "Abrir en {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +38395,7 @@
       "managerTitle": "Enlaces compartidos",
       "never": "Nunca",
       "noStoredMessages": "Este chat aún no tiene mensajes guardados, así que no se puede compartir.",
+      "turnedOffForOrg": "Tu organización ha desactivado este tipo de enlace.",
       "notSavedBlocked": "La última respuesta de este chat no está guardada, así que aún no se puede compartir.",
       "nothingToShare": "Envía un mensaje primero",
       "offline": "No tienes conexión",
@@ -38047,8 +38498,8 @@
       "updated": "Actualizado con nuevos mensajes"
     },
     "shell": {
-      "answeringElsewhere": "Respondiendo en otra pestaña",
-      "answeringElsewherePolling": "Sigue respondiendo en otra pestaña",
+      "answeringElsewhere": "Respondiendo en otra sesión",
+      "answeringElsewherePolling": "Aún respondiendo en otra sesión",
       "answeringHerePolling": "Sigue respondiendo",
       "approvalElsewhere": "Esperando tu aprobación en otra pestaña",
       "approvalNotAnswerableHere": "Esperando tu aprobación en otra pestaña",
@@ -38209,7 +38660,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} paso | {count} pasos",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Mostrando {shown} de {total} filas"
+      "windowShowing": "{from} → {to} · Mostrando {shown} de {total} filas",
+      "work": {
+        "listed": "se listaron los streams",
+        "schema": "se leyó el esquema de {stream}",
+        "schemas": "se leyó {count} esquema | se leyeron {count} esquemas",
+        "queries": "se ejecutó {count} consulta | se ejecutaron {count} consultas",
+        "commands": "se ejecutó {count} comando | se ejecutaron {count} comandos",
+        "changes": "se hizo {count} cambio | se hicieron {count} cambios",
+        "tools": "se usó {count} herramienta | se usaron {count} herramientas",
+        "failed": "falló {count} paso | fallaron {count} pasos"
+      }
     },
     "strip": {
       "review": "Solicitud de revisión",
@@ -38217,7 +38678,6 @@
       "reviewLabel": "Revisar"
     },
     "thread": {
-      "delete": "Eliminar chat",
       "download": "Descargar",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38233,7 +38693,6 @@
       "windowsFull": "Cierra un chat para iniciar uno nuevo",
       "newChatTitle": "Nuevo chat",
       "notSaved": "No guardado",
-      "pin": "Fijar",
       "rename": "Renombrar",
       "renameFailed": "No se pudo cambiar el nombre del chat",
       "renameLabel": "Título del chat",
@@ -38242,7 +38701,6 @@
       "thisChat": "Este chat",
       "renaming": "Cambiando el nombre…",
       "titleCounter": "{count}/200",
-      "unpin": "Desanclar",
       "allChats": "Todos los chats",
       "moreChats": "{count} más",
       "noOtherChats": "Aún no hay otros chats",
@@ -38361,7 +38819,7 @@
       "done": "Listo",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Respondiendo en otra pestaña",
+      "elsewhere": "Respondiendo en otra sesión",
       "messageRestored": "Tu mensaje se ha restaurado",
       "moreRunning": "{label} y {count} más",
       "noResponse": "Sin respuesta durante {n} s",
@@ -38399,7 +38857,8 @@
       "dataAge": "Datos de hace {age}",
       "rerun": "Volver a ejecutar",
       "stoppedAfter": "Detenido tras {n} paso, incompleto | Detenido tras {n} pasos, incompleto",
-      "stoppedIncomplete": "Detenido, incompleto"
+      "stoppedIncomplete": "Detenido, incompleto",
+      "stoppedElsewhere": "Detenido desde otra sesión"
     },
     "voice": {
       "allowTitle": "Permitir el micrófono",
@@ -38453,6 +38912,7 @@
         "ask": "Preguntar",
         "inputName": "Pregunta a {product}",
         "recentThreads": "Chats recientes",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Escribe una pregunta o adjunta una imagen para preguntar",
         "askInWindow": "Preguntar en una ventana flotante"
       },
@@ -38657,6 +39117,7 @@
       "summary": "Prompt de resumen",
       "full": "Conversación completa",
       "generating": "Generando resumen…",
+      "preparing": "Preparando la conversación…",
       "partial": "Resumidos los últimos {used} de {total} turnos",
       "partialCut": "Se resumió parte del turno más reciente; es demasiado largo para incluirlo completo",
       "disclaimer": "Experimental. Revisa el texto antes de pegarlo. Los secretos aparecen como [redacted].",
@@ -38685,7 +39146,8 @@
       "incident": "Incidente",
       "details": "Detalles",
       "repeated": "×{count}",
-      "repeatedName": "{count} veces seguidas"
+      "repeatedName": "{count} veces seguidas",
+      "noSteps": "No hay pasos para esta respuesta"
     }
   },
   "llmObservability": {
@@ -38721,14 +39183,14 @@
   "aiMemory": {
     "searchMemories": "Buscar recuerdos",
     "searchPending": "Buscar cambios",
-    "header": "Memoria de IA",
+    "header": "Memoria de @:{'brand.autobot'}",
     "subtitle": "Notas que @:{'brand.autobot'} lee en cada chat y análisis de incidentes",
     "notes": "Notas",
     "historyTitle": "Historial · {name}",
     "pendingTitle": "Cambios pendientes",
     "orgMemory": "Memoria de la organización",
     "yourNotes": "Tus notas",
-    "openPage": "Abrir Memoria de IA",
+    "openPage": "Abrir Memoria de @:{'brand.autobot'}",
     "rev": "Revisión {rev}",
     "savedAt": "Guardado",
     "orgDescription": "Todos en esta organización las comparten. La IA las lee en cada chat.",
@@ -38791,7 +39253,7 @@
     "noPendingHint": "Los cambios que propone la IA aparecen aquí para su revisión.",
     "noHistory": "Aún no hay historial",
     "noHistoryHint": "Los cambios guardados y propuestos en esta memoria aparecen aquí.",
-    "loadFailed": "No se pudo cargar la memoria de IA",
+    "loadFailed": "No se pudo cargar la memoria de @:{'brand.autobot'}",
     "changeAdd": "Añadir a {section}: {text}",
     "changeReplace": "Reemplazar \"{old}\" por \"{new}\"",
     "changeRemove": "Eliminar \"{old}\"",
@@ -39387,7 +39849,7 @@
     "revokeAll": "Revocar todas las conexiones",
     "revokeAllOk": "Revocar todas",
     "revokeAllConfirm": "¿Revocar todas las conexiones MCP en {org}? Las personas tendrán que volver a conectar sus aplicaciones para seguir usándolas. Se aplica en todas las regiones.",
-    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de acceso y las sesiones iniciadas de los propios usuarios siguen funcionando.",
+    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de las aplicaciones dejan de funcionar de inmediato; los tokens de las cuentas de servicio y las sesiones iniciadas por los propios usuarios siguen funcionando.",
     "revokeAllFailed": "No se pudieron revocar las conexiones. Inténtalo de nuevo.",
     "myApps": {
       "menuItem": "Aplicaciones conectadas",
@@ -39431,7 +39893,7 @@
     },
     "policy": {
       "mcpAccess": "Acceso a MCP",
-      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de acceso dejan de funcionar con MCP en esta organización. Las sesiones iniciadas de los propios usuarios siguen funcionando.",
+      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de las cuentas de servicio dejan de funcionar con MCP en esta organización. Las sesiones iniciadas por los propios usuarios siguen funcionando.",
       "mcpAccessIsOff": "MCP está desactivado para esta organización.",
       "localApps": "Aplicaciones en los ordenadores de los usuarios",
       "localAppsOff": "Desactivado: las aplicaciones que se ejecutan en los ordenadores de los usuarios, como los agentes de programación, no pueden conectarse.",

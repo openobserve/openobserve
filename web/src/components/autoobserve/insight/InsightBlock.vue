@@ -44,9 +44,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <h3
         class="text-text-heading text-sm leading-snug font-semibold text-pretty break-words"
+        :title="String(parts.headline)"
         :data-test="`insight-block-${parts.id}-headline`"
       >
-        {{ parts.headline }}
+        <template v-for="(segment, s) in headlineSegments" :key="s"
+          ><template v-if="segment.name"
+            ><span
+              v-for="(part, i) in nameBreaks(segment.text)"
+              :key="i"
+              class="inline-block max-w-full wrap-anywhere"
+              :data-test="`insight-block-${parts.id}-name-part`"
+              >{{ part }}</span
+            ></template
+          ><template v-else>{{ segment.text }}</template></template
+        >
       </h3>
       <p
         v-if="parts.why"
@@ -239,6 +250,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { nameBreaks, quotedNameSegments } from "../live/alertFindingCopy";
 import type { InsightCta, InsightParts, InsightTone } from "./insightCopy";
 import { ASK_AI_KEY, aiEnabled, askAiPayload, insightCtaLabel } from "./insightCta";
 
@@ -279,6 +291,7 @@ const askAi = inject(ASK_AI_KEY, null);
 const detailsId = `insight-details-${useId()}`;
 const open = ref(false);
 const card = computed(() => props.variant === "card");
+const headlineSegments = computed(() => quotedNameSegments(t, String(props.parts.headline)));
 // Under a table row that shows the CTA itself, the actions take the row's size.
 const actionSize = computed(() => (props.hideCta ? "xs" : "sm"));
 

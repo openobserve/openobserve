@@ -217,10 +217,10 @@
       "actionDesc": "撰寫通知並排定時程"
     },
     "noAiToolsets": {
-      "title": "尚無 AI 工具集",
-      "description": "AI 工具集將您的組織連接至外部 AI 功能。",
+      "title": "尚無 @:{'brand.autobot'} 工具集",
+      "description": "@:{'brand.autobot'} 工具集將您的組織連接至外部 AI 功能。",
       "action": "新增工具集",
-      "actionDesc": "新增 AI 工具集"
+      "actionDesc": "新增 @:{'brand.autobot'} 工具集"
     },
     "noLlmProviders": {
       "title": "尚未設定 LLM 供應商",
@@ -509,7 +509,7 @@
       "enrichmentTables": "擴充資料表",
       "cipherKeys": "加密金鑰",
       "announcementBanners": "公告橫幅",
-      "aiToolsets": "AI 工具集",
+      "aiToolsets": "@:{'brand.autobot'} 工具集",
       "llmProviders": "LLM 供應商",
       "sourceMaps": "原始碼對應檔",
       "backfillJobs": "回填作業",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "沒有您可使用的 MCP",
-      "aiToolsets": "沒有您可使用的 AI 工具集",
+      "aiToolsets": "沒有您可使用的 @:{'brand.autobot'} 工具集",
       "askAdmin": "請在 IAM › 角色中向管理員申請存取權。"
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "實驗",
         "dashboard_settings": "儀表板",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -2140,7 +2140,7 @@
     "synthetic": "合成監控",
     "experience": "體驗",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "可靠性",
     "onCall": "值班",
     "response": "回應",
@@ -4182,7 +4182,7 @@
           "note": "有效率地追蹤與管理事件"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "自動化 SRE 作業與洞察"
         },
         "ai_assistant": {
@@ -8199,7 +8199,315 @@
     "redfishTroubleCertA": "該 BMC 使用自簽憑證。請使用「自簽憑證」選項重新執行（或在裝置檔案中使用 insecure_skip_verify），或將 BMC 的 CA 加入收集器的信任存放區。",
     "redfishTroubleTimeoutQ": "某個 BMC 逾時或拒絕連線",
     "redfishTroubleTimeoutA": "請檢查收集器能否連線至 BMC 位址，以及兩者之間是否允許 HTTPS（除非另行設定，否則為連接埠 443）。",
-    "redfishUninstallLabel": "移除 Redfish 收集器"
+    "redfishUninstallLabel": "移除 Redfish 收集器",
+    "vmwareTagline": "從 vCenter Server 或獨立 ESXi 主機取得 CPU、記憶體、資料存放區與 VM 指標，並可選擇收集 ESXi syslog，全部由 OpenTelemetry Collector 蒐集。",
+    "vmwareRuntime": "Linux、Docker 或 Kubernetes",
+    "vmwareDashboardBadge": "vSphere 儀表板",
+    "vmwareInstallTitle": "安裝 vSphere 收集器",
+    "vmwareInstallDesc": "選擇收集器的執行位置，輸入 vCenter 位址與 **Read-only** 使用者，然後執行它產生的**單一命令**。該命令會要求輸入密碼。",
+    "vmwareVcenterLabel": "vCenter 位址",
+    "vmwareVcenterHelp": "vCenter Server 或獨立 ESXi 主機，例如 https://vcenter.example.com。獨立 ESXi 主機不會提供叢集或 vSAN 指標。",
+    "vmwareUsernameLabel": "使用者名稱",
+    "vmwareUsernameHelp": "在 vCenter Server、叢集及其下所有物件上具有內建 Read-only 角色的使用者。",
+    "vmwareLoginRequired": "輸入 vCenter 位址與使用者名稱以查看命令。",
+    "vmwareVerifiedVariant": "受信任的憑證",
+    "vmwareSelfSignedVariant": "自簽憑證",
+    "vmwareSelfSignedNote": "略過驗證 vCenter 的 TLS 憑證，因此登入會連到該位址上任何回應的服務。僅在您信任的網路上使用。",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "將收集器 0.166.0 安裝為 `openobserve-vmware` 服務，並在 TCP 連接埠 1514 上接收 ESXi syslog；使用 `--syslog-port` 變更連接埠，或使用 `--no-syslog` 關閉。若使用私有 CA，請加上 `--ca-file <path>`。若要略過密碼提示，請匯出 `VCENTER_PASSWORD` 並執行 `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`。",
+    "vmwareDockerInstallNote": "以 `openobserve-vmware` 容器執行收集器 0.166.0，並在 TCP 連接埠 1514 上接收 ESXi syslog；使用 `--syslog-port` 變更連接埠，或使用 `--no-syslog` 關閉。若使用私有 CA，請加上 `--ca-file <path>`。若要略過密碼提示，請先匯出 `VCENTER_PASSWORD`。",
+    "vmwareK8sInstallNote": "將收集器 0.166.0 套用至 `openobserve-vmware` 命名空間。請在終端機中執行：命令會要求輸入密碼，若您先匯出 `VCENTER_PASSWORD` 則會讀取它。產生的設定一旦寫入 Secret 即會刪除。",
+    "vmwareManualHint": "想自行撰寫收集器設定嗎？請改用[手動](#manual)設定。",
+    "vmwareConfigTitle": "撰寫收集器設定",
+    "vmwareConfigDesc": "將此儲存為 `config.yaml`。設定 vCenter 位址，以及一個在 vCenter Server、叢集及其下所有物件上具有 **Read-only** 角色的使用者。",
+    "vmwareConfigNote": "需要收集器 0.166.0 或更新版本：當使用者具有內建 Read-only 角色時，較舊版本會在每次抓取時重新登入，導致 vCenter 工作階段外洩。憑證預設會驗證；若為自簽憑證，請設定 `insecure_skip_verify: true`，或將 `ca_file` 指向您的 CA。若不轉送 ESXi syslog，請移除 `syslog` 接收器與日誌管線。",
+    "vmwareRunDesc": "使用上一步的設定啟動收集器。密碼來自 `VCENTER_PASSWORD`，絕不會來自檔案。",
+    "vmwareRunNote": "在提示字元輸入密碼可避免它留在您的 shell 歷史紀錄中。",
+    "vmwareSyslogTitle": "轉送 ESXi syslog（選用）",
+    "vmwareSyslogDesc": "在每台 ESXi 主機上執行這些命令，將其日誌傳送到收集器的 syslog 連接埠。將 `<collector>` 替換為收集器的位址，若您設定了其他連接埠請變更 `1514`（需 ESXi 8.0 U2b 或更新版本）。`--loghost` 會取代主機的整份遠端日誌主機清單，因此請先執行 `esxcli system syslog config get`，並以逗號分隔一併傳入現有目標與此目標。",
+    "vmwareSyslogNote": "RFC 5424 輸出需要 ESXi 8.0 或更新版本；ESXi 7 僅傳送 RFC 3164。請避免使用 UDP，因為 ESXi 會將 UDP syslog 訊息限制在 480 位元組。日誌會寫入 `vmware_syslog` 串流。",
+    "vmwareVerifyDesc": "輪詢的指標會在首次收集後寫入 `vcenter_*` 串流。當它們送達時，我們會將 **VMware vSphere** 儀表板加入您的預設資料夾。",
+    "vmwareVerifyNote": "部分磁碟指標需要更高的 vCenter 統計等級：主機磁碟延遲（平均值等級 2、最大值等級 3）、主機磁碟輸送量（等級 4），以及 VM 磁碟延遲平均值與輸送量（等級 2）。",
+    "pillVmwareHostCpu": "主機 CPU",
+    "pillVmwareHostMemory": "主機記憶體",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM 記憶體",
+    "pillVmwareDatastores": "資料存放區",
+    "vmwareOpenDashboard": "開啟 vSphere 儀表板",
+    "vmwareFixTitle": "檢查收集器日誌",
+    "vmwareFixBody": "日誌會指出 vCenter 登入失敗、TLS 驗證錯誤、位址無法連線，以及任何傳送至 OpenObserve 的錯誤。",
+    "vmwareTroubleAuthQ": "日誌顯示「Cannot complete login」",
+    "vmwareTroubleAuthA": "使用者名稱或密碼錯誤，或該使用者在 vCenter Server 上缺少 Read-only 角色。請使用完整使用者名稱，包含網域。",
+    "vmwareTroubleCertQ": "日誌顯示「certificate signed by unknown authority」",
+    "vmwareTroubleCertA": "vCenter 使用自簽憑證。請以自簽憑證選項重新執行，或使用 `--ca-file`（設定中的 `ca_file`）信任您的 CA。",
+    "vmwareTroubleSessionsQ": "vCenter 顯示來自收集器的大量工作階段",
+    "vmwareTroubleSessionsA": "當使用者具有內建 Read-only 角色時，0.166.0 之前的收集器會每次抓取都重新登入。請升級至 0.166.0 或更新版本。",
+    "vmwareTroubleDiskQ": "部分磁碟指標缺失",
+    "vmwareTroubleDiskA": "它們需要更高的 vCenter 統計等級：主機磁碟延遲平均值（等級 2）與最大值（等級 3）、主機磁碟輸送量（等級 4）、VM 磁碟延遲平均值與輸送量（等級 2）。",
+    "vmwareTroubleSyslogQ": "沒有收到 ESXi 日誌",
+    "vmwareTroubleSyslogA": "確認主機可連線至收集器的 TCP syslog 連接埠，且防火牆規則已透過 `esxcli network firewall ruleset set -r syslog -e true` 啟用。ESXi 7 僅傳送 RFC 3164；請使用 ESXi 8.0 或更新版本。",
+    "vmwareUninstallLabel": "移除 vSphere 收集器"
+  },
+  "cicdSources": {
+    "shared": {
+      "tokenNote": "為此來源建立一個組織資料擷取權杖（資料來源 > 管理權杖），並在權杖選擇器中選取它。此卡片上的每個片段都會使用它。資料擷取權杖可以寫入資料，但無法讀取資料。",
+      "passcodeNote": "此卡片使用你的個人通行碼，且其中的每個片段都會儲存該通行碼。無法只為此來源撤銷它，因為輪換它會破壞其他所有使用它的項目。複製任何內容前，請先在「管理權杖」下建立組織資料擷取權杖，並在權杖選擇器中選取它。",
+      "runCollectorNote": "收集器會監聽連接埠 {port}。請讓傳送 Webhook 的工具可透過 HTTPS 連線到它。",
+      "runBinaryLabel": "Linux 與 macOS",
+      "runWindowsLabel": "Windows",
+      "runDockerLabel": "Docker",
+      "annotateTitle": "為 Pod 加上註解，讓收集器抓取它們",
+      "annotateDesc": "OpenObserve Kubernetes 收集器會抓取每個標註了 `prometheus.io/scrape: \"true\"` 的 Pod（Helm chart 工作 `prometheus-autodiscovery`）。此修補會將註解加入 Pod 範本，因此 Pod 會重新啟動一次。",
+      "annotateNote": "需要 OpenObserve Kubernetes 收集器。如果你還沒有，請先從「資料來源」>「推薦」>「Kubernetes」設定。如果這些工作負載由 GitOps 工具管理，也請將註解放入其來源，否則下次同步時會被移除。",
+      "checkTitle": "確認 Pod 帶有抓取註解",
+      "checkDesc": "上游 manifest 已將 `prometheus.io/scrape` 和 `prometheus.io/port` 加入 Pod 範本，因此 OpenObserve Kubernetes 收集器無需變更即可抓取這些 Pod。請確認註解仍然存在。",
+      "checkNote": "需要 OpenObserve Kubernetes 收集器。如果你還沒有，請先從「資料來源」>「推薦」>「Kubernetes」設定。如果你已從 manifest 移除註解，請將它們加回去。"
+    },
+    "jenkins": {
+      "tagline": "從 Jenkins OpenTelemetry 外掛取得建置追蹤、Jenkins 與管線日誌，以及指標。",
+      "installTitle": "安裝 OpenTelemetry 外掛",
+      "installDesc": "在 Jenkins 中開啟 **Manage Jenkins > Plugins > Available plugins**，搜尋 `OpenTelemetry`，安裝後若系統要求請重新啟動 Jenkins。以下設定已在此外掛 3.1605.v37c3e29857e5 版測試過，該版本需要 Jenkins 2.516.3 或更新版本。",
+      "configureTitle": "讓外掛指向 OpenObserve",
+      "configureDesc": "在 **Manage Jenkins > System** 中開啟 **OpenTelemetry** 區段並填入這些欄位，或使用 Configuration as Code 外掛在 `unclassified` 下載入相同設定。建置會以追蹤形式進入 `jenkins` 串流。每項指標會進入各自的串流，例如 `ci_pipeline_run_completed`。",
+      "configureNote": "Authentication 請保持為 No Authentication：此外掛的 Header Authentication 會設定通用標頭，而下方各訊號的標頭會取代它，因此這裡不會有任何效果。標頭中的權杖經過百分比編碼，因為此外掛的 Java SDK 會解碼它，所以請依照顯示內容貼上。它會以純文字存放在 Jenkins 的全域設定中，任何 Jenkins 管理員都能讀取，而且此外掛會將此設定（包含權杖）傳送給每個建置代理程式。此外掛也會將 Jenkins 自身的日誌傳送到 `jenkins` 日誌串流，而最後一個屬性會讓 Jenkins 自身網頁請求的 Span 不進入追蹤。",
+      "logsTitle": "選用：傳送管線主控台日誌",
+      "logsDesc": "將這兩行加入上一步的 Configuration properties 並儲存。建置的主控台輸出會成為 `jenkins` 日誌串流中的記錄，並連結到其追蹤。`otel.logs.mirror_to_disk` 會保留建置日誌的本機副本，因此 Jenkins 主控台仍會顯示輸出。",
+      "logsNote": "代理程式會自行傳送這些日誌，因此每個代理程式都必須能夠連線到 OpenObserve。任何能讀取 `jenkins` 日誌串流的人都能讀取此輸出，包括 Jenkins 未遮罩的機密資料。",
+      "verifyDesc": "執行任何管線工作。當有 Span 進入 `jenkins` 追蹤串流時，下方的檢查會變成綠色。一次建置是一個追蹤，其根 Span 名為 `BUILD` 後接工作名稱，底下有 `Phase:`、`Stage:`、`Agent` 與步驟 Span，並帶有 `ci.pipeline.*` 屬性。它不會檢查日誌或指標。",
+      "troubleTracesQ": "`jenkins` 中沒有追蹤",
+      "troubleTracesA": "執行一次建置並讓它完成：`BUILD` Span 會在建置結束時送出。檢查 OTLP Endpoint 是否以 `/api/<org>` 結尾、Jenkins 是否能連線到 OpenObserve，以及你是否已儲存 Configuration properties。在 **Manage Jenkins > System Log** 下尋找 `Failed to export` 警告。",
+      "troubleAuthQ": "Jenkins 記錄了 401",
+      "troubleAuthA": "`Authorization` 標頭與此組織的權杖不符。請依照此卡片顯示的內容複製屬性，包括 `%20`、`%2F` 和 `%3D`，並將 Authentication 保持為 No Authentication。",
+      "troubleConsoleQ": "Jenkins 主控台沒有顯示建置輸出",
+      "troubleConsoleA": "將 `otel.logs.mirror_to_disk=true` 加入 Configuration properties，或移除 `otel.logs.exporter=otlp`。沒有鏡像時，Jenkins 不會保留建置日誌的本機副本，因此主控台沒有內容可顯示。"
+    },
+    "github": {
+      "tagline": "從 GitHub Actions 取得工作流程、工作與步驟追蹤、工作日誌，以及儲存庫指標。",
+      "configureDesc": "寫入 `config.yaml`。將 `<WEBHOOK_SECRET>` 替換為隨機字串，並保留它供 GitHub Webhook 使用。追蹤會進入 `github` 串流。",
+      "configureNote": "即使僅處理追蹤，接收器也需要 `scrapers` 項目，因此請保持 `placeholder` 原樣。GitHub 接收器目前為 Alpha 版。請為工作中的步驟設定唯一名稱，否則它們的 Span 會共用 ID。",
+      "webhookTitle": "將工作流程事件傳送給收集器",
+      "webhookDesc": "在 GitHub 中開啟儲存庫或組織，然後前往 **Settings > Webhooks > Add webhook**。將 **Payload URL** 設為此 URL，並以收集器的公開 HTTPS 主機取代 `<COLLECTOR_HOST>`；將 **Content type** 設為 `application/json`，**Secret** 設為同一個隨機字串。選擇 **Let me select individual events**，勾選 **Workflow jobs** 和 **Workflow runs**，然後新增 Webhook。",
+      "webhookNote": "收集器必須可從 GitHub 透過 HTTPS 連線。一次執行及其工作、步驟與佇列時間，會在完成後以 Span 形式進入 `github` 串流。",
+      "metricsTitle": "選用：新增儲存庫指標",
+      "metricsDesc": "將 `config.yaml` 替換為也會抓取 `vcs.*` 儲存庫指標的設定。將 `<GITHUB_ORG>` 替換為要抓取的組織或使用者，將 `<GITHUB_PAT>` 替換為個人存取權杖，並如先前一樣設定 `<WEBHOOK_SECRET>`，然後重新啟動收集器。",
+      "metricsNote": "請為擁有這些儲存庫的組織或使用者建立權杖，並授予其讀取權限。否則只能取得儲存庫數量。每項指標會進入各自的 `vcs_*` 串流，下方的檢查不會查看這些串流。",
+      "secretsTitle": "選用：新增工作日誌機密",
+      "secretsDesc": "在儲存庫的複本中搭配 GitHub CLI 執行此指令。它會將你的 OpenObserve 使用者名稱與金鑰儲存為儲存庫機密 `OPENOBSERVE_USERNAME` 和 `OPENOBSERVE_KEY`。",
+      "actionTitle": "選用：使用 Action 傳送工作日誌",
+      "actionDesc": "將此工作合併到工作流程的 `jobs:` 區段，並在 `needs` 中列出所有你要取得日誌的工作。此 Action 會將該次執行的工作日誌傳送到 `githubactions` 串流，GitHub 入門套件會讀取該串流。",
+      "actionNote": "這是社群 Action，不屬於 OpenObserve。`if: always()` 也會傳送失敗執行的日誌，而 `actions: read` 可讓工作讀取這些日誌。來自 Fork 的 Pull Request 不會取得機密，因此該處的上傳會失敗。此 Action 已固定至特定提交：變更前請先檢閱較新的版本。它會讀取該次執行工作的第一頁，且只讀取已完成的工作。",
+      "verifyDesc": "在已設定 Webhook 的儲存庫中執行一個簡短的工作流程。當有追蹤進入 `github` 追蹤串流時，下方的檢查會變成綠色。它不會檢查工作日誌（`githubactions`）或儲存庫指標（`vcs_*`）。",
+      "troubleTracesQ": "`github` 中沒有追蹤",
+      "troubleTracesA": "在 GitHub 中開啟 Webhook，然後查看 **Recent Deliveries**。連線錯誤表示 GitHub 無法透過 HTTPS 連線到收集器：請開啟 `https://<COLLECTOR_HOST>/health`。400 回應表示收集器拒絕了該傳遞，通常是因為 Secret 與 `config.yaml` 中的 `secret` 不同。追蹤只會在執行完成後出現。",
+      "troubleMetricsQ": "沒有 `vcs_*` 串流",
+      "troubleMetricsA": "抓取器每 5 分鐘讀取 GitHub。檢查 `github_org` 是否指定權杖可讀取的組織或使用者，以及權杖是否具有其儲存庫的讀取權限。",
+      "troubleLogsQ": "`githubactions` 中沒有日誌",
+      "troubleLogsA": "在 GitHub Actions 中開啟 `send_logs_to_openobserve` 工作並讀取其日誌。無法讀取該次執行的日誌，表示該工作缺少 `actions: read`。401 表示這兩個機密與此卡片上的認證資料不符。"
+    },
+    "gitlab": {
+      "tagline": "從 GitLab CI 取得管線追蹤，以及工作、部署與合併請求事件。",
+      "webhookTitle": "傳送作業、部署與合併請求事件",
+      "webhookDesc": "在 GitLab 中開啟你的專案或群組，然後前往 **管理 > Webhooks > 新增 Webhook**。貼上 URL，在 **自訂標頭** 下新增標頭（GitLab 17.0 或更新版本），並將 **秘密權杖** 留空。勾選 **作業事件**、**部署事件** 與 **合併請求事件**，然後選取 **新增 Webhook**。每個事件都會在 `gitlab_events` 串流中成為一筆日誌。",
+      "installTitle": "選用：為管線追蹤安裝 OpenTelemetry Collector",
+      "installDesc": "管線追蹤需要含 GitLab 接收器的 Collector，而該接收器僅存在於 Contrib 建置中。若上述事件已足夠，請略過此步驟與接下來三個步驟。",
+      "configureDesc": "會寫入 `config.yaml`。將 `<WEBHOOK_SECRET>` 替換為隨機字串，並保留供 GitLab Webhook 使用。追蹤會進入 `gitlab` 串流。",
+      "configureNote": "GitLab 接收器為 Alpha。管線結束時才會送出一筆追蹤，且子管線不會連結到其父管線：各自成為獨立追蹤。",
+      "pipelineTitle": "將管線事件傳送到 Collector",
+      "pipelineDesc": "在 GitLab 中，使用此 URL 新增第二個 Webhook，並將 `<COLLECTOR_HOST>` 替換為 Collector 的公開 HTTPS 主機。將 **秘密權杖** 設為相同的隨機字串，僅勾選 **管線事件**，並將 **簽署權杖** 保持未設定。",
+      "pipelineNote": "請使用單純的秘密權杖。接收器只檢查 `X-Gitlab-Token` 標頭，因此會忽略 GitLab 19.0 新增的簽署權杖。GitLab 會以純文字傳送秘密，因此 Collector 必須可透過 HTTPS 連線。",
+      "verifyDesc": "在專案中執行作業或開啟合併請求。當事件進入 `gitlab_events` 日誌串流時，下方檢查會轉為綠色。此檢查不會檢查管線追蹤：請在管線結束後查看 `gitlab` 追蹤串流。",
+      "troubleEventsQ": "`gitlab_events` 中沒有事件",
+      "troubleEventsA": "在 GitLab 中開啟該 Webhook，並檢查 **最近事件**。出現 401 表示標頭或權杖有誤。GitLab 在多次失敗後會停用 Webhook：請修正原因，然後傳送測試請求以重新啟用。若使用自架 GitLab，除非管理員允許對本機網路的請求，否則私人網路上的 OpenObserve 或 Collector 位址會遭到封鎖。",
+      "troubleTracesQ": "`gitlab` 中沒有追蹤",
+      "troubleTracesA": "開啟 `https://<COLLECTOR_HOST>/health`，確認 GitLab 能連線到 Collector。檢查 Webhook 的秘密權杖是否與 `config.yaml` 中的 `secret` 相符，以及是否已勾選 **管線事件**。追蹤只會在管線結束後出現。"
+    },
+    "circleci": {
+      "tagline": "來自 CircleCI 的管線、工作流程、作業與步驟追蹤。",
+      "exporterTitle": "在 CircleCI 新增 OpenTelemetry 匯出器",
+      "exporterDesc": "此功能僅適用於 CircleCI Cloud，不適用於 CircleCI Server，且你必須是組織管理員。在 CircleCI 中開啟你的組織，然後依序前往 Org、OpenTelemetry 設定，並按一下 `Add exporter`。將協定設為 `http`，貼上端點，新增這兩個標頭，保持 `Use insecure connection` 關閉並儲存。請輸入包含 `/v1/traces` 的完整端點：CircleCI 會照原樣使用你提供的路徑。",
+      "apiTitle": "或使用 API 建立匯出器",
+      "apiDesc": "透過 CircleCI API 建立相同的匯出器；此 API 為實驗性，且每個組織最多允許五個匯出器。將兩個預留位置替換為你的 CircleCI 個人 API 權杖與組織 ID。",
+      "verifyDesc": "在 CircleCI 中執行管線。管線、其工作流程、作業與步驟的 Span 會進入 `circleci` 追蹤串流，且全部都會將 `service.name` 設為 `CircleCI Pipelines`。下方檢查會在任何 Span 進入該串流時轉為綠色，而不是針對特定一次執行。",
+      "verifyNote": "CircleCI 只匯出追蹤：不包含日誌與指標。屬性開頭為 `cicd.`、`vcs.` 或 `com.circleci.`。",
+      "fixTitle": "在 CircleCI 檢查匯出器",
+      "fixBody": "列出你的匯出器。CircleCI 無法使用的匯出器會在 `issues` 下顯示問題。",
+      "troubleNoSpansQ": "沒有 Span 送達",
+      "troubleNoSpansA": "儲存匯出器，然後執行新的管線。檢查匯出器是否存在且沒有 `issues`，以及是否由組織管理員建立。若 OpenObserve 依 IP 限制存取，請允許 CircleCI 的核心服務位址範圍（`dig core.knownips.circleci.com A +short`）。",
+      "troubleEndpointQ": "Span 失敗並出現 404",
+      "troubleEndpointA": "端點必須是以 `/v1/traces` 結尾的完整 URL。只有在你輸入單純的主機與連接埠時，CircleCI 才會加上路徑；因此沒有路徑的 URL 會照原樣呼叫。",
+      "troubleAuthQ": "Span 失敗並出現 401",
+      "troubleAuthA": "檢查 `Authorization` 標頭是否為 `Basic` 後接此卡片中的權杖，以及該權杖是否為此組織的資料擷取權杖。標頭值請以純文字輸入，不要使用 URL 編碼。"
+    },
+    "buildkite": {
+      "tagline": "來自 Buildkite 的作業追蹤、作業日誌與佇列指標。",
+      "environmentTitle": "設定 Buildkite 代理程式的 OTLP 環境",
+      "environmentDesc": "在每個 `buildkite-agent` 程序的環境中設定這些變數，例如在 systemd 的 `EnvironmentFile` 或容器環境中。請勿將它們放在 systemd 的 `Environment=` 行中，因為該行會將 `%20` 解讀為指定符。必須使用 `http/protobuf` 協定，因為代理程式預設使用 gRPC。追蹤與作業日誌各自會帶有 `Authorization` 及其專屬的 `stream-name`，且兩者都會前往 `buildkite` 串流。代理程式會將其環境交給每個作業，包括來自 fork 的拉取請求建置，因此任何作業指令碼都能讀取此權杖。若要讓權杖不進入作業，請使用「讓權杖不進入作業環境」下的 Collector 設定。",
+      "enableTitle": "開啟追蹤與作業日誌匯出",
+      "enableDesc": "將這些旗標加到代理程式的啟動命令；若是 systemd 服務，請變更其 `ExecStart` 或設定檔並重新啟動。作業日誌匯出需要代理程式 v3.135.0 或更新版本。命令中包含兩個旗標，請移除你不要的那個：追蹤會將作業追蹤傳送到 `buildkite` 追蹤串流，作業日誌匯出則會將每一行輸出作為一筆記錄傳送到 `buildkite` 日誌串流。",
+      "enableNote": "每個旗標在 `buildkite-agent.cfg` 中也有同名的設定檔鍵。作業輸出會完整匯出：Buildkite 只會遮罩它已知為秘密的值，因此建置所印出的其他任何內容都會送達 OpenObserve。",
+      "agentV4Label": "代理程式 v4",
+      "agentV3Label": "代理程式 v3",
+      "enableV4Note": "追蹤：`--opentelemetry-tracing`、設定鍵 `opentelemetry-tracing=true`，或 `BUILDKITE_OPENTELEMETRY_TRACING=true`。作業日誌：`--job-logs-otlp`、設定鍵 `job-logs-otlp=true`，或 `BUILDKITE_JOB_LOGS_OTLP=true`。",
+      "enableV3Note": "追蹤：`--tracing-backend=opentelemetry`、設定鍵 `tracing-backend=\"opentelemetry\"`，或 `BUILDKITE_TRACING_BACKEND=opentelemetry`。作業日誌需要代理程式 v3.135.0 或更新版本：`--job-logs-otlp`、設定鍵 `job-logs-otlp=true`，或 `BUILDKITE_JOB_LOGS_OTLP=true`。",
+      "metricsTitle": "選用：傳送佇列與代理程式指標",
+      "metricsDesc": "在建置作業以外的主機上，以 OpenTelemetry 後端執行 `buildkite-agent-metrics`。需要 `buildkite-agent-metrics` v5.10.0 或更新版本。將權杖替換為 Buildkite 代理程式註冊權杖。指標會以 `buildkite_*` 指標形式送達。",
+      "metricsNote": "此工具也會將自身的追蹤傳送到相同端點。若沒有 `stream-name` 標頭，這些追蹤會進入 `default` 追蹤串流。",
+      "verifyDesc": "在已啟用追蹤的代理程式上執行建置。每個作業都會在 `buildkite` 追蹤串流中變成一筆追蹤，並包含 `checkout`、`command` 與 `artifacts` 等子 Span。下方檢查會在任何 Span 進入該串流時轉為綠色，而不是針對特定作業。此檢查不會檢查作業日誌或指標。",
+      "verifyNote": "作業日誌會送達 `buildkite` 日誌串流，指標則會以 `buildkite_*` 指標形式送達。未提供 Buildkite Webhook，因為它們無法傳送 `Authorization` 標頭。",
+      "collectorLabel": "讓權杖不進入作業環境",
+      "collectorDesc": "執行持有權杖的 OpenTelemetry Collector Contrib，並只為代理程式提供 `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318` 與 `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`，不要提供任何標頭。將此儲存為 `config.yaml`，並使用 `otelcol-contrib --config ./config.yaml` 啟動。Collector 會接受未經驗證的資料，因此任何能連線到它的作業都能寫入遙測資料。請將它放在私人網路上，或放在與作業分開的主機上，因為作業旁若有設定檔，作業即可讀取。",
+      "fixTitle": "檢查代理程式",
+      "fixBody": "確認代理程式版本，並查看其啟動日誌是否有匯出器錯誤。",
+      "troubleNoSpansQ": "沒有追蹤送達",
+      "troubleNoSpansA": "檢查代理程式是否已使用其主版本對應的追蹤旗標啟動，以及變數是否位於代理程式程序本身的環境中，而不只是你的 Shell 環境。檢查 `OTEL_EXPORTER_OTLP_PROTOCOL` 是否為 `http/protobuf`。",
+      "troubleNoLogsQ": "追蹤資料有送達，但任務日誌沒有",
+      "troubleNoLogsA": "任務日誌匯出是另一個旗標 `--job-logs-otlp`，且需要代理程式 v3.135.0 或更新版本。日誌會進入 `buildkite` 日誌串流，上述檢查不會查看該串流。",
+      "troubleAuthQ": "代理程式記錄了 401",
+      "troubleAuthA": "確認追蹤與日誌的每個標頭變數都包含 `Authorization=Basic%20`，其後接著權杖及其各自的 `stream-name`。訊號專屬變數會取代通用變數，因此每個變數都必須同時包含這兩者。"
+    },
+    "azureDevops": {
+      "tagline": "來自 Azure DevOps 的建置、管線執行、核准與發行部署事件。",
+      "subscriptionTitle": "新增 Web Hooks 訂閱",
+      "subscriptionDesc": "在您的專案中，開啟 [專案設定] > [服務掛鉤] > [建立訂閱]，然後選擇 [Web Hooks]。選擇事件，接著在 [動作] 畫面貼上 URL，在 [HTTP 標頭] 下新增標頭行，將 [資源詳細資料] 設為 [全部]，然後選取 [測試] 與 [完成]。事件會進入 `azure_devops_events` 日誌串流。",
+      "eventsTitle": "為每個事件重複操作",
+      "eventsDesc": "Azure DevOps 每個訂閱只傳送一種事件類型，因此請為下列每個事件各建立一個訂閱。每一行會顯示觸發程序畫面中的事件名稱，然後是其事件 ID。",
+      "eventsNote": "訂閱屬於單一專案，因此請在每個您想查看的專案中重複設定。Run job state changed 僅存在於 Azure DevOps Services。請使用 HTTPS 位址，因為標頭會攜帶權杖。任何能開啟訂閱的人都能讀取其 HTTP 標頭。",
+      "scriptTitle": "或者使用指令碼建立訂閱",
+      "scriptDesc": "這會針對每個事件呼叫一次 Service Hooks REST API，使用與上述相同的 URL 與標頭，並在第一個失敗時停止。填入您的 Azure DevOps 組織、專案 ID 與個人存取權杖。空的 `resourceDetailsToSend` 表示全部。",
+      "scriptNote": "個人存取權杖需要一個 Create subscription API 接受的範圍，例如 Build (read)，且其擁有者必須獲准在專案中管理服務掛鉤（專案管理員預設擁有此權限）。訂閱建立後請撤銷權杖。如果指令碼停止，請先到服務掛鉤檢查它已建立的訂閱，再重新執行。",
+      "verifyDesc": "在專案中執行管線，或在訂閱的 [動作] 畫面選取 [測試]。當事件進入 `azure_devops_events` 日誌串流時，下方的檢查會轉為綠色。",
+      "verifyNote": "這只檢查 `azure_devops_events` 日誌串流。只要有一個訂閱成功傳送，它就會通過，因此請在其訂閱的 [歷程記錄] 中分別確認每種事件類型。",
+      "troubleHistoryQ": "沒有出現 azure_devops_events 串流",
+      "troubleHistoryA": "在 [專案設定] > [服務掛鉤] 中選取訂閱，然後選 [歷程記錄]。它會顯示完整要求，以及 OpenObserve 針對每個事件傳回的回應。",
+      "troubleProbationQ": "訂閱顯示已啟用 (受限) 或已停用",
+      "troubleProbationA": "Azure DevOps 在傳送失敗後將訂閱設為觀察期或停用（例如 OpenObserve 傳回 401），並在此期間捨棄新事件。請在 [歷程記錄] 中查看回應，修正標頭或 URL，然後重新啟用訂閱。",
+      "troubleReachQ": "[測試] 按鈕失敗",
+      "troubleReachA": "Azure DevOps 必須透過 HTTPS 連線至 OpenObserve，且無法傳送至 localhost 或特殊位址範圍。如果 OpenObserve 位於防火牆或 VPN 後方，請允許 Azure DevOps 的 IP 位址傳入。"
+    },
+    "argocd": {
+      "tagline": "來自 Argo CD 的部署、同步與健康狀態事件及控制器指標。",
+      "secretTitle": "將權杖儲存在通知 Secret 中",
+      "secretDesc": "將您的權杖以 `openobserve-token` 加入 `argocd-notifications-secret`，使其不會出現在 ConfigMap 中。這些命令假設 Argo CD 在 `argocd` 命名空間中執行，並使用內建的通知控制器。",
+      "serviceTitle": "新增 Webhook 服務與範本",
+      "serviceDesc": "新增名為 `openobserve` 的 Webhook 服務，會將資料傳送至 `argocd_events` 串流；並新增一個範本，將應用程式、專案、修訂版本、同步狀態、健康狀態、操作階段與目標以單一 JSON 物件傳送。",
+      "triggersTitle": "新增觸發程序並訂閱所有應用程式",
+      "triggersDesc": "新增四個觸發程序，複製目錄觸發程序 `on-deployed`、`on-sync-succeeded`、`on-sync-failed` 與 `on-health-degraded` 的條件，各自傳送 `openobserve` 範本。預設訂閱涵蓋所有應用程式，因此不需要逐一為應用程式加上註解。",
+      "triggersNote": "目錄觸發程序會傳送沒有 webhook 區段的目錄範本，因此此卡片會自行定義。這會設定 `subscriptions` 鍵：如果您的 ConfigMap 已有該鍵，請手動合併項目。",
+      "annotateTitle": "選用：抓取控制器指標",
+      "verifyDesc": "同步應用程式，或等待其下次同步。每個觸發程序對每個修訂版本最多傳送一次。當事件進入 `argocd_events` 日誌串流時，下方的檢查會轉為綠色。",
+      "verifyNote": "這只檢查 `argocd_events` 日誌串流，不會檢查上述選用步驟中的控制器指標。"
+    },
+    "argoRollouts": {
+      "tagline": "來自 Argo Rollouts 的 Rollout 事件，以及 Rollout 與分析執行指標。",
+      "secretTitle": "將權杖儲存在通知 Secret 中",
+      "secretDesc": "將您的權杖以 `openobserve-token` 加入 `argo-rollouts-notification-secret`，使其不會出現在 ConfigMap 中。此命令會在 Secret 不存在時建立它，因為 Helm chart 預設不會建立。這些命令假設 Argo Rollouts 在 `argo-rollouts` 命名空間中執行。",
+      "serviceTitle": "新增 Webhook 服務",
+      "serviceDesc": "新增名為 `openobserve` 的 Webhook 服務，會將資料傳送至 `argo_rollouts_events` 串流。安裝資訊清單會隨附 Secret，但不會隨附 `argo-rollouts-notification-configmap`，因此此命令會在 ConfigMap 不存在時建立它。",
+      "templatesTitle": "新增事件範本與觸發程序",
+      "templatesDesc": "Argo Rollouts 只會將每個事件傳送給名為 `on-<event>` 的觸發程序，因此新的觸發程序永遠不會觸發。這會重新定義內建範本 `rollout-completed`、`rollout-aborted`、`rollout-paused` 與 `analysis-run-failed` 並加入 webhook 區段，其他區段則保持上游隨附的內容。",
+      "templatesNote": "這些會取代所有訂閱者中同名的內建範本與觸發程序，Slack 與電子郵件內容相同。如果您曾變更其中任何一項，請合併您的變更。如果您使用 `notifications-install.yaml`，請先套用它：之後再套用會移除 webhook 區段。",
+      "subscribeTitle": "預設訂閱這四個事件",
+      "subscribeDesc": "新增預設訂閱，將四個觸發程序傳送至 `openobserve`，因此任何 Rollout 都不需要加上註解。每個事件都是一個 JSON 物件，包含事件、Rollout、命名空間、策略與階段。",
+      "subscribeNote": "這會設定 `subscriptions` 鍵：如果您的 ConfigMap 已有該鍵，請手動合併項目。在 Rollout 內失敗的分析執行可能會傳送兩次：一次是針對 Rollout，一次是針對分析執行，其名稱會出現在 `rollout` 中。",
+      "annotateTitle": "選用：抓取控制器指標",
+      "verifyDesc": "開始 Rollout 更新，讓 Rollout 暫停、完成、中止，或讓分析失敗。當事件進入 `argo_rollouts_events` 日誌串流時，下方的檢查會轉為綠色。",
+      "verifyNote": "這只檢查 `argo_rollouts_events` 日誌串流，不會檢查上述選用步驟中的控制器指標。"
+    },
+    "argoWorkflows": {
+      "tagline": "來自 Argo Workflows 的工作流程數量、持續時間與佇列深度。",
+      "metricsTitle": "透過純 HTTP 提供控制器指標",
+      "metricsDesc": "Argo Workflows 控制器預設透過 TLS 提供指標，而收集器抓取時不接受其憑證。這會在 `argo` 命名空間中，於連接埠 9090 以 `secure: false` 開啟指標。kubectl 命令會取代您已設定的任何 `metricsConfig`，因此請先將您自己的值合併進去。如果 ConfigMap 已有 `config` 鍵（Helm 安裝會如此），請在該鍵內新增 `metricsConfig`（或使用 Helm values）：控制器會拒絕混用 `config` 與其他鍵的 ConfigMap。**指標隨後會在叢集內以未加密方式傳輸。**",
+      "kubectlLabel": "kubectl",
+      "helmLabel": "Helm 值",
+      "helmNote": "將這些內容放入你的 values 檔案，並以平常使用的旗標執行 `helm upgrade`。這些值已包含抓取註解，因為 Helm 會依 release 名稱命名 Deployment：請略過下一步的命令。",
+      "verifyTitle": "在 OpenObserve 中驗證指標",
+      "verifyDesc": "提交任一工作流程。當名稱包含 `argo_workflows_` 的指標串流存在時，下方檢查會轉為綠色，例如 `argo_workflows_total_count`（依階段區分的工作流程）與 `argo_workflows_queue_depth_gauge`。在工作流程規格中定義的自訂指標也會以相同方式、各自的名稱寫入。",
+      "verifyNote": "指標僅來自此抓取。不提供工作流程追蹤與控制器的 OTLP 推送。此檢查只要任何串流包含該文字即會通過，且不涵蓋收集器本身。"
+    },
+    "fluxcd": {
+      "tagline": "來自 Flux CD 的調和事件與控制器指標。",
+      "secretTitle": "將 OpenObserve 位址與權杖存入 Secret",
+      "secretDesc": "在執行 Flux 的叢集中執行此命令。請使用通知控制器可連線的 HTTPS 位址。Secret 會保存串流位址與一行 `Authorization` 標頭，讓權杖不會出現在 Provider 中。Flux 事件會寫入 `flux_events` 日誌串流。",
+      "providerTitle": "將 Flux 事件傳送至 OpenObserve",
+      "providerDesc": "類型為 `generic` 的 `Provider` 會將每個事件以一個 JSON 物件 POST 至該位址。一個設定 `eventSeverity: info` 的 `Alert` 會為下列 Flux 類型傳送每個調和事件，無論成功或失敗。需要 Flux 2.10 或更新版本。",
+      "providerNote": "Alert 只會比對其自身命名空間中的物件，而 `name: '*'` 表示該命名空間中該類型的所有物件。若物件位於其他命名空間，請新增一筆帶有 `namespace` 的項目；如果 Flux 以 `--no-cross-namespace-refs` 執行，則每個命名空間都需要自己的 Alert、Provider 和 Secret。Flux 會對事件進行速率限制：預設會將相同事件（相同物件、訊息與中繼資料）的重複項目忽略五分鐘。",
+      "verifyDesc": "讓 Flux 調和某個項目（`flux reconcile source git flux-system`，或推送至受監看的儲存庫）。當事件寫入 `flux_events` 日誌串流時，下方檢查會轉為綠色。",
+      "verifyNote": "這只檢查 `flux_events` 日誌串流，不檢查控制器指標。控制器指標的名稱例如 `gotk_reconcile_duration_seconds_bucket` 和 `controller_runtime_reconcile_errors_total`。`gotk_resource_info` 需要 kube-state-metrics；下方的 Flux 監控指南說明如何設定。",
+      "monitoringGuideLink": "Flux 監控指南",
+      "fixTitle": "檢查 Provider 與控制器日誌",
+      "fixBody": "在叢集中執行這些命令。通知控制器會為每次傳送失敗記錄一行 failed to send notification。",
+      "troubleNoEventsQ": "未出現 flux_events 串流",
+      "troubleNoEventsA": "Flux 只會在物件調和時傳送事件，而且只針對 Alert 所選取的物件（除非你設定 `namespace`，否則僅限其自身命名空間）。觸發一次調和，然後檢查通知控制器日誌中是否有 `failed to send notification`。",
+      "troubleApiQ": "kubectl apply 顯示在 v1 版中找不到類型 Provider 或 Alert 的相符項目",
+      "troubleApiA": "你的 Flux 版本早於 2.10；2.10 是第一個為 Provider 和 Alert 提供 `notification.toolkit.fluxcd.io/v1` 的版本。請升級 Flux。",
+      "troubleKindQ": "kubectl apply 拒絕 eventSources 下的某個類型",
+      "troubleKindA": "你的 Flux 版本尚不認識該類型。`ExternalArtifact` 和 `ArtifactGenerator` 是最新的；請刪除你的 Flux 版本未列出的項目，然後再次套用。",
+      "troubleAuthQ": "控制器日誌顯示狀態碼 401",
+      "troubleAuthA": "Secret 的 `headers` 鍵帶有錯誤或已撤銷的權杖。請使用權杖選取器中選擇的權杖重新套用 Secret。"
+    },
+    "tekton": {
+      "tagline": "來自 Tekton 的 PipelineRun 與 TaskRun 持續時間及計數。",
+      "verifyTitle": "在 OpenObserve 中驗證指標",
+      "verifyDesc": "執行任一 PipelineRun 或 TaskRun。當名稱包含 `tekton_pipelines_controller_` 的指標串流存在時，下方檢查會轉為綠色，例如 `pipelinerun_total`、`pipelinerun_duration_seconds`、`pipelinerun_taskrun_duration_seconds`、`taskrun_total`、`taskrun_duration_seconds`、`running_pipelineruns`、`running_taskruns` 和 `taskruns_pod_latency_milliseconds`。直方圖會加上 `_bucket`、`_sum` 和 `_count`。",
+      "verifyNote": "從 Tekton v1.10.0 起，工作佇列與 Go 執行階段指標的名稱為 `kn_workqueue_*` 和 `go_*`，因此不在此前綴之下。不提供控制器追蹤與 CloudEvents。此檢查只要任何串流包含該文字即會通過。"
+    },
+    "ansible": {
+      "tagline": "來自 Ansible 的 Playbook 執行追蹤，每個任務與主機各一個 Span。",
+      "quickInstallTitle": "使用指令碼安裝",
+      "quickInstallDesc": "在執行 `ansible-playbook` 的機器上，從你執行 playbook 的目錄，以一般使用者身分（不要使用 `sudo`）執行此指令碼。它需要 ansible-core 2.13 或更新版本，且是透過 pip、pipx 或虛擬環境安裝。它會先向 OpenObserve 驗證金鑰，然後在缺少時安裝 OpenTelemetry 套件與 `community.general`，在 Ansible 於該處讀取的 `ansible.cfg`（或 `~/.ansible.cfg`；原始檔案會備份）中啟用回呼，並在 `[callback_opentelemetry]` 下設定 `otel_service_name` 與通訊協定，取代你在該處設定的值，將端點與金鑰儲存在 `~/.config/openobserve/ansible.env`，新增一行載入該檔案的內容到你的 zsh 或 bash 啟動檔，並在 `localhost` 上執行測試 playbook。如果 Ansible 讀取的檔案你無法寫入，安裝程式會停止：請加上 `--config PATH`，並將 `ANSIBLE_CONFIG` 設為該路徑。只在你信任的專案中執行：測試執行會使用該專案的 `ansible.cfg` 與外掛。",
+      "quickInstallNote": "金鑰會出現在安裝程式的命令列上，因此執行期間 `ps` 與你的 shell 歷史紀錄都會顯示它。任務引數、結果與失敗任務的錯誤文字會被傳送：在 `ansible.cfg` 的 `[callback_opentelemetry]` 下設定 `hide_task_arguments = true` 與 `disable_logs = true` 會捨棄引數與結果事件，但不會捨棄該錯誤文字。",
+      "loadEnvTitle": "在你的 shell 中載入憑證",
+      "loadEnvDesc": "開啟新的 shell，或在目前的 shell 中執行這一行，讓你執行 playbook 時會傳送追蹤。之後從該 shell 啟動的每個程序都會繼承金鑰。指令碼或 cron 工作必須自行執行這一行。在 CI 中，請在安裝命令加上 `--no-profile` 以略過啟動檔案，並在執行 playbook 前於該工作中執行這一行。",
+      "installTitle": "安裝 OpenTelemetry 程式庫與集合",
+      "installDesc": "在執行 `ansible-playbook` 的 Python 環境中執行這些命令。`community.general.opentelemetry` 外掛會同時匯入 gRPC 與 HTTP 匯出器，因此即使此卡片透過 HTTP 傳送，仍需要 `opentelemetry-exporter-otlp` 套件。它需要 `community.general` 9.0.0 或更新版本，也就是新增 HTTP 通訊協定設定的版本。最新版本需要 ansible-core 2.19 或更新版本；在較舊的 ansible-core 上，請安裝較舊的版本，例如在 2.18 上使用 `'community.general<14.0.0'`（要加引號，讓 shell 不會解讀 `<`）。如果集合已安裝較舊版本，請加上 `--upgrade`。",
+      "configureTitle": "在 ansible.cfg 中啟用回呼",
+      "configureDesc": "將此內容儲存為 `ansible.cfg`，放在你執行 `ansible-playbook` 的目錄中，或放在 `ANSIBLE_CONFIG` 指向的檔案中。如果 `callbacks_enabled` 已列出外掛，請將 `community.general.opentelemetry` 加入該逗號分隔的清單。通訊協定那一行是必要的，因為外掛預設使用 gRPC。只有這個鍵或 `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` 可以設定它：通用的 `OTEL_EXPORTER_OTLP_PROTOCOL` 會被忽略。",
+      "configureNote": "任務引數與任務結果會傳送至 OpenObserve。在 `[callback_opentelemetry]` 下，`hide_task_arguments = true` 會捨棄引數，`disable_logs = true` 會捨棄結果事件。任務名稱、模組、主機、狀態與返回碼仍會傳送，失敗的任務仍可能帶有錯誤訊息、stderr 與例外詳細資料。設定 `no_log: true` 的任務，無論如何都會隱藏其引數與結果。",
+      "environmentTitle": "設定端點與標頭",
+      "environmentDesc": "`ansible.cfg` 無法保存標頭，因此請在執行 `ansible-playbook` 的位置設定這些變數。在 CI 中，請將標頭保存在密鑰中，並將端點保存在變數中。OpenTelemetry Python SDK 會讀取它們，並將每次執行傳送至 `ansible` 追蹤串流。`Basic` 後面的值是以 `%20` 分隔，而不是空格。",
+      "environmentNote": "標頭會帶有你的權杖。請勿將其提交至儲存庫。",
+      "verifyDesc": "執行任一 playbook，例如在 `localhost` 上包含 `command: echo hi` 任務的 playbook。安裝程式本身的測試執行是一筆名為 `test.yml` 的追蹤。每次執行都會成為 `ansible` 追蹤串流中的一筆追蹤。playbook 的 Span 會以 playbook 檔案命名，每個任務與主機各有一個子 Span，並以任務命名。`ansible.task.*` 屬性會以 `ansible_task_*` 欄位抵達，任務結果則是 Span 事件。當任何 Span 寫入該串流時，下方檢查會轉為綠色，不限定特定執行；而且只計入在過去十分鐘內開始的 Span，因此執行時間較長的 playbook 可能讓檢查持續等待。此檢查不會確認你的 playbook、主機或任務是否已被涵蓋。",
+      "verifyNote": "Span 會在執行結束時傳送。若執行在結束前被終止或中斷，則不會傳送任何內容；而含有失敗任務的執行仍會傳送其追蹤，其中未設定 `ignore_errors` 而失敗的任務 Span 會標記為錯誤。",
+      "fixTitle": "檢查集合與回呼",
+      "fixBody": "確認 `community.general` 為 9.0.0 或更新版本，且回呼會出現在 Ansible 讀取的設定中。",
+      "troubleNoTracesQ": "Playbook 有執行但沒有追蹤送達",
+      "troubleNoTracesA": "請查看 `ansible-playbook` 輸出開頭。若出現 `community.general.opentelemetry` 回呼載入失敗的警告，通常表示執行 Ansible 的 Python 環境缺少 OpenTelemetry 套件；playbook 仍會執行。請確認 `callbacks_enabled` 有列出此外掛，且執行有到達結束，而不是被終止。",
+      "troubleCfgQ": "Ansible 未讀取 ansible.cfg",
+      "troubleCfgA": "Ansible 會忽略位於所有人可寫入目錄中的 `ansible.cfg`，並發出警告。請將該目錄設為僅擁有者可寫入，或將 `ANSIBLE_CONFIG` 設為該檔案的路徑。",
+      "troubleAuthQ": "執行結束時出現匯出錯誤",
+      "troubleAuthA": "出現提及 `code: 401` 的 `Failed to export` 行，表示標頭或端點遭到拒絕。請確認 `OTEL_EXPORTER_OTLP_TRACES_HEADERS` 中包含 `Authorization=Basic%20` 後接權杖，且端點以 `/v1/traces` 結尾。",
+      "uninstallLabel": "移除 Ansible 設定",
+      "uninstallDesc": "請以執行安裝程式時的使用者身分，在執行安裝程式的目錄中執行它，並加上安裝時使用的 `--config PATH`（若有）。它會從 `ansible.cfg` 移除回呼與兩個 `[callback_opentelemetry]` 鍵（即使這些鍵是您自行設定的也一樣），並移除憑證檔案與啟動檔案中的該行，且會備份其編輯的每個檔案。OpenTelemetry 套件與 `community.general` 會維持安裝狀態，已開啟的 Shell 也會保留這些變數。若沒有其他用途，請在 OpenObserve 中撤銷資料擷取權杖。"
+    },
+    "terraform": {
+      "tagline": "在您的 CI 任務中，取得 Terraform 執行作業的 plan 與 apply 事件。",
+      "quickInstallTitle": "使用指令碼安裝包裝程式",
+      "quickInstallDesc": "安裝 `o2-terraform`，這是一個會執行 Terraform 並將其事件傳送至 `terraform` 日誌串流的包裝程式。它會先向 OpenObserve 驗證金鑰，然後將包裝程式寫入 `~/.local/bin`（以 root 身分執行時為 `/usr/local/bin`），並將 URL 與金鑰寫入 `~/.config/openobserve/terraform.env`（模式 600）。它需要 `terraform` 及 `curl` 或 `wget`，且不需要 root。",
+      "workstationLabel": "工作站",
+      "workstationNote": "請以執行 Terraform 的使用者身分執行它。金鑰會出現在安裝程式的命令列上，因此執行期間 `ps` 與您的 Shell 歷史記錄都會顯示它。若 bin 目錄不在您的 PATH 中，安裝程式會提示。",
+      "ciLabel": "CI",
+      "ciNote": "適用於 `hashicorp/terraform` 映像檔：此映像檔有 `wget` 但沒有 `curl`。將 `{url}` 儲存為 CI 密鑰 `OPENOBSERVE_URL`，並將權杖儲存為 `OPENOBSERVE_AUTH`，再以這兩個名稱作為變數傳遞給任務。請在任務中執行此操作，不要在建置映像檔時執行，否則會將權杖存入映像檔。安裝程式也會將金鑰儲存在 `~/.config/openobserve/terraform.env`：若執行器會在任務之間保留其主目錄，請在任務結束時刪除該檔案。安裝程式會將金鑰作為引數，因此執行期間它會出現在命令列上；而在沒有 `curl` 的情況下，檢查與上傳期間它也會出現在 `wget` 的命令列上。容器中的其他程序可以看到這兩者，且 BusyBox `wget` 會在重新導向時重新傳送標頭；請將 `curl` 加入映像檔，以避免 `wget` 的部分。來自 fork 的提取請求不會取得密鑰，因此安裝程式會在此停止。",
+      "useTitle": "透過包裝程式執行 Terraform",
+      "useDesc": "凡原先執行 `terraform` 的地方，請改用 `o2-terraform`，並使用相同的引數，例如在 CI 中執行 `o2-terraform apply -auto-approve`。對於 `plan`、`apply`、`destroy` 與 `refresh`，它會為每個事件印出一行可讀內容，並在執行結束時傳送事件，即使失敗也一樣。其他命令（例如 `init`）會維持不變地執行且不傳送任何內容，結束代碼則為 Terraform 的結束代碼。`apply` 需要已儲存的計畫（如此處所示）或 `-auto-approve`，而 `destroy` 需要 `-auto-approve`。已儲存的計畫 `tfplan` 可能以明文保留敏感值，請勿將其納入成品。",
+      "runTitle": "以 JSON 輸出執行 Terraform 並保留輸出",
+      "runDesc": "在您的 CI 任務或 Shell 中，於 `terraform init` 之後執行此操作。`-json` 會為每個事件印出一行 JSON，並關閉提示，因此請提供每個變數。`tee` 會將每次執行儲存到檔案。`apply -json` 需要已儲存的計畫（如此處所示）或 `-auto-approve`：它會在未詢問的情況下套用，因此請將 `-json` 與 `tee` 加入您管線已執行的命令。已儲存的計畫 `tfplan` 可能以明文保留敏感值，請勿將其納入成品。這涵蓋 Terraform 在您自己的任務中執行的情況。由 HCP Terraform 或 Terraform Enterprise（`cloud` 後端）執行的作業則不在涵蓋範圍內。",
+      "shipTitle": "將檔案傳送至 OpenObserve，執行失敗時也一樣",
+      "shipDesc": "在 Terraform 之後執行此操作，無論其通過或失敗。它會將每個 `terraform-*.jsonl` 檔案以換行分隔的 JSON 傳送出去，每一行都會成為 `terraform` 日誌串流中的一筆記錄。在 GitHub Actions 中，請以 `if: always()` 將其新增為步驟，否則失敗的執行永遠不會被傳送。請在乾淨的工作區中執行：舊的 `terraform-*.jsonl` 檔案會再次被傳送。",
+      "shipNote": "事件包含資源位址與動作、資源 ID、佈建器輸出、未標記為敏感的輸出值，以及可能引用您設定的診斷資訊。`planned_change` 會帶有資源位址與動作，但不含屬性值。敏感輸出會在不含其值的情況下傳送。若 Terraform 在套用後無法儲存其狀態，它會將完整狀態印到輸出中，而該輸出也會被傳送。",
+      "shellLabel": "Shell",
+      "githubNote": "請在同一個任務中，於 Terraform 步驟之後，在這些步驟儲存檔案的目錄中新增此步驟。它會從儲存庫密鑰 `{secret}` 讀取權杖，而該密鑰會由下一個步驟建立。",
+      "secretTitle": "GitHub Actions：將權杖儲存為密鑰",
+      "secretDesc": "請在儲存庫的複本中，使用 GitHub CLI 執行此操作。它會將權杖儲存為儲存庫密鑰 `OPENOBSERVE_TOKEN`，因此工作流程檔案永遠不會包含它。",
+      "secretNote": "來自 fork 的提取請求不會取得密鑰，因此在那裡上傳會失敗。",
+      "verifyDesc": "執行 Terraform 並傳送其輸出。當帶有 `type` 的記錄進入 `terraform` 日誌串流時，下方的檢查會變為綠色。每筆記錄都帶有 `type`（例如 `planned_change`、`change_summary`、`apply_complete`、`apply_errored` 或 `diagnostic`）、`_level`、`_message` 與 `_module`，而 `_timestamp` 是 Terraform 提供給該事件的時間。它不會檢查在 HCP Terraform 或 Terraform Enterprise 上的執行作業。",
+      "verifyNote": "若要找出失敗，請在串流中搜尋 `type = 'apply_errored'`，或搜尋 `_level = 'error'` 以讀取錯誤訊息。",
+      "troubleNoDataQ": "`terraform` 中沒有記錄",
+      "troubleNoDataA": "使用 `o2-terraform` 時，請讀取它在執行後印出的 `OpenObserve stream terraform` 行：其中的警告會說明哪裡出錯。在手動設定中，請手動執行 `curl` 命令並讀取其回覆：`successful` 與 `failed` 會分別計算已接受與已拒絕的行數。401 表示權杖錯誤，或 GitHub 密鑰為空。在 GitHub Actions 中，該步驟需要 `if: always()`，且來自 fork 的提取請求不會取得密鑰。若檔案為空，請確認每個 Terraform 命令都以 `-json` 執行。",
+      "troubleFieldsQ": "欄位名稱與 Terraform 的不同",
+      "troubleFieldsA": "OpenObserve 會將 `{'@'}level`、`{'@'}message` 與 `{'@'}module` 轉為 `_level`、`_message` 與 `_module`，並將 `{'@'}timestamp` 轉為 `_timestamp`。巢狀物件會以底線扁平化，因此 `changes.add` 會變成 `changes_add`，而 `diagnostic.summary` 會變成 `diagnostic_summary`。",
+      "uninstallLabel": "移除 Terraform 包裝程式",
+      "uninstallDesc": "僅在安裝程式寫入過的情況下，移除 `o2-terraform` 與 `terraform.env`。Terraform、備份，以及 OpenObserve 中已有的資料都會保留。若沒有其他用途，請在 OpenObserve 中撤銷資料擷取權杖。"
+    }
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8525,10 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "新增面板 · 未儲存的草稿",
       "panelDot": "此瀏覽器中有未儲存的變更",
-      "panelActionsDot": "面板操作 · 未儲存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未儲存的草稿",
       "keepFailed": "此瀏覽器的儲存空間已滿或無法使用，無法保留草稿。請儲存面板或捨棄變更。",
-      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。"
+      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。",
+      "tabMissingOnSave": "此分頁已不存在於儀表板上。請選擇其他分頁後再試一次。"
     },
     "sortByClear": "清除排序",
     "sortByAsc": "升冪排序",
@@ -10098,6 +10407,8 @@
       "addAnnotations": "新增註釋",
       "dependentAdhocVariableWarning": "部分動態變數未套用，因為該欄位不存在於查詢的串流中。開啟查詢檢查器以查看變數和執行以呈現此面板的查詢的所有詳細資訊。",
       "refreshCacheReload": "重新整理快取並重新載入",
+      "editPanel": "編輯面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "建立警示",
       "exploreAddToDashboard": "新增至儀表板",
       "redirectingToLogs": "正在重新導向至日誌頁面",
@@ -10948,8 +11259,7 @@
       "openAlert": "開啟警示",
       "creditsUsedUp": "AI 額度已用完，因此未送出任何內容",
       "firstRun": {
-        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤",
-        "note": "服務送出數據後，首頁便會自動填入內容：「現在」與「問題」，不含警示。建置過程不會用到 AI。"
+        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11213,22 +11523,22 @@
     "capabilities": {
       "query": {
         "title": "撰寫查詢",
-        "description": "用於日誌、追蹤、RUM 的 SQL，或用於指標的 PromQL。",
+        "description": "用於日誌、追蹤或指標的 SQL 或 PromQL。",
         "prompt": "協助我撰寫查詢"
       },
       "incident": {
         "title": "調查問題",
-        "description": "跨日誌、追蹤、警示進行根因分析 — 例如：「為什麼 gateway-5xx 會觸發？」",
+        "description": "跨日誌與追蹤的根因警示。",
         "prompt": "協助我調查事件"
       },
       "dashboard": {
         "title": "建立儀表板",
-        "description": "從一個主題開始 — 例如「K8s 節點健康狀態：CPU、記憶體、重新啟動次數」。也會建立面板。",
+        "description": "從主題建立儀表板與面板。",
         "prompt": "協助我建立儀表板或面板"
       },
       "alert": {
         "title": "建立警示",
-        "description": "閾值或排程警示，以及擷取階段的 VRL 管線。",
+        "description": "警示與擷取時 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
     },
@@ -11780,7 +12090,7 @@
       }
     },
     "dismiss": {
-      "button": "忽略…",
+      "button": "略過",
       "title": "忽略 {alert} 上的發現項目",
       "alertFallback": "此警示",
       "scopeUntil": "在 {org} 中對所有人隱藏，直到 {date}；若屆時仍失敗，會再次顯示。將記錄您的姓名與原因。可從「已忽略」復原。",
@@ -12610,7 +12920,11 @@
       "nameUnsupportedChars": "警示名稱不能包含空格或 : # ? ' \" % & /",
       "linkUrlUnsupportedScheme": "不支援的 URL 協定 \"{scheme}\"。請使用 http、https 或 mailto — 相對路徑或 {'{'}變數{'}'} 也可以。",
       "linkUrlInvalid": "連結 \"{label}\"：{reason}",
-      "linkUrlNotAUrl": "請輸入有效的 URL — 例如 https://example.com/runbook、類似 /web/logs 的路徑，或 {'{'}變數{'}'}。"
+      "linkUrlNotAUrl": "請輸入有效的 URL — 例如 https://example.com/runbook、類似 /web/logs 的路徑，或 {'{'}變數{'}'}。",
+      "runbookUrlScheme": "Runbook 連結須以 http:// 或 https:// 開頭",
+      "runbookUrlHost": "Runbook 連結沒有主機名稱",
+      "runbookUrlWhitespace": "Runbook 連結不能包含空格",
+      "runbookUrlTooLong": "Runbook 連結超過 2048 個字元"
     },
     "header": "警示",
     "subtitle": "警示規則與通知管道",
@@ -12953,6 +13267,8 @@
       "loadingCorrelatedTraces": "正在載入相關聯的追蹤...",
       "disambiguationChangedMessage": "服務探索設定（消歧欄位）在此事件建立後已變更。",
       "noActivityYet": "尚無活動",
+      "noActiveDescription": "此組織中的每個事件皆已解決。選擇「已解決」或「全部」即可查看。",
+      "noActiveLoadedDescription": "最新的 {count} 個事件皆已解決。選擇「已解決」或「全部」即可查看。",
       "eventsAndCommentsAppearHere": "事件和留言會顯示在這裡",
       "scrollToTop": "捲動至頂端",
       "scrollToBottom": "捲動至底部",
@@ -13072,9 +13388,9 @@
       "rawPayloadError": "無法載入此警示的原始承載",
       "externalSourceTooltip": "由外部警示來源觸發",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "維度",
-      "correlatedBySemanticGroups": "維度",
-      "correlatedByAlertId": "警示 ID",
+      "correlatedByServiceDiscovery": "相同服務",
+      "correlatedBySemanticGroups": "共用標籤",
+      "correlatedByAlertId": "相同警示",
       "errorLoading": "載入事件失敗",
       "statusUpdated": "事件狀態已更新",
       "statusUpdateFailed": "更新事件狀態失敗",
@@ -13289,7 +13605,7 @@
         "toolsets": "{count} 組工具集 | {count} 組工具集",
         "contextPastCause": "過往原因",
         "contextSkill": "技能",
-        "contextToolset": "AI 工具集",
+        "contextToolset": "@:{'brand.autobot'} 工具集",
         "leadsNotEvidence": "線索，而非證據",
         "working": "處理中。現在傳送的訊息會在本輪之後讀取。",
         "resumableNote": "此執行在完成前已停止。「繼續執行」會從最後完成的步驟繼續。",
@@ -13438,7 +13754,14 @@
         "justNow": "剛剛",
         "minuteAgo": "{count} 分鐘前 | {count} 分鐘前",
         "hourAgo": "{count} 小時前 | {count} 小時前",
-        "dayAgo": "{count} 天前 | {count} 天前"
+        "dayAgo": "{count} 天前 | {count} 天前",
+        "runSteps": "{badge} · {count} 個步驟 | {badge} · {count} 個步驟",
+        "runAnalyzed": "已分析事件",
+        "runAnalyzedAgain": "已重新分析事件",
+        "runAnalyzing": "正在分析事件",
+        "runReplaced": "已被較新的分析取代",
+        "showSteps": "顯示步驟",
+        "hideSteps": "隱藏步驟"
       },
       "byAssistant": "事件分析 · 由 {product} 提供",
       "rcaLight": {
@@ -13606,7 +13929,7 @@
         "noBlindSpots": "無。代理未回報任何缺口。",
         "noBlindSpotsLive": "目前沒有。檢查執行時，缺口會顯示在此。",
         "fix": {
-          "connectToolset": "連接 AI 工具集",
+          "connectToolset": "連接 @:{'brand.autobot'} 工具集",
           "ingestData": "擷取資料",
           "openPipeline": "開啟管線",
           "samplingRules": "取樣規則",
@@ -13733,7 +14056,12 @@
       "liveQuietSome": "{quiet} / {total} 個警示目前靜默中 | {quiet} / {total} 個警示目前靜默中",
       "linkedCase": "已連結案件 | {n} 個已連結案件",
       "linkedCaseUnavailable": "案件無法使用",
-      "linkedCaseTip": "由 {n} 個安全案件升級而來"
+      "linkedCaseTip": "由 {n} 個安全案件升級而來",
+      "correlatedByFinding": "AutoObserve 發現",
+      "triggerLabel": "{key}：{value}",
+      "triggerLabelKey": "{key}：",
+      "findingStreamType": "串流類型",
+      "findingStreamName": "串流名稱"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14423,6 +14751,9 @@
     "oncallTeamPlaceholder": "依歸屬規則路由",
     "oncallTeamTooltip": "此警示要呼叫的值班團隊。保留空白表示從警示的識別維度自動判斷團隊，這是一般情況——只有當這些維度無法表達擁有者時，才需要設定。",
     "oncallTeamNoTeams": "尚無值班團隊。請在「值班團隊」下建立一個。",
+    "runbook": "Runbook",
+    "runbookUrl": "Runbook URL",
+    "runbookUrlTooltip": "會顯示在此警示開啟的每個值班通知上，讓回應人員從修復步驟開始。",
     "lockedTeamFallback": "已鎖定的團隊",
     "oncallTeamAtFireTime": "依歸屬規則",
     "oncallTeamFromRules": "此警示未設定團隊，因此負責人是根據觸發之資料列的身分維度來判斷。這些維度在警示觸發前無法得知。",
@@ -15393,7 +15724,12 @@
     "siemDetection": {
       "notice": "此警示是安全偵測。其查詢由 Sigma 規則編譯而成，因此規則、串流與排程需在安全模組中編輯，以確保規則與查詢保持一致。",
       "open": "在安全模組中編輯"
-    }
+    },
+    "noAlertsThisFolder": "此資料夾中沒有警示",
+    "noAlertsThisFolderDescription": "此資料夾尚無警示。搜尋所有資料夾，或清除篩選條件以在此新增警示。",
+    "noAlertsThisFolderAddDescription": "此資料夾尚無警示。搜尋所有資料夾，或在此新增警示。",
+    "searchAllFoldersAction": "搜尋所有資料夾",
+    "tileNoAlerts": "這裡沒有可計數的警示"
   },
   "alert_dependencies": {
     "actionOpen": "開啟",
@@ -19115,7 +19451,7 @@
     "drillDownShowSpans": "顯示 Span"
   },
   "aiToolset": {
-    "header": "AI 工具集",
+    "header": "@:{'brand.autobot'} 工具集",
     "name": "名稱",
     "nameRequired": "名稱為必填",
     "nameInvalid": "請使用小寫字母、數字和單一連字號，且不得位於開頭或結尾（例如 search-prod）",
@@ -19241,7 +19577,7 @@
     "regionOnly": "僅限此區域",
     "regionOnlyHint": "不要將此工具組複製到其他區域，也不要套用其他區域對此工具組的變更",
     "resync": "重新同步 AI 設定",
-    "resyncMessage": "要再次將此組織的 AI 工具組和最近的刪除項目傳送到其他區域嗎？其他區域仍保留的項目不會被刪除。",
+    "resyncMessage": "要再次將此組織的 @:{'brand.autobot'} 工具組和最近的刪除項目傳送到其他區域嗎？其他區域仍保留的項目不會被刪除。",
     "resynced": "已將 {count} 項更新傳送到其他區域",
     "resyncFailed": "無法重新同步 AI 設定",
     "skillContent": "技能定義 (Markdown)",
@@ -22757,7 +23093,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "不支援視覺化的 Select * 查詢。",
-      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次"
+      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次",
+      "histogramQueryUnavailable": "尚無法新增此圖表。請切換至日誌、執行搜尋，然後從視覺化中新增。"
     },
     "buildQueryPage": {
       "validationErrors": "存在一些錯誤，請修正後再試一次",
@@ -25108,8 +25445,8 @@
       "scoreConfigs": "線上評估 — 分數設定",
       "actions": "動作",
       "llmProviders": "LLM 提供者",
-      "aiToolsets": "AI 工具集",
-      "aiMemory": "AI 記憶",
+      "aiToolsets": "@:{'brand.autobot'} 工具集",
+      "aiMemory": "@:{'brand.autobot'} 記憶",
       "orgManagement": "組織管理",
       "userManagement": "使用者管理",
       "rumErrors": "RUM — 錯誤追蹤",
@@ -29398,6 +29735,7 @@
     "firingHistory": "近期觸發記錄",
     "firingHistoryNone": "沒有更早的觸發",
     "neverAcknowledged": "從未確認",
+    "notAcknowledgedYet": "尚未確認",
     "age": "歷時",
     "openedAt": "開啟時間",
     "timeline": "時間軸",
@@ -29554,7 +29892,6 @@
     "removeStep": "移除步驟",
     "channels": "通知管道",
     "policySaved": "原則已儲存",
-    "verdictTitle": "@:{'brand.autobot'} 判定",
     "reportTitle": "@:{'brand.autobot'} 發現了什麼",
     "l0P1Lead": "立即警示。",
     "l0P1Desc": "AI 分析會平行執行 — 關鍵呼叫絕不會延遲。",
@@ -29851,7 +30188,7 @@
     "bulkResolveConfirm": "要解決 {count} 個警示嗎？這會關閉每筆記錄並停止後續升級。",
     "bulkResolveTitle": "解決選取的警示",
     "retry": "重試",
-    "listTruncatedNoTotal": "顯示前 {count} 筆——還有更多。請縮小篩選條件以查看其餘內容。",
+    "listTruncatedNoTotal": "已載入前 {count} 筆通知 — 還有更多。請縮小篩選條件以查看其餘內容。",
     "liveRefreshPaused": "選取列時，即時重新整理已暫停。",
     "snooze15m": "15 分鐘",
     "snooze30m": "30 分鐘",
@@ -30365,7 +30702,7 @@
     "allSchedules": "所有排班",
     "section_ringing": "響鈴中",
     "section_snoozed": "已暫停",
-    "section_handled": "已處理",
+    "section_handled": "已確認",
     "section_resolved": "已解決",
     "sectionHint_ringing": "尚無人確認 — 這些仍在呼叫中",
     "sectionHint_ringingRouted": "尚無人確認 — 其中 {count} 筆仍在呼叫值班 | 尚無人確認 — 其中 {count} 筆仍在呼叫值班",
@@ -30397,6 +30734,74 @@
     "rungLostTimes": "失敗 ×{count}",
     "routingDetails": "路由詳情",
     "whatFired": "觸發的警示",
+    "overviewAiRunning": "@:{'brand.autobot'} is investigating · started {ago} ago",
+    "overviewAiOff": "此通知沒有 AI 分析",
+    "overviewConfidence": "{level} 信心度",
+    "overviewEvidence": "證據：{source}",
+    "overviewFalsePage": "可能是誤報通知",
+    "overviewNextStep": "下一步",
+    "overviewFullReport": "完整報表",
+    "overviewRulePromql": "值 {op} {value} 於 {stream}",
+    "overviewRuleGroups": "{stream} 中的 {condition}",
+    "overviewRuleGroupsPer": "{stream} 中每 {per} 的 {condition}",
+    "overviewRuleRows": "{stream} 中符合 {op} {value} 的資料列 | {stream} 中符合 {op} {value} 的資料列",
+    "overviewRuleGeneric": "{stream} 上的 {condition}",
+    "overviewEvery": "每 {every}",
+    "overviewEveryOver": "每 {every}，涵蓋 {over}",
+    "overviewOpenLogs": "在日誌中開啟",
+    "overviewOpenMetrics": "在指標中開啟",
+    "overviewRunbook": "Runbook",
+    "overviewCopyRunbook": "複製 Runbook 連結",
+    "overviewAddRunbook": "新增 Runbook",
+    "overviewEditAlert": "編輯警示",
+    "overviewSqlQuery": "SQL 查詢",
+    "overviewPromqlQuery": "PromQL 查詢",
+    "overviewAlertGone": "警示已刪除",
+    "overviewNoise": "最近 {count} 次觸發：從未確認 · 皆自行解除",
+    "overviewSeriesCrossed": "{total} 個序列中有 {crossed} 個跨越 {op} {value}",
+    "overviewSeriesRows": "符合的資料列",
+    "overviewSeriesGroupsMet": "符合條件的群組",
+    "overviewSeriesWorst": "{expr} · 最差的群組",
+    "overviewNoRows": "{window} 內沒有符合的資料列",
+    "overviewNoRowsLastMatch": "{window} 內沒有符合的資料列 · 上次符合 {when}",
+    "overviewNoSeries": "{window} 內沒有資料",
+    "overviewTuneAlert": "調整警示",
+    "overviewLastTime": "上次觸發時間",
+    "overviewOpenThatPage": "開啟該通知",
+    "overviewAllCauses": "所有過去原因",
+    "overviewMore": "更多",
+    "overviewLess": "收合",
+    "recordedNobodyPaged": "已記錄 · 未通知任何人",
+    "statOpenFor": "開啟時長",
+    "routingShowLabels": "標籤 ({count})",
+    "routingShowDetails": "詳細資料",
+    "tabActivityCount": "活動 · {count}",
+    "reportOngoingWhenWritten": "撰寫時仍在進行中",
+    "reportResolvedWhenWritten": "撰寫時已解決",
+    "reportStatusWhenWritten": "以報表撰寫時為準；頁面標頭顯示目前狀態",
+    "reportAtTime": "報表撰寫時",
+    "reportDataLoss": "資料遺失",
+    "reportSlaBreach": "SLA 違反",
+    "reportImpact": "影響",
+    "reportResolution": "解決方式",
+    "reportDoNow": "立即處理",
+    "reportLater": "稍後",
+    "reportEvidence": "證據",
+    "reportDetails": "詳細資料",
+    "reportAnswer": "回答",
+    "reportSections": "報表章節",
+    "reportSubjectSummary": "主旨摘要",
+    "reportImpactAssessment": "影響評估",
+    "reportSkipped": "已略過：{names}",
+    "reportNoneFound": "未找到：{names}",
+    "reportEvidenceRef": "證據 {n}",
+    "reportEvidence_dependencies": "相依性",
+    "reportEvidence_traces": "追蹤",
+    "reportEvidence_logs": "日誌",
+    "reportEvidence_metrics": "指標",
+    "reportEvidence_changes": "變更",
+    "reportEvidence_factors": "促成因素",
+    "reportEvidence_earlierFaults": "先前故障",
     "alertId": "警示 ID",
     "responseSubtitle": "{team} · {opened} 開啟",
     "onCallNowCount": "目前值班團隊 ({count})",
@@ -31220,7 +31625,9 @@
         "analyzed": "分析完成",
         "analysisFailed": "分析已停止",
         "by": "由 {user}",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完成 · {count} 次執行 | 分析完成 · {count} 次執行",
+        "runsFirstLast": "首次於 {first}，最後於 {last}"
       },
       "unfold": {
         "back": "重新傳送資料",
@@ -31260,7 +31667,8 @@
         "irregular": "{stream} 變動過於不規則，無法計算平時水準。",
         "noData": "AutoObserve 尚無 {stream} 的歷史資料，因此它沒有平時水準。",
         "approximate": "平時水準為近似值：部分歷史資料缺失。"
-      }
+      },
+      "copyId": "複製 ID"
     }
   },
   "autoobserveLive": {
@@ -31430,7 +31838,8 @@
         "alertNotifyFailedNoCounts": "{monitor} 已觸發，且其通知失敗。",
         "alertStreamGone": "{monitor} 持續失敗，因為其串流不存在",
         "alertFieldGone": "{monitor} 持續失敗，因為它使用的欄位不存在",
-        "other": "我發現了一些這個頁面尚無法顯示的內容"
+        "other": "我發現了一些這個頁面尚無法顯示的內容",
+        "quotedName": "「{name}」"
       },
       "detail": {
         "cell": "{check}：{state}",
@@ -31445,7 +31854,7 @@
       "neverFired": "從未觸發",
       "lastFired": "上次觸發：{time}",
       "accept": "接受",
-      "dismiss": "略過…",
+      "dismiss": "略過",
       "accepted": "已在此預覽中接受；未傳送任何內容",
       "dismissed": "已在此預覽中略過；未傳送任何內容",
       "loading": "正在載入建議",
@@ -34438,7 +34847,7 @@
     "actions": {
       "openInLogs": "在日誌中開啟",
       "openInCalibration": "在警示校準中開啟",
-      "dismiss": "忽略…"
+      "dismiss": "略過"
     },
     "note": {
       "reviewQuery": "開啟警示編輯器並定位至查詢。在您儲存前，不會儲存任何內容。",
@@ -34738,7 +35147,7 @@
       "openInCalibration": "在警示校準中開啟",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "詢問管理員",
-      "dismiss": "忽略…",
+      "dismiss": "略過",
       "markIntendedReport": "標記為預期報表",
       "reviewAndMarkIntendedReports": "檢閱並標記為預期報表",
       "undo": "復原",
@@ -35791,6 +36200,7 @@
     "offline": "目前離線，仍可查看最近瀏覽。",
     "sourceUnavailable": "此資源類型目前無法使用",
     "emptyHelp": "輸入名稱或 ID 搜尋資源",
+    "askAutobot": "詢問 @:{'brand.autobot'}：{question}",
     "globalShortcut": "開啟全域搜尋",
     "trigger": "搜尋或跳至…",
     "allTypes": "全部",
@@ -35871,6 +36281,7 @@
       "worked": "已奏效",
       "noChange": "無變更",
       "cantFix": "無法透過這些 MCP 修復",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒絕",
@@ -35884,8 +36295,7 @@
       "done": "完成",
       "held": "已暫緩",
       "notRun": "未執行",
-      "superseded": "已被取代",
-      "plansRefused": "計畫未通過 OpenObserve 的檢查"
+      "superseded": "已被取代"
     },
     "subtitle": "輸入您希望完成的事項。它會先調查、在任何變更前詢問，然後繼續執行並檢查。",
     "tabs": {
@@ -35915,10 +36325,11 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一組工具集，可將 AutoResolve 連接到系統（例如叢集或程式碼託管平台），讓它能讀取該系統並進行變更。",
       "docs": "工具集如何運作",
+      "addToolset": "新增工具集",
       "chooseOne": "請至少選擇一個 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "沒有您可使用的 MCP。請向管理員要求在 IAM › 角色 中取得存取權。",
-      "noneYet": "此組織尚無 MCP。請先在 管理 › AI Toolsets 中新增。"
+      "noneYet": "此組織尚無 MCP。請先在 管理 › @:{'brand.autobot'} Toolsets 中新增。"
     },
     "runs": {
       "regionNote": "執行與已儲存的 AutoResolve 屬於其建立時所在的區域。",
@@ -36012,17 +36423,17 @@
         "refusedReason": "上一個計畫遭拒的原因：{reason}",
         "causeFound": "Agent 找到的原因：{cause}",
         "unreachableNext": "下一步：",
-        "checkToolsets": "在 AI 工具集中檢查 MCP",
+        "checkToolsets": "在 @:{'brand.autobot'} 工具集中檢查 MCP",
         "startNew": "開始新的執行"
       },
       "timeline": {
         "title": "時間軸",
         "planned": "代理程式已提出計畫",
+        "plannedNoOption": "Agent 未提出任何變更",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
-        "attemptEnded": "已結束：{result}",
-        "plannedNoOption": "Agent 未提出任何變更"
+        "attemptEnded": "已結束：{result}"
       },
       "evidence": {
         "started": "由 {name} 啟動",
@@ -36321,6 +36732,7 @@
     "greeting": "我們要調查什麼？",
     "greetingNamed": "{name}，我們要調查什麼？",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "我是 {product}。我能將警示、事件或錯誤激增，透過您的日誌、追蹤與指標追溯回根本原因。",
     "placeholder": "描述發生了什麼問題，或貼上警示或事件連結",
     "cards": {
       "whyAlertFired": {
@@ -36368,6 +36780,8 @@
       "undoUnconfirmed": "已送出復原，但無法確認結果。",
       "undoing": "正在復原…",
       "undone": "已復原 · {name} 已還原",
+      "undoneCreate": "已復原 · {name} 已刪除",
+      "undoneMark": "已復原",
       "you": "你"
     },
     "announce": {
@@ -36518,8 +36932,19 @@
         "tool": "一律允許 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之後",
+        "disabled": "已停用",
+        "enabled": "已啟用",
+        "gone": "將從 {org} 中為所有人刪除；無法復原",
+        "goneNoOrg": "將為所有人刪除；無法復原",
+        "now": "目前",
+        "object": "{entity} {name}",
+        "what": "對象"
+      },
       "verb": {
         "create": "建立 {entity}",
+        "delete": "刪除 {entity}",
         "pause": "暫停 {entity}",
         "resume": "繼續 {entity}",
         "update": "更新 {entity}"
@@ -36656,9 +37081,10 @@
     },
     "claim": {
       "name": "證據 {n}，{step}",
-      "notAvailable": "此檢視中無法取得證據",
-      "citation": "引用 {n}，查詢 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "來源 {n}：{title}",
+      "sourceRange": "來源 {from} 至 {to}",
+      "sources": "來源",
+      "sourcesCount": "來源（{count}）"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",
@@ -36687,7 +37113,9 @@
           "dashboards": "儀表板",
           "pipelines": "管線",
           "streams": "串流",
-          "agents": "代理"
+          "agents": "代理",
+          "page": "本頁",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "警示",
@@ -36740,6 +37168,8 @@
       "followUpAt": "提出後續問題 · {'@'} 新增脈絡",
       "queued": "已排隊 {count} 則",
       "promptCap": "已達訊息上限 · {max} 個字元",
+      "promptCount": "{count} / {max} 個字元",
+      "promptOver": "超出 {over} 個字元。請縮短後再傳送。 | 超出 {over} 個字元。請縮短後再傳送。",
       "queuedEdit": "編輯",
       "steerPlaceholder": "引導此次執行",
       "strip": {
@@ -36760,8 +37190,11 @@
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
         "runningQueues": "回答進行中 · 按 Enter 排入佇列",
-        "escToStop": "再按一次 Esc 停止"
+        "escToStop": "再按一次 Esc 停止",
+        "editing": "正在編輯訊息 {n}"
       },
+      "editHelper": "正在編輯訊息 {n}。傳送會將其新增為新訊息，取消則會還原您的草稿。",
+      "queueLabel": "將訊息加入佇列",
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
       "queue": {
@@ -36995,6 +37428,7 @@
       "addLogRow": "將日誌列加入對話",
       "addPanel": "將面板加入對話",
       "addPreviewRow": "將預覽列加入對話",
+      "addQuery": "將查詢加入聊天",
       "addRecord": "將日誌列加入對話",
       "addSeries": "將序列加入對話",
       "addSpan": "將 Span 加入對話",
@@ -37047,6 +37481,7 @@
       "title": {
         "dependency": "相依性 · {name}",
         "emptyResult": "無結果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "設定資料擷取",
         "setUpTracing": "設定追蹤"
       },
@@ -37489,7 +37924,7 @@
       "announceFailed": "回答失敗：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就緒：{title}。",
-      "announceWorkingElsewhere": "正在另一個分頁中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一個工作階段中回答：{title}。",
       "answeringName": "{product}，回答中",
       "answeringNameOpen": "{product}，回答中，已開啟",
       "enterpriseName": "{product}，企業版與雲端功能",
@@ -37566,7 +38001,7 @@
       "deleted": "對話已刪除",
       "details": "詳細資料",
       "download": "下載",
-      "exportMarkdown": "匯出 Markdown",
+      "downloadAs": "下載 {format}",
       "downloadAll": "下載全部",
       "downloadFailed": "無法產生下載檔案",
       "downloaded": "已下載",
@@ -37766,6 +38201,7 @@
       "firstVersion": "這是最初版本",
       "imageRemoved": "已移除來自外部網站的圖片",
       "latestVersion": "這是最新版本",
+      "loadingAnswer": "正在載入回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一個版本",
@@ -37773,6 +38209,8 @@
       "openImage": "開啟圖片 {name}",
       "previousVersion": "上一個版本",
       "regenerate": "重新生成",
+      "showLess": "顯示較少",
+      "showMore": "顯示更多",
       "tableName": "表格",
       "versionName": "第 {n} 版，共 {count} 版",
       "versionOf": "{n} / {count}",
@@ -37789,7 +38227,18 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "無法為此對話建立分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有幫助",
+      "notHelpful": "沒有幫助",
+      "notHelpfulBecause": "沒有幫助：{reason}",
+      "whatWentWrong": "哪裡出了問題？",
+      "feedbackFailed": "無法儲存你的意見回饋，請再試一次。",
+      "feedbackReason": {
+        "wrongData": "資料錯誤",
+        "wrongQuery": "查詢錯誤",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37862,7 +38311,8 @@
       "run": "執行",
       "running": "執行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中開啟全部 {count} 項"
+      "openAll": "在 {explorer} 中開啟全部 {count} 項",
+      "openRange": "在 {explorer} 中開啟 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37940,6 +38390,7 @@
       "managerTitle": "共用連結",
       "never": "永不",
       "noStoredMessages": "此對話尚無已儲存的訊息，因此無法共用。",
+      "turnedOffForOrg": "你的組織已關閉此類連結。",
       "notSavedBlocked": "此對話的最新回答尚未儲存，因此還無法共用。",
       "nothingToShare": "請先傳送訊息",
       "offline": "您目前離線",
@@ -38042,8 +38493,8 @@
       "updated": "已更新，含新訊息"
     },
     "shell": {
-      "answeringElsewhere": "正在另一個分頁中回答",
-      "answeringElsewherePolling": "仍在另一個分頁中回答",
+      "answeringElsewhere": "正在另一個工作階段中回答",
+      "answeringElsewherePolling": "仍在另一個工作階段中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一個分頁中等待您的核准",
       "approvalNotAnswerableHere": "正在另一個分頁中等待您的核准",
@@ -38204,7 +38655,17 @@
       "streams": "{count} 個串流 | {count} 個串流",
       "summary": "{count} 個步驟 | {count} 個步驟",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列"
+      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列",
+      "work": {
+        "listed": "已列出串流",
+        "schema": "已讀取 {stream} 的結構",
+        "schemas": "已讀取 {count} 個結構 | 已讀取 {count} 個結構",
+        "queries": "已執行 {count} 個查詢 | 已執行 {count} 個查詢",
+        "commands": "已執行 {count} 個命令 | 已執行 {count} 個命令",
+        "changes": "已進行 {count} 項變更 | 已進行 {count} 項變更",
+        "tools": "已使用 {count} 個工具 | 已使用 {count} 個工具",
+        "failed": "{count} 個步驟失敗 | {count} 個步驟失敗"
+      }
     },
     "strip": {
       "review": "審查請求",
@@ -38212,7 +38673,6 @@
       "reviewLabel": "審查"
     },
     "thread": {
-      "delete": "刪除對話",
       "download": "下載",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38220,13 +38680,14 @@
       "historyUnavailable": "歷程無法使用",
       "keepsAnswering": "「{title}」會繼續回應",
       "loadToContinue": "載入對話以繼續",
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行",
       "newAnnounce": "新對話",
       "newChat": "新對話",
       "alreadyNew": "此對話已是新的",
       "windowsFull": "關閉一個對話以開始新的對話",
       "newChatTitle": "新對話",
       "notSaved": "未儲存",
-      "pin": "釘選",
       "rename": "重新命名",
       "renameFailed": "無法重新命名對話",
       "renameLabel": "對話標題",
@@ -38235,7 +38696,6 @@
       "thisChat": "此對話",
       "renaming": "重新命名中…",
       "titleCounter": "{count}/200",
-      "unpin": "取消釘選",
       "allChats": "所有對話",
       "moreChats": "還有 {count} 個",
       "noOtherChats": "尚無其他對話",
@@ -38252,8 +38712,6 @@
         "newChat": "新對話",
         "openAs": "開啟為"
       },
-      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
-      "openAutoresolveRun": "開啟執行",
       "copyForAgent": "複製給程式設計代理",
       "copyForAgentBusy": "請等待回答完成"
     },
@@ -38356,7 +38814,7 @@
       "done": "完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他分頁中回答",
+      "elsewhere": "正在另一個工作階段中回答",
       "messageRestored": "您的訊息已還原",
       "moreRunning": "{label} 及其他 {count} 項",
       "noResponse": "已有 {n} 秒沒有回應",
@@ -38394,7 +38852,8 @@
       "dataAge": "資料來自 {age} 前",
       "rerun": "重新執行",
       "stoppedAfter": "已於 {n} 個步驟後停止，不完整 | 已於 {n} 個步驟後停止，不完整",
-      "stoppedIncomplete": "已停止，不完整"
+      "stoppedIncomplete": "已停止，不完整",
+      "stoppedElsewhere": "已從另一個工作階段停止"
     },
     "voice": {
       "allowTitle": "允許使用麥克風",
@@ -38448,6 +38907,7 @@
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "輸入問題或附加圖片以提問",
         "askInWindow": "在浮動視窗中提問"
       },
@@ -38652,6 +39112,7 @@
       "summary": "摘要提示詞",
       "full": "完整對話",
       "generating": "正在產生摘要…",
+      "preparing": "正在準備對話…",
       "partial": "已摘要 {total} 輪中最近的 {used} 輪",
       "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
       "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
@@ -38680,7 +39141,8 @@
       "incident": "事件",
       "details": "詳細資料",
       "repeated": "×{count}",
-      "repeatedName": "連續 {count} 次"
+      "repeatedName": "連續 {count} 次",
+      "noSteps": "此回答沒有步驟"
     }
   },
   "llmObservability": {
@@ -38716,14 +39178,14 @@
   "aiMemory": {
     "searchMemories": "搜尋記憶",
     "searchPending": "搜尋變更",
-    "header": "AI 記憶",
+    "header": "@:{'brand.autobot'} 記憶",
     "subtitle": "@:{'brand.autobot'} 在每次對話和事件分析中讀取的筆記",
     "notes": "筆記",
     "historyTitle": "歷史記錄 · {name}",
     "pendingTitle": "待處理變更",
     "orgMemory": "組織記憶",
     "yourNotes": "你的備註",
-    "openPage": "開啟 AI 記憶",
+    "openPage": "開啟 @:{'brand.autobot'} 記憶",
     "rev": "修訂版本 {rev}",
     "savedAt": "已儲存",
     "orgDescription": "此組織中的所有人都共用這些備註。AI 會在每次聊天中讀取。",
@@ -38786,7 +39248,7 @@
     "noPendingHint": "AI 提出的變更會顯示在這裡供審核。",
     "noHistory": "尚無歷史記錄",
     "noHistoryHint": "此記憶的已儲存變更與提議變更會顯示在這裡。",
-    "loadFailed": "無法載入 AI 記憶",
+    "loadFailed": "無法載入 @:{'brand.autobot'} 記憶",
     "changeAdd": "新增至 {section}：{text}",
     "changeReplace": "將「{old}」替換為「{new}」",
     "changeRemove": "移除「{old}」",
@@ -39382,7 +39844,7 @@
     "revokeAll": "撤銷所有連線",
     "revokeAllOk": "全部撤銷",
     "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
-    "revokeAllHint": "中斷 {org} 中所有區域的每個應用程式連線。存取權杖與使用者自己的已登入工作階段仍會繼續運作。",
+    "revokeAllHint": "中斷 {org} 中所有地區的每個應用程式連線。應用程式的權杖會立即失效；服務帳戶權杖與人員自己的登入工作階段仍可繼續使用。",
     "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
     "myApps": {
       "menuItem": "已連接的應用程式",
@@ -39426,7 +39888,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 存取權",
-      "mcpAccessOff": "關閉：已連線的應用程式與存取權杖在此組織中將無法搭配 MCP 運作。使用者自己的已登入工作階段仍會繼續運作。",
+      "mcpAccessOff": "關閉：在此組織中，已連線的應用程式與服務帳戶權杖將無法使用 MCP。人員自己的登入工作階段仍可繼續使用。",
       "mcpAccessIsOff": "此組織已關閉 MCP。",
       "localApps": "使用者電腦上的應用程式",
       "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",

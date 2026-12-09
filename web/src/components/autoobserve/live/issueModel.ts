@@ -157,8 +157,9 @@ export const issueLead = (item: AutoObserveIncidentItem): IssueStream | null => 
   return stream_type && stream_name ? { type: stream_type, name: stream_name } : null;
 };
 
-/** The ksuid's head, like a short commit hash; the full id stays in the title and search. */
-export const issueShortId = (id: string) => id.slice(0, 8);
+/** What the finding was, such as "Stopped sending data"; a kind this build does not know reads generically. */
+export const issueKindLabel = (t: TranslateFn, kind: string | null): I18nText =>
+  t(FINDING_TITLE[kind ?? ""] ?? "alerts.incidents.findingKind.other");
 
 /** When every stream is back, the last one's return; null while any is out or none was recorded. */
 export const issueEndUs = (item: AutoObserveIncidentItem): number | null => {
@@ -340,6 +341,36 @@ const streamEntries = (
   }));
 };
 
+// Repeat analyses fold into one row at the latest run: up to a few runs list their times, more give the first and last.
+const analysisRunsEntry = (
+  t: TranslateFn,
+  zone: InsightZone,
+  runs: number[],
+  dayMs: number,
+): TimedEntry => {
+  const times = runs.map((us) => String(clock(usToMs(us), zone, dayMs)));
+  const last = times[times.length - 1];
+  return {
+    us: runs[runs.length - 1],
+    entry: {
+      at: last,
+      title: t(
+        "autoobserve.issueLive.timeline.analyzedRuns",
+        { count: count(zone.locale, runs.length) },
+        runs.length,
+      ),
+      detail:
+        runs.length > TIMELINE_GROUP
+          ? t("autoobserve.issueLive.timeline.runsFirstLast", {
+              first: raw(times[0]),
+              last: raw(last),
+            })
+          : raw(new Intl.ListFormat(zone.locale, { type: "conjunction" }).format(times)),
+      variant: EVENT_ENTRY.ai_analysis_complete.variant,
+    },
+  };
+};
+
 /** Engine and incident events in time order, capped so many events end in "and N more". */
 export const issueTimeline = (
   t: TranslateFn,
@@ -386,9 +417,15 @@ export const issueTimeline = (
       dayMs,
     ),
   );
+  const runs = events
+    .filter((e) => e.type === "ai_analysis_complete" && e.timestamp)
+    .map((e) => e.timestamp)
+    .sort((a, b) => a - b);
+  if (runs.length > 1) rows.push(analysisRunsEntry(t, zone, runs, dayMs));
   for (const event of events) {
     const known = EVENT_ENTRY[event.type];
     if (!known || !event.timestamp) continue;
+    if (runs.length > 1 && event.type === "ai_analysis_complete") continue;
     const user = event.data?.user_id;
     rows.push({
       us: event.timestamp,
@@ -454,7 +491,7 @@ const streamCards = (
       lane: s.name,
       at: String(clock(usToMs(s.firstSeenUs), zone, dayMs)),
       minute: minuteOf(s.firstSeenUs),
-      title: t(FINDING_TITLE[kind ?? ""] ?? "alerts.incidents.findingKind.other"),
+      title: issueKindLabel(t, kind),
       detail: t("autoobserve.issueLive.streamType", { type: raw(s.type) }),
       tone: "danger",
     },

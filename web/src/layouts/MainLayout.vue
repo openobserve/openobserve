@@ -185,12 +185,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               v-else
               data-test="main-content-pending"
-              aria-busy="true"
               class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
             >
-              <OSkeleton type="text" class="h-6 w-48" />
-              <OSkeleton class="h-8 w-full" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" />
+              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+              <OSkeleton class="h-8 w-full" aria-hidden="true" />
+              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
             </div>
           </div>
         </main>
@@ -292,6 +292,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
+import { askOrigin } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -335,8 +336,8 @@ import {
   useFirstDataNotice,
   type OrgStreamList,
 } from "@/composables/firstEvent/useFirstDataNotice";
-import { openobserveRum } from "@openobserve/browser-rum";
 import { initBrowserRum } from "@/utils/rum/initBrowserRum";
+import { callRum } from "@/utils/rum/rumSdk";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue";
 import WebinarBanner from "@/components/WebinarBanner.vue";
@@ -999,13 +1000,15 @@ export default defineComponent({
       ],
       ([identifier, name, subscriptionType, createdAt, rumEnabled]) => {
         if (!identifier || !rumEnabled) return;
-        openobserveRum.setAccount({
-          id: identifier,
-          name,
-          subscription_type: subscriptionType,
-          // Unix microseconds, the same unit as _timestamp.
-          created_at: createdAt || undefined,
-        });
+        callRum((rum) =>
+          rum.setAccount({
+            id: identifier,
+            name,
+            subscription_type: subscriptionType,
+            // Unix microseconds, the same unit as _timestamp.
+            created_at: createdAt || undefined,
+          }),
+        );
       },
       { immediate: true },
     );
@@ -1741,7 +1744,7 @@ export default defineComponent({
             linksList.value = layoutMixin.leftNavigationLinks(linksList, t);
           }
 
-          // Before setConfig, so watchers that react to rum.enabled find the SDK running.
+          // Before setConfig, so watchers that react to rum.enabled find the SDK started or loading.
           initBrowserRum(res.data.rum, store.state.API_ENDPOINT);
           store.dispatch("setConfig", res.data);
           fullConfigOrg = orgIdentifier;
@@ -1799,14 +1802,16 @@ export default defineComponent({
       if (store.state.zoConfig?.rum?.enabled == true) {
         const userInfo = store.state.userInfo;
         // Set user information first
-        openobserveRum.setUser({
-          id: userInfo.email,
-          name: userInfo.given_name + " " + userInfo.family_name,
-          email: userInfo.email,
+        callRum((rum) => {
+          rum.setUser({
+            id: userInfo.email,
+            name: userInfo.given_name + " " + userInfo.family_name,
+            email: userInfo.email,
+          });
+          // Start session replay recording after user is identified
+          // This handles cases where user refreshes the page or accesses app directly
+          rum.startSessionReplayRecording({ force: true });
         });
-        // Start session replay recording after user is identified
-        // This handles cases where user refreshes the page or accesses app directly
-        openobserveRum.startSessionReplayRecording({ force: true });
       }
     };
 
@@ -1834,10 +1839,13 @@ export default defineComponent({
     };
 
     // A page's `sendToAiChat` payload goes through the one door as chips and text.
-    const relayToChat = (value: unknown, _append = true, autoSend = false) =>
+    const relayToChat = (value: unknown, _append = true, autoSend = false) => {
+      // Read at the click: the user may leave the page while the assistant chunk loads.
+      const origin = askOrigin(router.currentRoute.value);
       void import("@/composables/assistant").then((m) =>
-        m.openAssistant(m.legacyRelayArgs(value, autoSend)),
+        m.openAssistant(m.legacyRelayArgs(value, autoSend, origin)),
       );
+    };
 
     const mainPanelClasses = computed(() => [
       "min-w-0 flex-1 outline-none",

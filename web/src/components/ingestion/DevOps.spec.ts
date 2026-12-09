@@ -115,7 +115,7 @@ describe("DevOps Component", () => {
       const devopsTabs = wrapper.vm.devopsTabs;
 
       expect(Array.isArray(devopsTabs)).toBe(true);
-      expect(devopsTabs.length).toBe(4);
+      expect(devopsTabs.length).toBe(13);
 
       // Check if key DevOps tools are present
       const tabNames = devopsTabs.map((tab: any) => tab.name);
@@ -123,6 +123,25 @@ describe("DevOps Component", () => {
       expect(tabNames).toContain("ansible");
       expect(tabNames).toContain("terraform");
       expect(tabNames).toContain("github-actions");
+    });
+
+    it("should list the tabs in sidebar order", () => {
+      expect(wrapper.vm.devopsTabs.map((tab: any) => tab.name)).toEqual([
+        "jenkins",
+        "github-actions",
+        "gitlab",
+        "circleci",
+        "buildkite",
+        "azure-devops",
+        "argocd",
+        "argo-rollouts",
+        "argo-workflows",
+        "fluxcd",
+        "tekton",
+        "ansible",
+        "terraform",
+      ]);
+      expect(wrapper.vm.devopsTabs[1].label).toBe("GitHub");
     });
 
     it("should have correct tab structure for each tool", () => {
@@ -160,7 +179,7 @@ describe("DevOps Component", () => {
       expect(terraformTab.icon).toBe("img:mock-images/ingestion/terraform.svg");
 
       const githubTab = devopsTabs.find((tab: any) => tab.name === "github-actions");
-      expect(githubTab.icon).toBe("img:mock-images/ingestion/github-actions.svg");
+      expect(githubTab.icon).toBe("img:mock-images/ingestion/github.svg");
     });
   });
 

@@ -17,28 +17,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <span ref="anchor" hidden />
   <Teleport v-for="chip in chips" :key="chip.target.id" :to="chip.target.el">
-    <AssistantClaimChip
-      :n="chip.from"
-      :to="chip.to"
-      :call-id="chip.target.callId"
-      :available="available(chip.target.callId)"
-      :label="
-        chip.to
-          ? t('assistant.claim.range', { from: chip.from, to: chip.to })
-          : label(chip.target.callId)
-      "
-    />
+    <AssistantClaimMark :n="chip.from" :to="chip.to" :call-id="chip.target.callId" />
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import AssistantClaimMark from "./AssistantClaimMark.vue";
 
-import AssistantClaimChip from "./AssistantClaimChip.vue";
-
-/** A run of this many consecutive numbers, cited side by side, reads as one range chip. */
+/** A run of this many consecutive numbers, cited side by side, reads as one range mark. */
 const MIN_RUN = 3;
 
 interface ClaimSlot {
@@ -51,18 +39,15 @@ const props = defineProps<{
   /** The block's cited call ids; a slot's `data-claim` is an index into it. */
   claims: string[];
   numbers: Map<string, number>;
-  available: (callId: string) => boolean;
-  label: (callId: string) => I18nText;
 }>();
 
-const { t } = useI18nTyped();
 const anchor = ref<HTMLElement | null>(null);
 const targets = shallowRef<ClaimSlot[]>([]);
 const ids = new WeakMap<Element, number>();
 let nextId = 0;
 let observer: MutationObserver | null = null;
 
-// Each run of MIN_RUN or more adjacent consecutive numbers keeps its first slot as a range chip; the rest render nothing.
+// Each run of MIN_RUN or more adjacent consecutive numbers keeps its first slot as a range mark; the rest render nothing.
 const chips = computed(() => {
   const slots = targets.value;
   const result: { target: ClaimSlot; from: number; to?: number }[] = [];

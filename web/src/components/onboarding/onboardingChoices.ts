@@ -731,7 +731,14 @@ export function guidePath(
 // Data sources pages that always open with a title of their own.
 const PAGES_WITH_TITLE = new Set(["AWSConfig", "AzureConfig"]);
 // Data sources pages built on a setup card, whose hero is the title.
-const SETUP_CARD_PAGES = new Set(["ingestFromGpu", "gcpLogs"]);
+const SETUP_CARD_PAGES = new Set([
+  "ingestFromGpu",
+  "gcpLogs",
+  "github-actions",
+  "jenkins",
+  "ansible",
+  "terraform",
+]);
 
 /** What the guides whose own title comes and goes depend on. */
 export interface GuideTitleState {

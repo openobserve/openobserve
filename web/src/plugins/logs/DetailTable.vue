@@ -143,6 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <O2AIContextAddBtn
           v-if="assistantDoorsShown"
           data-test="logs-detail-ai-context-btn"
+          :label="t('assistant.entry.addLogRow')"
           @sendToAiChat="addRecordToChat"
         />
         <!-- Lives in the header rather than inside the JSON tab so the action

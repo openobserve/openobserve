@@ -7,7 +7,18 @@ import type {
   TextareaSlots,
   TextareaExposed,
 } from "./OTextarea.types";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from "vue";
+import {
+  computed,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useAttrs,
+  useId,
+  watch,
+  type FunctionalComponent,
+} from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { splitControlAttrs, warnIfUnlabelled } from "@/lib/forms/controlAttrs";
 import { useLockedDisabled } from "@/composables/useFeatureLock";
@@ -146,6 +157,17 @@ const fieldWidthClass = computed(() => {
   }
 });
 
+// An underlay needs a positioned box the textarea's size.
+const UnderlayBox: FunctionalComponent<{ on: boolean; dataTest?: string }> = (box, { slots }) =>
+  box.on
+    ? h(
+        "div",
+        { class: "relative flex min-w-0 flex-auto", "data-test": box.dataTest },
+        slots.default?.(),
+      )
+    : slots.default?.();
+UnderlayBox.props = ["on", "dataTest"];
+
 const charCount = computed(() => {
   if (!props.maxlength) return 0;
   return props.modelValue ? props.modelValue.length : 0;
@@ -204,38 +226,45 @@ const wrapperClasses = computed(() => [
       ]"
     >
       <slot name="header" />
-      <textarea
-        :id="textareaId"
-        ref="textareaRef"
-        :value="modelValue ?? ''"
-        :name="name"
-        :placeholder="placeholder"
-        :disabled="isDisabled"
-        :readonly="readonly"
-        :autofocus="autofocus"
-        :maxlength="maxlength"
-        :rows="autogrow ? 1 : rows"
-        :autocomplete="autocomplete"
-        :tabindex="inputTabindex"
-        :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
-        v-bind="{ ...controlAttrs, ...inputAttrs }"
-        :style="autogrowStyle"
-        :class="[
-          'min-w-0 flex-1 bg-transparent outline-none',
-          'text-input-text',
-          placeholderTone === 'strong'
-            ? 'placeholder:text-text-secondary'
-            : 'placeholder:text-input-placeholder',
-          'disabled:cursor-not-allowed',
-          'px-3 py-2 text-sm',
-          fill ? 'h-full min-h-0 resize-none' : autogrow && maxRows ? 'min-h-0' : 'min-h-20',
-          !fill && (autogrow ? 'resize-none' : 'resize-y'),
-        ]"
-        @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-        @blur="emit('blur', $event)"
-        @focus="emit('focus', $event)"
-        @keydown="emit('keydown', $event)"
-      />
+      <UnderlayBox
+        :on="!!$slots.underlay"
+        :data-test="parentDataTest ? `${parentDataTest}-underlay` : undefined"
+      >
+        <slot name="underlay" />
+        <textarea
+          :id="textareaId"
+          ref="textareaRef"
+          :value="modelValue ?? ''"
+          :name="name"
+          :placeholder="placeholder"
+          :disabled="isDisabled"
+          :readonly="readonly"
+          :autofocus="autofocus"
+          :maxlength="maxlength"
+          :rows="autogrow ? 1 : rows"
+          :autocomplete="autocomplete"
+          :tabindex="inputTabindex"
+          :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
+          v-bind="{ ...controlAttrs, ...inputAttrs }"
+          :style="autogrowStyle"
+          :class="[
+            'min-w-0 flex-1 bg-transparent outline-none',
+            'text-input-text',
+            placeholderTone === 'strong'
+              ? 'placeholder:text-text-secondary'
+              : 'placeholder:text-input-placeholder',
+            'disabled:cursor-not-allowed',
+            'px-3 py-2 text-sm',
+            fill ? 'h-full min-h-0 resize-none' : autogrow && maxRows ? 'min-h-0' : 'min-h-20',
+            !fill && (autogrow ? 'resize-none' : 'resize-y'),
+            $slots.underlay && 'relative',
+          ]"
+          @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
+          @blur="emit('blur', $event)"
+          @focus="emit('focus', $event)"
+          @keydown="emit('keydown', $event)"
+        />
+      </UnderlayBox>
       <slot name="footer" />
     </div>
 

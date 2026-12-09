@@ -198,6 +198,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :core-features="coreFeatures"
           :enterprise-features="enterpriseFeatures"
           :is-dark="isDark"
+          @open="openFeature"
         />
       </div>
     </div>
@@ -259,6 +260,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
+      openFeature,
       navigateToLicense,
       handlePrimaryButtonClick,
     } = useEnterpriseOfferContent({ onBeforeNavigateAway: onDialogHide });
@@ -547,6 +549,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
+      openFeature,
       navigateToLicense,
       handlePrimaryButtonClick,
       getProgressColor,

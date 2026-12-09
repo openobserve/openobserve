@@ -14,6 +14,11 @@ if (!process.env.ZO_BASE_URL || !process.env.ZO_ROOT_USER_EMAIL || !process.env.
   console.warn('⚠️  Essential environment variables not found. Make sure to set ZO_BASE_URL, ZO_ROOT_USER_EMAIL, and ZO_ROOT_USER_PASSWORD');
 }
 
+// Match the host so userAgentData.platform agrees with ControlOrMeta and native editing (Cmd on macOS).
+const desktopChrome = process.platform === 'darwin'
+  ? { ...devices['Desktop Chrome'], userAgent: devices['Desktop Chrome'].userAgent.replace('Windows NT 10.0; Win64; x64', 'Macintosh; Intel Mac OS X 10_15_7') }
+  : devices['Desktop Chrome'];
+
 /**
  * @see https://playwright.dev/docs/test-configuration
  */
@@ -78,7 +83,7 @@ module.exports = defineConfig({
     {
       name: 'chromium',
       use: {
-        ...devices['Desktop Chrome'],
+        ...desktopChrome,
         viewport: { width: 1500, height: 1024 },
         permissions: ['clipboard-read', 'clipboard-write'],
         launchOptions: {

@@ -21,7 +21,7 @@ import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
 // Only the fallback locale (en-us) is bundled into the main chunk. Every other
 // language is code-split and loaded on demand via loadLocaleMessages() so we
 // don't ship every locale file to every user on first load.
-import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,correlation";
+import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,correlation";
 
 // Maps an i18n locale code to its source file name (without extension).
 // Exported so tests can assert it stays in sync with the files on disk — an
@@ -154,6 +154,9 @@ export const loadLazyLocaleBlocks = async (): Promise<void> => {
     ),
     import("./languages/en-US.json?block=deviceSources").then((block) =>
       i18n.global.mergeLocaleMessage("en-us", { deviceSources: block.default }),
+    ),
+    import("./languages/en-US.json?block=cicdSources").then((block) =>
+      i18n.global.mergeLocaleMessage("en-us", { cicdSources: block.default }),
     ),
     import("./languages/en-US.json?block=correlation").then((block) =>
       i18n.global.mergeLocaleMessage("en-us", { correlation: block.default }),

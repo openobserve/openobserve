@@ -1,0 +1,436 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The Advisor's read and ignore services over the stored rows, under the caller's permissions.
+
+use std::collections::BTreeMap;
+
+use config::{
+    meta::{
+        stream::StreamType,
+        telemetry_advisor::{
+            FACTS_STREAM, FINDINGS_STREAM, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
+            is_product_owned_stream,
+        },
+    },
+    utils::time::{day_micros, hour_micros, now_micros, second_micros},
+};
+use infra::{
+    db::{get_orm_client_ro, get_orm_client_rw},
+    errors::{DbError, Error as InfraError},
+    table::{
+        advisor_configs::{self, DEFAULT_WINDOW_DAYS},
+        advisor_ignores::{self, NewIgnore},
+        entity::advisor_ignores::Model as Ignore,
+    },
+};
+use serde_json::Value;
+
+use super::{
+    read::{
+        FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, LastRun, Page,
+        ReadError, StreamParams, StreamView, SummaryView, UsageView, can_read, day_queries,
+        field_views, finding_views, open_counts, paged, select_findings, stream_views,
+        validate_ignore, visible_objects,
+    },
+    read_rows,
+};
+use crate::authz::list::{AuthzUnavailable, SITE_TELEMETRY_ADVISOR, Scope, StreamSet};
+
+/// A run writes its rows before its summary, within its budget and the write allowance.
+const RUN_SPAN_SECS: i64 = RUN_BUDGET_SECS + 120;
+
+type FieldRef = (String, RefRole, i64, u64);
+
+pub async fn summary(org: &str, user: &str) -> Result<SummaryView, ReadError> {
+    let config = advisor_configs::get(get_orm_client_ro().await, org).await?;
+    let last_run = last_run(org).await?;
+    let open_by_kind = match &last_run {
+        Some(run) => {
+            let rows = run_rows(org, run, FINDINGS_STREAM, "").await?;
+            let readable = readable(org, user, stream_set(&rows)).await?;
+            open_counts(&finding_views(&rows, &ignores(org).await?, &readable))
+        }
+        None => BTreeMap::new(),
+    };
+    Ok(SummaryView {
+        last_run,
+        window_days: config
+            .as_ref()
+            .map_or(DEFAULT_WINDOW_DAYS, |c| c.window_days),
+        history_from: config.as_ref().and_then(|c| c.history_from),
+        history_to: config.as_ref().and_then(|c| c.history_to),
+        open_by_kind,
+        streams_sampled: 0,
+    })
+}
+
+pub async fn findings(
+    org: &str,
+    user: &str,
+    params: &FindingParams,
+) -> Result<Page<FindingView>, ReadError> {
+    let Some(run) = last_run(org).await? else {
+        return Ok(paged(Vec::new(), &params.paging()));
+    };
+    let rows = run_rows(org, &run, FINDINGS_STREAM, "").await?;
+    let readable = readable(org, user, stream_set(&rows)).await?;
+    let views = finding_views(&rows, &ignores(org).await?, &readable);
+    Ok(paged(select_findings(views, params), &params.paging()))
+}
+
+pub async fn streams(
+    org: &str,
+    user: &str,
+    params: &StreamParams,
+) -> Result<Page<StreamView>, ReadError> {
+    let Some(run) = last_run(org).await? else {
+        return Ok(paged(Vec::new(), &params.paging()));
+    };
+    let volumes = run_rows(org, &run, FACTS_STREAM, " AND kind = 'stream_volume'").await?;
+    let findings = run_rows(org, &run, FINDINGS_STREAM, "").await?;
+    let mut wanted = stream_set(&volumes);
+    wanted.extend(stream_set(&findings));
+    let readable = readable(org, user, wanted).await?;
+    let open = select_findings(
+        finding_views(&findings, &ignores(org).await?, &readable),
+        &FindingParams::default(),
+    );
+    Ok(paged(
+        stream_views(&volumes, &open, &readable, params),
+        &params.paging(),
+    ))
+}
+
+pub async fn stream_usage(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<UsageView, ReadError> {
+    require_readable(org, user, stream_type, stream).await?;
+    let window_days = window_days(org).await?;
+    let now = now_micros();
+    let refs = stream_refs(
+        org,
+        stream_type,
+        stream,
+        window_start(window_days, now),
+        now,
+    )
+    .await?;
+    let (days, unparsed_searches) = day_queries(&refs);
+    let mut view = UsageView {
+        window_days,
+        days,
+        unparsed_searches,
+        not_checked: config::meta::telemetry_advisor::NOT_CHECKED_OBJECT_KINDS
+            .iter()
+            .map(|kind| kind.to_string())
+            .collect(),
+        ..Default::default()
+    };
+    if let Some(run) = last_run(org).await? {
+        let filter = format!(
+            " AND kind = 'object_refs'{}",
+            stream_filter(stream_type, stream)
+        );
+        let rows = run_rows(org, &run, FACTS_STREAM, &filter).await?;
+        if !rows.is_empty() {
+            let listable = crate::metrics::usage::listable_objects(org, user).await?;
+            (view.objects, view.hidden_objects) = visible_objects(&rows, &listable);
+        }
+    }
+    Ok(view)
+}
+
+pub async fn stream_fields(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+    params: &FieldParams,
+) -> Result<FieldsView, ReadError> {
+    require_readable(org, user, stream_type, stream).await?;
+    let window_days = window_days(org).await?;
+    let now = now_micros();
+    let schema = infra::schema::get_cache(org, stream, stream_type)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let fields: Vec<(String, String)> = schema
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| (f.name().to_string(), f.data_type().to_string()))
+        .collect();
+    let settings = infra::schema::get_settings(org, stream, stream_type)
+        .await
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+    let mut kinds: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for (list, kind) in [
+        (&settings.index_fields, "secondary index"),
+        (&settings.bloom_filter_fields, "bloom filter"),
+        (&settings.full_text_search_keys, "full text"),
+    ] {
+        for field in list {
+            kinds
+                .entry(field.clone())
+                .or_default()
+                .push(kind.to_string());
+        }
+    }
+    let refs = stream_refs(
+        org,
+        stream_type,
+        stream,
+        window_start(window_days, now),
+        now,
+    )
+    .await?;
+    Ok(FieldsView {
+        sampled: false,
+        window_days,
+        fields: field_views(&fields, &kinds, &refs, params),
+    })
+}
+
+/// Only ignores of streams the caller can read are listed.
+pub async fn list_ignores(org: &str, user: &str) -> Result<Vec<Ignore>, ReadError> {
+    let all = ignores(org).await?;
+    let wanted = all
+        .iter()
+        .map(|i| {
+            (
+                StreamType::from(i.stream_type.as_str()),
+                i.stream_name.clone(),
+            )
+        })
+        .collect();
+    let readable = readable(org, user, wanted).await?;
+    Ok(all
+        .into_iter()
+        .filter(|i| {
+            can_read(
+                &readable,
+                StreamType::from(i.stream_type.as_str()),
+                &i.stream_name,
+            )
+        })
+        .collect())
+}
+
+pub async fn add_ignore(
+    org: &str,
+    user: &str,
+    request: IgnoreRequest,
+) -> Result<Ignore, ReadError> {
+    validate_ignore(org, &request)?;
+    require_readable(org, user, request.stream_type, &request.stream_name).await?;
+    let ignore = NewIgnore {
+        kind: request.kind.as_str().to_string(),
+        stream_type: request.stream_type.as_str().to_string(),
+        stream_name: request.stream_name,
+        field: request.field,
+        reason: request.reason.filter(|r| !r.trim().is_empty()),
+        created_by: user.to_string(),
+    };
+    let id = config::ider::uuid();
+    match advisor_ignores::add(get_orm_client_rw().await, org, &id, ignore, now_micros()).await {
+        Err(InfraError::DbError(DbError::UniqueViolation)) => Err(ReadError::Conflict(
+            "this judgment is already ignored".to_string(),
+        )),
+        other => Ok(other?),
+    }
+}
+
+/// Restoring needs the same reach as ignoring: the module permission and a readable stream.
+pub async fn delete_ignore(org: &str, user: &str, id: &str) -> Result<(), ReadError> {
+    let not_found = || ReadError::NotFound(format!("ignore {id} not found"));
+    let ignore = advisor_ignores::get(get_orm_client_ro().await, org, id)
+        .await?
+        .ok_or_else(not_found)?;
+    let stream_type = StreamType::from(ignore.stream_type.as_str());
+    require_readable(org, user, stream_type, &ignore.stream_name).await?;
+    if !advisor_ignores::delete(get_orm_client_rw().await, org, id).await? {
+        return Err(not_found());
+    }
+    Ok(())
+}
+
+async fn ignores(org: &str) -> Result<Vec<Ignore>, ReadError> {
+    Ok(advisor_ignores::list(get_orm_client_ro().await, org).await?)
+}
+
+async fn window_days(org: &str) -> Result<i32, ReadError> {
+    Ok(advisor_configs::get(get_orm_client_ro().await, org)
+        .await?
+        .map_or(DEFAULT_WINDOW_DAYS, |c| c.window_days))
+}
+
+/// The first day of the window, as the run computes it: whole days up to an hour ago.
+fn window_start(window_days: i32, now: i64) -> i64 {
+    let day = day_micros(1);
+    let target = now - hour_micros(1);
+    let today = target - target.rem_euclid(day);
+    today - (i64::from(window_days.max(1)) - 1) * day
+}
+
+async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
+    let now = now_micros();
+    let sql = format!(
+        "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind = 'run_summary' ORDER BY _timestamp DESC LIMIT 1"
+    );
+    let since = now - day_micros(RETENTION_DAYS);
+    let rows = read_rows(org, FACTS_STREAM, sql, &["kind", "run_id"], since, now + 1).await?;
+    Ok(rows
+        .into_iter()
+        .next()
+        .and_then(|row| serde_json::from_value(row).ok()))
+}
+
+async fn run_rows(
+    org: &str,
+    run: &LastRun,
+    stream: &'static str,
+    filter: &str,
+) -> Result<Vec<Value>, ReadError> {
+    let sql = format!(
+        "SELECT * FROM \"{stream}\" WHERE run_id = '{}'{filter}",
+        quote(&run.run_id)
+    );
+    let start = run.finished_at - second_micros(RUN_SPAN_SECS);
+    let rows = read_rows(
+        org,
+        stream,
+        sql,
+        &["run_id", "stream_name"],
+        start,
+        run.finished_at + 1,
+    )
+    .await?;
+    Ok(rows)
+}
+
+/// Each day's latest chunk rows of one stream over the window.
+async fn stream_refs(
+    org: &str,
+    stream_type: StreamType,
+    stream: &str,
+    window_start: i64,
+    now: i64,
+) -> Result<Vec<FieldRef>, ReadError> {
+    const COLUMNS: [&str; 4] = ["day", "role", "field", "queries"];
+    let scope = format!(
+        "FROM \"{FACTS_STREAM}\" WHERE kind = 'field_refs'{} AND day >= {window_start}",
+        stream_filter(stream_type, stream)
+    );
+    let latest_sql = format!("SELECT day, MAX(_timestamp) AS ts {scope} GROUP BY day");
+    let latest = read_rows(
+        org,
+        FACTS_STREAM,
+        latest_sql,
+        &COLUMNS,
+        window_start,
+        now + 1,
+    )
+    .await?;
+    let picks: Vec<String> = latest
+        .iter()
+        .filter_map(|row| {
+            Some(format!(
+                "(day = {} AND _timestamp = {})",
+                row["day"].as_i64()?,
+                row["ts"].as_i64()?
+            ))
+        })
+        .collect();
+    if picks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT field, role, day, SUM(queries) AS queries {scope} AND ({}) GROUP BY field, role, day",
+        picks.join(" OR ")
+    );
+    let rows = read_rows(org, FACTS_STREAM, sql, &COLUMNS, window_start, now + 1).await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row["field"].as_str().unwrap_or_default().to_string(),
+                serde_json::from_value(row["role"].clone()).ok()?,
+                row["day"].as_i64()?,
+                row["queries"].as_u64().unwrap_or(0),
+            ))
+        })
+        .collect())
+}
+
+async fn require_readable(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<(), ReadError> {
+    let wanted = StreamSet::from([(stream_type, stream.to_string())]);
+    let readable = readable(org, user, wanted).await?;
+    if is_product_owned_stream(org, stream) || !can_read(&readable, stream_type, stream) {
+        return Err(ReadError::NotFound(format!(
+            "stream {stream_type}/{stream} not found"
+        )));
+    }
+    Ok(())
+}
+
+/// One list call for every stream the response may show.
+async fn readable(
+    org: &str,
+    user: &str,
+    streams: StreamSet,
+) -> Result<Option<StreamSet>, AuthzUnavailable> {
+    let checker = crate::authz::active_checker();
+    crate::authz::list::readable_streams(
+        checker.as_ref(),
+        SITE_TELEMETRY_ADVISOR,
+        user,
+        org,
+        streams,
+        &Scope::every(),
+    )
+    .await
+}
+
+fn stream_set(rows: &[Value]) -> StreamSet {
+    rows.iter()
+        .filter_map(|row| {
+            Some((
+                serde_json::from_value(row["stream_type"].clone()).ok()?,
+                row["stream_name"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
+fn stream_filter(stream_type: StreamType, stream: &str) -> String {
+    format!(
+        " AND stream_type = '{}' AND stream_name = '{}'",
+        stream_type.as_str(),
+        quote(stream)
+    )
+}
+
+fn quote(value: &str) -> String {
+    value.replace('\'', "''")
+}

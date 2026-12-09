@@ -217,10 +217,10 @@
       "actionDesc": "Bir bildirim yazın ve zamanlayın"
     },
     "noAiToolsets": {
-      "title": "Henüz AI araç seti yok",
-      "description": "Yapay zeka araç setleri, kuruluşunuzu harici yapay zeka yeteneklerine bağlar.",
+      "title": "Henüz @:{'brand.autobot'} araç seti yok",
+      "description": "@:{'brand.autobot'} araç setleri, kuruluşunuzu harici yapay zeka yeteneklerine bağlar.",
       "action": "Yeni araç seti",
-      "actionDesc": "Yapay zeka araç seti ekleyin"
+      "actionDesc": "@:{'brand.autobot'} araç seti ekleyin"
     },
     "noLlmProviders": {
       "title": "LLM sağlayıcısı yapılandırılmamış",
@@ -509,7 +509,7 @@
       "enrichmentTables": "zenginleştirme tabloları",
       "cipherKeys": "şifreleme anahtarları",
       "announcementBanners": "duyuru bantları",
-      "aiToolsets": "yapay zeka araç setleri",
+      "aiToolsets": "@:{'brand.autobot'} araç setleri",
       "llmProviders": "LLM sağlayıcıları",
       "sourceMaps": "kaynak haritaları",
       "backfillJobs": "geriye dolum işleri",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Kullanabileceğiniz MCP yok",
-      "aiToolsets": "Kullanabileceğiniz yapay zeka araç seti yok",
+      "aiToolsets": "Kullanabileceğiniz @:{'brand.autobot'} araç seti yok",
       "askAdmin": "Erişim için IAM › Roller bölümünden bir yöneticiye başvurun."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "deney",
         "dashboard_settings": "gösterge panosu",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -2140,7 +2140,7 @@
     "synthetic": "Sentetikler",
     "experience": "Deneyim",
     "slos": "SLO'lar",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Güvenilirlik",
     "onCall": "Nöbet",
     "response": "Yanıt",
@@ -4182,7 +4182,7 @@
           "note": "Vakaları verimli bir şekilde izleyin ve yönetin"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Otomatik SRE işlemleri ve içgörüleri"
         },
         "ai_assistant": {
@@ -8199,7 +8199,315 @@
     "redfishTroubleCertA": "BMC'de kendinden imzalı bir sertifika var. Kendinden imzalı sertifika seçeneğiyle (veya aygıt dosyasında insecure_skip_verify ile) yeniden çalıştırın ya da BMC'nin CA'sını toplayıcının güven deposuna ekleyin.",
     "redfishTroubleTimeoutQ": "Bir BMC zaman aşımına uğruyor veya bağlantıyı reddediyor",
     "redfishTroubleTimeoutA": "BMC adresine toplayıcıdan erişilebildiğini ve aralarında HTTPS bağlantısına (başka bir port ayarlamadıysanız 443 numaralı port) izin verildiğini doğrulayın.",
-    "redfishUninstallLabel": "Redfish toplayıcısını kaldır"
+    "redfishUninstallLabel": "Redfish toplayıcısını kaldır",
+    "vmwareTagline": "vCenter Server veya bağımsız bir ESXi ana bilgisayarından CPU, bellek, veri deposu ve VM metrikleri, ayrıca OpenTelemetry Collector ile toplanan isteğe bağlı ESXi syslog'u.",
+    "vmwareRuntime": "Linux, Docker veya Kubernetes",
+    "vmwareDashboardBadge": "vSphere gösterge panosu",
+    "vmwareInstallTitle": "vSphere toplayıcısını kur",
+    "vmwareInstallDesc": "Toplayıcının nerede çalışacağını seçin, vCenter adresinizi ve **Salt okunur** yetkili bir kullanıcı girin, ardından oluşturduğu **tek komutu** çalıştırın. Komut parolayı sorar.",
+    "vmwareVcenterLabel": "vCenter adresi",
+    "vmwareVcenterHelp": "Bir vCenter Server veya bağımsız bir ESXi ana bilgisayarı, örneğin https://vcenter.example.com. Bağımsız bir ESXi ana bilgisayarı küme veya vSAN metriği sağlamaz.",
+    "vmwareUsernameLabel": "Kullanıcı adı",
+    "vmwareUsernameHelp": "vCenter Server, küme ve bunların altındaki her şey üzerinde yerleşik Salt okunur rolüne sahip bir kullanıcı.",
+    "vmwareLoginRequired": "Komutu görmek için vCenter adresini ve kullanıcı adını girin.",
+    "vmwareVerifiedVariant": "Güvenilen sertifika",
+    "vmwareSelfSignedVariant": "Kendinden imzalı sertifika",
+    "vmwareSelfSignedNote": "vCenter TLS sertifikasının doğrulanmasını atlar; böylece oturum açma, o adreste yanıt veren her neyse ona gider. Yalnızca güvendiğiniz bir ağda kullanın.",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` hizmeti olarak kurar ve TCP 1514 bağlantı noktasında ESXi syslog'u dinler; bağlantı noktasını değiştirmek için `--syslog-port` veya kapatmak için `--no-syslog` kullanın. Özel bir CA için `--ca-file <path>` ekleyin. Parola istemini atlamak için `VCENTER_PASSWORD` değişkenini dışa aktarın ve `sudo --preserve-env=VCENTER_PASSWORD ./install.sh` komutunu çalıştırın.",
+    "vmwareDockerInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` kapsayıcısı olarak çalıştırır ve TCP 1514 bağlantı noktasında ESXi syslog'u dinler; bağlantı noktasını değiştirmek için `--syslog-port` veya kapatmak için `--no-syslog` kullanın. Özel bir CA için `--ca-file <path>` ekleyin. Parola istemini atlamak için önce `VCENTER_PASSWORD` değişkenini dışa aktarın.",
+    "vmwareK8sInstallNote": "Toplayıcı 0.166.0'ı `openobserve-vmware` ad alanına uygular. Bir terminalde çalıştırın: komut parolayı sorar veya önce `VCENTER_PASSWORD` değişkenini dışa aktardıysanız onu okur. Oluşturulan yapılandırma, secret bu değeri tuttuğunda silinir.",
+    "vmwareManualHint": "Toplayıcı yapılandırmasını kendiniz yazmayı mı tercih edersiniz? Bunun yerine [Manuel](#manual) kurulumu kullanın.",
+    "vmwareConfigTitle": "Toplayıcı yapılandırmasını yazın",
+    "vmwareConfigDesc": "Bunu `config.yaml` olarak kaydedin. vCenter adresini ve vCenter Server, küme ve bunların altındaki her şey üzerinde **Salt okunur** rolüne sahip bir kullanıcıyı ayarlayın.",
+    "vmwareConfigNote": "Toplayıcı 0.166.0 veya üstünü gerektirir: eski sürümler, kullanıcı yerleşik Salt okunur rolüne sahip olduğunda her toplama işleminde yeniden oturum açar ve bu da vCenter oturumlarının sızmasına neden olur. Sertifikalar varsayılan olarak doğrulanır; kendinden imzalı bir sertifika için `insecure_skip_verify: true` ayarlayın veya `ca_file` değerini CA'nıza yönlendirin. ESXi syslog'u iletmiyorsanız `syslog` alıcısını ve günlükler işlem hattını kaldırın.",
+    "vmwareRunDesc": "Toplayıcıyı önceki adımdaki yapılandırmayla başlatın. Parola `VCENTER_PASSWORD` değişkeninden gelir, asla dosyadan gelmez.",
+    "vmwareRunNote": "Parolayı istemde yazmak, kabuk geçmişinize girmesini önler.",
+    "vmwareSyslogTitle": "ESXi syslog'unu iletin (isteğe bağlı)",
+    "vmwareSyslogDesc": "Bunları, günlüklerini toplayıcının syslog bağlantı noktasına göndermek için her ESXi ana bilgisayarında çalıştırın. `<collector>` yerine toplayıcının adresini yazın ve başka bir bağlantı noktası ayarladıysanız `1514` değerini değiştirin (bu, ESXi 8.0 U2b veya üstünü gerektirir). `--loghost`, ana bilgisayarın tüm uzak günlük ana bilgisayarları listesinin yerini alır; bu nedenle önce `esxcli system syslog config get` komutunu çalıştırın ve mevcut hedefleri bununla birlikte virgülle ayırarak geçirin.",
+    "vmwareSyslogNote": "RFC 5424 çıktısı ESXi 8.0 veya üstünü gerektirir; ESXi 7 yalnızca RFC 3164 gönderir. UDP'den kaçının çünkü ESXi, UDP syslog iletilerini 480 baytla sınırlar. Günlükler `vmware_syslog` akışına düşer.",
+    "vmwareVerifyDesc": "Yoklanan metrikler ilk toplamadan sonra `vcenter_*` akışları olarak gelir. Bunlar geldiğinde **VMware vSphere** gösterge panosunu Varsayılan klasörünüze ekleriz.",
+    "vmwareVerifyNote": "Bazı disk metrikleri daha yüksek bir vCenter istatistik düzeyi gerektirir: ana bilgisayar disk gecikmesi (düzey 2 ortalama, düzey 3 maksimum), ana bilgisayar disk aktarım hızı (düzey 4) ve VM disk gecikmesi ortalaması ve aktarım hızı (düzey 2).",
+    "pillVmwareHostCpu": "Ana bilgisayar CPU",
+    "pillVmwareHostMemory": "Ana bilgisayar belleği",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM belleği",
+    "pillVmwareDatastores": "Veri depoları",
+    "vmwareOpenDashboard": "vSphere gösterge panosunu aç",
+    "vmwareFixTitle": "Toplayıcı günlüğünü kontrol edin",
+    "vmwareFixBody": "Günlük; başarısız bir vCenter oturum açma işlemini, bir TLS doğrulama hatasını, erişilemeyen bir adresi ve OpenObserve'a gönderme sırasında oluşan herhangi bir hatayı belirtir.",
+    "vmwareTroubleAuthQ": "Günlükte \"Cannot complete login\" yazıyor",
+    "vmwareTroubleAuthA": "Kullanıcı adı veya parola yanlış ya da kullanıcının vCenter Server üzerinde Salt okunur rolü yok. Etki alanı dahil tam kullanıcı adını kullanın.",
+    "vmwareTroubleCertQ": "Günlükte \"certificate signed by unknown authority\" yazıyor",
+    "vmwareTroubleCertA": "vCenter'da kendinden imzalı bir sertifika var. Kendinden imzalı sertifika seçeneğiyle yeniden çalıştırın veya `--ca-file` (`ca_file` yapılandırmada) ile CA'nıza güvenin.",
+    "vmwareTroubleSessionsQ": "vCenter, toplayıcıdan gelen çok sayıda oturum gösteriyor",
+    "vmwareTroubleSessionsA": "0.166.0'dan eski toplayıcılar, kullanıcı yerleşik Salt okunur rolüne sahip olduğunda her toplama işleminde yeniden oturum açar. 0.166.0 veya üstüne yükseltin.",
+    "vmwareTroubleDiskQ": "Bazı disk metrikleri eksik",
+    "vmwareTroubleDiskA": "Daha yüksek bir vCenter istatistik düzeyi gerektirirler: ana bilgisayar disk gecikmesi ortalaması (düzey 2) ve maksimumu (düzey 3), ana bilgisayar disk aktarım hızı (düzey 4), VM disk gecikmesi ortalaması ve aktarım hızı (düzey 2).",
+    "vmwareTroubleSyslogQ": "ESXi günlükleri gelmiyor",
+    "vmwareTroubleSyslogA": "Ana bilgisayarın toplayıcının TCP syslog bağlantı noktasına erişebildiğini ve güvenlik duvarı kuralının `esxcli network firewall ruleset set -r syslog -e true` ile etkinleştirildiğini kontrol edin. ESXi 7 yalnızca RFC 3164 gönderir; ESXi 8.0 veya üstünü kullanın.",
+    "vmwareUninstallLabel": "vSphere toplayıcısını kaldır"
+  },
+  "cicdSources": {
+    "shared": {
+      "tokenNote": "Bu kaynak için tek bir kuruluş veri alımı token'ı oluşturun (Veri kaynakları, Token'ları yönet) ve token seçicide onu seçin. Bu karttaki her kod parçacığı bunu kullanır. Bir veri alımı token'ı veri yazabilir ancak okuyamaz.",
+      "passcodeNote": "Bu kart kişisel şifrenizi kullanıyor ve üzerindeki her kod parçacığı bu şifreyi saklıyor. Yalnızca bu kaynak için iptal edilemez, çünkü yenilenmesi onu kullanan diğer her şeyi bozar. Herhangi bir şeyi kopyalamadan önce Token'ları yönet altında bir kuruluş veri alımı token'ı oluşturun ve token seçicide onu seçin.",
+      "runCollectorNote": "Toplayıcı {port} portunu dinler. Webhook'u gönderen araçtan HTTPS üzerinden erişilebilir olmasını sağlayın.",
+      "runBinaryLabel": "Linux ve macOS",
+      "runWindowsLabel": "Windows",
+      "runDockerLabel": "Docker",
+      "annotateTitle": "Toplayıcının pod'ları toplayabilmesi için pod'lara not ekleyin",
+      "annotateDesc": "OpenObserve Kubernetes toplayıcısı, `prometheus.io/scrape: \"true\"` notu eklenmiş her pod'u toplar (Helm chart işi `prometheus-autodiscovery`). Bu yama, notları pod şablonuna ekler, böylece pod'lar bir kez yeniden başlar.",
+      "annotateNote": "OpenObserve Kubernetes toplayıcısı gerekir. Henüz yoksa önce Veri kaynakları, Önerilen, Kubernetes bölümünden kurun. Bu iş yüklerini bir GitOps aracı yönetiyorsa notları onların kaynağına da ekleyin, aksi halde sonraki eşitleme bunları kaldırır.",
+      "checkTitle": "Pod'ların toplama notlarını taşıdığını doğrulayın",
+      "checkDesc": "Üst kaynak manifestoları `prometheus.io/scrape` ve `prometheus.io/port` notlarını zaten pod şablonuna ekler, bu yüzden OpenObserve Kubernetes toplayıcısı bu pod'ları hiçbir değişiklik yapmadan toplar. Notların hâlâ orada olduğunu doğrulayın.",
+      "checkNote": "OpenObserve Kubernetes toplayıcısı gerekir. Henüz yoksa önce Veri kaynakları, Önerilen, Kubernetes bölümünden kurun. Notları manifestolarınızdan kaldırdıysanız geri ekleyin."
+    },
+    "jenkins": {
+      "tagline": "Jenkins OpenTelemetry eklentisinden derleme izleri, Jenkins ve işlem hattı günlükleri ve metrikler.",
+      "installTitle": "OpenTelemetry eklentisini kurun",
+      "installDesc": "Jenkins'te **Manage Jenkins > Plugins > Available plugins** bölümünü açın, `OpenTelemetry` araması yapın, kurun ve istenirse Jenkins'i yeniden başlatın. Aşağıdaki ayarlar, Jenkins 2.516.3 veya üstünü gerektiren 3.1605.v37c3e29857e5 eklenti sürümüyle test edilmiştir.",
+      "configureTitle": "Eklentiyi OpenObserve'a yönlendirin",
+      "configureDesc": "**Manage Jenkins > System** bölümünde **OpenTelemetry** kısmını açın ve bu alanları doldurun ya da aynı ayarları Configuration as Code eklentisiyle `unclassified` altında yükleyin. Derlemeler `jenkins` akışına iz olarak düşer. Her metrik, `ci_pipeline_run_completed` gibi kendi akışına düşer.",
+      "configureNote": "Kimlik Doğrulamayı No Authentication olarak bırakın: eklentinin Header Authentication ayarı genel başlığı ayarlar, aşağıdaki sinyal başına başlıklar bunun yerine geçer, dolayısıyla burada bir şey eklemez. Başlıklardaki token yüzde kodlamalıdır çünkü eklentinin Java SDK'sı bunun kodunu çözer, bu yüzden yazdırıldığı gibi yapıştırın. Jenkins'in genel yapılandırmasında düz metin olarak durur ve her Jenkins yöneticisi okuyabilir; eklenti bu yapılandırmayı token dahil her derleme aracısına gönderir. Eklenti ayrıca Jenkins'in kendi günlüklerini `jenkins` günlükler akışına gönderir ve son özellik, Jenkins'in kendi web isteklerine ait span'ları izlerin dışında tutar.",
+      "logsTitle": "İsteğe bağlı: işlem hattı konsol günlüklerini gönderin",
+      "logsDesc": "Bu iki satırı yukarıdaki adımdaki Yapılandırma özelliklerine ekleyin ve kaydedin. Bir derlemenin konsol çıktısı, `jenkins` günlükler akışında izine bağlı kayıtlar haline gelir. `otel.logs.mirror_to_disk`, derleme günlüğünün yerel bir kopyasını tutar, böylece Jenkins konsolu çıktıyı göstermeye devam eder.",
+      "logsNote": "Aracılar bu günlükleri kendileri gönderir, bu yüzden her aracı OpenObserve'a erişebilmelidir. `jenkins` günlükler akışını okuyabilen herkes bu çıktıyı okuyabilir; buna Jenkins'in maskelemediği gizli değerler de dahildir.",
+      "verifyDesc": "Herhangi bir işlem hattı işi çalıştırın. `jenkins` izler akışına bir span düştüğünde aşağıdaki kontrol yeşile döner. Bir derleme, kök span'ı `BUILD` ve ardından iş adı olan, altında `Phase:`, `Stage:`, `Agent` ve adım span'ları ile `ci.pipeline.*` özniteliklerini taşıyan bir izdir. Günlükleri veya metrikleri kontrol etmez.",
+      "troubleTracesQ": "`jenkins` içinde iz yok",
+      "troubleTracesA": "Bir derleme çalıştırın ve bitmesini bekleyin: `BUILD` span'ı derleme sona erdiğinde gönderilir. OTLP Uç Noktası'nın `/api/<org>` ile bittiğini, Jenkins'in OpenObserve'a erişebildiğini ve Yapılandırma özelliklerini kaydettiğinizi kontrol edin. **Manage Jenkins > System Log** altında `Failed to export` uyarılarını arayın.",
+      "troubleAuthQ": "Jenkins 401 hatası kaydediyor",
+      "troubleAuthA": "`Authorization` başlığı bu kuruluşun bir token'ıyla eşleşmiyor. Bu karttaki özellikleri `%20`, `%2F` ve `%3D` dahil yazdırıldığı gibi kopyalayın ve Kimlik Doğrulamayı No Authentication olarak bırakın.",
+      "troubleConsoleQ": "Jenkins konsolu derleme çıktısı göstermiyor",
+      "troubleConsoleA": "Yapılandırma özelliklerine `otel.logs.mirror_to_disk=true` ekleyin veya `otel.logs.exporter=otlp` satırını kaldırın. Ayna olmadan Jenkins derleme günlüğünün yerel bir kopyasını tutmaz, dolayısıyla konsolun gösterecek bir şeyi olmaz."
+    },
+    "github": {
+      "tagline": "GitHub Actions'tan iş akışı, iş ve adım izleri, iş günlükleri ve depo metrikleri.",
+      "configureDesc": "`config.yaml` dosyasını yazar. `<WEBHOOK_SECRET>` yerine rastgele bir dize koyun ve GitHub webhook'u için saklayın. İzler `github` akışına düşer.",
+      "configureNote": "Alıcı, yalnızca izler için bile olsa `scrapers` girdisine ihtiyaç duyar, bu yüzden `placeholder` değerini olduğu gibi bırakın. GitHub alıcısı alfa aşamasındadır. Bir işteki adımlara benzersiz adlar verin, aksi halde span'ları aynı kimliği paylaşır.",
+      "webhookTitle": "İş akışı olaylarını toplayıcıya gönderin",
+      "webhookDesc": "GitHub'da depoyu veya kuruluşu açın, ardından **Settings > Webhooks > Add webhook** bölümüne gidin. **Payload URL** alanına, `<COLLECTOR_HOST>` yerine toplayıcınızın genel HTTPS ana bilgisayarını koyarak bu URL'yi girin, **Content type** alanını `application/json`, **Secret** alanını ise aynı rastgele dize olarak ayarlayın. **Let me select individual events** seçeneğini seçin, **Workflow jobs** ve **Workflow runs** kutularını işaretleyin ve webhook'u ekleyin.",
+      "webhookNote": "Toplayıcıya GitHub'dan HTTPS üzerinden erişilebilmelidir. Bir çalıştırma ile birlikte işleri, adımları ve kuyruk süresi tamamlandığında `github` akışına span olarak ulaşır.",
+      "metricsTitle": "İsteğe bağlı: depo metrikleri ekleyin",
+      "metricsDesc": "`config.yaml` dosyasını, `vcs.*` depo metriklerini de toplayan bir sürümle değiştirir. `<GITHUB_ORG>` yerine toplanacak kuruluşu veya kullanıcıyı, `<GITHUB_PAT>` yerine kişisel erişim token'ını ve önceki gibi `<WEBHOOK_SECRET>` değerini koyun, ardından toplayıcıyı yeniden başlatın.",
+      "metricsNote": "Token'ı, depolara sahip olan kuruluş veya kullanıcı için ve depolarda okuma izniyle oluşturun. Bu olmadan yalnızca depo sayısı kullanılabilir. Her metrik kendi `vcs_*` akışına düşer; aşağıdaki kontrol buna bakmaz.",
+      "secretsTitle": "İsteğe bağlı: iş günlüğü gizli değerlerini ekleyin",
+      "secretsDesc": "Bunu, GitHub CLI ile deponun bir klonunda çalıştırın. OpenObserve kullanıcı adınızı ve anahtarınızı `OPENOBSERVE_USERNAME` ve `OPENOBSERVE_KEY` depo gizli değerleri olarak saklar.",
+      "actionTitle": "İsteğe bağlı: iş günlüklerini Action ile gönderin",
+      "actionDesc": "Bu işi bir iş akışının `jobs:` bölümüne ekleyin ve günlüklerini istediğiniz her işi `needs` altında listeleyin. Action, çalıştırmanın iş günlüklerini `githubactions` akışına gönderir; GitHub başlangıç paketi bunu okur.",
+      "actionNote": "Bu, OpenObserve'un parçası olmayan bir topluluk Action'ıdır. `if: always()` başarısız çalıştırmaların günlüklerini de gönderir ve `actions: read` işin bunları okumasını sağlar. Çatallardan gelen pull request'ler gizli değer almaz, bu yüzden yükleme orada başarısız olur. Action belirli bir commit'e sabitlenmiştir: değiştirmeden önce daha yenisini inceleyin. Çalıştırmanın işlerinin yalnızca ilk sayfasını ve yalnızca tamamlanmış olanları okur.",
+      "verifyDesc": "Webhook'un bulunduğu bir depoda kısa bir iş akışı çalıştırın. `github` izler akışına bir iz düştüğünde aşağıdaki kontrol yeşile döner. İş günlüklerini (`githubactions`) veya depo metriklerini (`vcs_*`) kontrol etmez.",
+      "troubleTracesQ": "`github` içinde iz yok",
+      "troubleTracesA": "GitHub'da webhook'u açın, ardından **Recent Deliveries** bölümüne gidin. Bir bağlantı hatası, GitHub'ın toplayıcıya HTTPS üzerinden erişemediği anlamına gelir: `https://<COLLECTOR_HOST>/health` adresini açın. 400 yanıtı, toplayıcının gönderimi reddettiği anlamına gelir; bu genellikle Secret değerinin `config.yaml` içindeki `secret` ile farklı olmasından kaynaklanır. İzler yalnızca bir çalıştırma tamamlandıktan sonra görünür.",
+      "troubleMetricsQ": "`vcs_*` akışı yok",
+      "troubleMetricsA": "Toplayıcı GitHub'ı 5 dakikada bir okur. `github_org` değerinin token'ın okuyabildiği bir kuruluşu veya kullanıcıyı belirttiğini ve token'ın bu kuruluşun depolarına okuma erişimi olduğunu kontrol edin.",
+      "troubleLogsQ": "`githubactions` içinde günlük yok",
+      "troubleLogsA": "GitHub Actions'ta `send_logs_to_openobserve` işini açın ve günlüğünü okuyun. Çalıştırmanın günlüklerini okuma hatası, işte `actions: read` izninin eksik olduğu anlamına gelir. 401, iki gizli değerin bu karttaki kimlik bilgileriyle eşleşmediği anlamına gelir."
+    },
+    "gitlab": {
+      "tagline": "GitLab CI'dan işlem hattı izleri ile iş, dağıtım ve birleştirme isteği olayları.",
+      "webhookTitle": "İş, dağıtım ve birleştirme isteği olaylarını gönder",
+      "webhookDesc": "GitLab'da projenizi veya grubunuzu açın, ardından **Ayarlar > Webhook'lar > Yeni webhook ekle** yolunu izleyin. URL'yi yapıştırın, başlığı **Özel başlıklar** altına ekleyin (GitLab 17.0 veya üzeri) ve **Gizli token** alanını boş bırakın. **İş olayları**, **Dağıtım olayları** ve **Birleştirme isteği olayları** seçeneklerini işaretleyin, ardından **Webhook ekle**'yi seçin. Her olay, `gitlab_events` akışına bir günlük olarak düşer.",
+      "installTitle": "İsteğe bağlı: işlem hattı izleri için OpenTelemetry Collector'ı yükleyin",
+      "installDesc": "İşlem hattı izleri, GitLab alıcısına sahip bir collector gerektirir; bu alıcı yalnızca Contrib derlemesinde bulunur. Yukarıdaki olaylar yeterliyse bu adımı ve sonraki üç adımı atlayın.",
+      "configureDesc": "`config.yaml` dosyasını yazar. `<WEBHOOK_SECRET>` yerine rastgele bir dize koyun ve bunu GitLab webhook'u için saklayın. İzler `gitlab` akışına düşer.",
+      "configureNote": "GitLab alıcısı alfa aşamasındadır. Bir iz, işlem hattı tamamlandığında düşer ve alt işlem hatları üst işlem hatlarına bağlanmaz: her biri kendi izi olur.",
+      "pipelineTitle": "İşlem hattı olaylarını collector'a gönder",
+      "pipelineDesc": "GitLab'da bu URL ile ikinci bir webhook ekleyin, collector'ınızın genel HTTPS ana bilgisayarını `<COLLECTOR_HOST>` yerine koyun. **Gizli token** alanını aynı rastgele dizeye ayarlayın, yalnızca **İşlem hattı olayları** seçeneğini işaretleyin ve **İmzalama tokenı** alanını ayarsız bırakın.",
+      "pipelineNote": "Düz Gizli tokenı kullanın. Alıcı yalnızca `X-Gitlab-Token` başlığını denetler, bu nedenle GitLab 19.0'da eklenen imzalama tokenını yok sayar. GitLab gizli değeri düz metin olarak gönderir, bu yüzden collector'a HTTPS üzerinden erişilebilmelidir.",
+      "verifyDesc": "Projede bir iş çalıştırın veya bir birleştirme isteği açın. Aşağıdaki kontrol, `gitlab_events` günlükleri akışına bir olay düştüğünde yeşile döner. İşlem hattı izlerini denetlemez: bir işlem hattı tamamlandıktan sonra `gitlab` izleri akışına bakın.",
+      "troubleEventsQ": "`gitlab_events` içinde olay yok",
+      "troubleEventsA": "GitLab'da webhook'u açın ve **Son olaylar** bölümüne bakın. 401, başlığın veya tokenın yanlış olduğu anlamına gelir. GitLab, tekrarlanan hatalardan sonra bir webhook'u devre dışı bırakır: nedeni düzeltin, ardından yeniden etkinleştirmek için bir test isteği gönderin. Kendi yönettiğiniz bir GitLab'da, özel ağdaki bir OpenObserve veya collector adresi, yönetici yerel ağa istekleri izin vermedikçe engellenir.",
+      "troubleTracesQ": "`gitlab` içinde iz yok",
+      "troubleTracesA": "GitLab'ın collector'a erişebildiğini doğrulamak için `https://<COLLECTOR_HOST>/health` adresini açın. Webhook'un Gizli tokenının `config.yaml` içindeki `secret` ile eşleştiğini ve **İşlem hattı olayları** seçeneğinin işaretli olduğunu kontrol edin. Bir iz yalnızca işlem hattı tamamlandıktan sonra görünür."
+    },
+    "circleci": {
+      "tagline": "CircleCI'dan işlem hattı, iş akışı, iş ve adım izleri.",
+      "exporterTitle": "CircleCI'da bir OpenTelemetry exporter ekleyin",
+      "exporterDesc": "Bu yalnızca CircleCI cloud üzerinde çalışır, CircleCI Server'da çalışmaz ve kuruluş yöneticisi olmanız gerekir. CircleCI'da kuruluşunuzu, ardından Org, OpenTelemetry Configuration bölümünü açın ve `Add exporter` seçeneğine tıklayın. Protokolü `http` olarak ayarlayın, uç noktayı yapıştırın, iki başlığı ekleyin, `Use insecure connection` seçeneğini kapalı bırakın ve kaydedin. Tam uç noktayı `/v1/traces` ile birlikte girin: CircleCI verdiğiniz yolu olduğu gibi kullanır.",
+      "apiTitle": "Veya exporter'ı API ile oluşturun",
+      "apiDesc": "Aynı exporter'ı CircleCI API'si üzerinden oluşturun; bu API deneyseldir ve kuruluş başına beş exporter'a izin verir. İki yer tutucuyu CircleCI kişisel API tokenınız ve kuruluş kimliğiniz ile değiştirin.",
+      "verifyDesc": "CircleCI'da bir işlem hattı çalıştırın. İşlem hattı, iş akışları, işleri ve adımları için span'ler `circleci` izleri akışına düşer; hepsinde `service.name` değeri `CircleCI Pipelines` olarak ayarlanmıştır. Aşağıdaki kontrol, belirli bir çalıştırma değil, o akışa herhangi bir span düştüğünde yeşile döner.",
+      "verifyNote": "CircleCI yalnızca izleri dışa aktarır: günlük ve metrik yoktur. Öznitelikler `cicd.`, `vcs.` veya `com.circleci.` ile başlar.",
+      "fixTitle": "CircleCI'da exporter'ı kontrol edin",
+      "fixBody": "Exporter'larınızı listeleyin. CircleCI'ın kullanamadığı bir exporter, sorununu `issues` altında gösterir.",
+      "troubleNoSpansQ": "Hiç span gelmiyor",
+      "troubleNoSpansA": "Exporter'ı kaydedin, ardından yeni bir işlem hattı çalıştırın. Exporter'ın mevcut olduğunu ve `issues` içermediğini, ayrıca onu bir kuruluş yöneticisinin oluşturduğunu kontrol edin. OpenObserve erişimi IP'ye göre sınırlıyorsa CircleCI'ın çekirdek hizmet aralıklarına izin verin (`dig core.knownips.circleci.com A +short`).",
+      "troubleEndpointQ": "Span'ler 404 ile başarısız oluyor",
+      "troubleEndpointA": "Uç nokta `/v1/traces` ile biten tam URL olmalıdır. CircleCI yalnızca ana bilgisayar ve bağlantı noktası girdiğinizde yol ekler; bu nedenle yolu olmayan bir URL yazıldığı gibi çağrılır.",
+      "troubleAuthQ": "Span'ler 401 ile başarısız oluyor",
+      "troubleAuthA": "`Authorization` başlığının `Basic` ve ardından bu karttaki token olduğunu, tokenın bu kuruluşun veri alımı tokenı olduğunu kontrol edin. Başlık değerlerini URL ile kodlanmış olarak değil, düz metin olarak girin."
+    },
+    "buildkite": {
+      "tagline": "Buildkite'tan iş izleri, iş günlükleri ve kuyruk metrikleri.",
+      "environmentTitle": "Buildkite agent'ının OTLP ortamını ayarlayın",
+      "environmentDesc": "Bu değişkenleri her `buildkite-agent` sürecinin ortamında ayarlayın; örneğin bir systemd `EnvironmentFile` dosyasında veya kapsayıcı ortamında. Bunları, `%20` değerini bir belirteç olarak okuyan bir systemd `Environment=` satırına koymayın. Agent varsayılan olarak gRPC kullandığı için `http/protobuf` protokolü gerekir. İzler ve iş günlükleri ayrı ayrı `Authorization` ve kendi `stream-name` değerlerini taşır ve ikisi de `buildkite` akışına gider. Agent, ortamını her işe aktarır; fork'lardan gelen pull request'lerin derlemeleri dahil, böylece herhangi bir iş betiği bu tokenı okuyabilir. Tokenı işlerin dışında tutmak için Tokenı iş ortamlarının dışında tutun bölümündeki collector kurulumunu kullanın.",
+      "enableTitle": "İzlemeyi ve iş günlükleri dışa aktarımını açın",
+      "enableDesc": "Bu bayrakları agent'ın başlatma komutuna ekleyin; bir systemd hizmeti için `ExecStart` değerini veya yapılandırma dosyasını değiştirin ve hizmeti yeniden başlatın. İş günlüğü dışa aktarımı agent v3.135.0 veya üzerini gerektirir. Komutta her iki bayrak vardır; istemediğiniz bayrağı çıkarın: izleme, iş izlerini `buildkite` izleri akışına gönderir ve iş günlüğü dışa aktarımı, her çıktı satırı için `buildkite` günlükleri akışına bir kayıt gönderir.",
+      "enableNote": "Her bayrağın `buildkite-agent.cfg` içinde aynı ada sahip bir yapılandırma dosyası anahtarı da vardır. İş çıktısı tam olarak dışa aktarılır: Buildkite yalnızca gizli olduğunu bildiği değerleri maskeler, bu nedenle bir derlemenin yazdırdığı başka her şey OpenObserve'a ulaşır.",
+      "agentV4Label": "Agent v4",
+      "agentV3Label": "Agent v3",
+      "enableV4Note": "İzleme: `--opentelemetry-tracing`, yapılandırma anahtarı `opentelemetry-tracing=true` veya `BUILDKITE_OPENTELEMETRY_TRACING=true`. İş günlükleri: `--job-logs-otlp`, yapılandırma anahtarı `job-logs-otlp=true` veya `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "enableV3Note": "İzleme: `--tracing-backend=opentelemetry`, yapılandırma anahtarı `tracing-backend=\"opentelemetry\"` veya `BUILDKITE_TRACING_BACKEND=opentelemetry`. İş günlükleri agent v3.135.0 veya üzerini gerektirir: `--job-logs-otlp`, yapılandırma anahtarı `job-logs-otlp=true` veya `BUILDKITE_JOB_LOGS_OTLP=true`.",
+      "metricsTitle": "İsteğe bağlı: kuyruk ve agent metriklerini gönderin",
+      "metricsDesc": "`buildkite-agent-metrics` aracını OpenTelemetry arka ucuyla derleme işlerinizin dışındaki bir ana bilgisayarda çalıştırın. `buildkite-agent-metrics` v5.10.0 veya üzerini gerektirir. Tokenı bir Buildkite agent kayıt tokenı ile değiştirin. Metrikler `buildkite_*` metrikleri olarak gelir.",
+      "metricsNote": "Bu araç ayrıca kendi izlerini aynı uç noktaya gönderir. Bir `stream-name` başlığı olmadan `default` izleri akışına düşerler.",
+      "verifyDesc": "İzleme ile başlattığınız bir agent üzerinde bir derleme çalıştırın. Her iş, `buildkite` izleri akışında bir iz olur; `checkout`, `command` ve `artifacts` gibi alt span'ler içerir. Aşağıdaki kontrol, belirli bir iş değil, o akışa herhangi bir span düştüğünde yeşile döner. İş günlüklerini veya metrikleri denetlemez.",
+      "verifyNote": "İş günlükleri `buildkite` günlükleri akışına, metrikler ise `buildkite_*` metriklerine gelir. Buildkite webhook'ları, `Authorization` başlığı gönderemedikleri için sunulmaz.",
+      "collectorLabel": "Tokenı iş ortamlarının dışında tutun",
+      "collectorDesc": "Tokenı elinde tutan bir OpenTelemetry Collector Contrib çalıştırın ve agent'lara yalnızca `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector-host>:4318` ve `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` değerlerini verin; başlık eklemeyin. Bunu `config.yaml` olarak kaydedin ve `otelcol-contrib --config ./config.yaml` ile başlatın. Collector verileri kimlik doğrulama olmadan kabul eder, bu nedenle ona erişebilen herhangi bir iş telemetri yazabilir. İşlerin yanındaki bir yapılandırma dosyası onlar tarafından okunabildiğinden, collector'ı özel bir ağda veya işlerden ayrı bir ana bilgisayarda tutun.",
+      "fixTitle": "Agent'ı kontrol edin",
+      "fixBody": "Agent sürümünü doğrulayın ve exporter hataları için başlangıç günlüğünü okuyun.",
+      "troubleNoSpansQ": "Hiç iz gelmiyor",
+      "troubleNoSpansA": "Agent'ın kendi ana sürümü için izleme bayrağıyla başlatıldığını ve değişkenlerin yalnızca kabuğunuzda değil, agent sürecinin kendi ortamında olduğunu kontrol edin. `OTEL_EXPORTER_OTLP_PROTOCOL` değerinin `http/protobuf` olduğunu kontrol edin.",
+      "troubleNoLogsQ": "İzler geliyor ancak iş günlükleri gelmiyor",
+      "troubleNoLogsA": "İş günlüğü dışa aktarımı ayrı bir bayraktır, `--job-logs-otlp`, ve ajan v3.135.0 veya üzerini gerektirir. Günlükler `buildkite` günlük akışına gider; yukarıdaki kontrol buna bakmaz.",
+      "troubleAuthQ": "Ajan 401 hatası kaydediyor",
+      "troubleAuthA": "İzler ve günlükler için başlık değişkenlerinin her birinin `Authorization=Basic%20` ve ardından token ile kendi `stream-name` değerini taşıdığını kontrol edin. Sinyale özgü değişken genel olanın yerine geçer, bu yüzden her biri ikisini de taşımalıdır."
+    },
+    "azureDevops": {
+      "tagline": "Azure DevOps'tan derleme, işlem hattı çalıştırma, onay ve sürüm dağıtım olayları.",
+      "subscriptionTitle": "Bir Web Hooks aboneliği ekleyin",
+      "subscriptionDesc": "Projenizde Proje ayarları, Hizmet kancaları, Abonelik oluştur yolunu açın ve Web Hooks'u seçin. Olayı seçin, ardından Eylem ekranında URL'yi yapıştırın, HTTP üst bilgileri altına başlık satırını ekleyin, Gönderilecek kaynak ayrıntılarını Tümü olarak ayarlayın, sonra Test ve Bitir'i seçin. Olaylar `azure_devops_events` günlük akışına düşer.",
+      "eventsTitle": "Her olay için tekrarlayın",
+      "eventsDesc": "Azure DevOps her abonelik için tek bir olay türü gönderir, bu nedenle aşağıdaki her olay için bir abonelik oluşturun. Her satır, Tetikleyici ekranındaki olay adını ve ardından olay kimliğini gösterir.",
+      "eventsNote": "Abonelikler tek bir projeye aittir, bu nedenle görmek istediğiniz her projede bunları tekrarlayın. Run job state changed yalnızca Azure DevOps Services'te bulunur. HTTPS adresi kullanın, çünkü başlık token'ı taşır. Bir aboneliği açabilen herkes HTTP üst bilgilerini okuyabilir.",
+      "scriptTitle": "Veya abonelikleri bir betikle oluşturun",
+      "scriptDesc": "Bu, her olay için Service Hooks REST API'sini yukarıdakiyle aynı URL ve başlıkla çağırır ve ilk hatada durur. Azure DevOps kuruluşunuzu, proje kimliğini ve kişisel erişim token'ını doldurun. Boş bir `resourceDetailsToSend` Tümü anlamına gelir.",
+      "scriptNote": "Kişisel erişim token'ının, Abonelik oluştur API'sinin kabul ettiği bir kapsama sahip olması gerekir, örneğin Build (read), ve sahibinin projede hizmet kancalarını yönetmesine izin verilmelidir (proje yöneticileri varsayılan olarak buna sahiptir). Abonelikler oluşturulduktan sonra token'ı iptal edin. Betik durursa, tekrar çalıştırmadan önce Hizmet kancaları bölümünde zaten oluşturduğu abonelikleri kontrol edin.",
+      "verifyDesc": "Projede bir işlem hattı çalıştırın veya bir aboneliğin Eylem ekranında Test'i seçin. Bir olay `azure_devops_events` günlük akışına düştüğünde aşağıdaki kontrol yeşile döner.",
+      "verifyNote": "Bu yalnızca `azure_devops_events` günlük akışını kontrol eder. Bir abonelik teslim ettiğinde hemen geçer, bu nedenle her olay türünü kendi aboneliğinin Geçmiş bölümünde ayrı ayrı doğrulayın.",
+      "troubleHistoryQ": "Hiç azure_devops_events akışı görünmüyor",
+      "troubleHistoryA": "Proje ayarları, Hizmet kancaları bölümünde aboneliği ve ardından Geçmiş'i seçin. Her olay için tam isteği ve OpenObserve'un geri gönderdiği yanıtı gösterir.",
+      "troubleProbationQ": "Bir abonelik Etkin (kısıtlı) veya Devre dışı gösteriyor",
+      "troubleProbationA": "Azure DevOps, başarısız teslimatlardan sonra (örneğin OpenObserve'dan gelen bir 401) aboneliği denetim süresine aldı veya devre dışı bıraktı ve bu sırada yeni olayları düşürüyor. Yanıt için Geçmiş'i kontrol edin, başlığı veya URL'yi düzeltin, sonra aboneliği yeniden etkinleştirin.",
+      "troubleReachQ": "Test düğmesi başarısız oluyor",
+      "troubleReachA": "Azure DevOps, OpenObserve'a HTTPS üzerinden erişebilmelidir ve localhost veya özel adres aralıklarına gönderim yapamaz. OpenObserve bir güvenlik duvarı veya VPN arkasındaysa, Azure DevOps IP adreslerine gelen erişime izin verin."
+    },
+    "argocd": {
+      "tagline": "Argo CD'den dağıtım, eşitleme ve sağlık olayları ile denetleyici metrikleri.",
+      "secretTitle": "Token'ı bildirimler gizli anahtarında saklayın",
+      "secretDesc": "Token'ınızı `argocd-notifications-secret` içine `openobserve-token` olarak ekler, böylece ConfigMap'in dışında kalır. Komutlar Argo CD'nin `argocd` ad alanında çalıştığını ve yerleşik bildirim denetleyicisini kullandığını varsayar.",
+      "serviceTitle": "Webhook hizmetini ve şablonu ekleyin",
+      "serviceDesc": "`argocd_events` akışına gönderim yapan `openobserve` adlı bir webhook hizmeti ve uygulama, proje, revizyon, eşitleme durumu, sağlık durumu, işlem aşaması ve hedefi tek bir JSON nesnesi olarak gönderen bir şablon ekler.",
+      "triggersTitle": "Tetikleyicileri ekleyin ve her uygulamaya abone olun",
+      "triggersDesc": "Katalog tetikleyicileri `on-deployed`, `on-sync-succeeded`, `on-sync-failed` ve `on-health-degraded` koşullarını kopyalayan ve her biri `openobserve` şablonunu gönderen dört tetikleyici ekler. Varsayılan bir abonelik her uygulamayı kapsar, bu nedenle uygulama başına ek açıklama gerekmez.",
+      "triggersNote": "Katalog tetikleyicileri webhook bölümü olmayan katalog şablonları gönderir, bu yüzden bu kart kendi şablonunu tanımlar. Bu, `subscriptions` anahtarını ayarlar: ConfigMap'inizde zaten varsa, girdileri elle birleştirin.",
+      "annotateTitle": "İsteğe bağlı: denetleyici metriklerini toplayın",
+      "verifyDesc": "Bir uygulamayı eşitleyin veya bir sonraki eşitlemesini bekleyin. Her tetikleyici revizyon başına en fazla bir kez gönderir. Bir olay `argocd_events` günlük akışına düştüğünde aşağıdaki kontrol yeşile döner.",
+      "verifyNote": "Bu yalnızca `argocd_events` günlük akışını kontrol eder. Yukarıdaki isteğe bağlı adımdaki denetleyici metriklerini kontrol etmez."
+    },
+    "argoRollouts": {
+      "tagline": "Argo Rollouts'tan rollout olayları ile rollout ve analiz çalıştırma metrikleri.",
+      "secretTitle": "Token'ı bildirimler gizli anahtarında saklayın",
+      "secretDesc": "Token'ınızı `argo-rollouts-notification-secret` içine `openobserve-token` olarak ekler, böylece ConfigMap'in dışında kalır. Helm grafiği varsayılan olarak bir tane oluşturmadığından, komut gizli anahtar yoksa onu oluşturur. Komutlar Argo Rollouts'un `argo-rollouts` ad alanında çalıştığını varsayar.",
+      "serviceTitle": "Webhook hizmetini ekleyin",
+      "serviceDesc": "`argo_rollouts_events` akışına gönderim yapan `openobserve` adlı bir webhook hizmeti ekler. Kurulum bildirimi gizli anahtarı içerir ancak `argo-rollouts-notification-configmap` dosyasını içermez, bu yüzden komut ConfigMap yoksa onu oluşturur.",
+      "templatesTitle": "Olay şablonlarını ve tetikleyicileri ekleyin",
+      "templatesDesc": "Argo Rollouts her olayı yalnızca `on-<event>` adlı tetikleyiciye gönderir, bu nedenle yeni bir tetikleyici asla tetiklenmez. Bu, yerleşik `rollout-completed`, `rollout-aborted`, `rollout-paused` ve `analysis-run-failed` şablonlarını bir webhook bölümü ekleyerek yeniden tanımlar ve diğer bölümlerini upstream'in gönderdiği şekilde korur.",
+      "templatesNote": "Bunlar, aynı adları taşıyan yerleşik şablonları ve tetikleyicileri her abone için aynı Slack ve e-posta içeriğiyle değiştirir. Herhangi birini değiştirdiyseniz, değişikliklerinizi birleştirin. `notifications-install.yaml` kullanıyorsanız, önce onu uygulayın: sonradan uygulamak webhook bölümünü kaldırır.",
+      "subscribeTitle": "Dört olaya varsayılan olarak abone olun",
+      "subscribeDesc": "Dört tetikleyiciyi `openobserve`'a gönderen varsayılan bir abonelik ekler, böylece hiçbir Rollout'un ek açıklamaya ihtiyacı olmaz. Her olay, olay, rollout, ad alanı, strateji ve aşamayı içeren tek bir JSON nesnesidir.",
+      "subscribeNote": "Bu, `subscriptions` anahtarını ayarlar: ConfigMap'inizde zaten varsa, girdileri elle birleştirin. Bir Rollout içinde başarısız olan bir analiz çalıştırması iki kez gönderilebilir; biri Rollout için, diğeri adı `rollout` içinde gelen analiz çalıştırması için.",
+      "annotateTitle": "İsteğe bağlı: denetleyici metriklerini toplayın",
+      "verifyDesc": "Bir rollout güncellemesi başlatın. Bir rollout durakladığında, tamamlandığında, iptal edildiğinde veya bir analiz başarısız olduğunda. Bir olay `argo_rollouts_events` günlük akışına düştüğünde aşağıdaki kontrol yeşile döner.",
+      "verifyNote": "Bu yalnızca `argo_rollouts_events` günlük akışını kontrol eder. Yukarıdaki isteğe bağlı adımdaki denetleyici metriklerini kontrol etmez."
+    },
+    "argoWorkflows": {
+      "tagline": "Argo Workflows'tan iş akışı sayıları, süreleri ve kuyruk derinliği.",
+      "metricsTitle": "Denetleyici metriklerini düz HTTP üzerinden sunun",
+      "metricsDesc": "Argo Workflows denetleyicisi metrikleri varsayılan olarak TLS üzerinden sunar ve toplayıcının scrape işlemi onun sertifikasını kabul etmez. Bu, `argo` ad alanında 9090 portunda `secure: false` ile metrikleri etkinleştirir. kubectl komutu, önceden ayarladığınız herhangi bir `metricsConfig` değerinin yerine geçer, bu nedenle önce kendi değerlerinizi içine birleştirin. ConfigMap'te (Helm kurulumlarında olduğu gibi) zaten bir `config` anahtarı varsa, `metricsConfig` öğesini bu anahtarın içine ekleyin (veya Helm değerlerini kullanın): denetleyici, `config` ile diğer anahtarları karıştıran bir ConfigMap'i reddeder. **Metrikler daha sonra küme içinde şifrelenmeden dolaşır.**",
+      "kubectlLabel": "kubectl",
+      "helmLabel": "Helm değerleri",
+      "helmNote": "Bunları values dosyanıza koyun ve `helm upgrade` komutunu her zamanki bayraklarınızla çalıştırın. Değerler scrape ek açıklamalarını içerir, çünkü Helm Deployment'ı sürüm adına göre adlandırır: sonraki adımın komutunu atlayın.",
+      "verifyTitle": "OpenObserve'da metrikleri doğrulayın",
+      "verifyDesc": "Herhangi bir iş akışı gönderin. Aşağıdaki kontrol, adı `argo_workflows_` içeren bir metrik akışı olduğunda yeşile döner; örneğin `argo_workflows_total_count` (aşamaya göre iş akışları) ve `argo_workflows_queue_depth_gauge`. İş akışı belirtimlerinde tanımlanan özel metrikler de aynı şekilde, kendi adlarıyla gelir.",
+      "verifyNote": "Metrikler yalnızca bu scrape'ten gelir. İş akışı izleri ve denetleyicinin OTLP push'u sunulmaz. Kontrol, bu metni içeren herhangi bir akışta geçer ve toplayıcının kendisini kapsamaz."
+    },
+    "fluxcd": {
+      "tagline": "Flux CD'den uzlaştırma olayları ve denetleyici metrikleri.",
+      "secretTitle": "OpenObserve adresini ve token'ı bir Secret içinde saklayın",
+      "secretDesc": "Bunu Flux'u çalıştıran kümede çalıştırın. Bildirim denetleyicisinin erişebileceği bir HTTPS adresi kullanın. Secret, akış adresini ve bir `Authorization` başlık satırını tutar; böylece token Provider'ın dışında kalır. Flux olayları `flux_events` günlükler akışına düşer.",
+      "providerTitle": "Flux olaylarını OpenObserve'a gönderin",
+      "providerDesc": "`generic` türünde bir `Provider`, her olayı o adrese tek bir JSON nesnesi olarak gönderir. `eventSeverity: info` içeren bir `Alert`, aşağıdaki Flux türleri için başarı ve başarısızlık dahil her uzlaştırma olayını gönderir. Flux 2.10 veya üstünü gerektirir.",
+      "providerNote": "Bir Alert yalnızca kendi namespace'indeki nesnelerle eşleşir ve `name: '*'` o namespace'teki o türden her nesne anlamına gelir. Diğer namespace'lerdeki nesneler için `namespace` içeren bir girdi ekleyin; Flux `--no-cross-namespace-refs` ile çalışıyorsa her namespace'in kendi Alert, Provider ve Secret'ına ihtiyacı vardır. Flux olayları hız sınırlar: varsayılan olarak aynı olayın (aynı nesne, mesaj ve meta veriler) tekrarını beş dakika boyunca atar.",
+      "verifyDesc": "Flux'un bir şeyi uzlaştırmasını sağlayın (`flux reconcile source git flux-system` veya izlenen bir depoya push yapın). Aşağıdaki kontrol, `flux_events` günlükler akışına bir olay düştüğünde yeşile döner.",
+      "verifyNote": "Bu yalnızca `flux_events` günlükler akışını kontrol eder, denetleyici metriklerini değil. Denetleyici metriklerinin adları `gotk_reconcile_duration_seconds_bucket` ve `controller_runtime_reconcile_errors_total` gibidir. `gotk_resource_info` kube-state-metrics gerektirir; aşağıdaki Flux izleme kılavuzu nasıl kurulacağını gösterir.",
+      "monitoringGuideLink": "Flux izleme kılavuzu",
+      "fixTitle": "Provider'ı ve denetleyici günlüğünü kontrol edin",
+      "fixBody": "Bunları kümede çalıştırın. Bildirim denetleyicisi, başarısız her teslimat için bir failed to send notification satırı günlüğe yazar.",
+      "troubleNoEventsQ": "`flux_events` akışı görünmüyor",
+      "troubleNoEventsA": "Flux bir olayı yalnızca bir nesne uzlaştığında ve yalnızca Alert'in seçtiği nesneler için gönderir (siz `namespace` ayarlamadıkça kendi namespace'i). Bir uzlaştırma tetikleyin, ardından bildirim denetleyicisi günlüğünde `failed to send notification` ifadesini kontrol edin.",
+      "troubleApiQ": "kubectl apply, v1 sürümünde Provider veya Alert türü için eşleşme olmadığını söylüyor",
+      "troubleApiA": "Flux sürümünüz, Provider ve Alert için `notification.toolkit.fluxcd.io/v1` sunan ilk sürüm olan 2.10'dan eski. Flux'u yükseltin.",
+      "troubleKindQ": "kubectl apply, eventSources altındaki bir türü reddediyor",
+      "troubleKindA": "Flux sürümünüz bu türü henüz bilmiyor. `ExternalArtifact` ve `ArtifactGenerator` en yenileridir; Flux sürümünüzün listelemediği girdileri silin ve yeniden uygulayın.",
+      "troubleAuthQ": "Denetleyici günlüğü 401 durum kodunu gösteriyor",
+      "troubleAuthA": "Secret'in `headers` anahtarı yanlış veya iptal edilmiş bir token taşıyor. Secret'i, token seçicide seçilen token ile yeniden uygulayın."
+    },
+    "tekton": {
+      "tagline": "Tekton'dan PipelineRun ve TaskRun süreleri ve sayıları.",
+      "verifyTitle": "OpenObserve'da metrikleri doğrulayın",
+      "verifyDesc": "Herhangi bir PipelineRun veya TaskRun çalıştırın. Aşağıdaki kontrol, adı `tekton_pipelines_controller_` içeren bir metrik akışı olduğunda yeşile döner; örneğin `pipelinerun_total`, `pipelinerun_duration_seconds`, `pipelinerun_taskrun_duration_seconds`, `taskrun_total`, `taskrun_duration_seconds`, `running_pipelineruns`, `running_taskruns` ve `taskruns_pod_latency_milliseconds`. Histogramlar `_bucket`, `_sum` ve `_count` ekler.",
+      "verifyNote": "Tekton v1.10.0'dan itibaren iş kuyruğu ve Go çalışma zamanı metrikleri `kn_workqueue_*` ve `go_*` olarak adlandırılır, dolayısıyla bu önek altında değildirler. Denetleyici izleri ve CloudEvents sunulmaz. Kontrol, bu metni içeren herhangi bir akışta geçer."
+    },
+    "ansible": {
+      "tagline": "Ansible'dan playbook çalıştırma izleri, görev ve ana bilgisayar başına bir span.",
+      "quickInstallTitle": "Betikle yükleyin",
+      "quickInstallDesc": "Bunu `ansible-playbook` komutunu çalıştıran makinede, playbook'larınızı çalıştırdığınız dizinden, normal kullanıcınız olarak (`sudo` olmadan) çalıştırın. ansible-core 2.13 veya üstünü gerektirir; pip, pipx veya bir sanal ortamla yüklenmiş olmalıdır. Önce anahtarı OpenObserve'a karşı kontrol eder, ardından OpenTelemetry paketlerini ve eksiklerse `community.general` paketini yükler, callback'i Ansible'ın orada okuduğu `ansible.cfg` dosyasında (veya `~/.ansible.cfg`; özgün dosya yedeklenir) etkinleştirir ve `[callback_opentelemetry]` altında `otel_service_name` ile protokolü ayarlar, orada ayarladığınız değerleri değiştirir, uç noktayı ve anahtarı `~/.config/openobserve/ansible.env` içine kaydeder, zsh veya bash başlangıç dosyanıza bunu yükleyen bir satır ekler ve `localhost` üzerinde bir test playbook'u çalıştırır. Ansible yazamadığınız bir dosyayı okuyorsa yükleyici durur: `--config PATH` ekleyin ve `ANSIBLE_CONFIG` değişkenini bu yola ayarlayın. Yalnızca güvendiğiniz bir projede çalıştırın: test çalıştırması o projenin `ansible.cfg` dosyasını ve eklentilerini kullanır.",
+      "quickInstallNote": "Anahtar yükleyicinin komut satırında olduğundan, çalışırken `ps` ve kabuk geçmişiniz onu gösterir. Görev bağımsız değişkenleri, sonuçlar ve başarısız bir görevin hata metni gönderilir: `ansible.cfg` içindeki `[callback_opentelemetry]` altında `hide_task_arguments = true` ve `disable_logs = true` bağımsız değişkenleri ve sonuç olaylarını atar, ancak bu hata metnini atmaz.",
+      "loadEnvTitle": "Kimlik bilgilerini kabuğunuza yükleyin",
+      "loadEnvDesc": "Yeni bir kabuk açın veya bu satırı mevcut kabukta çalıştırın; böylece playbook çalıştırmalarınız iz gönderir. O kabuktan başlatılan her süreç daha sonra anahtarı devralır. Bir betik veya cron işi bunu kendisi çalıştırmalıdır. CI'da kurulum komutuna başlangıç dosyasını atlamak için `--no-profile` ekleyin ve bu satırı işte playbook'lardan önce çalıştırın.",
+      "installTitle": "OpenTelemetry kitaplıklarını ve koleksiyonu yükleyin",
+      "installDesc": "Bunları `ansible-playbook` komutunu çalıştıran Python ortamında çalıştırın. `community.general.opentelemetry` eklentisi hem gRPC hem de HTTP dışa aktarıcısını içe aktarır, bu nedenle bu kart HTTP üzerinden gönderse bile `opentelemetry-exporter-otlp` paketine ihtiyaç duyar. `community.general` 9.0.0 veya üstünü gerektirir; bu, HTTP protokolü ayarını ekleyen sürümdür. En son sürüm ansible-core 2.19 veya üstünü gerektirir; daha eski bir ansible-core'da 2.18 için `'community.general<14.0.0'` gibi daha eski bir sürüm yükleyin (kabuk `<` karakterini okumasın diye tırnak içinde). Koleksiyon zaten daha eski bir sürümde yüklüyse `--upgrade` ekleyin.",
+      "configureTitle": "`ansible.cfg` içinde callback'i açın",
+      "configureDesc": "Bunu, `ansible-playbook` komutunu çalıştırdığınız dizinde `ansible.cfg` olarak veya `ANSIBLE_CONFIG` değişkeninin işaret ettiği dosyada kaydedin. `callbacks_enabled` zaten eklentileri listeliyorsa, `community.general.opentelemetry` öğesini virgülle ayrılmış listeye ekleyin. Protokol satırı gereklidir çünkü eklenti varsayılan olarak gRPC kullanır. Bunu yalnızca bu anahtar veya `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` ayarlar: genel `OTEL_EXPORTER_OTLP_PROTOCOL` yok sayılır.",
+      "configureNote": "Görev bağımsız değişkenleri ve görev sonuçları OpenObserve'a gönderilir. `[callback_opentelemetry]` altında `hide_task_arguments = true` bağımsız değişkenleri atar ve `disable_logs = true` sonuç olaylarını atar. Görev adları, modüller, ana bilgisayarlar, durumlar ve dönüş kodları yine de gönderilir ve başarısız bir görev yine de hata mesajını, stderr'i ve istisna ayrıntılarını taşıyabilir. `no_log: true` içeren bir görevde bağımsız değişkenler ve sonuç her iki durumda da gizlenir.",
+      "environmentTitle": "Uç noktayı ve başlıkları ayarlayın",
+      "environmentDesc": "`ansible.cfg` başlıkları tutamaz, bu nedenle bu değişkenleri `ansible-playbook` komutunun çalıştığı yerde ayarlayın. CI'da başlığı bir gizli değerde, uç noktayı ise bir değişkende tutun. OpenTelemetry Python SDK bunları okur ve her çalıştırmayı `ansible` izler akışına gönderir. `Basic` sonrasındaki değer boşlukla değil `%20` ile ayrılır.",
+      "environmentNote": "Başlık, token'ınızı taşır. Bunu bir depoya commit etmeyin.",
+      "verifyDesc": "Herhangi bir playbook çalıştırın; örneğin `localhost` üzerinde `command: echo hi` görevi olan bir playbook. Yükleyicinin kendi test çalıştırması `test.yml` adlı bir izdir. Her çalıştırma, `ansible` izler akışında bir iz olur. Playbook span'ı playbook dosyasının adını alır; görev ve ana bilgisayar başına, görevin adını alan bir alt span bulunur. `ansible.task.*` öznitelikleri `ansible_task_*` alanları olarak gelir ve görev sonucu bir span olayıdır. Aşağıdaki kontrol, belirli bir çalıştırmada değil, o akışa herhangi bir span düştüğünde yeşile döner ve yalnızca son on dakika içinde başlamış span'ları sayar; bu nedenle daha uzun süren bir playbook kontrolü bekletebilir. Playbook'larınızın, ana bilgisayarlarınızın veya görevlerinizin kapsandığını kontrol etmez.",
+      "verifyNote": "Span'lar çalıştırma sona erdiğinde gönderilir. Sona ermeden önce sonlandırılan veya kesilen bir çalıştırma hiçbir şey göndermez; başarısız bir görevi olan bir çalıştırma ise izini yine de gönderir ve `ignore_errors` olmadan başarısız olan görevin span'ı hata olarak işaretlenir.",
+      "fixTitle": "Koleksiyonu ve callback'i kontrol edin",
+      "fixBody": "`community.general` sürümünün 9.0.0 veya üstü olduğunu ve callback'in Ansible'ın okuduğu ayarlarda göründüğünü doğrulayın.",
+      "troubleNoTracesQ": "Playbook'lar çalışıyor ancak hiçbir iz gelmiyor",
+      "troubleNoTracesA": "`ansible-playbook` çıktısının başını okuyun. `community.general.opentelemetry` callback'inin yüklenemediğine dair bir uyarı, genellikle Ansible'ı çalıştıran Python ortamında OpenTelemetry paketlerinin eksik olduğu anlamına gelir; playbook yine de çalışır. `callbacks_enabled` öğesinin eklentiyi listelediğini ve çalıştırmanın sonlandırılmak yerine sonuna ulaştığını kontrol edin.",
+      "troubleCfgQ": "Ansible, ansible.cfg dosyasını okumuyor",
+      "troubleCfgA": "Ansible, herkesin yazabildiği bir dizindeki `ansible.cfg` dosyasını yok sayar ve bu konuda uyarır. Dizini yalnızca sahibinin yazabileceği hale getirin veya `ANSIBLE_CONFIG` değişkenini dosyanın yoluna ayarlayın.",
+      "troubleAuthQ": "Çalıştırma, bir dışa aktarma hatasıyla sona erer",
+      "troubleAuthA": "`code: 401` içeren bir `Failed to export` satırı, başlığın veya uç noktanın reddedildiği anlamına gelir. `OTEL_EXPORTER_OTLP_TRACES_HEADERS` değerinin `Authorization=Basic%20` ve ardından token'ı içerdiğini, uç noktanın da `/v1/traces` ile bittiğini kontrol edin.",
+      "uninstallLabel": "Ansible kurulumunu kaldır",
+      "uninstallDesc": "Kurulum betiğini çalıştırdığınız dizinden, aynı kullanıcı olarak çalıştırın ve varsa kurulumu yaptığınız `--config PATH` seçeneğini ekleyin. `ansible.cfg` dosyasından callback'i ve `[callback_opentelemetry]` altındaki iki anahtarı (bunları kendiniz ayarlamış olsanız bile), kimlik bilgileri dosyasını ve başlangıç dosyası satırını kaldırır; düzenlediği her dosyayı yedekler. OpenTelemetry paketleri ve `community.general` kurulu kalır; hâlihazırda açık olan bir kabuk değişkenleri korur. Başka hiçbir şey kullanmıyorsa OpenObserve'daki veri alımı token'ını iptal edin."
+    },
+    "terraform": {
+      "tagline": "CI işinizdeki Terraform çalıştırmalarından plan ve apply olaylarını gönderin.",
+      "quickInstallTitle": "Sarmalayıcıyı betikle kur",
+      "quickInstallDesc": "Terraform'u çalıştıran ve olaylarını `terraform` günlükleri akışına gönderen bir sarmalayıcı olan `o2-terraform`'u kurar. Önce anahtarı OpenObserve'a karşı kontrol eder, ardından sarmalayıcıyı `~/.local/bin` dizinine (root olarak `/usr/local/bin`), URL'yi ve anahtarı da `~/.config/openobserve/terraform.env` dosyasına (mod 600) yazar. `terraform` ile `curl` veya `wget` gerektirir; root gerekmez.",
+      "workstationLabel": "İş istasyonu",
+      "workstationNote": "Terraform'u çalıştıran kullanıcı olarak çalıştırın. Anahtar kurulum betiğinin komut satırında yer aldığından, çalıştığı sırada `ps` ve kabuk geçmişinizde görünür. Bin dizini PATH'inizde değilse kurulum betiği bunu bildirir.",
+      "ciLabel": "CI",
+      "ciNote": "`wget` bulunan ancak `curl` bulunmayan `hashicorp/terraform` imajı için. `{url}` değerini `OPENOBSERVE_URL` CI gizli değeri, token'ı da `OPENOBSERVE_AUTH` olarak saklayın ve her ikisini de bu adlarla değişken olarak işe aktarın. Bunu imaj oluştururken değil, işin içinde çalıştırın; aksi halde token imajda saklanır. Kurulum betiği ayrıca anahtarı `~/.config/openobserve/terraform.env` dosyasına kaydeder: işler arasında ana dizinini koruyan bir runner'da, işin sonunda bu dosyayı silin. Kurulum betiği anahtarı bağımsız değişken olarak alır; bu nedenle çalışırken kendi komut satırında, `curl` yoksa kontrol ve yükleme sırasında `wget`'in komut satırında da yer alır. Konteynerdeki diğer süreçler her ikisini de görebilir ve BusyBox `wget` yönlendirmede başlığı yeniden gönderir; `wget` ile ilgili kısımdan kaçınmak için imaja `curl` ekleyin. Çatallardan gelen pull request'ler gizli değer almaz, bu nedenle kurulum betiği orada durur.",
+      "useTitle": "Terraform'u sarmalayıcı üzerinden çalıştır",
+      "useDesc": "`terraform` komutunu çalıştırdığınız her yerde, aynı bağımsız değişkenlerle `o2-terraform` kullanın; örneğin CI'da `o2-terraform apply -auto-approve`. `plan`, `apply`, `destroy` ve `refresh` için her olay başına okunabilir bir satır yazdırır ve çalıştırma sona erdiğinde, başarısız olduğunda da olayları gönderir. `init` gibi diğer komutlar değişmeden çalışır ve hiçbir şey göndermez; çıkış kodu Terraform'un çıkış kodudur. `apply` burada olduğu gibi kaydedilmiş bir plana veya `-auto-approve` seçeneğine ihtiyaç duyar; `destroy` ise `-auto-approve` gerektirir. Kaydedilmiş `tfplan` planı hassas değerleri açık metin olarak tutabilir; bu yüzden onu artefaktların dışında tutun.",
+      "runTitle": "Terraform'u JSON çıktısıyla çalıştır ve sakla",
+      "runDesc": "Bunu `terraform init` komutundan sonra CI işinizde veya kabuğunuzda çalıştırın. `-json` her satırda bir JSON olayı yazdırır ve istemleri kapatır; bu yüzden her değişkeni sağlayın. `tee` her çalıştırmayı bir dosyaya kaydeder. `apply -json` burada olduğu gibi kaydedilmiş bir plana veya `-auto-approve` seçeneğine ihtiyaç duyar: sormadan uygular; bu nedenle işlem hattınızın zaten çalıştırdığı komutlara `-json` ve `tee` ekleyin. Kaydedilmiş `tfplan` planı hassas değerleri açık metin olarak tutabilir; bu yüzden onu artefaktların dışında tutun. Bu, Terraform'un kendi işinizde yürütüldüğü çalıştırmaları kapsar. HCP Terraform veya Terraform Enterprise (`cloud` arka ucu) tarafından yürütülen çalıştırmalar kapsanmaz.",
+      "shipTitle": "Dosyaları, çalıştırma başarısız olduğunda da OpenObserve'a gönderin",
+      "shipDesc": "Bunu Terraform'dan sonra, başarılı olsun ya da olmasın çalıştırın. Her `terraform-*.jsonl` dosyasını satırla ayrılmış JSON olarak gönderir ve her satır `terraform` günlükleri akışında bir kayıt olur. GitHub Actions'ta bunu `if: always()` içeren bir adım olarak ekleyin; aksi halde başarısız bir çalıştırma hiçbir zaman gönderilmez. Temiz bir çalışma alanında çalıştırın: eski `terraform-*.jsonl` dosyaları yeniden gönderilir.",
+      "shipNote": "Olaylar kaynak adreslerini ve eylemlerini, kaynak kimliklerini, provisioner çıktısını, hassas olarak işaretlenmemiş çıktıların değerlerini ve yapılandırmanızdan alıntı yapabilen tanılama bilgilerini içerir. Bir `planned_change`, öznitelik değerlerini değil, kaynak adresini ve eylemi taşır. Hassas çıktılar değerleri olmadan gönderilir. Terraform bir apply sonrasında durumunu kaydedemezse tüm durumu çıktısına yazdırır ve bu da gönderilir.",
+      "shellLabel": "Kabuk",
+      "githubNote": "Bu adımı aynı işteki Terraform adımlarından sonra, dosyaları kaydettikleri dizinde ekleyin. Token'ı, bir sonraki adımın oluşturduğu `{secret}` depo gizli değerinden okur.",
+      "secretTitle": "GitHub Actions: token'ı gizli değer olarak saklayın",
+      "secretDesc": "Bunu GitHub CLI ile deponun bir klonunda çalıştırın. Token'ı `OPENOBSERVE_TOKEN` depo gizli değeri olarak saklar; böylece iş akışı dosyası token'ı hiçbir zaman içermez.",
+      "secretNote": "Çatallardan gelen pull request'ler gizli değer almaz; bu nedenle yükleme orada başarısız olur.",
+      "verifyDesc": "Terraform'u çalıştırın ve çıktısını gönderin. `type` alanı olan bir kayıt `terraform` günlükleri akışına düştüğünde aşağıdaki kontrol yeşile döner. Her kayıt `type` (örneğin `planned_change`, `change_summary`, `apply_complete`, `apply_errored` veya `diagnostic`), `_level`, `_message` ve `_module` alanlarını taşır; `_timestamp` ise Terraform'un olaya verdiği zamandır. HCP Terraform veya Terraform Enterprise üzerindeki çalıştırmaları kontrol etmez.",
+      "verifyNote": "Hataları bulmak için akışta `type = 'apply_errored'` araması yapın veya hata mesajlarını okumak için `_level = 'error'` araması yapın.",
+      "troubleNoDataQ": "`terraform` içinde kayıt yok",
+      "troubleNoDataA": "`o2-terraform` ile, çalıştırmadan sonra yazdırdığı `OpenObserve stream terraform` satırını okuyun: buradaki bir uyarı neyin yanlış gittiğini söyler. Manuel kurulumda `curl` komutunu elle çalıştırın ve yanıtını okuyun: `successful` ve `failed`, kabul edilen ve reddedilen satırları sayar. 401, token'ın yanlış olduğu veya GitHub gizli değerinin boş olduğu anlamına gelir. GitHub Actions'ta adımın `if: always()` içermesi gerekir ve çatallardan gelen bir pull request gizli değer almaz. Dosyalar boşsa her Terraform komutunun `-json` ile çalıştırıldığını kontrol edin.",
+      "troubleFieldsQ": "Alan adları Terraform'unkinden farklı",
+      "troubleFieldsA": "OpenObserve, `{'@'}level`, `{'@'}message` ve `{'@'}module` alanlarını `_level`, `_message` ve `_module` olarak; `{'@'}timestamp` alanını da `_timestamp` olarak değiştirir. İç içe nesneler alt çizgiyle düzleştirilir; bu nedenle `changes.add`, `changes_add` olur ve `diagnostic.summary`, `diagnostic_summary` olur.",
+      "uninstallLabel": "Terraform sarmalayıcısını kaldır",
+      "uninstallDesc": "`o2-terraform` ve `terraform.env` dosyalarını yalnızca kurulum betiği bunları yazdıysa kaldırır. Terraform, yedekler ve OpenObserve'da zaten bulunan veriler kalır. Başka hiçbir şey kullanmıyorsa OpenObserve'daki veri alımı token'ını iptal edin."
+    }
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8525,10 @@
       "keepDraft": "Taslağı sakla",
       "addPanelDot": "Panel ekle · kaydedilmemiş taslak",
       "panelDot": "Bu tarayıcıda kaydedilmemiş değişiklikler var",
-      "panelActionsDot": "Panel işlemleri · kaydedilmemiş taslak",
+      "panelActionsDot": "{title} için işlemler · kaydedilmemiş taslak",
       "keepFailed": "Bu tarayıcının depolama alanı dolu veya kullanılamıyor olduğundan taslak saklanamadı. Paneli kaydedin veya değişikliklerinizi atın.",
-      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin."
+      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin.",
+      "tabMissingOnSave": "Bu sekme artık gösterge panosunda mevcut değil. Başka bir sekme seçip tekrar deneyin."
     },
     "sortByClear": "Sıralamayı temizle",
     "sortByAsc": "Artan sırala",
@@ -10102,7 +10411,9 @@
       "exitAnnotationsMode": "Açıklama Modundan Çık",
       "addAnnotations": "Açıklama Ekle",
       "dependentAdhocVariableWarning": "Bazı dinamik değişkenler uygulanmadı çünkü alan sorgunun akışında mevcut değil. Bu paneli oluşturmak için çalıştırılan değişkenler ve sorguların tüm ayrıntılarını görmek için Sorgu Denetçisi'ni açın.",
-      "refreshCacheReload": "Önbelleği Yenile ve Yeniden Yükle",
+      "refreshCacheReload": "Önbelleği yenile ve yeniden yükle",
+      "editPanel": "Paneli düzenle",
+      "actionsFor": "{title} için işlemler",
       "exploreCreateAlert": "Uyarı oluştur",
       "exploreAddToDashboard": "Gösterge panosuna ekle",
       "redirectingToLogs": "Günlük sayfasına yönlendiriliyor",
@@ -10725,14 +11036,14 @@
     "refreshPanel": "Paneli Yenile",
     "refreshToApplyVariables": "En son değişken değişikliklerini uygulamak için yenileyin",
     "refresh": "Yenile",
-    "editLayout": "Düzeni Düzenle",
+    "editLayout": "Düzeni düzenle",
     "duplicate": "Çoğalt",
-    "deletePanel": "Paneli Sil",
-    "queryInspector": "Sorgu Denetçisi",
+    "deletePanel": "Paneli sil",
+    "queryInspector": "Sorgu denetçisi",
     "downloadAsCSV": "CSV olarak indir",
     "downloadAsJSON": "JSON olarak indir",
-    "goToLogs": "Günlüklere Git",
-    "moveToAnotherTab": "Başka Sekmeye Taşı",
+    "goToLogs": "Günlüklere git",
+    "moveToAnotherTab": "Başka bir sekmeye taşı",
     "deletePanelTitle": "Paneli Sil",
     "deletePanelMessage": "{name} panelini silmek istediğinizden emin misiniz?",
     "movePanelTitle": "Paneli Başka Bir Sekmeye Taşı",
@@ -10953,8 +11264,7 @@
       "openAlert": "Uyarıyı aç",
       "creditsUsedUp": "Yapay zeka kredileri tükendi, bu nedenle hiçbir şey gönderilmedi",
       "firstRun": {
-        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin",
-        "note": "Ana Sayfa, bir hizmet veri gönderdiğinde kendiliğinden dolar: Şimdi ve uyarı olmayan Sorunlar. Bunu oluşturmak yapay zeka gerektirmez."
+        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11528,22 @@
     "capabilities": {
       "query": {
         "title": "Sorgu yaz",
-        "description": "Günlükler, izler, RUM için SQL veya metrikler için PromQL.",
+        "description": "Günlükler, izler veya metrikler için SQL ya da PromQL.",
         "prompt": "Bir sorgu yazmama yardım et"
       },
       "incident": {
         "title": "Sorunları araştır",
-        "description": "Günlükler, izler ve uyarılar arasında kök neden analizi — ör. \"gateway-5xx neden tetiklendi?\"",
+        "description": "Günlükler ve izler genelinde kök neden uyarıları.",
         "prompt": "Bir vakayı araştırmama yardım et"
       },
       "dashboard": {
         "title": "Gösterge panosu oluştur",
-        "description": "Bir konudan — örn. “K8s düğüm durumu: CPU, bellek, yeniden başlatmalar”. Ayrıca paneller oluşturur.",
+        "description": "Bir konudan gösterge panoları ve paneller.",
         "prompt": "Bir gösterge panosu veya panel oluşturmama yardım et"
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Eşik veya zamanlanmış uyarılar ve alım zamanı VRL işlem hatları.",
+        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },
@@ -11785,7 +12095,7 @@
       }
     },
     "dismiss": {
-      "button": "Yoksay…",
+      "button": "Yoksay",
       "title": "{alert} için bulguyu yoksay",
       "alertFallback": "bu uyarı",
       "scopeUntil": "{org} içindeki herkes için {date} tarihine kadar gizlenir, ardından hâlâ başarısız olursa yeniden gösterilir. Adınız ve gerekçenizle kaydedilir. Yoksayılanlar bölümünden geri alabilirsiniz.",
@@ -12615,7 +12925,11 @@
       "nameUnsupportedChars": "Uyarı adları boşluk veya : # ? ' \" % & / içeremez.",
       "linkUrlUnsupportedScheme": "Desteklenmeyen URL şeması \"{scheme}\". http, https veya mailto kullanın — göreli bir yol ya da {'{'}değişken{'}'} de çalışır.",
       "linkUrlInvalid": "Bağlantı \"{label}\": {reason}",
-      "linkUrlNotAUrl": "Geçerli bir URL girin — örneğin https://example.com/runbook, /web/logs gibi bir yol veya bir {'{'}değişken{'}'}."
+      "linkUrlNotAUrl": "Geçerli bir URL girin — örneğin https://example.com/runbook, /web/logs gibi bir yol veya bir {'{'}değişken{'}'}.",
+      "runbookUrlScheme": "Runbook bağlantısı http:// veya https:// ile başlamalı",
+      "runbookUrlHost": "Runbook bağlantısında ana bilgisayar yok",
+      "runbookUrlWhitespace": "Runbook bağlantısı boşluk içeremez",
+      "runbookUrlTooLong": "Runbook bağlantısı 2048 karakterden uzun"
     },
     "header": "Uyarılar",
     "subtitle": "Uyarı kuralları ve bildirim kanalları",
@@ -12958,6 +13272,8 @@
       "loadingCorrelatedTraces": "İlişkili izler yükleniyor...",
       "disambiguationChangedMessage": "Bu vaka oluşturulduktan sonra hizmet keşfi yapılandırması (belirsizlik giderme alanları) değiştirildi.",
       "noActivityYet": "Henüz etkinlik yok",
+      "noActiveDescription": "Bu kuruluştaki tüm vakalar çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
+      "noActiveLoadedDescription": "En son {count} vakanın tümü çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
       "eventsAndCommentsAppearHere": "Olaylar ve yorumlar burada görünecek",
       "scrollToTop": "En üste kaydır",
       "scrollToBottom": "En alta kaydır",
@@ -13077,9 +13393,9 @@
       "rawPayloadError": "Bu uyarı için ham veri yüklenemedi",
       "externalSourceTooltip": "Harici uyarı kaynakları tarafından tetiklendi",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Boyutlar",
-      "correlatedBySemanticGroups": "Boyutlar",
-      "correlatedByAlertId": "Uyarı ID",
+      "correlatedByServiceDiscovery": "Aynı hizmet",
+      "correlatedBySemanticGroups": "Ortak etiketler",
+      "correlatedByAlertId": "Aynı uyarı",
       "errorLoading": "Vakalar yüklenemedi",
       "statusUpdated": "Vaka durumu güncellendi",
       "statusUpdateFailed": "Vaka durumu güncellenemedi",
@@ -13294,7 +13610,7 @@
         "toolsets": "{count} araç seti | {count} araç seti",
         "contextPastCause": "Geçmiş neden",
         "contextSkill": "Beceri",
-        "contextToolset": "Yapay Zeka Araç Seti",
+        "contextToolset": "@:{'brand.autobot'} Araç Seti",
         "leadsNotEvidence": "İpuçları, kanıt değil",
         "working": "Çalışıyor. Şimdi gönderilen mesajlar bu turdan sonra okunur.",
         "resumableNote": "Bu çalıştırma bitmeden durdu. Çalıştırmayı sürdür, son tamamlanan adımdan devam eder.",
@@ -13443,7 +13759,14 @@
         "justNow": "az önce",
         "minuteAgo": "{count} dakika önce | {count} dakika önce",
         "hourAgo": "{count} saat önce | {count} saat önce",
-        "dayAgo": "{count} gün önce | {count} gün önce"
+        "dayAgo": "{count} gün önce | {count} gün önce",
+        "runSteps": "{badge} · {count} adım | {badge} · {count} adım",
+        "runAnalyzed": "Vaka analiz edildi",
+        "runAnalyzedAgain": "Vaka yeniden analiz edildi",
+        "runAnalyzing": "Vaka analiz ediliyor",
+        "runReplaced": "Daha yeni bir analizle değiştirildi",
+        "showSteps": "Adımları göster",
+        "hideSteps": "Adımları gizle"
       },
       "byAssistant": "Vaka analizi · {product} tarafından",
       "rcaLight": {
@@ -13611,7 +13934,7 @@
         "noBlindSpots": "Yok. Ajan herhangi bir eksik bildirmedi.",
         "noBlindSpotsLive": "Henüz yok. Kontroller çalıştıkça eksikler burada görünür.",
         "fix": {
-          "connectToolset": "Yapay Zeka Araç Setini Bağla",
+          "connectToolset": "@:{'brand.autobot'} Araç Setini Bağla",
           "ingestData": "Veri al",
           "openPipeline": "İşlem hattını aç",
           "samplingRules": "Örnekleme kuralları",
@@ -13738,7 +14061,12 @@
       "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
       "linkedCase": "Bağlı vaka | {n} bağlı vaka",
       "linkedCaseUnavailable": "Vaka kullanılamıyor",
-      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı",
+      "correlatedByFinding": "AutoObserve bulgusu",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Akış türü",
+      "findingStreamName": "Akış adı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14428,6 +14756,9 @@
     "oncallTeamPlaceholder": "Sahiplik kurallarından yönlendir",
     "oncallTeamTooltip": "Bu uyarının çağrı yapacağı ekip. Normal durumda, ekip uyarının kimlik boyutlarına göre belirlenir; bu yüzden boş bırakın. Yalnızca bu boyutlar sahibi ifade edemediğinde bir ekip ayarlayın.",
     "oncallTeamNoTeams": "Henüz nöbetçi ekip yok. Nöbetçi Ekipler altında bir tane oluşturun.",
+    "runbook": "Runbook",
+    "runbookUrl": "Runbook URL'si",
+    "runbookUrlTooltip": "Bu uyarının açtığı her çağrıda gösterilir, böylece yanıtlayan doğrudan çözümden başlar.",
     "lockedTeamFallback": "Kilitli ekip",
     "oncallTeamAtFireTime": "Sahiplikten",
     "oncallTeamFromRules": "Bu uyarıda herhangi bir ekip ayarlanmamış; bu nedenle sorumlu, tetiklenen satırın kimlik boyutlarından belirlenir. Bunlar, tetiklenene kadar bilinmez.",
@@ -15398,7 +15729,12 @@
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
       "open": "Security'de düzenle"
-    }
+    },
+    "noAlertsThisFolder": "Bu klasörde uyarı yok",
+    "noAlertsThisFolderDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı eklemek için filtreyi temizleyin.",
+    "noAlertsThisFolderAddDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı ekleyin.",
+    "searchAllFoldersAction": "Tüm klasörlerde ara",
+    "tileNoAlerts": "Burada sayılacak uyarı yok"
   },
   "alert_dependencies": {
     "actionOpen": "Aç",
@@ -19120,7 +19456,7 @@
     "drillDownShowSpans": "Span'leri göster"
   },
   "aiToolset": {
-    "header": "Yapay Zeka Araç Setleri",
+    "header": "@:{'brand.autobot'} Araç Setleri",
     "name": "İsim",
     "nameRequired": "İsim zorunludur",
     "nameInvalid": "Küçük harfler, rakamlar ve tek tire kullanın; başta veya sonda olmasın (örn. search-prod)",
@@ -19246,7 +19582,7 @@
     "regionOnly": "Yalnızca bu bölge",
     "regionOnlyHint": "Bu araç setini diğer bölgelere kopyalamayın veya onların değişikliklerini buna almayın",
     "resync": "Yapay zeka ayarlarını yeniden eşitle",
-    "resyncMessage": "Bu kuruluşun yapay zeka araç setleri ve son silmeler diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
+    "resyncMessage": "Bu kuruluşun @:{'brand.autobot'} araç setleri ve son silmeler diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
     "resynced": "Diğer bölgelere {count} güncelleme gönderildi",
     "resyncFailed": "Yapay zeka ayarları yeniden eşitlenemedi",
     "skillContent": "Beceri tanımı (Markdown)",
@@ -22762,7 +23098,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * sorgusu görselleştirme için desteklenmiyor.",
-      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin."
+      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",
+      "histogramQueryUnavailable": "Bu grafik henüz eklenemiyor. Günlükler'e geçin, aramayı çalıştırın ve ardından Görselleştir'den ekleyin."
     },
     "buildQueryPage": {
       "validationErrors": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",
@@ -25113,8 +25450,8 @@
       "scoreConfigs": "Çevrimiçi Değerlendirmeler - Puan Yapılandırmaları",
       "actions": "Eylemler",
       "llmProviders": "LLM Sağlayıcıları",
-      "aiToolsets": "Yapay Zeka Araç Setleri",
-      "aiMemory": "AI Belleği",
+      "aiToolsets": "@:{'brand.autobot'} Araç Setleri",
+      "aiMemory": "@:{'brand.autobot'} Belleği",
       "orgManagement": "Kuruluş Yönetimi",
       "userManagement": "Kullanıcı Yönetimi",
       "rumErrors": "RUM - Hata Takibi",
@@ -29403,6 +29740,7 @@
     "firingHistory": "Son tetiklenmeler",
     "firingHistoryNone": "Daha önce tetiklenme yok",
     "neverAcknowledged": "Hiç onaylanmadı.",
+    "notAcknowledgedYet": "Henüz üstlenilmedi",
     "age": "Yaş",
     "openedAt": "Açılma",
     "timeline": "Zaman çizelgesi",
@@ -29559,7 +29897,6 @@
     "removeStep": "Adımı kaldır",
     "channels": "Kanallar",
     "policySaved": "Politika kaydedildi",
-    "verdictTitle": "@:{'brand.autobot'} kararı",
     "reportTitle": "@:{'brand.autobot'} bulguları",
     "l0P1Lead": "Hemen uyar.",
     "l0P1Desc": "Yapay zeka analizi paralel çalışır — kritik çağrılar asla geciktirilmez.",
@@ -29856,7 +30193,7 @@
     "bulkResolveConfirm": "{count} çağrı çözümlensin mi? Bu her kaydı kapatır ve eskalasyonu durdurur.",
     "bulkResolveTitle": "Seçili çağrıları çöz",
     "retry": "Yeniden dene",
-    "listTruncatedNoTotal": "İlk {count} gösteriliyor — daha fazlası var. Gerisini görmek için filtreleri daraltın.",
+    "listTruncatedNoTotal": "İlk {count} çağrı yüklendi — daha fazlası var. Kalanları görmek için filtreleri daraltın.",
     "liveRefreshPaused": "Satırlar seçiliyken canlı yenileme duraklatıldı.",
     "snooze15m": "15 dakika",
     "snooze30m": "30 dakika",
@@ -30370,7 +30707,7 @@
     "allSchedules": "Tüm çizelgeler",
     "section_ringing": "Çalıyor",
     "section_snoozed": "Ertelendi",
-    "section_handled": "Ele alındı",
+    "section_handled": "Üstlenildi",
     "section_resolved": "Çözüldü",
     "sectionHint_ringing": "kimse onaylamadı — bunlar hâlâ arıyor",
     "sectionHint_ringingRouted": "kimse üstlenmedi — bunlardan {count} tanesi hâlâ çağrı gönderiyor | kimse üstlenmedi — bunlardan {count} tanesi hâlâ çağrı gönderiyor",
@@ -30402,6 +30739,74 @@
     "rungLostTimes": "başarısız ×{count}",
     "routingDetails": "Yönlendirme detayları",
     "whatFired": "Tetiklenen uyarı",
+    "overviewAiRunning": "@:{'brand.autobot'} is investigating · started {ago} ago",
+    "overviewAiOff": "Bu çağrı için yapay zeka analizi yok",
+    "overviewConfidence": "{level} güven düzeyi",
+    "overviewEvidence": "Kanıt: {source}",
+    "overviewFalsePage": "Muhtemelen yanlış çağrı",
+    "overviewNextStep": "Sonraki adım",
+    "overviewFullReport": "Tam rapor",
+    "overviewRulePromql": "{stream} üzerinde değer {op} {value}",
+    "overviewRuleGroups": "{stream} içinde {condition}",
+    "overviewRuleGroupsPer": "{stream} içinde {per} başına {condition}",
+    "overviewRuleRows": "{stream} içinde {op} {value} ile eşleşen satır | {stream} içinde {op} {value} ile eşleşen satır",
+    "overviewRuleGeneric": "{stream} üzerinde {condition}",
+    "overviewEvery": "her {every}",
+    "overviewEveryOver": "her {every}, {over} aralığında",
+    "overviewOpenLogs": "Günlükler'de aç",
+    "overviewOpenMetrics": "Metrikler'de aç",
+    "overviewRunbook": "Runbook",
+    "overviewCopyRunbook": "Runbook bağlantısını kopyala",
+    "overviewAddRunbook": "Runbook ekle",
+    "overviewEditAlert": "Uyarıyı düzenle",
+    "overviewSqlQuery": "SQL sorgusu",
+    "overviewPromqlQuery": "PromQL sorgusu",
+    "overviewAlertGone": "Uyarı silindi",
+    "overviewNoise": "Son {count} tetiklenme: hiç üstlenilmedi · her zaman kendiliğinden temizlendi",
+    "overviewSeriesCrossed": "{total} seriden {crossed} tanesi {op} {value} değerini aştı",
+    "overviewSeriesRows": "Eşleşen satırlar",
+    "overviewSeriesGroupsMet": "Koşulu karşılayan gruplar",
+    "overviewSeriesWorst": "{expr} · en kötü grup",
+    "overviewNoRows": "{window} eşleşen satır yok",
+    "overviewNoRowsLastMatch": "{window} eşleşen satır yok · son eşleşme {when}",
+    "overviewNoSeries": "{window} veri yok",
+    "overviewTuneAlert": "Uyarıyı ayarla",
+    "overviewLastTime": "En son tetiklendiği zaman",
+    "overviewOpenThatPage": "O çağrıyı aç",
+    "overviewAllCauses": "Geçmişteki tüm nedenler",
+    "overviewMore": "Daha fazla",
+    "overviewLess": "Daha az",
+    "recordedNobodyPaged": "Kaydedildi · kimseye çağrı gönderilmedi",
+    "statOpenFor": "Açık kalma süresi",
+    "routingShowLabels": "Etiketler ({count})",
+    "routingShowDetails": "Ayrıntılar",
+    "tabActivityCount": "Etkinlik · {count}",
+    "reportOngoingWhenWritten": "Yazıldığı sırada devam ediyordu",
+    "reportResolvedWhenWritten": "Yazıldığı sırada çözülmüştü",
+    "reportStatusWhenWritten": "Raporun yazıldığı andaki durum; sayfa başlığı şu anki durumu gösterir",
+    "reportAtTime": "rapor zamanında",
+    "reportDataLoss": "Veri kaybı",
+    "reportSlaBreach": "SLA ihlali",
+    "reportImpact": "Etki",
+    "reportResolution": "Çözüm",
+    "reportDoNow": "Şimdi yap",
+    "reportLater": "Sonra",
+    "reportEvidence": "Kanıt",
+    "reportDetails": "Ayrıntılar",
+    "reportAnswer": "Cevap",
+    "reportSections": "Rapor bölümleri",
+    "reportSubjectSummary": "Konu özeti",
+    "reportImpactAssessment": "Etki değerlendirmesi",
+    "reportSkipped": "Atlandı: {names}",
+    "reportNoneFound": "Bulunamadı: {names}",
+    "reportEvidenceRef": "Kanıt {n}",
+    "reportEvidence_dependencies": "Bağımlılıklar",
+    "reportEvidence_traces": "İzler",
+    "reportEvidence_logs": "Günlükler",
+    "reportEvidence_metrics": "Metrikler",
+    "reportEvidence_changes": "Değişiklikler",
+    "reportEvidence_factors": "Katkıda bulunan faktörler",
+    "reportEvidence_earlierFaults": "Önceki arızalar",
     "alertId": "Uyarı Kimliği",
     "responseSubtitle": "{team} · açılma: {opened}",
     "onCallNowCount": "Nöbetçi ekipler ({count})",
@@ -31225,7 +31630,9 @@
         "analyzed": "Analiz tamamlandı",
         "analysisFailed": "Analiz durdu",
         "by": "{user} tarafından",
-        "now": "Şimdi"
+        "now": "Şimdi",
+        "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
+        "runsFirstLast": "ilk: {first}, son: {last}"
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -31265,7 +31672,8 @@
         "irregular": "{stream}, olağan bir düzey için fazla düzensiz.",
         "noData": "AutoObserve'un {stream} için henüz geçmişi yok, bu yüzden olağan bir düzeyi yok.",
         "approximate": "Olağan düzey yaklaşıktır: geçmişinin bir kısmı eksik."
-      }
+      },
+      "copyId": "ID'yi kopyala"
     }
   },
   "autoobserveLive": {
@@ -31435,7 +31843,8 @@
         "alertNotifyFailedNoCounts": "{monitor} tetiklendi ve bildirimleri başarısız oldu.",
         "alertStreamGone": "{monitor} sürekli başarısız oluyor çünkü akışı mevcut değil",
         "alertFieldGone": "{monitor} sürekli başarısız oluyor çünkü kullandığı bir alan mevcut değil",
-        "other": "Bu sayfanın henüz gösteremediği bir şey buldum"
+        "other": "Bu sayfanın henüz gösteremediği bir şey buldum",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31450,7 +31859,7 @@
       "neverFired": "Hiç tetiklenmedi",
       "lastFired": "Son tetiklenme: {time}",
       "accept": "Kabul et",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
       "dismissed": "Bu önizlemede yoksayıldı; hiçbir şey gönderilmedi",
       "loading": "Öneriler yükleniyor",
@@ -34443,7 +34852,7 @@
     "actions": {
       "openInLogs": "Günlükler'de Aç",
       "openInCalibration": "Uyarı Kalibrasyonu'nda Aç",
-      "dismiss": "Yoksay…"
+      "dismiss": "Yoksay"
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -34743,7 +35152,7 @@
       "openInCalibration": "Uyarı Kalibrasyonu'nda aç",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Yöneticilere sor",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "markIntendedReport": "Amaçlanan rapor olarak işaretle",
       "reviewAndMarkIntendedReports": "İncele ve amaçlanan raporlar olarak işaretle",
       "undo": "Geri al",
@@ -35796,6 +36205,7 @@
     "offline": "Çevrimdışısınız. Son ziyaretler kullanılabilir.",
     "sourceUnavailable": "Bu kaynak türü şu anda kullanılamıyor",
     "emptyHelp": "Kaynak aramak için ad veya kimlik girin",
+    "askAutobot": "@:{'brand.autobot'} ürününe sor: {question}",
     "globalShortcut": "Genel aramayı aç",
     "trigger": "Ara veya git…",
     "allTypes": "Tümü",
@@ -35876,6 +36286,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35889,8 +36300,7 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı",
-      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
+      "superseded": "Geçersiz kılındı"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -35920,10 +36330,11 @@
     "connectionPicker": {
       "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
       "docs": "Araç kümeleri nasıl çalışır",
+      "addToolset": "Araç seti ekle",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
-      "noneYet": "Bu kuruluşta henüz MCP yok. Önce Ayarlar › AI Araç Setleri bölümünden bir tane ekleyin."
+      "noneYet": "Bu kuruluşta henüz MCP yok. Önce Ayarlar › @:{'brand.autobot'} Araç Setleri bölümünden bir tane ekleyin."
     },
     "runs": {
       "regionNote": "Çalıştırmalar ve kaydedilmiş AutoResolve'lar, oluşturuldukları bölgeye aittir.",
@@ -36017,17 +36428,17 @@
         "refusedReason": "Son planın neden reddedildiği: {reason}",
         "causeFound": "Ajanın bulduğu neden: {cause}",
         "unreachableNext": "Sonraki:",
-        "checkToolsets": "AI Araç Kümeleri'ndeki MCP'yi kontrol edin",
+        "checkToolsets": "@:{'brand.autobot'} Araç Kümeleri'ndeki MCP'yi kontrol edin",
         "startNew": "Yeni bir çalışma başlat"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}",
-        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
+        "attemptEnded": "Sona erdi: {result}"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -36326,6 +36737,7 @@
     "greeting": "Neyi incelemeliyiz?",
     "greetingNamed": "Neyi incelemeliyiz, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Ben {product}. Bir uyarıyı, vakayı veya hata artışını günlükleriniz, izleriniz ve metriklerinizdeki kaynağına kadar izleyebilirim.",
     "placeholder": "Neyin ters gittiğini açıklayın veya bir uyarı ya da vaka bağlantısı yapıştırın",
     "cards": {
       "whyAlertFired": {
@@ -36373,6 +36785,8 @@
       "undoUnconfirmed": "Geri alma gönderildi ancak sonucu doğrulanamadı.",
       "undoing": "Geri alınıyor…",
       "undone": "Geri alındı · {name} geri yüklendi",
+      "undoneCreate": "Geri alındı · {name} silindi",
+      "undoneMark": "Geri alındı",
       "you": "siz"
     },
     "announce": {
@@ -36389,7 +36803,7 @@
       "closedRunning": "{product} kapatıldı. Arka planda yanıtlamaya devam ediyor.",
       "floated": "{title} artık yüzen bir pencere.",
       "madeRoom": "{title} yer açmak için tepsiye taşındı.",
-      "minimised": "{title} tepsiye küçültüldü.",
+      "minimised": "{title} sistem tepsisine küçültüldü.",
       "moveCancelled": "Taşıma iptal edildi.",
       "moveStarted": "{title} taşınıyor. Ok tuşları taşır. Enter yerleştirir, Escape eski yerine koyar.",
       "narrower": "Daha dar.",
@@ -36523,8 +36937,19 @@
         "tool": "{tool} için her zaman"
       },
       "seconds": "{count} saniye | {count} saniye",
+      "summary": {
+        "after": "Sonra",
+        "disabled": "Devre dışı",
+        "enabled": "Etkin",
+        "gone": "{org} içindeki herkes için silinir; geri alınamaz",
+        "goneNoOrg": "Herkes için silinir; geri alınamaz",
+        "now": "Şimdi",
+        "object": "{entity} {name}",
+        "what": "Ne"
+      },
       "verb": {
         "create": "{entity} oluştur",
+        "delete": "{entity} öğesini sil",
         "pause": "{entity} öğesini duraklat",
         "resume": "{entity} öğesini devam ettir",
         "update": "{entity} öğesini güncelle"
@@ -36661,9 +37086,10 @@
     },
     "claim": {
       "name": "Kanıt {n}, {step}",
-      "notAvailable": "Kanıt bu görünümde kullanılamıyor",
-      "citation": "Atıf {n}, sorgu {n}, {rows}",
-      "range": "{from} ile {to} arasındaki atıflar"
+      "sourceName": "Kaynak {n}: {title}",
+      "sourceRange": "Kaynaklar {from}–{to}",
+      "sources": "Kaynaklar",
+      "sourcesCount": "Kaynaklar ({count})"
     },
     "client": {
       "copyManually": "Kopyalanamadı. Metni seçip kopyalayın.",
@@ -36692,7 +37118,9 @@
           "dashboards": "Gösterge panoları",
           "pipelines": "İşlem hatları",
           "streams": "Akışlar",
-          "agents": "Ajanlar"
+          "agents": "Ajanlar",
+          "page": "Bu sayfada",
+          "recent": "Son kullanılanlar"
         },
         "kind": {
           "alerts": "uyarılar",
@@ -36745,6 +37173,8 @@
       "followUpAt": "Takip sorusu sorun · bağlam eklemek için {'@'}",
       "queued": "{count} sırada",
       "promptCap": "Mesaj sınırına ulaşıldı · {max} karakter",
+      "promptCount": "{count} / {max} karakter",
+      "promptOver": "{over} karakter fazla. Göndermek için kısaltın. | {over} karakter fazla. Göndermek için kısaltın.",
       "queuedEdit": "Düzenle",
       "steerPlaceholder": "Bu çalıştırmayı yönlendir",
       "strip": {
@@ -36765,8 +37195,11 @@
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
         "runningQueues": "Yanıt sürüyor · Enter kuyruğa alır",
-        "escToStop": "Durdurmak için Esc tuşuna tekrar basın"
+        "escToStop": "Durdurmak için Esc tuşuna tekrar basın",
+        "editing": "{n}. mesaj düzenleniyor"
       },
+      "editHelper": "{n}. mesaj düzenleniyor. Gönder onu yeni bir mesaj olarak ekler, İptal ise taslağınızı geri getirir.",
+      "queueLabel": "Mesajı kuyruğa al",
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
       "queue": {
@@ -37000,6 +37433,7 @@
       "addLogRow": "Sohbete günlük satırı ekle",
       "addPanel": "Sohbete panel ekle",
       "addPreviewRow": "Sohbete önizleme satırı ekle",
+      "addQuery": "Sohbete sorgu ekle",
       "addRecord": "Sohbete günlük satırı ekle",
       "addSeries": "Sohbete seri ekle",
       "addSpan": "Sohbete span ekle",
@@ -37052,6 +37486,7 @@
       "title": {
         "dependency": "Bağımlılık · {name}",
         "emptyResult": "Boş sonuçlar · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Veri alımını kur",
         "setUpTracing": "İzlemeyi kur"
       },
@@ -37494,7 +37929,7 @@
       "announceFailed": "Yanıt başarısız: {title}.",
       "announceNeedsYou": "{product} size ihtiyaç duyuyor: {title}.",
       "announceReady": "Yanıt hazır: {title}.",
-      "announceWorkingElsewhere": "Başka bir sekmede yanıtlanıyor: {title}.",
+      "announceWorkingElsewhere": "Başka bir oturumda yanıtlanıyor: {title}.",
       "answeringName": "{product}, yanıtlıyor",
       "answeringNameOpen": "{product}, yanıtlıyor, açık",
       "enterpriseName": "{product}, Enterprise ve Cloud özelliği",
@@ -37571,7 +38006,7 @@
       "deleted": "Sohbet silindi",
       "details": "Ayrıntılar",
       "download": "İndir",
-      "exportMarkdown": "Markdown olarak dışa aktar",
+      "downloadAs": "{format} indir",
       "downloadAll": "Tümünü indir",
       "downloadFailed": "İndirme oluşturulamadı",
       "downloaded": "İndirildi",
@@ -37771,6 +38206,7 @@
       "firstVersion": "Bu ilk sürüm",
       "imageRemoved": "Harici bir sitedeki görsel kaldırıldı",
       "latestVersion": "Bu en son sürüm",
+      "loadingAnswer": "Yanıt yükleniyor",
       "meta": "{who} · {time}",
       "more": "Diğer işlemler",
       "nextVersion": "Sonraki sürüm",
@@ -37778,6 +38214,8 @@
       "openImage": "{name} görselini aç",
       "previousVersion": "Önceki sürüm",
       "regenerate": "Yeniden oluştur",
+      "showLess": "Daha az göster",
+      "showMore": "Daha fazla göster",
       "tableName": "Tablo",
       "versionName": "Sürüm {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37794,7 +38232,18 @@
       "branchTitle": "{title} sohbetinin dalı",
       "branchedFrom": "Dallandırıldığı sohbet",
       "branchFailed": "Bu sohbet dallandırılamadı",
-      "newTag": "Yeni"
+      "newTag": "Yeni",
+      "helpful": "Faydalı",
+      "notHelpful": "Faydalı değil",
+      "notHelpfulBecause": "Faydalı değil: {reason}",
+      "whatWentWrong": "Sorun neydi?",
+      "feedbackFailed": "Geri bildiriminiz kaydedilemedi. Tekrar deneyin.",
+      "feedbackReason": {
+        "wrongData": "Yanlış veri",
+        "wrongQuery": "Yanlış sorgu",
+        "tooSlow": "Çok yavaş",
+        "other": "Diğer"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +38316,8 @@
       "run": "Çalıştır",
       "running": "Çalışıyor… · {n} sn",
       "stop": "Durdur",
-      "openAll": "Tümü için {explorer} içinde aç: {count}"
+      "openAll": "Tümü için {explorer} içinde aç: {count}",
+      "openRange": "{explorer} içinde aç · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +38395,7 @@
       "managerTitle": "Paylaşılan bağlantılar",
       "never": "Hiçbir zaman",
       "noStoredMessages": "Bu sohbetin henüz kaydedilmiş iletisi yok, bu nedenle paylaşılamaz.",
+      "turnedOffForOrg": "Kuruluşunuz bu tür bağlantıyı kapattı.",
       "notSavedBlocked": "Bu sohbetin son yanıtı kaydedilmediği için henüz paylaşılamaz.",
       "nothingToShare": "Önce bir mesaj gönderin",
       "offline": "Çevrimdışısınız",
@@ -38047,8 +38498,8 @@
       "updated": "Yeni mesajlarla güncellendi"
     },
     "shell": {
-      "answeringElsewhere": "Başka bir sekmede yanıtlıyor",
-      "answeringElsewherePolling": "Hâlâ başka bir sekmede yanıtlıyor",
+      "answeringElsewhere": "Başka bir oturumda yanıtlanıyor",
+      "answeringElsewherePolling": "Hâlâ başka bir oturumda yanıtlanıyor",
       "answeringHerePolling": "Hâlâ yanıtlıyor",
       "approvalElsewhere": "Başka bir sekmede onayınız bekleniyor",
       "approvalNotAnswerableHere": "Başka bir sekmede onayınız bekleniyor",
@@ -38209,7 +38660,17 @@
       "streams": "{count} akış | {count} akış",
       "summary": "{count} adım | {count} adım",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor"
+      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor",
+      "work": {
+        "listed": "akışlar listelendi",
+        "schema": "{stream} için şema okundu",
+        "schemas": "{count} şema okundu | {count} şema okundu",
+        "queries": "{count} sorgu çalıştırıldı | {count} sorgu çalıştırıldı",
+        "commands": "{count} komut çalıştırıldı | {count} komut çalıştırıldı",
+        "changes": "{count} değişiklik yapıldı | {count} değişiklik yapıldı",
+        "tools": "{count} araç kullanıldı | {count} araç kullanıldı",
+        "failed": "{count} adım başarısız oldu | {count} adım başarısız oldu"
+      }
     },
     "strip": {
       "review": "İnceleme isteği",
@@ -38217,7 +38678,6 @@
       "reviewLabel": "İncele"
     },
     "thread": {
-      "delete": "Sohbeti sil",
       "download": "İndir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38225,13 +38685,14 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",
       "windowsFull": "Yeni bir sohbet başlatmak için bir sohbeti kapatın",
       "newChatTitle": "Yeni sohbet",
       "notSaved": "Kaydedilmedi",
-      "pin": "Sabitle",
       "rename": "Yeniden adlandır",
       "renameFailed": "Sohbet yeniden adlandırılamadı",
       "renameLabel": "Sohbet başlığı",
@@ -38240,7 +38701,6 @@
       "thisChat": "Bu sohbet",
       "renaming": "Yeniden adlandırılıyor…",
       "titleCounter": "{count}/200",
-      "unpin": "Sabitlemeyi kaldır",
       "allChats": "Tüm sohbetler",
       "moreChats": "{count} tane daha",
       "noOtherChats": "Henüz başka sohbet yok",
@@ -38257,8 +38717,6 @@
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
       },
-      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç",
       "copyForAgent": "Kodlama ajanı için kopyala",
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
@@ -38361,7 +38819,7 @@
       "done": "Tamamlandı",
       "elapsedMinutes": "{m} dk {s} sn",
       "elapsedSeconds": "{n} sn",
-      "elsewhere": "Başka bir sekmede yanıtlanıyor",
+      "elsewhere": "Başka bir oturumda yanıtlanıyor",
       "messageRestored": "Mesajınız geri yüklendi",
       "moreRunning": "{label} ve {count} tane daha",
       "noResponse": "{n} sn boyunca yanıt yok",
@@ -38399,7 +38857,8 @@
       "dataAge": "{age} önceki veri",
       "rerun": "Yeniden çalıştır",
       "stoppedAfter": "{n} adımdan sonra durduruldu, tamamlanmadı | {n} adımdan sonra durduruldu, tamamlanmadı",
-      "stoppedIncomplete": "Durduruldu, tamamlanmadı"
+      "stoppedIncomplete": "Durduruldu, tamamlanmadı",
+      "stoppedElsewhere": "Başka bir oturumdan durduruldu"
     },
     "voice": {
       "allowTitle": "Mikrofona izin ver",
@@ -38453,6 +38912,7 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
         "askInWindow": "Yüzen pencerede sor"
       },
@@ -38657,6 +39117,7 @@
       "summary": "Özet istemi",
       "full": "Tüm konuşma",
       "generating": "Özet oluşturuluyor…",
+      "preparing": "Sohbet hazırlanıyor…",
       "partial": "{total} turdan son {used} tanesi özetlendi",
       "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
       "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
@@ -38685,7 +39146,8 @@
       "incident": "Olay",
       "details": "Ayrıntılar",
       "repeated": "×{count}",
-      "repeatedName": "{count} kez üst üste"
+      "repeatedName": "{count} kez üst üste",
+      "noSteps": "Bu yanıt için adım yok"
     }
   },
   "llmObservability": {
@@ -38721,14 +39183,14 @@
   "aiMemory": {
     "searchMemories": "Hafızada ara",
     "searchPending": "Değişikliklerde ara",
-    "header": "Yapay Zeka Hafızası",
+    "header": "@:{'brand.autobot'} Hafızası",
     "subtitle": "@:{'brand.autobot'} asistanının her sohbette ve olay analizinde okuduğu notlar",
     "notes": "Notlar",
     "historyTitle": "Geçmiş · {name}",
     "pendingTitle": "Bekleyen değişiklikler",
     "orgMemory": "Kuruluş hafızası",
     "yourNotes": "Notlarınız",
-    "openPage": "Yapay Zeka Hafızasını aç",
+    "openPage": "@:{'brand.autobot'} Hafızasını aç",
     "rev": "Revizyon {rev}",
     "savedAt": "Kaydedildi",
     "orgDescription": "Bu kuruluştaki herkes bunları paylaşır. Yapay zeka bunları her sohbette okur.",
@@ -38791,7 +39253,7 @@
     "noPendingHint": "Yapay zekanın önerdiği değişiklikler inceleme için burada görünür.",
     "noHistory": "Henüz geçmiş yok",
     "noHistoryHint": "Bu hafızaya yapılan kaydedilmiş ve önerilmiş değişiklikler burada görünür.",
-    "loadFailed": "Yapay zeka hafızası yüklenemedi",
+    "loadFailed": "@:{'brand.autobot'} hafızası yüklenemedi",
     "changeAdd": "{section} bölümüne ekle: {text}",
     "changeReplace": "\"{old}\" yerine \"{new}\" koy",
     "changeRemove": "\"{old}\" kaldır",
@@ -39387,7 +39849,7 @@
     "revokeAll": "Tüm bağlantıları iptal et",
     "revokeAllOk": "Tümünü iptal et",
     "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
-    "revokeAllHint": "{org} içindeki tüm uygulamaların bağlantısını her bölgede keser. Erişim token'ları ve kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+    "revokeAllHint": "Her bölgede {org} içindeki her uygulamanın bağlantısını keser. Uygulamaların token'ları anında çalışmayı durdurur; hizmet hesabı token'ları ve kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
     "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
     "myApps": {
       "menuItem": "Bağlı uygulamalar",
@@ -39431,7 +39893,7 @@
     },
     "policy": {
       "mcpAccess": "MCP erişimi",
-      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve erişim token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve hizmet hesabı token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
       "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
       "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
       "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",
