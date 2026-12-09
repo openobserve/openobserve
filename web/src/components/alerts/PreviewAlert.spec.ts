@@ -33,7 +33,8 @@ vi.mock("../dashboards/PanelSchemaRenderer.vue", () => ({
       "searchType",
       "is_ui_histogram",
     ],
-    emits: ["result-metadata-update", "series-data-update"],
+    emits: ["result-metadata-update", "series-data-update", "loading-state-change", "error"],
+    data: () => ({ noData: "", errorDetail: { message: "" } }),
   },
 }));
 
@@ -257,6 +258,54 @@ describe("PreviewAlert - PanelSchemaRenderer integration", () => {
     w.unmount();
   });
 
+  it("reports after each load whether the chart came back empty", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs" });
+    w.vm.chartData = { type: "line", queries: [] };
+    await nextTick();
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+
+    renderer.vm.$emit("loading-state-change", true);
+    (renderer.vm as unknown as { noData: string }).noData = "No Data";
+    renderer.vm.$emit("loading-state-change", false);
+    await flushPromises();
+    (renderer.vm as unknown as { noData: string }).noData = "";
+    renderer.vm.$emit("loading-state-change", false);
+    await flushPromises();
+
+    expect(w.emitted("data-state")).toEqual([[true], [false]]);
+    w.unmount();
+  });
+
+  it("emits no data state for a failed load", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs" });
+    w.vm.chartData = { type: "line", queries: [] };
+    await nextTick();
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+    const state = renderer.vm as unknown as { noData: string; errorDetail: { message: string } };
+
+    state.noData = "No Data";
+    state.errorDetail = { message: "column not found" };
+    renderer.vm.$emit("loading-state-change", false);
+    await flushPromises();
+
+    expect(w.emitted("data-state")).toBeUndefined();
+    w.unmount();
+  });
+
+  it("reports a failed query to its host, and not a cleared error", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs" });
+    w.vm.chartData = { type: "line", queries: [] };
+    await nextTick();
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+
+    renderer.vm.$emit("error", { message: "column zo_x not found" });
+    renderer.vm.$emit("error", { message: "" });
+    renderer.vm.$emit("error", null);
+
+    expect(w.emitted("query-error")).toEqual([["column zo_x not found"]]);
+    w.unmount();
+  });
+
   it("passes panelSchema prop to PanelSchemaRenderer", async () => {
     const w = await mountComp({ query: "SELECT * FROM logs" });
     const mockData = { type: "line", queries: [] };
@@ -414,6 +463,57 @@ describe("PreviewAlert - refreshData method", () => {
     w.unmount();
   });
 
+  it("draws the opened marker in the app timezone the series use, and ends at the given window", async () => {
+    const savedZone = store.state.timezone;
+    store.state.timezone = "Etc/GMT-14";
+    const base = baseFormData();
+    const formData = {
+      ...base,
+      query_condition: {
+        ...base.query_condition,
+        promql_condition: { column: "value", operator: "=", value: 2 },
+      },
+    };
+    const openedMs = Date.UTC(2026, 11, 1, 10, 0, 0);
+    const endMicros = Date.UTC(2026, 11, 1, 12, 0, 0) * 1000;
+    const w = await mountComp({
+      query: "up",
+      selectedTab: "promql",
+      formData,
+      eventAtMicros: openedMs * 1000,
+      windowEndMicros: endMicros,
+    });
+
+    w.vm.refreshData();
+    await nextTick();
+
+    const opened = w.vm.chartData.config.mark_line.find(
+      (m: { type: string }) => m.type === "xAxis",
+    );
+    expect(opened.value).toBe(
+      openedMs + 14 * 3_600_000 + new Date(openedMs).getTimezoneOffset() * 60_000,
+    );
+    expect(w.vm.dashboardPanelData.meta.dateTime.end_time.getTime()).toBe(endMicros);
+    store.state.timezone = savedZone;
+    w.unmount();
+  });
+
+  it("leaves the editor's preview without a marker and ending now", async () => {
+    const before = Date.now();
+    const w = await mountComp({ query: "up", selectedTab: "promql", formData: baseFormData() });
+
+    w.vm.refreshData();
+    await nextTick();
+
+    expect(w.vm.chartData.config.mark_line.some((m: { type: string }) => m.type === "xAxis")).toBe(
+      false,
+    );
+    expect(w.vm.dashboardPanelData.meta.dateTime.end_time.getTime()).toBeGreaterThanOrEqual(
+      before * 1000,
+    );
+    w.unmount();
+  });
+
   it("widens the y-axis for the PromQL threshold too", async () => {
     const formData = baseFormData() as any;
     formData.query_condition.promql_condition = { column: "value", operator: "=", value: 2 };
@@ -532,6 +632,46 @@ describe("PreviewAlert - fetchQuerySchema stream guard", () => {
     // The aggregation branch builds the chart locally and never reaches
     // result_schema regardless, but it must not throw or leave stale state.
     expect(searchService.result_schema).not.toHaveBeenCalled();
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - SQL series names", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  const schema = () =>
+    vi.mocked(searchService.result_schema).mockResolvedValueOnce({
+      data: {
+        group_by: ["zo_sql_key"],
+        projections: ["zo_sql_key", "value"],
+        timeseries_field: "zo_sql_key",
+      },
+    } as never);
+
+  it("leaves every series unnamed by default, as before", async () => {
+    schema();
+    const w = await mountComp({ query: "SELECT 1", selectedTab: "sql" });
+    await flushPromises();
+
+    expect(w.vm.chartData.config.axis_label_mode).toBeUndefined();
+    expect(w.vm.chartData.queries[0].fields.y.map((f: { label: string }) => f.label)).toEqual([""]);
+    w.unmount();
+  });
+
+  it("names a series from the host's labels and hides the axis names", async () => {
+    schema();
+    const w = await mountComp({
+      query: "SELECT 1",
+      selectedTab: "sql",
+      seriesLabels: { value: "Matching rows" },
+    });
+    await flushPromises();
+
+    expect(w.vm.chartData.config.axis_label_mode).toBe("hide");
+    expect(w.vm.chartData.queries[0].fields.y.map((f: { label: string }) => f.label)).toEqual([
+      "Matching rows",
+    ]);
+    expect(w.vm.chartData.queries[0].fields.x.every((f: { label: string }) => !f.label)).toBe(true);
     w.unmount();
   });
 });
