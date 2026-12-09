@@ -199,6 +199,7 @@ fn grid_partitions(
     if step < CELL_MICROS {
         return None;
     }
+
     let cell = CELL_MICROS;
     let cells_start = start + (cell - start.rem_euclid(cell)) % cell;
     let cells_end = end.div_euclid(cell) * cell;

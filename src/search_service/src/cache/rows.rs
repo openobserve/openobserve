@@ -250,6 +250,7 @@ async fn store(file: String, entry: RowsEntry) {
             return;
         }
     };
+
     let max_bytes = get_config().disk_cache.result_max_size / MAX_CELL_SHARE_OF_BUCKET;
     if data.len() > max_bytes {
         log::info!(

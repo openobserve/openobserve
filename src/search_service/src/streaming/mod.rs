@@ -247,6 +247,7 @@ impl<'a> PartitionedSearch<'a> {
         let Some(need) = key.rows_returned(req.query.size) else {
             return Ok((self.search_once(trace_id, req).await?, None));
         };
+
         if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
@@ -262,6 +263,7 @@ impl<'a> PartitionedSearch<'a> {
                 return Ok((res, Some(started_at)));
             }
         }
+
         if part.source == RowsSource::Uncached {
             return Ok((self.search_once(trace_id, req).await?, None));
         }
@@ -271,9 +273,14 @@ impl<'a> PartitionedSearch<'a> {
         if need > 0 {
             cell_req.query.size = cell_fetch_size(need);
         }
-        let res = self.search_once(trace_id, &cell_req).await?;
+        let mut res = self.search_once(trace_id, &cell_req).await?;
         if let Some(fetch) = key.rows_returned(cell_req.query.size) {
             key.write(part.range, fetch, &res);
+        }
+
+        // The fetch was rounded up only for the cache, so the page reports the size it asked for.
+        if need > 0 {
+            res.size = need;
         }
         Ok((res, None))
     }
