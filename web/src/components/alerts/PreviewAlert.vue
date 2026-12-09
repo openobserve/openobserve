@@ -217,10 +217,11 @@ const applyMetricUnit = async () => {
   config.unit = unit;
   config.unit_custom = unitCustom;
   // chartData is a clone taken earlier, so it needs the unit too.
-  if (chartData.value?.config)
+  const current = chartData.value as { config?: Record<string, unknown> };
+  if (current.config)
     chartData.value = {
-      ...chartData.value,
-      config: { ...chartData.value.config, unit, unit_custom: unitCustom },
+      ...current,
+      config: { ...current.config, unit, unit_custom: unitCustom },
     };
 };
 watch(
