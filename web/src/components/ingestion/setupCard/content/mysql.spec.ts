@@ -246,11 +246,23 @@ describe("the one-command installer uses the tab's TLS", () => {
   it("tells the installer variants apart, with the no-log caveat only where no log is read", () => {
     for (const tab of LOG_TABS)
       expect(String(variant(step(tab, "quick-install"), "metrics-dbm").note)).not.toContain(
-        "finds no file",
+        "tails no log",
       );
     for (const tab of MANAGED_TABS)
       expect(String(variant(step(tab, "quick-install"), "metrics-dbm").note)).toContain(
-        "finds no file",
+        "tails no log",
+      );
+  });
+
+  it("tells the installer to tail no log only on the managed tabs, and only with --dbm", () => {
+    for (const tab of MANAGED_TABS) {
+      const quick = step(tab, "quick-install");
+      expect(variant(quick, "metrics-dbm").code.raw).toContain("--dbm \\\n  --log-path=none");
+      expect(variant(quick, "metrics").code.raw).not.toContain("--log-path");
+    }
+    for (const tab of LOG_TABS)
+      expect(variant(step(tab, "quick-install"), "metrics-dbm").code.raw).not.toContain(
+        "--log-path=none",
       );
   });
 });

@@ -448,6 +448,34 @@ describe("the six database cards (defaults)", () => {
   );
 });
 
+describe("noLogTail", () => {
+  const opts = {
+    db: "mysql" as const,
+    hostLabelKey: "ingestion.setupCard.dbmMysqlLogPathLabel" as const,
+    defaultPort: "3306",
+    defaultUser: "otel",
+    dbm: true,
+  };
+  const dbmCode = (step: RichCardStep) => variant(step, "metrics-dbm").code.raw;
+
+  it("renders --log-path=none with --dbm only, and never beside a log path input", () => {
+    const step = dbQuickInstallStep(gt, SUBS, { ...opts, noLogTail: true });
+    expect(dbmCode(step)).toContain("--dbm \\\n  --log-path=none");
+    expect(variant(step, "metrics").code.raw).not.toContain("--log-path");
+    const withLog = dbQuickInstallStep(gt, SUBS, {
+      ...opts,
+      noLogTail: true,
+      dbmLogPath: {
+        default: "/var/log/mysql/error.log",
+        labelKey: "ingestion.setupCard.dbmMysqlLogPathLabel",
+        helpKey: "ingestion.setupCard.dbInstallerUserHelp",
+      },
+    });
+    expect(dbmCode(withLog)).not.toContain("--log-path=none");
+    expect(dbmCode(dbQuickInstallStep(gt, SUBS, opts))).not.toContain("--log-path");
+  });
+});
+
 describe("manualOnly", () => {
   it("tags a copy and leaves the shared step untouched", () => {
     const step: RichCardStep = { id: "install", completeOn: "copy" };

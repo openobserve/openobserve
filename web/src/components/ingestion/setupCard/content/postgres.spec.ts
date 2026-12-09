@@ -168,7 +168,12 @@ describe("log-file steps never leak into hostings without a readable log", () =>
     const quick = steps.find((s) => s.id === sid(tab, "quick-install"));
     if (quick) {
       const dbm = quick.variants!.find((v) => v.id === "metrics-dbm") as RichCardStepVariant;
-      expect(dbm.code.raw).not.toContain("--log-path");
+      // The installer would otherwise tail its default path, which on a shared host is another server's log.
+      expect(dbm.code.raw).toContain("--dbm \\\n  --log-path=none");
+      expect(dbm.code.raw.match(/--log-path/g)).toHaveLength(1);
+      expect(
+        (quick.variants!.find((v) => v.id === "metrics") as RichCardStepVariant).code.raw,
+      ).not.toContain("--log-path");
       expect(dbm.inputs).toBeUndefined();
     }
     const pipeline = VERIFY_LOG_TABS.includes(tab);
@@ -861,9 +866,9 @@ describe("every tab says what it collects and what it cannot", () => {
       for (const page of ["Activity, Queries", "Blocked queries", "Table health", "executed plans"])
         expect(dbm).toContain(page);
       if (LOG_TABS.includes(tab)) {
-        expect(dbm).not.toContain("will not arrive from this command");
+        expect(dbm).not.toContain("tails no log");
       } else {
-        expect(dbm).toContain("will not arrive from this command");
+        expect(dbm).toContain("tails no log (`--log-path=none`)");
         expect(dbm.includes("Azure log pipeline section")).toBe(tab === "azure");
       }
     }
