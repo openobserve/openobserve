@@ -250,7 +250,7 @@ pub(crate) async fn search_with_usage(
                 user_id.as_deref(),
                 &in_req.query.sql,
             )
-            .await
+            .await?
         }
     };
     request.set_raw_streams(raw_streams);
@@ -423,7 +423,7 @@ pub(crate) async fn plan_partitions(
     let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
     let raw_streams = match &req.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
-        None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
+        None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await?,
     };
 
     let stream_files = collect_stream_files(trace_id, user_id, &ctx).await?;

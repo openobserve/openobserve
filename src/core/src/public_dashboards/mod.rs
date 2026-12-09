@@ -472,9 +472,24 @@ impl Ctx<'_> {
     ) -> PanelRun {
         if reason == NotAvailableReason::BuildError {
             let error = "the authorizer did not answer".to_string();
-            return self.panel_failed(panel, manifest, error);
+            return self.panel_unavailable(panel, manifest, error);
         }
         PanelRun::not_available(&panel.id, Class::Denied, reason, manifest, cause)
+    }
+
+    fn panel_unavailable(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
+        log::warn!(
+            "public dashboard {} panel {} authorization unavailable: {error}",
+            self.link.id,
+            panel.id
+        );
+        PanelRun::not_available(
+            &panel.id,
+            Class::Unavailable,
+            NotAvailableReason::BuildError,
+            manifest,
+            Some(error),
+        )
     }
 
     fn panel_failed(&self, panel: &Panel, manifest: ManifestPanel, error: String) -> PanelRun {
@@ -533,6 +548,8 @@ struct Values {
     values: BTreeMap<String, serde_json::Value>,
     denied: BTreeSet<String>,
     failed: BTreeSet<String>,
+    /// Some values query failed because the authorizer did not answer.
+    outage: bool,
     deps: BTreeMap<String, ValuesDependency>,
 }
 
@@ -1838,6 +1855,9 @@ async fn run_panel(
     }
     if used.iter().any(|k| values.failed.contains(k)) {
         let error = "a variable's values query failed".to_string();
+        if values.outage {
+            return ctx.panel_unavailable(panel, manifest, error);
+        }
         return ctx.panel_failed(panel, manifest, error);
     }
     let has_query = panel
@@ -2297,6 +2317,7 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
         {
             Err(NotAvailableReason::BuildError) => {
                 out.failed.insert(key);
+                out.outage = true;
                 None
             }
             Err(_) => {
@@ -5001,7 +5022,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_an_unanswered_authorizer_fails_the_build_and_a_denial_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -5032,7 +5053,7 @@ mod tests {
     #[tokio::test]
     async fn gate02_a_values_query_the_authorizer_did_not_answer_fails_its_panels_not_withholds() {
         let cases = [
-            (NotAvailableReason::BuildError, Class::Transient),
+            (NotAvailableReason::BuildError, Class::Unavailable),
             (NotAvailableReason::Unauthorized, Class::Denied),
         ];
         for (reason, class) in cases {
@@ -5686,7 +5707,7 @@ mod tests {
         let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
         assert_eq!(
             run.class,
-            Class::Transient,
+            Class::Unavailable,
             "a failed upstream values query must fail b's panel; failed={:?}, calls={}",
             values.failed,
             search.calls.load(Ordering::SeqCst)
@@ -5701,10 +5722,11 @@ mod tests {
                 Some((NotAvailableReason::BuildError, "secret_source")),
                 None,
                 0,
+                Class::Unavailable,
             ),
-            (None, Some("secret_source"), 1),
+            (None, Some("secret_source"), 1, Class::Transient),
         ];
-        for (refuse, fail_sql, calls) in cases {
+        for (refuse, fail_sql, calls, class) in cases {
             let (link, _, family) = ctx_parts();
             let dash = review_chained_dashboard();
             let search = FakeSearch {
@@ -5724,7 +5746,7 @@ mod tests {
             let vars = QueryVars::new(&dash, values.values.clone(), None);
             let tab = &dash.v8.as_ref().unwrap().tabs[0];
             let run = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
-            assert_eq!(run.class, Class::Transient, "{fail_sql:?}");
+            assert_eq!(run.class, class, "{fail_sql:?}");
             assert_eq!(
                 run.error.as_deref(),
                 Some("a variable's values query failed")

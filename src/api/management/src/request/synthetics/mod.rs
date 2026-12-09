@@ -2448,13 +2448,14 @@ pub async fn create_location(
         Ok(r) => r,
         Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
     };
+    // Checked before creating, so an outage creates nothing rather than hiding the token.
+    let can_deploy = match can_deploy_agents(&org_id, &user_email.user_id).await {
+        Ok(can_deploy) => can_deploy,
+        Err(err) => return authz_outage_response(err),
+    };
     match create_location(&org_id, is_root, req).await {
         Ok(mut loc) => {
-            // The location already exists, so an outage withholds the token instead of failing.
-            if !matches!(
-                can_deploy_agents(&org_id, &user_email.user_id).await,
-                Ok(true)
-            ) {
+            if !can_deploy {
                 loc.token = None;
                 loc.install = None;
             }

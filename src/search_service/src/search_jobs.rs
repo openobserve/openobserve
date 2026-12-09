@@ -119,7 +119,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
 async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
-    req.raw_streams = Some(job_raw_streams(job, &req).await);
+    req.raw_streams = Some(job_raw_streams(job, &req).await?);
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
@@ -171,7 +171,10 @@ async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
 }
 
 /// Audits each raw read; the pipeline keeps the streams it is handed.
-async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams {
+async fn job_raw_streams(
+    job: &Job,
+    req: &search::Request,
+) -> Result<search::RawStreams, infra::errors::Error> {
     crate::raw_streams::resolve_and_audit(
         &job.trace_id,
         &job.org_id,
