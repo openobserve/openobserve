@@ -32,6 +32,41 @@ async function expectOneLimitToast(page) {
   await expect(page.locator('[data-test-variant="warning"]')).toHaveCount(1);
 }
 
+// The stream pickers press Escape, which closes an open toast, so a fast backend's toast can be gone before an after-the-fact assertion.
+async function armWarningRecorder(page) {
+  await page.evaluate(() => {
+    const els = [];
+    window.__warnings = [];
+    window.__warningBadges = 0;
+    const scan = () => {
+      document.querySelectorAll('[data-test-variant="warning"]').forEach((el) => {
+        let i = els.indexOf(el);
+        if (i < 0) i = els.push(el) - 1;
+        window.__warnings[i] = el.textContent || '';
+      });
+      window.__warningBadges = Math.max(
+        window.__warningBadges,
+        document.querySelectorAll('[data-test^="o-toast-count-"]').length,
+      );
+    };
+    new MutationObserver(scan).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    scan();
+  });
+}
+
+async function expectRecordedOneLimitToast(page) {
+  await expect
+    .poll(() => page.evaluate(() => window.__warnings.filter(Boolean).length), { timeout: 20000 })
+    .toBe(1);
+  const warnings = await page.evaluate(() => window.__warnings.filter(Boolean));
+  expect(warnings[0]).toMatch(LIMIT_TEXT);
+  expect(await page.evaluate(() => window.__warningBadges)).toBe(0);
+}
+
 async function setTracesMaxQueryRange(request, stream, hours) {
   const response = await request.put(
     `${apiBase()}/api/${orgId()}/streams/${stream}/settings?type=traces`,
@@ -132,9 +167,10 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 6 Hours', { timeout: 20000 });
       await expect(limitToasts(page)).toHaveCount(0);
 
+      await armWarningRecorder(page);
       await pm.logsPage.selectStream(logsLimited, 5, 0, true);
 
-      await expectOneLimitToast(page);
+      await expectRecordedOneLimitToast(page);
       await expect(pm.dateTimePickerPage.triggerBtn).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
@@ -170,9 +206,10 @@ test.describe('Relative range cut by a stream query limit says why (#3782)', () 
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 6 Hours');
       await expect(limitToasts(page)).toHaveCount(0);
 
+      await armWarningRecorder(page);
       await pm.tracesPage.selectTraceStream(tracesLimited);
 
-      await expectOneLimitToast(page);
+      await expectRecordedOneLimitToast(page);
       await expect(pm.tracesPage.getDateTimeButton()).toContainText('Past 1 Hour', { timeout: 20000 });
     });
 
