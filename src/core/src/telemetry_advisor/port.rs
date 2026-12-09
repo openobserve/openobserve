@@ -32,8 +32,8 @@ use config::{
 };
 use datafusion::parquet::file::metadata::ParquetMetaData;
 use o2_enterprise::enterprise::telemetry_advisor::{
-    AdvisorPort, HistoryChunk, HistoryRow, Inventory, PatternSpec, RowWindow, SampledRows,
-    SavedObject, SavedQuery, StoredFile, StreamEntry,
+    AdvisorPort, BoundField, BuiltinScanner, HistoryChunk, HistoryRow, Inventory, PatternSpec,
+    RowWindow, SampledRows, SavedObject, SavedQuery, StoredFile, StreamEntry,
 };
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -52,6 +52,19 @@ const HISTORY_TEXTS_PER_CHUNK: usize = 10_000;
 static SAMPLE_MEMORY: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
     let quota = memory_budget().quota(MemoryConsumer::TelemetryAdvisorSample);
     (Arc::new(Semaphore::new(quota)), quota)
+});
+
+/// Fixed content shared by every org; compiling it takes seconds, so it happens once.
+static BUILTIN_SCANNER: LazyLock<Arc<BuiltinScanner>> = LazyLock::new(|| {
+    let specs = sensitive_patterns()
+        .iter()
+        .map(|p| PatternSpec {
+            id: String::new(),
+            name: p.name.clone(),
+            regex: p.regex.clone(),
+        })
+        .collect();
+    Arc::new(BuiltinScanner::build(specs))
 });
 
 pub struct CoreAdvisorPort {
@@ -264,11 +277,23 @@ impl AdvisorPort for CoreAdvisorPort {
                 name: p.name,
                 regex: p.pattern,
             })
-            .chain(sensitive_patterns().iter().map(|p| PatternSpec {
-                id: String::new(),
-                name: p.name.clone(),
-                regex: p.regex.clone(),
-            }))
+            .collect())
+    }
+
+    async fn builtin_scanner(&self) -> Result<Arc<BuiltinScanner>, anyhow::Error> {
+        // The first caller compiles; the others wait off the async workers too.
+        Ok(tokio::task::spawn_blocking(|| BUILTIN_SCANNER.clone()).await?)
+    }
+
+    async fn bound_fields(&self, org: &str) -> Result<Vec<BoundField>, anyhow::Error> {
+        let rows = infra::table::re_pattern_stream_map::list_by_org(org).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| BoundField {
+                stream_type: row.stream_type,
+                stream: row.stream,
+                field: row.field,
+            })
             .collect())
     }
 }
