@@ -172,10 +172,14 @@ vi.mock("@/composables/assistant", async () => {
       .legacyRelayArgs,
   };
 });
-vi.mock("@/views/UsageTab.vue", () => ({
+// Shared so the failed-chunk test can put the stub back after its throwing mock.
+const usageStub = vi.hoisted(() => () => ({
+  __esModule: true,
   default: { name: "UsageTab", template: '<div data-test="usage-tab-stub" />' },
 }));
+vi.mock("@/views/UsageTab.vue", usageStub);
 vi.mock("@/views/PinnedDashboardTab.vue", () => ({
+  __esModule: true,
   default: { name: "PinnedDashboardTab", template: '<div data-test="pinned-tab-stub" />' },
 }));
 vi.mock("@/enterprise/components/billings/TrialPeriod.vue", () => ({
@@ -322,6 +326,43 @@ describe("HomeView", () => {
       expect(analytics.track).toHaveBeenCalledWith("home_dashboard_unpinned", {
         source: "home_tab",
       });
+    });
+
+    it("opens the Usage tab from a deep link once its chunk loads", async () => {
+      await router.replace({ name: "home", query: { tab: "usage", org_identifier: "default" } });
+      wrapper = mountHome();
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      expect(has("usage-tab-stub")).toBe(true);
+      await router.replace({ path: "/" });
+    });
+
+    it("opens the pinned dashboard tab from a deep link once its chunk loads", async () => {
+      await router.replace({ name: "home", query: { tab: TAB, org_identifier: "default" } });
+      wrapper = mountHome();
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      expect(has("pinned-tab-stub")).toBe(true);
+      await router.replace({ path: "/" });
+    });
+
+    it("shows each lazy tab again after switching away and back", async () => {
+      wrapper = mountHome();
+      await flushPromises();
+      const tabs = wrapper.findComponent({ name: "OTabs" });
+      for (const [tab, stub] of [
+        ["usage", "usage-tab-stub"],
+        [TAB, "pinned-tab-stub"],
+        ["overview", "overview-tab-stub"],
+        ["usage", "usage-tab-stub"],
+        [TAB, "pinned-tab-stub"],
+      ]) {
+        tabs.vm.$emit("update:modelValue", tab);
+        await flushPromises();
+        expect(has(stub)).toBe(true);
+      }
     });
 
     it("does not track an unpin the server refused", async () => {
@@ -1421,6 +1462,42 @@ describe("HomeView", () => {
       wrapper = mountHome();
       await flushPromises();
       expect(readHome("k1").active).toBe("ai");
+    });
+  });
+
+  describe("a tab chunk that fails to load", () => {
+    beforeEach(() => setFlag(false));
+    afterEach(() => {
+      vi.doMock("@/views/UsageTab.vue", usageStub);
+      vi.resetModules();
+    });
+
+    it("reports the failed Usage chunk to the app error handler and keeps Overview working", async () => {
+      // A fresh module graph, so this HomeView has not cached the tab an earlier test loaded.
+      vi.resetModules();
+      vi.doMock("@/views/UsageTab.vue", () => {
+        throw new Error("chunk gone");
+      });
+      const { default: FreshHome } = await import("./HomeView.vue");
+      const errorHandler = vi.fn();
+      wrapper = mount(FreshHome, {
+        global: { plugins: [i18n, store, router], config: { errorHandler } },
+      });
+      await flushPromises();
+      const tabs = wrapper.findComponent({ name: "OTabs" });
+      tabs.vm.$emit("update:modelValue", "usage");
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      expect(has("usage-tab-stub")).toBe(false);
+      expect(errorHandler).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.stringContaining("async component loader"),
+      );
+      tabs.vm.$emit("update:modelValue", "overview");
+      await flushPromises();
+      expect(has("overview-tab-stub")).toBe(true);
     });
   });
 });
