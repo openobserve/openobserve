@@ -18,19 +18,28 @@ import { defineComponent, h } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 
-const { list, follow } = vi.hoisted(() => ({ list: vi.fn(), follow: vi.fn() }));
+const { list, follow, toast, loads } = vi.hoisted(() => ({
+  list: vi.fn(),
+  follow: vi.fn(),
+  toast: vi.fn(),
+  loads: { count: 0 },
+}));
 vi.mock("@/services/incidents", () => ({ default: { list } }));
-vi.mock("@/components/ai-assistant/shell/rcaFollow", () => ({ useRcaFollow: () => ({ follow }) }));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
+vi.mock("@/components/ai-assistant/shell/rcaFollow", () => {
+  loads.count += 1;
+  return { useRcaFollow: () => ({ follow }) };
+});
 
 import { rcaSummary } from "@/test/unit/fixtures/rcaThread";
 import { useAlertRcaFollow } from "./useAlertRcaFollow";
 
-const host = () => {
+const host = (use = useAlertRcaFollow) => {
   let api!: ReturnType<typeof useAlertRcaFollow>;
   mount(
     defineComponent({
       setup() {
-        api = useAlertRcaFollow("default");
+        api = use("default");
         return () => h("div");
       },
     }),
@@ -39,33 +48,62 @@ const host = () => {
   return () => api;
 };
 
+const oneIncident = () =>
+  list.mockResolvedValue({
+    data: {
+      total: 1,
+      incidents: [
+        {
+          id: "inc-1",
+          created_at: 1,
+          rca: rcaSummary({ run_id: "run-1" }),
+          alert_groups: [{ alert_id: "a1", alert_name: "checkout 5xx", count: 3 }],
+        },
+      ],
+    },
+  });
+
 describe("useAlertRcaFollow", () => {
   it("follows the run of the open incident an alert fired into; other alerts have none", async () => {
-    list.mockResolvedValue({
-      data: {
-        total: 1,
-        incidents: [
-          {
-            id: "inc-1",
-            created_at: 1,
-            rca: rcaSummary({ run_id: "run-1" }),
-            alert_groups: [{ alert_id: "a1", alert_name: "checkout 5xx", count: 3 }],
-          },
-        ],
-      },
-    });
+    oneIncident();
     const api = host();
     await flushPromises();
+    // The assistant follow module is not loaded until an alert is followed.
+    expect(loads.count).toBe(0);
 
     expect(list).toHaveBeenCalledWith("default", "open", 50, 0);
     expect(api().runFor("a1")).toEqual({ incidentId: "inc-1", runId: "run-1" });
     expect(api().runFor("a2")).toBeNull();
     api().followAlert("a1");
+    await flushPromises();
+    expect(loads.count).toBe(1);
     expect(follow).toHaveBeenCalledWith(
       { org: "default", incidentId: "inc-1", runId: "run-1" },
       null,
     );
     api().followAlert("a2");
+    await flushPromises();
     expect(follow).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("shows an error toast when the follow module fails to load, and the list keeps working", async () => {
+    follow.mockClear();
+    toast.mockClear();
+    vi.resetModules();
+    vi.doMock("@/components/ai-assistant/shell/rcaFollow", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    const fresh = await import("./useAlertRcaFollow");
+    oneIncident();
+    const api = host(fresh.useAlertRcaFollow);
+    await flushPromises();
+
+    expect(() => api().followAlert("a1")).not.toThrow();
+    await flushPromises();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    expect(follow).not.toHaveBeenCalled();
+    expect(api().runFor("a1")).toEqual({ incidentId: "inc-1", runId: "run-1" });
+    vi.doUnmock("@/components/ai-assistant/shell/rcaFollow");
   });
 });
