@@ -23,8 +23,8 @@ import {
   MAX_KEY_LENGTH,
   MAX_REGEX_LENGTH,
   regexProblem,
-  type SessionField,
-} from "@/utils/rum/productAnalyticsModel";
+} from "@/utils/rum/productAnalyticsFilterFields";
+import type { SessionField } from "@/utils/rum/productAnalyticsModel";
 import {
   OPERATORS,
   type FilterArity,
