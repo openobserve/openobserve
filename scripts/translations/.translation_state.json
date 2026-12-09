@@ -40634,12 +40634,9 @@
     "semanticGroupsLoadFailed": "a5681aef510d6941",
     "serviceDiscoveryNotEnabled": "9f19504d30d22622",
     "serviceGraph": {
-      "borderColor": "a42d1353ab153ecc",
-      "borderColorMetric": "cb702378f31507ef",
       "close": "7d9eb7acb13e2462",
       "dashedRingInferred": "48dcfdb67330a622",
-      "distribution": "72a23e549d099bbd",
-      "entities": "2cc497857559ff85",
+      "entityCount": "bea185a321000715",
       "errorAccessDenied": "40f6fa37d9dac17b",
       "errorApiNotFound": "21d16de3f7a7509a",
       "errorLoadFailed": "18c9cd243207c237",
@@ -40647,6 +40644,7 @@
       "errorRequestTimeout": "136c4d3397eebffd",
       "errorServerError": "1d44d53624f7919f",
       "fitToScreen": "32bb0d298ca1545c",
+      "healthTiersInfo": "3928eec2c2d48873",
       "kind": {
         "agent": "279b44d2ab4b40c0",
         "database": "7b180047ed9121ac",
@@ -40680,7 +40678,6 @@
       "settingsDescription": "723b059c930ca3a2",
       "settingsTitle": "f4942bbefb16a785",
       "settingsTooltip": "f6da6542b640ce91",
-      "showTypes": "7011e98af0aeb21b",
       "sizeHigh": "c4ebc6d4a5832cd9",
       "sizeLow": "f793de205ead5ac3",
       "status": {
@@ -40689,7 +40686,6 @@
         "healthy": "7f1e323b6272c620",
         "warning": "e981ddae45d8f4ca"
       },
-      "total": "c9b3c38247f744e1",
       "types": "a5fc918683bf9602",
       "typesFiltered": "3d6dd8df44668a42",
       "zoomIn": "0e47f09a748fa132",
