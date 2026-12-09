@@ -95,6 +95,12 @@ describe("Airbyte.vue Comprehensive Coverage", () => {
   };
 
   describe("Component Rendering Tests", () => {
+    it("renders no docs link", () => {
+      wrapper = createWrapper();
+      expect(wrapper.findComponent({ name: "IngestionDocLink" }).exists()).toBe(false);
+      expect(wrapper.find("a").exists()).toBe(false);
+    });
+
     it("should render CredentialCodeBlock component", () => {
       wrapper = createWrapper();
       const copyContent = wrapper.findComponent(CredentialCodeBlock);
