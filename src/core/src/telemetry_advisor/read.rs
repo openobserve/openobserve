@@ -116,6 +116,8 @@ pub enum IgnoreState {
 pub struct FindingParams {
     pub kind: Option<FindingKind>,
     pub stream_type: Option<StreamType>,
+    /// One stream's judgments, for its detail page.
+    pub stream_name: Option<String>,
     #[param(inline)]
     pub state: IgnoreState,
     pub page: Option<usize>,
@@ -464,6 +466,12 @@ pub fn select_findings(views: Vec<FindingView>, params: &FindingParams) -> Vec<F
         .into_iter()
         .filter(|view| params.kind.is_none_or(|kind| view.finding.kind == kind))
         .filter(|view| params.stream_type.is_none_or(|t| view.stream_type == t))
+        .filter(|view| {
+            params
+                .stream_name
+                .as_deref()
+                .is_none_or(|name| view.stream_name == name)
+        })
         .filter(|view| match params.state {
             IgnoreState::Open => view.ignore.is_none(),
             IgnoreState::Ignored => view.ignore.is_some(),
@@ -797,7 +805,17 @@ mod tests {
             state: IgnoreState::Ignored,
             ..Default::default()
         };
-        assert_eq!(select_findings(views, &ignored).len(), 1);
+        assert_eq!(select_findings(views.clone(), &ignored).len(), 1);
+        let one_stream = FindingParams {
+            stream_name: Some("app".to_string()),
+            state: IgnoreState::All,
+            ..Default::default()
+        };
+        let streams: HashSet<_> = select_findings(views, &one_stream)
+            .into_iter()
+            .map(|v| v.stream_name)
+            .collect();
+        assert_eq!(streams, HashSet::from(["app".to_string()]));
     }
 
     #[test]

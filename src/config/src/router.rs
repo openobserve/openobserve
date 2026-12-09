@@ -14,11 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 51] = [
+const QUERIER_ROUTES: [(&str, usize); 52] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
     ("summary", 2),              // /api/{org_id}/summary
+    ("advisor", 2),              // /api/{org_id}/advisor/..., two of which run searches
     ("overview", 2),             // /api/{org_id}/overview
     ("organizations", 1),        // /api/organizations
     ("settings", 2),             // /api/{org_id}/settings/...

@@ -815,6 +815,8 @@ const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
     "/api/{}/ai/chats/{}/turns/{}/stream",
     "/api/v2/{}/autoresolve/runs/{}/live_stream",
     "/api/{}/{}/traces/latest_stream",
+    "/api/{}/advisor/streams/{}/{}/values",
+    "/api/{}/advisor/traces/{}/volume",
 ];
 
 /// Checks if the request path is for a streaming endpoint.
@@ -912,6 +914,10 @@ mod tests {
         assert!(is_querier_route("/api/default/_search"));
         assert!(is_querier_route("/api/acme/resources/_search?q=payment"));
         assert!(!is_querier_route("/api/acme/resources/_search_extra"));
+        assert!(is_querier_route(
+            "/api/acme/advisor/streams/logs/app/values?field=level"
+        ));
+        assert!(is_querier_route("/api/acme/advisor/config"));
         assert!(is_querier_route("/api/default/default/_around"));
         assert!(is_querier_route("/config"));
         assert!(is_querier_route(
@@ -1062,6 +1068,15 @@ mod tests {
     #[test]
     fn test_is_streaming_request() {
         assert!(is_streaming_request("/api/org/_search_stream"));
+        assert!(is_streaming_request(
+            "/api/org/advisor/streams/logs/app/values"
+        ));
+        assert!(is_streaming_request(
+            "/api/org/advisor/traces/default/volume"
+        ));
+        assert!(!is_streaming_request(
+            "/api/org/advisor/streams/logs/app/fields"
+        ));
         // A router serves `/api/{org}/mcp` itself, so only look-alikes reach dispatch.
         assert!(!is_streaming_request("/api/org/mcp/"));
         assert!(!is_streaming_request("/api/org/streams/mcp"));
