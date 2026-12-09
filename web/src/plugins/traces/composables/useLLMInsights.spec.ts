@@ -383,8 +383,8 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     expect(hasLoadedOnce.value).toBe(false);
   });
 
-  // A cache restore must not be overwritten by the previous stream's in-flight load.
-  it("a cache restore supersedes an in-flight load and ends its loading flags", async () => {
+  // A cache restore must not be overwritten by the previous stream's in-flight load, nor leave it scanning.
+  it("a cache restore supersedes and cancels an in-flight load and ends its loading flags", async () => {
     const { fetchAll, restore, kpi, sparklines, loading, p95Loading } = useLLMInsights();
     const inFlight = fetchAll("stream_a", 100, 200);
     expect(loading.value).toBe(true);
@@ -396,6 +396,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     restore(cached);
     expect(loading.value).toBe(false);
     expect(p95Loading.value).toBe(false);
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(4);
     await flushPromises();
 
     const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);

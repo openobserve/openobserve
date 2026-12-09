@@ -116,12 +116,7 @@ export function useLLMInsights() {
     settleCancelled.clear();
   }
 
-  /**
-   * Cancel every in-flight query started by THIS composable instance.
-   * Called from the parent on org switch / unmount paths to free up
-   * server-side resources and prevent stale results from arriving
-   * after the user has moved on.
-   */
+  /** Cancels this instance's in-flight queries (org switch, unmount), so no stale result lands. */
   function cancelAll() {
     // Results of the cancelled queries must not land or be cached.
     fetchSeq++;
@@ -407,9 +402,10 @@ export function useLLMInsights() {
     };
   }
 
-  /** Shows a cached selection's numbers, superseding any in-flight `fetchAll`. */
+  /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
   function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
     fetchSeq++;
+    abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
     error.value = null;

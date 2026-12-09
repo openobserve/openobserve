@@ -205,6 +205,20 @@ impl Columns {
     }
 }
 
+/// What the one window-wide search found.
+struct HealthScan {
+    /// LLM spans checked.
+    total: i64,
+    /// Affected spans per check, in [`CHECK_IDS`] order.
+    affected: Vec<i64>,
+    /// Models with unpriced spans, most unpriced tokens first, at most [`MAX_UNPRICED_ROWS`].
+    models: Vec<ModelUsage>,
+    /// Distinct models behind every unpriced span; spans without a model name count as one.
+    model_count: i64,
+    /// Tokens on every unpriced span.
+    unpriced_tokens: i64,
+}
+
 const CHECK_IDS: [CheckId; 4] = [
     CheckId::UnpricedModels,
     CheckId::MissingAgentIdentity,
@@ -295,13 +309,8 @@ fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
     Some(preds.join(" AND "))
 }
 
-/// The one window-wide search behind the checks.
-///
-/// With an unpriced predicate the LLM spans are grouped by model. Each row is one model's
-/// unpriced `spans` and `tokens`, most tokens first, and repeats the totals over every model
-/// (`total`, `c{i}`, `distinct_models`, `no_model_spans`, `unpriced_tokens`), so the totals
-/// hold however many models the limit cuts. Models with no unpriced span sort last, with
-/// `spans` 0. Without one (pricing off, or no cost marker column) it is one row of counts.
+/// The one window-wide search behind the checks: per-model unpriced `spans`/`tokens` rows, each
+/// repeating the window totals so the LIMIT cannot cut them; one row of counts if none is unpriced.
 fn scan_sql(stream: &str, base: &str, preds: &[Pred], cols: &Columns) -> String {
     let from = format!("FROM {} WHERE {base}", quote_ident(stream));
     let count = |pred: &str| format!("SUM(CASE WHEN {pred} THEN 1 ELSE 0 END)");
@@ -454,23 +463,8 @@ fn breakdown_totals(row: Option<&json::Value>) -> (i64, i64) {
     (models, int("tokens"))
 }
 
-/// What the one window-wide search found.
-struct HealthScan {
-    /// LLM spans checked.
-    total: i64,
-    /// Affected spans per check, in [`CHECK_IDS`] order.
-    affected: Vec<i64>,
-    /// Models with unpriced spans, most unpriced tokens first, at most [`MAX_UNPRICED_ROWS`].
-    models: Vec<ModelUsage>,
-    /// Distinct models behind every unpriced span; spans without a model name count as one.
-    model_count: i64,
-    /// Tokens on every unpriced span.
-    unpriced_tokens: i64,
-}
-
-/// Reads a [`scan_sql`] result: the totals from the first row, as every row repeats them, and
-/// the models from the rows that have unpriced spans. No row at all is a window without LLM
-/// spans.
+/// Reads a [`scan_sql`] result: totals from the first row (every row repeats them), models from
+/// the rows with unpriced spans; no row is a window without LLM spans.
 fn parse_scan(rows: &[json::Value], preds: &[Pred]) -> HealthScan {
     let int = |row: &json::Value, key: &str| row.get(key).map_or(0, json::get_int_value);
     let totals = |key: &str| rows.first().map_or(0, |row| int(row, key));
@@ -502,9 +496,8 @@ fn parse_scan(rows: &[json::Value], preds: &[Pred]) -> HealthScan {
     }
 }
 
-/// Fills the unpriced check from the scan: the [`MAX_MODELS`] models with the most unpriced
-/// tokens, and the totals over every unpriced span, so the counts stay right when the list is
-/// cut.
+/// Fills the unpriced check: the [`MAX_MODELS`] models with the most unpriced tokens, and the
+/// totals over every unpriced span, so the counts stay right when the list is cut.
 fn set_unpriced_breakdown(check: &mut HealthCheck, scan: &HealthScan) {
     let listed = &scan.models[..scan.models.len().min(MAX_MODELS)];
     check.models_truncated = Some(scan.model_count > listed.len() as i64);
