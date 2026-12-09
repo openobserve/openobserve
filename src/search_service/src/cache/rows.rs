@@ -30,7 +30,7 @@ use config::{
 use infra::cache::file_data::disk;
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v4";
+const ROWS_CACHE_VERSION: &str = "rows-v1";
 
 /// A full result bucket frees 10x the incoming file, so a cell stays a hundredth of the bucket.
 const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
