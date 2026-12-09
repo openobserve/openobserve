@@ -1495,6 +1495,40 @@ describe("IncidentDetailDrawer.vue", () => {
       );
     });
 
+    it("carries a trace alert's equalities as fields and keeps a blocked-only log alert's reason", async () => {
+      const alert = (query: string) => [{ id: "a1", name: "A", query_type: "sql", query }];
+      (incidentsService.getCorrelatedStreams as any).mockResolvedValue({
+        ...correlatedStreamsWithSet(),
+        metricStreams: [],
+        logStreams: [
+          {
+            stream_name: "app_logs",
+            stream_type: "logs",
+            filters: {},
+            alerts: alert("SELECT host, count(*) FROM app_logs GROUP BY host HAVING count(*) > 10"),
+          },
+        ],
+        traceStreams: [
+          {
+            stream_name: "default",
+            stream_type: "traces",
+            filters: { service_name: "checkout" },
+            alerts: alert("SELECT count(*) FROM default WHERE status_code = 'ERROR'"),
+          },
+        ],
+      });
+
+      await wrapper.vm.refreshCorrelation();
+      await flushPromises();
+
+      expect(wrapper.vm.correlationData.logStreams).toEqual([]);
+      expect(wrapper.vm.correlationData.traceStreams[0].filters).toEqual({
+        service_name: "checkout",
+        status_code: "ERROR",
+      });
+      expect(wrapper.vm.hasAnyStreams).toBe(true);
+    });
+
     it("should pass matchedSetId/chipDimensions to the metrics TelemetryCorrelationDashboard", async () => {
       (incidentsService.getCorrelatedStreams as any).mockResolvedValue(correlatedStreamsWithSet());
 
