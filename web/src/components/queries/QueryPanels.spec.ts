@@ -229,6 +229,41 @@ describe("RunningQueryDetails", () => {
     expect(text).not.toContain("·");
     expect(text.match(/—/g)?.length).toBeGreaterThanOrEqual(7);
   });
+
+  it("filters the details by label or value, and keeps the SQL while it matches", async () => {
+    const wrapper = mountDetails();
+    const search = wrapper.find('[data-test="running-queries-details-search"] input');
+    const labels = () => wrapper.findAll("dt").map((label) => label.text());
+    const sqlShown = () => wrapper.findComponent({ name: "OCodeBlock" }).exists();
+
+    await search.setValue("trace");
+    expect(labels()).toEqual(["Trace ID"]);
+    expect(sqlShown()).toBe(false);
+
+    await search.setValue("ALICE");
+    expect(labels()).toEqual(["User"]);
+
+    await search.setValue("size");
+    expect(labels()).toEqual(["Original size", "Compressed size"]);
+
+    await search.setValue("select 1");
+    expect(labels()).toEqual([]);
+    expect(sqlShown()).toBe(true);
+  });
+
+  it("shows the no-match state, and its action clears the search", async () => {
+    const wrapper = mountDetails();
+    await wrapper.find('[data-test="running-queries-details-search"] input').setValue("zzz");
+
+    const empty = wrapper.findComponent({ name: "OEmptyState" });
+    expect(empty.exists()).toBe(true);
+    empty.vm.$emit("action", "clear-filters");
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="running-queries-details-no-match"]').exists()).toBe(false);
+    expect(wrapper.findAll("dt")).toHaveLength(16);
+    expect(wrapper.findComponent({ name: "OCodeBlock" }).exists()).toBe(true);
+  });
 });
 
 describe("RunningDuration", () => {
