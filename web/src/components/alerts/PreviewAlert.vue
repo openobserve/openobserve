@@ -78,6 +78,12 @@ import { promRulePreviewQuery } from "@/services/alerts.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { b64EncodeUnicode, smartDecodeVrlFunction } from "@/utils/zincutils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import useStreams from "@/composables/useStreams";
+import {
+  CARD_KIND,
+  getMetricDefaults,
+  normalizeDeclaredUnit,
+} from "@/utils/metrics/metricDefaults";
 
 let dashboardPanelData: any = null;
 
@@ -226,6 +232,7 @@ onBeforeMount(() => {
   dashboardPanelData.data.queries[0].fields.stream = props.formData.stream_name;
   dashboardPanelData.data.queries[0].fields.stream_type = props.formData.stream_type;
   dashboardPanelData.data.queries[0].customQuery = true;
+  void applyMetricUnit();
 });
 
 const chartPanelRef = ref(null);
@@ -240,6 +247,48 @@ const evaluationStatus = ref<{
 const { t } = useI18nTyped();
 
 const store = useStore();
+
+const { getStream } = useStreams(t);
+
+// A metrics stream declares its unit in metrics_meta; only a PromQL preview charts it as declared
+// (rates and counts are derived by getMetricDefaults), everything else keeps plain numbers.
+const applyMetricUnit = async () => {
+  const { stream_name: name, stream_type: type } = props.formData;
+  const tab = props.selectedTab;
+  let unit = "numbers";
+  let unitCustom: string | null = null;
+  if (type === "metrics" && name && tab === "promql") {
+    const stream = await getStream(name, type, false).catch(() => null);
+    if (
+      props.formData.stream_name !== name ||
+      props.formData.stream_type !== type ||
+      props.selectedTab !== tab
+    )
+      return;
+    const meta = stream?.metrics_meta;
+    const defaults = getMetricDefaults(name, meta?.metric_type, meta?.unit);
+    ({ o2Unit: unit, o2UnitCustom: unitCustom } = defaults);
+    const raw = typeof meta?.unit === "string" ? meta.unit.trim() : "";
+    if (raw && !normalizeDeclaredUnit(raw) && defaults.cardKind !== CARD_KIND.COUNTER_RATE) {
+      unit = "custom";
+      unitCustom = raw;
+    }
+  }
+  const config = dashboardPanelData.data.config;
+  config.unit = unit;
+  config.unit_custom = unitCustom;
+  // chartData is a clone taken earlier, so it needs the unit too.
+  const current = chartData.value as { config?: Record<string, unknown> };
+  if (current.config)
+    chartData.value = {
+      ...current,
+      config: { ...current.config, unit, unit_custom: unitCustom },
+    };
+};
+watch(
+  () => [props.formData.stream_name, props.formData.stream_type, props.selectedTab],
+  () => void applyMetricUnit(),
+);
 
 // Computed property to determine if histogram should be used
 // For SQL/custom with aggregations (GROUP BY), we should use histogram
