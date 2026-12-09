@@ -37948,11 +37948,15 @@
       "unreadable": "Impossible d'afficher les constats."
     },
     "footer": {
+      "credits": "{count} crédit | {count} crédits",
+      "creditsCountedHint": "Les crédits sont comptés lorsqu'une requête est acceptée.",
       "evaluated": "Évalué {range}",
       "evaluatedMore": "Évalué {range} et {count} autre fenêtre | Évalué {range} et {count} autres fenêtres",
+      "includedCredits": "{count} crédit inclus | {count} crédits inclus",
       "notSaved": "non enregistré",
       "notSavedHint": "Cette réponse a été fournie mais n'a pas pu être enregistrée dans l'historique",
       "queries": "{count} requête | {count} requêtes",
+      "refunded": "0 crédits · remboursés",
       "rerun": "Relancer pour maintenant",
       "rerunFor": "Relancer pour {range}",
       "theLastDays": "le {n} dernier jour | les {n} derniers jours",

@@ -38040,11 +38040,15 @@
       "unreadable": "Couldn't show findings."
     },
     "footer": {
+      "credits": "{count} credit | {count} credits",
+      "creditsCountedHint": "Credits are counted when a request is accepted.",
       "evaluated": "Evaluated {range}",
       "evaluatedMore": "Evaluated {range} and {count} other window | Evaluated {range} and {count} other windows",
+      "includedCredits": "{count} included credit | {count} included credits",
       "notSaved": "not saved",
       "notSavedHint": "This answer was given but could not be saved to history",
       "queries": "{count} query | {count} queries",
+      "refunded": "0 credits · refunded",
       "rerun": "Re-run for now",
       "rerunFor": "Re-run for {range}",
       "theLastDays": "the last {n} day | the last {n} days",

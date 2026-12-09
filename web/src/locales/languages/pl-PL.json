@@ -37947,11 +37947,15 @@
       "unreadable": "Nie udało się pokazać ustaleń."
     },
     "footer": {
+      "credits": "{count} kredyt | {count} kredytów",
+      "creditsCountedHint": "Kredyty są liczone, gdy żądanie zostanie przyjęte.",
       "evaluated": "Oceniono {range}",
       "evaluatedMore": "Oceniono {range} i {count} inne okno | Oceniono {range} i {count} innych okien",
+      "includedCredits": "{count} uwzględniony kredyt | {count} uwzględnionych kredytów",
       "notSaved": "nie zapisano",
       "notSavedHint": "Ta odpowiedź została udzielona, ale nie udało się jej zapisać w historii.",
       "queries": "{count} zapytanie | {count} zapytań",
+      "refunded": "0 kredytów · zwrócono",
       "rerun": "Uruchom ponownie teraz",
       "rerunFor": "Uruchom ponownie dla {range}",
       "theLastDays": "ostatni {n} dzień | ostatnie {n} dni",

@@ -37947,11 +37947,15 @@
       "unreadable": "Kon de bevindingen niet tonen."
     },
     "footer": {
+      "credits": "{count} credit | {count} credits",
+      "creditsCountedHint": "Credits worden geteld wanneer een verzoek wordt geaccepteerd.",
       "evaluated": "Geëvalueerd {range}",
       "evaluatedMore": "Geëvalueerd {range} en {count} ander venster | Geëvalueerd {range} en {count} andere vensters",
+      "includedCredits": "{count} inbegrepen credit | {count} inbegrepen credits",
       "notSaved": "niet opgeslagen",
       "notSavedHint": "Dit antwoord is gegeven, maar kon niet in de geschiedenis worden opgeslagen.",
       "queries": "{count} query | {count} query's",
+      "refunded": "0 credits · terugbetaald",
       "rerun": "Nu opnieuw uitvoeren",
       "rerunFor": "Opnieuw uitvoeren voor {range}",
       "theLastDays": "de afgelopen {n} dag | de afgelopen {n} dagen",

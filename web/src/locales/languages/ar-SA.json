@@ -37947,11 +37947,15 @@
       "unreadable": "تعذّر عرض النتائج."
     },
     "footer": {
+      "credits": "{count} رصيد | {count} أرصدة",
+      "creditsCountedHint": "تُحتسب الأرصدة عند قبول الطلب.",
       "evaluated": "تم التقييم خلال {range}",
       "evaluatedMore": "تم التقييم خلال {range} و{count} نافذة أخرى | تم التقييم خلال {range} و{count} نوافذ أخرى",
+      "includedCredits": "{count} رصيد مضمن | {count} أرصدة مضمنة",
       "notSaved": "لم يُحفظ",
       "notSavedHint": "قُدِّم هذا الرد لكن تعذّر حفظه في السجل",
       "queries": "{count} استعلام | {count} استعلامات",
+      "refunded": "0 رصيد · مسترد",
       "rerun": "إعادة التشغيل للآن",
       "rerunFor": "إعادة التشغيل لـ {range}",
       "theLastDays": "آخر {n} يوم | آخر {n} أيام",

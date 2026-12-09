@@ -27,6 +27,7 @@ import {
   boundedQuery,
   boundedResult,
   answerStepCount,
+  footerUsage,
   type ChartSeries,
   type FindingsData,
   type FooterData,
@@ -979,17 +980,19 @@ function typedComplete(state: StreamState, data: any, extras: StreamExtras): Str
   return [];
 }
 
-// The vote and the footer need this turn's own trace after the next turn and a reload.
+// The vote and the footer need this turn's own trace and credits after the next turn and a reload.
 function appendFooter(state: StreamState, data: any, extras: StreamExtras): void {
   const last = lastMessageOf(state);
   if (last?.role !== "assistant" || last.contentBlocks?.some((b) => b.type === "footer")) return;
   const traceId =
     typeof data.trace_id === "string" && data.trace_id ? data.trace_id : extras.traceId;
+  const usage = footerUsage(data.usage);
   const used = contextUsedKeys(data.context_used);
   const chart = boundedChartSeries(data.chart_series);
   const footer: FooterData = {
     ...(traceId && { traceId }),
     ...(extras.serverTurnId && { serverTurnId: String(extras.serverTurnId).slice(0, 64) }),
+    ...(usage && { usage }),
     ...(used && { contextUsed: used }),
     ...(typeof data.persisted === "boolean" && { persisted: data.persisted }),
     ...(chart && { chartSeries: chart }),

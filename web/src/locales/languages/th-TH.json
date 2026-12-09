@@ -37945,11 +37945,15 @@
       "unreadable": "ไม่สามารถแสดงข้อค้นพบได้"
     },
     "footer": {
+      "credits": "{count} เครดิต | {count} เครดิต",
+      "creditsCountedHint": "เครดิตจะถูกนับเมื่อคำขอได้รับการยอมรับ",
       "evaluated": "ประเมินในช่วง {range}",
       "evaluatedMore": "ประเมิน {range} และอีก {count} ช่วงเวลา | ประเมิน {range} และอีก {count} ช่วงเวลา",
+      "includedCredits": "{count} เครดิตที่รวมอยู่ | {count} เครดิตที่รวมอยู่",
       "notSaved": "ยังไม่ได้บันทึก",
       "notSavedHint": "คำตอบนี้ถูกส่งแล้วแต่ไม่สามารถบันทึกไปยังประวัติได้",
       "queries": "{count} คิวรี | {count} คิวรี",
+      "refunded": "0 เครดิต · คืนเครดิตแล้ว",
       "rerun": "เรียกใช้ซ้ำสำหรับตอนนี้",
       "rerunFor": "รันซ้ำสำหรับ {range}",
       "theLastDays": "ย้อนหลัง {n} วัน | ย้อนหลัง {n} วัน",

@@ -71,11 +71,16 @@ export interface FooterData {
   traceId?: string;
   /** The server's id of the turn, from `turn_started`; the vote names it. */
   serverTurnId?: string;
+  usage?: FooterUsage;
   contextUsed?: string[];
   persisted?: boolean;
   durationMs?: number;
   /** C4: the chart `complete` carried; not stored by the server, so a reloaded turn has none. */
   chartSeries?: ChartSeries;
+}
+
+export interface FooterUsage {
+  credits?: number;
 }
 
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
@@ -424,6 +429,12 @@ export function boundedFindings(raw: unknown): FindingsData | null {
     unknowns: list(source.unknowns),
     nextSteps: list(source.next_steps),
   };
+}
+
+/** The `usage` of `complete`; only the credit count is read, and only when the server says one. */
+export function footerUsage(raw: unknown): FooterUsage | undefined {
+  const credits = finite((raw as { credits?: unknown } | null | undefined)?.credits);
+  return credits === null ? undefined : { credits };
 }
 
 /** The answer's steps in order; a policy refusal renders as its notice, not as a row. */

@@ -30,6 +30,7 @@ import {
   chipOpenQuery,
   claimNumbers,
   fenceQuery,
+  footerUsage,
   manualRouteOf,
   MAX_CHART_POINTS,
   promptRange,
@@ -317,6 +318,13 @@ describe("bounded payloads (untrusted data is capped)", () => {
       evidence: [{ callId: "c" }],
       ruledOut: ["deploy"],
     });
+  });
+
+  it("reads only the credit count of a usage, and only when the server counts one", () => {
+    expect(footerUsage({ total_tokens: 18954, llm_calls: 3 })).toBeUndefined();
+    expect(footerUsage({ credits: 2, total_tokens: 18954 })).toEqual({ credits: 2 });
+    expect(footerUsage({ credits: 0 })).toEqual({ credits: 0 });
+    expect(footerUsage(undefined)).toBeUndefined();
   });
 });
 

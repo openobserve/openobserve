@@ -1796,13 +1796,20 @@ describe("reduce: evidence on the typed phases", () => {
     reduce(state, { type: "usage", usage: { total_tokens: 10, llm_calls: 2 } }, live());
     reduce(
       state,
-      { type: "complete", trace_id: "tr-1", persisted: false, context_used: ["stream"] },
+      {
+        type: "complete",
+        trace_id: "tr-1",
+        persisted: false,
+        context_used: ["stream"],
+        usage: { credits: 2, total_tokens: 10 },
+      },
       live(),
     );
     expect(blocksOf(state).map((block) => block.type)).toEqual(["query", "findings", "footer"]);
     expect(blocksOf(state)[0].query).toMatchObject({ language: "promql", from: 1, to: 2 });
     expect(blocksOf(state)[2].footer).toEqual({
       traceId: "tr-1",
+      usage: { credits: 2 },
       contextUsed: ["stream"],
       persisted: false,
     });

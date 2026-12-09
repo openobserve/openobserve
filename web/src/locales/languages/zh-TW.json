@@ -37942,11 +37942,15 @@
       "unreadable": "無法顯示發現。"
     },
     "footer": {
+      "credits": "{count} 點數 | {count} 點數",
+      "creditsCountedHint": "點數會在請求被接受時計入。",
       "evaluated": "已評估 {range}",
       "evaluatedMore": "已評估 {range} 及另外 {count} 個時間範圍 | 已評估 {range} 及另外 {count} 個時間範圍",
+      "includedCredits": "內含 {count} 點數 | 內含 {count} 點數",
       "notSaved": "未儲存",
       "notSavedHint": "此回答已產生，但無法儲存至歷史記錄",
       "queries": "{count} 個查詢 | {count} 個查詢",
+      "refunded": "0 點數 · 已退還",
       "rerun": "立即重新執行",
       "rerunFor": "以 {range} 重新執行",
       "theLastDays": "過去 {n} 天 | 過去 {n} 天",

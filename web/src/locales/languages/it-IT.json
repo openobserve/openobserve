@@ -37947,11 +37947,15 @@
       "unreadable": "Impossibile mostrare i risultati."
     },
     "footer": {
+      "credits": "{count} credito | {count} crediti",
+      "creditsCountedHint": "I crediti vengono conteggiati quando una richiesta viene accettata.",
       "evaluated": "Valutato {range}",
       "evaluatedMore": "Valutato {range} e {count} altra finestra | Valutato {range} e {count} altre finestre",
+      "includedCredits": "{count} credito incluso | {count} crediti inclusi",
       "notSaved": "non salvato",
       "notSavedHint": "Questa risposta è stata fornita ma non è stato possibile salvarla nella cronologia",
       "queries": "{count} query | {count} query",
+      "refunded": "0 crediti · rimborsati",
       "rerun": "Riesegui ora",
       "rerunFor": "Riesegui per {range}",
       "theLastDays": "ultimo {n} giorno | ultimi {n} giorni",
