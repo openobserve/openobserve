@@ -46,7 +46,6 @@ use tokio_rustls::{
     rustls::{
         ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
         client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        crypto::ring,
         pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
         sign::{CertifiedKey, Signer, SigningKey},
     },
@@ -185,7 +184,7 @@ impl Fake {
         let made = rcgen::generate_simple_self_signed(vec![hostname.to_string()]).unwrap();
         let private =
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
-        let inner = ring::default_provider()
+        let inner = openobserve_tls::crypto_provider(true)
             .key_provider
             .load_private_key(private)
             .unwrap();
@@ -375,14 +374,14 @@ impl ServerCertVerifier for AnyCertificate {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        ring::default_provider()
+        openobserve_tls::crypto_provider(true)
             .signature_verification_algorithms
             .supported_schemes()
     }
 }
 
 pub(super) fn client_config(alpn: &[&[u8]]) -> ClientConfig {
-    let mut config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut config = ClientConfig::builder_with_provider(openobserve_tls::crypto_provider(true))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
