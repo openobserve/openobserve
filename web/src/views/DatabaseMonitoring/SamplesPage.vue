@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            mounted at a time, so a control in either would vanish with it.
            One bar, above both, serving whichever table is showing. -->
       <DbmFilterBar
+        @clear="clearScope"
         v-model:search="search"
         :placeholder="t('dbm.samples.searchPlaceholder')"
         search-data-test="dbm-samples-search"

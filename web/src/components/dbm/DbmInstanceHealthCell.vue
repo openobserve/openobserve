@@ -100,8 +100,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-xs"
             data-test="dbm-databases-health-tooltip"
           >
-            <span class="text-text-secondary">{{ t("dbm.instanceMetrics.rowConnections") }}</span>
-            <span class="text-right">{{ connectionsValue }}</span>
+            <template v-if="hasSaturation">
+              <span class="text-text-secondary">{{ t("dbm.instanceMetrics.rowConnections") }}</span>
+              <span class="text-right">{{ connectionsValue }}</span>
+            </template>
             <template v-if="metrics.cacheHitRatio !== null">
               <span class="text-text-secondary">{{ t("dbm.instanceMetrics.rowCacheHit") }}</span>
               <span
@@ -195,10 +197,13 @@ const tone = computed(() => {
   return ratio !== null && ratio >= SATURATION_DANGER ? "danger" : "default";
 });
 
-const hasReading = computed(
+const hasSaturation = computed(
   () =>
     props.metrics.saturation.state === "measured" || props.metrics.saturation.state === "no-limit",
 );
+
+// Issues from other metrics must show even when saturation did not arrive.
+const hasReading = computed(() => hasSaturation.value || issues.value.length > 0);
 
 // Gated on the same array `trendPoints` reads: the two must agree, or the
 // sparkline could mount over points that cannot draw a line.
@@ -377,10 +382,8 @@ const statusVariant = computed(() =>
 const statusLabel = computed<I18nText>(() => {
   if (notAssessed.value) return t("dbm.instanceMetrics.status.notAssessed");
   if (!issues.value.length) return t("dbm.instanceMetrics.status.healthy");
-  const word = isCritical.value
-    ? t("dbm.instanceMetrics.status.critical")
-    : t("dbm.instanceMetrics.status.warning");
   const count = issues.value.length;
-  return raw(`${word} · ${t("dbm.instanceMetrics.status.issues", { count }, count)}`);
+  const key = isCritical.value ? "criticalIssues" : "warningIssues";
+  return t(`dbm.instanceMetrics.status.${key}`, { count }, count);
 });
 </script>

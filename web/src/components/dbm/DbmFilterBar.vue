@@ -78,6 +78,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:model-value="onSearch"
         />
       </div>
+      <OButton
+        v-if="scoped"
+        variant="ghost"
+        size="sm"
+        class="shrink-0"
+        data-test="dbm-scope-clear"
+        @click="emit('clear')"
+      >
+        {{ t("dbm.filters.clearScope") }}
+      </OButton>
       <slot />
       <slot name="trailing" />
     </div>
@@ -118,6 +128,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   "update:search": [value: string];
   search: [value: string];
+  /** The page resets its whole scope, the same path as its empty-state clear. */
+  clear: [];
 }>();
 
 const { t } = useI18nTyped();
@@ -131,6 +143,8 @@ const hasMore = computed(() => moreFilters.value.length > 0 || !!slots.more);
 const moreActive = computed(
   () => moreFilters.value.filter((f) => f.value).length + props.moreCount,
 );
+
+const scoped = computed(() => props.filters.some((f) => !!f.value) || props.moreCount > 0);
 
 const withAll = (filter: DbmScopeFilter) => [
   { value: ALL, label: t("dbm.filters.all") },

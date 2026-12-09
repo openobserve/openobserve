@@ -22,11 +22,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   keyed on and which two strings go in.
 
   NOT `DbmCoverageLine`, which looks similar and is not: that one DERIVES its
-  sentence from a freshness envelope the query and database lists carry, with an
-  estimated-percentile chain and a coverage bar. These pages have no such
-  envelope — the deadlock log either was read to the cap or was not — so their
-  sentence is computed on the page and only the band is shared. Merging them
-  would mean one component with two disjoint data models and one shared name.
+  sentence from a freshness envelope the query and database lists carry. These
+  pages have no such envelope — the deadlock log either was read to the cap or
+  was not — so the caller computes the sentence and passes it in, and the
+  `variant` prop only picks the banner tone. Merging them would mean one
+  component with two disjoint data models and one shared name.
 -->
 <template>
   <OBanner

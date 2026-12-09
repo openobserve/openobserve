@@ -89,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            mounted at a time, so a control in either would vanish with it.
            One row, above both, serving whichever table is showing. -->
       <DbmFilterBar
+        @clear="clearScope"
         :search="search"
         :placeholder="t('dbm.queries.searchPlaceholder')"
         search-data-test="dbm-queries-search"

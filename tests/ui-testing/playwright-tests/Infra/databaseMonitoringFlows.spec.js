@@ -386,6 +386,94 @@ test.describe('Database Monitoring — flows', () => {
   }
 
   // =========================================================================
+  // POSITIVE: clearing filters
+  // =========================================================================
+
+  test('P1: Clear All is reachable without opening More Filters and resets the scope', {
+    tag: ['@dbm', '@infra', '@P1', '@all'],
+  }, async ({ page }) => {
+    // Arrive already filtered, the way a pasted permalink does.
+    await dbm.navigateWithScope('overview', { system: engine });
+    await dbm.expectLoaded();
+    await dbm.settleTab('overview');
+
+    await expect(
+      dbm.scopeClear,
+      'no Clear All beside the filters for an applied scope',
+    ).toBeVisible({ timeout: 15000 });
+
+    await dbm.scopeClear.click();
+    await dbm.settleTab('overview');
+
+    // Cleared means cleared in BOTH places the scope lives: the control and
+    // the URL. A control that resets while the query string still carries the
+    // filter comes back on the next reload.
+    await expect(dbm.scopeClear, 'Clear All survived clearing').toBeHidden({ timeout: 15000 });
+    // Assert on the PARAM, not on the URL as a substring: the org identifier
+    // is in the same URL, and `mysql_server` contains "mysql", so a substring
+    // check reports a filter that was cleared correctly as still present.
+    expect(
+      new URL(page.url()).searchParams.get('system'),
+      'Clear All left the system filter in the URL',
+    ).toBeNull();
+  });
+
+  test('P1: Clear All also empties the search box on the overview', {
+    tag: ['@dbm', '@infra', '@P1', '@all'],
+  }, async () => {
+    await dbm.navigateWithScope('overview', { system: engine });
+    await dbm.expectLoaded();
+    await dbm.settleTab('overview');
+
+    await dbm.search('overview', 'zzz-no-such-database-zzz');
+    const field = dbm.searchField('overview');
+    expect(await field.inputValue()).toBe('zzz-no-such-database-zzz');
+
+    await dbm.scopeClear.click();
+    await dbm.settleTab('overview');
+
+    // Leaving the search set narrows the list with no visible reason, so
+    // "clear" would mean something different here than on every sibling tab.
+    expect(
+      await field.inputValue(),
+      'Clear All left the search box populated',
+    ).toBe('');
+  });
+
+  test('P0: Clear All on the overview clears the scope for the OTHER tabs too', {
+    tag: ['@dbm', '@infra', '@P0', '@all'],
+  }, async ({ page }) => {
+    // Arrive carrying a dimension the OVERVIEW has no control for, the way a
+    // permalink from Slowest calls or Table health does. `instance` used to
+    // stay in the URL and re-seed the next tab after a "Clear all".
+    const instance = (await dbm.firstInstanceFromApi()) || 'postgres';
+    await dbm.navigateWithScope('overview', { system: engine, instance });
+    await dbm.expectLoaded();
+    await dbm.settleTab('overview');
+
+    await expect(dbm.scopeClear).toBeVisible({ timeout: 15000 });
+    await dbm.scopeClear.click();
+    await dbm.settleTab('overview');
+
+    // The URL is the section's shared scope: every tab re-seeds from it on
+    // activation, so a cleared section must not leave ANY dimension behind.
+    const url = page.url();
+    for (const param of ['system=', 'instance=', 'namespace=', 'env=', 'service=', 'search=']) {
+      expect(url, `Clear All left ${param} in the URL`).not.toContain(param);
+    }
+
+    // And the proof that matters to the reader: switch tabs and find no scope.
+    await dbm.openTab('tableHealth');
+    await dbm.expectLoaded();
+    await dbm.settleTab('tableHealth');
+    await expect(
+      dbm.scopeClear,
+      'a sibling tab re-applied a filter the overview had just cleared',
+    ).toBeHidden({ timeout: 15000 });
+    expect(page.url(), 'the sibling tab restored a cleared dimension').not.toContain('instance=');
+  });
+
+  // =========================================================================
   // NEGATIVE: a missing VANTAGE is not a missing ENTITLEMENT
   // =========================================================================
 

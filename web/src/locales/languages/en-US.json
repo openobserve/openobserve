@@ -28258,7 +28258,7 @@
       "moreFilters": "More Filters",
       "setByInstance": "Set by the selected instance",
       "failedOnly": "Failed Only",
-      "clearScope": "Clear all",
+      "clearScope": "Clear All",
       "removeScope": "Remove this filter",
       "popoverTitle": "Narrow this down",
       "dimension": {
@@ -29363,9 +29363,8 @@
       "rowDeadlocks": "Deadlocks",
       "status": {
         "healthy": "Healthy",
-        "warning": "Warning",
-        "critical": "Critical",
-        "issues": "{count} issue | {count} issues",
+        "warningIssues": "Warning · {count} issue | Warning · {count} issues",
+        "criticalIssues": "Critical · {count} issue | Critical · {count} issues",
         "notAssessed": "Not Assessed"
       },
       "noLimitHint": "The receiver for this engine does not publish a connection limit on its own, so only the count is shown. The setup card's connection-limit recipe (sqlquery/mysql_limits) collects max_connections and turns this into a percentage.",

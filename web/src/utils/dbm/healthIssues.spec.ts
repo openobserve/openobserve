@@ -51,6 +51,16 @@ describe("health column sort", () => {
     );
   });
 
+  it("ranks an absent-saturation row with issues by severity, not as no reading", () => {
+    const absent = (over: Partial<DbmRowMetrics>) =>
+      m({ saturation: { state: "absent", ratio: null, used: 0, limit: null }, ...over });
+    const deadlocked = absent({ deadlocks: 3 });
+    expect(healthColumnSortValue(deadlocked)).toBeLessThan(healthColumnSortValue(absent({})));
+    expect(healthColumnSortValue(deadlocked)).toBeGreaterThan(
+      healthColumnSortValue(m({ ratio: 0.6 })),
+    );
+  });
+
   it("puts rows with no reading first", () => {
     expect(healthColumnSortValue(undefined)).toBeGreaterThan(
       healthColumnSortValue(m({ ratio: 2 })),

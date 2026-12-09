@@ -283,10 +283,11 @@ export const flattenChains = (
   for (const chain of chains) {
     const engine = chain.engine ?? "";
     const database = chain.database ?? "";
-    const prefix = `${engine}:${database}`;
     // The server's `database` is a schema name; the instance is the host-level label.
     const instance =
       chain.instance ?? samples.find((s) => s.blocking_pid === chain.root_pid)?.db_instance ?? null;
+    // Instances can share a namespace and pids, so the instance keeps row keys unique.
+    const prefix = `${engine}:${instance ?? ""}:${database}`;
 
     /** Every session stuck below this node, at any depth. */
     const countBelow = (node: BlockingChainNode, seen: Set<number>): number => {

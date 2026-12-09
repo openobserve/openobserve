@@ -83,10 +83,10 @@ test.describe('Database Monitoring — scope integrity', () => {
       // read can land on the kept-alive previous render and report the old
       // scope's rows beside the new scope's badge — a false result that looks
       // exactly like the bug under test.
-      await expect(dbm.instanceFilter).not.toContainText(/^\s*All\s*$/, { timeout: 15000 });
+      await expect(dbm.instanceFilter).toContainText(target.instance, { timeout: 15000 });
 
       // Read the API FIRST, then wait for the table to agree with it. A bare
-      // `rowsOn` here races the re-render: the chip is applied the moment the
+      // `rowsOn` here races the re-render: the scope is applied the moment the
       // URL changes, but the kept-alive table still holds the previous
       // scope's rows for a beat, and reading then reports a mismatch the
       // product never showed.

@@ -192,21 +192,17 @@ const entry = computed<CoverageEntry | null>(() => {
     );
   }
   // A filter must never EVICT the staleness warning, so both share one entry.
-  if (props.filterLabel) {
-    return stale
-      ? mk(
-          t("dbm.coverage.bannerStale", { lag: lagShort }),
-          t("dbm.coverage.lineSubsetStale", { filter: props.filterLabel, lag: lagLong }),
-        )
-      : null;
+  if (props.filterLabel && stale) {
+    return mk(
+      t("dbm.coverage.bannerStale", { lag: lagShort }),
+      t("dbm.coverage.lineSubsetStale", { filter: props.filterLabel, lag: lagLong }),
+    );
   }
-  if (props.topNSubset) {
-    return stale
-      ? mk(
-          t("dbm.coverage.bannerStale", { lag: lagShort }),
-          t("dbm.coverage.lineSubsetUnnamedStale", { lag: lagLong }),
-        )
-      : null;
+  if (props.topNSubset && stale) {
+    return mk(
+      t("dbm.coverage.bannerStale", { lag: lagShort }),
+      t("dbm.coverage.lineSubsetUnnamedStale", { lag: lagLong }),
+    );
   }
   // Same rule: a truncated tail must not evict the staleness warning.
   if (truncated.value) {

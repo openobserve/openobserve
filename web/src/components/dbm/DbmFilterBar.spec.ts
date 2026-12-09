@@ -89,4 +89,25 @@ describe("DbmFilterBar", () => {
     const wrapper = mountBar([filter("instance", null)]);
     expect(wrapper.find('[data-test="dbm-more-filters"]').exists()).toBe(false);
   });
+
+  it("hides Clear All when no scope is set", () => {
+    const wrapper = mountBar([filter("instance", null), filter("env", null)]);
+    expect(wrapper.find('[data-test="dbm-scope-clear"]').exists()).toBe(false);
+  });
+
+  it("shows Clear All for a row filter and emits clear on click", async () => {
+    const wrapper = mountBar([filter("instance", "a")]);
+    await wrapper.find('[data-test="dbm-scope-clear"]').trigger("click");
+    expect(wrapper.emitted("clear")).toHaveLength(1);
+  });
+
+  it("shows Clear All when only a More Filters value is set", () => {
+    const wrapper = mountBar([filter("instance", null), filter("env", "a")]);
+    expect(wrapper.find('[data-test="dbm-scope-clear"]').exists()).toBe(true);
+  });
+
+  it("shows Clear All when only a more-slot control is set", () => {
+    const wrapper = mountBar([filter("instance", null)], { moreCount: 1 });
+    expect(wrapper.find('[data-test="dbm-scope-clear"]').exists()).toBe(true);
+  });
 });

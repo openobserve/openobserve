@@ -206,4 +206,26 @@ describe("DbmCoverageLine", () => {
       expect(w.find("[data-test='dbm-coverage-details']").exists()).toBe(true);
     });
   });
+
+  describe("filtered and top-N views still surface truncation and uncoded errors", () => {
+    const truncated = freshness({ tail_truncated: true });
+    for (const [name, subset] of [
+      ["filterLabel", { filterLabel: "checkout-service" }],
+      ["topNSubset", { topNSubset: true }],
+    ] as const) {
+      it(`${name} plus a truncated tail warns about undercounts`, () => {
+        const w = mountLine({ ...subset, freshness: truncated });
+        expect(bannerText(w)).toContain("Too much recent data");
+      });
+
+      it(`${name} plus uncoded errors warns about missing reason codes`, () => {
+        const w = mountLine({ ...subset, codedErrorShare: 0.5, errorCount: 4 });
+        expect(bannerText(w)).toContain("50% of failures have no reason code");
+      });
+
+      it(`${name} with a fresh, complete view shows nothing`, () => {
+        expect(mountLine(subset).find("[data-test='dbm-coverage']").exists()).toBe(false);
+      });
+    }
+  });
 });

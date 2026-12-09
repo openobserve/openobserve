@@ -15,7 +15,7 @@
 //   1. The scope filters are selects rendered by DbmFilterBar.vue, with
 //      `dbm-filter-<key>` ids on EVERY tab. There are no chips and no Clear all.
 //
-//   2. The chip the UI LABELS "database" is the `instance` dimension
+//   2. The select the UI LABELS "database" is the `instance` dimension
 //      (`dbm.filters.dimension.instance` => "database" in en-US.json). The
 //      database a statement ran in is `namespace`. Specs use the dimension
 //      keys; only the rendered label says "database".
@@ -59,6 +59,8 @@ export class DatabaseMonitoringPage {
     this.instanceFilter = page.locator('[data-test="dbm-filter-instance"]');
     this.systemFilter = page.locator('[data-test="dbm-filter-system"]');
     this.namespaceFilter = page.locator('[data-test="dbm-filter-namespace"]');
+    // Beside the selects on every tab, only while a scope is set.
+    this.scopeClear = page.locator('[data-test="dbm-scope-clear"]');
 
     // =====================================================================
     // Per-tab tables and empty states
@@ -752,7 +754,7 @@ export class DatabaseMonitoringPage {
    * The NAMESPACE (the database a statement ran in) this org's data carries.
    *
    * Distinct from `instance`, and the distinction is the whole reason the DBM
-   * filters confuse people: the chip the UI labels "database" is the INSTANCE
+   * filters confuse people: the select the UI labels "database" is the INSTANCE
    * dimension, while the actual database is `namespace`. A matrix test has to
    * exercise both, with real values, or it proves nothing about either.
    *

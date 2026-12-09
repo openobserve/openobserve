@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div class="flex min-h-0 flex-1 flex-col">
       <!-- Above the rail and the charts, so it stays put while they scroll, as on every other tab. -->
-      <DbmFilterBar :filters="displayFilters" />
+      <DbmFilterBar :filters="displayFilters" @clear="onClearScope" />
       <div class="flex min-h-0 flex-1 max-md:flex-col">
         <!-- The metrics-explorer geometry: a slim jump rail beside the page's own
            scroll column, so any section is one click away instead of a scroll. -->
@@ -404,6 +404,7 @@ const {
   fleetHits,
   requestParams: scopeParams,
   queryParams: scopeQuery,
+  clear: clearScopeModels,
 } = useDbmScopeFilters({
   query: route.query,
   liveQuery: () => route.query,
@@ -730,6 +731,11 @@ const syncUrl = () => {
       query: { ...route.query, ...queryParams.value, ...scopeQuery.value },
     })
     .catch(() => {});
+};
+
+const onClearScope = () => {
+  clearScopeModels();
+  syncUrl();
 };
 
 const load = () =>

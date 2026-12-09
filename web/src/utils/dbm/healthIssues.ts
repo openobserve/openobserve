@@ -47,8 +47,9 @@ export const hasThresholdedReading = (metrics: DbmRowMetrics): boolean =>
 
 /** Sort key, descending = needs attention first: no reading, error, warning, healthy. */
 export const healthColumnSortValue = (metrics?: DbmRowMetrics): number => {
-  if (!metrics || healthScalar(metrics).state === "absent") return 1000;
+  if (!metrics) return 1000;
   const issues = healthIssues(metrics);
+  if (healthScalar(metrics).state === "absent" && !issues.length) return 1000;
   const severity = issues.some((i) => i.severity === "error") ? 2 : issues.length ? 1 : 0;
   const ratio = metrics.saturation.ratio ?? 0;
   return severity * 100 + Math.min(issues.length, 9) * 10 + ratio / (1 + ratio);

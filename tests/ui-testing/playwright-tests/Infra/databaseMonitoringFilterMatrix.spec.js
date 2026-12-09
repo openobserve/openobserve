@@ -252,8 +252,8 @@ test.describe('Database Monitoring — filter matrix', () => {
       // narrowed and nothing on screen says so.
       await expect(
         dbm.instanceFilter,
-        `${tab} applied a scope but its instance select still reads All`,
-      ).not.toContainText(/^\s*All\s*$/, { timeout: 15000 });
+        `${tab} applied a scope but its instance select does not show ${scope.instance}`,
+      ).toContainText(scope.instance, { timeout: 15000 });
     }
   });
 });

@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div class="flex min-h-0 flex-1 flex-col">
       <DbmFilterBar
+        @clear="onClearScope"
         v-model:search="search"
         :placeholder="t('dbm.activity.searchPlaceholder')"
         search-data-test="dbm-activity-search"
@@ -878,6 +879,7 @@ const {
   filters: dimensionFilters,
   requestParams: scopeParams,
   queryParams: scopeQuery,
+  clear: clearScopeModels,
 } = useDbmScopeFilters({
   query: route.query,
   // Re-read on activation: this page is kept alive, so its setup-time seed
@@ -925,6 +927,12 @@ const syncUrl = () => {
       },
     })
     .catch(() => {});
+};
+
+const onClearScope = () => {
+  clearScopeModels();
+  syncUrl();
+  load();
 };
 
 const load = () =>

@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex min-h-0 flex-1 flex-col">
       <!-- Types against a client list that is already loaded, so no debounce. -->
       <DbmFilterBar
+        @clear="clearScope"
         v-model:search="search"
         :placeholder="t('dbm.databases.searchPlaceholder')"
         search-data-test="dbm-databases-search"

@@ -304,4 +304,16 @@ describe("DbmInstanceHealthCell loading and not-assessed states", () => {
     const status = wrapper.find("[data-test='dbm-databases-health-status']").text();
     expect(status).toBe("Not Assessed");
   });
+
+  it("still lists issues when saturation is absent", () => {
+    const wrapper = mountWith(
+      metrics({
+        saturation: { state: "absent", used: 0, limit: null, ratio: null },
+        cacheHitRatio: null,
+        deadlocks: 3,
+      }),
+    );
+    expect(wrapper.find("[data-test='dbm-databases-health-issues']").text()).toContain("3");
+    expect(wrapper.find("[data-test='dbm-instance-health-reason']").exists()).toBe(false);
+  });
 });

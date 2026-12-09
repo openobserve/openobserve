@@ -181,6 +181,20 @@ describe("flattenChains against the server's NESTED shape", () => {
     expect(rows[1].waitingOnPid).toBe(143);
   });
 
+  it("keeps row keys unique across instances sharing a namespace and waiter pid", () => {
+    const mk = (instance: string) => ({
+      ...serverChain,
+      instance,
+      database: "app",
+      root: {
+        ...serverChain.root,
+        children: [{ ...serverChain.root.children[0], pid: 555 }],
+      },
+    });
+    const keys = flattenChains([mk("prod-1"), mk("prod-2")]).map((r) => r.rowKey);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("does not spin on a cyclic chain the sample caught mid-flight", () => {
     const cyclic = {
       ...serverChain,
