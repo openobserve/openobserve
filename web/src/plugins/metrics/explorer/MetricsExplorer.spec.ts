@@ -196,6 +196,7 @@ const lazyVisualize = vi.hoisted(() => {
     loads: 0,
     fail: false,
     gate: null as Promise<void> | null,
+    onUserRun: vi.fn(),
     factory: async () => {
       state.loads += 1;
       if (state.gate) await state.gate;
@@ -215,7 +216,7 @@ const lazyVisualize = vi.hoisted(() => {
               Object.assign(dashboardPanelData.data, props.seed);
               emit("seed-consumed");
             }
-            return { dashboardPanelData };
+            return { dashboardPanelData, onUserRun: state.onUserRun };
           },
           template:
             '<div data-test="metrics-visualize-loaded">{{ dashboardPanelData.data.queries[0].query }}</div>',
@@ -3100,6 +3101,46 @@ describe("MetricsExplorer wiring", () => {
       lazyVisualize.loads = 0;
       lazyVisualize.fail = false;
       lazyVisualize.gate = null;
+      lazyVisualize.onUserRun.mockClear();
+    });
+
+    it("runs a Run pressed while the pane loads once the pane is ready, and only once", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+
+      (wrapper.vm as any).onVisualizeRun();
+      (wrapper.vm as any).onVisualizeRun();
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledWith(expect.anything());
+
+      (wrapper.vm as any).onVisualizeRun();
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not queue a Run while a seeded pane loads, since the pane runs its seed on mount", async () => {
+      routerState.query = {
+        mode: "visualize",
+        metrics_data: blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] }),
+      };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).onVisualizeRun();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      routerState.query = {};
     });
 
     it("does not load the pane in Explore, loads it once across Visualize > Explore > Visualize, and keeps the search", async () => {

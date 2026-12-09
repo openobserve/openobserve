@@ -868,6 +868,7 @@ import {
   defineAsyncComponent,
   defineComponent,
   onBeforeUnmount,
+  nextTick,
   onMounted,
   ref,
   watch,
@@ -2563,10 +2564,35 @@ export default defineComponent({
     /** The auto-refresh timer. Keeps the no-data set; see onRefresh. */
     const onRefreshTick = () => onRefresh({ manual: false });
 
+    // A Run pressed while the pane chunk loads is kept (once) and runs when the pane is ready.
+    let queuedVisualizeRun: true[] | null = null;
+    const userRun = (extra: true[]) =>
+      visualizeRef.value?.onUserRun?.(selectedDate.value, ...extra);
+    const runVisualize = (...extra: true[]) => {
+      if (visualizeRef.value?.onUserRun) return userRun(extra);
+      // A seeded pane runs its query on mount, so queueing would run it twice.
+      if (mode.value === "visualize" && !visualizeSeed.value) queuedVisualizeRun = extra;
+    };
+    watch(
+      () => visualizeRef.value?.onUserRun,
+      async (onUserRun) => {
+        if (!onUserRun || !queuedVisualizeRun) return;
+        const extra = queuedVisualizeRun;
+        queuedVisualizeRun = null;
+        // Same two ticks the pane waits on mount before its panel editor can run.
+        await nextTick();
+        await nextTick();
+        userRun(extra);
+      },
+      { flush: "post" },
+    );
+    watch(mode, (m) => {
+      if (m !== "visualize") queuedVisualizeRun = null;
+    });
+
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
-    const onVisualizeRun = () => visualizeRef.value?.onUserRun?.(selectedDate.value);
-    const onVisualizeRunWithoutCache = () =>
-      visualizeRef.value?.onUserRun?.(selectedDate.value, true);
+    const onVisualizeRun = () => runVisualize();
+    const onVisualizeRunWithoutCache = () => runVisualize(true);
 
     const historyDrawerRef = ref<InstanceType<typeof QueryHistoryDrawer> | null>(null);
     // One editor takes one query, so multi-query rows stay out of its clock rows.
