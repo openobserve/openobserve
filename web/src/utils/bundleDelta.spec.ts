@@ -18,13 +18,18 @@ import { describe, expect, it } from "vitest";
 import {
   annotation,
   buildReport,
+  buildLazy,
+  diffLazy,
   diffReports,
   EXTERNAL_CONTENT_DIR,
   findDoors,
   groupOf,
   LABEL_ALLOWANCE_BYTES,
+  LAZY_CHUNK_WARN_BYTES,
+  LAZY_MAX_GROWTH_BYTES,
   MAX_GROWTH_BYTES,
   OVERRIDE_LABEL,
+  renderLazyMarkdown,
   renderMarkdown,
   type EntryReport,
 } from "./bundleDelta";
@@ -340,5 +345,160 @@ describe("groupOf", () => {
     [`${EXTERNAL_CONTENT_DIR}generated/x.md`, "AI data-source content (external repo)"],
   ])("%s -> %s", (id, group) => {
     expect(groupOf(id)).toBe(group);
+  });
+});
+
+describe("lazy chunks", () => {
+  const lazy = (chunks: Record<string, number>) =>
+    buildLazy(
+      Object.fromEntries(Object.keys(chunks).map((k) => [`assets/${k}.hash.js`, k])),
+      Object.fromEntries(Object.entries(chunks).map(([k, b]) => [`assets/${k}.hash.js`, b])),
+    );
+  const withLazy = (chunks: Record<string, number>) => report(base.modules, { lazy: lazy(chunks) });
+  const lazyBase = withLazy({
+    "src/views/Dashboards.vue": 200_000,
+    "chunk:echarts": 300_000,
+    "src/locales/languages/ru-RU.json": 40_000,
+  });
+
+  it("buildLazy keys by stable key, merges a chunk's JS and CSS and keeps locales apart", () => {
+    const out = buildLazy(
+      {
+        "assets/Dashboards.AbC12x.js": "src/views/Dashboards.vue",
+        "assets/Dashboards.ZzZ99y.css": "src/views/Dashboards.vue [css]",
+        "assets/ru-RU.Q1w2E3.js": "src/locales/languages/ru-RU.json",
+      },
+      {
+        "assets/Dashboards.AbC12x.js": 100,
+        "assets/Dashboards.ZzZ99y.css": 20,
+        "assets/ru-RU.Q1w2E3.js": 7,
+        "monacoeditorwork/editor.worker.bundle.js": 999,
+      },
+    );
+    expect(out).toEqual({
+      total: 120,
+      localeTotal: 7,
+      chunks: {
+        "src/views/Dashboards.vue": 100,
+        "src/views/Dashboards.vue [css]": 20,
+        "src/locales/languages/ru-RU.json": 7,
+      },
+    });
+  });
+
+  it("buildReport adds lazy data only when the plugin listed lazy files", () => {
+    const raw = { dsContentSha: "", chunks: {} };
+    expect(buildReport(raw, {}).lazy).toBeUndefined();
+    expect(
+      buildReport({ ...raw, lazy: { "a.js": "src/a.vue" } }, {}, { "a.js": 5 }).lazy?.total,
+    ).toBe(5);
+  });
+
+  it("passes identical builds", () => {
+    expect(diffLazy(lazyBase, lazyBase, [])).toMatchObject({ status: "pass", delta: 0, rows: [] });
+  });
+
+  it("fails only when the net total grows past the limit", () => {
+    const at = withLazy({
+      ...lazyBase.lazy!.chunks,
+      "chunk:echarts": 300_000 + LAZY_MAX_GROWTH_BYTES,
+    });
+    const over = withLazy({
+      ...lazyBase.lazy!.chunks,
+      "chunk:echarts": 300_001 + LAZY_MAX_GROWTH_BYTES,
+    });
+    expect(diffLazy(lazyBase, at, []).status).toBe("pass");
+    const v = diffLazy(lazyBase, over, []);
+    expect(v.status).toBe("fail");
+    expect(renderLazyMarkdown(v)).toContain("❌ over the growth limit");
+    expect(renderLazyMarkdown(v)).toContain(`add the \`${OVERRIDE_LABEL}\` label`);
+  });
+
+  it("lets the override label skip the lazy failure", () => {
+    const over = withLazy({ ...lazyBase.lazy!.chunks, "src/views/Heavy.vue": 300_000 });
+    const v = diffLazy(lazyBase, over, [OVERRIDE_LABEL]);
+    expect(v).toMatchObject({ status: "pass", overrideApplied: true });
+    expect(renderLazyMarkdown(v)).toContain("label is set");
+  });
+
+  it("does not fail a renamed or split chunk with the same total", () => {
+    const split = withLazy({
+      "src/views/Dashboards.vue": 120_000,
+      "src/views/DashboardPanel.vue": 80_000,
+      "chunk:echarts2": 300_000,
+      "src/locales/languages/ru-RU.json": 40_000,
+    });
+    const v = diffLazy(lazyBase, split, []);
+    expect(v).toMatchObject({ status: "pass", delta: 0, warnings: [] });
+    expect(v.rows.map((r) => [r.key, r.kind])).toEqual([
+      ["chunk:echarts", "removed"],
+      ["chunk:echarts2", "new"],
+      ["src/views/Dashboards.vue", "shrank"],
+      ["src/views/DashboardPanel.vue", "new"],
+    ]);
+  });
+
+  it("warns but does not fail when an existing chunk grows past the per-chunk mark", () => {
+    const h = withLazy({ ...lazyBase.lazy!.chunks, "src/views/Dashboards.vue": 260_000 });
+    const v = diffLazy(lazyBase, h, []);
+    expect(v.status).toBe("pass");
+    expect(v.warnings.map((w) => [w.key, w.kind])).toEqual([["src/views/Dashboards.vue", "grew"]]);
+  });
+
+  it("does not warn on a new chunk, however large", () => {
+    const h = withLazy({
+      ...lazyBase.lazy!.chunks,
+      "src/views/New.vue": LAZY_CHUNK_WARN_BYTES + 1,
+    });
+    expect(diffLazy(lazyBase, h, []).warnings).toEqual([]);
+  });
+
+  it("does not fail code moved from the entry into lazy chunks, and says why", () => {
+    const h = report(base.modules, {
+      total: base.total - 150_000,
+      lazy: lazy({ ...lazyBase.lazy!.chunks, "chunk:echarts": 450_000 }),
+    });
+    const v = diffLazy(lazyBase, h, []);
+    expect(v).toMatchObject({ status: "pass", delta: 150_000, entryOffset: -150_000, charged: 0 });
+    expect(renderLazyMarkdown(v)).toContain("The entry shrank 150,000 B");
+  });
+
+  it("checks the en-US source strings as app code, not as translations", () => {
+    const h = withLazy({
+      ...lazyBase.lazy!.chunks,
+      "src/locales/languages/en-US.json?block=alerts": LAZY_MAX_GROWTH_BYTES + 1,
+      "src/locales/languages/security/ru-RU.json": 500_000,
+    });
+    const v = diffLazy(lazyBase, h, []);
+    expect(v).toMatchObject({ status: "fail", delta: LAZY_MAX_GROWTH_BYTES + 1 });
+    expect(v.head!.localeTotal).toBe(540_000);
+  });
+
+  it("never fails or warns on locale chunks", () => {
+    const h = withLazy({ ...lazyBase.lazy!.chunks, "src/locales/languages/ru-RU.json": 500_000 });
+    const v = diffLazy(lazyBase, h, []);
+    expect(v).toMatchObject({ status: "pass", delta: 0, warnings: [] });
+    expect(renderLazyMarkdown(v)).toContain(
+      "| translation chunks (not checked) | 40,000 | 500,000 | +460,000 |",
+    );
+  });
+
+  it("handles an empty lazy set on either side", () => {
+    const empty = withLazy({});
+    expect(diffLazy(empty, empty, [])).toMatchObject({ status: "pass", delta: 0 });
+    expect(diffLazy(lazyBase, empty, [])).toMatchObject({ status: "pass", delta: -500_000 });
+    expect(diffLazy(empty, lazyBase, []).status).toBe("fail");
+  });
+
+  it.each([
+    ["the base report has no lazy data", () => base, () => lazyBase, "base report has no lazy"],
+    ["the head report has no lazy data", () => lazyBase, () => base, "build's report has no lazy"],
+    ["there is no base report", () => null, () => lazyBase, "No base report"],
+  ])("skips with a note when %s, and leaves the entry check alone", (_n, b, h, note) => {
+    const v = diffReports(b(), h(), []);
+    expect(v.lazy.status).toBe("skipped");
+    expect(renderLazyMarkdown(v.lazy)).toContain("⚠️ not compared");
+    expect(renderLazyMarkdown(v.lazy)).toContain(note);
+    expect(v.status).toBe(b() ? "pass" : "no-base");
   });
 });

@@ -5,10 +5,12 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { entryAssets } from "../src/utils/bundleBudget.ts";
-import { annotation, buildReport, diffReports, renderMarkdown, REPORT_VERSION } from "../src/utils/bundleDelta.ts";
+import { annotation, buildReport, diffReports, lazyAdvice, renderLazyMarkdown, renderMarkdown, REPORT_VERSION } from "../src/utils/bundleDelta.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+// Workflow-command data escaping, so a chunk path cannot end the annotation or start another command.
+const escape = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
 function report(distDir, outFile) {
   const assets = entryAssets(readFileSync(join(distDir, "index.html"), "utf8")).map((a) => a.replace(/^\.\//, ""));
@@ -16,9 +18,12 @@ function report(distDir, outFile) {
   const modulesFile = join(__dirname, "..", ".bundle-report/entry-modules.json");
   if (!existsSync(modulesFile)) throw new Error("no entry-modules.json: build with ENTRY_REPORT=true");
   const raw = read(modulesFile);
-  const out = buildReport(raw, gzip);
+  const lazyFiles = Object.keys(raw.lazy ?? {}).filter((f) => !(f in gzip) && existsSync(join(distDir, f)));
+  const lazyGzip = Object.fromEntries(lazyFiles.map((f) => [f, gzipSync(readFileSync(join(distDir, f))).length]));
+  const out = buildReport(raw, gzip, lazyGzip);
   writeFileSync(outFile, JSON.stringify(out));
   console.log(`entry ${out.total} B gzip (js ${out.js}, css ${out.css}), ${Object.keys(out.modules).length} modules, content sha ${out.dsContentSha.slice(0, 8) || "n/a"}`);
+  if (out.lazy) console.log(`lazy ${out.lazy.total} B gzip in ${Object.keys(out.lazy.chunks).length} chunks, translation chunks ${out.lazy.localeTotal} B`);
 }
 
 function diff(baseFile, headFile) {
@@ -28,11 +33,14 @@ function diff(baseFile, headFile) {
     base = null;
   }
   const verdict = diffReports(base, read(headFile), JSON.parse(process.env.ENTRY_LABELS || "[]"));
-  const text = renderMarkdown(verdict);
+  const { lazy } = verdict;
+  const text = `${renderMarkdown(verdict)}\n\n${renderLazyMarkdown(lazy)}`;
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
   if (verdict.status !== "pass") console.log(`::${verdict.status === "fail" ? "error" : "warning"} title=Entry bundle::${annotation(verdict)}`);
-  process.exit(verdict.status === "fail" ? 1 : 0);
+  for (const w of lazy.warnings) console.log(`::warning title=Lazy chunk::${escape(`${w.key} grew ${w.delta} B gzip.`)}`);
+  if (lazy.status === "fail") console.log(`::error title=Lazy chunks::${escape(lazyAdvice(lazy))}`);
+  process.exit(verdict.status === "fail" || lazy.status === "fail" ? 1 : 0);
 }
 
 const [mode, ...args] = process.argv.slice(2);

@@ -1,7 +1,7 @@
 // Records, for every module that ships in the entry chunks, its own minified+gzip size and the entry modules that import it.
 // Writes .bundle-report/entry-modules.json (outside dist/, which ships in the binary); scripts/bundle-delta.mjs reads it.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { transformWithEsbuild } from "vite";
@@ -11,7 +11,9 @@ import { EXTERNAL_CONTENT_DIR } from "../src/utils/bundleDelta";
 interface ChunkLike {
   type: string;
   fileName: string;
+  name: string;
   isEntry: boolean;
+  viteMetadata?: { importedCss: Set<string> };
   facadeModuleId?: string | null;
   imports: string[];
   modules: Record<string, { renderedLength: number; code: string | null }>;
@@ -129,6 +131,22 @@ async function reportChunk(chunk: ChunkLike, ctx: ReportContext) {
   return { modules, externalGz: external.length ? gzipLength(external.join("\n")) : 0 };
 }
 
+// Key a lazy chunk by its source path (or chunk name), never by its hashed file name, so a key means the same code in every build.
+function lazyKeys(chunks: ChunkLike[], root: string): Record<string, string> {
+  const named = chunks.filter((c) => !c.facadeModuleId);
+  const dupes = new Set(named.map((c) => c.name).filter((n, i, all) => all.indexOf(n) !== i));
+  const out: Record<string, string> = {};
+  const rel = (id: string) => relative(root, id.replace(/^\0/, ""));
+  for (const c of chunks) {
+    let key = c.facadeModuleId ? rel(c.facadeModuleId) : `chunk:${c.name}`;
+    // Same-named chunks are told apart by their first module id (query kept); an empty one has nothing to tell apart.
+    if (!c.facadeModuleId && dupes.has(c.name)) key += `:${Object.keys(c.modules).map(rel).sort()[0] ?? "#empty"}`;
+    out[c.fileName] = key;
+    for (const css of c.viteMetadata?.importedCss ?? []) out[css] ??= `${key} [css]`;
+  }
+  return out;
+}
+
 export function entryReportPlugin(root: string) {
   return {
     name: "entry-report",
@@ -151,7 +169,7 @@ export function entryReportPlugin(root: string) {
         // content not fetched (dev build): leave empty, the diff then charges everything
       }
       mkdirSync(join(root, ".bundle-report"), { recursive: true });
-      writeFileSync(join(root, ".bundle-report/entry-modules.json"), JSON.stringify({ dsContentSha, chunks: out }));
+      writeFileSync(join(root, ".bundle-report/entry-modules.json"), JSON.stringify({ dsContentSha, chunks: out, lazy: lazyKeys(chunks.filter((c) => !files.has(c.fileName)), root) }));
     },
   };
 }
