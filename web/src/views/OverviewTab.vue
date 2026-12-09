@@ -837,7 +837,6 @@ import { type OverviewDestination, type OverviewSignal } from "./overview/overvi
 import { overviewKeys } from "@/services/overview.querykeys";
 import type { IncidentsTile, OrgOverview } from "@/ts/interfaces/overview";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
-import ServiceGraphNodeSidePanel from "@/plugins/traces/ServiceGraphNodeSidePanel.vue";
 import { buildViewTracesFilter } from "@/plugins/traces/viewTracesHandoff";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "@/utils/traces/serviceHealth";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
@@ -850,6 +849,10 @@ import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
 
 const AlertHistoryDrawer = defineAsyncComponent(
   () => import("@/components/alerts/AlertHistoryDrawer.vue"),
+);
+// Mounts only after a service card click, so its chart code loads then.
+const ServiceGraphNodeSidePanel = defineAsyncComponent(
+  () => import("@/plugins/traces/ServiceGraphNodeSidePanel.vue"),
 );
 
 const { t } = useI18nTyped();
