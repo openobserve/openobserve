@@ -49,6 +49,8 @@ export function backendItem(over: Partial<SecretBackend> = {}): SecretBackend {
     auth_mode: "static",
     config: { region: "us-east-1" },
     has_credential: true,
+    external_id: "",
+    principal_arn: "",
     created_by: "a@example.com",
     updated_by: "a@example.com",
     created_at: 1,

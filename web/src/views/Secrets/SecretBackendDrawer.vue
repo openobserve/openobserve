@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     primary-button-data-test="backend-drawer-save"
     :secondary-button-label="t('common.cancel')"
     secondary-button-variant="outline"
-    :neutral-button-label="backend ? t('common.test') : undefined"
+    :neutral-button-label="backend && roleAttached(backend) ? t('common.test') : undefined"
     neutral-button-variant="outline"
     neutral-button-data-test="backend-drawer-test"
     :neutral-button-loading="testing"
@@ -98,8 +98,85 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="backend-drawer-provider"
       />
 
+      <div v-if="!backend && provider === 'aws'" class="flex flex-col gap-1">
+        <OFormToggleGroup
+          name="auth_mode"
+          :label="t('secrets.backends.drawer.signIn')"
+          label-position="top"
+          data-test="backend-drawer-auth-mode"
+        >
+          <OToggleGroupItem value="static" data-test="backend-drawer-auth-mode-static">{{
+            t("secrets.backends.drawer.signInKey")
+          }}</OToggleGroupItem>
+          <OToggleGroupItem value="mapped" data-test="backend-drawer-auth-mode-mapped">{{
+            t("secrets.backends.drawer.signInRole")
+          }}</OToggleGroupItem>
+        </OFormToggleGroup>
+        <span
+          v-if="mapped"
+          class="text-input-hint text-xs leading-snug"
+          data-test="backend-drawer-mapped-help"
+          >{{ t("secrets.backends.drawer.mappedCreateHelp") }}</span
+        >
+      </div>
+      <OInput
+        v-else-if="backend?.auth_mode === 'mapped'"
+        :model-value="t('secrets.backends.drawer.signInRole')"
+        disabled
+        :label="t('secrets.backends.drawer.signIn')"
+        :help-text="t('secrets.backends.drawer.readOnlyHelp')"
+        data-test="backend-drawer-auth-mode"
+      />
+
+      <template v-if="backend && mapped">
+        <div class="flex flex-col gap-1" data-test="backend-drawer-external-id">
+          <span class="text-compact text-input-label-text leading-tight font-medium">{{
+            t("secrets.backends.drawer.externalId")
+          }}</span>
+          <div>
+            <OCode copyable data-test="backend-drawer-external-id-value">{{
+              backend.external_id
+            }}</OCode>
+          </div>
+          <span class="text-input-hint text-xs leading-snug">{{
+            t("secrets.backends.drawer.externalIdHelp")
+          }}</span>
+        </div>
+        <div class="flex flex-col gap-1" data-test="backend-drawer-trust-policy">
+          <span class="text-compact text-input-label-text leading-tight font-medium">{{
+            t("secrets.backends.drawer.trustPolicy")
+          }}</span>
+          <OCodeBlock
+            :code="policy"
+            lang="json"
+            inset
+            data-test="backend-drawer-trust-policy-code"
+          />
+          <span class="text-input-hint text-xs leading-snug">{{
+            backend.principal_arn
+              ? t("secrets.backends.drawer.trustPolicyHelp")
+              : t("secrets.backends.drawer.principalUnknown")
+          }}</span>
+        </div>
+        <OFormInput
+          name="region"
+          autocomplete="off"
+          :label="t('secrets.backends.drawer.region')"
+          :placeholder="raw('us-east-1')"
+          data-test="backend-drawer-region-input"
+        />
+        <OFormInput
+          name="role_arn"
+          autocomplete="off"
+          :label="t('secrets.backends.drawer.roleArn')"
+          :placeholder="raw(ROLE_ARN_EXAMPLE)"
+          :help-text="t('secrets.backends.drawer.roleArnHelp')"
+          data-test="backend-drawer-role-arn-input"
+        />
+      </template>
+
       <OFormInput
-        v-if="provider === 'aws'"
+        v-if="provider === 'aws' && !mapped"
         name="region"
         required
         autocomplete="off"
@@ -132,6 +209,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <section
+        v-if="!mapped"
         class="border-border-default flex flex-col gap-5 border-t pt-5"
         data-test="backend-drawer-credential"
       >
@@ -164,6 +242,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useMutation } from "@tanstack/vue-query";
 
+import OCode from "@/lib/core/Code/OCode.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -185,6 +265,7 @@ import {
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   PROVIDER_KEYS,
+  ROLE_ARN_EXAMPLE,
   backendCreateBody,
   backendDefaults,
   backendUpdateBody,
@@ -200,7 +281,10 @@ import {
   providerRefusal,
   providerShort,
   providerVendor,
+  roleAttached,
   storeFailure,
+  trustPolicy,
+  TRUST_POLICY_MISSING_EXTERNAL_ID,
   type ProviderRefusal,
 } from "./secretStore";
 
@@ -216,6 +300,8 @@ const emit = defineEmits<{
   (_e: "update:open", _value: boolean): void;
   /** After the close animation, so the parent can unmount the form and the credential it held. */
   (_e: "closed"): void;
+  /** A new mapped backend, so the parent reopens it to show the external ID and trust policy. */
+  (_e: "created", _backend: SecretBackend): void;
 }>();
 
 const { t } = useI18nTyped();
@@ -239,6 +325,9 @@ const form = useOForm<BackendForm>({
 });
 const provider = form.useStore((s) => s.values.provider);
 watch(provider, () => (refusal.value = null));
+const authMode = form.useStore((s) => s.values.auth_mode);
+const mapped = computed(() => provider.value === "aws" && authMode.value === "mapped");
+const policy = computed(() => (props.backend ? trustPolicy(props.backend) : ""));
 
 const cloudOptions = computed(() =>
   AZURE_CLOUDS.map((c) => ({ label: cloudLabel(t, c), value: c })),
@@ -298,9 +387,11 @@ function setCredentialState(state: SecretInputState) {
 
 function showFailure(err: unknown, p: SecretBackend["provider"]) {
   const f = storeFailure(err);
-  const failureClass = fetchFailureClass(f.code);
+  const mode = mapped.value ? "mapped" : "static";
+  const failureClass =
+    f.code === TRUST_POLICY_MISSING_EXTERNAL_ID ? f.code : fetchFailureClass(f.code);
   if (failureClass) {
-    refusal.value = providerRefusal(t, p, failureClass);
+    refusal.value = providerRefusal(t, p, failureClass, mode);
     return;
   }
   if (f.code === "secret_name_taken") {
@@ -337,7 +428,11 @@ async function submit(v: BackendForm) {
       const body = backendUpdateBody(props.backend, v, credentialState.value);
       if (Object.keys(body).length) await update.mutateAsync({ id: props.backend.id, body });
     } else {
-      await create.mutateAsync(backendCreateBody(v));
+      const created = await create.mutateAsync(backendCreateBody(v));
+      if (created?.data?.auth_mode === "mapped") {
+        emit("created", created.data);
+        return;
+      }
     }
     emit("update:open", false);
   } catch (err) {
@@ -363,7 +458,7 @@ async function runTest() {
       };
       return;
     }
-    const why = providerRefusal(t, b.provider, result?.error_class ?? "");
+    const why = providerRefusal(t, b.provider, result?.error_class ?? "", b.auth_mode);
     testResult.value = {
       ok: false,
       lead: t("secrets.backends.test.failedBanner", { reason: why.lead }),

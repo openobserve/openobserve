@@ -107,7 +107,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <template #cell-configuration="{ row }">
-      <span :class="row.provider === 'gcp' ? 'text-text-muted' : 'text-text-secondary'">{{
+      <OBadge
+        v-if="!roleAttached(row)"
+        variant="warning-soft"
+        :data-test="`secret-backends-row-${row.name}-role-not-attached`"
+        >{{ backendConfiguration(t, row) }}</OBadge
+      >
+      <span v-else :class="row.provider === 'gcp' ? 'text-text-muted' : 'text-text-secondary'">{{
         backendConfiguration(t, row)
       }}</span>
     </template>
@@ -131,6 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, h, ref } from "vue";
 import { useStore } from "vuex";
 
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -142,7 +149,7 @@ import { provideTableForbiddenState } from "@/lib/core/Table/tableForbiddenState
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import type { SecretBackend } from "@/services/secrets";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { backendConfiguration, matchesSearch, providerProduct } from "./secretStore";
+import { backendConfiguration, matchesSearch, providerProduct, roleAttached } from "./secretStore";
 
 const props = defineProps<{
   rows: SecretBackend[];
@@ -232,6 +239,7 @@ const rowActions = computed<OTableRowAction<SecretBackend>[]>(() => [
     label: t("common.test"),
     icon: "network-check",
     onSelect: (row) => emit("test", row),
+    disabled: (row) => !roleAttached(row) && t("secrets.backends.testNeedsRole"),
     loading: (row) => props.testing.includes(row.id),
     dataTest: (row) => `secret-backends-row-${row.name}-test`,
   },

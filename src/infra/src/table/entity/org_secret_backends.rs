@@ -33,6 +33,8 @@ pub struct Model {
     pub config: String,
     /// Org-DEK ciphertext of a static credential; `''` otherwise.
     pub ciphertext: Ciphertext,
+    /// Server-generated `sts:ExternalId` of a mapped AWS backend; `''` otherwise. Never edited.
+    pub external_id: String,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,

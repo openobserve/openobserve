@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import {
+  AWS_ROLE_ARN,
   backendCreateBody,
   backendDefaults,
   backendUpdateBody,
@@ -36,8 +37,10 @@ import {
   isStoreDisabled,
   matchesSearch,
   providerRefusal,
+  roleAttached,
   sourceLabel,
   storeFailure,
+  trustPolicy,
   usedByCount,
 } from "./secretStore";
 import { backendItem, secretItem, t } from "./secretStore.fixtures";
@@ -224,5 +227,98 @@ describe("backend form", () => {
     const b = backendItem();
     expect(schema("unchanged", b).safeParse(backendDefaults(b)).success).toBe(true);
     expect(schema("replacing", b).safeParse(backendDefaults(b)).success).toBe(false);
+  });
+});
+
+describe("mapped AWS backend", () => {
+  const ROLE = "arn:aws:iam::123456789012:role/path/o2-reader";
+  const mapped = (config: Record<string, string> = {}) =>
+    backendItem({
+      auth_mode: "mapped",
+      config,
+      has_credential: false,
+      external_id: "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56",
+      principal_arn: "arn:aws:iam::210987654321:role/openobserve-node",
+    });
+
+  it("creates with no config and no credential, whatever the form held", () => {
+    const v = { ...backendDefaults(), name: " roles ", auth_mode: "mapped" as const };
+    v.region = "us-east-1";
+    v.access_key_id = "AK";
+    expect(backendCreateBody(v)).toEqual({
+      name: "roles",
+      provider: "aws",
+      auth_mode: "mapped",
+      config: {},
+      credential: {},
+    });
+  });
+
+  it("sends region and role only when they changed, never a credential", () => {
+    const b = mapped();
+    expect(backendUpdateBody(b, backendDefaults(b), "unchanged")).toEqual({});
+    const attached = { ...backendDefaults(b), region: "eu-west-1", role_arn: ` ${ROLE} ` };
+    expect(backendUpdateBody(b, attached, "unchanged")).toEqual({
+      config: { region: "eu-west-1", role_arn: ROLE },
+    });
+    const kept = mapped({ region: "eu-west-1", role_arn: ROLE });
+    expect(backendUpdateBody(kept, backendDefaults(kept), "unchanged")).toEqual({});
+  });
+
+  it("checks the role ARN and asks for a region with it, but needs no credential", () => {
+    const b = mapped();
+    const schema = makeBackendSchema(t, { backend: b, credentialState: () => "unchanged" });
+    const check = (over: Record<string, string>) =>
+      schema.safeParse({ ...backendDefaults(b), ...over }).success;
+    expect(check({})).toBe(true);
+    expect(check({ region: "us-east-1", role_arn: ROLE })).toBe(true);
+    expect(check({ role_arn: ROLE })).toBe(false);
+    expect(check({ region: "us-east-1", role_arn: "arn:aws:iam::123:role/x" })).toBe(false);
+    expect(check({ region: "us-east-1", role_arn: "arn:aws:iam::123456789012:user/x" })).toBe(
+      false,
+    );
+    const created = makeBackendSchema(t, { credentialState: () => "new" });
+    expect(
+      created.safeParse({ ...backendDefaults(), name: "n", auth_mode: "mapped" }).success,
+    ).toBe(true);
+    const leftover = { ...backendDefaults(), name: "n", auth_mode: "mapped", region: "US EAST" };
+    expect(created.safeParse(leftover).success).toBe(true);
+  });
+
+  it("allows any printable path before the role name, but not in the name", () => {
+    const arn = (role: string) => `arn:aws:iam::123456789012:role/${role}`;
+    for (const role of ["o2-reader", "a!b/c#d/o2_reader+=,.@-", "p/q/r"])
+      expect(AWS_ROLE_ARN.test(arn(role)), role).toBe(true);
+    for (const role of ["", "/p/r", "p/", "a b/r", "p/r!", "p/r r", "p/\u00e9/r"])
+      expect(AWS_ROLE_ARN.test(arn(role)), role).toBe(false);
+  });
+
+  it("builds the trust policy from the principal and the external ID", () => {
+    const policy = JSON.parse(trustPolicy(mapped()));
+    const statement = policy.Statement[0];
+    expect(statement.Principal.AWS).toBe("arn:aws:iam::210987654321:role/openobserve-node");
+    expect(statement.Action).toBe("sts:AssumeRole");
+    expect(statement.Condition.StringEquals["sts:ExternalId"]).toBe(
+      "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56",
+    );
+    const unknown = JSON.parse(trustPolicy({ ...mapped(), principal_arn: "" }));
+    expect(unknown.Statement[0].Principal.AWS).toBe("<openobserve-aws-principal-arn>");
+  });
+
+  it("tells an attached role apart and words its refusals", () => {
+    expect(roleAttached(mapped())).toBe(false);
+    expect(roleAttached(mapped({ region: "us-east-1" }))).toBe(false);
+    expect(roleAttached(mapped({ region: "us-east-1", role_arn: ROLE }))).toBe(true);
+    expect(roleAttached(backendItem())).toBe(true);
+    expect(backendConfiguration(t, mapped())).toBe(t("secrets.backends.roleNotAttached"));
+    expect(backendConfiguration(t, mapped({ region: "us-east-1", role_arn: ROLE }))).toContain(
+      ROLE,
+    );
+    const policy = providerRefusal(t, "aws", "trust_policy_missing_external_id", "mapped");
+    expect(policy.lead).toBe(t("secrets.backends.fetch.trustPolicyMissingExternalId"));
+    expect(policy.detail).toContain("sts:ExternalId");
+    expect(providerRefusal(t, "aws", "denied", "mapped").detail).toContain(
+      t("secrets.backends.credentialNoun.awsRole"),
+    );
   });
 });
