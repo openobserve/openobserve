@@ -15,13 +15,15 @@
 
 //! Compare and verdict arms read from the service-signal metrics streams (D232).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use config::{
     meta::service_identity::{VersionImage, service_key},
     utils::time::SECOND_MICRO_SECS,
 };
-use futures::StreamExt;
 use o2_enterprise::enterprise::service_identity::{
     compare::{EndpointArm, ErrorEvidence},
     signals::{
@@ -37,6 +39,7 @@ use o2_enterprise::enterprise::service_identity::{
 
 use super::{
     api::{Aggregate, Selection},
+    carry::{self, ArmRead},
     metrics::{self, ArmGrid, SeriesIncrease},
 };
 
@@ -71,7 +74,9 @@ pub async fn read(
     now: i64,
     background: bool,
 ) -> anyhow::Result<Vec<Aggregate>> {
-    let mut queries = Vec::new();
+    let region = config::get_cluster_name();
+    let mut arms = Vec::new();
+    let mut wanted = Vec::new();
     let mut grids = Vec::with_capacity(selections.len());
     for (index, selection) in selections.iter().enumerate() {
         let grid = metrics::arm_grid(selection.window.start, selection.window.end, window, now);
@@ -80,35 +85,38 @@ pub async fn read(
             continue;
         }
         let matcher = matcher(selection);
+        // Another region's series are written there, so only this region's own ones are carried.
+        let carried =
+            background && selection.local && selection.cluster.is_none_or(|c| c == region);
         for family in families(selection.signal) {
-            let (query, ..) = metrics::arm_query(
-                &format!("{}{{{matcher}}}", series_name(family)),
-                grid.start,
-                grid.end,
-                grid.step,
-            );
-            queries.push((index, family, query, grid, selection.local));
+            wanted.push((index, *family));
+            arms.push(ArmRead {
+                org: org.to_string(),
+                selector: format!("{}{{{matcher}}}", series_name(family)),
+                scope: scope(selection.services),
+                grid,
+                local: selection.local,
+                carried,
+            });
         }
     }
-    let mut read: Vec<Families> = (0..selections.len()).map(|_| Families::new()).collect();
-    // Collected first: a closure in the stream's type makes the jobs' Send proof higher-ranked.
-    let reads: Vec<_> = queries
-        .into_iter()
-        .map(|(index, family, query, grid, local)| async move {
-            super::processor::record_query();
-            let value = gated(background, metrics::range(org, &query, grid, local)).await?;
-            let latest = grid.end - LATEST_MICROS;
-            Ok::<_, anyhow::Error>((
-                index,
-                family,
-                metrics::increases(&value, grid.start, grid.step, latest),
-            ))
+    let fetch = |arm: Arc<ArmRead>, grid: ArmGrid, raw: bool| async move {
+        super::processor::record_query();
+        let (query, ..) = metrics::arm_query(&arm.selector, grid.start, grid.end, grid.step);
+        gated(background, async {
+            if raw {
+                metrics::range_raw(&arm.org, &query, grid, arm.local).await
+            } else {
+                metrics::range(&arm.org, &query, grid, arm.local).await
+            }
         })
-        .collect();
-    let mut results = futures::stream::iter(reads).buffer_unordered(read_slots());
-    while let Some(result) = results.next().await {
-        let (index, family, series) = result?;
-        read[index].insert(family, series);
+        .await
+    };
+    let limits = (read_slots(), carry::quota());
+    let series = carry::read_arms(&arms, LATEST_MICROS, now, limits, fetch).await?;
+    let mut read: Vec<Families> = (0..selections.len()).map(|_| Families::new()).collect();
+    for ((index, family), series) in wanted.into_iter().zip(series) {
+        read[index].insert(family, Arc::unwrap_or_clone(series));
     }
     Ok(selections
         .iter()
@@ -121,6 +129,11 @@ pub async fn read(
             )
         })
         .collect())
+}
+
+/// Stops carrying the arms read for `service`, whose verdict froze.
+pub fn release(org: &str, service: &str) {
+    carry::release(org, &scope(&BTreeSet::from([service.to_string()])));
 }
 
 /// The arm's aggregate for the selected version and, under `versions`, for every version read.
@@ -340,13 +353,15 @@ fn series_name(family: &str) -> String {
     }
 }
 
+/// The regex of the services an arm reads, which also names its carried reads.
+fn scope(services: &BTreeSet<String>) -> String {
+    let services: BTreeSet<String> = services.iter().map(|s| service_key(s)).collect();
+    metrics::any_of(services.iter().map(String::as_str))
+}
+
 fn matcher(selection: &Selection<'_>) -> String {
-    let services: BTreeSet<String> = selection.services.iter().map(|s| service_key(s)).collect();
     let mut parts = vec![
-        format!(
-            "{L_SERVICE}=~{}",
-            metrics::any_of(services.iter().map(String::as_str))
-        ),
+        format!("{L_SERVICE}=~{}", scope(selection.services)),
         format!("{L_WHERE}={}", metrics::literal(selection.place)),
         format!(
             "{L_SOURCE}=~{}",
@@ -371,6 +386,7 @@ pub fn grid_of(selection: &Selection<'_>, window: i64, now: i64) -> ArmGrid {
 #[cfg(test)]
 mod tests {
     use config::meta::promql::value::{Label, Labels};
+    use futures::StreamExt;
 
     use super::*;
 

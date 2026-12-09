@@ -46,6 +46,8 @@ pub struct Memory {
     pub mcp: McpCache,
     #[cfg(feature = "enterprise")]
     pub telemetry_advisor: TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    pub service_signals: ServiceSignalsMemory,
     pub allocation: Allocation,
 }
 
@@ -226,6 +228,35 @@ pub struct TelemetryAdvisorSample {
     pub ratio: u32,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct ServiceSignalsMemory {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_SIGNALS_OUTBOX",
+        default = 3,
+        help = "Share of the memory budget for the service signal rows an ingester keeps until the rollup takes them, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it the oldest rows are dropped and counted."
+    )]
+    pub outbox_ratio: u32,
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_VERDICT_ARMS",
+        default = 2,
+        help = "Share of the memory budget for the deploy verdict reads a scheduler carries from one window to the next, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it the read unused longest is read whole again."
+    )]
+    pub verdict_arms_ratio: u32,
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_SIGNALS_PARTIALS",
+        default = 3,
+        help = "Share of the memory budget for the service signal counts an ingester merges before it stages them, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it new counts are dropped and counted."
+    )]
+    pub partials_ratio: u32,
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_DEPLOY_HISTORY",
+        default = 2,
+        help = "Share of the memory budget for the day of pods, images and verdict events a scheduler keeps per org for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it an org reads its day from storage every window."
+    )]
+    pub deploy_history_ratio: u32,
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -272,6 +303,7 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
             // The switch is enterprise config, which this crate cannot depend on.
             telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
                 .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
+            service_versions: cfg.service_versions.enabled,
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -316,6 +348,14 @@ fn consumer_setting(
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsOutbox => memory.service_signals.outbox_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVerdictArms => memory.service_signals.verdict_arms_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsPartials => memory.service_signals.partials_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceDeployHistory => memory.service_signals.deploy_history_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -568,6 +608,14 @@ mod tests {
             (McpClientMetadataCache, "1"),
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, "1"),
+            #[cfg(feature = "enterprise")]
+            (ServiceSignalsOutbox, "3"),
+            #[cfg(feature = "enterprise")]
+            (ServiceVerdictArms, "2"),
+            #[cfg(feature = "enterprise")]
+            (ServiceSignalsPartials, "3"),
+            #[cfg(feature = "enterprise")]
+            (ServiceDeployHistory, "2"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

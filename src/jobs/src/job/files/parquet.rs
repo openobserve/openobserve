@@ -66,6 +66,7 @@ use {
             processor::StreamProcessor, sampler::should_process_file,
         },
     },
+    openobserve_core::service_identity::signals::ingest::{self as ingest_counts, FileCounts},
     std::collections::HashMap,
     tokio::sync::mpsc,
 };
@@ -530,6 +531,8 @@ async fn move_files(
     loop {
         // yield to other tasks
         tokio::task::yield_now().await;
+        #[cfg(feature = "enterprise")]
+        let counts = ingest_counts::for_merge(&org_id, stream_type, &stream_name, &latest_schema);
         // merge file and get the big file key
         let (account, new_file_name, new_file_meta, new_file_list) = match merge_files(
             thread_id,
@@ -537,6 +540,8 @@ async fn move_files(
             &wal_dir,
             &files_with_size,
             num_uds_fields,
+            #[cfg(feature = "enterprise")]
+            counts.as_ref(),
         )
         .await
         {
@@ -575,6 +580,11 @@ async fn move_files(
             }
             return Ok(());
         };
+        // Counts join the node's buffer only once their file is listed, so a re-merge counts once.
+        #[cfg(feature = "enterprise")]
+        if let Some(counts) = counts {
+            counts.commit();
+        }
 
         // trigger an incremental merge of the current hour once enough files have piled up
         compaction::incremental::incr_pending_file(
@@ -664,6 +674,7 @@ async fn merge_files(
     wal_dir: &Path,
     files_with_size: &[FileKey],
     num_uds_fields: usize,
+    #[cfg(feature = "enterprise")] counts: Option<&FileCounts>,
 ) -> Result<(String, String, FileMeta, Vec<FileKey>), anyhow::Error> {
     if files_with_size.is_empty() {
         return Ok((
@@ -798,13 +809,20 @@ async fn merge_files(
 
     let start = std::time::Instant::now();
     let mode = MergeMode::for_ingester(stream_type, &stream_name, &schema);
+    #[cfg(feature = "enterprise")]
+    let output = MergeOutput {
+        observer: counts.map(FileCounts::observer),
+        ..MergeOutput::for_ingester(stream_type)
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let output = MergeOutput::for_ingester(stream_type);
     let merge_result = merge::merge_parquet_files(
         schema,
         tables,
         &bloom_filter_fields,
         new_file_meta,
         &mode,
-        MergeOutput::for_ingester(stream_type),
+        output,
     )
     .await;
 

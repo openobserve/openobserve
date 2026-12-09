@@ -185,6 +185,25 @@ struct Judged {
     baseline: BaselineSelection,
     fanout_complete: bool,
     b: Arms,
+    /// Every arm came from a whole read, none moved from a carried one.
+    whole: bool,
+}
+
+/// A deploy's verdict as judged on its reads, before admission under the cap.
+struct Weighed {
+    evaluation: Evaluation,
+    ns: NotServingDecision,
+    start: i64,
+    a: Arms,
+    b: Arms,
+    fanout_complete: bool,
+    whole: bool,
+}
+
+/// What weighing a deploy's reads gives: its verdict, or the reads judged again to rerun on.
+enum Step {
+    Ready(Box<Weighed>),
+    Again(Box<Judged>),
 }
 
 type Work = (Transition, Option<Model>, bool);
@@ -280,6 +299,9 @@ pub(super) async fn evaluate(
     due: Option<&BTreeSet<String>>,
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
+    if deploys::skipped(org) {
+        return Ok(());
+    }
     let conn = infra::db::get_orm_client_rw().await;
     let region = config::get_cluster_name();
     let pending =
@@ -336,9 +358,18 @@ pub(super) async fn evaluate(
             );
         }
     }
-    let items: Vec<Work> = work.into_values().collect();
-    let judged = judge_many(org, ring, &items, None).await?;
-    for (item, judged) in items.iter().zip(judged) {
+    // A threshold's check may store the final answer, so its arms are read whole from the start.
+    let (settling, moving): (Vec<Work>, Vec<Work>) = work
+        .into_values()
+        .partition(|(_, stored, _)| stored.as_ref().is_some_and(|row| settles(row, ring.end)));
+    let whole = super::carry::rebuilt(judge_many(org, ring, &settling, None)).await?;
+    let moved = judge_many(org, ring, &moving, None).await?;
+    let known: Vec<&Work> = settling.iter().chain(&moving).collect();
+    let mut judged: Vec<_> = settling.iter().zip(whole).collect();
+    judged.extend(moving.iter().zip(moved));
+    // Admission under the cap depends on the order deploys are concluded in.
+    judged.sort_by(|a, b| a.0.0.deploy_key.cmp(&b.0.0.deploy_key));
+    for (item, judged) in judged {
         ownership.check().await?;
         if let Some(key) = &item.0.verdict_key
             && let Some(current) = table::get(conn, org, key).await?
@@ -346,7 +377,7 @@ pub(super) async fn evaluate(
         {
             continue;
         }
-        conclude(org, ring, item, judged, ownership).await?;
+        conclude(org, ring, item, judged, &known, ownership).await?;
     }
     Ok(())
 }
@@ -359,6 +390,9 @@ pub(super) async fn emit_pending(
     use infra::table::entity::{
         service_version_deploys as deploys, service_version_verdicts as verdicts,
     };
+    if super::deploys::skipped(org) {
+        return Ok(());
+    }
     let conn = infra::db::get_orm_client_rw().await;
     let region = config::get_cluster_name();
     for row in deploys::Entity::find()
@@ -369,7 +403,7 @@ pub(super) async fn emit_pending(
         .all(conn)
         .await?
     {
-        emit(
+        let kept = emit(
             org,
             ring,
             serde_json::to_value(row)?,
@@ -377,6 +411,9 @@ pub(super) async fn emit_pending(
             ownership,
         )
         .await?;
+        if !kept {
+            return Ok(());
+        }
     }
     for row in verdicts::Entity::find()
         .filter(verdicts::Column::OrgId.eq(org))
@@ -385,7 +422,9 @@ pub(super) async fn emit_pending(
         .all(conn)
         .await?
     {
-        emit_changes(org, ring, &row, ownership).await?;
+        if !emit_changes(org, ring, &row, ownership).await? {
+            return Ok(());
+        }
     }
     Ok(())
 }
@@ -396,14 +435,14 @@ pub(super) async fn emit(
     mut row: serde_json::Value,
     event: &str,
     ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let deploy = row["deploy_key"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("event deploy key missing"))?;
     let key =
         config::meta::service_identity::version_key(org, deploy, event, &ring.end.to_string());
     if ring.events.iter().any(|row| row["event_key"] == key) {
-        return Ok(());
+        return Ok(true);
     }
     row["event_key"] = serde_json::json!(key);
     row["generation"] = serde_json::json!(ownership.generation);
@@ -428,8 +467,7 @@ pub(super) async fn emit(
             previous["verdict"].clone()
         });
     super::aggregator::write(org, vec![row.clone()], ownership).await?;
-    super::deploys::remember_event(org, ring.end, &row);
-    Ok(())
+    Ok(super::deploys::remember_event(org, ring.end, &row))
 }
 
 /// Reads every deploy's arms and baseline in batched rollup reads, in the order given.
@@ -478,8 +516,33 @@ async fn judge_many(
             baseline,
             fanout_complete,
             b,
+            whole: super::carry::rebuilding(),
         })
         .collect())
+}
+
+/// Judges one deploy again; `whole` reads its arms whole, as a verdict stored as final needs.
+async fn rejudge(
+    org: &str,
+    ring: &Ring,
+    item: &Work,
+    resumed_at: Option<i64>,
+    whole: bool,
+) -> anyhow::Result<Judged> {
+    let judge = Box::pin(judge_many(
+        org,
+        ring,
+        std::slice::from_ref(item),
+        resumed_at,
+    ));
+    let judged = if whole {
+        super::carry::rebuilt(judge).await
+    } else {
+        judge.await
+    };
+    judged?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("re-judged evaluation missing"))
 }
 
 async fn prepare(
@@ -701,26 +764,162 @@ async fn conclude(
     ring: &Ring,
     item: &Work,
     judged: Judged,
+    known: &[&Work],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     // A loop, not recursion: a self-containing future cannot be proved Send for the jobs runner.
     let mut judged = judged;
-    while let Some(again) = conclude_once(org, ring, item, judged, ownership).await? {
+    while let Some(again) = conclude_once(org, ring, item, judged, known, ownership).await? {
         judged = again;
     }
     Ok(())
 }
 
-/// One pass of `conclude`; a recovered not-serving check returns the re-judged reads to rerun.
+/// One pass of `conclude`: admission and the stored rows. A recovered not-serving check or a
+/// frozen answer on carried arms returns the re-judged reads to rerun.
 async fn conclude_once(
     org: &str,
     ring: &Ring,
     item: &Work,
     judged: Judged,
+    known: &[&Work],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Option<Judged>> {
-    let (transition, stored, overflow) = (&item.0, item.1.as_ref(), item.2);
+    let (transition, stored) = (&item.0, item.1.as_ref());
     let conn = infra::db::get_orm_client_rw().await;
+    let mut weighed = match weigh(org, ring, item, judged).await? {
+        Step::Again(again) => return Ok(Some(*again)),
+        Step::Ready(weighed) => *weighed,
+    };
+    let mut eviction = None;
+    let mut capped = false;
+    if needs_admission(weighed.evaluation.state, stored) {
+        let active_rows = infra::table::entity::service_version_verdicts::Entity::find()
+            .filter(infra::table::entity::service_version_verdicts::Column::OrgId.eq(org))
+            .filter(infra::table::entity::service_version_verdicts::Column::State.eq("evaluating"))
+            .order_by_asc(infra::table::entity::service_version_verdicts::Column::VerdictKey)
+            .all(conn)
+            .await?;
+        let active = &active_rows;
+        let active: Vec<_> = active
+            .iter()
+            .map(|row| ActiveEvaluation {
+                key: row.verdict_key.clone(),
+                priority: row.eval_priority,
+                baseline_requests: row.n_base.max(0) as u64,
+                eval_start: row.eval_start,
+                insufficient: row.verdict == "insufficient",
+            })
+            .collect();
+        let decision = verdict::cap(&active, weighed.evaluation.priority, ring.end);
+        capped = !matches!(decision, CapDecision::Admit);
+        match decision {
+            CapDecision::Admit => {}
+            CapDecision::Capped => cap(&mut weighed.evaluation, ring.end),
+            CapDecision::Evict(key) => {
+                if let Some(evicted) = table::get(conn, org, &key).await? {
+                    if evicted.cluster != transition.cluster {
+                        cap(&mut weighed.evaluation, ring.end);
+                    } else {
+                        eviction = Some(evicted_rows(org, ring, evicted, known).await?);
+                    }
+                }
+            }
+        }
+    }
+    // A stored frozen answer never rests on carried arms: it is judged again on whole reads.
+    if !weighed.whole && weighed.evaluation.state == State::Frozen {
+        let again = rejudge(org, ring, item, Some(weighed.start), true).await?;
+        return Ok(Some(again));
+    }
+    if capped {
+        CAPPED.with_label_values(&[org]).inc();
+    }
+    let (row, metrics) = verdict_rows(item, &weighed, ring.end)?;
+    persist(org, row, metrics, eviction, ownership).await?;
+    Ok(None)
+}
+
+/// The rows a weighed verdict is stored as.
+fn verdict_rows(
+    item: &Work,
+    weighed: &Weighed,
+    now: i64,
+) -> anyhow::Result<(Model, Vec<MetricRow>)> {
+    let (transition, stored, overflow) = (&item.0, item.1.as_ref(), item.2);
+    let (a, b) = (&weighed.a, &weighed.b);
+    let (mut row, metrics) =
+        stored_rows(transition, &weighed.evaluation, &weighed.ns, stored, now)?;
+    let mut sources: BTreeSet<String> = serde_json::from_str(&row.source_streams)?;
+    sources.extend(a.streams.iter().chain(&b.streams).cloned());
+    if let Some(previous) = stored {
+        sources.extend(serde_json::from_str::<Vec<String>>(
+            &previous.source_streams,
+        )?);
+    }
+    row.source_streams = serde_json::to_string(&sources)?;
+    row.source_streams_overflow |= overflow;
+    row.baseline_fanout_complete = weighed.fanout_complete;
+    judged_windows(&mut row, stored, a.window, b.window);
+    Ok((row, metrics))
+}
+
+/// The capped rows of a verdict evicted under the cap. Its figures are judged on whole reads at
+/// this window, from the row it had before this pass, so the frozen row keeps no carried figure.
+async fn evicted_rows(
+    org: &str,
+    ring: &Ring,
+    evicted: Model,
+    known: &[&Work],
+) -> anyhow::Result<(Model, Vec<MetricRow>)> {
+    let conn = infra::db::get_orm_client_rw().await;
+    let fetched;
+    let item = match known
+        .iter()
+        .find(|work| work.0.deploy_key == evicted.deploy_key)
+    {
+        Some(work) => *work,
+        None => {
+            let deploy =
+                infra::table::service_version_deploys::get(conn, org, &evicted.deploy_key).await?;
+            let Some(deploy) = deploy else {
+                // Without its deploy the verdict cannot be judged; its stored figures stand.
+                let mut metrics = table::metric_rows(conn, org, &evicted.verdict_key).await?;
+                for metric in &mut metrics {
+                    metric.updated_at = ring.end;
+                }
+                return Ok((capped_row(evicted, ring.end), metrics));
+            };
+            let overflow = deploy.source_streams_overflow;
+            fetched = (deploys::transition(&deploy)?, Some(evicted), overflow);
+            &fetched
+        }
+    };
+    let mut judged = rejudge(org, ring, item, None, true).await?;
+    let weighed = loop {
+        match weigh(org, ring, item, judged).await? {
+            Step::Again(again) => judged = *again,
+            Step::Ready(weighed) => break *weighed,
+        }
+    };
+    let (row, metrics) = verdict_rows(item, &weighed, ring.end)?;
+    Ok((capped_row(row, ring.end), metrics))
+}
+
+fn capped_row(mut row: Model, now: i64) -> Model {
+    row.state = "frozen".into();
+    row.verdict = "insufficient".into();
+    row.reason = Some("capped".into());
+    row.reason_code = "capped".into();
+    row.frozen_at = Some(now);
+    row.last_evaluated_at = now;
+    row.updated_at = now;
+    row
+}
+
+/// Judges one deploy from its reads: the not-serving check and the verdict, before admission.
+async fn weigh(org: &str, ring: &Ring, item: &Work, judged: Judged) -> anyhow::Result<Step> {
+    let (transition, stored) = (&item.0, item.1.as_ref());
     let Judged {
         prepared:
             Prepared {
@@ -734,6 +933,7 @@ async fn conclude_once(
         baseline,
         fanout_complete,
         b,
+        whole,
     } = judged;
     let env = env.as_str();
     let traces_basis = api::DetailBasis::of(&a.traces, &b.traces);
@@ -789,19 +989,11 @@ async fn conclude_once(
         }),
     });
     if let Some(recovered) = ns.eval_start.filter(|at| *at > start) {
-        let again = Box::pin(judge_many(
-            org,
-            ring,
-            std::slice::from_ref(item),
-            Some(recovered),
-        ))
-        .await?
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("recovered evaluation missing"))?;
-        return Ok(Some(again));
+        let again = rejudge(org, ring, item, Some(recovered), whole).await?;
+        return Ok(Step::Again(Box::new(again)));
     }
     let from_frozen = from_verdict(infra::db::get_orm_client_rw().await, org, transition).await?;
-    let mut evaluation = verdict::evaluate(&EvaluationInput {
+    let evaluation = verdict::evaluate(&EvaluationInput {
         transition,
         baseline,
         traces: Some((
@@ -834,68 +1026,15 @@ async fn conclude_once(
         prior: prior.as_ref(),
         from_frozen: from_frozen.as_ref(),
     });
-    let mut eviction = None;
-    if needs_admission(evaluation.state, stored) {
-        let active_rows = infra::table::entity::service_version_verdicts::Entity::find()
-            .filter(infra::table::entity::service_version_verdicts::Column::OrgId.eq(org))
-            .filter(infra::table::entity::service_version_verdicts::Column::State.eq("evaluating"))
-            .order_by_asc(infra::table::entity::service_version_verdicts::Column::VerdictKey)
-            .all(conn)
-            .await?;
-        let active = &active_rows;
-        let active: Vec<_> = active
-            .iter()
-            .map(|row| ActiveEvaluation {
-                key: row.verdict_key.clone(),
-                priority: row.eval_priority,
-                baseline_requests: row.n_base.max(0) as u64,
-                eval_start: row.eval_start,
-                insufficient: row.verdict == "insufficient",
-            })
-            .collect();
-        match verdict::cap(&active, evaluation.priority, ring.end) {
-            CapDecision::Admit => {}
-            CapDecision::Capped => {
-                cap(&mut evaluation, ring.end);
-                CAPPED.with_label_values(&[org]).inc();
-            }
-            CapDecision::Evict(key) => {
-                CAPPED.with_label_values(&[org]).inc();
-                if let Some(mut evicted) = table::get(conn, org, &key).await? {
-                    if evicted.cluster != transition.cluster {
-                        cap(&mut evaluation, ring.end);
-                    } else {
-                        evicted.state = "frozen".into();
-                        evicted.verdict = "insufficient".into();
-                        evicted.reason = Some("capped".into());
-                        evicted.reason_code = "capped".into();
-                        evicted.frozen_at = Some(ring.end);
-                        evicted.last_evaluated_at = ring.end;
-                        evicted.updated_at = ring.end;
-                        let mut metrics = table::metric_rows(conn, org, &key).await?;
-                        for metric in &mut metrics {
-                            metric.updated_at = ring.end;
-                        }
-                        eviction = Some((evicted, metrics));
-                    }
-                }
-            }
-        }
-    }
-    let (mut row, metrics) = stored_rows(transition, &evaluation, &ns, stored, ring.end)?;
-    let mut sources: BTreeSet<String> = serde_json::from_str(&row.source_streams)?;
-    sources.extend(a.streams.iter().chain(&b.streams).cloned());
-    if let Some(previous) = stored {
-        sources.extend(serde_json::from_str::<Vec<String>>(
-            &previous.source_streams,
-        )?);
-    }
-    row.source_streams = serde_json::to_string(&sources)?;
-    row.source_streams_overflow |= overflow;
-    row.baseline_fanout_complete = fanout_complete;
-    judged_windows(&mut row, stored, a.window, b.window);
-    persist(org, row, metrics, eviction, ownership).await?;
-    Ok(None)
+    Ok(Step::Ready(Box::new(Weighed {
+        evaluation,
+        ns,
+        start,
+        a,
+        b,
+        fanout_complete,
+        whole,
+    })))
 }
 
 /// One more check on the prior; it never ranks below the prior before a stored tick confirms it.
@@ -983,6 +1122,14 @@ async fn persist(
     let key = row.verdict_key.clone();
     ownership.check().await?;
     let evicted_key = eviction.as_ref().map(|(row, _)| row.verdict_key.clone());
+    // A frozen verdict is not read again before its day-old recheck; not serving is, every window.
+    for frozen in [Some(&row), eviction.as_ref().map(|(row, _)| row)]
+        .into_iter()
+        .flatten()
+        .filter(|row| row.state == "frozen" && row.verdict != "not_serving")
+    {
+        super::arms::release(org, &frozen.service_name);
+    }
     table::put_admitted_fenced(conn, ownership.generation, row, metrics, eviction).await?;
     if let Some(evicted_key) = evicted_key {
         publish_persisted(org, &evicted_key).await?;
@@ -1196,12 +1343,21 @@ fn stored_rows(
 fn waits(stored: &Model, due: Option<&BTreeSet<String>>, end: i64) -> bool {
     due.is_some_and(|due| !due.contains(&stored.scope_key))
         && stored.reason_code != "debounce_pending"
-        && !verdict::time_due(
-            stored.eval_start,
-            stored.ns_not_serving_since,
-            stored.last_evaluated_at,
-            end,
-        )
+        && !time_due(stored, end)
+}
+
+fn time_due(stored: &Model, end: i64) -> bool {
+    verdict::time_due(
+        stored.eval_start,
+        stored.ns_not_serving_since,
+        stored.last_evaluated_at,
+        end,
+    )
+}
+
+/// This check crosses a time threshold or writes a row already frozen, so it reads whole.
+fn settles(stored: &Model, end: i64) -> bool {
+    time_due(stored, end) || stored.state == "frozen"
 }
 
 /// A canary is expected to carry only its entry share of the concurrent baseline's requests.
@@ -1557,7 +1713,7 @@ async fn emit_changes(
     ring: &Ring,
     row: &Model,
     ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let previous = ring
         .events
         .iter()
@@ -1566,19 +1722,21 @@ async fn emit_changes(
         })
         .max_by_key(|previous| previous["_timestamp"].as_i64());
     let value = serde_json::to_value(row)?;
-    if previous.is_none_or(|previous| previous["verdict"] != row.verdict) {
-        emit(org, ring, value.clone(), "verdict_changed", ownership).await?;
+    if previous.is_none_or(|previous| previous["verdict"] != row.verdict)
+        && !emit(org, ring, value.clone(), "verdict_changed", ownership).await?
+    {
+        return Ok(false);
     }
     for (at, event) in [
         (row.frozen_at, "frozen"),
         (row.rechecked_at, "rechecked"),
         (row.baseline_switched_at, "baseline_changed"),
     ] {
-        if at == Some(ring.end) {
-            emit(org, ring, value.clone(), event, ownership).await?;
+        if at == Some(ring.end) && !emit(org, ring, value.clone(), event, ownership).await? {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1632,6 +1790,23 @@ mod tests {
             end
         ));
         assert!(!super::waits(&stored("regressed_significant"), None, end));
+        // The checks read whole from the start: a time threshold's, and any of a frozen row.
+        let evaluating = stored("regressed_significant");
+        let frozen = |verdict: &str| super::Model {
+            state: "frozen".into(),
+            verdict: verdict.into(),
+            ..evaluating.clone()
+        };
+        let (settled, down) = (frozen("ok"), frozen("not_serving"));
+        let whole = [
+            (&evaluating, end, false),
+            (&evaluating, 24 * hour, true),
+            (&settled, end, true),
+            (&down, end, true),
+        ];
+        for (n, (row, end, settles)) in whole.into_iter().enumerate() {
+            assert_eq!(super::settles(row, end), settles, "check {n}");
+        }
     }
 
     #[test]

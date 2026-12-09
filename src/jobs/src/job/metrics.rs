@@ -350,6 +350,22 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         MemoryConsumer::TelemetryAdvisorSample => {
             openobserve_core::telemetry_advisor::port::sample_bytes_held()
         }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsOutbox => {
+            openobserve_core::service_identity::signals::ingest::outbox_bytes()
+        }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVerdictArms => {
+            openobserve_core::service_identity::signals::carry::used_bytes()
+        }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsPartials => {
+            openobserve_core::service_identity::signals::ingest::partials_bytes()
+        }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceDeployHistory => {
+            openobserve_core::service_identity::signals::deploys::history_bytes()
+        }
     };
     Some(used)
 }

@@ -41,6 +41,13 @@ pub const COMPARE_DISABLED_NO_SPAN_VERSION: &str = "no_span_version";
 pub const IMAGE_SHORT_HEX: usize = 7;
 /// Every stream the service signals processor writes, logs and metrics alike, starts with this.
 pub const SERVICE_SIGNALS_STREAM_PREFIX: &str = "_o2_service_";
+/// Ingesters' rollup partials, read back and merged by the region's rollup owner.
+pub const SERVICE_SIGNAL_PARTIALS_STREAM: &str = "_o2_service_signal_partials";
+/// What each closed staged window took, per org; not the staging stream, which keeps an org
+/// selected for rollup while it has fresh rows.
+pub const SERVICE_SIGNAL_TAKES_STREAM: &str = "_o2_service_signal_takes";
+/// The K1 pod images each rolled-up window saw, at the window's own start.
+pub const SERVICE_POD_IMAGES_STREAM: &str = "_o2_service_pod_images";
 const NO_ENV_LITERALS: [&str; 3] = ["default", "none", "unknown"];
 const SERVICE_UNIT_SUFFIXES: [&str; 4] = [".service", ".socket", ".target", ".slice"];
 // An env label is cut to 253 bytes, the bound of every stored identity column.

@@ -14,13 +14,17 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    mem::size_of,
     sync::{LazyLock, Mutex},
 };
 
-use config::meta::{
-    service_identity::{ServiceKey, VersionImage},
-    stream::StreamType,
+use config::{
+    memory::{MemoryConsumer, memory_budget},
+    meta::{
+        service_identity::{SERVICE_POD_IMAGES_STREAM, ServiceKey, VersionImage},
+        stream::StreamType,
+    },
 };
 use infra::table::{entity::service_version_deploys::Model, service_version_deploys as table};
 use o2_enterprise::enterprise::service_identity::{
@@ -40,7 +44,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    aggregator,
+    BTREE_SLACK, aggregator,
+    merge::HeapBytes,
     metrics::{self, ArmGrid},
     processor::{self, Ownership},
 };
@@ -54,6 +59,8 @@ const MAX_HISTORY_IMAGES: usize = 25_000;
 const HISTORY_EVENTS_PER_SERVICE: usize = 2;
 const HISTORY_EVENTS_FLOOR: usize = 1_000;
 const HISTORY_EVENTS_CAP: usize = 5_000;
+// The day keeps one row per pod; a day holds the window's pod bound replaced this many times.
+const HISTORY_POD_TURNOVER: usize = 4;
 // K1 samples land up to a scrape interval plus the collector's export retries late.
 const K1_LATENESS_US: i64 = 600_000_000;
 // A sample later than the lateness margin reaches the kept day only at a rebuild.
@@ -62,10 +69,20 @@ const K1_STREAMS: [&str; 2] = ["kube_pod_container_info", "k8s_container_ready"]
 
 // Only the scheduler holding the processor lock fills it; a restart or a claim starts it empty.
 static HISTORY: LazyLock<Mutex<HashMap<String, OrgHistory>>> = LazyLock::new(Default::default);
+// Orgs whose day could not be kept within the quota, by the bytes it needed; until that room is
+// free their detection is skipped, so the day is not read every window.
+static HISTORY_SKIPPED: LazyLock<Mutex<HashMap<String, Skipped>>> = LazyLock::new(Default::default);
 // The producer's own rows of the last RING_WINDOWS windows per org, under their service key.
 static RINGS: LazyLock<Mutex<HashMap<String, WindowRows>>> = LazyLock::new(Default::default);
+// Late staged rows by (event window end, written window end) while the ring holds the window; a
+// retried window replaces what it added.
+static LATE_ROWS: LazyLock<Mutex<HashMap<String, LateRows>>> = LazyLock::new(Default::default);
+// Staged span pods by (event window start, written window end), raw, for the K8s image join.
+static WINDOW_PODS: LazyLock<Mutex<HashMap<String, HeldPods>>> = LazyLock::new(Default::default);
 
 type WindowRows = BTreeMap<i64, Vec<SignalRow>>;
+type LateRows = BTreeMap<(i64, i64), Vec<SignalRow>>;
+type HeldPods = BTreeMap<(i64, i64), Vec<PodRow>>;
 
 /// What detection reads; every row and pod carries its service key, never a raw name.
 pub(super) struct Ring {
@@ -213,6 +230,14 @@ impl Live {
     }
 }
 
+/// A staged window's rows, pods and K1 images, each at its own event window, keyed by its start.
+#[derive(Debug, Default)]
+pub(super) struct EventRows {
+    pub rows: BTreeMap<i64, Vec<SignalRow>>,
+    pub pods: Vec<PodRow>,
+    pub images: Vec<K1Observation>,
+}
+
 /// One storage read a day of history is built from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HistoryRead {
@@ -240,35 +265,36 @@ pub(super) struct OrgHistory {
     pods: BTreeMap<PodKey, (i64, i64, PodRow)>,
     images: BTreeMap<(usize, i64), Vec<K1Observation>>,
     events: BTreeMap<(String, String), (EventRank, serde_json::Value)>,
+    /// Its [`OrgHistory::bytes`] when it was last kept.
+    held: usize,
 }
 
 impl OrgHistory {
     /// Whether this day tops up to `end`: same windows, under a day behind, no rebuild due.
-    fn continues(&self, end: i64, interval: i64) -> bool {
+    fn continues(&self, end: i64, interval: i64, rebuilds: bool) -> bool {
         self.interval == interval
             && self.end <= end
             && (end - self.end) % interval == 0
             && end - self.end < HISTORY_US
-            && end - self.built < REBUILD_US
+            && (!rebuilds || end - self.built < REBUILD_US)
     }
 
-    /// Keeps the highest (generation, written_at) per pod key, as the pods read's ROW_NUMBER does.
+    /// Keeps each pod's newest row, ties by (generation, written_at) as the pods read ranks them.
     fn merge_pod(&mut self, generation: i64, row: PodRow) {
         let key = (
-            row.timestamp,
             row.cluster.clone(),
             row.source_stream.clone(),
             row.service.clone(),
             row.where_key.clone(),
             row.version.clone(),
+            row.k8s_cluster.clone(),
+            row.k8s_namespace.clone(),
             row.k8s_pod.clone(),
             row.k8s_container.clone(),
         );
-        if self
-            .pods
-            .get(&key)
-            .is_none_or(|(stored, written, _)| (*stored, *written) <= (generation, row.written_at))
-        {
+        if self.pods.get(&key).is_none_or(|(stored, written, kept)| {
+            (kept.timestamp, *stored, *written) <= (row.timestamp, generation, row.written_at)
+        }) {
             self.pods.insert(key, (generation, row.written_at, row));
         }
     }
@@ -306,17 +332,65 @@ impl OrgHistory {
         }
     }
 
+    /// Adds staged images from `from` on to their own event buckets, each once.
+    fn add_images(&mut self, stream: usize, from: i64, images: Vec<K1Observation>) {
+        for image in images
+            .into_iter()
+            .filter(|image| image.window_start >= from)
+        {
+            let bucket = self.images.entry((stream, image.window_start)).or_default();
+            if !bucket.contains(&image) {
+                bucket.push(image);
+            }
+        }
+    }
+
+    /// Evicts the oldest image buckets past [`MAX_HISTORY_IMAGES`]; returns the images evicted.
+    fn cap_images(&mut self) -> u64 {
+        let mut total: usize = self.images.values().map(Vec::len).sum();
+        let mut buckets: Vec<(i64, usize)> = self.images.keys().map(|(s, b)| (*b, *s)).collect();
+        buckets.sort_unstable();
+        let mut evicted = 0;
+        for (bucket, stream) in buckets {
+            if total <= MAX_HISTORY_IMAGES {
+                break;
+            }
+            if let Some(images) = self.images.remove(&(stream, bucket)) {
+                total -= images.len();
+                evicted += images.len() as u64;
+            }
+        }
+        evicted
+    }
+
+    /// Evicts the pods seen longest ago past the day's pod bound; returns the pods evicted.
+    fn cap_pods(&mut self) -> u64 {
+        let bound = HISTORY_POD_TURNOVER * Kind::Pod.bound(self.services().len(), 0);
+        let excess = self.pods.len().saturating_sub(bound);
+        if excess == 0 {
+            return 0;
+        }
+        let mut seen: Vec<(i64, PodKey)> = self
+            .pods
+            .iter()
+            .map(|(key, (_, _, row))| (row.timestamp, key.clone()))
+            .collect();
+        seen.sort_unstable();
+        for (_, key) in seen.into_iter().take(excess) {
+            self.pods.remove(&key);
+        }
+        excess as u64
+    }
+
     fn prune(&mut self) {
         let from = self.end - HISTORY_US;
-        self.pods.retain(|key, _| key.0 >= from);
+        self.pods.retain(|_, (_, _, row)| row.timestamp >= from);
         self.images.retain(|(_, bucket), _| *bucket >= from);
         self.events.retain(|_, (rank, _)| rank.0 >= from);
     }
 
-    /// Entries past the bounds derived from the org's service count (D229).
-    fn overflow(&self) -> u64 {
-        let services: BTreeSet<&str> = self
-            .pods
+    fn services(&self) -> BTreeSet<&str> {
+        self.pods
             .values()
             .map(|(_, _, row)| row.service.as_str())
             .chain(
@@ -324,14 +398,109 @@ impl OrgHistory {
                     .values()
                     .filter_map(|(_, row)| row["service"].as_str()),
             )
-            .collect();
-        let pods = Kind::Pod.bound(services.len(), 0);
-        let events = (HISTORY_EVENTS_PER_SERVICE * services.len())
+            .collect()
+    }
+
+    /// Entries past the bounds derived from the org's service count (D229); pods are capped.
+    fn overflow(&self) -> u64 {
+        let events = (HISTORY_EVENTS_PER_SERVICE * self.services().len())
             .clamp(HISTORY_EVENTS_FLOOR, HISTORY_EVENTS_CAP);
         let images: usize = self.images.values().map(Vec::len).sum();
-        (self.pods.len().saturating_sub(pods)
-            + images.saturating_sub(MAX_HISTORY_IMAGES)
-            + self.events.len().saturating_sub(events)) as u64
+        (images.saturating_sub(MAX_HISTORY_IMAGES) + self.events.len().saturating_sub(events))
+            as u64
+    }
+
+    /// Evicts the oldest image buckets and pods, then the events no dedupe reads, until the day
+    /// fits `room`; the newest window's images stay. Returns the entries evicted and bytes left.
+    fn trim_to(&mut self, room: usize) -> (u64, usize) {
+        let mut bytes = self.bytes();
+        if bytes <= room {
+            return (0, bytes);
+        }
+        let newest = self.end - self.interval;
+        let mut buckets: Vec<(usize, i64)> = self
+            .images
+            .keys()
+            .filter(|(_, bucket)| *bucket < newest)
+            .copied()
+            .collect();
+        buckets.sort_unstable_by_key(|(stream, bucket)| (*bucket, *stream));
+        let mut seen: Vec<(i64, PodKey)> = self
+            .pods
+            .iter()
+            .map(|(key, (_, _, row))| (row.timestamp, key.clone()))
+            .collect();
+        seen.sort_unstable();
+        let (mut buckets, mut seen) = (buckets.into_iter().peekable(), seen.into_iter().peekable());
+        let mut evicted = 0;
+        while bytes > room {
+            let images_first = match (buckets.peek(), seen.peek()) {
+                (Some((_, bucket)), Some((at, _))) => bucket <= at,
+                (bucket, _) => bucket.is_some(),
+            };
+            let freed = if images_first {
+                let images = buckets.next().and_then(|key| self.images.remove(&key));
+                images.map(|images| (images.len(), bucket_bytes(&images)))
+            } else {
+                let pod = seen.next().and_then(|(_, key)| {
+                    let (_, _, row) = self.pods.remove(&key)?;
+                    Some(pod_bytes(&key, &row))
+                });
+                pod.map(|freed| (1, freed))
+            };
+            let Some((entries, freed)) = freed else {
+                break;
+            };
+            evicted += entries as u64;
+            bytes = bytes.saturating_sub(freed);
+        }
+        let (events, bytes) = self.trim_events(room, bytes);
+        (evicted + events, bytes)
+    }
+
+    /// Evicts the oldest events until the day's `bytes` fit `room`; returns the events evicted and
+    /// the bytes left.
+    fn trim_events(&mut self, room: usize, mut bytes: usize) -> (u64, usize) {
+        // emit dedupes on the evaluated window's rows and on each deploy's verdict_changed row.
+        let mut spare: Vec<(EventRank, (String, String))> = self
+            .events
+            .iter()
+            .filter(|((_, event), (rank, _))| event != "verdict_changed" && rank.0 < self.end)
+            .map(|(key, (rank, _))| (*rank, key.clone()))
+            .collect();
+        spare.sort_unstable();
+        let mut evicted = 0;
+        for (_, key) in spare {
+            if bytes <= room {
+                break;
+            }
+            if let Some((_, row)) = self.events.remove(&key) {
+                bytes = bytes.saturating_sub(event_bytes(&key, &row));
+                evicted += 1;
+            }
+        }
+        (evicted, bytes)
+    }
+
+    /// Bytes the day holds, spare capacity included.
+    fn bytes(&self) -> usize {
+        let pods: usize = self
+            .pods
+            .iter()
+            .map(|(key, (_, _, row))| pod_bytes(key, row))
+            .sum();
+        let images: usize = self.images.values().map(bucket_bytes).sum();
+        let events: usize = self
+            .events
+            .iter()
+            .map(|(key, (_, row))| event_bytes(key, row))
+            .sum();
+        size_of::<Self>() + pods + images + events
+    }
+
+    fn entries(&self) -> u64 {
+        (self.pods.len() + self.images.values().map(Vec::len).sum::<usize>() + self.events.len())
+            as u64
     }
 
     fn pods(&self) -> Vec<PodRow> {
@@ -359,6 +528,15 @@ impl OrgHistory {
     }
 }
 
+/// A skipped org: the bytes its day needed, and its staged K8s images by written window that the
+/// ring's span pods may still join; `held` is their bytes.
+#[derive(Debug, Default)]
+struct Skipped {
+    needs: usize,
+    images: Vec<(i64, K1Observation)>,
+    held: usize,
+}
+
 /// What a snapshot keeps of an org's detection state: the ring and the day history (D231).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Kept {
@@ -372,7 +550,7 @@ pub(super) struct KeptHistory {
     end: i64,
     built: i64,
     interval: i64,
-    pods: Vec<(PodKey, (i64, i64, PodRow))>,
+    pods: Vec<(KeptPodKey, (i64, i64, PodRow))>,
     images: Vec<((usize, i64), Vec<K1Observation>)>,
     events: Vec<((String, String), (EventRank, serde_json::Value))>,
 }
@@ -383,7 +561,24 @@ impl From<&OrgHistory> for KeptHistory {
             end: history.end,
             built: history.built,
             interval: history.interval,
-            pods: history.pods.clone().into_iter().collect(),
+            pods: history
+                .pods
+                .values()
+                .map(|value| {
+                    let row = &value.2;
+                    let key = (
+                        row.timestamp,
+                        row.cluster.clone(),
+                        row.source_stream.clone(),
+                        row.service.clone(),
+                        row.where_key.clone(),
+                        row.version.clone(),
+                        row.k8s_pod.clone(),
+                        row.k8s_container.clone(),
+                    );
+                    (key, value.clone())
+                })
+                .collect(),
             images: history.images.clone().into_iter().collect(),
             events: history.events.clone().into_iter().collect(),
         }
@@ -392,14 +587,60 @@ impl From<&OrgHistory> for KeptHistory {
 
 impl From<KeptHistory> for OrgHistory {
     fn from(kept: KeptHistory) -> Self {
-        Self {
+        let mut history = Self {
             end: kept.end,
             built: kept.built,
             interval: kept.interval,
-            pods: kept.pods.into_iter().collect(),
+            pods: BTreeMap::new(),
             images: kept.images.into_iter().collect(),
             events: kept.events.into_iter().collect(),
+            held: 0,
+        };
+        // Snapshots keep one row per pod and window, so older ones fold to the newest here.
+        for (_, (generation, _, row)) in kept.pods {
+            history.merge_pod(generation, row);
         }
+        history
+    }
+}
+
+impl HeapBytes for PodRow {
+    fn heap_bytes(&self) -> usize {
+        [
+            &self.cluster,
+            &self.source_stream,
+            &self.k8s_cluster,
+            &self.k8s_namespace,
+            &self.k8s_pod,
+            &self.k8s_workload,
+            &self.k8s_workload_kind,
+            &self.k8s_container,
+            &self.service,
+            &self.where_key,
+            &self.env,
+            &self.version,
+        ]
+        .iter()
+        .map(|text| text.capacity())
+        .sum()
+    }
+}
+
+impl HeapBytes for K1Observation {
+    fn heap_bytes(&self) -> usize {
+        [
+            &self.source_stream,
+            &self.namespace,
+            &self.pod,
+            &self.container,
+            &self.k8s_cluster,
+            &self.version,
+        ]
+        .iter()
+        .map(|text| text.capacity())
+        .sum::<usize>()
+            + self.image.heap_bytes()
+            + self.image_ref.heap_bytes()
     }
 }
 
@@ -410,17 +651,32 @@ pub(super) type Day = (
     Vec<K1Observation>,
     Vec<serde_json::Value>,
 );
-/// `_timestamp, cluster, source_stream, service, where_key, version, k8s_pod, k8s_container`.
-type PodKey = (i64, String, String, String, String, String, String, String);
+/// `cluster, source_stream, service, where_key, version`, then every pod field K1 matching reads:
+/// `k8s_cluster, k8s_namespace, k8s_pod, k8s_container`.
+type PodKey = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+);
+/// The snapshot's pod key in its earlier shape; restoring rebuilds [`PodKey`] from the row.
+type KeptPodKey = (i64, String, String, String, String, String, String, String);
 /// `_timestamp, generation, written_at`, the order the events read ranks rows by.
 type EventRank = (i64, i64, i64);
 
+/// `staged` holds a staged window's rows by event window, so late counts, pods and K1 rows join
+/// their own windows; `None` reads K1 from storage as before C.
 pub(super) async fn detect(
     org: &str,
     end: i64,
     interval: i64,
-    current_rows: &[SignalRow],
-    current_pods: &[PodRow],
+    (current_rows, current_pods): (&[SignalRow], &[PodRow]),
+    staged: Option<&EventRows>,
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Ring> {
     let conn = infra::db::get_orm_client_rw().await;
@@ -437,9 +693,40 @@ pub(super) async fn detect(
         epoch(org, end - interval).await?
     };
     let live = Live::of(current_rows, current_pods);
-    let rows = ring_rows(org, end, interval, &live.rows).await?;
-    let day = day_history(org, end, interval, &live.pods, ownership).await?;
+    let (rows, day) = match staged {
+        Some(events) => {
+            let own = end - interval;
+            let current = events.rows.get(&own).map_or(&[][..], Vec::as_slice);
+            let late = events
+                .rows
+                .range(..own)
+                .map(|(start, rows)| (start + interval, Live::of(rows, &[]).rows))
+                .collect();
+            let rows = ring_rows(org, end, interval, &Live::of(current, &[]).rows, &late).await?;
+            let held_pods = WINDOW_PODS
+                .lock()
+                .expect("service signals window pods")
+                .contains_key(org);
+            if !held_pods {
+                let from = end - RING_WINDOWS * interval;
+                let taken = processor::taken_events(org, (from, own - interval), end, interval);
+                restore_pods(org, taken.await?.pods);
+            }
+            let pods = Live::of(&[], &events.pods).pods;
+            let images = Some(events.images.clone());
+            let day = day_history(org, end, interval, &pods, images, ownership).await?;
+            (rows, day)
+        }
+        None => {
+            let rows = ring_rows(org, end, interval, &live.rows, &BTreeMap::new()).await?;
+            let day = day_history(org, end, interval, &live.pods, None, ownership).await?;
+            (rows, day)
+        }
+    };
     let ring = Ring::new(rows, epoch, end, interval, day);
+    if skipped(org) {
+        return Ok(ring);
+    }
     for (key, place) in &ring.scopes() {
         let scope = key.scope_key(org, place);
         let stored =
@@ -468,7 +755,10 @@ pub(super) async fn detect(
             epoch: ring.epoch,
             now: end,
             window_us: interval,
-            windows: ring.windows(key, place),
+            windows: match staged {
+                Some(_) => settled_windows(ring.windows(key, place)),
+                None => ring.windows(key, place),
+            },
             serving: serving.clone(),
             current: current.as_ref().map(transition).transpose()?,
             history,
@@ -527,66 +817,108 @@ pub(super) async fn detect(
     Ok(ring)
 }
 
+/// Registry fills of a staged window: for each event window it touched, the ring's span pods of
+/// that window joined to the K1 images of that window, whichever written window brought them.
+pub(super) fn staged_image_observations(
+    org: &str,
+    interval: i64,
+    events: &EventRows,
+    ring: &Ring,
+) -> BTreeMap<String, config::meta::service_identity::ServiceVersionObservation> {
+    let pods = hold_pods(org, ring.end, interval, &events.pods);
+    let touched: BTreeSet<i64> = events
+        .rows
+        .keys()
+        .copied()
+        .chain(events.pods.iter().map(|pod| pod.timestamp))
+        .chain(events.images.iter().map(|image| image.window_start))
+        .collect();
+    let mut out: BTreeMap<String, config::meta::service_identity::ServiceVersionObservation> =
+        BTreeMap::new();
+    for window in touched {
+        let Some(pods) = pods.get(&window) else {
+            continue;
+        };
+        let images: Vec<K1Observation> = ring
+            .images
+            .iter()
+            .filter(|image| image.window_start == window)
+            .cloned()
+            .collect();
+        for (key, observation) in super::k8s_versions::image_observations(org, pods, &images) {
+            out.entry(key)
+                .and_modify(|seen| {
+                    seen.first_seen = seen.first_seen.min(observation.first_seen);
+                    seen.last_seen = seen.last_seen.max(observation.last_seen);
+                })
+                .or_insert(observation);
+        }
+    }
+    out
+}
+
 /// The org's day of history at `end`: the previous one topped up when it continues, else a read.
+/// Staged K1 rows, late ones included, fill the window's bucket; without them K1 is re-read.
 pub(super) async fn load_history<R, Fut>(
     org: &str,
     previous: Option<OrgHistory>,
     end: i64,
     interval: i64,
-    pods: &[PodRow],
-    generation: i64,
+    (pods, generation): (&[PodRow], i64),
     read: R,
+    staged: Option<Vec<K1Observation>>,
 ) -> anyhow::Result<OrgHistory>
 where
     R: Fn(HistoryRead) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<Vec<serde_json::Value>>>,
 {
-    let (mut history, from) = match previous.filter(|history| history.continues(end, interval)) {
-        Some(mut history) => {
-            // Windows written before a restart, past the snapshot this day came from.
-            let gap = history.end;
-            if gap + interval < end {
-                for row in read(HistoryRead::Pods {
-                    start: gap,
-                    end: end - interval,
-                })
-                .await?
-                {
+    let rebuilds = staged.is_none();
+    let (mut history, from) =
+        match previous.filter(|history| history.continues(end, interval, rebuilds)) {
+            Some(mut history) => {
+                // Windows written before a restart, past the snapshot this day came from.
+                let gap = history.end;
+                if gap + interval < end {
+                    for row in read(HistoryRead::Pods {
+                        start: gap,
+                        end: end - interval,
+                    })
+                    .await?
+                    {
+                        let generation = row["generation"].as_i64().unwrap_or_default();
+                        history.merge_pod(generation, serde_json::from_value(row)?);
+                    }
+                    for row in read(HistoryRead::Events { start: gap, end }).await? {
+                        history.merge_event(row);
+                    }
+                }
+                // A staged day misses only the gap's buckets; K1 SQL re-reads its lateness margin.
+                let from = if rebuilds {
+                    reread_from((gap + interval).min(end), interval)
+                } else {
+                    gap
+                };
+                (history, from)
+            }
+            None => {
+                let start = end - HISTORY_US;
+                let mut history = OrgHistory {
+                    end,
+                    built: end,
+                    interval,
+                    ..Default::default()
+                };
+                for row in read(HistoryRead::Pods { start, end }).await? {
                     let generation = row["generation"].as_i64().unwrap_or_default();
                     history.merge_pod(generation, serde_json::from_value(row)?);
                 }
-                for row in read(HistoryRead::Events { start: gap, end }).await? {
+                for row in read(HistoryRead::Events { start, end }).await? {
                     history.merge_event(row);
                 }
+                (history, start)
             }
-            let from = reread_from((gap + interval).min(end), interval);
-            (history, from)
-        }
-        None => {
-            let start = end - HISTORY_US;
-            let mut history = OrgHistory {
-                end,
-                built: end,
-                interval,
-                ..Default::default()
-            };
-            for row in read(HistoryRead::Pods { start, end }).await? {
-                let generation = row["generation"].as_i64().unwrap_or_default();
-                history.merge_pod(generation, serde_json::from_value(row)?);
-            }
-            for row in read(HistoryRead::Events { start, end }).await? {
-                history.merge_event(row);
-            }
-            (history, start)
-        }
-    };
+        };
     for (index, stream) in K1_STREAMS.into_iter().enumerate() {
-        let hits = read(HistoryRead::Images {
-            stream,
-            start: from,
-            end,
-        })
-        .await?;
         let ctx = WindowCtx {
             org_id: org.into(),
             source_stream: stream.into(),
@@ -595,7 +927,35 @@ where
             written_at: end,
             cluster: config::get_cluster_name(),
         };
-        history.put_images(index, from, end, k1_buckets(&ctx, hits)?);
+        let Some(staged) = &staged else {
+            let hits = read(HistoryRead::Images {
+                stream,
+                start: from,
+                end,
+            })
+            .await?;
+            history.put_images(index, from, end, k1_buckets(&ctx, hits)?);
+            continue;
+        };
+        let own = end - interval;
+        // Earlier buckets the day lacks come from the pod images earlier staged windows wrote.
+        if from < own {
+            let hits = read(HistoryRead::Images {
+                stream,
+                start: from,
+                end: own,
+            })
+            .await?;
+            history.put_images(index, from, own, k1_buckets(&ctx, hits)?);
+        }
+        let source = format!("metrics/{stream}");
+        let current = staged
+            .iter()
+            .filter(|image| image.source_stream == source)
+            .cloned()
+            .collect();
+        // A late K1 row joins its own window's bucket, as the ring takes late counts.
+        history.add_images(index, end - HISTORY_US, current);
     }
     for pod in pods {
         history.merge_pod(generation, pod.clone());
@@ -605,19 +965,39 @@ where
     Ok(history)
 }
 
-/// Adds an event this node wrote for window `end` to the org's history, as a later read would.
-pub(super) fn remember_event(org: &str, end: i64, row: &serde_json::Value) {
-    let mut histories = HISTORY.lock().expect("service signals history");
-    if let Some(history) = histories.get_mut(org)
-        && history.end == end
-    {
-        history.merge_event(row.clone());
-        let overflow = history.overflow();
-        if overflow > 0 {
-            histories.remove(org);
-            super::writer::count_dropped(org, super::writer::KIND_HISTORY, overflow);
-        }
-    }
+/// Adds an event this node wrote for window `end` to the org's history, as a later read would;
+/// false once that skips the org's detection.
+pub(super) fn remember_event(org: &str, end: i64, row: &serde_json::Value) -> bool {
+    let (kept, dropped) = remember(
+        (
+            &mut HISTORY.lock().expect("service signals history"),
+            &mut HISTORY_SKIPPED
+                .lock()
+                .expect("service signals skipped histories"),
+        ),
+        org,
+        (end, row),
+        history_quota(),
+    );
+    super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
+    kept
+}
+
+/// Bytes the deploy histories of this node hold.
+pub fn history_bytes() -> usize {
+    let held: usize = HISTORY
+        .lock()
+        .expect("service signals history")
+        .values()
+        .map(|history| history.held)
+        .sum();
+    let skipped: usize = HISTORY_SKIPPED
+        .lock()
+        .expect("service signals skipped histories")
+        .values()
+        .map(|entry| entry.held)
+        .sum();
+    held + skipped
 }
 
 /// Drops the history of every org `keep` rejects.
@@ -626,16 +1006,41 @@ pub(super) fn forget_history(keep: impl Fn(&str) -> bool) {
         .lock()
         .expect("service signals history")
         .retain(|org, _| keep(org));
+    HISTORY_SKIPPED
+        .lock()
+        .expect("service signals skipped histories")
+        .retain(|org, _| keep(org));
+}
+
+/// Whether the org's deploy detection is skipped because its day does not fit the quota.
+pub(super) fn skipped(org: &str) -> bool {
+    HISTORY_SKIPPED
+        .lock()
+        .expect("service signals skipped histories")
+        .contains_key(org)
 }
 
 pub(super) fn kept(org: &str) -> Kept {
+    let mut ring = RINGS
+        .lock()
+        .expect("service signals rings")
+        .get(org)
+        .cloned()
+        .unwrap_or_default();
+    // The restored ring holds late rows in their windows; no retry of a kept window follows.
+    if let Some(late) = LATE_ROWS
+        .lock()
+        .expect("service signals late rows")
+        .get(org)
+    {
+        for ((at, _), rows) in late {
+            if let Some(window) = ring.get_mut(at) {
+                window.extend(rows.iter().cloned());
+            }
+        }
+    }
     Kept {
-        ring: RINGS
-            .lock()
-            .expect("service signals rings")
-            .get(org)
-            .cloned()
-            .unwrap_or_default(),
+        ring,
         history: HISTORY
             .lock()
             .expect("service signals history")
@@ -644,7 +1049,8 @@ pub(super) fn kept(org: &str) -> Kept {
     }
 }
 
-pub(super) fn restore(org: &str, kept: Kept) {
+/// Puts back a snapshot's ring and day, the day held to the room `quota` leaves it.
+pub(super) fn restore(org: &str, kept: Kept, quota: usize) {
     if !kept.ring.is_empty() {
         RINGS
             .lock()
@@ -652,11 +1058,24 @@ pub(super) fn restore(org: &str, kept: Kept) {
             .insert(org.to_string(), kept.ring);
     }
     if let Some(history) = kept.history {
-        HISTORY
-            .lock()
-            .expect("service signals history")
-            .insert(org.to_string(), history.into());
+        let dropped = keep(
+            (
+                &mut HISTORY.lock().expect("service signals history"),
+                &mut HISTORY_SKIPPED
+                    .lock()
+                    .expect("service signals skipped histories"),
+            ),
+            org,
+            OrgHistory::from(history),
+            quota,
+        );
+        super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
     }
+}
+
+/// Bytes the deploy histories of this node may hold.
+pub(super) fn history_quota() -> usize {
+    memory_budget().quota(MemoryConsumer::ServiceDeployHistory)
 }
 
 pub(super) fn transition(row: &Model) -> anyhow::Result<Transition> {
@@ -890,6 +1309,19 @@ fn pod_entries(
         .collect()
 }
 
+// A staged newest window holds only on-time rows; empty after a counted one, it may still be
+// waiting for its late counts, so detection leaves it out until the next window closes.
+fn settled_windows(mut windows: Vec<CountWindow>) -> Vec<CountWindow> {
+    let counted = |window: &CountWindow| window.counts.values().any(|n| *n > 0);
+    if let [.., before, newest] = windows.as_slice()
+        && !counted(newest)
+        && counted(before)
+    {
+        windows.pop();
+    }
+    windows
+}
+
 fn entry_start(windows: Option<&BTreeSet<i64>>, mut start: i64, interval: i64) -> i64 {
     while windows.is_some_and(|windows| windows.contains(&(start - interval))) {
         start -= interval;
@@ -1057,6 +1489,7 @@ async fn day_history(
     end: i64,
     interval: i64,
     current_pods: &[PodRow],
+    images: Option<Vec<K1Observation>>,
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Day> {
     // Image buckets line up with windows only when the window does.
@@ -1065,38 +1498,242 @@ async fn day_history(
         let events = event_history(org, end - HISTORY_US, end).await?;
         return Ok((pods, presence, images, events));
     }
+    let skip = skips(
+        &HISTORY.lock().expect("service signals history"),
+        &mut HISTORY_SKIPPED
+            .lock()
+            .expect("service signals skipped histories"),
+        org,
+        history_quota(),
+    );
+    if skip {
+        let (images, dropped) = hold_images(
+            (
+                &HISTORY.lock().expect("service signals history"),
+                &mut HISTORY_SKIPPED
+                    .lock()
+                    .expect("service signals skipped histories"),
+            ),
+            org,
+            (end, interval),
+            images.unwrap_or_default(),
+            history_quota(),
+        );
+        super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
+        let pods = current_pods.to_vec();
+        return Ok((pods, Default::default(), images, vec![]));
+    }
     let previous = HISTORY.lock().expect("service signals history").remove(org);
-    let history = load_history(
+    let staged = images.is_some();
+    let mut history = load_history(
         org,
         previous,
         end,
         interval,
-        current_pods,
-        ownership.generation,
-        |read| read_history(org, interval, read, ownership),
+        (current_pods, ownership.generation),
+        |read| read_history(org, (interval, staged), read, ownership),
+        images,
     )
     .await?;
+    // Without the hourly rebuild, the staged day keeps its newest images and counts the rest.
+    if staged {
+        super::writer::count_dropped(org, super::writer::KIND_HISTORY, history.cap_images());
+    }
+    super::writer::count_dropped(org, super::writer::KIND_HISTORY, history.cap_pods());
     let day = (
         history.pods(),
         history.presence(),
         history.images(),
         history.events(),
     );
-    let overflow = history.overflow();
-    if overflow == 0 {
-        HISTORY
-            .lock()
-            .expect("service signals history")
-            .insert(org.to_string(), history);
-    }
-    super::writer::count_dropped(org, super::writer::KIND_HISTORY, overflow);
+    let dropped = match history.overflow() {
+        0 => keep(
+            (
+                &mut HISTORY.lock().expect("service signals history"),
+                &mut HISTORY_SKIPPED
+                    .lock()
+                    .expect("service signals skipped histories"),
+            ),
+            org,
+            history,
+            history_quota(),
+        ),
+        overflow => overflow,
+    };
+    super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
     Ok(day)
 }
 
-/// One history read against storage; a stream not written yet reads as empty.
+/// Whether the org stays skipped: the room the other orgs leave in `quota` is still under what its
+/// day needed when it was skipped.
+fn skips(
+    histories: &HashMap<String, OrgHistory>,
+    skipped: &mut HashMap<String, Skipped>,
+    org: &str,
+    quota: usize,
+) -> bool {
+    let others =
+        histories.values().map(|kept| kept.held).sum::<usize>() + skipped_bytes(skipped, org);
+    match skipped.get(org) {
+        Some(entry) if entry.needs > quota.saturating_sub(others) => true,
+        Some(_) => {
+            skipped.remove(org);
+            false
+        }
+        None => false,
+    }
+}
+
+/// Holds a skipped org's staged K8s images over the ring, as [`hold_pods`] holds its pods, within
+/// the room the other orgs leave in `quota`; returns them and the oldest dropped to fit.
+fn hold_images(
+    (histories, skipped): (&HashMap<String, OrgHistory>, &mut HashMap<String, Skipped>),
+    org: &str,
+    (end, interval): (i64, i64),
+    staged: Vec<K1Observation>,
+    quota: usize,
+) -> (Vec<K1Observation>, u64) {
+    let others =
+        histories.values().map(|kept| kept.held).sum::<usize>() + skipped_bytes(skipped, org);
+    let room = quota.saturating_sub(others);
+    let Some(entry) = skipped.get_mut(org) else {
+        return (staged, 0);
+    };
+    let start = end - RING_WINDOWS * interval;
+    entry
+        .images
+        .retain(|(written, image)| *written != end && image.window_start >= start);
+    entry.images.extend(
+        staged
+            .into_iter()
+            .filter(|image| image.window_start >= start)
+            .map(|image| (end, image)),
+    );
+    entry.images.sort_by_key(|(_, image)| image.window_start);
+    let bytes = |image: &K1Observation| size_of::<(i64, K1Observation)>() + image.heap_bytes();
+    entry.held = entry.images.iter().map(|(_, image)| bytes(image)).sum();
+    let mut dropped = 0;
+    while entry.held > room && dropped < entry.images.len() {
+        entry.held -= bytes(&entry.images[dropped].1);
+        dropped += 1;
+    }
+    entry.images.drain(..dropped);
+    let images = entry
+        .images
+        .iter()
+        .map(|(_, image)| image.clone())
+        .collect();
+    (images, dropped as u64)
+}
+
+/// Bytes the skipped orgs other than `org` hold.
+fn skipped_bytes(skipped: &HashMap<String, Skipped>, org: &str) -> usize {
+    skipped
+        .iter()
+        .filter(|(held, _)| held.as_str() != org)
+        .map(|(_, entry)| entry.held)
+        .sum()
+}
+
+/// Merges an event written for window `end` into the org's kept day; false once that skips the
+/// org. Returns that and the entries dropped.
+fn remember(
+    (histories, skipped): (
+        &mut HashMap<String, OrgHistory>,
+        &mut HashMap<String, Skipped>,
+    ),
+    org: &str,
+    (end, row): (i64, &serde_json::Value),
+    quota: usize,
+) -> (bool, u64) {
+    let Some(mut history) = histories.remove(org) else {
+        return (!skipped.contains_key(org), 0);
+    };
+    if history.end != end {
+        histories.insert(org.to_string(), history);
+        return (true, 0);
+    }
+    history.merge_event(row.clone());
+    let dropped = match history.overflow() {
+        0 => keep((histories, skipped), org, history, quota),
+        overflow => overflow,
+    };
+    (!skipped.contains_key(org), dropped)
+}
+
+/// Keeps the org's day trimmed to the room the other orgs leave in `quota`; a day that still
+/// does not fit is dropped and its org skipped. Returns the entries dropped.
+fn keep(
+    (histories, skipped): (
+        &mut HashMap<String, OrgHistory>,
+        &mut HashMap<String, Skipped>,
+    ),
+    org: &str,
+    mut history: OrgHistory,
+    quota: usize,
+) -> u64 {
+    let others = histories
+        .iter()
+        .filter(|(held, _)| held.as_str() != org)
+        .map(|(_, kept)| kept.held)
+        .sum::<usize>()
+        + skipped_bytes(skipped, org);
+    let room = quota.saturating_sub(others);
+    let (trimmed, bytes) = history.trim_to(room);
+    if bytes > room {
+        log::warn!(
+            "[ServiceSignals] org={org} deploy history needs {bytes} bytes, {room} free in its quota; deploy detection is skipped until it fits"
+        );
+        skipped.entry(org.to_string()).or_default().needs = bytes;
+        return trimmed + history.entries();
+    }
+    skipped.remove(org);
+    history.held = bytes;
+    histories.insert(org.to_string(), history);
+    trimmed
+}
+
+fn pod_bytes(key: &PodKey, row: &PodRow) -> usize {
+    BTREE_SLACK * size_of::<(PodKey, (i64, i64, PodRow))>() + key.heap_bytes() + row.heap_bytes()
+}
+
+fn event_bytes(key: &(String, String), row: &serde_json::Value) -> usize {
+    BTREE_SLACK * size_of::<((String, String), (EventRank, serde_json::Value))>()
+        + key.0.capacity()
+        + key.1.capacity()
+        + value_bytes(row)
+}
+
+fn bucket_bytes(bucket: &Vec<K1Observation>) -> usize {
+    BTREE_SLACK * size_of::<((usize, i64), Vec<K1Observation>)>()
+        + bucket.capacity() * size_of::<K1Observation>()
+        + bucket.iter().map(HeapBytes::heap_bytes).sum::<usize>()
+}
+
+fn value_bytes(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => text.capacity(),
+        serde_json::Value::Array(items) => {
+            items.capacity() * size_of::<serde_json::Value>()
+                + items.iter().map(value_bytes).sum::<usize>()
+        }
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(name, field)| {
+                BTREE_SLACK * size_of::<(String, serde_json::Value)>()
+                    + name.capacity()
+                    + value_bytes(field)
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// One history read against storage; a stream not written yet reads as empty. A staged day reads
+/// K1 images from the pod images stream, never from the K1 streams.
 async fn read_history(
     org: &str,
-    interval: i64,
+    (interval, staged): (i64, bool),
     read: HistoryRead,
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
@@ -1108,6 +1745,17 @@ async fn read_history(
             .map(PodRow::to_json)
             .collect()),
         HistoryRead::Events { start, end } => event_history(org, start, end).await,
+        HistoryRead::Images { stream, start, end } if staged => {
+            let cols: HashSet<String> =
+                infra::schema::get(org, SERVICE_POD_IMAGES_STREAM, StreamType::Logs)
+                    .await?
+                    .fields()
+                    .iter()
+                    .map(|field| field.name().clone())
+                    .collect();
+            let sql = pod_images_sql(stream, interval, &cols);
+            processor::query(org, StreamType::Logs, sql, start, end).await
+        }
         HistoryRead::Images { stream, start, end } => {
             let cols = infra::schema::get(org, stream, StreamType::Metrics)
                 .await?
@@ -1181,25 +1829,33 @@ pub(super) async fn pod_rows(
     Ok(rows)
 }
 
-/// The ring's earlier windows from memory, else from this region's request and view series.
+/// The ring's earlier windows from memory, else from this region's request and view series; `late`
+/// rows, by event window end, join their windows while the ring holds them.
 async fn ring_rows(
     org: &str,
     end: i64,
     interval: i64,
     current: &[SignalRow],
+    late: &BTreeMap<i64, Vec<SignalRow>>,
 ) -> anyhow::Result<Vec<SignalRow>> {
-    ring_rows_with(org, end, interval, current, |start, last| {
-        cold_ring(org, start, last, interval)
-    })
+    let cutover = super::merge::cutover();
+    ring_rows_with(
+        org,
+        end,
+        interval,
+        (current, late, cutover),
+        |start, last| cold_windows(org, (start, last), end, interval, cutover),
+    )
     .await
 }
 
-/// [`ring_rows`] with the storage read of windows `(start, last]` passed in.
+/// [`ring_rows`] with the storage read of windows `(start, last]` passed in; windows from C read
+/// cold come from staging with every taken row, so they replace what memory holds.
 async fn ring_rows_with<F, Fut>(
     org: &str,
     end: i64,
     interval: i64,
-    current: &[SignalRow],
+    (current, late, cutover): (&[SignalRow], &BTreeMap<i64, Vec<SignalRow>>, Option<i64>),
     cold: F,
 ) -> anyhow::Result<Vec<SignalRow>>
 where
@@ -1212,22 +1868,103 @@ where
         rings.get(org).cloned().unwrap_or_default()
     };
     let contiguous = (1..RING_WINDOWS).all(|n| held.contains_key(&(end - n * interval)));
+    let staged = |at: i64| cutover.is_some_and(|cutover| at - interval >= cutover);
     let mut ring = if contiguous {
         held
     } else {
+        // A cold window already holds its late counts: the SQL path's as written, staging's at
+        // their own event window.
+        if let Some(rows) = LATE_ROWS
+            .lock()
+            .expect("service signals late rows")
+            .get_mut(org)
+        {
+            rows.retain(|(at, _), _| held.contains_key(at) && !staged(*at));
+        }
         let mut ring = cold(start, end - interval).await?;
-        // A read can miss windows this node wrote moments ago, as in a catch-up tick.
-        ring.extend(held);
+        // A metrics read can miss windows this node wrote moments ago, as in a catch-up tick.
+        for (at, rows) in held {
+            if staged(at) {
+                ring.entry(at).or_insert(rows);
+            } else {
+                ring.insert(at, rows);
+            }
+        }
         ring
     };
     ring.insert(end, current.to_vec());
     ring.retain(|at, _| *at > start);
-    let rows = ring.values().flatten().cloned().collect();
+    let mut rows: Vec<SignalRow> = ring.values().flatten().cloned().collect();
     RINGS
         .lock()
         .expect("service signals rings")
         .insert(org.to_string(), ring);
+    let mut held_late = LATE_ROWS.lock().expect("service signals late rows");
+    let held_late = held_late.entry(org.to_string()).or_default();
+    held_late.retain(|(at, written), _| *at > start && *written != end);
+    for (at, late) in late.range(start + 1..end) {
+        held_late.insert((*at, end), late.clone());
+    }
+    rows.extend(held_late.values().flatten().cloned());
     Ok(rows)
+}
+
+/// Holds this window's staged pods at their event windows while the ring holds them; returns
+/// every held pod by event window start.
+fn hold_pods(org: &str, end: i64, interval: i64, pods: &[PodRow]) -> BTreeMap<i64, Vec<PodRow>> {
+    let start = end - RING_WINDOWS * interval;
+    let mut held = WINDOW_PODS.lock().expect("service signals window pods");
+    let held = held.entry(org.to_string()).or_default();
+    held.retain(|(at, written), _| *at >= start && *written != end);
+    for pod in pods.iter().filter(|pod| pod.timestamp >= start) {
+        held.entry((pod.timestamp, end))
+            .or_default()
+            .push(pod.clone());
+    }
+    let mut by_window: BTreeMap<i64, Vec<PodRow>> = BTreeMap::new();
+    for ((at, _), pods) in held.iter() {
+        by_window
+            .entry(*at)
+            .or_default()
+            .extend(pods.iter().cloned());
+    }
+    by_window
+}
+
+/// Puts back the ring's span pods for the K8s join after a restart or a claim, once.
+fn restore_pods(org: &str, pods: Vec<PodRow>) {
+    let mut held = WINDOW_PODS.lock().expect("service signals window pods");
+    if held.contains_key(org) {
+        return;
+    }
+    let held = held.entry(org.to_string()).or_default();
+    for pod in pods {
+        held.entry((pod.timestamp, 0)).or_default().push(pod);
+    }
+}
+
+/// The ring's windows `(start, last]` after a restart or a claim: SQL-path windows from the
+/// output series, staged ones from the staging rows earlier windows took, which also hold pods.
+async fn cold_windows(
+    org: &str,
+    (start, last): (i64, i64),
+    end: i64,
+    interval: i64,
+    cutover: Option<i64>,
+) -> anyhow::Result<BTreeMap<i64, Vec<SignalRow>>> {
+    let Some(cutover) = cutover else {
+        return cold_ring(org, start, last, interval).await;
+    };
+    let mut ring = cold_ring(org, start, last.min(cutover), interval).await?;
+    let from = start.max(cutover);
+    if last - interval >= from {
+        let taken = processor::taken_events(org, (from, last - interval), end, interval).await?;
+        for (at, rows) in &taken.rows {
+            ring.insert(at + interval, Live::of(rows, &[]).rows);
+        }
+        restore_pods(org, taken.pods);
+    }
+    Ok(ring)
 }
 
 /// Rebuilds the ring after a restart or a claim: one read per family over the ring's windows.
@@ -1325,6 +2062,14 @@ pub(super) fn forget_rings(keep: impl Fn(&str) -> bool) {
         .lock()
         .expect("service signals rings")
         .retain(|org, _| keep(org));
+    LATE_ROWS
+        .lock()
+        .expect("service signals late rows")
+        .retain(|org, _| keep(org));
+    WINDOW_PODS
+        .lock()
+        .expect("service signals window pods")
+        .retain(|org, _| keep(org));
 }
 
 /// Tags each K1 row with its window, so one read covers many windows.
@@ -1336,6 +2081,33 @@ fn bucketed_k1_sql(sql: &str, interval: i64) -> String {
         ),
         1,
     )
+}
+
+/// The K1-shaped bucketed read of one K1 stream's pod images; a column never written reads null.
+fn pod_images_sql(stream: &str, interval: i64, cols: &HashSet<String>) -> Option<String> {
+    if !cols.contains("source_stream") {
+        return None;
+    }
+    let picked = [
+        "namespace",
+        "pod",
+        "container",
+        "image",
+        "image_id",
+        "k8s_cluster",
+    ]
+    .map(|name| {
+        if cols.contains(name) {
+            format!("\"{name}\"")
+        } else {
+            format!("NULL AS \"{name}\"")
+        }
+    })
+    .join(", ");
+    Some(format!(
+        "SELECT DISTINCT CAST(FLOOR(_timestamp / {interval}) AS BIGINT) * {interval} AS presence_window, {picked} FROM \"{SERVICE_POD_IMAGES_STREAM}\" WHERE source_stream = '{}'",
+        stream.replace('\'', "''")
+    ))
 }
 
 /// K1 hits of a bucketed read, each an observation of its own window.
@@ -1383,30 +2155,133 @@ mod tests {
             requests: Some(120),
             ..Default::default()
         };
+        // A quiet service: one span a window, switching to 2.0 at `end`, the third span late.
+        let quiet = |end: i64, version: &str| SignalRow {
+            service: "inventory".into(),
+            version: version.into(),
+            requests: Some(1),
+            ..row(end)
+        };
         let lagging = |_, _| async { Ok::<_, anyhow::Error>(BTreeMap::new()) };
+        let none = BTreeMap::new();
         let end = 1_000 * interval;
-        for at in [end, end + interval, end + 2 * interval] {
-            ring_rows_with(org, at, interval, &[row(at)], lagging)
+        for (at, version) in [
+            (end, Some("1.0")),
+            (end + interval, Some("2.0")),
+            (end + 2 * interval, None),
+        ] {
+            let current: Vec<_> = [row(at)]
+                .into_iter()
+                .chain(version.map(|v| quiet(at, v)))
+                .collect();
+            ring_rows_with(org, at, interval, (&current, &none, None), lagging)
                 .await
                 .unwrap();
         }
-        let rows = ring_rows_with(
-            org,
-            end + 3 * interval,
-            interval,
-            &[row(end + 3 * interval)],
-            lagging,
-        )
-        .await
-        .unwrap();
+        let last = end + 3 * interval;
+        // A late count joins its own window, once even when its written window is retried.
+        let late = BTreeMap::from([
+            (end + interval, vec![row(end + interval)]),
+            (end + 2 * interval, vec![quiet(end + 2 * interval, "2.0")]),
+        ]);
+        // The newest window has no inventory span yet, so detection reads the two before it.
+        let entered = |rows: Vec<SignalRow>| {
+            let ring = Ring::new(rows, 0, last, interval, Default::default());
+            let input = DetectInput {
+                org_id: org.into(),
+                service_name: "inventory".into(),
+                where_key: String::new(),
+                cluster: String::new(),
+                epoch: 0,
+                now: last,
+                window_us: interval,
+                windows: settled_windows(ring.windows(&ServiceKey::stored("inventory"), "")),
+                serving: vec![ServingVersion {
+                    version: "1.0".into(),
+                    image: None,
+                    share: 1.0,
+                }],
+                current: None,
+                history: vec![],
+                first_seen: BTreeMap::new(),
+                pod_entries: vec![],
+            };
+            let detection = deploys::detect(&input);
+            detection
+                .transitions
+                .into_iter()
+                .map(|entry| (entry.to_version, entry.from_version, entry.at))
+                .collect::<Vec<_>>()
+        };
+        let switch = vec![("2.0".to_string(), Some("1.0".to_string()), end)];
+        let mut rows = Vec::new();
+        for _ in 0..2 {
+            rows = ring_rows_with(org, last, interval, (&[row(last)], &late, None), lagging)
+                .await
+                .unwrap();
+        }
+        let windows = Ring::new(rows.clone(), 0, last, interval, Default::default())
+            .windows(&ServiceKey::stored("store"), "");
         forget_rings(|held| held != org);
-        let starts: Vec<i64> = rows.iter().map(|row| row.timestamp).collect();
+        assert_eq!(entered(rows.clone()), switch);
+        let starts: Vec<i64> = rows
+            .iter()
+            .filter(|row| row.service == "store")
+            .map(|row| row.timestamp)
+            .collect();
         assert_eq!(
             starts,
-            (0..4)
-                .map(|n| end - interval + n * interval)
-                .collect::<Vec<_>>()
+            [0, 1, 2, 3, 1].map(|n| end - interval + n * interval)
         );
+        let counts: Vec<u64> = windows
+            .iter()
+            .map(|window| window.counts.values().sum())
+            .collect();
+        assert_eq!(counts, [0, 0, 0, 0, 120, 240, 120, 120]);
+        // A stale snapshot misses the late count; staging's cold read holds it at its own window.
+        let stale = BTreeMap::from([
+            (end, vec![row(end)]),
+            (end + interval, vec![row(end + interval)]),
+        ]);
+        restore(
+            org,
+            Kept {
+                ring: stale,
+                history: None,
+            },
+            usize::MAX,
+        );
+        let staged = |_, _| async move {
+            let mut ring = BTreeMap::from([
+                (end, vec![row(end), quiet(end, "1.0")]),
+                (
+                    end + interval,
+                    vec![
+                        row(end + interval),
+                        row(end + interval),
+                        quiet(end + interval, "2.0"),
+                    ],
+                ),
+                (
+                    end + 2 * interval,
+                    vec![row(end + 2 * interval), quiet(end + 2 * interval, "2.0")],
+                ),
+            ]);
+            ring.retain(|at, _| *at > last - RING_WINDOWS * interval);
+            Ok::<_, anyhow::Error>(ring)
+        };
+        let cutover = Some(end - interval);
+        let rows = ring_rows_with(org, last, interval, (&[row(last)], &none, cutover), staged)
+            .await
+            .unwrap();
+        forget_rings(|held| held != org);
+        assert_eq!(entered(rows.clone()), switch);
+        let cold: Vec<u64> = Ring::new(rows, 0, last, interval, Default::default())
+            .windows(&ServiceKey::stored("store"), "")
+            .iter()
+            .map(|window| window.counts.values().sum())
+            .collect();
+        assert_eq!(cold, counts);
     }
 
     #[tokio::test]
@@ -1510,15 +2385,15 @@ mod tests {
             reads.lock().unwrap().push(request);
             async { Ok(Vec::new()) }
         };
-        let first = load_history("org", None, end, interval, &[], 1, &read)
+        let first = load_history("org", None, end, interval, (&[], 1), &read, None)
             .await
             .unwrap();
         let next = end + interval;
-        let second = load_history("org", Some(first), next, interval, &[], 1, &read)
+        let second = load_history("org", Some(first), next, interval, (&[], 1), &read, None)
             .await
             .unwrap();
         let gap = next + 3 * interval;
-        load_history("org", Some(second), gap, interval, &[], 1, &read)
+        load_history("org", Some(second), gap, interval, (&[], 1), &read, None)
             .await
             .unwrap();
         let day = |end: i64| {
@@ -1720,9 +2595,9 @@ mod tests {
                     kept.take(),
                     end,
                     interval,
-                    &produced,
-                    *generation,
+                    (&produced, *generation),
                     &read,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -1739,7 +2614,7 @@ mod tests {
             }
         }
         let kept = kept.unwrap();
-        let restarted = load_history("org", None, last_end, interval, &[], 0, &read)
+        let restarted = load_history("org", None, last_end, interval, (&[], 0), &read, None)
             .await
             .unwrap();
         let debug = |images: Vec<K1Observation>| {
@@ -1753,7 +2628,8 @@ mod tests {
             assert_eq!(debug(kept), debug(restarted));
         }
         assert_eq!(kept.events(), restarted.events());
-        assert_eq!(kept.pods().len(), 288 * 3);
+        // One row per pod and version: three pods over the four versions the day spans.
+        assert_eq!(kept.pods().len(), 3 * 4);
         assert!(!kept.images().is_empty() && !kept.presence()[1].is_empty());
         assert!(
             kept.pods()
@@ -1763,7 +2639,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_k1_sample_three_windows_late_is_in_the_kept_day() {
+    async fn late_k1_samples_and_pods_join_their_own_window_in_the_kept_day() {
         let interval = 60_000_000;
         let first = 100_000 * interval;
         let hits: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::default();
@@ -1795,7 +2671,7 @@ mod tests {
                 "k8s_cluster": "k1",
             })
         };
-        let mut kept = load_history("org", None, first, interval, &[], 1, &read)
+        let mut kept = load_history("org", None, first, interval, (&[], 1), &read, None)
             .await
             .unwrap();
         for window in 1..=4 {
@@ -1804,7 +2680,7 @@ mod tests {
             if window == 4 {
                 hits.lock().unwrap().push(hit(first, "three-windows-late"));
             }
-            kept = load_history("org", Some(kept), end, interval, &[], 1, &read)
+            kept = load_history("org", Some(kept), end, interval, (&[], 1), &read, None)
                 .await
                 .unwrap();
         }
@@ -1816,6 +2692,84 @@ mod tests {
             .collect();
         assert_eq!(late.len(), 1);
         assert_eq!(late[0].window_start, first);
+        // Staged: a pod's spans and its K1 row join at their window whichever arrives late.
+        let window = first + 10 * interval;
+        let image = K1Observation {
+            source_stream: format!("metrics/{}", K1_STREAMS[0]),
+            window_start: window,
+            namespace: "ns".into(),
+            pod: "p".into(),
+            container: "app".into(),
+            k8s_cluster: "k1".into(),
+            version: "v1".into(),
+            image: None,
+            image_ref: None,
+        };
+        let pod = PodRow {
+            timestamp: window,
+            service: "svc".into(),
+            where_key: format!(
+                "{}k1/ns",
+                o2_enterprise::enterprise::service_identity::infer::WHERE_K8S_PREFIX
+            ),
+            k8s_namespace: "ns".into(),
+            k8s_pod: "p".into(),
+            k8s_container: "app".into(),
+            k8s_cluster: "k1".into(),
+            ..Default::default()
+        };
+        for (case, pods_first, restart) in [
+            ("spans first", true, false),
+            ("K1 first", false, false),
+            ("spans first, then the owner restarts", true, true),
+        ] {
+            let org = format!("late join {case}");
+            let (mut day, mut fills, mut presence) = (None, Vec::new(), Vec::new());
+            for (n, end) in [window + interval, window + 2 * interval]
+                .into_iter()
+                .enumerate()
+            {
+                let pods_now = (n == 0) == pods_first;
+                if restart && n == 1 {
+                    // The new owner reads back the pods earlier windows took from staging.
+                    forget_rings(|held| held != org);
+                    restore_pods(&org, vec![pod.clone()]);
+                }
+                let events = EventRows {
+                    rows: BTreeMap::new(),
+                    pods: if pods_now { vec![pod.clone()] } else { vec![] },
+                    images: if pods_now {
+                        vec![]
+                    } else {
+                        vec![image.clone()]
+                    },
+                };
+                let staged = Some(events.images.clone());
+                let history = load_history(
+                    &org,
+                    day.take(),
+                    end,
+                    interval,
+                    (&events.pods, 1),
+                    &read,
+                    staged,
+                )
+                .await
+                .unwrap();
+                let held = (
+                    history.pods(),
+                    history.presence(),
+                    history.images(),
+                    history.events(),
+                );
+                let ring = Ring::new(vec![], 0, end, interval, held);
+                fills.push(staged_image_observations(&org, interval, &events, &ring).len());
+                presence = ring.presence.iter().map(Vec::len).collect();
+                day = Some(history);
+            }
+            forget_rings(|held| held != org);
+            assert_eq!((fills, presence), (vec![0, 1], vec![1, 0]), "{case}");
+        }
     }
 
     #[tokio::test]
@@ -1837,9 +2791,9 @@ mod tests {
                     kept,
                     first + window * interval,
                     interval,
-                    &[],
-                    1,
+                    (&[], 1),
                     &read,
+                    None,
                 )
                 .await
                 .unwrap(),
@@ -1883,6 +2837,180 @@ mod tests {
             super::super::writer::dropped(org, super::super::writer::KIND_HISTORY) - before,
             1
         );
+        // Past the node's quota an org's oldest pods, images and the events no dedupe reads go,
+        // counted; an org whose rest still does not fit is skipped, neither kept nor read again.
+        let interval = 300_000_000;
+        let mut day = OrgHistory {
+            end: 12 * interval,
+            interval,
+            ..OrgHistory::default()
+        };
+        day.merge_event(event(0, 0));
+        for n in 0..12 {
+            let at = n * interval;
+            day.merge_pod(
+                1,
+                PodRow {
+                    timestamp: at,
+                    service: "s0".into(),
+                    k8s_pod: format!("pod-{n}"),
+                    ..Default::default()
+                },
+            );
+            let image = K1Observation {
+                source_stream: "metrics/kube_pod_container_info".into(),
+                window_start: at,
+                namespace: "ns".into(),
+                pod: format!("pod-{n}"),
+                container: "c".into(),
+                k8s_cluster: String::new(),
+                version: "1".into(),
+                image: None,
+                image_ref: None,
+            };
+            day.add_images(0, 0, vec![image]);
+        }
+        let (mut histories, mut waiting) = (HashMap::new(), HashMap::new());
+        let mut small = OrgHistory::default();
+        small.merge_event(event(0, 0));
+        let quota = small.bytes() + day.bytes() / 2;
+        assert_eq!(
+            keep((&mut histories, &mut waiting), "small", small, quota),
+            0
+        );
+        let trimmed = keep((&mut histories, &mut waiting), "day", day.clone(), quota);
+        let kept = &histories["day"];
+        assert!(trimmed > 0);
+        assert_eq!(trimmed + kept.entries(), day.entries());
+        assert_eq!(kept.events.len(), 1);
+        assert!(kept.images.contains_key(&(0, 11 * interval)));
+        let oldest =
+            |history: &OrgHistory| history.pods.values().map(|(_, _, row)| row.timestamp).min();
+        assert!(oldest(kept) > oldest(&day));
+        assert!(kept.continues(13 * interval, interval, false));
+        assert!(histories.values().map(|kept| kept.held).sum::<usize>() <= quota);
+        let stamped = |deploy: usize, event: &str, at: i64| json!({"deploy_key": deploy.to_string(), "event": event, "service": "s0", "_timestamp": at});
+        let mut busy = OrgHistory {
+            end: 12 * interval,
+            interval,
+            ..OrgHistory::default()
+        };
+        for deploy in 0..200 {
+            busy.merge_event(stamped(deploy, "frozen", deploy as i64));
+            busy.merge_event(stamped(deploy, "verdict_changed", deploy as i64));
+        }
+        busy.merge_event(stamped(200, "frozen", 12 * interval));
+        let needed: BTreeSet<(String, String)> = busy
+            .events
+            .iter()
+            .filter(|((_, event), (rank, _))| event == "verdict_changed" || rank.0 >= busy.end)
+            .map(|(key, _)| key.clone())
+            .collect();
+        assert_eq!(needed.len(), 201);
+        let (_, needs) = busy.clone().trim_to(0);
+        let held: usize = histories.values().map(|kept| kept.held).sum();
+        let trimmed = keep(
+            (&mut histories, &mut waiting),
+            "busy",
+            busy.clone(),
+            held + needs,
+        );
+        let kept = &histories["busy"];
+        assert!(trimmed > 0 && kept.events.len() < busy.events.len());
+        assert_eq!(trimmed + kept.entries(), busy.entries());
+        assert!(needed.iter().all(|key| kept.events.contains_key(key)));
+        assert!(waiting.is_empty());
+        // An event that no longer fits skips the org, and its emission stops.
+        let row = stamped(200, "verdict_changed", 12 * interval);
+        let (kept, _) = remember(
+            (&mut histories, &mut waiting),
+            "busy",
+            (12 * interval, &row),
+            held + needs,
+        );
+        assert!(!kept && !histories.contains_key("busy") && waiting.contains_key("busy"));
+        let quota = held + needs - 1;
+        assert_eq!(
+            keep((&mut histories, &mut waiting), "busy", busy.clone(), quota),
+            busy.entries()
+        );
+        assert!(!histories.contains_key("busy"));
+        assert!(histories.values().map(|kept| kept.held).sum::<usize>() <= quota);
+        // A skipped org waits, unread, until the room its day needed is free.
+        assert!(skips(&histories, &mut waiting, "busy", quota));
+        // Its staged K8s images stay over the ring for later pods to join, within the quota.
+        let late = K1Observation {
+            window_start: 12 * interval,
+            ..day.images()[0].clone()
+        };
+        let mut out = hold_images(
+            (&histories, &mut waiting),
+            "busy",
+            (13 * interval, interval),
+            vec![late.clone()],
+            usize::MAX,
+        );
+        assert_eq!(out, (vec![late.clone()], 0));
+        out = hold_images(
+            (&histories, &mut waiting),
+            "busy",
+            (14 * interval, interval),
+            vec![],
+            usize::MAX,
+        );
+        assert_eq!(out, (vec![late], 0));
+        out = hold_images(
+            (&histories, &mut waiting),
+            "busy",
+            (15 * interval, interval),
+            vec![],
+            0,
+        );
+        assert_eq!(out, (vec![], 1));
+        assert!(!skips(&histories, &mut waiting, "busy", usize::MAX) && waiting.is_empty());
+        // A snapshot's day is held to the same quota.
+        let org = "history-restore-org";
+        let before = super::super::writer::dropped(org, super::super::writer::KIND_HISTORY);
+        let kept = Kept {
+            ring: BTreeMap::new(),
+            history: Some((&busy).into()),
+        };
+        restore(org, kept, 0);
+        assert!(!HISTORY.lock().unwrap().contains_key(org));
+        assert_eq!(
+            super::super::writer::dropped(org, super::super::writer::KIND_HISTORY) - before,
+            busy.entries()
+        );
+        // One row per pod over the day; past the turnover bound the pods seen longest ago go.
+        let pod = |n: usize, at: i64| PodRow {
+            timestamp: at,
+            service: "s0".into(),
+            k8s_pod: format!("pod-{n}"),
+            ..Default::default()
+        };
+        let mut pods = OrgHistory::default();
+        for window in 0..288 {
+            pods.merge_pod(1, pod(0, window));
+        }
+        assert_eq!(pods.pods.len(), 1);
+        // The same pod name in another namespace or K8s cluster under one scope is its own pod.
+        let elsewhere = |namespace: &str, cluster: &str| PodRow {
+            k8s_namespace: namespace.into(),
+            k8s_cluster: cluster.into(),
+            ..pod(0, 288)
+        };
+        pods.merge_pod(1, elsewhere("other", ""));
+        pods.merge_pod(1, elsewhere("", "other"));
+        assert_eq!(pods.pods.len(), 3);
+        pods.pods
+            .retain(|_, (_, _, row)| row.k8s_namespace.is_empty() && row.k8s_cluster.is_empty());
+        let bound = HISTORY_POD_TURNOVER * Kind::Pod.bound(1, 0);
+        for n in 1..=bound {
+            pods.merge_pod(1, pod(n, 300 + n as i64));
+        }
+        assert_eq!((pods.cap_pods(), pods.overflow()), (1, 0));
+        assert_eq!(pods.pods.len(), bound);
+        assert!(pods.pods.values().all(|(_, _, row)| row.k8s_pod != "pod-0"));
     }
 
     #[tokio::test]
@@ -1904,7 +3032,7 @@ mod tests {
                 .filter(|r| !matches!(r, HistoryRead::Images { .. }))
                 .count()
         };
-        let history = load_history(org, None, end, interval, &[], 1, read)
+        let history = load_history(org, None, end, interval, (&[], 1), read, None)
             .await
             .unwrap();
         assert_eq!(
@@ -1921,6 +3049,7 @@ mod tests {
                 ring,
                 history: Some((&history).into()),
             },
+            usize::MAX,
         );
         writer::state(org).lock().await.last_end = Some(end);
         let taken = snapshot::capture(org, end, "previous-run", end).await;
@@ -1940,16 +3069,26 @@ mod tests {
             snapshot::accepts(&loaded.header, &expect, Some(end)),
             snapshot::Restore::All
         );
-        snapshot::install(loaded, snapshot::Restore::All);
+        snapshot::install(loaded, snapshot::Restore::All, usize::MAX);
         reads.lock().unwrap().clear();
         let previous = HISTORY.lock().unwrap().remove(org);
-        load_history(org, previous, end + interval, interval, &[], 1, read)
-            .await
-            .unwrap();
+        load_history(
+            org,
+            previous,
+            end + interval,
+            interval,
+            (&[], 1),
+            read,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(day(&reads), 0, "a restored day is topped up, not re-read");
         let ring_reads = QUERY_COUNT
             .scope(std::cell::Cell::new(0), async {
-                ring_rows(org, end + interval, interval, &[]).await.unwrap();
+                ring_rows(org, end + interval, interval, &[], &BTreeMap::new())
+                    .await
+                    .unwrap();
                 QUERY_COUNT.with(std::cell::Cell::get)
             })
             .await;
@@ -1973,7 +3112,7 @@ mod tests {
             reads.lock().unwrap().push(what);
             async { Ok(Vec::new()) }
         };
-        let history = load_history(org, None, end, interval, &[], 1, read)
+        let history = load_history(org, None, end, interval, (&[], 1), read, None)
             .await
             .unwrap();
         restore(
@@ -1982,6 +3121,7 @@ mod tests {
                 ring: BTreeMap::new(),
                 history: Some((&history).into()),
             },
+            usize::MAX,
         );
         writer::state(org).lock().await.last_end = Some(end);
         let taken = snapshot::capture(org, end, "previous-run", end).await;
@@ -2001,7 +3141,7 @@ mod tests {
         let loaded = snapshot::load_dir(&dir).pop().unwrap();
         let kind = snapshot::accepts(&loaded.header, &expect, Some(cursor));
         assert_eq!(kind, snapshot::Restore::History);
-        snapshot::install(loaded, kind);
+        snapshot::install(loaded, kind, usize::MAX);
         assert_eq!(
             writer::state(org).lock().await.last_end,
             None,
@@ -2010,9 +3150,17 @@ mod tests {
         reads.lock().unwrap().clear();
         let previous = HISTORY.lock().unwrap().remove(org);
         assert!(previous.is_some(), "the day is restored");
-        load_history(org, previous, cursor + interval, interval, &[], 1, read)
-            .await
-            .unwrap();
+        load_history(
+            org,
+            previous,
+            cursor + interval,
+            interval,
+            (&[], 1),
+            read,
+            None,
+        )
+        .await
+        .unwrap();
         let day: Vec<HistoryRead> = reads
             .lock()
             .unwrap()
@@ -2193,10 +3341,16 @@ mod tests {
         };
         let empty = |_, _| async { Ok::<_, anyhow::Error>(BTreeMap::new()) };
         let before = Live::of(&[row(previous, raw)], &[pod(previous, raw, "live-1")]);
-        ring_rows_with(org, previous, interval, &before.rows, empty)
-            .await
-            .unwrap();
-        let history = load_history(org, None, previous, interval, &before.pods, 1, read)
+        ring_rows_with(
+            org,
+            previous,
+            interval,
+            (&before.rows, &BTreeMap::new(), None),
+            empty,
+        )
+        .await
+        .unwrap();
+        let history = load_history(org, None, previous, interval, (&before.pods, 1), read, None)
             .await
             .unwrap();
         HISTORY.lock().unwrap().insert(org.to_string(), history);
@@ -2210,6 +3364,7 @@ mod tests {
         snapshot::install(
             snapshot::load_dir(&dir).pop().unwrap(),
             snapshot::Restore::All,
+            usize::MAX,
         );
         let cold = |start: i64, last: i64| {
             let ring: BTreeMap<i64, Vec<SignalRow>> = (1..RING_WINDOWS)
@@ -2220,11 +3375,17 @@ mod tests {
             async move { Ok::<_, anyhow::Error>(ring) }
         };
         let live = Live::of(&[row(end, raw)], &[pod(end, raw, "live-2")]);
-        let rows = ring_rows_with(org, end, interval, &live.rows, cold)
-            .await
-            .unwrap();
+        let rows = ring_rows_with(
+            org,
+            end,
+            interval,
+            (&live.rows, &BTreeMap::new(), None),
+            cold,
+        )
+        .await
+        .unwrap();
         let restored = HISTORY.lock().unwrap().remove(org);
-        let day = load_history(org, restored, end, interval, &live.pods, 1, read)
+        let day = load_history(org, restored, end, interval, (&live.pods, 1), read, None)
             .await
             .unwrap();
         let day = (day.pods(), day.presence(), day.images(), day.events());

@@ -292,6 +292,8 @@ async fn run() -> Result<(), anyhow::Error> {
             job_shutdown_rx.await.ok();
             #[cfg(feature = "enterprise")]
             db::service_versions::wait_for_active_flushes().await;
+            #[cfg(feature = "enterprise")]
+            openobserve_core::service_identity::signals::ingest::save().await;
             job_stopped_tx.send(()).ok();
 
             // flush WAL cache to disk

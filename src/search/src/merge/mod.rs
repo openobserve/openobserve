@@ -34,7 +34,7 @@ use datafusion::{
     physical_plan::execute_stream,
 };
 use futures::TryStreamExt;
-pub use mode::{MergeMode, MergeOutput};
+pub use mode::{BatchObserver, MergeMode, MergeOutput};
 use parquet::{
     arrow::{AsyncArrowWriter, async_writer::AsyncFileWriter},
     file::metadata::KeyValue,
@@ -60,8 +60,14 @@ pub async fn merge_parquet_files(
     let file_format = output.file_format;
     let sql = mode.sql(&schema);
     log::debug!("merge_parquet_files [{mode}] sql: {sql}");
-    let (schema, rx, read_task) =
-        run_merge_query(&sql, mode.output_sort_order(), schema, tables).await?;
+    let (schema, rx, read_task) = run_merge_query(
+        &sql,
+        mode.output_sort_order(),
+        schema,
+        tables,
+        output.observer.clone(),
+    )
+    .await?;
 
     let files = match mode {
         MergeMode::MetricsIndexed | MergeMode::MetricsHashMerged => {
@@ -127,6 +133,7 @@ async fn run_merge_query(
     sort_order: FileSortOrder,
     schema: Arc<Schema>,
     tables: Vec<Arc<dyn TableProvider>>,
+    observer: Option<BatchObserver>,
 ) -> Result<(
     Arc<Schema>,
     tokio::sync::mpsc::Receiver<RecordBatch>,
@@ -163,6 +170,9 @@ async fn run_merge_query(
                     break;
                 }
                 Ok(Some(batch)) => {
+                    if let Some(observer) = &observer {
+                        observer.observe(&batch);
+                    }
                     if let Err(e) = tx.send(batch).await {
                         log::error!("merge_parquet_files write to channel error: {e}");
                         return Err(DataFusionError::External(Box::new(e)));

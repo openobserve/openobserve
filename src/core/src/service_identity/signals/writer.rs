@@ -20,15 +20,21 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use config::meta::stream::{StreamSettings, StreamType};
+use config::meta::{
+    service_identity::SERVICE_POD_IMAGES_STREAM,
+    stream::{StreamSettings, StreamType},
+};
 use dashmap::DashMap;
 use o2_enterprise::enterprise::service_identity::signals::{
     mappers::{PodRow, SignalRow},
     series::{self, ApplyReport, Kind, OrgSeries},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::processor::Ownership;
+use super::{
+    merge::{Cursor, Source, StreamPartial},
+    processor::Ownership,
+};
 use crate::{
     ingestion::feature_writer::{self, FeatureWriter, GrpcTransport, WriteError, WriterTransport},
     traces::service_graph::v4::writer::{chunk, max_request_bytes},
@@ -36,7 +42,11 @@ use crate::{
 
 pub const KIND_TOP_N: &str = "top_n";
 pub const KIND_HISTORY: &str = "history";
+// The day history reads 24 h back from a window that can be written a backlog late.
+const POD_IMAGES_RETENTION_DAYS: i64 = 2;
 
+// (org, stream) pairs whose logs stream retention this process has seeded.
+static SEEDED_LOGS: LazyLock<DashMap<(String, String), ()>> = LazyLock::new(DashMap::new);
 static SERIES: LazyLock<DashMap<String, Arc<Mutex<OrgSeries>>>> = LazyLock::new(DashMap::new);
 static DROPPED: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
     prometheus::register_int_counter_vec!(
@@ -67,7 +77,17 @@ pub fn restore(org: &str, mut series: OrgSeries) {
 
 /// Drops the series of orgs `keep` refuses; their next window starts from 0 baselines.
 pub fn forget(keep: impl Fn(&str) -> bool) {
+    // Arms are carried only over windows these series were written through.
+    super::carry::forget(&keep);
     SERIES.retain(|org, _| keep(org));
+}
+
+/// Whether the org's series already folded in the window ending `end`, so a write skips it.
+pub async fn holds(org: &str, end: i64) -> bool {
+    match SERIES.get(org).map(|state| state.clone()) {
+        Some(state) => state.lock().await.last_end == Some(end),
+        None => false,
+    }
 }
 
 pub fn count_dropped(org: &str, kind: &str, n: u64) {
@@ -105,25 +125,126 @@ pub fn apply_window(
     (report, series.render(end, &config::get_cluster_name()))
 }
 
-pub(super) async fn write_window(
+/// Folds one window into the org's series and renders its records; the series stays locked
+/// until they are sent, so a replay waits for a send still running.
+pub(super) async fn fold_window(
     org: &str,
     start: i64,
     end: i64,
-    rows: &[&[SignalRow]],
-    pods: &[PodRow],
+    (rows, pods): (&[&[SignalRow]], &[PodRow]),
+    ids: &[String],
+) -> anyhow::Result<(OwnedMutexGuard<OrgSeries>, Vec<serde_json::Value>)> {
+    writable(end, config::utils::time::now_micros())?;
+    let mut series = state(org).lock_owned().await;
+    let held = series.last_end == Some(end);
+    let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
+    // Noted with the fold itself, so a write cut off after it still knows what it applied.
+    if !held {
+        super::merge::applied_now(org, end, ids);
+    }
+    Ok((series, records))
+}
+
+/// Sends a moved window's series and pod images on their own task: the owner its cursor names
+/// is the only writer of that window, so a lease-loss cancel must not stop the send. `run` is
+/// the carried arms' run the window was opened in.
+pub(super) async fn send_moved(
+    transport: &'static dyn WriterTransport,
+    (org, cursor, run): (&str, &Cursor, u64),
+    mut series: OwnedMutexGuard<OrgSeries>,
+    (records, pod_rows): (Vec<serde_json::Value>, Vec<serde_json::Value>),
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
-    let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
-        let state = state(org);
-        let mut series = state.lock().await;
-        let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
-        ownership.check().await?;
-        let written = deliver(&GrpcTransport, org, &records).await?;
-        series.mark_written();
-        Ok(written)
-    })
-    .await?;
+    let (owned, moved) = (org.to_string(), cursor.clone());
+    let send = tokio::spawn(async move {
+        let end = moved.0;
+        let limit = std::time::Duration::from_micros(super::metrics::send_limit() as u64);
+        let sending = before_backlog_edge(end, config::utils::time::now_micros(), async {
+            let written = deliver(transport, &owned, &records).await?;
+            series.mark_written();
+            if !pod_rows.is_empty() {
+                write_logs(
+                    &owned,
+                    SERVICE_POD_IMAGES_STREAM,
+                    &pod_rows,
+                    POD_IMAGES_RETENTION_DAYS,
+                )
+                .await?;
+            }
+            Ok(written)
+        });
+        let written = landed_within(limit, (&owned, &moved), sending).await?;
+        super::merge::delivered(&owned, &moved);
+        super::carry::closed(&owned, run, end, config::utils::time::now_micros());
+        anyhow::Ok(written)
+    });
+    let written = send.await??;
     seed_retention(org, &written, ownership).await
+}
+
+/// A staged window's K1 rows, late ones included, for the pod images stream at their own event
+/// windows, so a re-read day buckets them as the live day did.
+pub(super) fn pod_image_rows(
+    events: &BTreeMap<i64, BTreeMap<(Source, String), StreamPartial>>,
+) -> Vec<serde_json::Value> {
+    let mut rows = Vec::new();
+    for (window_start, partials) in events {
+        for ((_, stream), partial) in partials
+            .iter()
+            .filter(|((source, _), _)| *source == Source::K1)
+        {
+            for mut hit in super::merge::k1_hits(partial) {
+                hit["_timestamp"] = serde_json::json!(window_start);
+                hit["source_stream"] = serde_json::json!(stream);
+                rows.push(hit);
+            }
+        }
+    }
+    rows
+}
+
+/// A moved window's send, lost past `limit`: marked sent, so no retry writes any of it again.
+pub(super) async fn landed_within<T>(
+    limit: std::time::Duration,
+    (org, cursor): (&str, &Cursor),
+    sending: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let Ok(sent) = tokio::time::timeout(limit, sending).await else {
+        super::merge::delivered(org, cursor);
+        anyhow::bail!(
+            "service signals window {} was still sending after {}s; its samples are lost",
+            cursor.0,
+            limit.as_secs()
+        );
+    };
+    sent
+}
+
+/// Writes JSON rows to a feature-owned logs stream with the org's writer token; returns the bytes
+/// sent. The stream's retention is seeded once it exists.
+pub(super) async fn write_logs(
+    org: &str,
+    stream: &str,
+    rows: &[serde_json::Value],
+    days: i64,
+) -> anyhow::Result<usize> {
+    let token = feature_writer::token(FeatureWriter::ServiceSignals, org).await?;
+    let mut bytes = 0;
+    for data in chunk(rows, max_request_bytes()) {
+        bytes += data.len();
+        feature_writer::write(&GrpcTransport, &token, stream, data).await?;
+    }
+    let key = (org.to_string(), stream.to_string());
+    if !SEEDED_LOGS.contains_key(&key) {
+        match seed_logs_retention(org, stream, days).await {
+            Ok(true) => {
+                SEEDED_LOGS.insert(key, ());
+            }
+            Ok(false) => {}
+            Err(error) => log::debug!("[ServiceSignals] org={org} {stream} retention: {error}"),
+        }
+    }
+    Ok(bytes)
 }
 
 /// Sends `records` with the org's own writer token, one request per metric stream it names.
@@ -161,6 +282,26 @@ pub fn seed_retention_settings(settings: &mut StreamSettings, days: i64, default
         return changed;
     }
     false
+}
+
+/// D239 for a logs stream; `true` once the stream exists, whoever set its retention.
+async fn seed_logs_retention(org: &str, stream: &str, days: i64) -> anyhow::Result<bool> {
+    if infra::schema::get(org, stream, StreamType::Logs)
+        .await?
+        .fields()
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    let default = config::get_config().compact.data_retention_days;
+    let mut settings = infra::schema::get_settings(org, stream, StreamType::Logs)
+        .await
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+    if seed_retention_settings(&mut settings, days, default) {
+        schema::save_stream_settings(org, stream, StreamType::Logs, settings).await?;
+    }
+    Ok(true)
 }
 
 // Settled arm reads are kept as final (metrics::settled_read), so no window may land behind them.

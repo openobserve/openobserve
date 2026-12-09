@@ -1941,9 +1941,16 @@ mod tests {
 
         crate::service_identity::global_tables_for_tests().await;
         infra::db::get_db().await.create_table().await.unwrap();
-        db::service_signals::advance_org_offset(&version.org_id, now)
+        let cursor = db::service_signals::get_org_cursor(&version.org_id)
             .await
             .unwrap();
+        db::service_signals::advance_org_offset(
+            &version.org_id,
+            cursor.as_ref(),
+            &(now, String::new()),
+        )
+        .await
+        .unwrap();
         let conn = infra::db::get_orm_client_rw().await;
         service_versions::merge_upsert_many(conn, vec![version.clone()])
             .await

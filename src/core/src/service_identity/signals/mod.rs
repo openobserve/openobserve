@@ -18,10 +18,15 @@ pub mod aggregator;
 pub mod api;
 #[cfg(feature = "enterprise")]
 pub mod arms;
+pub mod carry;
 #[cfg(feature = "enterprise")]
 pub mod deploys;
 #[cfg(feature = "enterprise")]
+pub mod ingest;
+#[cfg(feature = "enterprise")]
 pub mod k8s_versions;
+#[cfg(feature = "enterprise")]
+pub mod merge;
 pub mod metrics;
 #[cfg(feature = "enterprise")]
 pub mod processor;
@@ -39,3 +44,6 @@ pub mod writer;
 
 #[cfg(feature = "enterprise")]
 pub mod purge;
+
+// B-tree nodes stay at least about half full, so an entry takes up to twice its size in them.
+const BTREE_SLACK: usize = 2;

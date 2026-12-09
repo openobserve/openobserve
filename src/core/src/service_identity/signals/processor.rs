@@ -15,14 +15,17 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    sync::{LazyLock, Mutex},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
 };
 
 use config::{
     cluster::LOCAL_NODE,
     meta::{
         search,
-        service_identity::{AliasRow, alias_key},
+        service_identity::{AliasRow, SERVICE_SIGNAL_PARTIALS_STREAM, alias_key},
         stream::{StreamStats, StreamType},
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
@@ -34,19 +37,25 @@ use o2_enterprise::enterprise::{
     service_identity::{
         aliases::{self, AliasKind, AliasOrigin, AliasState, AliasStatus},
         signals::{
-            mappers::{self, PodRow, SignalRow, WindowCtx},
+            mappers::{self, K1Observation, PodRow, SignalRow, WindowCtx},
             sql,
         },
     },
 };
 use serde_json::Value;
 
-use super::deploys::Ring;
-use crate::traces::service_graph::v4::{
-    MAX_BACKLOG_MICROS, MAX_WINDOWS_PER_TICK,
-    schedule::{
-        ClaimDecision, align_down, claim_decision, initial_offset, node_alive, org_allowed,
-        window_ends,
+use super::{
+    deploys::{EventRows, Ring},
+    merge::{Resume, Source, StagedWindow},
+};
+use crate::{
+    ingestion::feature_writer::{GrpcTransport, WriterTransport},
+    traces::service_graph::v4::{
+        MAX_BACKLOG_MICROS, MAX_WINDOWS_PER_TICK,
+        schedule::{
+            ClaimDecision, align_down, claim_decision, initial_offset, node_alive, org_allowed,
+            window_ends,
+        },
     },
 };
 
@@ -72,6 +81,7 @@ static DIRTY: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new
 static SKIPPED: LazyLock<Mutex<BTreeMap<String, &'static str>>> = LazyLock::new(Default::default);
 // The live owner a skipped tick last logged, so a long skip logs once.
 static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+static LAST_COMMIT: AtomicI64 = AtomicI64::new(0);
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
@@ -133,6 +143,19 @@ pub(super) fn record_query() {
     let _ = QUERY_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
 }
 
+pub(super) fn bounded_observations(
+    org: &str,
+    mut observations: BTreeMap<String, config::meta::service_identity::ServiceVersionObservation>,
+) -> BTreeMap<String, config::meta::service_identity::ServiceVersionObservation> {
+    let before = observations.len();
+    // Oversized metadata is excluded while preserving the original telemetry.
+    observations.retain(|_, row| {
+        row.service_name.len() <= 256 && row.version.len() <= 128 && row.env.len() <= 256
+    });
+    db::service_versions::count_oversized(org, before - observations.len());
+    observations
+}
+
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
     process_tick_at(now_micros()).await
 }
@@ -187,7 +210,7 @@ pub async fn process_org_window(
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    super::verdicts::evaluate(org, &ring, None, &ownership).await?;
+    super::carry::pass(super::verdicts::evaluate(org, &ring, None, &ownership)).await?;
     super::verdicts::emit_pending(org, &ring, &ownership).await?;
     Ok(out)
 }
@@ -245,6 +268,31 @@ pub(super) async fn query(
     collect_pages(page_size, |from| fetch(ordered.clone(), from)).await
 }
 
+/// The rows and pods of event windows `[from, last]` that windows ending before `before` took,
+/// each at its own event window, for a ring read cold.
+pub(super) async fn taken_events(
+    org: &str,
+    (from, last): (i64, i64),
+    before: i64,
+    interval: i64,
+) -> anyhow::Result<EventRows> {
+    let staged = super::merge::read_taken(org, (from, last), before).await?;
+    log::info!(
+        "[ServiceSignals] org={org} window_end={before} cold ring from staging rows={} scan_records={}",
+        staged.rows,
+        staged.scan_records
+    );
+    let identity = db::service_identity::get_cached_overrides(org).await;
+    let (_guard, lost) = tokio::sync::watch::channel(false);
+    let ownership = Ownership {
+        written_at: now_micros(),
+        lock: None,
+        lost,
+        generation: now_micros(),
+    };
+    event_rows(org, &staged, interval, &identity, &ownership).await
+}
+
 async fn process_org_window_owned(
     org: &str,
     streams: &[(String, StreamType)],
@@ -274,61 +322,158 @@ async fn process_org_window_body(
     ownership.check().await?;
     let identity = db::service_identity::get_cached_overrides(org).await;
     let mut out = WindowOutput::default();
+    let Some(cutover) = super::merge::staged_from(start, super::merge::cutover()) else {
+        sql_rows(org, streams, (start, end), &identity, &mut out, ownership).await?;
+        return write_and_detect(org, (start, end), out, None, ownership).await;
+    };
+    // The series skips a window it holds, so its retry takes only the rows applied then.
+    let replay = if super::writer::holds(org, end).await {
+        let applied = super::merge::applied(org, end);
+        Some(applied.ok_or_else(|| anyhow::anyhow!("no applied rows for held window {end}"))?)
+    } else {
+        None
+    };
+    let staged = super::merge::read_window(org, start, cutover, replay.as_ref()).await?;
+    log::info!(
+        "[ServiceSignals] org={org} window_end={end} staged_rows={} staged_bytes={} duplicates={} scan_records={}",
+        staged.rows,
+        staged.bytes,
+        staged.duplicates,
+        staged.scan_records
+    );
+    let (_, folded_ops) = staged_hits(
+        org,
+        &staged.partials,
+        (start, end),
+        &identity,
+        &mut out,
+        ownership,
+    )
+    .await?;
+    super::writer::count_dropped(org, super::writer::KIND_TOP_N, folded_ops);
+    let events = event_rows(org, &staged, end - start, &identity, ownership).await?;
+    write_and_detect(org, (start, end), out, Some((events, &staged)), ownership).await
+}
+
+/// Today's SQL path: each source stream's window read through search.
+async fn sql_rows(
+    org: &str,
+    streams: &[(String, StreamType)],
+    (start, end): (i64, i64),
+    identity: &config::meta::service_identity::OrgIdentity,
+    out: &mut WindowOutput,
+    ownership: &Ownership<'_>,
+) -> anyhow::Result<()> {
     for (stream, kind) in streams {
         anyhow::ensure!(
             !stream.contains('"'),
             "invalid service signal source stream"
         );
-        let schema = infra::schema::get(org, stream, *kind).await?;
-        let cols: HashSet<String> = schema
-            .fields()
-            .iter()
-            .map(|field| field.name().clone())
-            .collect();
-        let ctx = WindowCtx {
-            org_id: org.to_string(),
-            source_stream: stream.clone(),
-            window_start: start,
-            window_secs: (end - start) / SECOND_MICRO_SECS,
-            written_at: ownership.written_at,
-            cluster: config::get_cluster_name(),
-        };
+        let cols = stream_columns(org, stream, *kind).await?;
+        let ctx = window_ctx(org, stream, (start, end), ownership);
         if *kind == StreamType::Traces {
-            let missing: Vec<&str> = SPAN_COLUMNS
-                .into_iter()
-                .filter(|col| !cols.contains(*col))
-                .collect();
-            note_missing_columns(org, stream, &missing);
-            if !missing.is_empty() {
+            if !has_span_columns(org, stream, &cols) {
                 continue;
             }
-            trace_rows(org, &cols, &ctx, &identity, &mut out).await?;
+            let folded_ops = trace_rows(org, &cols, &ctx, identity, out).await?;
+            super::writer::count_dropped(org, super::writer::KIND_TOP_N, folded_ops);
         } else {
-            rum_rows(org, &cols, &ctx, &identity, &mut out, ownership).await?;
+            rum_rows(org, &cols, &ctx, identity, out, ownership).await?;
         }
     }
+    Ok(())
+}
+
+/// The staged path: merged partials cut and shaped as the window SQL returns them; returns their
+/// K1 images and the operations folded into `__other__`.
+async fn staged_hits(
+    org: &str,
+    partials: &BTreeMap<(Source, String), super::merge::StreamPartial>,
+    (start, end): (i64, i64),
+    identity: &config::meta::service_identity::OrgIdentity,
+    out: &mut WindowOutput,
+    ownership: &Ownership<'_>,
+) -> anyhow::Result<(Vec<K1Observation>, u64)> {
+    let (mut images, mut folded_ops) = (Vec::new(), 0);
+    for ((source, stream), partial) in partials {
+        let ctx = window_ctx(org, stream, (start, end), ownership);
+        match source {
+            Source::Traces => {
+                let cols = stream_columns(org, stream, StreamType::Traces).await?;
+                if !has_span_columns(org, stream, &cols) {
+                    continue;
+                }
+                let folded = cols.contains("operation_name");
+                let hits = super::merge::trace_hits(partial, folded);
+                folded_ops += add_trace_hits(&ctx, identity, folded, &hits.spans, &hits.pods, out);
+            }
+            Source::Rum => {
+                // The ingesters registered these versions when they counted them.
+                let hits = super::merge::rum_hits(partial);
+                add_rum_hits(org, &ctx, identity, [hits.r1, hits.r2, hits.r3], out, None).await?;
+            }
+            Source::K1 => images.extend(mappers::map_k1(&ctx, &super::merge::k1_hits(partial))),
+        }
+    }
+    Ok((images, folded_ops))
+}
+
+/// A staged window's rows, pods and K1 images by their own event window, for detection.
+async fn event_rows(
+    org: &str,
+    staged: &StagedWindow,
+    interval: i64,
+    identity: &config::meta::service_identity::OrgIdentity,
+    ownership: &Ownership<'_>,
+) -> anyhow::Result<EventRows> {
+    let mut events = EventRows::default();
+    for (window, partials) in &staged.events {
+        let mut own = WindowOutput::default();
+        let (images, _) = staged_hits(
+            org,
+            partials,
+            (*window, window + interval),
+            identity,
+            &mut own,
+            ownership,
+        )
+        .await?;
+        events.rows.insert(*window, own.signals);
+        events.pods.extend(own.pods);
+        events.images.extend(images);
+    }
+    Ok(events)
+}
+
+/// `staged` carries a staged window's event rows and the batch ids it took.
+async fn write_and_detect(
+    org: &str,
+    (start, end): (i64, i64),
+    out: WindowOutput,
+    staged: Option<(EventRows, &StagedWindow)>,
+    ownership: &Ownership<'_>,
+) -> Result<(WindowOutput, Ring), anyhow::Error> {
+    let window = staged.as_ref().map(|(_, staged)| *staged);
+    deliver_window(org, (start, end), &out, window, ownership).await?;
+    let events = staged.map(|(events, _)| events);
     ownership.check().await?;
-    super::writer::write_window(
+    learn_aliases(org, &out.pods, end, ownership).await?;
+    let ring = super::deploys::detect(
         org,
-        start,
         end,
-        &[out.signals.as_slice(), out.detail.as_slice()],
-        &out.pods,
+        end - start,
+        (&out.signals, &out.pods),
+        events.as_ref(),
         ownership,
     )
     .await?;
-    ownership.check().await?;
-    learn_aliases(org, &out.pods, end, ownership).await?;
-    let ring =
-        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership).await?;
-    let filled = super::k8s_versions::without_span_texts(
-        org,
-        bounded_observations(
-            org,
-            super::k8s_versions::image_observations(org, &out.pods, &ring.presence[1]),
-        ),
-    )
-    .await?;
+    let observations = match &events {
+        Some(events) => super::deploys::staged_image_observations(org, end - start, events, &ring),
+        None => super::k8s_versions::image_observations(org, &out.pods, &ring.presence[1]),
+    };
+    let filled =
+        super::k8s_versions::without_span_texts(org, bounded_observations(org, observations))
+            .await?;
     if !filled.is_empty() {
         ownership.check().await?;
         if db::service_versions::queue_observations(org, filled).should_flush {
@@ -337,6 +482,104 @@ async fn process_org_window_body(
         }
     }
     Ok((out, ring))
+}
+
+/// Moves the org's cursor to this window, then writes its outputs: an owner whose move fails
+/// writes nothing, and the one that moved it finishes the write even past a lost lease.
+async fn deliver_window(
+    org: &str,
+    window: (i64, i64),
+    out: &WindowOutput,
+    staged: Option<&StagedWindow>,
+    ownership: &Ownership<'_>,
+) -> anyhow::Result<()> {
+    deliver_window_via(&GrpcTransport, org, window, out, staged, ownership).await
+}
+
+async fn deliver_window_via(
+    transport: &'static dyn WriterTransport,
+    org: &str,
+    (start, end): (i64, i64),
+    out: &WindowOutput,
+    staged: Option<&StagedWindow>,
+    ownership: &Ownership<'_>,
+) -> anyhow::Result<()> {
+    let ids = staged.map_or(&[][..], |staged| staged.ids.as_slice());
+    let (series, records) = super::writer::fold_window(
+        org,
+        start,
+        end,
+        (&[out.signals.as_slice(), out.detail.as_slice()], &out.pods),
+        ids,
+    )
+    .await?;
+    let cursor = match super::merge::reservation(org, end) {
+        Some((_, true)) => return Ok(()),
+        Some((cursor, false)) => cursor,
+        None => {
+            if let Some(staged) = staged {
+                ownership.check().await?;
+                let attempt = super::merge::write_takes(org, start, staged).await?;
+                super::merge::took(org, end, &staged.ids, &attempt);
+            }
+            ownership.check().await?;
+            let (from, to) = super::merge::reserve(org, end);
+            db::service_signals::advance_org_offset(org, from.as_ref(), &to).await?;
+            super::merge::reserved(org, &to);
+            to
+        }
+    };
+    let pods = staged.map_or_else(Vec::new, |staged| {
+        super::writer::pod_image_rows(&staged.events)
+    });
+    let run = super::carry::opening(org, start, config::utils::time::now_micros());
+    super::writer::send_moved(
+        transport,
+        (org, &cursor, run),
+        series,
+        (records, pods),
+        ownership,
+    )
+    .await
+}
+
+async fn stream_columns(
+    org: &str,
+    stream: &str,
+    kind: StreamType,
+) -> anyhow::Result<HashSet<String>> {
+    Ok(infra::schema::get(org, stream, kind)
+        .await?
+        .fields()
+        .iter()
+        .map(|field| field.name().clone())
+        .collect())
+}
+
+fn window_ctx(
+    org: &str,
+    stream: &str,
+    (start, end): (i64, i64),
+    ownership: &Ownership<'_>,
+) -> WindowCtx {
+    WindowCtx {
+        org_id: org.to_string(),
+        source_stream: stream.to_string(),
+        window_start: start,
+        window_secs: (end - start) / SECOND_MICRO_SECS,
+        written_at: ownership.written_at,
+        cluster: config::get_cluster_name(),
+    }
+}
+
+/// A trace stream without the span columns has no requests to roll up; it is logged once.
+fn has_span_columns(org: &str, stream: &str, cols: &HashSet<String>) -> bool {
+    let missing: Vec<&str> = SPAN_COLUMNS
+        .into_iter()
+        .filter(|col| !cols.contains(*col))
+        .collect();
+    note_missing_columns(org, stream, &missing);
+    missing.is_empty()
 }
 
 fn note_missing_columns(org: &str, stream: &str, missing: &[&str]) {
@@ -359,29 +602,18 @@ async fn trace_rows(
     ctx: &WindowCtx,
     identity: &config::meta::service_identity::OrgIdentity,
     out: &mut WindowOutput,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<u64> {
     let (start, end) = (
         ctx.window_start,
         ctx.window_start + ctx.window_secs * SECOND_MICRO_SECS,
     );
     let stream = ctx.source_stream.as_str();
     let folded = sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N);
-    if folded.is_some() {
-        let hits = query(org, StreamType::Traces, folded, start, end).await?;
-        let folded_ops: u64 = hits
-            .iter()
-            .filter(|hit| hit["operation"] == sql::OTHER_OPERATION)
-            .filter_map(|hit| hit["operations"].as_u64())
-            .sum();
-        super::writer::count_dropped(org, super::writer::KIND_TOP_N, folded_ops);
-        let rows = mappers::map_t2(ctx, &hits, identity);
-        out.signals.extend(mappers::fold_t1(&rows));
-        out.detail.extend(
-            rows.into_iter()
-                .filter(|row| row.operation.as_deref() != Some(sql::OTHER_OPERATION)),
-        );
+    let is_folded = folded.is_some();
+    let spans = if is_folded {
+        query(org, StreamType::Traces, folded, start, end).await?
     } else {
-        let hits = query(
+        query(
             org,
             StreamType::Traces,
             sql::build_t1_sql(stream, start, end, cols)
@@ -389,10 +621,9 @@ async fn trace_rows(
             start,
             end,
         )
-        .await?;
-        out.signals.extend(mappers::map_t1(ctx, &hits, identity));
-    }
-    let hits = query(
+        .await?
+    };
+    let pods = query(
         org,
         StreamType::Traces,
         sql::build_t3_sql(stream, start, end, cols),
@@ -400,8 +631,37 @@ async fn trace_rows(
         end,
     )
     .await?;
-    out.pods.extend(mappers::map_t3(ctx, &hits));
-    Ok(())
+    Ok(add_trace_hits(ctx, identity, is_folded, &spans, &pods, out))
+}
+
+/// T1 and endpoint rows from folded T2 hits (or T1 hits), and pod rows from T3 hits; returns the
+/// operations folded into `__other__`.
+fn add_trace_hits(
+    ctx: &WindowCtx,
+    identity: &config::meta::service_identity::OrgIdentity,
+    folded: bool,
+    spans: &[Value],
+    pods: &[Value],
+    out: &mut WindowOutput,
+) -> u64 {
+    let mut folded_ops = 0;
+    if folded {
+        folded_ops = spans
+            .iter()
+            .filter(|hit| hit["operation"] == sql::OTHER_OPERATION)
+            .filter_map(|hit| hit["operations"].as_u64())
+            .sum();
+        let rows = mappers::map_t2(ctx, spans, identity);
+        out.signals.extend(mappers::fold_t1(&rows));
+        out.detail.extend(
+            rows.into_iter()
+                .filter(|row| row.operation.as_deref() != Some(sql::OTHER_OPERATION)),
+        );
+    } else {
+        out.signals.extend(mappers::map_t1(ctx, spans, identity));
+    }
+    out.pods.extend(mappers::map_t3(ctx, pods));
+    folded_ops
 }
 
 /// R1 views and vitals, then R2 error types and R3 pages, every window (D241).
@@ -419,7 +679,7 @@ async fn rum_rows(
     );
     let stream = ctx.source_stream.as_str();
     let kind = StreamType::Logs;
-    let hits = query(
+    let r1 = query(
         org,
         kind,
         sql::build_r1_sql(stream, start, end, cols),
@@ -427,15 +687,7 @@ async fn rum_rows(
         end,
     )
     .await?;
-    out.signals.extend(mappers::map_r1(ctx, &hits, identity));
-    let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
-    ownership.check().await?;
-    let outcome = db::service_versions::queue_observations(org, observations);
-    if outcome.should_flush {
-        ownership.check().await?;
-        db::service_versions::flush_org(org).await?;
-    }
-    let hits = query(
+    let r2 = query(
         org,
         kind,
         sql::build_r2_sql(stream, start, end, cols, sql::R2_TOP_N),
@@ -443,8 +695,7 @@ async fn rum_rows(
         end,
     )
     .await?;
-    out.detail.extend(mappers::map_r2(ctx, &hits, identity));
-    let hits = query(
+    let r3 = query(
         org,
         kind,
         sql::build_r3_sql(stream, start, end, cols, sql::R3_TOP_N),
@@ -452,7 +703,30 @@ async fn rum_rows(
         end,
     )
     .await?;
-    out.detail.extend(mappers::map_r3(ctx, &hits, identity));
+    add_rum_hits(org, ctx, identity, [r1, r2, r3], out, Some(ownership)).await
+}
+
+/// RUM rows from R1, R2 and R3 hits; with `observe`, the registry observations of R1 too.
+async fn add_rum_hits(
+    org: &str,
+    ctx: &WindowCtx,
+    identity: &config::meta::service_identity::OrgIdentity,
+    [r1, r2, r3]: [Vec<Value>; 3],
+    out: &mut WindowOutput,
+    observe: Option<&Ownership<'_>>,
+) -> anyhow::Result<()> {
+    out.signals.extend(mappers::map_r1(ctx, &r1, identity));
+    if let Some(ownership) = observe {
+        let observations = bounded_observations(org, mappers::r1_observations(ctx, &r1, identity));
+        ownership.check().await?;
+        let outcome = db::service_versions::queue_observations(org, observations);
+        if outcome.should_flush {
+            ownership.check().await?;
+            db::service_versions::flush_org(org).await?;
+        }
+    }
+    out.detail.extend(mappers::map_r2(ctx, &r2, identity));
+    out.detail.extend(mappers::map_r3(ctx, &r3, identity));
     Ok(())
 }
 
@@ -467,6 +741,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     if decision == ClaimDecision::Claim {
         super::deploys::forget_history(|_| false);
         super::deploys::forget_rings(|_| false);
+        super::merge::forget_taken();
         super::writer::forget(|_| false);
         let restored = super::snapshot::restore_all(&owner).await;
         log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
@@ -474,6 +749,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     ownership.check().await?;
     db::service_signals::compare_set_offset((offset, owner), offset, &LOCAL_NODE.uuid).await?;
     let interval = get_o2_config().service_signals.window_secs as i64 * SECOND_MICRO_SECS;
+    super::merge::refresh_cutover(interval).await;
     let horizon = now - config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS;
     let (planned, jumped) = initial_offset(offset, horizon, interval, MAX_BACKLOG_MICROS);
     if jumped {
@@ -501,8 +777,15 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     for org in &known {
         plans.push(plan_for(org, planned, horizon, interval).await?);
     }
+    // So the windows a new owner finds moved but unheld are this tick's alone.
+    ownership.check().await?;
+    super::merge::commit(now_micros()).await?;
     let behind = now - horizon;
     let sources = &sources;
+    let commit_every = o2_enterprise::enterprise::common::config::get_config()
+        .service_signals
+        .interval_secs as i64
+        * SECOND_MICRO_SECS;
     let results = run_plans(
         plans,
         RunLimits {
@@ -555,15 +838,32 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                     close_window(&org, end, &ring, step == Step::Last, ownership).await
                 }
             };
+            // A long catch-up commits once per interval, so cursors and senders do not wait on it.
+            let due = now_micros() - LAST_COMMIT.load(Ordering::Relaxed) >= commit_every;
+            if result.is_ok() && due {
+                LAST_COMMIT.store(now_micros(), Ordering::Relaxed);
+                if let Err(error) = commit_closed(ownership).await {
+                    log::warn!("[ServiceSignals] commit during the tick failed: {error}");
+                }
+            }
             (ring, result)
         },
     )
     .await;
-    let mut failed = None;
+    LAST_COMMIT.store(now_micros(), Ordering::Relaxed);
+    let committed = commit_closed(ownership).await;
+    let mut failed = committed.err();
     for (org, result) in results {
-        if let Err(error) = result {
-            log::error!("[ServiceSignals] org={org} processing failed: {error}");
-            failed.get_or_insert(error);
+        match result {
+            // A waiting org logged its stall once; it retries every tick.
+            Err(error) if error.is::<super::merge::ColdWait>() => {
+                log::debug!("[ServiceSignals] org={org} {error}");
+            }
+            Err(error) => {
+                log::error!("[ServiceSignals] org={org} processing failed: {error}");
+                failed.get_or_insert(error);
+            }
+            Ok(()) => {}
         }
     }
     let orgs: Vec<String> = sources
@@ -596,7 +896,10 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     let processed: BTreeSet<&str> = orgs.iter().map(String::as_str).collect();
     super::deploys::forget_history(|org| processed.contains(org));
     super::deploys::forget_rings(|org| processed.contains(org));
-    super::writer::forget(|org| processed.contains(org));
+    // A window moved but not finished keeps its fold for the replay that finishes it.
+    let kept = |org: &str| processed.contains(org) || super::merge::is_reserved(org);
+    super::merge::forget_applied(kept);
+    super::writer::forget(kept);
     super::snapshot::forget(|org| processed.contains(org));
     let mut purged = every_org;
     purged.extend(orgs.iter().cloned());
@@ -659,7 +962,7 @@ async fn service_sources(start: i64, end: i64) -> (Sources, BTreeSet<String>) {
     (allowed, every)
 }
 
-/// Every org's trace streams and `_rumdata` in the schema cache.
+/// Every org's trace streams, `_rumdata` and staging stream in the schema cache.
 async fn known_sources() -> Sources {
     let mut orgs = Sources::new();
     for (org, types) in db::schema::list_all_streams_grouped().await {
@@ -671,11 +974,13 @@ async fn known_sources() -> Sources {
                     .map(|stream| (stream.clone(), StreamType::Traces)),
             );
         }
-        if types
-            .get(&StreamType::Logs)
-            .is_some_and(|streams| streams.iter().any(|s| s == "_rumdata"))
-        {
-            streams.push(("_rumdata".to_string(), StreamType::Logs));
+        let logs = types.get(&StreamType::Logs);
+        for name in ["_rumdata", SERVICE_SIGNAL_PARTIALS_STREAM] {
+            // Staged rows keep an idle org selected until read; the stream is no source and
+            // `retain_service_sources` drops it.
+            if logs.is_some_and(|streams| streams.iter().any(|s| s == name)) {
+                streams.push((name.to_string(), StreamType::Logs));
+            }
         }
     }
     orgs
@@ -765,8 +1070,8 @@ fn org_lanes(cpus: usize) -> usize {
     cpus.clamp(1, MAX_AUTO_LANES)
 }
 
-/// A new org starts at its first span's window within the backlog limit, else the current one;
-/// an org tracked under the shared cursor resumes there.
+/// A new org starts at the current window, without backfill; an org tracked under the shared
+/// cursor resumes there.
 fn plan_org(
     org: &str,
     own: Option<i64>,
@@ -774,16 +1079,12 @@ fn plan_org(
     shared: i64,
     horizon: i64,
     interval: i64,
-    first: Option<i64>,
 ) -> OrgPlan {
     let current = align_down(horizon, interval) - interval;
     let start = match own {
         Some(offset) => offset,
         None if tracked => shared,
-        None => first.map_or(current, |first| {
-            let oldest = align_down(horizon - MAX_BACKLOG_MICROS, interval) + interval;
-            align_down(first, interval).clamp(oldest, current)
-        }),
+        None => current,
     };
     let (start, jumped) = initial_offset(start, horizon, interval, MAX_BACKLOG_MICROS);
     // A jump persists only when a window closes, so the current window runs.
@@ -801,33 +1102,27 @@ fn plan_org(
     }
 }
 
-/// Only an untracked org with no cursor backfills, so only it reads its first span's window.
 async fn plan_for(org: &str, shared: i64, horizon: i64, interval: i64) -> anyhow::Result<OrgPlan> {
-    let own = db::service_signals::get_org_offset(org).await?;
-    let tracked = own.is_none() && super::deploys::has_epoch(org).await?;
-    let first = if own.is_none() && !tracked {
-        first_seen(org).await
-    } else {
-        None
-    };
-    Ok(plan_org(
-        org, own, tracked, shared, horizon, interval, first,
-    ))
-}
-
-/// When the org's services were first seen at ingest, so its earlier spans are rolled up too.
-async fn first_seen(org: &str) -> Option<i64> {
-    match db::service_identity::get_cached_summaries(org).await {
-        Ok(rows) => rows
-            .iter()
-            .map(|row| row.first_seen)
-            .filter(|at| *at > 0)
-            .min(),
-        Err(error) => {
-            log::warn!("[ServiceSignals] org={org} first seen unknown, starting now: {error}");
-            None
-        }
+    let cursor = db::service_signals::get_org_cursor(org).await?;
+    let moved = cursor.as_ref().map(|(offset, _)| *offset);
+    let mut own = moved;
+    let resume = super::merge::note_cursor(org, cursor);
+    match resume {
+        Resume::Next => {}
+        Resume::Replay(end) => own = Some(end - interval),
+        Resume::Restart => super::writer::forget(|held| held != org),
     }
+    let now = config::utils::time::now_micros();
+    super::carry::planned(org, moved, resume != Resume::Next, now);
+    let tracked = own.is_none() && super::deploys::has_epoch(org).await?;
+    let plan = plan_org(org, own, tracked, shared, horizon, interval);
+    // Past the backlog the window is skipped as any other is.
+    if let Resume::Replay(end) = resume
+        && plan.ends.first() != Some(&end)
+    {
+        super::merge::finished(org, end);
+    }
+    Ok(plan)
 }
 
 /// Runs the fresh lane first, then fewest pending windows first, and orgs found meanwhile.
@@ -956,8 +1251,7 @@ async fn close_window(
         evaluate_dirty(org, ring, ownership),
         super::verdicts::emit_pending(org, ring, ownership),
         async {
-            ownership.check().await?;
-            db::service_signals::advance_org_offset(org, end).await?;
+            super::merge::finished(org, end);
             super::snapshot::maybe_write(org, end, now_micros()).await;
             Ok(())
         },
@@ -965,7 +1259,7 @@ async fn close_window(
     .await
 }
 
-/// A final window is evaluated before its emission and cursor write, so neither failure drops it.
+/// A final window is evaluated before its emission and finish, so neither failure drops it.
 async fn close_in_order(
     last: bool,
     evaluate: impl std::future::Future<Output = anyhow::Result<()>>,
@@ -979,7 +1273,17 @@ async fn close_in_order(
     persist.await
 }
 
+/// Writes the takes of the windows finished so far as one taken record.
+async fn commit_closed(ownership: &Ownership<'_>) -> anyhow::Result<()> {
+    ownership.check().await?;
+    super::merge::commit(now_micros()).await
+}
+
 async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> anyhow::Result<()> {
+    // A skipped org keeps its dirty scopes for the window that evaluates it again.
+    if super::deploys::skipped(org) {
+        return Ok(());
+    }
     let due = DIRTY
         .lock()
         .expect("service signals dirty scopes")
@@ -987,7 +1291,8 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .cloned();
     QUERY_COUNT
         .scope(std::cell::Cell::new(0), async {
-            let result = super::verdicts::evaluate(org, ring, due.as_ref(), ownership).await;
+            let evaluate = super::verdicts::evaluate(org, ring, due.as_ref(), ownership);
+            let result = super::carry::pass(evaluate).await;
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
                 ring.end,
@@ -1143,19 +1448,6 @@ where
     ownership.check().await?;
     put(rows).await?;
     Ok(())
-}
-
-fn bounded_observations(
-    org: &str,
-    mut observations: BTreeMap<String, config::meta::service_identity::ServiceVersionObservation>,
-) -> BTreeMap<String, config::meta::service_identity::ServiceVersionObservation> {
-    let before = observations.len();
-    // Oversized metadata is excluded while preserving the original telemetry.
-    observations.retain(|_, row| {
-        row.service_name.len() <= 256 && row.version.len() <= 128 && row.env.len() <= 256
-    });
-    db::service_versions::count_oversized(org, before - observations.len());
-    observations
 }
 
 fn alias_rows(org: &str, pods: &[PodRow], states: &[AliasState], now: i64) -> Vec<AliasRow> {
@@ -1432,6 +1724,153 @@ mod tests {
         let (result, ()) = tokio::join!(while_owned(lost, work), revoke);
         assert!(result.is_err());
         assert_eq!(writes.load(Ordering::SeqCst), 0);
+        // A write cut off after its fold names what the series applied, for its replay, and takes
+        // nothing, so a new owner counts the rows once.
+        let org = "lease_lost_mid_write";
+        let interval = 300 * SECOND_MICRO_SECS;
+        let end = now_micros() / interval * interval;
+        let ids = ["lease-lost-sender-7".to_string()];
+        let out = WindowOutput {
+            signals: vec![SignalRow {
+                timestamp: end - interval,
+                signal: "traces".into(),
+                service: "s".into(),
+                version: "1.0".into(),
+                requests: Some(1),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let staged = StagedWindow {
+            ids: ids.to_vec(),
+            ..Default::default()
+        };
+        let (_sender, lost) = tokio::sync::watch::channel(true);
+        let ownership = Ownership {
+            lock: None,
+            lost,
+            generation: 1,
+            written_at: end,
+        };
+        let delivered =
+            deliver_window(org, (end - interval, end), &out, Some(&staged), &ownership).await;
+        assert!(delivered.is_err());
+        assert!(super::super::writer::holds(org, end).await);
+        assert_eq!(
+            super::super::merge::applied(org, end),
+            Some(ids.iter().cloned().collect())
+        );
+        infra::db::create_table().await.unwrap();
+        super::super::merge::commit(end).await.unwrap();
+        let mut taken = super::super::merge::Taken::default();
+        for record in db::service_signals::list_taken(None).await.unwrap() {
+            taken.absorb(&serde_json::from_slice(&record).unwrap());
+        }
+        assert_eq!(taken.end_of(&ids[0]), None);
+        super::super::writer::forget(|held| held != org);
+        super::super::merge::forget_applied(|held| held != org);
+        let row = super::super::merge::StagedRow {
+            stamp: end,
+            org: org.into(),
+            window_start: end - interval,
+            node: "n".into(),
+            batch_id: ids[0].clone(),
+            first_sent: end,
+            source: Source::Traces,
+            source_stream: "default".into(),
+            payload: "{}".into(),
+        };
+        let next =
+            super::super::merge::merge_rows(vec![row], end - interval, end - interval, |id| {
+                !taken.took_before(id, end)
+            });
+        assert_eq!((next.ids, next.rows), (ids.to_vec(), 1));
+        // Only the owner whose cursor move lands writes the window, and a cut-off send is resent.
+        use crate::ingestion::feature_writer::tests::{RecordingTransport, meta_store};
+        meta_store().await;
+        let (_live, live) = tokio::sync::watch::channel(false);
+        let owned = Ownership {
+            lock: None,
+            lost: live,
+            generation: 1,
+            written_at: end,
+        };
+        let refused: &'static RecordingTransport =
+            Box::leak(Box::new(RecordingTransport::answering(500)));
+        let accepted: &'static RecordingTransport =
+            Box::leak(Box::new(RecordingTransport::answering(200)));
+        let (lost_org, won_org) = (format!("cursor-lost-{end}"), format!("cursor-won-{end}"));
+        let window = (end - interval, end);
+        db::service_signals::advance_org_offset(&lost_org, None, &(end, "other-1".into()))
+            .await
+            .unwrap();
+        for org in [&lost_org, &won_org] {
+            assert_eq!(super::super::merge::note_cursor(org, None), Resume::Next);
+        }
+        let lost = deliver_window_via(accepted, &lost_org, window, &out, None, &owned).await;
+        assert!(lost.is_err());
+        assert!(
+            accepted.sent.lock().unwrap().is_empty(),
+            "a lost move wrote"
+        );
+        let stored = db::service_signals::get_org_cursor(&lost_org)
+            .await
+            .unwrap();
+        assert_eq!(
+            super::super::merge::note_cursor(&lost_org, stored.clone()),
+            Resume::Restart
+        );
+        // A move cut off before it landed retries the window as any failed one.
+        super::super::merge::reserve(&lost_org, end + interval);
+        assert_eq!(
+            super::super::merge::note_cursor(&lost_org, stored),
+            Resume::Next
+        );
+        let cut = deliver_window_via(refused, &won_org, window, &out, None, &owned).await;
+        assert!(cut.is_err());
+        let stored = db::service_signals::get_org_cursor(&won_org).await.unwrap();
+        assert_eq!(stored, Some((end, String::new())));
+        assert_eq!(
+            super::super::merge::note_cursor(&won_org, stored),
+            Resume::Replay(end)
+        );
+        deliver_window_via(accepted, &won_org, window, &out, None, &owned)
+            .await
+            .unwrap();
+        let sent = accepted.sent.lock().unwrap().len();
+        assert!(sent > 0);
+        deliver_window_via(accepted, &won_org, window, &out, None, &owned)
+            .await
+            .unwrap();
+        assert_eq!(
+            accepted.sent.lock().unwrap().len(),
+            sent,
+            "a sent window sent again"
+        );
+        // A send past its time limit is lost: the window is never sent again.
+        let (_, next) = super::super::merge::reserve(&won_org, end + interval);
+        super::super::merge::reserved(&won_org, &next);
+        let limit = std::time::Duration::from_millis(50);
+        let hung = std::future::pending::<anyhow::Result<()>>();
+        let late = super::super::writer::landed_within(limit, (&won_org, &next), hung).await;
+        assert!(late.is_err());
+        assert_eq!(
+            super::super::merge::reservation(&won_org, end + interval),
+            Some((next, true))
+        );
+        // A commit cut off mid-write keeps its record for the next commit and any new owner.
+        let held = "cut-commit-sender-3".to_string();
+        super::super::merge::took(&won_org, end, std::slice::from_ref(&held), "cut-owner-1");
+        super::super::merge::finished(&won_org, end);
+        let cut = std::time::Duration::from_millis(50);
+        let write = super::super::merge::commit_with(end, |_| std::future::pending());
+        assert!(tokio::time::timeout(cut, write).await.is_err());
+        super::super::merge::commit(end).await.unwrap();
+        let mut taken = super::super::merge::Taken::default();
+        for record in db::service_signals::list_taken(None).await.unwrap() {
+            taken.absorb(&serde_json::from_slice(&record).unwrap());
+        }
+        assert_eq!(taken.end_of(&held), Some(end));
     }
 
     #[tokio::test]
@@ -1882,31 +2321,17 @@ mod tests {
     }
 
     #[test]
-    fn a_new_org_starts_at_its_first_span_window_and_a_tracked_one_resumes() {
+    fn a_new_org_starts_at_the_current_window_and_a_tracked_one_resumes() {
         let interval = 10 * SECOND_MICRO_SECS;
         let horizon = 1_700_000_005 * SECOND_MICRO_SECS;
         let latest = align_down(horizon, interval);
         let shared = latest - 50 * interval;
-        let plan =
-            |own, tracked, first| plan_org("org", own, tracked, shared, horizon, interval, first);
-        let ends = |own, tracked| plan(own, tracked, None).ends;
+        let plan = |own, tracked| plan_org("org", own, tracked, shared, horizon, interval);
+        let ends = |own, tracked| plan(own, tracked).ends;
         assert_eq!(ends(None, false), vec![latest]);
-        assert_eq!(
-            plan(None, false, Some(latest - 3 * interval + 1)).ends,
-            vec![latest - 2 * interval, latest - interval, latest]
-        );
-        let capped = plan(None, false, Some(latest - 2 * MAX_BACKLOG_MICROS)).ends;
-        assert_eq!(
-            capped[0],
-            align_down(horizon - MAX_BACKLOG_MICROS, interval) + 2 * interval
-        );
-        assert_eq!(
-            plan(None, false, Some(horizon + interval)).ends,
-            vec![latest]
-        );
-        assert!(plan(None, false, None).fresh);
-        assert!(!plan(None, true, None).fresh);
-        assert!(!plan(Some(latest), false, None).fresh);
+        assert!(plan(None, false).fresh);
+        assert!(!plan(None, true).fresh);
+        assert!(!plan(Some(latest), false).fresh);
         let resumed = ends(None, true);
         assert_eq!((resumed.len(), resumed.last()), (50, Some(&latest)));
         assert!(ends(Some(latest), true).is_empty());
@@ -1926,7 +2351,7 @@ mod tests {
         let mut horizon = 1_700_000_005 * SECOND_MICRO_SECS;
         let mut own = Some(horizon - MAX_BACKLOG_MICROS - 7 * interval);
         for _ in 0..3 {
-            let ends = plan_org("org", own, true, 0, horizon, interval, None).ends;
+            let ends = plan_org("org", own, true, 0, horizon, interval).ends;
             assert_eq!(ends, vec![align_down(horizon, interval)]);
             own = ends.last().copied();
             horizon += interval;
@@ -1947,6 +2372,7 @@ mod tests {
         let since = 1_000 * hour;
         let traces = |name: &str| (name.to_string(), StreamType::Traces);
         let rum = ("_rumdata".to_string(), StreamType::Logs);
+        let staging = (SERVICE_SIGNAL_PARTIALS_STREAM.to_string(), StreamType::Logs);
         let stats = |newest: i64| StreamStats {
             created_at: 1,
             doc_time_min: newest - hour,
@@ -1971,6 +2397,31 @@ mod tests {
             ),
             ("o2sel_idle", "_rumdata", StreamType::Logs, since - hour),
             ("o2sel_rum_app", "_rumdata", StreamType::Logs, since),
+            // Idle since, but a staging write landed after an outage and waits to be read.
+            (
+                "o2sel_staged",
+                "default",
+                StreamType::Traces,
+                since - 48 * hour,
+            ),
+            (
+                "o2sel_staged",
+                SERVICE_SIGNAL_PARTIALS_STREAM,
+                StreamType::Logs,
+                since + hour,
+            ),
+            (
+                "o2sel_staged_read",
+                "default",
+                StreamType::Traces,
+                since - 48 * hour,
+            ),
+            (
+                "o2sel_staged_read",
+                SERVICE_SIGNAL_PARTIALS_STREAM,
+                StreamType::Logs,
+                since - hour,
+            ),
         ] {
             infra::cache::stats::set_stream_stats(org, stream, kind, stats(newest));
         }
@@ -1981,6 +2432,8 @@ mod tests {
             ("o2sel_logs_only", vec![]),
             ("o2sel_rum_app", vec![rum.clone()]),
             ("o2sel_seen", vec![traces("default")]),
+            ("o2sel_staged", vec![traces("default"), staging.clone()]),
+            ("o2sel_staged_read", vec![traces("default"), staging]),
             ("o2sel_unflushed", vec![traces("default")]),
         ]
         .into_iter()
@@ -1996,6 +2449,7 @@ mod tests {
                 "o2sel_judged",
                 "o2sel_rum_app",
                 "o2sel_seen",
+                "o2sel_staged",
                 "o2sel_unflushed"
             ]
         );

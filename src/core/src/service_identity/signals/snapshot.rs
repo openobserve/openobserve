@@ -106,7 +106,7 @@ pub(super) async fn restore_all(owner_node: &str) -> usize {
         match accepts(&snapshot.header, &expect, offset) {
             Restore::Nothing => remove(&path(&dir, &org)),
             kind => {
-                install(snapshot, kind);
+                install(snapshot, kind, super::deploys::history_quota());
                 restored += 1;
             }
         }
@@ -167,13 +167,14 @@ pub(super) fn accepts(header: &Header, expect: &Expect<'_>, org_offset: Option<i
     }
 }
 
-pub(super) fn install(snapshot: Snapshot, kind: Restore) {
+/// Puts the snapshot back; its day is held to the room `history_quota` leaves it.
+pub(super) fn install(snapshot: Snapshot, kind: Restore, history_quota: usize) {
     let org = snapshot.header.org;
     if kind == Restore::All {
         super::writer::restore(&org, snapshot.series);
     }
     if kind != Restore::Nothing {
-        super::deploys::restore(&org, snapshot.kept);
+        super::deploys::restore(&org, snapshot.kept, history_quota);
     }
 }
 

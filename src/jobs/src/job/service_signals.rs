@@ -15,9 +15,20 @@
 
 use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-use openobserve_core::service_identity::signals::processor;
+use openobserve_core::service_identity::signals::{ingest, processor};
 
 pub async fn run() -> Result<(), anyhow::Error> {
+    if LOCAL_NODE.is_ingester() && config::get_config().service_versions.enabled {
+        tokio::spawn(ingest::mark_started());
+        spawn_pausable_job!(
+            "service_signals_stage",
+            get_o2_config().service_signals.interval_secs,
+            {
+                ingest::flush().await;
+            },
+            pause_if: !config::get_config().service_versions.enabled
+        );
+    }
     if !LOCAL_NODE.is_scheduler() {
         log::info!(
             "[SERVICE_SIGNALS::JOB] Service signals processor disabled on non-scheduler node (role: {:?})",

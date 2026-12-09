@@ -243,24 +243,22 @@ pub async fn range(
     grid: ArmGrid,
     local: bool,
 ) -> Result<Value, anyhow::Error> {
-    let req = request(query, grid);
-    #[cfg(not(feature = "enterprise"))]
-    let is_super_cluster = false;
-    #[cfg(feature = "enterprise")]
-    let is_super_cluster = !local
-        && o2_enterprise::enterprise::common::config::get_config()
-            .super_cluster
-            .enabled;
-    #[cfg(not(feature = "enterprise"))]
-    let _ = local;
-    let key = (org.to_string(), query.to_string(), grid, is_super_cluster);
-    settled_read(key, config::utils::time::now_micros(), || async {
-        let trace_id = config::ider::generate_trace_id();
-        let resp =
-            promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?;
-        complete(resp, grid.end)
+    let fans_out = fans_out(local);
+    let key = (org.to_string(), query.to_string(), grid, fans_out);
+    settled_read(key, config::utils::time::now_micros(), || {
+        search(org, query, grid, fans_out)
     })
     .await
+}
+
+/// [`range`] past the settled reads, whose compacted samples a carried arm cannot join.
+pub async fn range_raw(
+    org: &str,
+    query: &str,
+    grid: ArmGrid,
+    local: bool,
+) -> Result<Value, anyhow::Error> {
+    search(org, query, grid, fans_out(local)).await
 }
 
 /// The service-signal writer refuses a window ending at or before this: past the catch-up backlog.
@@ -268,10 +266,65 @@ pub fn writable_after(now: i64) -> i64 {
     now - config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS - MAX_BACKLOG_MICROS
 }
 
+/// How long a moved window's send may run; an ingest call it cuts off ends within its own timeout.
+pub(super) fn send_limit() -> i64 {
+    2 * config::get_config().limit.grpc_ingest_timeout as i64 * SECOND_MICRO_SECS
+}
+
+/// How long after an ingest call returns a search may still miss its samples, as other rollups
+/// wait.
+pub(super) fn searchable_delay() -> i64 {
+    config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS
+}
+
 /// Arms ending by this are final; an ingest cut at the backlog edge ends within its RPC timeout.
 pub(super) fn settled_before(now: i64) -> i64 {
     let ingest = config::get_config().limit.grpc_ingest_timeout as i64 * SECOND_MICRO_SECS;
     writable_after(now) - SETTLE_MARGIN_MICROS - ingest
+}
+
+/// A sample's increase over the one before it; a lower value is a counter restarted from 0.
+pub(super) fn increase(prev: f64, value: f64) -> f64 {
+    if value >= prev { value - prev } else { value }
+}
+
+/// The end of the step after `start` that `timestamp` falls in.
+pub(super) fn step_end(start: i64, step: i64, timestamp: i64) -> i64 {
+    let step = step.max(1);
+    start + (timestamp - start + step - 1).div_euclid(step) * step
+}
+
+pub(super) fn matrix(value: &Value) -> &[RangeValue] {
+    match value {
+        Value::Matrix(series) => series,
+        _ => &[],
+    }
+}
+
+fn fans_out(local: bool) -> bool {
+    #[cfg(feature = "enterprise")]
+    let fans_out = !local
+        && o2_enterprise::enterprise::common::config::get_config()
+            .super_cluster
+            .enabled;
+    #[cfg(not(feature = "enterprise"))]
+    let fans_out = {
+        let _ = local;
+        false
+    };
+    fans_out
+}
+
+async fn search(
+    org: &str,
+    query: &str,
+    grid: ArmGrid,
+    fans_out: bool,
+) -> Result<Value, anyhow::Error> {
+    let req = request(query, grid);
+    let trace_id = config::ider::generate_trace_id();
+    let resp = promql_service::search::search(&trace_id, org, &req, "", 0, fans_out).await?;
+    complete(resp, grid.end)
 }
 
 /// The value of a response, trimmed to the arm; a warning means a node failed or series were cut.
@@ -385,26 +438,14 @@ fn compact(value: Value, start: i64, step: i64) -> Value {
     }
 }
 
-fn matrix(value: &Value) -> &[RangeValue] {
-    match value {
-        Value::Matrix(series) => series,
-        _ => &[],
-    }
-}
-
 fn fold(samples: &[Sample], start: i64, step: i64) -> Vec<(i64, f64)> {
-    let step = step.max(1);
     let mut steps: Vec<(i64, f64)> = Vec::new();
     let mut prev = 0.0;
     for sample in samples {
         if sample.timestamp > start {
-            let increase = if sample.value >= prev {
-                sample.value - prev
-            } else {
-                sample.value
-            };
+            let increase = increase(prev, sample.value);
             if increase > 0.0 {
-                let at = start + (sample.timestamp - start + step - 1).div_euclid(step) * step;
+                let at = step_end(start, step, sample.timestamp);
                 match steps.last_mut() {
                     Some((t, n)) if *t == at => *n += increase,
                     _ => steps.push((at, increase)),
@@ -563,7 +604,7 @@ pub(crate) mod engine_tests {
     }
 
     /// Cumulative samples at window ends after `0 @ t_base`, as the writer emits them.
-    fn written(
+    pub(crate) fn written(
         series: &'static str,
         born: i64,
         per_window: &[u64],
@@ -657,7 +698,7 @@ pub(crate) mod engine_tests {
     }
 
     /// Reads `samples` of `metric` for `grid` the way [`range`] does, from end-exclusive storage.
-    async fn read(metric: &str, samples: &[(&str, i64, f64)], grid: ArmGrid) -> Value {
+    pub(crate) async fn read(metric: &str, samples: &[(&str, i64, f64)], grid: ArmGrid) -> Value {
         let (query, ..) = arm_query(&format!("{metric}{{}}"), grid.start, grid.end, grid.step);
         let req = request(&query, grid);
         let value = eval(

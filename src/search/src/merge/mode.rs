@@ -22,8 +22,9 @@
 //! time range. [`MergeMode`] is decided once by the caller and passed down;
 //! every layer only asks it questions.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
+use arrow::array::RecordBatch;
 use arrow_schema::Schema;
 #[cfg(feature = "enterprise")]
 use config::meta::promql::DownsamplingRule;
@@ -193,6 +194,8 @@ pub struct MergeOutput {
     pub parquet_compression: Option<&'static str>,
     /// Ordinary single-file merges use this; metrics compaction always writes to disk.
     pub sink: CompactMergeOutput,
+    /// Sees every output batch of the merge query, before it is written.
+    pub observer: Option<BatchObserver>,
 }
 
 impl MergeOutput {
@@ -206,6 +209,7 @@ impl MergeOutput {
                 .feature_ingester_none_compression
                 .then_some("none"),
             sink: CompactMergeOutput::Memory,
+            observer: None,
         }
     }
 
@@ -216,7 +220,24 @@ impl MergeOutput {
             file_format: output_file_format(stream_type, false, cfg.common.file_format),
             parquet_compression: None,
             sink: cfg.compact.merge_output,
+            observer: None,
         }
+    }
+}
+
+/// A callback over the merge's output batches; it reads them and never changes the file.
+#[derive(Clone)]
+pub struct BatchObserver(pub Arc<dyn Fn(&RecordBatch) + Send + Sync>);
+
+impl BatchObserver {
+    pub fn observe(&self, batch: &RecordBatch) {
+        (self.0)(batch);
+    }
+}
+
+impl fmt::Debug for BatchObserver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("BatchObserver")
     }
 }
 

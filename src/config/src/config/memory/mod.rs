@@ -46,11 +46,19 @@ pub enum MemoryConsumer {
     McpClientMetadataCache,
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    ServiceSignalsOutbox,
+    #[cfg(feature = "enterprise")]
+    ServiceVerdictArms,
+    #[cfg(feature = "enterprise")]
+    ServiceSignalsPartials,
+    #[cfg(feature = "enterprise")]
+    ServiceDeployHistory,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 2 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 6 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -67,6 +75,14 @@ impl MemoryConsumer {
         MemoryConsumer::McpClientMetadataCache,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsOutbox,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVerdictArms,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceSignalsPartials,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceDeployHistory,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -169,6 +185,34 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
                 ..spec
             },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceSignalsOutbox => ConsumerSpec {
+                name: "service_signals_outbox",
+                enabled_on: EnabledOn::ServiceVersionsIngester,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_SIGNALS_OUTBOX",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceVerdictArms => ConsumerSpec {
+                name: "service_verdict_arms",
+                enabled_on: EnabledOn::ServiceVersionsScheduler,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERDICT_ARMS",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceSignalsPartials => ConsumerSpec {
+                name: "service_signals_partials",
+                enabled_on: EnabledOn::ServiceVersionsIngester,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_SIGNALS_PARTIALS",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceDeployHistory => ConsumerSpec {
+                name: "service_deploy_history",
+                enabled_on: EnabledOn::ServiceVersionsScheduler,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_DEPLOY_HISTORY",
+                ..spec
+            },
         }
     }
 
@@ -227,6 +271,12 @@ pub enum EnabledOn {
     /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSwitch,
+    /// `ZO_SERVICE_VERSIONS_ENABLED`, on the ingesters that count service signals.
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsIngester,
+    /// `ZO_SERVICE_VERSIONS_ENABLED`, on the schedulers that judge deploys.
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsScheduler,
 }
 
 impl EnabledOn {
@@ -248,6 +298,10 @@ impl EnabledOn {
             EnabledOn::TelemetryAdvisorSwitch => {
                 switches.telemetry_advisor && (roles.querier || roles.scheduler)
             }
+            #[cfg(feature = "enterprise")]
+            EnabledOn::ServiceVersionsIngester => switches.service_versions && roles.ingester,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::ServiceVersionsScheduler => switches.service_versions && roles.scheduler,
         }
     }
 }
@@ -258,6 +312,7 @@ pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
     pub telemetry_advisor: bool,
+    pub service_versions: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -823,6 +878,7 @@ mod tests {
                     file_cache: switch,
                     memory_queue: switch,
                     telemetry_advisor: switch,
+                    service_versions: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -921,6 +977,33 @@ mod tests {
                 expected,
                 "{node_role} {on}"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_service_signal_buffers_need_service_versions_and_their_role() {
+        use MemoryConsumer::*;
+        for (node_role, outbox, arms) in [
+            ("ingester", true, false),
+            ("alertmanager", false, true),
+            ("all", true, true),
+            ("querier", false, false),
+        ] {
+            for on in [false, true] {
+                let mut case = inputs(node_role, 16 * GB);
+                case.switches.service_versions = on;
+                let allocation = allocate(&case).unwrap();
+                let enabled = |consumer| allocation.item(consumer).unwrap().enabled;
+                for (consumer, role) in [
+                    (ServiceSignalsOutbox, outbox),
+                    (ServiceSignalsPartials, outbox),
+                    (ServiceVerdictArms, arms),
+                    (ServiceDeployHistory, arms),
+                ] {
+                    assert_eq!(enabled(consumer), on && role, "{node_role} {on}");
+                }
+            }
         }
     }
 
@@ -1142,6 +1225,14 @@ mod tests {
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceSignalsOutbox, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceVerdictArms, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceSignalsPartials, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceDeployHistory, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

@@ -1487,7 +1487,7 @@ pub struct ServiceVersions {
     #[env_config(
         name = "ZO_SERVICE_VERSIONS_ENABLED",
         default = false,
-        help = "Enable Service Versions: span stamping at ingest, the version registry flush and the service signals processor. false pauses all three and keeps every stored row and cursor; true resumes from the saved cursors."
+        help = "Enable Service Versions: span stamping at ingest, ingest-time rollup counting and the version registry flush. false pauses them and keeps every stored row; time spent paused is not rolled up."
     )]
     pub enabled: bool,
 }

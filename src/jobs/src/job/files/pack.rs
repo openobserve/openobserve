@@ -48,9 +48,22 @@ use schema::generate_schema_for_defined_schema_fields;
 use search::merge::{self, MergeMode, MergeOutput, MergedFile};
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
 use tokio::sync::{Mutex, RwLock};
+#[cfg(feature = "enterprise")]
+use {
+    datafusion::parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder},
+    openobserve_core::service_identity::signals::ingest::{self as ingest_counts, FileCounts},
+};
 
 static PROCESSING_STREAMS: std::sync::LazyLock<RwLock<HashSet<String>>> =
     std::sync::LazyLock::new(|| RwLock::new(HashSet::new()));
+
+/// Called with a merged chunk's segment that does not decode, and its error.
+type DecodeFailure<'a> = &'a (dyn Fn(&PackSegment, &anyhow::Error) + Sync);
+/// Each segment's schema, then all their batches.
+type Decoded = (
+    Vec<Arc<Schema>>,
+    Vec<datafusion::arrow::record_batch::RecordBatch>,
+);
 
 pub async fn run() -> Result<(), anyhow::Error> {
     let cfg = get_config();
@@ -263,27 +276,18 @@ async fn move_stream_segments(
             .push(seg);
     }
 
+    let one_per_chunk = cfg.limit.file_move_fields_limit > 0
+        && stream_fields_num >= cfg.limit.file_move_fields_limit;
+    #[cfg(feature = "enterprise")]
+    let alone = |seg: &PackSegment| ingest_counts::counting_waits(&count_key(seg));
+    #[cfg(not(feature = "enterprise"))]
+    let alone = |_: &PackSegment| false;
     for (_partition_key, mut group) in groups {
         group.sort_by_key(|s| s.meta.min_ts);
         // upload in chunks bounded by the max file size, like the legacy merge
         let mut remaining = group.as_slice();
         while !remaining.is_empty() {
-            let mut chunk_len = 0;
-            let mut chunk_original_size = 0;
-            let mut chunk_compressed_size = 0;
-            for seg in remaining.iter() {
-                if chunk_len > 0
-                    && (chunk_original_size + seg.meta.original_size > max_file_size
-                        || chunk_compressed_size + seg.meta.length as i64 > max_file_size
-                        || (cfg.limit.file_move_fields_limit > 0
-                            && stream_fields_num >= cfg.limit.file_move_fields_limit))
-                {
-                    break;
-                }
-                chunk_len += 1;
-                chunk_original_size += seg.meta.original_size;
-                chunk_compressed_size += seg.meta.length as i64;
-            }
+            let chunk_len = next_chunk_len(remaining, max_file_size, one_per_chunk, alone);
             let (chunk, rest) = remaining.split_at(chunk_len);
             remaining = rest;
 
@@ -296,20 +300,31 @@ async fn move_stream_segments(
                 continue;
             }
 
-            let (account, new_file_key, new_file_meta) = upload_chunk(
+            #[cfg(feature = "enterprise")]
+            let counts =
+                ingest_counts::for_merge(&org_id, stream_type, &stream_name, &latest_schema);
+            let Some((account, new_file_key, new_file_meta)) = upload_chunk(
                 thread_id,
-                &org_id,
-                stream_type,
-                &stream_name,
+                (&org_id, stream_type, &stream_name),
                 latest_schema.clone(),
                 &stream_settings,
                 chunk,
+                #[cfg(feature = "enterprise")]
+                counts.as_ref(),
             )
-            .await?;
+            .await?
+            else {
+                // Counting failed within its retry budget: this segment waits, the others go up.
+                continue;
+            };
 
             // write file list to storage
             let new_file_min_ts = new_file_meta.min_ts;
             db::file_list::set(&account, &new_file_key, Some(new_file_meta), false).await?;
+            #[cfg(feature = "enterprise")]
+            if let Some(counts) = counts {
+                counts.commit();
+            }
 
             // trigger an incremental merge of the current hour once enough
             // files have piled up
@@ -336,16 +351,44 @@ async fn move_stream_segments(
     Ok(())
 }
 
+/// Segments the next chunk takes, up to the max file size. A segment still retrying its count goes
+/// alone, so the multi-segment decode never meets it and its budget never blocks its neighbours.
+fn next_chunk_len(
+    remaining: &[PackSegment],
+    max_file_size: i64,
+    one_per_chunk: bool,
+    alone: impl Fn(&PackSegment) -> bool,
+) -> usize {
+    let (mut len, mut original_size, mut compressed_size) = (0, 0, 0);
+    for seg in remaining {
+        let waits = alone(seg);
+        if len > 0
+            && (waits
+                || one_per_chunk
+                || original_size + seg.meta.original_size > max_file_size
+                || compressed_size + seg.meta.length as i64 > max_file_size)
+        {
+            break;
+        }
+        len += 1;
+        original_size += seg.meta.original_size;
+        compressed_size += seg.meta.length as i64;
+        if waits {
+            break;
+        }
+    }
+    len
+}
+
 /// Upload one chunk of segments as a single object storage file.
 async fn upload_chunk(
     thread_id: usize,
-    org_id: &str,
-    stream_type: StreamType,
-    stream_name: &str,
+    (org_id, stream_type, stream_name): (&str, StreamType, &str),
     latest_schema: Arc<Schema>,
     stream_settings: &Option<config::meta::stream::StreamSettings>,
     chunk: &[PackSegment],
-) -> Result<(String, String, FileMeta), anyhow::Error> {
+    #[cfg(feature = "enterprise")] counts: Option<&FileCounts>,
+) -> Result<Option<(String, String, FileMeta)>, anyhow::Error> {
     let cfg = get_config();
     let start = std::time::Instant::now();
 
@@ -399,6 +442,12 @@ async fn upload_chunk(
     let (merged_file, file_format) = if single_segment_as_is {
         // fast path: upload the parquet bytes as-is, no decode/re-encode
         let data = bufs.pop().unwrap();
+        #[cfg(feature = "enterprise")]
+        if let Some(counts) = counts
+            && !count_segment(thread_id, counts, &chunk[0], &data)
+        {
+            return Ok(None);
+        }
         let file_meta = FileMeta {
             min_ts,
             max_ts,
@@ -416,16 +465,22 @@ async fn upload_chunk(
         )
     } else {
         // merge multiple segments in memory
-        let mut segment_schemas = Vec::with_capacity(bufs.len());
-        let mut raw_batches = Vec::new();
-        for data in bufs {
-            let (schema, batches) = config::utils::parquet::read_recordbatch_from_bytes(
-                FileFormat::Parquet,
-                Bytes::from(data),
-            )
-            .await?;
-            segment_schemas.push(schema);
-            raw_batches.extend(batches);
+        #[cfg(feature = "enterprise")]
+        let stuck = counts.filter(|_| mode.metrics_file_layout().is_some());
+        #[cfg(feature = "enterprise")]
+        let wait =
+            |seg: &PackSegment, e: &anyhow::Error| note_decode_failure(thread_id, stuck, seg, e);
+        #[cfg(feature = "enterprise")]
+        let on_failure = counts.map(|_| &wait as DecodeFailure<'_>);
+        #[cfg(not(feature = "enterprise"))]
+        let on_failure = None;
+        let Some((segment_schemas, raw_batches)) = decode_segments(chunk, bufs, on_failure).await?
+        else {
+            return Ok(None);
+        };
+        #[cfg(feature = "enterprise")]
+        if let Some(counts) = counts {
+            raw_batches.iter().for_each(|batch| counts.observe(batch));
         }
         let union_schema = build_union_schema(&segment_schemas);
 
@@ -539,7 +594,124 @@ async fn upload_chunk(
         }
     }
 
-    Ok((account, new_file_key, new_file_meta))
+    Ok(Some((account, new_file_key, new_file_meta)))
+}
+
+/// Decodes a merged chunk's segments. With `on_failure` (a counted stream), an undecodable
+/// segment is noted so later passes take it alone, and the chunk waits (`None`); else it errors.
+async fn decode_segments(
+    chunk: &[PackSegment],
+    bufs: Vec<Vec<u8>>,
+    on_failure: Option<DecodeFailure<'_>>,
+) -> Result<Option<Decoded>, anyhow::Error> {
+    let mut segment_schemas = Vec::with_capacity(bufs.len());
+    let mut raw_batches = Vec::new();
+    for (seg, data) in chunk.iter().zip(bufs) {
+        match config::utils::parquet::read_recordbatch_from_bytes(
+            FileFormat::Parquet,
+            Bytes::from(data),
+        )
+        .await
+        {
+            Ok((schema, batches)) => {
+                segment_schemas.push(schema);
+                raw_batches.extend(batches);
+            }
+            Err(e) => {
+                let Some(note) = on_failure else {
+                    return Err(e);
+                };
+                note(seg, &e);
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some((segment_schemas, raw_batches)))
+}
+
+/// An undecodable segment waits alone in the WAL so the stream's other segments go on. With
+/// `stuck` (no as-is upload: hash-sorted) its counts are discarded once past the retry budget.
+#[cfg(feature = "enterprise")]
+fn note_decode_failure(
+    thread_id: usize,
+    stuck: Option<&FileCounts>,
+    segment: &PackSegment,
+    e: &anyhow::Error,
+) {
+    let key = count_key(segment);
+    let failing = ingest_counts::count_failed(&key);
+    if stuck.is_some_and(|counts| counts.discard_once_past_budget(&key, retry_budget())) {
+        log::error!(
+            "[INGESTER:PACK:JOB:{thread_id}] segment {key} does not decode past its retry budget; its counts are discarded and it stays alone in the WAL: {e}"
+        );
+        return;
+    }
+    let msg = format!(
+        "[INGESTER:PACK:JOB:{thread_id}] segment {key} does not decode; it waits alone and the stream's other segments go on: {e}"
+    );
+    if failing == 0 {
+        log::warn!("{msg}");
+    } else {
+        log::debug!("{msg}");
+    }
+}
+
+/// Counts a segment uploaded as-is; `false` leaves it for a later pass. Failures retry for one
+/// WAL retention, then it goes up with its counts discarded, so it cannot stall the stream.
+#[cfg(feature = "enterprise")]
+fn count_segment(
+    thread_id: usize,
+    counts: &FileCounts,
+    segment: &PackSegment,
+    data: &[u8],
+) -> bool {
+    let key = count_key(segment);
+    let Err(e) = observe_segment(counts, data) else {
+        return true;
+    };
+    // Draining too: shutdown waits at most this budget, and only for this segment.
+    let budget = retry_budget();
+    let failing = ingest_counts::count_failed(&key);
+    if failing < budget {
+        let msg = format!(
+            "[INGESTER:PACK:JOB:{thread_id}] service signals counting failed for segment {key}, retried on a later pass: {e}"
+        );
+        if failing == 0 {
+            log::warn!("{msg}");
+        } else {
+            log::debug!("{msg}");
+        }
+        return false;
+    }
+    counts.discard();
+    log::error!(
+        "[INGESTER:PACK:JOB:{thread_id}] service signals counting failed for segment {key} past its retry budget, uploaded uncounted: {e}"
+    );
+    true
+}
+
+#[cfg(feature = "enterprise")]
+fn count_key(segment: &PackSegment) -> String {
+    format!("{}@{}", segment.pack_path.display(), segment.meta.offset)
+}
+
+/// How long a failing segment's count is retried, in µs: one WAL retention.
+#[cfg(feature = "enterprise")]
+fn retry_budget() -> i64 {
+    get_config().limit.max_file_retention_time as i64 * 1_000_000
+}
+
+/// Counts a segment uploaded as-is, decoding only the columns counting reads.
+#[cfg(feature = "enterprise")]
+fn observe_segment(counts: &FileCounts, data: &[u8]) -> Result<(), anyhow::Error> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(Bytes::copy_from_slice(data))?;
+    let columns = counts.columns();
+    let mask =
+        ProjectionMask::columns(builder.parquet_schema(), columns.iter().map(String::as_str));
+    for batch in builder.with_projection(mask).build()? {
+        counts.observe(&batch?);
+    }
+    Ok(())
 }
 
 /// Build the union schema of the segments' schemas, fields sorted by name.
@@ -630,6 +802,8 @@ async fn consume_segments(
     if segments.is_empty() {
         return Ok(());
     }
+    #[cfg(feature = "enterprise")]
+    ingest_counts::forget_count_failures(segments.iter().map(count_key));
     let consumed = segments
         .iter()
         .map(|s| (s.pack_path.clone(), s.meta.offset))
@@ -780,5 +954,76 @@ mod tests {
                 .unwrap();
         let ps = pending_stream(1024, 512, expired);
         assert!(should_flush(&ps, &cfg));
+    }
+
+    #[tokio::test]
+    async fn test_next_chunk_len_keeps_a_segment_retrying_its_count_alone() {
+        let seg = |offset: u64| PackSegment {
+            pack_path: Arc::new(std::path::PathBuf::from("pack")),
+            memtable_id: 0,
+            registered_at: 0,
+            meta: Arc::new(ingester::PackSegmentMeta {
+                org_id: "org".to_string(),
+                stream_name: "kube_pod_container_info".to_string(),
+                partition_key: "p".to_string(),
+                offset,
+                length: 10,
+                min_ts: 0,
+                max_ts: 0,
+                records: 1,
+                original_size: 10,
+            }),
+        };
+        let group: Vec<PackSegment> = (0..5).map(seg).collect();
+        let chunks = |waiting: &[u64]| {
+            let mut remaining = group.as_slice();
+            let mut lens = Vec::new();
+            while !remaining.is_empty() {
+                let len = next_chunk_len(remaining, 1_000, false, |s: &PackSegment| {
+                    waiting.contains(&s.meta.offset)
+                });
+                lens.push(len);
+                remaining = &remaining[len..];
+            }
+            lens
+        };
+        // (segments still retrying their count, chunk sizes): a retrying one is never regrouped.
+        let cases: [(&[u64], Vec<usize>); 4] = [
+            (&[], vec![5]),
+            (&[0], vec![1, 4]),
+            (&[2], vec![2, 1, 2]),
+            (&[3, 4], vec![3, 1, 1]),
+        ];
+        for (waiting, expected) in cases {
+            assert_eq!(chunks(waiting), expected, "{waiting:?}");
+        }
+        assert_eq!(next_chunk_len(&group, 25, false, |_| false), 2);
+        assert_eq!(next_chunk_len(&group, 1_000, true, |_| false), 1);
+        // A counted stream's merged chunk notes its undecodable segment and waits; else it errors.
+        let batch = datafusion::arrow::record_batch::RecordBatch::try_from_iter([(
+            "v",
+            Arc::new(datafusion::arrow::array::Int64Array::from(vec![1]))
+                as datafusion::arrow::array::ArrayRef,
+        )])
+        .unwrap();
+        let mut good = Vec::new();
+        let mut writer =
+            datafusion::parquet::arrow::ArrowWriter::try_new(&mut good, batch.schema(), None)
+                .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let bufs = vec![good, b"not parquet".to_vec()];
+        let noted = std::sync::Mutex::new(Vec::new());
+        let note = |s: &PackSegment, _: &anyhow::Error| noted.lock().unwrap().push(s.meta.offset);
+        let waited = decode_segments(&group[..2], bufs.clone(), Some(&note)).await;
+        assert!(waited.unwrap().is_none());
+        assert_eq!(*noted.lock().unwrap(), [1]);
+        assert!(
+            decode_segments(&group[..2], bufs.clone(), None)
+                .await
+                .is_err()
+        );
+        let decoded = decode_segments(&group[..1], bufs, None).await.unwrap();
+        assert_eq!(decoded.map(|(_, batches)| batches.len()), Some(1));
     }
 }
