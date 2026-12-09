@@ -448,7 +448,7 @@ export class LogsPage {
         this.drillDownDimensionSearch = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-search"]`;
         this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-toggle"]';
         this.drillDownDimensionsNoMatch = '[data-test="logs-drilldown-dimensions-no-match"]';
-        this.drillDownStreamRowSelector = '[data-test="logs-drill-down-stream-row"]';
+        this.drillDownFieldRailSelector = '[data-test="logs-drilldown-dimensions"]';
         this.drillDownStreamSelectTrigger = '[data-test="logs-drilldown-stream-select-trigger"]';
         this.drillDownCard = '[data-test="logs-drilldown-card"]';
         this.drillDownCardChart = '[data-test="logs-drilldown-card"] [data-test="logs-drilldown-card-chart"]';
@@ -462,7 +462,6 @@ export class LogsPage {
         this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
         this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
         this.drillDownSidebarStreamSelectSelector = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
-        this.drillDownStreamRowCompareSelector = '[data-test="logs-drill-down-stream-row-compare"]';
         this.drillDownCardPlot = '[data-test="logs-drilldown-card-plot"]';
         this.drillDownCardError = '[data-test="logs-drilldown-card-error"]';
         this.drillDownNoEventsText = '[data-test="logs-drill-down-no-events-found-text"]';
@@ -14019,8 +14018,8 @@ export class LogsPage {
         return () => answered;
     }
 
-    drillDownStreamRow() {
-        return this.page.locator(this.drillDownStreamRowSelector);
+    drillDownFieldRail() {
+        return this.page.locator(this.drillDownFieldRailSelector);
     }
 
     drillDownStreamSelect() {
@@ -14031,12 +14030,8 @@ export class LogsPage {
         return this.page.locator(this.drillDownSidebarStreamSelectSelector);
     }
 
-    drillDownStreamRowSelect() {
-        return this.drillDownStreamRow().locator(this.drillDownStreamSelectTrigger);
-    }
-
-    drillDownStreamRowCompare() {
-        return this.drillDownStreamRow().locator(this.drillDownStreamRowCompareSelector);
+    drillDownFieldRailSelect() {
+        return this.drillDownFieldRail().locator(this.drillDownStreamSelectTrigger);
     }
 
     drillDownToggle() {
