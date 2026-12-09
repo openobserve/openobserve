@@ -28338,7 +28338,8 @@
       "reload": "รีเฟรช",
       "lastRefreshed": "Last refreshed {age}",
       "loadFailed": "Could not load database data. Try again, or narrow the time range.",
-      "actions": "การดำเนินการ"
+      "actions": "การดำเนินการ",
+      "createAlert": "สร้างการแจ้งเตือน"
     },
     "header": {
       "title": "Databases",
@@ -28354,18 +28355,22 @@
       "blockingFixHint": "ส่งคำสั่งของเซสชันต้นทาง เวลาที่ไม่ได้ใช้งาน และจำนวนเซสชันที่ค้างอยู่ด้านหลังไปยัง @:{'brand.autobot'}"
     },
     "filters": {
+      "all": "ทั้งหมด",
       "allEngines": "All engines",
       "allInstances": "All databases",
       "allNamespaces": "All schemas",
       "allEnvs": "All environments",
       "allServices": "All services",
       "scope": "Filters",
+      "moreFilters": "ตัวกรองเพิ่มเติม",
+      "setByInstance": "กำหนดโดยอินสแตนซ์ที่เลือก",
+      "failedOnly": "เฉพาะที่ล้มเหลว",
       "clearScope": "ล้างทั้งหมด",
       "removeScope": "Remove this filter",
       "popoverTitle": "Narrow this down",
       "dimension": {
         "system": "Engine",
-        "instance": "Database",
+        "instance": "อินสแตนซ์",
         "namespace": "Schema",
         "env": "Environment",
         "service": "Service",
@@ -28399,7 +28404,7 @@
         "p99": "Slowest 1%",
         "services": "Used by",
         "load": "Database time",
-        "attention": "Needs attention"
+        "attention": "สุขภาพ"
       },
       "summary": {
         "databases": "Databases",
@@ -28408,7 +28413,9 @@
         "failed": "Failed"
       },
       "databaseCount": "1 database | {count} databases",
+      "openTopQueries": "เปิดคิวรียอดนิยม",
       "columnHints": {
+        "instance": "ขยายฐานข้อมูลเพื่อดูสคีมา จากนั้นดูแอปที่คิวรีแต่ละสคีมา",
         "qps": "Calls per second — this window's calls divided by its length, so a 15-minute view and a 4-hour view stay comparable.",
         "p50": "Half of all calls finished faster than this. Measured from completed calls in your application's traces.",
         "p95": "The slow tail — 1 call in 20 took at least this long. Measured from completed calls in your application's traces.",
@@ -28422,6 +28429,8 @@
       }
     },
     "queries": {
+      "allFromApp": "คิวรีทั้งหมดที่นี่มาจาก {app}.",
+      "allOnInstance": "คิวรีทั้งหมดที่นี่ทำงานบน {instance}.",
       "searchPlaceholder": "Search query text, table or service…",
       "trendLabel": "How this query's time has moved across the range",
       "otherRow": "All other queries",
@@ -28495,8 +28504,10 @@
       "otherRowDetailShort": "— {calls} calls."
     },
     "insights": {
+      "title": "ข้อมูลเชิงลึก",
+      "empty": "ไม่มีสิ่งใดโดดเด่นเมื่อเทียบกับช่วงเปรียบเทียบนี้",
       "showRows": "Show this query | Show these {count} queries",
-      "clearFilter": "Clear filter",
+      "clearFilter": "ล้างตัวกรองข้อมูลเชิงลึก",
       "alsoAffects": "and {count} other query | and {count} other queries",
       "showLess": "Show less",
       "more": "{count} more | {count} more",
@@ -28545,12 +28556,40 @@
       }
     },
     "coverage": {
+      "lineStale": "การนับของเราล่าช้าอยู่ {lag} ดังนั้นคิวรีล่าสุดอาจยังไม่ปรากฏที่นี่.",
       "lineTruncated": "There was more data in the last stretch than we could take in, so the newest numbers are undercounts.",
+      "lineTruncatedStale": "มีข้อมูลในช่วงล่าสุดมากกว่าที่เราจะรับได้ และการนับของเราล่าช้าอยู่ {lag} — ตัวเลขใหม่สุดถูกนับต่ำเกินไป และคิวรีล่าสุดอาจยังไม่ปรากฏที่นี่.",
       "lineGap": "{minutes} minutes are missing from this window. Our counting stopped at {stopped} and can only reach back {reach} minutes, so nothing covers {from}–{to}.",
-      "lineUncodedErrors": "{percent} of the failures here came back without a reason code, so they can be counted but not explained."
+      "lineUncodedErrors": "{percent} of the failures here came back without a reason code, so they can be counted but not explained.",
+      "lineSubsetStale": "คุณกรองไปที่ {filter} และการนับของเราล่าช้าอยู่ {lag} — เปอร์เซ็นต์เหล่านี้อธิบายแถวที่แสดง และคิวรีล่าสุดอาจยังไม่ปรากฏที่นี่.",
+      "lineSubsetUnnamedStale": "ตัวกรองของคุณจำกัดข้อมูลนี้ให้แคบกว่าระดับที่ยอดรวมเหล่านี้รวมเข้าด้วยกัน และการนับของเราล่าช้าอยู่ {lag} — เปอร์เซ็นต์เหล่านี้อธิบายแถวที่แสดง และคิวรีล่าสุดอาจยังไม่ปรากฏที่นี่.",
+      "details": "รายละเอียด",
+      "bannerYesterday": "เมื่อวาน {time}",
+      "bannerToday": "วันนี้ {time}",
+      "bannerGapToday": "ไม่มีข้อมูลตั้งแต่ {from} ถึง {to} ของวันนี้ ({minutes} นาที) การเก็บข้อมูลอาจหยุดไปแล้ว.",
+      "bannerGap": "ไม่มีข้อมูลตั้งแต่ {from} ถึง {to} ({minutes} นาที) การเก็บข้อมูลอาจหยุดไปแล้ว.",
+      "bannerNeverAggregated": "ยังคงนับช่วงนี้อยู่ ตัวเลขแรกมักจะปรากฏภายใน 15 นาที.",
+      "bannerStale": "การนับล่าช้าอยู่ {lag} คิวรีใหม่สุดอาจหายไป.",
+      "bannerTruncated": "ข้อมูลล่าสุดมากเกินกว่าจะรับได้ ตัวเลขใหม่สุดถูกนับต่ำเกินไป.",
+      "bannerTruncatedStale": "ตัวเลขใหม่สุดถูกนับต่ำเกินไป และการนับล่าช้าอยู่ {lag}.",
+      "bannerUncodedErrors": "{percent} ของความล้มเหลวไม่มีรหัสเหตุผล.",
+      "tipBlendedSpeeds": "ในช่วงที่ยาวขึ้น ค่าเหล่านี้จะถูกผสมข้ามหน้าต่างเวลา จึงใกล้เคียงแต่ไม่ใช่ค่าที่แม่นยำ.",
+      "tipSlowestSchema": "ฐานข้อมูลที่มีหลายสคีมาจะแสดงสคีมาที่ช้าที่สุด.",
+      "tipRowsShown": "เปอร์เซ็นต์เหล่านี้อธิบายแถวที่แสดง.",
+      "tipQueryTimings": "เวลาที่วัดรวมเวลาเครือข่ายและการรอการเชื่อมต่อที่ว่าง.",
+      "lagMinutes": "{n} นาที",
+      "lagHours": "{n} ชั่วโมง",
+      "lagDays": "{n} วัน",
+      "lagMinutesShort": "{n} นาที",
+      "lagHoursShort": "{n} ชม.",
+      "lagDaysShort": "{n} วัน"
     },
     "breakdown": {
       "loading": "Working out where the time went…",
+      "kindApp": "แอป",
+      "worstQuerySpeed": "คิวรีที่ช้าที่สุดภายใต้แอปนี้ ความเร็วไม่สามารถรวมข้ามคิวรีได้ ดังนั้นนี่คือค่าของคิวรีที่แย่ที่สุด ไม่ใช่ความเร็วโดยรวมของแอป.",
+      "kindSchema": "สคีมา",
+      "shareOf": "ส่วนแบ่งของ {parent}",
       "noSchema": "No schema reported",
       "noService": "Caller not identified",
       "nothingToAttribute": "We have this database's totals but no per-query rows in this range, so we can't say which service spent the time.",
@@ -28655,9 +28694,9 @@
       "ambiguousStream": "This organization has more than one trace stream, and we can't tell which one this query runs on. Pick a stream to load its callers and sample traces.",
       "pickStream": "Choose a trace stream",
       "invalidStream": "That trace stream name isn't one we recognize, so we didn't run the search.",
-      "firstSeen": "First appeared in this list at {time}",
+      "firstSeen": "ปรากฏครั้งแรก {time}",
       "firstSeenHint": "The earliest point in this range where this query was heavy enough to track on its own.",
-      "lastSeen": "Last appeared at {time}",
+      "lastSeen": "ปรากฏครั้งล่าสุด {time}",
       "lastSeenHint": "The most recent point in this range where this query was heavy enough to track on its own. It may still be running now — this is the last time it made the list.",
       "errorsByCode": {
         "title": "Failures by reason code",
@@ -28743,6 +28782,8 @@
         "noPlanForQuery": "No plan for this query",
         "noPlanForQueryHint": "We're capturing plans for this database — this query just doesn't have one. That's normal for statements the database can't explain, like COMMIT, ROLLBACK and SHOW.",
         "planHash": "Plan",
+        "planLabel": "แผน {n}",
+        "capturedCount": "บันทึกแล้ว {count} แผนในช่วงเวลานี้ | บันทึกแล้ว {count} แผนในช่วงเวลานี้",
         "firstSeen": "First seen",
         "lastSeen": "Last seen",
         "noTree": "The plan could not be read",
@@ -28926,8 +28967,8 @@
       "triageOrder": "ordered by triage relevance",
       "sections": {
         "featured": "Key health metrics",
-        "postgresql": "PostgreSQL metrics",
-        "mysql": "MySQL and MariaDB metrics"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29022,7 +29063,8 @@
         "columnHints": {
           "took": "In-database time from statement start to completion, as the engine measured it. Not what any caller experienced — network and connection wait aren't included."
         }
-      }
+      },
+      "allInNamespace": "การเรียกทั้งหมดที่นี่ทำงานใน {namespace}."
     },
     "rowChips": {
       "new": "New to this list",
@@ -29037,13 +29079,18 @@
       "pairCount": "no query pairs | {count} query pair | {count} query pairs",
       "searchPlaceholder": "Search query text, table or application…",
       "grouping": {
-        "pairs": "Group by query pair",
+        "pairs": "จัดกลุ่มตามคู่คิวรี",
         "pairsHint": "One row per pair of queries that deadlock each other, with how often it happened.",
-        "events": "Every event",
+        "events": "ทุกเหตุการณ์",
         "eventsHint": "One row per deadlock, newest first — use this when you need a specific time."
       },
       "columns": {
-        "pair": "The two queries that deadlock each other",
+        "pair": "คู่คิวรี",
+        "pairHint": "คิวรีสองตัวที่ทำให้กันและกันเกิดเดดล็อก",
+        "cause": "สาเหตุ",
+        "causeLine": "สาเหตุ: {cause}",
+        "allCause": "เดดล็อกทั้งหมดที่นี่มีสาเหตุเดียวกัน: {cause}",
+        "allOnInstance": "เดดล็อกทั้งหมดที่นี่เกิดขึ้นบน {instance}",
         "applications": "Applications",
         "objects": "Rows fought over",
         "lastSeen": "Last one",
@@ -29069,9 +29116,11 @@
         "copy": "Copy both queries"
       },
       "detail": {
+        "eventAt": "เดดล็อกเมื่อ {time}",
         "nthOf": "{index} of {total}",
-        "earlier": "Earlier",
-        "later": "Later",
+        "spanLabel": "เดดล็อก {count} ครั้งในช่วง {span}",
+        "earlier": "เดดล็อกก่อนหน้า",
+        "later": "เดดล็อกถัดมา",
         "victim": "Cancelled by the database",
         "survivor": "Allowed to finish",
         "pid": "pid {pid}",
@@ -29083,13 +29132,14 @@
         "waitingFor": "Was waiting for {target} to finish.",
         "waitingForRow": "Was waiting for {target} to finish — the other session had already changed the row it wanted.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "What happened, in order.",
+        "plainTitle": "เกิดอะไรขึ้น",
         "plainBody": "{a} changed one row and kept it. {b} changed another and kept it. Then each tried to change the other's row, so neither could move. The database broke the tie by cancelling {victim} — that application received an error and its whole transaction was rolled back.",
-        "fixTitle": "The fix is in your code, not the database.",
-        "fixBody": "These two statements touch {object} rows in opposite order. Make both sides update in the same order — lowest id first — and this pair can no longer deadlock.",
+        "fixTitle": "วิธีแก้ไข",
+        "fixBody": "สองคำสั่งนี้แตะแถวของ {object} ในลำดับที่ตรงกันข้าม ทำให้ทั้งสองฝั่งอัปเดตตามลำดับเดียวกัน โดยเริ่มจาก id ที่น้อยที่สุด แล้วคู่นี้จะไม่เกิดเดดล็อกอีก",
         "fixGeneric": "Both sides hold what the other wants. Make every transaction take these locks in the same order and this pair can no longer deadlock.",
         "copyForSlack": "คัดลอก",
-        "oneSideLoses": "{app} is cancelled every time.",
+        "bothSidesLose": "{a} ถูกยกเลิก {x} ครั้ง, {b} {y} ครั้ง",
+        "oneSideLoses": "{app} ถูกยกเลิกทุกครั้ง",
         "copy": "Copy SQL",
         "seeInTopQueries": "See in Top queries",
         "whichService": "Which service?",
@@ -29097,11 +29147,14 @@
         "partialBody": "MySQL writes each side of a deadlock as a separate log entry. The partner entry has not arrived — it may fall outside this window, or the log may have been rotated between the two. What is shown is real; the other statement is simply missing.",
         "copyHint": "Copies just this side's statement.",
         "copySqlTooltip": "Copy this side's statement",
-        "copyForSlackHint": "Both statements, how often this pair has deadlocked and when it last happened — written as a message you can paste into a channel or a ticket."
+        "copyForSlackHint": "Both statements, how often this pair has deadlocked and when it last happened — written as a message you can paste into a channel or a ticket.",
+        "victimIs": "{side} ถูกยกเลิก"
       },
       "storm": {
-        "copyForSlack": "คัดลอก",
-        "biasWarning": "Expect the Top queries tab to look calmer than reality right now. A cancelled query still finishes, but the ones queued behind these locks haven't — so call counts there are lower than what your users are experiencing."
+        "short": "มีเดดล็อก {count} ครั้งในช่วงนี้ ซึ่งปกติจะไม่มีเลย",
+        "truncated": "อ่านได้เพียง {count} รายการแรก จำนวนจริงจึงสูงกว่านี้",
+        "biasWarning": "Expect the Top queries tab to look calmer than reality right now. A cancelled query still finishes, but the ones queued behind these locks haven't — so call counts there are lower than what your users are experiencing.",
+        "copyForSlack": "คัดลอก"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29178,9 +29231,9 @@
       "sessionCount": "no sessions | {count} session | {count} sessions",
       "searchPlaceholder": "Search query text, table or application…",
       "perspective": {
-        "waiting": "Who's stuck",
+        "waiting": "ใครกำลังติดค้าง",
         "waitingHint": "One row per session that is waiting on a lock, longest wait first.",
-        "blocking": "Who's blocking",
+        "blocking": "ใครกำลังบล็อกอยู่",
         "blockingHint": "The session holding the lock, with everything stuck behind it."
       },
       "columns": {
@@ -29191,11 +29244,15 @@
         "waiting": "Waiting",
         "sessionQuery": "Session and what it's running",
         "application": "Application",
-        "blocking": "Blocking"
+        "blocking": "Blocking",
+        "allOnInstance": "การรอทั้งหมดที่นี่เกิดขึ้นบน {instance}",
+        "allInApp": "การรอทั้งหมดที่นี่มาจาก {app}",
+        "waitingHint": "สีแดง: รอ {red} ขึ้นไป สีเหลืองอำพัน: รอ {amber} ขึ้นไป ความยาวแท่งวัดเทียบกับการรอที่นานที่สุดที่แสดง"
       },
       "coverage": {
         "summary": "The longest wait is {longest}. Every wait traces back to {roots} holding a lock open.",
-        "summaryCapped": "More sessions were waiting than we could read at once. Of the ones we have, the longest wait is {longest} and they trace back to {roots} holding a lock open.",
+        "summaryCapped": "จากรายการที่มีอยู่ การรอนานที่สุดคือ {longest} และสืบย้อนกลับไปยัง {roots} ที่ถือล็อกค้างไว้",
+        "cappedShort": "มีเซสชันที่รออยู่มากกว่าที่อ่านได้",
         "summaryOneRoot": "one session",
         "summaryManyRoots": "{count} sessions",
         "checked": "Checked every {interval} seconds; last look {time}.",
@@ -29215,7 +29272,10 @@
         "buffer": "a data page to be read",
         "lock": "a lock"
       },
-      "deep": "{count} deep",
+      "deep": "ข้างหน้า {count} รายการ",
+      "deepHint": "กำลังรออยู่หลังเซสชันอื่นอีก {count} รายการในเชนนี้ | กำลังรออยู่หลังเซสชันอื่นอีก {count} รายการในเชนนี้",
+      "lockType": "ประเภทล็อก: {type}",
+      "blockerState": "สถานะ: {state}",
       "notWaiting": "not waiting",
       "longestWait": "Longest wait",
       "holdsTheLock": "Holds the lock everyone wants",
@@ -29324,6 +29384,8 @@
         "application": "Application",
         "state": "State",
         "waitEvent": "Waiting on",
+        "time": "เวลา",
+        "timeHint": "เซสชันที่กำลังทำงานจะแสดงระยะเวลาที่คิวรีปัจจุบันทำงานไปแล้ว ส่วนเซสชันที่ว่างจะแสดงระยะเวลาที่คิวรีล่าสุดใช้ไป",
         "query": "Query",
         "blockedBy": "Blocked by"
       },
@@ -29334,12 +29396,19 @@
         "idleInTransaction": "Idle in transaction"
       },
       "state": {
-        "unknown": "State not reported"
+        "unknown": "State not reported",
+        "active": "กำลังทำงาน"
       },
       "counts": {
         "capped": "More sessions were sampled than we could read at once. These are the {count} we have.",
         "filtered": "Showing {count} of {total} sessions."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· เปิดอยู่ {age}",
+      "timeRunning": "ทำงานมาแล้ว {duration}",
+      "timeSnapshot": "ณ ตัวอย่างล่าสุด{age} กิจกรรมเป็นชุดของสแนปช็อต จึงไม่นับเพิ่มแบบเรียลไทม์",
+      "timeLast": "ว่าง · ล่าสุดใช้เวลา {duration}",
+      "allOnInstance": "เซสชันทั้งหมดที่นี่ทำงานบน {instance}",
       "healthy": {
         "title": "Nothing is running right now",
         "description": "We sampled your databases' session tables and found no active sessions. That is the healthy normal for an idle database, not a gap in what we collect.",
@@ -29386,11 +29455,25 @@
             "noDetail": "Session samples come from your collector: enable db.server.query_sample in the collector recipe on the database host — the setup page walks through it. OpenObserve accepts this feed whenever database monitoring is on, so the fix is on the collector side."
           }
         }
-      }
+      },
+      "pidUnknown": "ไม่ทราบ",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} of {limit} connections",
       "connectionsNoLimit": "{used} connections",
+      "connectionsIssue": "การเชื่อมต่อ {percent}",
+      "connectionsInUse": "ใช้งานอยู่ {percent} ของการเชื่อมต่อ",
+      "connectionsOfPercent": "{used} จาก {limit} ({percent})",
+      "rowConnections": "การเชื่อมต่อ",
+      "rowCacheHit": "แคชฮิต",
+      "rowDeadlocks": "เดดล็อก",
+      "status": {
+        "healthy": "ปกติ",
+        "warningIssues": "เตือน · {count} ปัญหา | เตือน · {count} ปัญหา",
+        "criticalIssues": "วิกฤต · {count} ปัญหา | วิกฤต · {count} ปัญหา",
+        "notAssessed": "ยังไม่ประเมิน"
+      },
       "noLimitHint": "The receiver for this engine does not publish a connection limit on its own, so only the count is shown. The setup card's connection-limit recipe (sqlquery/mysql_limits) collects max_connections and turns this into a percentage.",
       "trendLabel": "Connections across the selected window",
       "cacheHit": "Cache hit {percent}",
@@ -29432,9 +29515,12 @@
       "checkRange": "Widen the time range — the recipe reports once every 60 seconds.",
       "columns": {
         "relation": "Table",
+        "allOnInstance": "ตารางทั้งหมดที่นี่อยู่บน {instance}",
         "totalBytes": "Total size",
         "heapBytes": "Heap size",
         "overheadBytes": "Index + TOAST",
+        "overheadBytesHint": "พื้นที่ที่ดัชนีของตารางใช้ รวมถึง TOAST ซึ่ง Postgres ใช้จัดเก็บค่าขนาดใหญ่แบบแยกจากแถว",
+        "deadTupPctHint": "สัดส่วนของแถวที่ตายแล้วโดยประมาณ สีเหลืองอำพันที่ 10% ขึ้นไป สีแดงที่ 20% ขึ้นไป ซึ่งเป็นจุดที่ Postgres วางแผนทำ vacuum",
         "liveTuples": "Live rows",
         "deadTuples": "Dead rows",
         "deadTupPct": "Bloat",
@@ -29475,7 +29561,16 @@
       "enginePartialTitle": "Some checks did not run",
       "enginePartialDescription": "The unused-index check needs an index scan counter, which is not collected for this engine, so an empty list here is not an all-clear.",
       "allClearTitle": "Nothing crossed a threshold",
-      "allClearDescription": "Every check ran and none crossed its threshold in this time range."
+      "allClearDescription": "Every check ran and none crossed its threshold in this time range.",
+      "menuEmpty": "ไม่มีคำแนะนำในขณะนี้",
+      "menuEmptyTables": "ไม่มีคำแนะนำสำหรับตารางเหล่านี้",
+      "menuEmptyBlocked": "ไม่มีเซสชันที่บล็อกซึ่งต้องได้รับการดูแล"
+    },
+    "age": {
+      "seconds": "{n} วินาทีที่แล้ว",
+      "minutes": "{n} นาทีที่แล้ว",
+      "hours": "{n} ชั่วโมงที่แล้ว",
+      "days": "{n} วันที่แล้ว"
     }
   },
   "oncall": {

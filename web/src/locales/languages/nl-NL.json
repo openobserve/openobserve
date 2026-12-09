@@ -28340,7 +28340,8 @@
       "reload": "Vernieuwen",
       "lastRefreshed": "Laatst vernieuwd {age}",
       "loadFailed": "Kan databasegegevens niet laden. Probeer het opnieuw of verklein het tijdsbereik.",
-      "actions": "Acties"
+      "actions": "Acties",
+      "createAlert": "Alarm maken"
     },
     "header": {
       "title": "Databases",
@@ -28356,18 +28357,22 @@
       "blockingFixHint": "Verstuurt de statement van de rootsessie, de inactieve tijd en het aantal sessies dat erachter vastzit naar @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Alles",
       "allEngines": "Alle engines",
       "allInstances": "Alle databases",
       "allNamespaces": "Alle schema's",
       "allEnvs": "Alle omgevingen",
       "allServices": "Alle diensten",
       "scope": "Filters",
+      "moreFilters": "Meer filters",
+      "setByInstance": "Ingesteld door de geselecteerde instantie",
+      "failedOnly": "Alleen mislukt",
       "clearScope": "Alles wissen",
       "removeScope": "Verwijder dit filter",
       "popoverTitle": "Beperk dit",
       "dimension": {
         "system": "Engine",
-        "instance": "Database",
+        "instance": "Instantie",
         "namespace": "Schema",
         "env": "Omgeving",
         "service": "Service",
@@ -28401,7 +28406,7 @@
         "p99": "Traagste 1%",
         "services": "Gebruikt door",
         "load": "Databasetijd",
-        "attention": "Aandacht nodig"
+        "attention": "Gezondheid"
       },
       "summary": {
         "databases": "Databases",
@@ -28410,7 +28415,9 @@
         "failed": "Mislukt"
       },
       "databaseCount": "1 database | {count} databases",
+      "openTopQueries": "Top Queries openen",
       "columnHints": {
+        "instance": "Vouw een database uit om de schema's te zien en vervolgens de apps die elk schema bevragen.",
         "qps": "Aanroepen per seconde — de aanroepen van dit venster gedeeld door de lengte ervan, zodat een weergave van 15 minuten en een van 4 uur vergelijkbaar blijven.",
         "p50": "De helft van alle calls was sneller dan dit. Gemeten op basis van voltooide calls in de traces van je applicatie.",
         "p95": "De trage staart — 1 op de 20 calls duurde minstens zo lang. Gemeten op basis van voltooide calls in de traces van je applicatie.",
@@ -28424,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "Alle query's hier komen van {app}.",
+      "allOnInstance": "Alle query's hier worden uitgevoerd op {instance}.",
       "searchPlaceholder": "Zoek querytekst, tabel of service…",
       "trendLabel": "Hoe de tijd van deze query is veranderd over het bereik",
       "otherRow": "Alle andere query's",
@@ -28497,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} aanroepen."
     },
     "insights": {
+      "title": "Inzichten",
+      "empty": "Niets valt op ten opzichte van deze vergelijkingsperiode.",
       "showRows": "Toon deze query | Toon deze {count} queries",
-      "clearFilter": "Filter wissen",
+      "clearFilter": "Inzichtfilter wissen",
       "alsoAffects": "en {count} andere query | en {count} andere queries",
       "showLess": "Toon minder",
       "more": "{count} meer | {count} meer",
@@ -28547,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "Onze telling loopt {lag} achter, dus de meest recente query's staan hier mogelijk nog niet.",
       "lineTruncated": "Er was meer data in het laatste deel dan we konden verwerken, dus de nieuwste cijfers zijn onderschattingen.",
+      "lineTruncatedStale": "Er was in de laatste periode meer data dan we konden verwerken, en onze telling loopt {lag} achter — de nieuwste cijfers zijn onderschattingen, en de meest recente query's staan hier mogelijk nog niet.",
       "lineGap": "{minutes} minuten ontbreken in dit venster. Onze telling stopte om {stopped} en kan slechts {reach} minuten teruggaan, dus niets dekt {from}–{to}.",
-      "lineUncodedErrors": "{percent} van de mislukkingen hier kwam terug zonder een redencode, dus ze kunnen worden geteld maar niet verklaard."
+      "lineUncodedErrors": "{percent} van de mislukkingen hier kwam terug zonder een redencode, dus ze kunnen worden geteld maar niet verklaard.",
+      "lineSubsetStale": "Je hebt gefilterd op {filter}, en onze telling loopt {lag} achter — deze percentages beschrijven de getoonde rijen, en de meest recente query's staan hier mogelijk nog niet.",
+      "lineSubsetUnnamedStale": "Je filters vernauwen dit tot onder het niveau waarop deze totalen zijn opgeteld, en onze telling loopt {lag} achter — de percentages beschrijven de getoonde rijen, en de meest recente query's staan hier mogelijk nog niet.",
+      "details": "Details",
+      "bannerYesterday": "gisteren {time}",
+      "bannerToday": "vandaag {time}",
+      "bannerGapToday": "Geen gegevens van {from} tot {to} vandaag ({minutes} min). Het verzamelen is mogelijk gestopt.",
+      "bannerGap": "Geen gegevens van {from} tot {to} ({minutes} min). Het verzamelen is mogelijk gestopt.",
+      "bannerNeverAggregated": "Deze periode wordt nog geteld. De eerste cijfers verschijnen meestal binnen 15 minuten.",
+      "bannerStale": "De telling loopt {lag} achter. De nieuwste query's ontbreken mogelijk.",
+      "bannerTruncated": "Te veel recente gegevens om te verwerken. De nieuwste cijfers zijn onderschattingen.",
+      "bannerTruncatedStale": "De nieuwste cijfers zijn onderschattingen, en de telling loopt {lag} achter.",
+      "bannerUncodedErrors": "{percent} van de fouten heeft geen redencode.",
+      "tipBlendedSpeeds": "Over langere perioden worden deze over tijdsvensters samengevoegd, dus ze zijn bij benadering, maar niet exact.",
+      "tipSlowestSchema": "Een database met meerdere schema's toont het traagste schema.",
+      "tipRowsShown": "Percentages beschrijven de getoonde rijen.",
+      "tipQueryTimings": "Tijden omvatten netwerktijd en wachttijd op een vrije verbinding.",
+      "lagMinutes": "{n} minuten",
+      "lagHours": "{n} uur",
+      "lagDays": "{n} dagen",
+      "lagMinutesShort": "{n} min",
+      "lagHoursShort": "{n} u",
+      "lagDaysShort": "{n} d"
     },
     "breakdown": {
       "loading": "Bezig met uitzoeken waar de tijd naartoe ging…",
+      "kindApp": "App",
+      "worstQuerySpeed": "Traagste query onder deze app. Snelheden kunnen niet tussen query's worden gecombineerd, dus dit is de waarde van de traagste query, niet de totale snelheid van de app.",
+      "kindSchema": "Schema",
+      "shareOf": "Aandeel van {parent}",
       "noSchema": "Geen schema gerapporteerd",
       "noService": "Aanroeper niet geïdentificeerd",
       "nothingToAttribute": "We hebben de totalen van deze database, maar geen rijen per query in dit bereik, dus we kunnen niet zeggen welke dienst de tijd heeft besteed.",
@@ -28657,9 +28696,9 @@
       "ambiguousStream": "Deze organisatie heeft meer dan één trace stream, en we kunnen niet bepalen op welke deze query draait. Kies een stream om de aanroepers en voorbeeld-traces te laden.",
       "pickStream": "Kies een trace stream",
       "invalidStream": "Die naam van de trace stream herkennen we niet, dus we hebben de zoekopdracht niet uitgevoerd.",
-      "firstSeen": "Voor het eerst verschenen in deze lijst om {time}",
+      "firstSeen": "Eerst verschenen {time}",
       "firstSeenHint": "Het vroegste punt in dit bereik waarop deze query zwaar genoeg was om apart te worden gevolgd.",
-      "lastSeen": "Laatst verschenen om {time}",
+      "lastSeen": "Laatst verschenen {time}",
       "lastSeenHint": "Het meest recente punt in dit bereik waarop deze query zwaar genoeg was om apart te worden gevolgd. Het kan nu nog steeds actief zijn — dit is de laatste keer dat het op de lijst stond.",
       "errorsByCode": {
         "title": "Fouten per redencode",
@@ -28745,6 +28784,8 @@
         "noPlanForQuery": "Geen plan voor deze query",
         "noPlanForQueryHint": "We leggen plannen vast voor deze database — deze query heeft er gewoon geen. Dat is normaal voor instructies die de database niet kan uitleggen, zoals COMMIT, ROLLBACK en SHOW.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} plan vastgelegd in dit venster. | {count} plannen vastgelegd in dit venster.",
         "firstSeen": "Eerst gezien",
         "lastSeen": "Laatst gezien",
         "noTree": "Het plan kon niet worden gelezen",
@@ -28928,8 +28969,8 @@
       "triageOrder": "gesorteerd op triage-relevantie",
       "sections": {
         "featured": "Belangrijkste gezondheidsmetrieken",
-        "postgresql": "PostgreSQL-metrieken",
-        "mysql": "MySQL- en MariaDB-metrieken"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29024,7 +29065,8 @@
         "columnHints": {
           "took": "Tijd binnen de database van start tot voltooiing van het statement, zoals de engine die heeft gemeten. Niet wat een aanroeper heeft ervaren — netwerk- en verbindingswachttijd zijn niet inbegrepen."
         }
-      }
+      },
+      "allInNamespace": "Alle aanroepen hier worden uitgevoerd in {namespace}."
     },
     "rowChips": {
       "new": "Nieuw in deze lijst",
@@ -29039,13 +29081,18 @@
       "pairCount": "geen queryparen | {count} querypaar | {count} queryparen",
       "searchPlaceholder": "Zoek querytekst, tabel of applicatie…",
       "grouping": {
-        "pairs": "Groepeer op querypaar",
+        "pairs": "Groeperen op querypaar",
         "pairsHint": "Eén rij per paar query's die elkaar deadlocken, met hoe vaak het gebeurde.",
         "events": "Elke gebeurtenis",
         "eventsHint": "Eén rij per deadlock, nieuwste eerst — gebruik dit wanneer je een specifiek tijdstip nodig hebt."
       },
       "columns": {
-        "pair": "De twee query's die elkaar deadlocken",
+        "pair": "Querypaar",
+        "pairHint": "De twee queries die bij elkaar een deadlock veroorzaken.",
+        "cause": "Oorzaak",
+        "causeLine": "Oorzaak: {cause}",
+        "allCause": "Alle deadlocks hier hebben dezelfde oorzaak: {cause}.",
+        "allOnInstance": "Alle deadlocks hier zijn op {instance}.",
         "applications": "Toepassingen",
         "objects": "Betwiste rijen",
         "lastSeen": "Laatste",
@@ -29071,9 +29118,11 @@
         "copy": "Kopieer beide query's"
       },
       "detail": {
+        "eventAt": "Deadlock om {time}",
         "nthOf": "{index} van {total}",
-        "earlier": "Eerder",
-        "later": "Later",
+        "spanLabel": "{count} deadlocks over {span}",
+        "earlier": "Eerdere deadlock",
+        "later": "Latere deadlock",
         "victim": "Geannuleerd door de database",
         "survivor": "Toegestaan om te voltooien",
         "pid": "pid {pid}",
@@ -29085,12 +29134,13 @@
         "waitingFor": "Wachtte tot {target} klaar was.",
         "waitingForRow": "Wachtte tot {target} klaar was — de andere sessie had de rij die het wilde al gewijzigd.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Wat er gebeurde, in volgorde.",
+        "plainTitle": "Wat er gebeurde.",
         "plainBody": "{a} wijzigde één rij en hield die vast. {b} wijzigde een andere en hield die vast. Toen probeerde elk de rij van de ander te wijzigen, dus geen van beiden kon verder. De database verbrak de patstelling door {victim} te annuleren — die applicatie kreeg een foutmelding en de hele transactie werd teruggedraaid.",
-        "fixTitle": "De oplossing zit in je code, niet in de database.",
-        "fixBody": "Deze twee statements raken {object} rijen in tegengestelde volgorde. Zorg dat beide kanten in dezelfde volgorde bijwerken — laagste id eerst — en dit paar kan niet langer deadlocken.",
+        "fixTitle": "Hoe je het oplost.",
+        "fixBody": "Deze twee statements raken {object}-rijen in tegengestelde volgorde. Laat beide kanten in dezelfde volgorde updaten, laagste id eerst, en dit paar kan niet meer deadlocken.",
         "fixGeneric": "Beide kanten houden vast wat de ander wil. Laat elke transactie deze locks in dezelfde volgorde nemen en dit paar kan niet langer deadlocken.",
         "copyForSlack": "Kopieer",
+        "bothSidesLose": "{a} is {x} keer geannuleerd, {b} {y} keer.",
         "oneSideLoses": "{app} wordt elke keer geannuleerd.",
         "copy": "Kopieer SQL",
         "seeInTopQueries": "Bekijk in Top queries",
@@ -29099,11 +29149,14 @@
         "partialBody": "MySQL schrijft elke kant van een deadlock als een aparte logvermelding. De tegenhanger is niet aangekomen — deze valt mogelijk buiten dit venster, of het log is tussen de twee gerouleerd. Wat wordt getoond is echt; de andere verklaring ontbreekt simpelweg.",
         "copyHint": "Kopieert alleen de verklaring van deze kant.",
         "copySqlTooltip": "Kopieer de verklaring van deze kant",
-        "copyForSlackHint": "Beide verklaringen, hoe vaak dit paar een deadlock heeft gehad en wanneer dat voor het laatst gebeurde — geschreven als een bericht dat je in een kanaal of ticket kunt plakken."
+        "copyForSlackHint": "Beide verklaringen, hoe vaak dit paar een deadlock heeft gehad en wanneer dat voor het laatst gebeurde — geschreven als een bericht dat je in een kanaal of ticket kunt plakken.",
+        "victimIs": "{side} is geannuleerd."
       },
       "storm": {
-        "copyForSlack": "Kopiëren",
-        "biasWarning": "Verwacht dat het tabblad Top queries er nu rustiger uitziet dan de werkelijkheid. Een geannuleerde query wordt nog steeds afgerond, maar de queries die achter deze locks in de wachtrij staan niet — dus de aantallen oproepen daar zijn lager dan wat uw gebruikers ervaren."
+        "short": "{count} deadlocks in dit venster, meestal geen.",
+        "truncated": "Alleen de eerste {count} konden worden gelezen, dus het werkelijke aantal is hoger.",
+        "biasWarning": "Verwacht dat het tabblad Top queries er nu rustiger uitziet dan de werkelijkheid. Een geannuleerde query wordt nog steeds afgerond, maar de queries die achter deze locks in de wachtrij staan niet — dus de aantallen oproepen daar zijn lager dan wat uw gebruikers ervaren.",
+        "copyForSlack": "Kopiëren"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29180,7 +29233,7 @@
       "sessionCount": "geen sessies | {count} sessie | {count} sessies",
       "searchPlaceholder": "Zoek querytekst, tabel of applicatie…",
       "perspective": {
-        "waiting": "Wie zit er vast",
+        "waiting": "Wie zit vast",
         "waitingHint": "Eén rij per sessie die wacht op een lock, de langste wachttijd eerst.",
         "blocking": "Wie blokkeert",
         "blockingHint": "De sessie die de lock vasthoudt, met alles wat erachter vastzit."
@@ -29193,11 +29246,15 @@
         "waiting": "Wachtend",
         "sessionQuery": "Sessie en wat deze draait",
         "application": "Applicatie",
-        "blocking": "Blokkering"
+        "blocking": "Blokkering",
+        "allOnInstance": "Alle wachtsessies hier zijn op {instance}.",
+        "allInApp": "Alle wachtsessies hier komen van {app}.",
+        "waitingHint": "Rood: wacht {red} of langer. Amber: {amber} of langer. Balken worden geschaald naar de langste getoonde wachttijd."
       },
       "coverage": {
         "summary": "De langste wachttijd is {longest}. Elke wachttijd leidt terug naar {roots} die een lock openhouden.",
-        "summaryCapped": "Er wachtten meer sessies dan we in één keer konden lezen. Van de sessies die we hebben, is de langste wachttijd {longest} en ze leiden terug naar {roots} die een lock openhouden.",
+        "summaryCapped": "Van de wachtsessies die we hebben, is de langste wachttijd {longest} en ze zijn te herleiden tot {roots} die een lock openhouden.",
+        "cappedShort": "Er wachtten meer sessies dan konden worden gelezen.",
         "summaryOneRoot": "één sessie",
         "summaryManyRoots": "{count} sessies",
         "checked": "Gecontroleerd elke {interval} seconden; laatste controle {time}.",
@@ -29217,7 +29274,10 @@
         "buffer": "het lezen van een datapagina",
         "lock": "een lock"
       },
-      "deep": "{count} diep",
+      "deep": "{count} voor",
+      "deepHint": "Wacht achter {count} andere sessie in deze keten. | Wacht achter {count} andere sessies in deze keten.",
+      "lockType": "Locktype: {type}",
+      "blockerState": "Status: {state}",
       "notWaiting": "niet aan het wachten",
       "longestWait": "Langste wachttijd",
       "holdsTheLock": "Houdt de lock die iedereen wil",
@@ -29326,6 +29386,8 @@
         "application": "Applicatie",
         "state": "Status",
         "waitEvent": "Wacht op",
+        "time": "Tijd",
+        "timeHint": "Actieve sessies tonen hoe lang hun huidige query draait. Inactieve sessies tonen hoe lang hun laatste query duurde.",
         "query": "Query",
         "blockedBy": "Geblokkeerd door"
       },
@@ -29336,12 +29398,19 @@
         "idleInTransaction": "Inactief in transactie"
       },
       "state": {
-        "unknown": "Status niet gerapporteerd"
+        "unknown": "Status niet gerapporteerd",
+        "active": "actief"
       },
       "counts": {
         "capped": "Er zijn meer sessies gesampled dan we in één keer konden lezen. Dit zijn de {count} die we hebben.",
         "filtered": "{count} van {total} sessies weergegeven."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· open {age}",
+      "timeRunning": "Draait al {duration}",
+      "timeSnapshot": "Vanaf de laatste sample{age}. Activiteit is een reeks snapshots, dus dit telt niet live op.",
+      "timeLast": "Inactief · laatste duurde {duration}",
+      "allOnInstance": "Alle sessies hier draaien op {instance}.",
       "healthy": {
         "title": "Er draait op dit moment niets",
         "description": "We hebben de sessietabellen van uw databases gesampled en geen actieve sessies gevonden. Dat is de gezonde normaal voor een inactieve database, geen hiaat in wat we verzamelen.",
@@ -29388,11 +29457,25 @@
             "noDetail": "Sessiemonsters komen van je collector: schakel db.server.query_sample in in het collector-recept op de databasehost — de installatiepagina legt het uit. OpenObserve accepteert deze feed wanneer databasemonitoring aan staat, dus de oplossing ligt aan de collectorzijde."
           }
         }
-      }
+      },
+      "pidUnknown": "onbekend",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} van {limit} verbindingen",
       "connectionsNoLimit": "{used} verbindingen",
+      "connectionsIssue": "{percent} verbindingen",
+      "connectionsInUse": "{percent} van verbindingen in gebruik",
+      "connectionsOfPercent": "{used} van {limit} ({percent})",
+      "rowConnections": "Verbindingen",
+      "rowCacheHit": "Cachehit",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Gezond",
+        "warningIssues": "Waarschuwing · {count} probleem | Waarschuwing · {count} problemen",
+        "criticalIssues": "Kritiek · {count} probleem | Kritiek · {count} problemen",
+        "notAssessed": "Niet beoordeeld"
+      },
       "noLimitHint": "De receiver voor deze engine publiceert zelf geen verbindingslimiet, dus alleen het aantal wordt weergegeven. Het recept voor verbindingslimieten van de installatiekaart (sqlquery/mysql_limits) verzamelt max_connections en zet dit om in een percentage.",
       "trendLabel": "Verbindingen over het geselecteerde venster",
       "cacheHit": "Cache-hit {percent}",
@@ -29434,9 +29517,12 @@
       "checkRange": "Verbreed het tijdsbereik — het recept rapporteert eens per 60 seconden.",
       "columns": {
         "relation": "Tabel",
+        "allOnInstance": "Alle tabellen hier staan op {instance}.",
         "totalBytes": "Totale grootte",
         "heapBytes": "Heap-grootte",
         "overheadBytes": "Index + TOAST",
+        "overheadBytesHint": "Ruimte gebruikt door de indexen van de tabel plus TOAST, waar Postgres grote waarden buiten de regel opslaat.",
+        "deadTupPctHint": "Aandeel dode rijen, geschat. Oranje bij 10% of meer, rood bij 20% of meer, het punt waarop Postgres een vacuum plant.",
         "liveTuples": "Live rijen",
         "deadTuples": "Dode rijen",
         "deadTupPct": "Bloat",
@@ -29477,7 +29563,16 @@
       "enginePartialTitle": "Sommige controles zijn niet uitgevoerd",
       "enginePartialDescription": "De controle op ongebruikte indexen vereist een indexscanteller die voor deze engine niet wordt verzameld, dus een lege lijst hier is geen vrijwaring.",
       "allClearTitle": "Niets overschreed een drempel",
-      "allClearDescription": "Elke controle is uitgevoerd en geen enkele overschreed de drempel in dit tijdsbereik."
+      "allClearDescription": "Elke controle is uitgevoerd en geen enkele overschreed de drempel in dit tijdsbereik.",
+      "menuEmpty": "Momenteel geen aanbevelingen.",
+      "menuEmptyTables": "Geen aanbevelingen voor deze tabellen.",
+      "menuEmptyBlocked": "Geen blokkerende sessies die aandacht nodig hebben."
+    },
+    "age": {
+      "seconds": "{n}s geleden",
+      "minutes": "{n}m geleden",
+      "hours": "{n}u geleden",
+      "days": "{n}d geleden"
     }
   },
   "oncall": {

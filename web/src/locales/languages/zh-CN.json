@@ -28340,7 +28340,8 @@
       "reload": "刷新",
       "lastRefreshed": "上次刷新于 {age}",
       "loadFailed": "无法加载数据库数据。请重试，或缩小时间范围。",
-      "actions": "操作"
+      "actions": "操作",
+      "createAlert": "创建告警"
     },
     "header": {
       "title": "数据库",
@@ -28356,18 +28357,22 @@
       "blockingFixHint": "将根会话的语句、其空闲时间以及有多少会话在其后面等待发送给 @:{'brand.autobot'}。"
     },
     "filters": {
+      "all": "全部",
       "allEngines": "所有引擎",
       "allInstances": "所有数据库",
       "allNamespaces": "所有模式",
       "allEnvs": "所有环境",
       "allServices": "所有服务",
       "scope": "过滤器",
+      "moreFilters": "更多过滤器",
+      "setByInstance": "由所选实例设置",
+      "failedOnly": "仅失败",
       "clearScope": "全部清除",
       "removeScope": "移除此过滤器",
       "popoverTitle": "缩小范围",
       "dimension": {
         "system": "引擎",
-        "instance": "数据库",
+        "instance": "实例",
         "namespace": "模式",
         "env": "环境",
         "service": "服务",
@@ -28401,7 +28406,7 @@
         "p99": "最慢的 1%",
         "services": "使用方",
         "load": "数据库耗时",
-        "attention": "需要注意"
+        "attention": "健康状态"
       },
       "summary": {
         "databases": "数据库",
@@ -28410,7 +28415,9 @@
         "failed": "失败"
       },
       "databaseCount": "1 个数据库 | {count} 个数据库",
+      "openTopQueries": "打开热门查询",
       "columnHints": {
+        "instance": "展开数据库以查看其 schema，然后再查看查询各 schema 的应用。",
         "qps": "每秒调用次数——此窗口内的调用数除以其时长，因此 15 分钟视图和 4 小时视图具有可比性。",
         "p50": "一半的调用比此更快完成。根据应用程序追踪中已完成的调用测得。",
         "p95": "慢速尾部——每 20 次调用中就有 1 次至少耗时这么久。根据应用程序追踪中已完成的调用测得。",
@@ -28424,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "此处的所有查询均来自 {app}。",
+      "allOnInstance": "此处的所有查询均在 {instance} 上运行。",
       "searchPlaceholder": "搜索查询文本、表或服务…",
       "trendLabel": "此查询耗时在此范围内的变化",
       "otherRow": "所有其他查询",
@@ -28497,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} 次调用。"
     },
     "insights": {
+      "title": "洞察",
+      "empty": "与这一对比时段相比，没有发现异常。",
       "showRows": "显示此查询 | 显示这些 {count} 个查询",
-      "clearFilter": "清除筛选",
+      "clearFilter": "清除洞察过滤器",
       "alsoAffects": "以及 {count} 个其他查询 | 以及 {count} 个其他查询",
       "showLess": "显示更少",
       "more": "{count} 更多 | {count} 更多",
@@ -28547,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "我们的统计滞后 {lag}，因此最新的查询可能尚未显示。",
       "lineTruncated": "最后一段时间的数据量超过了我们的处理能力，因此最新的数字可能少计了。",
+      "lineTruncatedStale": "上一时间段的数据超出了我们的处理能力，且统计滞后 {lag} —— 最新的数字为低估，最新的查询可能尚未显示。",
       "lineGap": "此窗口缺少 {minutes} 分钟。我们的统计在 {stopped} 停止，只能回溯 {reach} 分钟，因此 {from}–{to} 之间没有任何数据。",
-      "lineUncodedErrors": "此处的失败中有 {percent} 返回时没有原因代码，因此它们可以被计数但无法解释。"
+      "lineUncodedErrors": "此处的失败中有 {percent} 返回时没有原因代码，因此它们可以被计数但无法解释。",
+      "lineSubsetStale": "您已过滤到 {filter}，且统计滞后 {lag} —— 这些百分比描述的是所显示的行，最新的查询可能尚未显示。",
+      "lineSubsetUnnamedStale": "您的过滤器将范围缩小到低于这些总计所汇合的层级，且统计滞后 {lag} —— 这些百分比描述的是所显示的行，最新的查询可能尚未显示。",
+      "details": "详情",
+      "bannerYesterday": "昨天 {time}",
+      "bannerToday": "今天 {time}",
+      "bannerGapToday": "今天 {from} 至 {to} 无数据（{minutes} 分钟）。采集可能已停止。",
+      "bannerGap": "{from} 至 {to} 无数据（{minutes} 分钟）。采集可能已停止。",
+      "bannerNeverAggregated": "正在统计此范围。首批数字通常会在 15 分钟内出现。",
+      "bannerStale": "统计滞后 {lag}。最新的查询可能缺失。",
+      "bannerTruncated": "近期数据过多，无法全部处理。最新的数字为低估。",
+      "bannerTruncatedStale": "最新的数字为低估，且统计滞后 {lag}。",
+      "bannerUncodedErrors": "{percent} 的失败没有原因代码。",
+      "tipBlendedSpeeds": "在较长的时间范围内，这些值会跨多个时间窗口混合，因此接近但不精确。",
+      "tipSlowestSchema": "包含多个 schema 的数据库会显示其中最慢的一个。",
+      "tipRowsShown": "百分比描述的是所显示的行。",
+      "tipQueryTimings": "耗时时长包含网络时间和等待空闲连接的时间。",
+      "lagMinutes": "{n} 分钟",
+      "lagHours": "{n} 小时",
+      "lagDays": "{n} 天",
+      "lagMinutesShort": "{n} 分",
+      "lagHoursShort": "{n} 小时",
+      "lagDaysShort": "{n} 天"
     },
     "breakdown": {
       "loading": "正在分析时间的去向…",
+      "kindApp": "应用",
+      "worstQuerySpeed": "此应用下最慢的查询。查询速度无法跨查询合并，因此这是最慢查询的值，而非应用的整体速度。",
+      "kindSchema": "Schema",
+      "shareOf": "{parent} 的占比",
       "noSchema": "未报告 schema",
       "noService": "未识别调用方",
       "nothingToAttribute": "我们有此数据库的总计数据，但此范围内没有按查询细分的行，因此无法判断是哪个服务消耗了时间。",
@@ -28657,7 +28696,7 @@
       "ambiguousStream": "此组织有多个跟踪流，我们无法确定此查询运行在哪个上。选择一个流以加载其调用方和示例跟踪。",
       "pickStream": "选择跟踪流",
       "invalidStream": "该跟踪流名称无法识别，因此我们未运行搜索。",
-      "firstSeen": "在 {time} 首次出现在此列表中",
+      "firstSeen": "首次出现于 {time}",
       "firstSeenHint": "此范围内此查询负载足够高以至于需要单独跟踪的最早点。",
       "lastSeen": "最后出现于 {time}",
       "lastSeenHint": "此范围内此查询负载足够高以至于需要单独跟踪的最近点。它可能仍在运行——这是它最后一次出现在列表中。",
@@ -28745,6 +28784,8 @@
         "noPlanForQuery": "此查询没有计划",
         "noPlanForQueryHint": "我们正在为此数据库捕获计划——此查询只是没有计划。对于数据库无法解释的语句（如 COMMIT、ROLLBACK 和 SHOW）来说，这是正常的。",
         "planHash": "计划",
+        "planLabel": "执行计划 {n}",
+        "capturedCount": "此窗口内捕获了 {count} 个执行计划。 | 此窗口内捕获了 {count} 个执行计划。",
         "firstSeen": "首次出现",
         "lastSeen": "最后出现",
         "noTree": "无法读取计划",
@@ -28928,8 +28969,8 @@
       "triageOrder": "按分诊相关度排序",
       "sections": {
         "featured": "关键健康指标",
-        "postgresql": "PostgreSQL 指标",
-        "mysql": "MySQL 和 MariaDB 指标"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29024,7 +29065,8 @@
         "columnHints": {
           "took": "数据库内部从语句开始到完成的时间，由引擎测量。不是任何调用方的体验——不包括网络和连接等待。"
         }
-      }
+      },
+      "allInNamespace": "此处的所有调用均在 {namespace} 中运行。"
     },
     "rowChips": {
       "new": "新加入此列表",
@@ -29045,7 +29087,12 @@
         "eventsHint": "每个死锁占一行，最新在前 — 当您需要具体时间时使用此视图。"
       },
       "columns": {
-        "pair": "相互死锁的两个查询",
+        "pair": "查询对",
+        "pairHint": "互相造成死锁的两条查询。",
+        "cause": "原因",
+        "causeLine": "原因：{cause}",
+        "allCause": "此处所有死锁的原因相同：{cause}。",
+        "allOnInstance": "此处所有死锁都发生在 {instance} 上。",
         "applications": "应用程序",
         "objects": "争夺的行",
         "lastSeen": "最后一个",
@@ -29071,9 +29118,11 @@
         "copy": "复制两个查询"
       },
       "detail": {
+        "eventAt": "死锁发生于 {time}",
         "nthOf": "{index} / {total}",
-        "earlier": "更早",
-        "later": "更晚",
+        "spanLabel": "在 {span} 内有 {count} 个死锁",
+        "earlier": "较早的死锁",
+        "later": "较晚的死锁",
         "victim": "由数据库取消",
         "survivor": "允许完成",
         "pid": "pid {pid}",
@@ -29085,13 +29134,14 @@
         "waitingFor": "正在等待 {target} 完成。",
         "waitingForRow": "正在等待 {target} 完成 — 另一个会话已经更改了它想要的行。",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "按顺序发生了什么。",
+        "plainTitle": "发生了什么。",
         "plainBody": "{a} 更改了一行并持有它。{b} 更改了另一行并持有它。然后双方都试图更改对方的行，因此谁也无法继续。数据库通过取消 {victim} 来打破僵局 — 该应用程序收到错误，其整个事务被回滚。",
-        "fixTitle": "修复在您的代码中，而非数据库。",
-        "fixBody": "这两个语句以相反的顺序访问 {object} 行。让双方按相同顺序更新 — id 最小者优先 — 这对操作就不会再死锁。",
+        "fixTitle": "如何修复。",
+        "fixBody": "这两条语句以相反的顺序访问 {object} 行。让双方按相同的顺序更新，先处理最小的 id，这对语句就不会再发生死锁。",
         "fixGeneric": "双方都持有对方想要的东西。让每个事务按相同顺序获取这些锁，这对操作就不会再死锁。",
         "copyForSlack": "复制",
-        "oneSideLoses": "{app} 每次都被取消。",
+        "bothSidesLose": "{a} 被取消 {x} 次，{b} 被取消 {y} 次。",
+        "oneSideLoses": "{app} 每次都会被取消。",
         "copy": "复制 SQL",
         "seeInTopQueries": "在热门查询中查看",
         "whichService": "哪个服务？",
@@ -29099,11 +29149,14 @@
         "partialBody": "MySQL 将死锁的每一侧写入单独的日志条目。另一侧的条目尚未到达——它可能不在这个时间窗口内，或者日志可能在两者之间被轮转。所显示的是真实的；另一条语句就是缺失了。",
         "copyHint": "仅复制这一侧的语句。",
         "copySqlTooltip": "复制这一侧的语句",
-        "copyForSlackHint": "两条语句、这对死锁的频率以及上次发生时间——写成一条消息，你可以粘贴到频道或工单中。"
+        "copyForSlackHint": "两条语句、这对死锁的频率以及上次发生时间——写成一条消息，你可以粘贴到频道或工单中。",
+        "victimIs": "{side} 被取消。"
       },
       "storm": {
-        "copyForSlack": "复制",
-        "biasWarning": "预计热门查询标签页现在看起来会比实际情况更平静。取消的查询仍然会完成，但排在这些锁后面的查询没有完成——因此那里的调用计数低于用户实际体验到的。"
+        "short": "此时间窗口内有 {count} 个死锁，通常没有。",
+        "truncated": "只能读取前 {count} 个，因此实际数量更高。",
+        "biasWarning": "预计热门查询标签页现在看起来会比实际情况更平静。取消的查询仍然会完成，但排在这些锁后面的查询没有完成——因此那里的调用计数低于用户实际体验到的。",
+        "copyForSlack": "复制"
       },
       "summary": {
         "deadlocks": "死锁",
@@ -29180,7 +29233,7 @@
       "sessionCount": "没有会话 | {count} 个会话 | {count} 个会话",
       "searchPlaceholder": "搜索查询文本、表或应用程序…",
       "perspective": {
-        "waiting": "谁卡住了",
+        "waiting": "谁被阻塞",
         "waitingHint": "每个等待锁的会话占一行，等待时间最长的排在最前面。",
         "blocking": "谁在阻塞",
         "blockingHint": "持有锁的会话，以及所有被它卡住的会话。"
@@ -29193,11 +29246,15 @@
         "waiting": "等待中",
         "sessionQuery": "会话及其正在运行的内容",
         "application": "应用程序",
-        "blocking": "阻塞中"
+        "blocking": "阻塞中",
+        "allOnInstance": "此处所有等待都发生在 {instance} 上。",
+        "allInApp": "此处所有等待都来自 {app}。",
+        "waitingHint": "红色：等待 {red} 或更久。琥珀色：等待 {amber} 或更久。条形长度以所显示的最长等待时间为基准。"
       },
       "coverage": {
         "summary": "最长的等待为 {longest}。每次等待都追溯到持有锁未释放的 {roots}。",
-        "summaryCapped": "等待的会话数超出了我们一次能读取的数量。在已有的会话中，最长的等待为 {longest}，它们追溯到持有锁未释放的 {roots}。",
+        "summaryCapped": "在已获取的等待中，最长等待为 {longest}；这些等待可追溯到 {roots}，其持有未释放的锁。",
+        "cappedShort": "有更多会话在等待，但无法全部读取。",
         "summaryOneRoot": "一个会话",
         "summaryManyRoots": "{count} 个会话",
         "checked": "每 {interval} 秒检查一次；上次检查时间：{time}。",
@@ -29217,7 +29274,10 @@
         "buffer": "等待读取数据页",
         "lock": "锁"
       },
-      "deep": "深度 {count}",
+      "deep": "前方有 {count} 个",
+      "deepHint": "在此链条中排在另外 {count} 个会话之后等待。 | 在此链条中排在另外 {count} 个会话之后等待。",
+      "lockType": "锁类型：{type}",
+      "blockerState": "状态：{state}",
       "notWaiting": "未在等待",
       "longestWait": "最长等待",
       "holdsTheLock": "持有所有人想要的锁",
@@ -29326,6 +29386,8 @@
         "application": "应用程序",
         "state": "状态",
         "waitEvent": "正在等待",
+        "time": "时间",
+        "timeHint": "运行中的会话显示当前查询已运行多久。空闲会话显示上次查询耗时多久。",
         "query": "查询",
         "blockedBy": "阻塞者"
       },
@@ -29336,12 +29398,19 @@
         "idleInTransaction": "事务空闲"
       },
       "state": {
-        "unknown": "未报告状态"
+        "unknown": "未报告状态",
+        "active": "活跃"
       },
       "counts": {
         "capped": "我们无法一次读取所有采样到的会话。以下是我们拥有的 {count} 个。",
         "filtered": "显示共 {total} 个会话中的 {count} 个。"
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· 已开启 {age}",
+      "timeRunning": "已运行 {duration}",
+      "timeSnapshot": "截至最新采样{age}。活动数据是一系列快照，因此不会实时递增。",
+      "timeLast": "空闲 · 上次耗时 {duration}",
+      "allOnInstance": "此处所有会话都运行在 {instance} 上。",
       "healthy": {
         "title": "当前没有正在运行的内容",
         "description": "我们采样了你的数据库会话表，未发现任何活动会话。对于空闲数据库来说，这是健康的正常情况，而不是采集上的缺口。",
@@ -29388,11 +29457,25 @@
             "noDetail": "会话样本来自您的采集器：在数据库主机上的采集器配方中启用 db.server.query_sample — 设置页面会逐步介绍。只要数据库监控开启，OpenObserve 就会接受此数据流，因此修复在采集器端。"
           }
         }
-      }
+      },
+      "pidUnknown": "未知",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} / {limit} 个连接",
       "connectionsNoLimit": "{used} 个连接",
+      "connectionsIssue": "{percent} 连接数",
+      "connectionsInUse": "{percent} 的连接正在使用",
+      "connectionsOfPercent": "{used} / {limit}（{percent}）",
+      "rowConnections": "连接数",
+      "rowCacheHit": "缓存命中",
+      "rowDeadlocks": "死锁",
+      "status": {
+        "healthy": "健康",
+        "warningIssues": "警告 · {count} 个问题 | 警告 · {count} 个问题",
+        "criticalIssues": "严重 · {count} 个问题 | 严重 · {count} 个问题",
+        "notAssessed": "未评估"
+      },
       "noLimitHint": "此引擎的接收器本身不发布连接限制，因此仅显示计数。设置卡片中的连接限制配方（sqlquery/mysql_limits）会收集 max_connections 并将其转换为百分比。",
       "trendLabel": "所选时间窗口内的连接数",
       "cacheHit": "缓存命中 {percent}",
@@ -29434,9 +29517,12 @@
       "checkRange": "扩大时间范围 — 该配方每 60 秒报告一次。",
       "columns": {
         "relation": "表",
+        "allOnInstance": "这里的全部表都位于 {instance}。",
         "totalBytes": "总大小",
         "heapBytes": "堆大小",
         "overheadBytes": "索引 + TOAST",
+        "overheadBytesHint": "表的索引加上 TOAST 占用的空间；Postgres 使用 TOAST 将大值存储在行外。",
+        "deadTupPctHint": "死行占比（估算）。达到 10% 或以上显示为琥珀色，达到 20% 或以上显示为红色，这是 Postgres 计划执行 vacuum 的阈值。",
         "liveTuples": "活跃行",
         "deadTuples": "无效行",
         "deadTupPct": "膨胀",
@@ -29477,7 +29563,16 @@
       "enginePartialTitle": "部分检查未运行",
       "enginePartialDescription": "未使用的索引检查需要索引扫描计数器，而此引擎不收集该计数器，因此此处列表为空并不代表一切正常。",
       "allClearTitle": "未超过任何阈值",
-      "allClearDescription": "所有检查均已运行，且在此时间范围内均未超过其阈值。"
+      "allClearDescription": "所有检查均已运行，且在此时间范围内均未超过其阈值。",
+      "menuEmpty": "当前暂无建议。",
+      "menuEmptyTables": "这些表暂无建议。",
+      "menuEmptyBlocked": "没有需要处理的阻塞会话。"
+    },
+    "age": {
+      "seconds": "{n} 秒前",
+      "minutes": "{n} 分钟前",
+      "hours": "{n} 小时前",
+      "days": "{n} 天前"
     }
   },
   "oncall": {

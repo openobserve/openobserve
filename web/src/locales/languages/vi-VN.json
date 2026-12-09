@@ -28340,7 +28340,8 @@
       "reload": "Làm mới",
       "lastRefreshed": "Làm mới lần cuối {age}",
       "loadFailed": "Không thể tải dữ liệu cơ sở dữ liệu. Hãy thử lại hoặc thu hẹp phạm vi thời gian.",
-      "actions": "Hành động"
+      "actions": "Hành động",
+      "createAlert": "Tạo cảnh báo"
     },
     "header": {
       "title": "Cơ sở dữ liệu",
@@ -28356,18 +28357,22 @@
       "blockingFixHint": "Gửi câu lệnh của phiên gốc, thời gian rảnh và số phiên bị kẹt phía sau nó đến @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Tất cả",
       "allEngines": "Tất cả engine",
       "allInstances": "Tất cả cơ sở dữ liệu",
       "allNamespaces": "Tất cả lược đồ",
       "allEnvs": "Tất cả môi trường",
       "allServices": "Tất cả dịch vụ",
       "scope": "Bộ lọc",
+      "moreFilters": "Thêm bộ lọc",
+      "setByInstance": "Được đặt bởi instance đã chọn",
+      "failedOnly": "Chỉ lỗi",
       "clearScope": "Xóa tất cả",
       "removeScope": "Xóa bộ lọc này",
       "popoverTitle": "Thu hẹp phạm vi này",
       "dimension": {
         "system": "Công cụ",
-        "instance": "Cơ sở dữ liệu",
+        "instance": "Instance",
         "namespace": "Lược đồ",
         "env": "Môi trường",
         "service": "Dịch vụ",
@@ -28401,7 +28406,7 @@
         "p99": "1% chậm nhất",
         "services": "Được sử dụng bởi",
         "load": "Thời gian cơ sở dữ liệu",
-        "attention": "Cần chú ý"
+        "attention": "Tình trạng"
       },
       "summary": {
         "databases": "Cơ sở dữ liệu",
@@ -28410,7 +28415,9 @@
         "failed": "Thất bại"
       },
       "databaseCount": "1 cơ sở dữ liệu | {count} cơ sở dữ liệu",
+      "openTopQueries": "Mở Truy vấn hàng đầu",
       "columnHints": {
+        "instance": "Mở rộng một cơ sở dữ liệu để xem các schema của nó, sau đó xem các ứng dụng truy vấn từng schema.",
         "qps": "Lời gọi mỗi giây — số lời gọi trong cửa sổ này chia cho độ dài của nó, để chế độ xem 15 phút và chế độ xem 4 giờ vẫn so sánh được.",
         "p50": "Một nửa số lệnh gọi hoàn tất nhanh hơn mức này. Được đo từ các lệnh gọi đã hoàn tất trong trace của ứng dụng của bạn.",
         "p95": "Phần đuôi chậm — 1 trong 20 lệnh gọi mất ít nhất từng này thời gian. Được đo từ các lệnh gọi đã hoàn tất trong trace của ứng dụng của bạn.",
@@ -28424,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "Tất cả truy vấn ở đây đều đến từ {app}.",
+      "allOnInstance": "Tất cả truy vấn ở đây chạy trên {instance}.",
       "searchPlaceholder": "Tìm kiếm văn bản truy vấn, bảng hoặc dịch vụ…",
       "trendLabel": "Thời gian của truy vấn này đã thay đổi như thế nào trong phạm vi",
       "otherRow": "Tất cả truy vấn khác",
@@ -28497,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} cuộc gọi."
     },
     "insights": {
+      "title": "Thông tin chi tiết",
+      "empty": "Không có gì nổi bật so với kỳ so sánh này.",
       "showRows": "Hiển thị truy vấn này | Hiển thị {count} truy vấn này",
-      "clearFilter": "Xóa bộ lọc",
+      "clearFilter": "Xóa bộ lọc thông tin chi tiết",
       "alsoAffects": "và {count} truy vấn khác | và {count} truy vấn khác",
       "showLess": "Hiển thị ít hơn",
       "more": "{count} nữa | {count} nữa",
@@ -28547,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "Việc đếm của chúng tôi bị trễ {lag}, vì vậy các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
       "lineTruncated": "Có nhiều dữ liệu hơn trong đoạn cuối so với những gì chúng tôi có thể tiếp nhận, vì vậy các con số mới nhất bị đếm thiếu.",
+      "lineTruncatedStale": "Có nhiều dữ liệu trong giai đoạn gần nhất hơn mức chúng tôi có thể tiếp nhận, và việc đếm của chúng tôi bị trễ {lag} — các số mới nhất bị đếm thiếu, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
       "lineGap": "{minutes} phút bị thiếu trong cửa sổ này. Việc đếm của chúng tôi dừng lúc {stopped} và chỉ có thể lùi lại {reach} phút, vì vậy không có gì bao phủ {from}–{to}.",
-      "lineUncodedErrors": "{percent} số lỗi ở đây trả về mà không có mã lý do, vì vậy chúng có thể được đếm nhưng không giải thích được."
+      "lineUncodedErrors": "{percent} số lỗi ở đây trả về mà không có mã lý do, vì vậy chúng có thể được đếm nhưng không giải thích được.",
+      "lineSubsetStale": "Bạn đã lọc theo {filter}, và việc đếm của chúng tôi bị trễ {lag} — các tỷ lệ phần trăm này mô tả các hàng được hiển thị, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
+      "lineSubsetUnnamedStale": "Các bộ lọc của bạn thu hẹp phạm vi này xuống dưới mức mà các tổng này được tính gộp, và việc đếm của chúng tôi bị trễ {lag} — các tỷ lệ phần trăm mô tả các hàng được hiển thị, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
+      "details": "Chi tiết",
+      "bannerYesterday": "hôm qua {time}",
+      "bannerToday": "hôm nay {time}",
+      "bannerGapToday": "Không có dữ liệu từ {from} đến {to} hôm nay ({minutes} phút). Quá trình thu thập có thể đã dừng.",
+      "bannerGap": "Không có dữ liệu từ {from} đến {to} ({minutes} phút). Quá trình thu thập có thể đã dừng.",
+      "bannerNeverAggregated": "Vẫn đang đếm phạm vi này. Các số đầu tiên thường xuất hiện trong vòng 15 phút.",
+      "bannerStale": "Việc đếm bị trễ {lag}. Các truy vấn mới nhất có thể bị thiếu.",
+      "bannerTruncated": "Quá nhiều dữ liệu gần đây để tiếp nhận. Các số mới nhất bị đếm thiếu.",
+      "bannerTruncatedStale": "Các số mới nhất bị đếm thiếu, và việc đếm bị trễ {lag}.",
+      "bannerUncodedErrors": "Có {percent} lỗi không có mã lý do.",
+      "tipBlendedSpeeds": "Trong các phạm vi dài hơn, các giá trị này được tổng hợp chéo qua các cửa sổ thời gian, nên chúng gần đúng nhưng không chính xác tuyệt đối.",
+      "tipSlowestSchema": "Một cơ sở dữ liệu có nhiều schema sẽ hiển thị schema chậm nhất.",
+      "tipRowsShown": "Tỷ lệ phần trăm mô tả các hàng được hiển thị.",
+      "tipQueryTimings": "Thời gian bao gồm thời gian mạng và thời gian chờ một kết nối rảnh.",
+      "lagMinutes": "{n} phút",
+      "lagHours": "{n} giờ",
+      "lagDays": "{n} ngày",
+      "lagMinutesShort": "{n} phút",
+      "lagHoursShort": "{n} giờ",
+      "lagDaysShort": "{n} ngày"
     },
     "breakdown": {
       "loading": "Đang tính toán thời gian đã đi đâu…",
+      "kindApp": "Ứng dụng",
+      "worstQuerySpeed": "Truy vấn chậm nhất trong ứng dụng này. Không thể kết hợp tốc độ giữa các truy vấn, vì vậy đây là giá trị của truy vấn chậm nhất, không phải tốc độ tổng thể của ứng dụng.",
+      "kindSchema": "Schema",
+      "shareOf": "Tỷ trọng của {parent}",
       "noSchema": "Không có lược đồ nào được báo cáo",
       "noService": "Không xác định được bên gọi",
       "nothingToAttribute": "Chúng tôi có tổng của cơ sở dữ liệu này nhưng không có dữ liệu theo từng truy vấn trong phạm vi này, vì vậy không thể biết dịch vụ nào đã dành thời gian.",
@@ -28657,9 +28696,9 @@
       "ambiguousStream": "Tổ chức này có nhiều hơn một stream trace, và chúng tôi không thể biết truy vấn này chạy trên stream nào. Hãy chọn một stream để tải caller và trace mẫu.",
       "pickStream": "Chọn một stream trace",
       "invalidStream": "Tên stream trace đó không phải là tên chúng tôi nhận ra, vì vậy chúng tôi đã không chạy tìm kiếm.",
-      "firstSeen": "Xuất hiện lần đầu trong danh sách này lúc {time}",
+      "firstSeen": "Xuất hiện lần đầu {time}",
       "firstSeenHint": "Điểm sớm nhất trong khoảng thời gian này mà truy vấn này đủ nặng để theo dõi riêng.",
-      "lastSeen": "Xuất hiện lần cuối lúc {time}",
+      "lastSeen": "Xuất hiện lần cuối {time}",
       "lastSeenHint": "Điểm gần đây nhất trong khoảng thời gian này mà truy vấn này đủ nặng để theo dõi riêng. Nó có thể vẫn đang chạy — đây là lần cuối cùng nó lọt vào danh sách.",
       "errorsByCode": {
         "title": "Lỗi theo mã lý do",
@@ -28745,6 +28784,8 @@
         "noPlanForQuery": "Không có kế hoạch cho truy vấn này",
         "noPlanForQueryHint": "Chúng tôi đang ghi lại kế hoạch cho cơ sở dữ liệu này — truy vấn này chỉ là không có kế hoạch. Điều đó bình thường đối với các câu lệnh mà cơ sở dữ liệu không thể giải thích, như COMMIT, ROLLBACK và SHOW.",
         "planHash": "Kế hoạch",
+        "planLabel": "Kế hoạch {n}",
+        "capturedCount": "Đã ghi lại {count} kế hoạch trong cửa sổ này. | Đã ghi lại {count} kế hoạch trong cửa sổ này.",
         "firstSeen": "Lần đầu thấy",
         "lastSeen": "Lần cuối thấy",
         "noTree": "Không thể đọc kế hoạch",
@@ -28928,8 +28969,8 @@
       "triageOrder": "sắp xếp theo mức độ liên quan khi xử lý sự cố",
       "sections": {
         "featured": "Chỉ số sức khỏe chính",
-        "postgresql": "Chỉ số PostgreSQL",
-        "mysql": "Chỉ số MySQL và MariaDB"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29024,7 +29065,8 @@
         "columnHints": {
           "took": "Thời gian trong cơ sở dữ liệu từ khi bắt đầu đến khi hoàn thành câu lệnh, theo phép đo của engine. Không phải thời gian mà người gọi trải nghiệm — thời gian chờ mạng và kết nối không được bao gồm."
         }
-      }
+      },
+      "allInNamespace": "Tất cả lệnh gọi ở đây chạy trong {namespace}."
     },
     "rowChips": {
       "new": "Mới xuất hiện trong danh sách này",
@@ -29045,7 +29087,12 @@
         "eventsHint": "Một hàng cho mỗi deadlock, mới nhất trước — dùng khi bạn cần một thời điểm cụ thể."
       },
       "columns": {
-        "pair": "Hai truy vấn gây deadlock lẫn nhau",
+        "pair": "Cặp truy vấn",
+        "pairHint": "Hai truy vấn gây deadlock lẫn nhau.",
+        "cause": "Nguyên nhân",
+        "causeLine": "Nguyên nhân: {cause}",
+        "allCause": "Tất cả deadlock ở đây đều có cùng nguyên nhân: {cause}.",
+        "allOnInstance": "Tất cả deadlock ở đây đều trên {instance}.",
         "applications": "Ứng dụng",
         "objects": "Các hàng tranh chấp",
         "lastSeen": "Lần cuối",
@@ -29071,9 +29118,11 @@
         "copy": "Sao chép cả hai truy vấn"
       },
       "detail": {
+        "eventAt": "Deadlock lúc {time}",
         "nthOf": "{index} trên {total}",
-        "earlier": "Trước đó",
-        "later": "Sau đó",
+        "spanLabel": "{count} deadlock trong {span}",
+        "earlier": "Deadlock trước đó",
+        "later": "Deadlock sau đó",
         "victim": "Bị hủy bởi cơ sở dữ liệu",
         "survivor": "Được phép hoàn thành",
         "pid": "pid {pid}",
@@ -29085,13 +29134,14 @@
         "waitingFor": "Đang chờ {target} hoàn thành.",
         "waitingForRow": "Đang chờ {target} hoàn thành — phiên khác đã thay đổi hàng mà nó muốn.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Điều gì đã xảy ra, theo thứ tự.",
+        "plainTitle": "Chuyện gì đã xảy ra.",
         "plainBody": "{a} đã thay đổi một hàng và giữ nó. {b} đã thay đổi một hàng khác và giữ nó. Sau đó, mỗi bên cố gắng thay đổi hàng của bên kia, nên không bên nào có thể di chuyển. Cơ sở dữ liệu đã phá vỡ thế bế tắc bằng cách hủy {victim} — ứng dụng đó nhận được lỗi và toàn bộ giao dịch của nó đã bị rollback.",
-        "fixTitle": "Cách khắc phục nằm trong mã của bạn, không phải trong cơ sở dữ liệu.",
-        "fixBody": "Hai câu lệnh này chạm vào các hàng {object} theo thứ tự ngược nhau. Hãy để cả hai phía cập nhật theo cùng một thứ tự — id thấp nhất trước — và cặp này sẽ không thể deadlock nữa.",
+        "fixTitle": "Cách khắc phục.",
+        "fixBody": "Hai câu lệnh này chạm vào các hàng {object} theo thứ tự ngược nhau. Hãy để cả hai bên cập nhật theo cùng một thứ tự, id nhỏ nhất trước, và cặp này sẽ không thể deadlock nữa.",
         "fixGeneric": "Cả hai bên đều giữ thứ mà bên kia muốn. Hãy để mọi giao dịch lấy các khóa này theo cùng một thứ tự và cặp này sẽ không thể deadlock nữa.",
         "copyForSlack": "Sao chép",
-        "oneSideLoses": "{app} bị hủy mỗi lần.",
+        "bothSidesLose": "{a} bị hủy {x} lần, {b} {y} lần.",
+        "oneSideLoses": "{app} luôn bị hủy.",
         "copy": "Sao chép SQL",
         "seeInTopQueries": "Xem trong Top queries",
         "whichService": "Dịch vụ nào?",
@@ -29099,11 +29149,14 @@
         "partialBody": "MySQL ghi mỗi phía của một deadlock thành một mục nhật ký riêng. Mục đối tác chưa đến — nó có thể nằm ngoài cửa sổ này, hoặc nhật ký có thể đã bị xoay vòng giữa hai mục. Những gì hiển thị là thật; câu lệnh còn lại chỉ đơn giản là thiếu.",
         "copyHint": "Sao chép chỉ câu lệnh của phía này.",
         "copySqlTooltip": "Sao chép câu lệnh của phía này",
-        "copyForSlackHint": "Cả hai câu lệnh, tần suất cặp này deadlock và lần cuối xảy ra — được viết thành tin nhắn bạn có thể dán vào kênh hoặc ticket."
+        "copyForSlackHint": "Cả hai câu lệnh, tần suất cặp này deadlock và lần cuối xảy ra — được viết thành tin nhắn bạn có thể dán vào kênh hoặc ticket.",
+        "victimIs": "{side} đã bị hủy."
       },
       "storm": {
-        "copyForSlack": "Sao chép",
-        "biasWarning": "Hãy mong đợi tab Top queries trông yên bình hơn thực tế ngay bây giờ. Một truy vấn bị hủy vẫn hoàn thành, nhưng những truy vấn xếp hàng sau các khóa này thì chưa — vì vậy số lần gọi ở đó thấp hơn những gì người dùng của bạn đang trải qua."
+        "short": "{count} deadlock trong khoảng này, bình thường thì không có.",
+        "truncated": "Chỉ đọc được {count} cái đầu tiên, nên con số thực tế còn cao hơn.",
+        "biasWarning": "Hãy mong đợi tab Top queries trông yên bình hơn thực tế ngay bây giờ. Một truy vấn bị hủy vẫn hoàn thành, nhưng những truy vấn xếp hàng sau các khóa này thì chưa — vì vậy số lần gọi ở đó thấp hơn những gì người dùng của bạn đang trải qua.",
+        "copyForSlack": "Sao chép"
       },
       "summary": {
         "deadlocks": "Deadlock",
@@ -29193,11 +29246,15 @@
         "waiting": "Đang chờ",
         "sessionQuery": "Phiên và những gì nó đang chạy",
         "application": "Ứng dụng",
-        "blocking": "Đang chặn"
+        "blocking": "Đang chặn",
+        "allOnInstance": "Tất cả lượt chờ ở đây đều trên {instance}.",
+        "allInApp": "Tất cả lượt chờ ở đây đều đến từ {app}.",
+        "waitingHint": "Đỏ: chờ từ {red} trở lên. Hổ phách: từ {amber} trở lên. Độ dài thanh tương ứng với lượt chờ dài nhất được hiển thị."
       },
       "coverage": {
         "summary": "Thời gian chờ dài nhất là {longest}. Mỗi lần chờ đều bắt nguồn từ {roots} đang giữ khóa mở.",
-        "summaryCapped": "Có nhiều phiên đang chờ hơn mức chúng tôi có thể đọc cùng lúc. Trong số các phiên chúng tôi có, thời gian chờ dài nhất là {longest} và chúng bắt nguồn từ {roots} đang giữ khóa mở.",
+        "summaryCapped": "Trong số những gì có được, lượt chờ dài nhất là {longest} và chúng bắt nguồn từ {roots} đang giữ khóa.",
+        "cappedShort": "Số phiên đang chờ nhiều hơn số đọc được.",
         "summaryOneRoot": "một phiên",
         "summaryManyRoots": "{count} phiên",
         "checked": "Kiểm tra mỗi {interval} giây; lần kiểm tra cuối {time}.",
@@ -29217,7 +29274,10 @@
         "buffer": "một trang dữ liệu được đọc",
         "lock": "một khóa"
       },
-      "deep": "sâu {count}",
+      "deep": "{count} phía trước",
+      "deepHint": "Đang chờ sau {count} phiên khác trong chuỗi này. | Đang chờ sau {count} phiên khác trong chuỗi này.",
+      "lockType": "Loại khóa: {type}",
+      "blockerState": "Trạng thái: {state}",
       "notWaiting": "không chờ",
       "longestWait": "Thời gian chờ lâu nhất",
       "holdsTheLock": "Giữ khóa mà mọi người đều muốn",
@@ -29326,6 +29386,8 @@
         "application": "Ứng dụng",
         "state": "Trạng thái",
         "waitEvent": "Đang chờ",
+        "time": "Thời gian",
+        "timeHint": "Phiên đang chạy hiển thị thời gian truy vấn hiện tại đã chạy. Phiên nhàn rỗi hiển thị thời gian truy vấn trước đó đã mất.",
         "query": "Truy vấn",
         "blockedBy": "Bị chặn bởi"
       },
@@ -29336,12 +29398,19 @@
         "idleInTransaction": "Nhàn rỗi trong giao dịch"
       },
       "state": {
-        "unknown": "Trạng thái không được báo cáo"
+        "unknown": "Trạng thái không được báo cáo",
+        "active": "đang hoạt động"
       },
       "counts": {
         "capped": "Có nhiều phiên được lấy mẫu hơn mức chúng tôi có thể đọc cùng lúc. Đây là {count} phiên chúng tôi có.",
         "filtered": "Hiển thị {count} trong tổng số {total} phiên."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· mở {age}",
+      "timeRunning": "Đã chạy {duration}",
+      "timeSnapshot": "Tính đến mẫu mới nhất{age}. Hoạt động là một chuỗi ảnh chụp, nên giá trị này không tự tăng liên tục theo thời gian thực.",
+      "timeLast": "Nhàn rỗi · lần trước mất {duration}",
+      "allOnInstance": "Tất cả phiên ở đây chạy trên {instance}.",
       "healthy": {
         "title": "Không có gì đang chạy ngay bây giờ",
         "description": "Chúng tôi đã lấy mẫu các bảng phiên của cơ sở dữ liệu của bạn và không tìm thấy phiên hoạt động nào. Đó là trạng thái bình thường lành mạnh của một cơ sở dữ liệu nhàn rỗi, không phải là khoảng trống trong dữ liệu chúng tôi thu thập.",
@@ -29388,11 +29457,25 @@
             "noDetail": "Các mẫu phiên đến từ bộ thu thập của bạn: bật db.server.query_sample trong công thức bộ thu thập trên máy chủ cơ sở dữ liệu — trang thiết lập sẽ hướng dẫn. OpenObserve chấp nhận nguồn dữ liệu này khi giám sát cơ sở dữ liệu được bật, vì vậy cách khắc phục nằm ở phía bộ thu thập."
           }
         }
-      }
+      },
+      "pidUnknown": "không rõ",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} trên {limit} kết nối",
       "connectionsNoLimit": "{used} kết nối",
+      "connectionsIssue": "{percent} kết nối",
+      "connectionsInUse": "{percent} kết nối đang được sử dụng",
+      "connectionsOfPercent": "{used} trên {limit} ({percent})",
+      "rowConnections": "Kết nối",
+      "rowCacheHit": "Trúng bộ đệm",
+      "rowDeadlocks": "Deadlock",
+      "status": {
+        "healthy": "Bình thường",
+        "warningIssues": "Cảnh báo · {count} vấn đề | Cảnh báo · {count} vấn đề",
+        "criticalIssues": "Nghiêm trọng · {count} vấn đề | Nghiêm trọng · {count} vấn đề",
+        "notAssessed": "Chưa đánh giá"
+      },
       "noLimitHint": "Bộ thu nhận cho công cụ này không tự công bố giới hạn kết nối, vì vậy chỉ hiển thị số lượng. Công thức giới hạn kết nối của thẻ thiết lập (sqlquery/mysql_limits) thu thập max_connections và chuyển thành phần trăm.",
       "trendLabel": "Các kết nối trong khoảng thời gian đã chọn",
       "cacheHit": "Cache hit {percent}",
@@ -29434,9 +29517,12 @@
       "checkRange": "Mở rộng khoảng thời gian — công thức báo cáo 60 giây một lần.",
       "columns": {
         "relation": "Bảng",
+        "allOnInstance": "Tất cả bảng ở đây đều nằm trên {instance}.",
         "totalBytes": "Tổng kích thước",
         "heapBytes": "Kích thước heap",
         "overheadBytes": "Chỉ mục + TOAST",
+        "overheadBytesHint": "Dung lượng được các chỉ mục của bảng và TOAST sử dụng, nơi Postgres lưu trữ các giá trị lớn ngoài dòng.",
+        "deadTupPctHint": "Tỷ lệ hàng chết, ước tính. Màu hổ phách khi từ 10% trở lên, màu đỏ khi từ 20% trở lên, ngưỡng mà Postgres lên kế hoạch chạy vacuum.",
         "liveTuples": "Hàng đang hoạt động",
         "deadTuples": "Hàng đã chết",
         "deadTupPct": "Phình",
@@ -29477,7 +29563,16 @@
       "enginePartialTitle": "Một số kiểm tra không chạy",
       "enginePartialDescription": "Kiểm tra chỉ mục chưa sử dụng cần bộ đếm quét chỉ mục, không được thu thập cho công cụ này, vì vậy danh sách trống ở đây không có nghĩa là tất cả đều ổn.",
       "allClearTitle": "Không có gì vượt ngưỡng",
-      "allClearDescription": "Mọi kiểm tra đã chạy và không có kiểm tra nào vượt ngưỡng trong khoảng thời gian này."
+      "allClearDescription": "Mọi kiểm tra đã chạy và không có kiểm tra nào vượt ngưỡng trong khoảng thời gian này.",
+      "menuEmpty": "Hiện không có đề xuất nào.",
+      "menuEmptyTables": "Không có đề xuất nào cho các bảng này.",
+      "menuEmptyBlocked": "Không có phiên nào đang chặn cần xử lý."
+    },
+    "age": {
+      "seconds": "{n} giây trước",
+      "minutes": "{n} phút trước",
+      "hours": "{n} giờ trước",
+      "days": "{n} ngày trước"
     }
   },
   "oncall": {

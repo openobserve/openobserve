@@ -28340,7 +28340,8 @@
       "reload": "Atualizar",
       "lastRefreshed": "Última atualização {age}",
       "loadFailed": "Não foi possível carregar os dados da base de dados. Tente novamente ou reduza o intervalo de tempo.",
-      "actions": "Ações"
+      "actions": "Ações",
+      "createAlert": "Criar alerta"
     },
     "header": {
       "title": "Bases de dados",
@@ -28356,18 +28357,22 @@
       "blockingFixHint": "Envia a instrução da sessão raiz, o seu tempo ocioso e quantas sessões estão presas atrás dela para @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Todos",
       "allEngines": "Todos os mecanismos",
       "allInstances": "Todas as bases de dados",
       "allNamespaces": "Todos os esquemas",
       "allEnvs": "Todos os ambientes",
       "allServices": "Todos os serviços",
       "scope": "Filtros",
+      "moreFilters": "Mais filtros",
+      "setByInstance": "Definido pela instância selecionada",
+      "failedOnly": "Apenas falhas",
       "clearScope": "Limpar tudo",
       "removeScope": "Remover este filtro",
       "popoverTitle": "Restringir isto",
       "dimension": {
         "system": "Mecanismo",
-        "instance": "Base de dados",
+        "instance": "Instância",
         "namespace": "Esquema",
         "env": "Ambiente",
         "service": "Serviço",
@@ -28401,7 +28406,7 @@
         "p99": "1% mais lentas",
         "services": "Usado por",
         "load": "Tempo de base de dados",
-        "attention": "Precisa de atenção"
+        "attention": "Saúde"
       },
       "summary": {
         "databases": "Bases de dados",
@@ -28410,7 +28415,9 @@
         "failed": "Falhas"
       },
       "databaseCount": "1 base de dados | {count} bases de dados",
+      "openTopQueries": "Abrir principais consultas",
       "columnHints": {
+        "instance": "Expanda uma base de dados para ver os respetivos esquemas e, em seguida, as aplicações que consultam cada esquema.",
         "qps": "Chamadas por segundo — as chamadas desta janela divididas pela sua duração, para que uma visão de 15 minutos e uma de 4 horas permaneçam comparáveis.",
         "p50": "Metade de todas as chamadas terminou mais rápido que isto. Medido a partir das chamadas concluídas nos traces da sua aplicação.",
         "p95": "A cauda lenta — 1 em cada 20 chamadas levou pelo menos este tempo. Medido a partir das chamadas concluídas nos traces da sua aplicação.",
@@ -28424,6 +28431,8 @@
       }
     },
     "queries": {
+      "allFromApp": "Todas as consultas aqui vêm de {app}.",
+      "allOnInstance": "Todas as consultas aqui são executadas em {instance}.",
       "searchPlaceholder": "Pesquisar texto da consulta, tabela ou serviço…",
       "trendLabel": "Como o tempo desta consulta variou ao longo do intervalo",
       "otherRow": "Todas as outras consultas",
@@ -28497,8 +28506,10 @@
       "otherRowDetailShort": "— {calls} chamadas."
     },
     "insights": {
+      "title": "Informações",
+      "empty": "Nada se destaca em relação a este período de comparação.",
       "showRows": "Mostrar esta consulta | Mostrar estas {count} consultas",
-      "clearFilter": "Limpar filtro",
+      "clearFilter": "Limpar filtro de informações",
       "alsoAffects": "e {count} outra consulta | e {count} outras consultas",
       "showLess": "Mostrar menos",
       "more": "{count} mais | {count} mais",
@@ -28547,12 +28558,40 @@
       }
     },
     "coverage": {
+      "lineStale": "A nossa contagem está {lag} atrasada, pelo que as consultas mais recentes podem ainda não estar aqui.",
       "lineTruncated": "Havia mais dados no último período do que conseguimos processar, pelo que os números mais recentes estão subestimados.",
+      "lineTruncatedStale": "Houve mais dados no último período do que conseguimos processar, e a nossa contagem está {lag} atrasada — os números mais recentes estão subestimados, e as consultas mais recentes podem ainda não estar aqui.",
       "lineGap": "Faltam {minutes} minutos nesta janela. A nossa contagem parou às {stopped} e só consegue recuar {reach} minutos, pelo que nada cobre {from}–{to}.",
-      "lineUncodedErrors": "{percent} das falhas aqui foram devolvidas sem código de motivo, pelo que podem ser contadas, mas não explicadas."
+      "lineUncodedErrors": "{percent} das falhas aqui foram devolvidas sem código de motivo, pelo que podem ser contadas, mas não explicadas.",
+      "lineSubsetStale": "Filtrou para {filter}, e a nossa contagem está {lag} atrasada — estas percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
+      "lineSubsetUnnamedStale": "Os seus filtros restringem isto abaixo do nível em que estes totais são apurados, e a nossa contagem está {lag} atrasada — as percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
+      "details": "Detalhes",
+      "bannerYesterday": "ontem {time}",
+      "bannerToday": "hoje {time}",
+      "bannerGapToday": "Sem dados de {from} a {to} hoje ({minutes} min). A recolha pode ter parado.",
+      "bannerGap": "Sem dados de {from} a {to} ({minutes} min). A recolha pode ter parado.",
+      "bannerNeverAggregated": "Ainda a contar este intervalo. Os primeiros números normalmente aparecem dentro de 15 minutos.",
+      "bannerStale": "A contagem está {lag} atrasada. As consultas mais recentes podem estar em falta.",
+      "bannerTruncated": "Demasiados dados recentes para processar. Os números mais recentes estão subestimados.",
+      "bannerTruncatedStale": "Os números mais recentes estão subestimados, e a contagem está {lag} atrasada.",
+      "bannerUncodedErrors": "{percent} das falhas não têm código de motivo.",
+      "tipBlendedSpeeds": "Em intervalos mais longos, estes valores são combinados entre janelas temporais, pelo que são aproximados, mas não exatos.",
+      "tipSlowestSchema": "Uma base de dados com vários esquemas mostra o esquema mais lento.",
+      "tipRowsShown": "As percentagens descrevem as linhas apresentadas.",
+      "tipQueryTimings": "Os tempos incluem o tempo de rede e as esperas por uma ligação disponível.",
+      "lagMinutes": "{n} minutos",
+      "lagHours": "{n} horas",
+      "lagDays": "{n} dias",
+      "lagMinutesShort": "{n} min",
+      "lagHoursShort": "{n} h",
+      "lagDaysShort": "{n} d"
     },
     "breakdown": {
       "loading": "A descobrir para onde o tempo foi…",
+      "kindApp": "Aplicação",
+      "worstQuerySpeed": "A consulta mais lenta desta aplicação. As velocidades não podem ser combinadas entre consultas, pelo que este é o valor da pior consulta, e não a velocidade geral da aplicação.",
+      "kindSchema": "Esquema",
+      "shareOf": "Proporção de {parent}",
       "noSchema": "Nenhum schema reportado",
       "noService": "Chamador não identificado",
       "nothingToAttribute": "Temos os totais desta base de dados, mas nenhuma linha por consulta neste intervalo, pelo que não conseguimos dizer que serviço gastou o tempo.",
@@ -28657,9 +28696,9 @@
       "ambiguousStream": "Esta organização tem mais do que um stream de traces e não conseguimos determinar em qual é executada esta consulta. Escolha um stream para carregar os respetivos chamadores e traces de exemplo.",
       "pickStream": "Escolha um stream de traces",
       "invalidStream": "Esse nome de stream de traces não é reconhecido, por isso não executámos a pesquisa.",
-      "firstSeen": "Apareceu pela primeira vez nesta lista às {time}",
+      "firstSeen": "Apareceu pela primeira vez {time}",
       "firstSeenHint": "O ponto mais antigo neste intervalo em que esta consulta foi pesada o suficiente para ser rastreada por conta própria.",
-      "lastSeen": "Apareceu pela última vez às {time}",
+      "lastSeen": "Apareceu pela última vez {time}",
       "lastSeenHint": "O ponto mais recente neste intervalo em que esta consulta foi pesada o suficiente para ser rastreada por conta própria. Pode ainda estar em execução agora — esta é a última vez que entrou na lista.",
       "errorsByCode": {
         "title": "Falhas por código de motivo",
@@ -28745,6 +28784,8 @@
         "noPlanForQuery": "Sem plano para esta consulta",
         "noPlanForQueryHint": "Estamos a capturar planos para esta base de dados — esta consulta simplesmente não tem um. Isto é normal para instruções que a base de dados não consegue explicar, como COMMIT, ROLLBACK e SHOW.",
         "planHash": "Plano",
+        "planLabel": "Plano {n}",
+        "capturedCount": "{count} plano capturado nesta janela. | {count} planos capturados nesta janela.",
         "firstSeen": "Primeira aparição",
         "lastSeen": "Visto pela última vez",
         "noTree": "Não foi possível ler o plano",
@@ -28928,8 +28969,8 @@
       "triageOrder": "ordenado por relevância de triagem",
       "sections": {
         "featured": "Métricas principais de integridade",
-        "postgresql": "Métricas do PostgreSQL",
-        "mysql": "Métricas do MySQL e MariaDB"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29024,7 +29065,8 @@
         "columnHints": {
           "took": "Tempo na base de dados do início ao fim da instrução, conforme medido pelo motor. Não é o que qualquer chamador experienciou — a espera de rede e de ligação não está incluída."
         }
-      }
+      },
+      "allInNamespace": "Todas as chamadas aqui são executadas em {namespace}."
     },
     "rowChips": {
       "new": "Novo nesta lista",
@@ -29045,7 +29087,12 @@
         "eventsHint": "Uma linha por deadlock, do mais recente para o mais antigo — use isto quando precisar de um momento específico."
       },
       "columns": {
-        "pair": "As duas consultas que entram em deadlock entre si",
+        "pair": "Par de consultas",
+        "pairHint": "As duas consultas que entram em deadlock entre si.",
+        "cause": "Causa",
+        "causeLine": "Causa: {cause}",
+        "allCause": "Todos os deadlocks aqui têm a mesma causa: {cause}.",
+        "allOnInstance": "Todos os deadlocks aqui ocorrem em {instance}.",
         "applications": "Aplicações",
         "objects": "Linhas em disputa",
         "lastSeen": "Último",
@@ -29071,9 +29118,11 @@
         "copy": "Copiar ambas as consultas"
       },
       "detail": {
+        "eventAt": "Deadlock em {time}",
         "nthOf": "{index} de {total}",
-        "earlier": "Anterior",
-        "later": "Posterior",
+        "spanLabel": "{count} deadlocks em {span}",
+        "earlier": "Deadlock anterior",
+        "later": "Deadlock posterior",
         "victim": "Cancelado pela base de dados",
         "survivor": "Autorizado a concluir",
         "pid": "pid {pid}",
@@ -29085,13 +29134,14 @@
         "waitingFor": "Estava à espera que {target} terminasse.",
         "waitingForRow": "Estava à espera que {target} terminasse — a outra sessão já tinha alterado a linha que queria.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "O que aconteceu, por ordem.",
+        "plainTitle": "O que aconteceu.",
         "plainBody": "{a} alterou uma linha e manteve-a. {b} alterou outra e manteve-a. Depois cada um tentou alterar a linha do outro, por isso nenhum conseguiu avançar. A base de dados desfez o impasse cancelando {victim} — essa aplicação recebeu um erro e toda a sua transação foi revertida.",
-        "fixTitle": "A correção está no seu código, não na base de dados.",
-        "fixBody": "Estas duas instruções alteram linhas de {object} por ordem inversa. Faça com que ambos os lados atualizem pela mesma ordem — primeiro o id mais baixo — e este par deixará de entrar em deadlock.",
+        "fixTitle": "Como corrigir.",
+        "fixBody": "Estas duas instruções acedem às linhas de {object} por ordem inversa. Faça com que ambos os lados atualizem pela mesma ordem, o id mais baixo primeiro, e este par deixa de poder entrar em deadlock.",
         "fixGeneric": "Ambos os lados detêm o que o outro quer. Faça com que cada transação obtenha estes bloqueios pela mesma ordem e este par deixará de entrar em deadlock.",
         "copyForSlack": "Copiar",
-        "oneSideLoses": "{app} é cancelado todas as vezes.",
+        "bothSidesLose": "{a} foi cancelada {x} vezes, {b} {y} vezes.",
+        "oneSideLoses": "{app} é cancelada sempre.",
         "copy": "Copiar SQL",
         "seeInTopQueries": "Ver em Principais consultas",
         "whichService": "Que serviço?",
@@ -29099,11 +29149,14 @@
         "partialBody": "O MySQL escreve cada lado de um deadlock como uma entrada de log separada. A entrada correspondente não chegou — pode estar fora desta janela, ou o log pode ter sido rodado entre as duas. O que é mostrado é real; a outra instrução simplesmente está em falta.",
         "copyHint": "Copia apenas a instrução deste lado.",
         "copySqlTooltip": "Copiar a instrução deste lado",
-        "copyForSlackHint": "Ambas as instruções, com que frequência este par entrou em deadlock e quando isto aconteceu pela última vez — escrito como uma mensagem que pode colar num canal ou ticket."
+        "copyForSlackHint": "Ambas as instruções, com que frequência este par entrou em deadlock e quando isto aconteceu pela última vez — escrito como uma mensagem que pode colar num canal ou ticket.",
+        "victimIs": "{side} foi cancelada."
       },
       "storm": {
-        "copyForSlack": "Copiar",
-        "biasWarning": "Espere que o separador Principais consultas pareça mais calmo do que a realidade neste momento. Uma consulta cancelada termina na mesma, mas as que estão na fila atrás destes bloqueios não terminaram — pelo que as contagens de chamadas aí são menores do que aquilo que os seus utilizadores estão a experienciar."
+        "short": "{count} deadlocks nesta janela, habitualmente nenhum.",
+        "truncated": "Só foi possível ler os primeiros {count}, pelo que o número real é superior.",
+        "biasWarning": "Espere que o separador Principais consultas pareça mais calmo do que a realidade neste momento. Uma consulta cancelada termina na mesma, mas as que estão na fila atrás destes bloqueios não terminaram — pelo que as contagens de chamadas aí são menores do que aquilo que os seus utilizadores estão a experienciar.",
+        "copyForSlack": "Copiar"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29193,11 +29246,15 @@
         "waiting": "A aguardar",
         "sessionQuery": "Sessão e o que está a executar",
         "application": "Aplicação",
-        "blocking": "A bloquear"
+        "blocking": "A bloquear",
+        "allOnInstance": "Todas as esperas aqui ocorrem em {instance}.",
+        "allInApp": "Todas as esperas aqui vêm de {app}.",
+        "waitingHint": "Vermelho: à espera há {red} ou mais. Âmbar: há {amber} ou mais. As barras são dimensionadas em função da espera mais longa apresentada."
       },
       "coverage": {
         "summary": "A espera mais longa é {longest}. Cada espera remonta a {roots} com um bloqueio aberto.",
-        "summaryCapped": "Mais sessões estavam à espera do que conseguimos ler de uma vez. Das que temos, a espera mais longa é {longest} e remontam a {roots} com um bloqueio aberto.",
+        "summaryCapped": "Dos que temos, a espera mais longa é {longest} e remontam a {roots} que mantêm um bloqueio aberto.",
+        "cappedShort": "Estavam mais sessões à espera do que foi possível ler.",
         "summaryOneRoot": "uma sessão",
         "summaryManyRoots": "{count} sessões",
         "checked": "Verificado a cada {interval} segundos; última verificação {time}.",
@@ -29217,7 +29274,10 @@
         "buffer": "que uma página de dados seja lida",
         "lock": "um lock"
       },
-      "deep": "{count} de profundidade",
+      "deep": "{count} à frente",
+      "deepHint": "À espera atrás de {count} outra sessão nesta cadeia. | À espera atrás de {count} outras sessões nesta cadeia.",
+      "lockType": "Tipo de bloqueio: {type}",
+      "blockerState": "Estado: {state}",
       "notWaiting": "sem espera",
       "longestWait": "Maior espera",
       "holdsTheLock": "Mantém o bloqueio que todos querem",
@@ -29326,6 +29386,8 @@
         "application": "Aplicação",
         "state": "Estado",
         "waitEvent": "A aguardar por",
+        "time": "Hora",
+        "timeHint": "As sessões em execução mostram há quanto tempo está a correr a sua consulta atual. As sessões inativas mostram quanto tempo demorou a sua última consulta.",
         "query": "Consulta",
         "blockedBy": "Bloqueado por"
       },
@@ -29336,12 +29398,19 @@
         "idleInTransaction": "Ocioso em transação"
       },
       "state": {
-        "unknown": "Estado não reportado"
+        "unknown": "Estado não reportado",
+        "active": "ativa"
       },
       "counts": {
         "capped": "Mais sessões foram amostradas do que conseguimos ler de uma vez. Estas são as {count} que temos.",
         "filtered": "A mostrar {count} de {total} sessões."
       },
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· aberta há {age}",
+      "timeRunning": "Em execução há {duration}",
+      "timeSnapshot": "Desde a amostra mais recente{age}. A atividade é uma série de instantâneos, pelo que isto não é contado em tempo real.",
+      "timeLast": "Inativa · a última demorou {duration}",
+      "allOnInstance": "Todas as sessões aqui são executadas em {instance}.",
       "healthy": {
         "title": "Nada está em execução agora",
         "description": "Amostrámos as tabelas de sessão das suas bases de dados e não encontrámos sessões ativas. Este é o normal saudável para uma base de dados inativa, não uma lacuna no que coletamos.",
@@ -29388,11 +29457,25 @@
             "noDetail": "As amostras de sessão vêm do seu coletor: ative db.server.query_sample na receita do coletor no host da base de dados — a página de configuração explica o passo a passo. O OpenObserve aceita este feed sempre que a monitorização da base de dados estiver ativa, pelo que a correção está do lado do coletor."
           }
         }
-      }
+      },
+      "pidUnknown": "desconhecido",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
       "connectionsOf": "{used} de {limit} ligações",
       "connectionsNoLimit": "{used} ligações",
+      "connectionsIssue": "{percent} ligações",
+      "connectionsInUse": "{percent} das ligações em uso",
+      "connectionsOfPercent": "{used} de {limit} ({percent})",
+      "rowConnections": "Ligações",
+      "rowCacheHit": "Acertos de cache",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Saudável",
+        "warningIssues": "Aviso · {count} problema | Aviso · {count} problemas",
+        "criticalIssues": "Crítico · {count} problema | Crítico · {count} problemas",
+        "notAssessed": "Não avaliado"
+      },
       "noLimitHint": "O recetor para este motor não publica um limite de ligações por si só, pelo que apenas a contagem é mostrada. A receita de limite de ligações do cartão de configuração (sqlquery/mysql_limits) coleta max_connections e transforma isto numa percentagem.",
       "trendLabel": "Ligações ao longo da janela selecionada",
       "cacheHit": "Acerto de cache {percent}",
@@ -29434,9 +29517,12 @@
       "checkRange": "Amplie o intervalo de tempo — a receita reporta uma vez a cada 60 segundos.",
       "columns": {
         "relation": "Tabela",
+        "allOnInstance": "Todas as tabelas aqui estão em {instance}.",
         "totalBytes": "Tamanho total",
         "heapBytes": "Tamanho do heap",
         "overheadBytes": "Índice + TOAST",
+        "overheadBytesHint": "Espaço utilizado pelos índices da tabela mais TOAST, onde o Postgres armazena valores grandes fora da linha.",
+        "deadTupPctHint": "Proporção de linhas mortas, estimada. Âmbar a partir de 10%, vermelho a partir de 20%, o ponto em que o Postgres planeia um vacuum.",
         "liveTuples": "Linhas ativas",
         "deadTuples": "Linhas mortas",
         "deadTupPct": "Bloat",
@@ -29477,7 +29563,16 @@
       "enginePartialTitle": "Algumas verificações não foram executadas",
       "enginePartialDescription": "A verificação de índice não utilizado precisa de um contador de scans de índice, que não é coletado para este motor, pelo que uma lista vazia aqui não significa que esteja tudo bem.",
       "allClearTitle": "Nenhum limite foi ultrapassado",
-      "allClearDescription": "Todas as verificações foram executadas e nenhuma ultrapassou o seu limite neste período."
+      "allClearDescription": "Todas as verificações foram executadas e nenhuma ultrapassou o seu limite neste período.",
+      "menuEmpty": "Sem recomendações neste momento.",
+      "menuEmptyTables": "Sem recomendações para estas tabelas.",
+      "menuEmptyBlocked": "Nenhuma sessão de bloqueio requer atenção."
+    },
+    "age": {
+      "seconds": "há {n}s",
+      "minutes": "há {n}m",
+      "hours": "há {n}h",
+      "days": "há {n}d"
     }
   },
   "oncall": {
