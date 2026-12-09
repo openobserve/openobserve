@@ -231,7 +231,6 @@ pub async fn set_creates_incident(
         config::meta::alerts::grouping::validate_multi_alert(
             &current.query_condition,
             &current.trigger_condition,
-            true,
         )
         .map_err(|e| LeaseError::BadRequest(AlertError::InvalidMultiAlert(e).to_string()))?;
     }
@@ -1110,7 +1109,7 @@ mod tests {
     }
 
     #[test]
-    fn a_per_group_alert_cannot_be_toggled_to_create_incidents() {
+    fn a_per_group_alert_failing_the_save_check_cannot_be_toggled_to_create_incidents() {
         RUNTIME.block_on(async {
             if !meta_store().await {
                 return;
@@ -1132,14 +1131,14 @@ mod tests {
                 multi_alert: true,
             });
             per_group.trigger_condition.operator = Operator::GreaterThanEquals;
-            per_group.trigger_condition.threshold = 1;
+            per_group.trigger_condition.threshold = 3;
             let conn = get_orm_client_rw().await;
             let alert = db::alerts::alert::create(conn, &org, "default", per_group, false)
                 .await
                 .unwrap();
             let id = alert.id.unwrap().to_string();
             let incidents_refused = AlertError::InvalidMultiAlert(
-                config::meta::alerts::grouping::MultiAlertError::IncidentsUnsupported,
+                config::meta::alerts::grouping::MultiAlertError::CountGateNotAnyGroup,
             )
             .to_string();
             for until_us in [None, Some(now_micros() + HOUR_US)] {

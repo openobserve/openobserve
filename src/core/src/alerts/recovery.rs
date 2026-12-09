@@ -156,7 +156,12 @@ async fn deliver_recovery(alert: &Alert, event: &RecoveryEvent, downtime_id: Opt
 
     // The links close even inside a window; a resolve it causes then pages and notifies nobody.
     #[cfg(feature = "enterprise")]
-    if let Err(e) = crate::alerts::incidents::resolve_alert_firing(event, !route.oncall).await {
+    if let Err(e) = crate::alerts::incidents::resolve_alert_firing(
+        event,
+        resolves_quietly(downtime_id.as_deref()),
+    )
+    .await
+    {
         log::error!(
             "[RECOVERY] incident consumer failed for {}: {e}",
             event.alert_id
@@ -284,6 +289,12 @@ async fn send_slack_recovered(alert: &Alert, event: &RecoveryEvent) {
             event.alert_id
         );
     }
+}
+
+/// Only a downtime quiets an incident resolve, so a group recovering on its own notifies.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn resolves_quietly(downtime_id: Option<&str>) -> bool {
+    downtime_id.is_some()
 }
 
 /// Correlated alerts: the incident owns the resolve because it sent the trigger.

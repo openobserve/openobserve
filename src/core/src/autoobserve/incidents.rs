@@ -1058,6 +1058,7 @@ mod tests {
             resolved_at: None,
             labels: None,
             severity: None,
+            group_key: None,
         }
     }
 

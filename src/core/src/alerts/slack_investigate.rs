@@ -804,6 +804,7 @@ mod tests {
                 episode_id: None,
                 episode_opened_at: None,
                 episode_incident_id: None,
+                episode_incident_at: None,
                 recovering_since: None,
                 firing_started_at: to.is_firing().then_some(at),
                 group_label_set: None,
@@ -1266,6 +1267,7 @@ mod tests {
                 resolved_at: Set(None),
                 labels: Set(None),
                 severity: Set(None),
+                group_key: Set(None),
             };
             alert_incident_alerts::Entity::insert(link)
                 .exec(infra::db::get_orm_client_rw().await)

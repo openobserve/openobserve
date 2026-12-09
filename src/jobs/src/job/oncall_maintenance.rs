@@ -287,6 +287,7 @@ async fn warn_about(
                 runbook_url: None,
                 investigation: vec![],
                 requested_by: None,
+                group_summary: None,
                 stage: o2_enterprise::enterprise::oncall::sender::OnCallStage::CoverageGap,
             },
             recipient: recipient.clone(),

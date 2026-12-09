@@ -122,6 +122,7 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             correlation_reason,
             labels,
             severity,
+            group_key,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Add alert to org_id={org_id} incident id={incident_id} alert={alert_id}",
@@ -133,11 +134,30 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
                 correlation_reason: &correlation_reason,
                 labels: labels.as_deref(),
                 severity: severity.as_deref(),
+                group_key: group_key.as_deref(),
             };
             let at = alert_fired_at;
-            let linked =
-                alert_incidents::add_labelled_alert_to_incident(&incident_id, &alert, at).await?;
-            if linked == alert_incidents::Linked::Separated {
+            let linked = match alert.group_key {
+                Some(group_key) => {
+                    match alert_incidents::add_group_alert_to_incident(&incident_id, &alert, at)
+                        .await?
+                    {
+                        alert_incidents::GroupLink::Linked(linked) => Some(linked),
+                        alert_incidents::GroupLink::OtherGroupHeld => {
+                            log::warn!(
+                                "[SUPER_CLUSTER:incidents] incident={incident_id} already holds \
+                                 another group of alert={alert_id}; group {group_key} not linked"
+                            );
+                            None
+                        }
+                    }
+                }
+                None => Some(
+                    alert_incidents::add_labelled_alert_to_incident(&incident_id, &alert, at)
+                        .await?,
+                ),
+            };
+            if linked == Some(alert_incidents::Linked::Separated) {
                 // The origin placed it before it saw the separation: it goes where the origin's
                 // copy of the move takes it, or stays where the origin put it.
                 let moved = alert_incidents::moved_out_to(&org_id, &incident_id, &alert_id).await?;
@@ -151,19 +171,21 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             alert_id,
             resolved_at,
             onset,
+            group_key,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Resolve alert org={org_id} incident={incident_id} alert={alert_id}"
             );
-            // An older node sends no onset, and then every open firing of the alert resolves.
-            let (id, alert) = (&incident_id, &alert_id);
-            alert_incidents::resolve_firings_fired_by(id, alert, onset, resolved_at).await?;
+            // An older node sends no onset or group, and then every open firing of the alert
+            // resolves.
+            let (id, alert, group) = (&incident_id, &alert_id, group_key.as_deref());
+            alert_incidents::resolve_firings_fired_by(id, alert, group, onset, resolved_at).await?;
             // Named before the origin saw the move: the firings recover where the move took them,
             // which resolves as the origin's copy of the move leaves it.
             if !alert_incidents::has_member(id, alert).await?
                 && let Some(moved) = alert_incidents::moved_out_to(&org_id, id, alert).await?
             {
-                alert_incidents::resolve_firings_fired_by(&moved, alert, onset, resolved_at)
+                alert_incidents::resolve_firings_fired_by(&moved, alert, group, onset, resolved_at)
                     .await?;
                 alert_incidents::resolve_if_recovered(&org_id, &moved, false).await?;
             }
@@ -254,6 +276,7 @@ mod tests {
             alert_id: "stream-silence-checkout".to_string(),
             resolved_at: RECOVERED,
             onset,
+            group_key: None,
         }
     }
 
@@ -342,7 +365,7 @@ mod tests {
             }
             if recovered {
                 let resolved =
-                    alert_incidents::resolve_alert_firings(&incident.id, "moved", RECOVERED);
+                    alert_incidents::resolve_alert_firings(&incident.id, "moved", None, RECOVERED);
                 resolved.await.unwrap();
             }
             let held_in = if moved_here {
@@ -381,6 +404,7 @@ mod tests {
                 correlation_reason: "t".to_string(),
                 labels: None,
                 severity: Some("P3".to_string()),
+                group_key: None,
             })
             .await;
             let recovery = process_msg(IncidentMessage::ResolveAlert {
@@ -389,6 +413,7 @@ mod tests {
                 alert_id: "moved".to_string(),
                 resolved_at: settled,
                 onset: Some(LATER),
+                group_key: None,
             })
             .await;
             let held = alert_incidents::find_incident_with_firing(&org, "moved", LATER);
@@ -443,5 +468,79 @@ mod tests {
             vec![(ONSET, Some(RECOVERED)), (LATER, Some(RECOVERED))],
             "without an onset every open firing of the alert resolves, as before"
         );
+    }
+
+    #[tokio::test]
+    async fn a_remote_group_resolve_closes_only_that_groups_firing() {
+        meta_store().await;
+        let incident = alert_incidents::create(
+            "demo-org",
+            "P2",
+            serde_json::json!({}),
+            "AlertId",
+            ONSET,
+            None,
+        )
+        .await
+        .unwrap();
+        for (group, fired_at) in [("host_name=web-1", ONSET), ("host_name=web-2", LATER)] {
+            process_msg(IncidentMessage::AddAlert {
+                org_id: "demo-org".to_string(),
+                incident_id: incident.id.clone(),
+                alert_id: "cpu-per-host".to_string(),
+                alert_name: "cpu".to_string(),
+                alert_fired_at: fired_at,
+                correlation_reason: "alert_id".to_string(),
+                labels: None,
+                severity: None,
+                group_key: Some(group.to_string()),
+            })
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            resolved_by_firing(&incident.id).await,
+            vec![(ONSET, None)],
+            "a second group of the same alert never joins the first group's incident"
+        );
+        process_msg(IncidentMessage::ResolveAlert {
+            org_id: "demo-org".to_string(),
+            incident_id: incident.id.clone(),
+            alert_id: "cpu-per-host".to_string(),
+            resolved_at: RECOVERED,
+            onset: None,
+            group_key: Some("host_name=web-2".to_string()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(resolved_by_firing(&incident.id).await, vec![(ONSET, None)]);
+        process_msg(IncidentMessage::ResolveAlert {
+            org_id: "demo-org".to_string(),
+            incident_id: incident.id.clone(),
+            alert_id: "cpu-per-host".to_string(),
+            resolved_at: RECOVERED,
+            onset: None,
+            group_key: Some("host_name=web-1".to_string()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            resolved_by_firing(&incident.id).await,
+            vec![(ONSET, Some(RECOVERED))]
+        );
+    }
+
+    #[test]
+    fn an_old_resolve_without_a_group_still_decodes() {
+        let old = serde_json::json!({"ResolveAlert": {
+            "org_id": "demo-org", "incident_id": "inc-1", "alert_id": "a", "resolved_at": 5
+        }});
+        let IncidentMessage::ResolveAlert {
+            group_key, onset, ..
+        } = serde_json::from_value(old).unwrap()
+        else {
+            panic!("an old ResolveAlert must decode as one");
+        };
+        assert_eq!((group_key, onset), (None, None));
     }
 }

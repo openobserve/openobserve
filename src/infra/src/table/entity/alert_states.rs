@@ -52,6 +52,8 @@ pub struct Model {
     pub episode_opened_at: Option<i64>,
     /// The incident that owned firing delivery. NULL = the alert path owns it.
     pub episode_incident_id: Option<String>,
+    /// Group rows only: when the send that set the incident link landed (µs); older replays lose.
+    pub episode_incident_at: Option<i64>,
     /// When the condition first cleared, while `keep_firing_for` holds the
     /// episode open. NULL = not in the hold.
     pub recovering_since: Option<i64>,

@@ -2793,6 +2793,7 @@ fn page_row(
     tag = "OnCall",
     operation_id = "GetOnCallResponse",
     summary = "Get a response record and its timeline",
+    description = "Returns the record (response), its timeline (events) and the groups a per-group alert's page follows: groups (at most 200 rows, open then muted then recovered, each with group_key, labels, state, incident_id, fired_at and recovered_at), groups_open, groups_muted and groups_total. A page that follows no groups returns an empty groups list and three zeros.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -2826,14 +2827,29 @@ pub async fn get_response(
                 return internal_error("get_response", &e);
             }
         };
-        match infra::table::oncall_responses::list_events(&response_id).await {
-            Ok(events) => MetaHttpResponse::json(serde_json::json!({
-                // Hoisted: "where is the runbook" must not depend on the alert still existing.
-                "response": with_page_details(&org_id, vec![record]).await.pop(),
-                "events": events,
-            })),
-            Err(e) => internal_error("get_response events", &e),
-        }
+        let events = match infra::table::oncall_responses::list_events(&response_id).await {
+            Ok(events) => events,
+            Err(e) => return internal_error("get_response events", &e),
+        };
+        let groups = match infra::table::oncall_response_groups::list_for_response(
+            &org_id,
+            &response_id,
+            config::meta::oncall::page_group::PAGE_GROUPS_RETURNED,
+        )
+        .await
+        {
+            Ok(groups) => groups,
+            Err(e) => return internal_error("get_response groups", &e),
+        };
+        MetaHttpResponse::json(serde_json::json!({
+            // Hoisted: "where is the runbook" must not depend on the alert still existing.
+            "response": with_page_details(&org_id, vec![record]).await.pop(),
+            "events": events,
+            "groups": groups.groups,
+            "groups_open": groups.groups_open,
+            "groups_muted": groups.groups_muted,
+            "groups_total": groups.groups_total,
+        }))
     }
     #[cfg(not(feature = "enterprise"))]
     {

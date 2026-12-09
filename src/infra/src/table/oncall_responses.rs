@@ -19,14 +19,16 @@ use config::{
     ider,
     meta::oncall::{
         Channel, ResolutionCause, ResponderRole, Response, ResponseEvent, ResponseEventKind,
-        ResponseState, SubjectRef, SubjectType, response::FIRST_LADDER_RUN,
+        ResponseState, SubjectRef, SubjectType,
+        page_group::{self, PageGroup},
+        response::FIRST_LADDER_RUN,
     },
     utils::time::now_micros,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Select, Set,
-    sea_query::{Expr, ExprTrait, SimpleExpr},
+    QueryFilter, QueryOrder, QuerySelect, Select, Set, TransactionTrait, UpdateMany,
+    sea_query::{Expr, ExprTrait, LockType, SimpleExpr},
 };
 
 use super::entity::{oncall_response_events, oncall_responses};
@@ -61,6 +63,21 @@ impl TeamPage {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Provenance<'a> {
     pub origin_response_id: Option<&'a str>,
+}
+
+/// What one close did: whether this call closed the page, and the group rows it ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub response: Response,
+    pub closed_now: bool,
+    pub ended_groups: Vec<PageGroup>,
+}
+
+/// A skipped sync must not publish its uncommitted rows.
+#[derive(Default)]
+pub struct SyncedGroupRows {
+    pub written: bool,
+    pub recovery: Option<ResponseEvent>,
 }
 
 /// A [TeamPage]'s columns, in the order `into_tuple` reads them.
@@ -239,6 +256,20 @@ pub(super) fn templates_json(event: &ResponseEvent) -> Option<String> {
         .flatten()
 }
 
+/// Closes an open page; a page that already closed matches nothing, so `closed_at` never moves.
+fn close_query(org_id: &str, id: &str, now: i64) -> UpdateMany<oncall_responses::Entity> {
+    oncall_responses::Entity::update_many()
+        .col_expr(oncall_responses::Column::UpdatedAt, next_revision(now))
+        .col_expr(
+            oncall_responses::Column::State,
+            Expr::value(ResponseState::Resolved.to_i32()),
+        )
+        .col_expr(oncall_responses::Column::ClosedAt, Expr::value(now))
+        .filter(oncall_responses::Column::Id.eq(id))
+        .filter(oncall_responses::Column::OrgId.eq(org_id))
+        .filter(oncall_responses::Column::ClosedAt.is_null())
+}
+
 /// Opens a record for one firing.
 ///
 /// The unique index on `(org_id, subject_type, subject_id)` makes this safe to
@@ -312,10 +343,18 @@ pub async fn open_or_get(
 }
 
 pub async fn get(org_id: &str, id: &str) -> Result<Option<Response>, errors::Error> {
-    let client = get_orm_client_rw().await;
+    get_in(get_orm_client_rw().await, org_id, id).await
+}
+
+/// [`get`] against a caller-supplied connection.
+pub(crate) async fn get_in<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Response>, errors::Error> {
     Ok(oncall_responses::Entity::find_by_id(id)
         .filter(oncall_responses::Column::OrgId.eq(org_id))
-        .one(client)
+        .one(db)
         .await?
         .and_then(to_response))
 }
@@ -1329,6 +1368,62 @@ pub async fn is_escalating(org_id: &str, id: &str) -> Result<bool, errors::Error
         .is_some_and(|r| r.is_escalating()))
 }
 
+/// Freezes a page's rows once their recovery obligation has been recorded atomically. [strong]
+pub async fn sync_group_rows(
+    org_id: &str,
+    id: &str,
+    rows: &[PageGroup],
+    at: i64,
+    actor: &str,
+) -> Result<SyncedGroupRows, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let Some(response) = oncall_responses::Entity::find_by_id(id)
+        .filter(oncall_responses::Column::OrgId.eq(org_id))
+        .lock(LockType::Update)
+        .one(&txn)
+        .await?
+        .and_then(to_response)
+    else {
+        return Ok(SyncedGroupRows::default());
+    };
+    let recovery = oncall_response_events::Entity::find()
+        .filter(oncall_response_events::Column::ResponseId.eq(id))
+        .filter(oncall_response_events::Column::Kind.eq(ResponseEventKind::Recovery.to_i32()))
+        .filter(oncall_response_events::Column::Actor.eq(actor))
+        .one(&txn)
+        .await?;
+    if response.state.is_terminal() || recovery.is_some() {
+        txn.commit().await?;
+        return Ok(SyncedGroupRows::default());
+    }
+    super::oncall_response_groups::upsert_with(&txn, rows).await?;
+    let counts = super::oncall_response_groups::list_for_response_with(&txn, org_id, id, 0).await?;
+    let marker = if response.subject.subject_type == SubjectType::Alert
+        && response.incident_id.is_none()
+        && response.responder_role == ResponderRole::Owner
+        && !response.state.is_terminal()
+        && counts.groups_total > 0
+        && counts.groups_open == 0
+    {
+        let close = if counts.groups_muted > 0 {
+            page_group::PageClose::Muted(counts.groups_muted)
+        } else {
+            page_group::PageClose::EveryGroupRecovered
+        };
+        let reason = page_group::close_reason(&close).expect("no firing groups");
+        let marker = ResponseEvent::new(ResponseEventKind::Recovery, at, actor, reason);
+        add_event_in(&txn, id, &marker).await?;
+        Some(marker)
+    } else {
+        None
+    };
+    txn.commit().await?;
+    Ok(SyncedGroupRows {
+        written: true,
+        recovery: marker,
+    })
+}
+
 /// Resolves a record. Idempotent — a second resolve keeps the first time.
 pub async fn resolve(
     org_id: &str,
@@ -1366,6 +1461,58 @@ pub async fn resolve(
     save(org_id, id, columns).await
 }
 
+/// [`resolve`] in one transaction that knows whether it closed the page; `end_groups` ends its
+/// rows.
+pub async fn resolve_once(
+    org_id: &str,
+    id: &str,
+    cause: Option<ResolutionCause>,
+    cause_note: Option<&str>,
+    end_groups: bool,
+) -> Result<Option<Resolved>, errors::Error> {
+    let db = get_orm_client_rw().await;
+    resolve_once_in(db, org_id, id, cause, cause_note, end_groups).await
+}
+
+/// [`resolve_once`] against a caller-supplied connection.
+pub(crate) async fn resolve_once_in<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    org_id: &str,
+    id: &str,
+    cause: Option<ResolutionCause>,
+    cause_note: Option<&str>,
+    end_groups: bool,
+) -> Result<Option<Resolved>, errors::Error> {
+    let txn = db.begin().await?;
+    let note = cause_note.map(str::trim).filter(|n| !n.is_empty());
+    let now = now_micros();
+    let mut close = close_query(org_id, id, now);
+    for (column, value) in cause_columns(cause, note) {
+        close = close.col_expr(column, value);
+    }
+    let closed_now = close.exec(&txn).await?.rows_affected > 0;
+    let mut ended_groups = Vec::new();
+    if closed_now && end_groups {
+        ended_groups = super::oncall_response_groups::end_at_close_with(&txn, id, now).await?;
+    } else if !closed_now && (cause.is_some() || note.is_some()) {
+        // A later resolve may still record the cause, but never moves `closed_at`.
+        let mut later = oncall_responses::Entity::update_many()
+            .col_expr(oncall_responses::Column::UpdatedAt, next_revision(now))
+            .filter(oncall_responses::Column::Id.eq(id))
+            .filter(oncall_responses::Column::OrgId.eq(org_id));
+        for (column, value) in cause_columns(cause, note) {
+            later = later.col_expr(column, value);
+        }
+        later.exec(&txn).await?;
+    }
+    txn.commit().await?;
+    Ok(get_in(db, org_id, id).await?.map(|response| Resolved {
+        response,
+        closed_now,
+        ended_groups,
+    }))
+}
+
 /// The cause and its note, each written only when the caller supplied one — a
 /// resolve that says nothing about the cause must not erase one recorded
 /// earlier.
@@ -1383,7 +1530,8 @@ fn cause_columns(
     columns
 }
 
-/// [add_event] and, with a `close` note, the close, only while the incident is in `episode`.
+/// [add_event] and, with a `close` note, the close and its group rows' end, only while the
+/// incident is in `episode`.
 pub async fn recover_in_episode(
     org_id: &str,
     id: &str,
@@ -1391,33 +1539,42 @@ pub async fn recover_in_episode(
     close: Option<&str>,
     incident_id: &str,
     episode: &super::alert_incidents::Episode,
-) -> Result<Option<(Response, bool)>, errors::Error> {
+) -> Result<Option<Resolved>, errors::Error> {
     let db = get_orm_client_rw().await;
     let held = super::alert_incidents::hold_episode(db, org_id, incident_id, episode).await?;
     let Some(txn) = held else {
         return Ok(None);
     };
-    add_event_in(&txn, id, event).await?;
+    let recorded = oncall_response_events::Entity::find()
+        .filter(oncall_response_events::Column::ResponseId.eq(id))
+        .filter(oncall_response_events::Column::Kind.eq(event.kind.to_i32()))
+        .filter(oncall_response_events::Column::Actor.eq(event.actor.clone()))
+        .filter(oncall_response_events::Column::At.eq(event.at))
+        .filter(oncall_response_events::Column::Body.eq(event.body.clone()))
+        .one(&txn)
+        .await?;
+    if recorded.is_none() {
+        add_event_in(&txn, id, event).await?;
+    }
     let mut closed = false;
+    let mut ended_groups = Vec::new();
     if let Some(note) = close {
         let now = now_micros();
-        let mut query = oncall_responses::Entity::update_many()
-            .col_expr(oncall_responses::Column::UpdatedAt, next_revision(now))
-            .col_expr(
-                oncall_responses::Column::State,
-                Expr::value(ResponseState::Resolved.to_i32()),
-            )
-            .col_expr(oncall_responses::Column::ClosedAt, Expr::value(now))
-            .filter(oncall_responses::Column::Id.eq(id))
-            .filter(oncall_responses::Column::OrgId.eq(org_id))
-            .filter(oncall_responses::Column::ClosedAt.is_null());
+        let mut query = close_query(org_id, id, now);
         for (column, value) in cause_columns(None, Some(note.trim())) {
             query = query.col_expr(column, value);
         }
         closed = query.exec(&txn).await?.rows_affected > 0;
+        if closed {
+            ended_groups = super::oncall_response_groups::end_at_close_with(&txn, id, now).await?;
+        }
     }
     txn.commit().await?;
-    Ok(get(org_id, id).await?.map(|page| (page, closed)))
+    Ok(get(org_id, id).await?.map(|response| Resolved {
+        response,
+        closed_now: closed,
+        ended_groups,
+    }))
 }
 
 pub async fn attach_incident(
@@ -1686,6 +1843,7 @@ pub async fn prune_events(cutoff: i64, max_records: u64) -> Result<(u64, u64), e
         return Ok((0, 0));
     }
     let records = ids.len() as u64;
+    super::oncall_response_groups::delete_for_responses(&ids).await?;
     let deleted = oncall_response_events::Entity::delete_many()
         .filter(oncall_response_events::Column::ResponseId.is_in(ids))
         .exec(client)
@@ -2310,6 +2468,144 @@ mod tests {
             exhausted_at: None,
             requested_by: None,
             updated_at: 1_000,
+        }
+    }
+
+    async fn close_backends() -> Vec<(&'static str, sea_orm::DatabaseConnection)> {
+        use sea_orm::{Database, Schema};
+
+        use crate::table::entity::oncall_response_groups;
+
+        let mut out = Vec::new();
+        let dsn = std::env::var("ZO_META_POSTGRES_DSN").unwrap_or_default();
+        if !dsn.trim().is_empty() {
+            let schema = format!("org_test_{}", ider::generate().to_ascii_lowercase());
+            let admin = Database::connect(&dsn).await.unwrap();
+            admin
+                .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
+                .await
+                .unwrap();
+            let mut options = sea_orm::ConnectOptions::new(dsn);
+            options.max_connections(1).set_schema_search_path(schema);
+            out.push(("postgres", Database::connect(options).await.unwrap()));
+        }
+        out.push((
+            "sqlite",
+            Database::connect("sqlite::memory:").await.unwrap(),
+        ));
+        for (_, db) in &out {
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for stmt in [
+                schema.create_table_from_entity(oncall_responses::Entity),
+                schema.create_table_from_entity(oncall_response_groups::Entity),
+            ] {
+                db.execute(backend.build(&stmt)).await.unwrap();
+            }
+        }
+        out
+    }
+
+    /// Only the call that closes a page ends its rows, in the close; later calls add only a cause.
+    #[tokio::test]
+    async fn a_close_ends_its_group_rows_once_and_a_later_resolve_only_adds_the_cause() {
+        use config::meta::oncall::page_group::{PageGroup, PageGroupState};
+
+        let group = |response: &str, key: &str, state: PageGroupState| PageGroup {
+            org_id: "default".into(),
+            response_id: response.into(),
+            alert_id: "a1".into(),
+            group_key: key.into(),
+            labels: vec![],
+            incident_id: None,
+            state,
+            fired_at: 1,
+            recovered_at: None,
+            updated_at: 1,
+        };
+        let cause = Some(ResolutionCause::NoisyThreshold);
+        // (page, end_groups, cause, closes now, rows ended)
+        type Step<'a> = (
+            &'a str,
+            bool,
+            Option<ResolutionCause>,
+            bool,
+            &'a [(&'a str, PageGroupState)],
+        );
+        let steps: [Step<'_>; 4] = [
+            ("resp_2", false, None, true, &[]),
+            (
+                "resp_1",
+                true,
+                None,
+                true,
+                &[
+                    ("web-1", PageGroupState::Recovered),
+                    ("web-2", PageGroupState::MutedAtClose),
+                ],
+            ),
+            ("resp_1", true, None, false, &[]),
+            ("resp_1", true, cause, false, &[]),
+        ];
+        for (name, db) in close_backends().await {
+            for id in ["resp_1", "resp_2"] {
+                oncall_responses::ActiveModel::from(oncall_responses::Model {
+                    id: id.into(),
+                    ..model()
+                })
+                .insert(&db)
+                .await
+                .unwrap();
+            }
+            super::super::oncall_response_groups::upsert_with(
+                &db,
+                &[
+                    group("resp_1", "web-1", PageGroupState::Open),
+                    group("resp_1", "web-2", PageGroupState::Muted),
+                    group("resp_2", "web-3", PageGroupState::Open),
+                ],
+            )
+            .await
+            .unwrap();
+            let mut first_close = std::collections::HashMap::new();
+            for (step, (id, end_groups, cause, closes, want)) in steps.iter().enumerate() {
+                let done = resolve_once_in(&db, "default", id, *cause, None, *end_groups)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut ended: Vec<_> = done
+                    .ended_groups
+                    .iter()
+                    .map(|g| (g.group_key.as_str(), g.state))
+                    .collect();
+                ended.sort_by_key(|(key, _)| *key);
+                assert_eq!(done.closed_now, *closes, "{name} step {step}");
+                assert_eq!(ended, want.to_vec(), "{name} step {step}");
+                let closed_at = done.response.closed_at.unwrap();
+                assert_eq!(
+                    *first_close.entry(*id).or_insert(closed_at),
+                    closed_at,
+                    "{name} step {step}: closed_at never moves"
+                );
+            }
+            let closed = get_in(&db, "default", "resp_1").await.unwrap().unwrap();
+            assert_eq!(closed.cause, cause, "{name}");
+            let kept = super::super::oncall_response_groups::list_for_response_with(
+                &db, "default", "resp_2", 200,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                kept.groups_open, 1,
+                "{name}: end_groups false leaves rows tracking"
+            );
+            assert_eq!(
+                resolve_once_in(&db, "default", "absent", None, None, true)
+                    .await
+                    .unwrap(),
+                None,
+                "{name}"
+            );
         }
     }
 

@@ -650,7 +650,6 @@ mod tests {
                 crate::meta::alerts::grouping::validate_multi_alert(
                     &alert.query_condition,
                     &alert.trigger_condition,
-                    false,
                 )
                 .is_ok(),
                 threshold != 2,

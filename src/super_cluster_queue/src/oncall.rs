@@ -237,6 +237,13 @@ pub(crate) async fn process_msg(msg: OncallMessage, payload: &[u8]) -> Result<()
             log::debug!("[SUPER_CLUSTER:oncall] Delete telephony account org={org_id}");
             table::org_telephony::delete(&org_id).await?;
         }
+        OncallMessage::ResponseGroupsPut { rows } => {
+            log::debug!(
+                "[SUPER_CLUSTER:oncall] Put {} page group row(s)",
+                rows.len()
+            );
+            table::oncall_response_groups::put_snapshot(&rows).await?;
+        }
     }
     Ok(())
 }
@@ -448,5 +455,52 @@ mod tests {
         process(oncall_msg(&key, &delete)).await.unwrap();
 
         assert!(table::org_telephony::get(&org).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn replicated_page_groups_apply_once_and_never_go_back() {
+        use config::meta::oncall::page_group::{PageGroup, PageGroupLabel, PageGroupState};
+
+        meta_store().await;
+        let response = format!("resp_{}", config::ider::uuid());
+        let row = |state, updated_at| PageGroup {
+            org_id: "default".to_string(),
+            response_id: response.clone(),
+            alert_id: "a1".to_string(),
+            group_key: "host_name=web-1".to_string(),
+            labels: vec![PageGroupLabel {
+                name: "host_name".to_string(),
+                value: "web-1".to_string(),
+            }],
+            incident_id: None,
+            state,
+            fired_at: 1,
+            recovered_at: None,
+            updated_at,
+        };
+        let put = |rows: Vec<PageGroup>| OncallMessage::ResponseGroupsPut { rows };
+        process_msg(put(vec![row(PageGroupState::Recovered, 20)]), &[])
+            .await
+            .unwrap();
+        process_msg(put(vec![row(PageGroupState::Recovered, 20)]), &[])
+            .await
+            .unwrap();
+        process_msg(put(vec![row(PageGroupState::Open, 10)]), &[])
+            .await
+            .unwrap();
+        let list = table::oncall_response_groups::list_for_response("default", &response, 200)
+            .await
+            .unwrap();
+        assert_eq!(list.groups_total, 1);
+        assert_eq!(list.groups_open, 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_groups_put_an_older_build_cannot_decode_is_acknowledged() {
+        let msg = oncall_msg(
+            "/oncall/org1/responses/r1/groups",
+            r#"{"ResponseGroupsPutV2":{"rows":[]}}"#,
+        );
+        assert!(process(msg).await.is_ok());
     }
 }

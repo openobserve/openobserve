@@ -19,6 +19,7 @@ pub mod agent;
 pub mod chat;
 pub mod confidence;
 pub mod contact;
+pub mod page_group;
 pub mod policy;
 pub mod preset;
 pub mod rca;

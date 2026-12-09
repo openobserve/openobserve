@@ -123,6 +123,9 @@ pub struct AlertState {
     /// whoever sent the trigger. `None` = the alert path owns it.
     #[serde(default)]
     pub episode_incident_id: Option<String>,
+    /// Group rows only: when the send that set the incident link landed (µs); older replays lose.
+    #[serde(default)]
+    pub episode_incident_at: Option<i64>,
     /// When the condition first cleared, while `keep_firing_for` holds the
     /// episode open. `None` = not in the hold.
     #[serde(default)]
@@ -158,6 +161,7 @@ impl AlertState {
             episode_id: None,
             episode_opened_at: None,
             episode_incident_id: None,
+            episode_incident_at: None,
             recovering_since: None,
             firing_started_at: None,
             group_label_set: None,
@@ -452,6 +456,7 @@ pub fn apply_outcome(
         episode_id: prev.and_then(|p| p.episode_id.clone()),
         episode_opened_at: prev.and_then(|p| p.episode_opened_at),
         episode_incident_id: prev.and_then(|p| p.episode_incident_id.clone()),
+        episode_incident_at: prev.and_then(|p| p.episode_incident_at),
         recovering_since: prev.and_then(|p| p.recovering_since),
         firing_started_at: firing_started_at_after(prev, &outcome, level_computed, at),
         group_label_set: prev.and_then(|p| p.group_label_set.clone()),
@@ -523,6 +528,7 @@ mod tests {
             episode_id: None,
             episode_opened_at: None,
             episode_incident_id: None,
+            episode_incident_at: None,
             recovering_since: None,
             firing_started_at: None,
             group_label_set: None,
@@ -789,6 +795,7 @@ mod tests {
             episode_id: None,
             episode_opened_at: None,
             episode_incident_id: None,
+            episode_incident_at: None,
             recovering_since: None,
             firing_started_at: None,
             group_label_set: None,
@@ -838,6 +845,7 @@ mod tests {
                 episode_id: None,
                 episode_opened_at: None,
                 episode_incident_id: None,
+                episode_incident_at: None,
                 recovering_since: None,
                 firing_started_at: None,
                 group_label_set: None,

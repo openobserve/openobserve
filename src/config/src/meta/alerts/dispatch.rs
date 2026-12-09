@@ -779,6 +779,7 @@ mod tests {
             episode_id: None,
             episode_opened_at: None,
             episode_incident_id: None,
+            episode_incident_at: None,
             recovering_since: None,
             firing_started_at: None,
             group_label_set: None,

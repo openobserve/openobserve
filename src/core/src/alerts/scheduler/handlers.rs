@@ -558,6 +558,9 @@ struct GroupDispatchOutcome {
     acked_by: Option<String>,
     /// Some group was withheld because it repeated its last delivery.
     repeated: bool,
+    /// What the evaluation tail needs from the group correlations.
+    #[cfg(feature = "enterprise")]
+    facts: GroupEvalFacts,
 }
 
 impl GroupDispatchOutcome {
@@ -607,6 +610,50 @@ impl GroupDispatchOutcome {
             None
         }
     }
+}
+
+/// The group correlations of one evaluation, handed to its tail.
+#[cfg(feature = "enterprise")]
+#[derive(Default)]
+struct GroupEvalFacts {
+    correlated: std::collections::HashSet<String>,
+    new_incidents: Vec<String>,
+    joined_new_type: Vec<String>,
+    cap_exceeded: bool,
+}
+
+/// The one RCA run a per-group evaluation starts, if any.
+#[cfg(feature = "enterprise")]
+#[derive(Debug, PartialEq)]
+enum GroupRca {
+    /// A page opened: the alert run, carrying the first new incident.
+    Page(Option<String>),
+    NewIncident(String),
+    NewAlertType(String),
+    None,
+}
+
+#[cfg(feature = "enterprise")]
+impl GroupRca {
+    fn choose(paged: bool, facts: &GroupEvalFacts) -> Self {
+        let first_new = facts.new_incidents.first().cloned();
+        if paged {
+            return Self::Page(first_new);
+        }
+        match (first_new, facts.joined_new_type.first()) {
+            (Some(id), _) => Self::NewIncident(id),
+            (None, Some(id)) => Self::NewAlertType(id.clone()),
+            (None, None) => Self::None,
+        }
+    }
+}
+
+/// One group's firing delivered through its own incident.
+#[cfg(feature = "enterprise")]
+struct GroupIncidentDelivery {
+    incident_id: String,
+    notify_error: Option<String>,
+    attempted: bool,
 }
 
 /// Per-group notification dispatch (§5.5 MN-1..MN-8) — the OSS tail.
@@ -686,6 +733,8 @@ async fn dispatch_per_group(
             downtime_id: None,
             acked_by: None,
             repeated: false,
+            #[cfg(feature = "enterprise")]
+            facts: GroupEvalFacts::default(),
         });
     };
 
@@ -706,6 +755,8 @@ async fn dispatch_per_group(
                 downtime_id: None,
                 acked_by: None,
                 repeated: false,
+                #[cfg(feature = "enterprise")]
+                facts: GroupEvalFacts::default(),
             });
         }
     };
@@ -798,8 +849,14 @@ async fn dispatch_per_group(
         downtime_suppressed += 1;
         downtime_id.get_or_insert(downtime.id.clone());
     }
+    // An incident is its own target, so a correlating alert dispatches without destinations.
+    let correlating = correlates_per_group(alert);
+    #[cfg(feature = "enterprise")]
+    let mut scratch = crate::alerts::incidents::GroupEvalScratch::default();
+    #[cfg(feature = "enterprise")]
+    let mut facts = GroupEvalFacts::default();
     // Groups with nowhere to send open no silence window for a later destination to inherit.
-    let (items, undelivered): (&[_], _) = if has_delivery_target(alert) {
+    let (items, undelivered): (&[_], _) = if has_delivery_target(alert) || correlating {
         (
             &plan.items,
             plan.undelivered_notes(classification, max_sends),
@@ -828,16 +885,46 @@ async fn dispatch_per_group(
             errors.push(format!("group {}: {err_msg}", item.group_key));
             failed += 1;
             let record = infra::table::alert_states::DeliveryOutcome::Failed { at: now_micros() };
-            record_group_delivery(alert, &alert_id, trace_id, item, record, None).await;
+            record_group_delivery(alert, &alert_id, trace_id, item, record, None, None).await;
             continue;
         }
         // Chosen before the send: a resolve only closes a ticket opened under the key it quotes.
-        let episode_key = (alert.notify_on_recovery || alert.suppresses_repeats()).then(|| {
-            states
-                .get(&item.group_key)
-                .and_then(|state| state.episode_id.clone())
-                .unwrap_or_else(config::ider::ksuid)
-        });
+        // A correlating group always mints, or no recovery event would resolve its incident.
+        let episode_key = (alert.notify_on_recovery || alert.suppresses_repeats() || correlating)
+            .then(|| {
+                states
+                    .get(&item.group_key)
+                    .and_then(|state| state.episode_id.clone())
+                    .unwrap_or_else(config::ider::ksuid)
+            });
+        #[cfg(feature = "enterprise")]
+        if correlating
+            && let Some(sent) = deliver_group_via_incident(
+                alert,
+                trace_id,
+                item,
+                rows_end_time,
+                start_time,
+                triggered_at,
+                &mut scratch,
+            )
+            .await
+        {
+            // Only a correlated group refreshed its incident; a fallback send stays in the touch.
+            facts.correlated.insert(item.group_key.clone());
+            attempted |= sent.attempted;
+            if let Some(err) = sent.notify_error {
+                errors.push(format!("group {}: {err}", item.group_key));
+            }
+            delivered += 1;
+            let record = infra::table::alert_states::DeliveryOutcome::Delivered {
+                silence_minutes: alert.trigger_condition.silence,
+                at: now_micros(),
+            };
+            let (mint, incident) = (episode_key.as_deref(), Some(sent.incident_id.as_str()));
+            record_group_delivery(alert, &alert_id, trace_id, item, record, mint, incident).await;
+            continue;
+        }
         // The group's OWN row, level and value — never the worst group's
         // (MN-3). One send per group is what makes host-a and host-b page
         // independently.
@@ -912,7 +999,13 @@ async fn dispatch_per_group(
         };
 
         let mint = episode_key.as_deref().filter(|_| ok);
-        record_group_delivery(alert, &alert_id, trace_id, item, record, mint).await;
+        record_group_delivery(alert, &alert_id, trace_id, item, record, mint, None).await;
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        scratch.spawn_enrichments();
+        facts.new_incidents = std::mem::take(&mut scratch.new_incidents);
+        facts.joined_new_type = std::mem::take(&mut scratch.joined_new_type);
     }
     crate::alerts::recovery::dispatch_group_recoveries(alert, recoveries).await;
 
@@ -936,6 +1029,8 @@ async fn dispatch_per_group(
         downtime_id,
         acked_by,
         repeated: plan.repeats > 0,
+        #[cfg(feature = "enterprise")]
+        facts,
     })
 }
 
@@ -947,6 +1042,7 @@ async fn record_group_delivery(
     item: &config::meta::alerts::dispatch::DispatchItem,
     record: infra::table::alert_states::DeliveryOutcome,
     mint: Option<&str>,
+    incident_id: Option<&str>,
 ) {
     let group_key = &item.group_key;
     match db::alerts::alert_states::advance_delivery_state(
@@ -955,6 +1051,7 @@ async fn record_group_delivery(
         item.episode,
         record,
         mint,
+        incident_id,
     )
     .await
     {
@@ -996,6 +1093,303 @@ async fn group_downtime_map(
     _rows: &[config::utils::json::Map<String, config::utils::json::Value>],
 ) -> HashMap<String, config::meta::downtimes::ActiveDowntime> {
     HashMap::new()
+}
+
+/// Each due group of a per-group alert correlates into its own incident.
+#[cfg(feature = "enterprise")]
+fn correlates_per_group(alert: &config::meta::alerts::alert::Alert) -> bool {
+    alert.query_condition.multi_alert_enabled()
+        && alert.creates_incident
+        && crate::alerts::incidents::incidents_enabled()
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn correlates_per_group(_alert: &config::meta::alerts::alert::Alert) -> bool {
+    false
+}
+
+/// One sync per evaluation owns the team pages of a per-group alert, incidents on or off.
+#[cfg(feature = "enterprise")]
+fn syncs_page_groups(alert: &config::meta::alerts::alert::Alert) -> bool {
+    alert.query_condition.multi_alert_enabled()
+        && alert.id.is_some()
+        && o2_enterprise::enterprise::oncall::is_enabled()
+}
+
+#[cfg(not(feature = "enterprise"))]
+#[allow(dead_code)]
+fn syncs_page_groups(_alert: &config::meta::alerts::alert::Alert) -> bool {
+    false
+}
+
+/// One group's firing through its own incident; `None` sends that group directly instead.
+#[cfg(feature = "enterprise")]
+async fn deliver_group_via_incident(
+    alert: &config::meta::alerts::alert::Alert,
+    trace_id: &str,
+    item: &config::meta::alerts::dispatch::DispatchItem,
+    rows_end_time: i64,
+    start_time: Option<i64>,
+    triggered_at: i64,
+    scratch: &mut crate::alerts::incidents::GroupEvalScratch,
+) -> Option<GroupIncidentDelivery> {
+    let rendered = config::meta::alerts::grouping::render_labels(&item.labels);
+    let group = crate::alerts::incidents::GroupSubject {
+        key: &item.group_key,
+        labels: &item.labels,
+        rendered: &rendered,
+    };
+    let value = (!alert.query_condition.promql_rule_mode).then_some(item.actual_value);
+    let correlated = match crate::alerts::incidents::correlate_group_to_incident(
+        alert,
+        group,
+        &item.row,
+        triggered_at,
+        Some(item.level),
+        value,
+        scratch,
+    )
+    .await
+    {
+        Ok(Some(correlated)) => correlated,
+        Ok(None) => return None,
+        Err(e) => {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] group {} correlation failed, sending it \
+                 directly: {e}",
+                item.group_key
+            );
+            return None;
+        }
+    };
+    let mut notify_error = correlated.notify_error;
+    let mut attempted = correlated.notify_attempted;
+    // The incident sent to the destinations; only the workflows are left to dispatch.
+    if !alert.workflows.is_empty() {
+        let sent = alert
+            .send_notification(
+                trace_id,
+                std::slice::from_ref(&item.row),
+                rows_end_time,
+                start_time,
+                triggered_at,
+                Some(item.level),
+                value,
+                Some(&item.labels),
+                alert.destinations_for_level(Some(item.level)),
+                None,
+            )
+            .await;
+        attempted |= send_attempted(&sent);
+        let err = match sent {
+            Ok(outcome) => Some(outcome.error_message.trim().to_owned()).filter(|e| !e.is_empty()),
+            Err(e) => Some(e.to_string()),
+        };
+        notify_error = match (notify_error, err) {
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+            (a, b) => a.or(b),
+        };
+    }
+    Some(GroupIncidentDelivery {
+        incident_id: correlated.outcome.incident_id().to_string(),
+        notify_error,
+        attempted,
+    })
+}
+
+/// The tail of one completed evaluation of a per-group alert: freshness, the page sync, one RCA.
+#[cfg(feature = "enterprise")]
+async fn finish_group_evaluation(
+    trace_id: &str,
+    alert: &config::meta::alerts::alert::Alert,
+    folder_id: &str,
+    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
+    facts: GroupEvalFacts,
+    at: i64,
+) {
+    let Some(alert_id) = alert.id.as_ref().map(|id| id.to_string()) else {
+        return;
+    };
+    let states = match infra::table::alert_states::list_groups(&alert_id).await {
+        Ok(states) => states,
+        Err(e) => {
+            log::error!("[SCHEDULER trace_id {trace_id}] group tail: state read failed: {e}");
+            return;
+        }
+    };
+    if correlates_per_group(alert) {
+        keep_group_incidents_fresh(&states, &facts.correlated, at).await;
+    }
+    let opened = if syncs_page_groups(alert) {
+        sync_page_groups(
+            trace_id,
+            alert,
+            folder_id,
+            rows,
+            &states,
+            facts.cap_exceeded,
+            at,
+        )
+        .await
+    } else {
+        Vec::new()
+    };
+    match GroupRca::choose(!opened.is_empty(), &facts) {
+        GroupRca::Page(first_new) => {
+            trigger_rca_for_alert_firing(trace_id, alert, opened, first_new).await
+        }
+        GroupRca::NewIncident(id) => {
+            crate::alerts::incidents::start_group_incident_rca(&alert.org_id, &id).await
+        }
+        GroupRca::NewAlertType(id) => {
+            crate::alerts::incidents::start_group_join_rca(&alert.org_id, &id).await
+        }
+        GroupRca::None => {}
+    }
+}
+
+/// Sends the open firing cycles to the team pages; returns the pages it opened.
+#[cfg(feature = "enterprise")]
+async fn sync_page_groups(
+    trace_id: &str,
+    alert: &config::meta::alerts::alert::Alert,
+    folder_id: &str,
+    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
+    states: &[config::meta::alerts::state::AlertState],
+    cap_exceeded: bool,
+    at: i64,
+) -> Vec<o2_enterprise::enterprise::oncall::escalation::PagedGroup> {
+    use config::meta::{alerts::state::ROLLUP_GROUP_KEY, oncall::page_group};
+
+    let Some(alert_id) = alert.id.as_ref().map(|id| id.to_string()) else {
+        return Vec::new();
+    };
+    let by_key = if alert.query_condition.query_type == config::meta::alerts::QueryType::PromQL {
+        config::meta::alerts::dispatch::rows_by_series_key(rows)
+    } else {
+        config::meta::alerts::dispatch::rows_by_group_key(rows, &alert_group_by(alert))
+    };
+    // A group with no row this run is named by its label set, as its recovery is.
+    let cycling: Vec<(
+        &config::meta::alerts::state::AlertState,
+        config::utils::json::Map<_, _>,
+    )> = states
+        .iter()
+        .filter(|s| s.group_key != ROLLUP_GROUP_KEY && s.firing_started_at.is_some())
+        .map(|s| {
+            let row = by_key.get(&s.group_key).cloned().unwrap_or_else(|| {
+                s.group_label_set
+                    .iter()
+                    .flatten()
+                    .map(|(k, v)| (k.clone(), config::utils::json::Value::String(v.clone())))
+                    .collect()
+            });
+            (s, row)
+        })
+        .collect();
+    let cycle_rows: Vec<_> = cycling.iter().map(|(_, row)| row.clone()).collect();
+    let muted = group_downtimes(alert, folder_id, &cycle_rows, at).await;
+    let semantic_groups =
+        crate::db::system_settings::get_semantic_field_groups(&alert.org_id).await;
+    let inputs: Vec<page_group::PageGroupInput> = cycling
+        .iter()
+        .map(|(state, row)| page_group::PageGroupInput {
+            group_key: state.group_key.clone(),
+            labels: page_group::labels_of(
+                state.group_label_set.as_ref(),
+                state.group_labels.as_deref(),
+                &state.group_key,
+            ),
+            dimensions: o2_enterprise::enterprise::oncall::routing::dimensions_for_alert(
+                &semantic_groups,
+                &alert.query_condition,
+                row,
+            ),
+            incident_id: state.episode_incident_id.clone(),
+            fired_at: state.firing_started_at.unwrap_or_default(),
+            muted: muted.contains_key(&state.group_key),
+        })
+        .collect();
+    let priority = alert
+        .priority
+        .unwrap_or(config::meta::oncall::DEFAULT_PAGING_PRIORITY);
+    let synced = match o2_enterprise::enterprise::oncall::escalation::sync_alert_groups(
+        &alert.org_id,
+        &alert_id,
+        &alert.name,
+        priority,
+        alert.oncall_team.as_deref(),
+        &inputs,
+        cap_exceeded,
+        at,
+    )
+    .await
+    {
+        Ok(synced) => synced,
+        Err(e) => {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] page group sync failed for {}/{}: {e}",
+                alert.org_id,
+                alert.name
+            );
+            return Vec::new();
+        }
+    };
+    for paged in &synced.opened {
+        if let Err(e) = page_blast_radius(&alert.org_id, &paged.response, &paged.dimensions).await {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] impacted paging failed for {}/{}: {e}",
+                alert.org_id,
+                alert.name
+            );
+        }
+    }
+    let mut by_holder: HashMap<&str, Vec<String>> = HashMap::new();
+    for (group_key, holder) in &synced.joined_acked {
+        by_holder
+            .entry(holder.as_str())
+            .or_default()
+            .push(group_key.clone());
+    }
+    for (holder, keys) in by_holder {
+        crate::alerts::ack::join_acked_page(&alert.org_id, &alert_id, &keys, holder).await;
+    }
+    synced.opened
+}
+
+/// Keeps the incidents of still-firing groups that were not due this run from the stale sweep.
+#[cfg(feature = "enterprise")]
+async fn keep_group_incidents_fresh(
+    states: &[config::meta::alerts::state::AlertState],
+    correlated: &std::collections::HashSet<String>,
+    at: i64,
+) {
+    let minutes = o2_enterprise::enterprise::common::config::get_config()
+        .incidents
+        .auto_resolve_after_minutes;
+    if minutes <= 0 {
+        return;
+    }
+    let ids = uncorrelated_group_incidents(states, correlated);
+    // Half the threshold: one write per incident per half window, never one per evaluation.
+    let older_than = at - minutes * 60_000_000 / 2;
+    if let Err(e) = infra::table::alert_incidents::touch_open_incidents(&ids, at, older_than).await
+    {
+        log::error!("[SCHEDULER] could not keep group incidents fresh: {e}");
+    }
+}
+
+/// The incidents of still-firing groups this evaluation did not correlate, a failed one included.
+#[cfg(feature = "enterprise")]
+fn uncorrelated_group_incidents(
+    states: &[config::meta::alerts::state::AlertState],
+    correlated: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    states
+        .iter()
+        .filter(|s| s.firing_started_at.is_some() && !correlated.contains(&s.group_key))
+        .filter_map(|s| s.episode_incident_id.clone())
+        .collect()
 }
 
 pub async fn handle_triggers(
@@ -2675,7 +3069,7 @@ pub(crate) async fn page_for_alert_identity(
                 }
             }
             // §2.2: one L0 run for the whole firing, not one per team it woke.
-            trigger_rca_for_alert_firing(trace_id, alert, opened).await;
+            trigger_rca_for_alert_firing(trace_id, alert, opened, None).await;
         }
         Err(e) => {
             log::error!(
@@ -2697,6 +3091,7 @@ async fn trigger_rca_for_alert_firing(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
     opened: Vec<o2_enterprise::enterprise::oncall::escalation::PagedGroup>,
+    incident_id: Option<String>,
 ) {
     use config::meta::alerts::rca_runs::{RunMode, RunTrigger};
     use o2_enterprise::enterprise::{
@@ -2749,7 +3144,7 @@ async fn trigger_rca_for_alert_firing(
             org_id: org_id.clone(),
             subject: rca_runs::RunSubject::Alert {
                 alert_id: subject_id.clone(),
-                incident_id: None,
+                incident_id,
             },
             trigger: RunTrigger::OncallPage,
             mode: RunMode::Fresh,
@@ -4105,6 +4500,7 @@ async fn handle_alert_triggers(
         && o2_enterprise::enterprise::oncall::is_enabled()
         && let Some(alert_id) = alert.id.as_ref()
         && !crate::alerts::recovery::oncall_recovery_withheld(&alert, &folder_id, now).await
+        && !syncs_page_groups(&alert)
         && let Err(e) = o2_enterprise::enterprise::oncall::escalation::recover_for_alert(
             &alert.org_id,
             &alert_id.to_string(),
@@ -4362,6 +4758,7 @@ async fn handle_alert_triggers(
 
     #[cfg(feature = "enterprise")]
     if let Some(decision) = downtime.as_ref()
+        && !correlates_per_group(&alert)
         && let Some(rows) = trigger_results.data.as_deref()
         && let Some((rows, downtime)) =
             muted_incident_rows(&alert, &folder_id, rows, now, decision).await
@@ -4381,6 +4778,7 @@ async fn handle_alert_triggers(
     if (delivery == DeliveryDecision::SuppressedAsRepeat
         || (siem_run.is_some()
             && o2_enterprise::enterprise::security::detection::attaches_withheld_firing(&delivery)))
+        && !correlates_per_group(&alert)
         && let Some(rows) = trigger_results.data.as_deref()
     {
         correlate_repeated_incident(
@@ -4421,6 +4819,15 @@ async fn handle_alert_triggers(
         None
     };
 
+    // The tail reads the rows dispatch consumes, and runs whether or not dispatch did.
+    #[cfg(feature = "enterprise")]
+    let mut group_facts = GroupEvalFacts::default();
+    #[cfg(feature = "enterprise")]
+    let group_tail_rows = if correlates_per_group(&alert) || syncs_page_groups(&alert) {
+        trigger_results.data.clone().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     if let Some(data) = trigger_results.data
         && should_notify_rows(data.is_empty(), alert.query_condition.multi_alert_enabled())
         // Suppressed deliveries still record state and history; only the
@@ -4437,6 +4844,7 @@ async fn handle_alert_triggers(
         #[cfg(feature = "enterprise")]
         let (incident_handled_notification, incident_notify_error) = if alert.creates_incident
             && crate::alerts::incidents::incidents_enabled()
+            && !correlates_per_group(&alert)
             && let Some(first_row) = correlation_rows.first()
         {
             match crate::alerts::incidents::correlate_alert_to_incident(
@@ -4504,7 +4912,10 @@ async fn handle_alert_triggers(
 
         // Asked after correlation, not predicted: a prediction suppresses a page nobody made.
         #[cfg(feature = "enterprise")]
-        if o2_enterprise::enterprise::oncall::is_enabled() && !incident_handled_notification {
+        if o2_enterprise::enterprise::oncall::is_enabled()
+            && !incident_handled_notification
+            && !syncs_page_groups(&alert)
+        {
             let identity = unmuted_identity(&alert, &folder_id, &data, now).await;
             if !identity.is_empty() {
                 page_for_alert_identity(&scheduler_trace_id, &alert, &identity).await;
@@ -4586,6 +4997,12 @@ async fn handle_alert_triggers(
             // sent, so the later `persist_alert_run_state` call is skipped for
             // this path.
             multi_alert_dispatched = true;
+            #[cfg(feature = "enterprise")]
+            let mut dispatch = dispatch;
+            #[cfg(feature = "enterprise")]
+            {
+                group_facts = std::mem::take(&mut dispatch.facts);
+            }
             if dispatch.state_failed {
                 // Nothing was sent and nothing can be: the group plan is the
                 // input to every delivery decision. Treated as an evaluation
@@ -5002,6 +5419,25 @@ async fn handle_alert_triggers(
         &trigger_data_stream.status,
     ) {
         record_last_downtime(&alert.org_id, &alert_id.to_string(), Some(downtime_id)).await;
+    }
+    #[cfg(feature = "enterprise")]
+    if correlates_per_group(&alert) || syncs_page_groups(&alert) {
+        group_facts.cap_exceeded = matches!(
+            trigger_results
+                .group_classification
+                .as_ref()
+                .map(|c| &c.cap),
+            Some(config::meta::alerts::grouping::GroupCapOutcome::Exceeded { .. })
+        );
+        finish_group_evaluation(
+            &scheduler_trace_id,
+            &alert,
+            &folder_id,
+            &group_tail_rows,
+            group_facts,
+            now,
+        )
+        .await;
     }
 
     log::debug!(
@@ -8354,6 +8790,8 @@ mod tests {
             downtime_id: None,
             acked_by: None,
             repeated: false,
+            #[cfg(feature = "enterprise")]
+            facts: GroupEvalFacts::default(),
         }
     }
 
@@ -10663,6 +11101,91 @@ mod tests {
                 single_row,
                 "{:?}",
                 alert.query_condition.aggregation
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_saved_per_group_alert_reaches_the_group_correlation_and_the_page_sync() {
+        let id = || {
+            Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+                None, None,
+            ))
+        };
+        let mut simple = config::meta::alerts::alert::Alert::default();
+        simple.creates_incident = true;
+        simple.id = id();
+        let mut multi = sql_multi_alert();
+        multi.creates_incident = true;
+        multi.id = id();
+        let mut no_incidents = multi.clone();
+        no_incidents.creates_incident = false;
+        assert!(!correlates_per_group(&simple));
+        assert!(!syncs_page_groups(&simple));
+        assert!(!correlates_per_group(&no_incidents));
+        #[cfg(not(feature = "enterprise"))]
+        {
+            // The open-source build keeps today's per-group dispatch: no incident, no page.
+            assert!(!correlates_per_group(&multi));
+            assert!(!syncs_page_groups(&multi));
+        }
+        #[cfg(feature = "enterprise")]
+        {
+            let incidents_on = crate::alerts::incidents::incidents_enabled();
+            assert_eq!(correlates_per_group(&multi), incidents_on);
+            let oncall_on = o2_enterprise::enterprise::oncall::is_enabled();
+            assert_eq!(syncs_page_groups(&multi), oncall_on);
+            assert_eq!(syncs_page_groups(&no_incidents), oncall_on);
+            let mut unsaved = multi.clone();
+            unsaved.id = None;
+            assert!(!syncs_page_groups(&unsaved));
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn every_firing_group_left_uncorrelated_keeps_its_incident_fresh() {
+        use config::meta::alerts::state::AlertState;
+        let row = |key: &str, firing: bool, incident: Option<&str>| AlertState {
+            firing_started_at: firing.then_some(1),
+            episode_incident_id: incident.map(str::to_string),
+            ..AlertState::empty("a1", key)
+        };
+        let states = [
+            row("correlated", true, Some("inc-1")),
+            // A correlation error or Ok(None) sent this group directly; its incident is not fresh.
+            row("fell-back", true, Some("inc-2")),
+            row("acked", true, Some("inc-3")),
+            row("recovered", false, Some("inc-4")),
+            row("no-incident", true, None),
+        ];
+        let correlated = std::collections::HashSet::from(["correlated".to_string()]);
+        assert_eq!(
+            uncorrelated_group_incidents(&states, &correlated),
+            ["inc-2", "inc-3"]
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_per_group_evaluation_starts_at_most_one_rca_run() {
+        let ids = |n: usize| (1..=n).map(|i| format!("inc-{i}")).collect::<Vec<_>>();
+        let facts = |new: usize, joined: usize| GroupEvalFacts {
+            new_incidents: ids(new),
+            joined_new_type: ids(joined).into_iter().map(|i| format!("j{i}")).collect(),
+            ..Default::default()
+        };
+        for (paged, new, joined, want) in [
+            (true, 50, 3, GroupRca::Page(Some("inc-1".to_string()))),
+            (true, 0, 3, GroupRca::Page(None)),
+            (false, 50, 3, GroupRca::NewIncident("inc-1".to_string())),
+            (false, 0, 3, GroupRca::NewAlertType("jinc-1".to_string())),
+            (false, 0, 0, GroupRca::None),
+        ] {
+            assert_eq!(
+                GroupRca::choose(paged, &facts(new, joined)),
+                want,
+                "paged {paged}, {new} new, {joined} joined"
             );
         }
     }

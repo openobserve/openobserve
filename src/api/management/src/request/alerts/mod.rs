@@ -107,6 +107,13 @@ const WORKFLOWS_LOCKED_WARNING: &str =
 const ONCALL_LOCKED_WARNING: &str =
     "This alert will not page its on-call team: On-Call is not included in your license.";
 
+/// Save warning for an alert that creates incidents where incident creation is unavailable.
+#[cfg(feature = "enterprise")]
+const INCIDENTS_UNAVAILABLE_WARNING: &str = "This alert will not create incidents: Incidents is not enabled or not included in your license.";
+#[cfg(not(feature = "enterprise"))]
+const INCIDENTS_UNAVAILABLE_WARNING: &str =
+    "Incidents need the Enterprise edition. This alert is saved, but it will not create incidents.";
+
 /// Stripped on export: re-importing this state would claim a model the destination never trained.
 #[cfg(feature = "enterprise")]
 const ANOMALY_EXPORT_STRIPPED_KEYS: &[&str] = &[
@@ -212,13 +219,26 @@ fn oncall_locked() -> bool {
     false
 }
 
+/// Operator-off counts too: the alert asks for incidents, and none will be created.
+fn incidents_unavailable() -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        !openobserve_core::alerts::incidents::incidents_enabled()
+    }
+    #[cfg(not(feature = "enterprise"))]
+    true
+}
+
+/// `incidents_unavailable` is set only for an alert that creates incidents where none can be.
 fn locked_target_warnings(
     has_workflows: bool,
     has_oncall_team: bool,
     workflows_locked: bool,
     oncall_locked: bool,
+    incidents_unavailable: bool,
 ) -> Vec<String> {
     [
+        incidents_unavailable.then_some(INCIDENTS_UNAVAILABLE_WARNING),
         (has_workflows && workflows_locked).then_some(WORKFLOWS_LOCKED_WARNING),
         (has_oncall_team && oncall_locked).then_some(ONCALL_LOCKED_WARNING),
     ]
@@ -234,6 +254,7 @@ async fn save_warnings(
     alert: &MetaAlert,
     workflows_locked: bool,
     oncall_locked: bool,
+    incidents_unavailable: bool,
 ) -> Vec<String> {
     let has_oncall_team = alert
         .oncall_team
@@ -245,6 +266,7 @@ async fn save_warnings(
         has_oncall_team,
         workflows_locked,
         oncall_locked,
+        alert.creates_incident && incidents_unavailable,
     );
     #[cfg(feature = "enterprise")]
     {
@@ -503,7 +525,14 @@ pub async fn create_alert(
     };
     match created {
         Ok(v) => {
-            let warnings = save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await;
+            let warnings = save_warnings(
+                &org_id,
+                &v,
+                workflows_locked(),
+                oncall_locked(),
+                incidents_unavailable(),
+            )
+            .await;
             MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert saved")
                     .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
@@ -651,7 +680,13 @@ fn composite_save_warnings(
     workflows_locked: bool,
 ) -> Vec<String> {
     let alert = openobserve_core::alerts::composite::notification_alert(definition);
-    locked_target_warnings(!alert.workflows.is_empty(), false, workflows_locked, false)
+    locked_target_warnings(
+        !alert.workflows.is_empty(),
+        false,
+        workflows_locked,
+        false,
+        false,
+    )
 }
 
 fn composite_created_response(id: String, name: String, warnings: Vec<String>) -> Response {
@@ -1802,16 +1837,9 @@ fn anomaly_save_error(e: anyhow::Error) -> Response {
 /// keeps `path=/a=b` intact, the common case; anything genuinely ambiguous
 /// still displays, it just may split oddly.
 fn parse_group_labels(rendered: Option<&str>) -> Vec<AlertGroupLabel> {
-    rendered
-        .unwrap_or("")
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|pair| {
-            pair.split_once('=').map(|(name, value)| AlertGroupLabel {
-                name: name.to_string(),
-                value: value.to_string(),
-            })
-        })
+    config::meta::alerts::grouping::split_rendered_labels(rendered.unwrap_or(""))
+        .into_iter()
+        .map(|(name, value)| AlertGroupLabel { name, value })
         .collect()
 }
 
@@ -2659,7 +2687,14 @@ pub async fn update_alert(
         Ok((v, version)) => with_etag(
             MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
-                    save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
+                    save_warnings(
+                        &org_id,
+                        &v,
+                        workflows_locked(),
+                        oncall_locked(),
+                        incidents_unavailable(),
+                    )
+                    .await,
                 ),
             ),
             version,
@@ -5070,9 +5105,9 @@ mod tests {
     use svix_ksuid::KsuidLike;
 
     use super::{
-        BulkDeleteRequest, GetAlertResponseBody, HashMap, Headers, Json, Ksuid,
-        ListAlertsResponseBodyItem, MetaAlert, ONCALL_LOCKED_WARNING, Path, Query, UserEmail,
-        WORKFLOWS_LOCKED_WARNING, anomaly_row_visible, composite_created_response,
+        BulkDeleteRequest, GetAlertResponseBody, HashMap, Headers, INCIDENTS_UNAVAILABLE_WARNING,
+        Json, Ksuid, ListAlertsResponseBodyItem, MetaAlert, ONCALL_LOCKED_WARNING, Path, Query,
+        UserEmail, WORKFLOWS_LOCKED_WARNING, anomaly_row_visible, composite_created_response,
         composite_save_warnings, composite_updated_response, delete_alert_bulk, in_listable_folder,
         known_target_names, locked_target_ids, locked_target_warnings, resolve_generate_sql,
         save_warnings, visible_alert,
@@ -5268,10 +5303,84 @@ mod tests {
             (false, false, true, true, vec![]),
         ] {
             assert_eq!(
-                locked_target_warnings(has_workflows, has_team, workflows_locked, oncall_locked),
+                locked_target_warnings(
+                    has_workflows,
+                    has_team,
+                    workflows_locked,
+                    oncall_locked,
+                    false
+                ),
                 expected
             );
         }
+        assert_eq!(
+            locked_target_warnings(true, true, true, true, true),
+            vec![INCIDENTS_UNAVAILABLE_WARNING, workflow, team]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incident_alert_warns_where_incidents_are_unavailable_simple_and_per_group() {
+        let mut simple = MetaAlert::default();
+        simple.creates_incident = true;
+        simple.oncall_team = Some("tm_sre".to_string());
+        let mut per_group = simple.clone();
+        per_group.query_condition.aggregation = Some(config::meta::alerts::Aggregation {
+            group_by: Some(vec!["host_name".to_string()]),
+            function: config::meta::alerts::AggFunction::Avg,
+            having: config::meta::alerts::Condition {
+                column: "cpu".to_string(),
+                operator: config::meta::alerts::Operator::GreaterThan,
+                value: serde_json::json!(90),
+                ignore_case: false,
+                case_insensitive: None,
+            },
+            warning_value: None,
+            multi_alert: true,
+        });
+        for alert in [&simple, &per_group] {
+            assert_eq!(
+                save_warnings("org", alert, false, false, true).await,
+                vec![INCIDENTS_UNAVAILABLE_WARNING]
+            );
+            assert!(
+                save_warnings("org", alert, false, false, false)
+                    .await
+                    .is_empty()
+            );
+        }
+        let mut no_incidents = simple.clone();
+        no_incidents.creates_incident = false;
+        assert!(
+            save_warnings("org", &no_incidents, false, false, true)
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            save_warnings("org", &simple, true, true, true).await,
+            vec![INCIDENTS_UNAVAILABLE_WARNING, ONCALL_LOCKED_WARNING]
+        );
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn the_open_source_build_always_says_incidents_need_enterprise() {
+        assert!(super::incidents_unavailable());
+        assert_eq!(
+            INCIDENTS_UNAVAILABLE_WARNING,
+            "Incidents need the Enterprise edition. This alert is saved, but it will not create \
+             incidents."
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_enterprise_build_keeps_the_licence_wording() {
+        assert_eq!(
+            INCIDENTS_UNAVAILABLE_WARNING,
+            "This alert will not create incidents: Incidents is not enabled or not included in \
+             your license."
+        );
     }
 
     #[tokio::test]
@@ -5279,12 +5388,12 @@ mod tests {
         let mut alert = MetaAlert::default();
         alert.oncall_team = Some("tm_sre".to_string());
         assert_eq!(
-            save_warnings("org", &alert, false, true).await,
+            save_warnings("org", &alert, false, true, true).await,
             vec![ONCALL_LOCKED_WARNING]
         );
         alert.workflows = vec!["wf".to_string()];
         assert_eq!(
-            save_warnings("org", &alert, true, true).await,
+            save_warnings("org", &alert, true, true, true).await,
             vec![WORKFLOWS_LOCKED_WARNING, ONCALL_LOCKED_WARNING]
         );
     }

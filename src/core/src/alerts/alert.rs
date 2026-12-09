@@ -496,13 +496,13 @@ pub(crate) async fn create_default_alerts_folder(org_id: &str) -> Result<Folder,
         })
 }
 
-/// Per-group alerting admissibility (M-9/M-10, §5.5 MN-11).
+/// Per-group alerting admissibility (M-9/M-10).
 ///
 /// A no-op for every alert that has not opted in — which is every alert that
 /// predates the feature, since the flag cannot be present in JSON written
 /// before it existed. Called from `prepare_alert`, so it runs on BOTH create
-/// and update: removing the last `group_by` column from a multi-alert, or
-/// turning on incidents, is rejected on the edit path too.
+/// and update: removing the last `group_by` column from a multi-alert is
+/// rejected on the edit path too.
 ///
 /// Extracted rather than inlined so the boundary tests can call **this exact
 /// function**. Duplicating the call in a test helper would still compile after
@@ -520,7 +520,6 @@ fn validate_multi_alert_config(alert: &Alert) -> Result<(), AlertError> {
     config::meta::alerts::grouping::validate_multi_alert(
         &alert.query_condition,
         &alert.trigger_condition,
-        alert.creates_incident,
     )
     .map_err(AlertError::InvalidMultiAlert)
 }
@@ -2030,6 +2029,8 @@ async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
     if let Err(e) = infra::table::alert_acks::delete_by_alert(org_id, &alert_id_str).await {
         log::warn!("failed to delete alert acks for {alert_id_str}: {e}");
     }
+    #[cfg(feature = "enterprise")]
+    end_page_groups(org_id, &alert_id_str).await;
     let cleared = crate::alerts::lifecycle::deleted_clears(
         &firing,
         config::utils::time::now_micros(),
@@ -2171,6 +2172,20 @@ pub(crate) async fn delete_many_for_cascade<C: ConnectionTrait>(
     }
     .await;
     finish_graph_locked(result, locker).await
+}
+
+/// Best-effort: a deleted alert's groups stop counting as open on its pages, in every region.
+#[cfg(feature = "enterprise")]
+async fn end_page_groups(org_id: &str, alert_id: &str) {
+    let at = config::utils::time::now_micros();
+    match infra::table::oncall_response_groups::end_for_alert(org_id, alert_id, at).await {
+        Ok(ended) => {
+            for page in ended.chunk_by(|a, b| a.response_id == b.response_id) {
+                o2_enterprise::enterprise::oncall::replicate::response_groups(page).await;
+            }
+        }
+        Err(e) => log::warn!("failed to end the page groups of deleted alert {alert_id}: {e}"),
+    }
 }
 
 async fn lock_composite_graph(
@@ -5202,7 +5217,7 @@ mod threshold_validation_tests {
     }
 
     // ── Per-group alerting rules as `prepare_alert` applies them ───────────
-    // (M-9/M-10, §5.5 MN-11.)
+    // (M-9/M-10.)
     //
     // SCOPE, stated plainly so these are not mistaken for boundary tests:
     // they call `validate_multi_alert_config` — the function `prepare_alert`
@@ -5275,12 +5290,12 @@ mod threshold_validation_tests {
     #[test]
     fn test_promql_multi_alert_is_no_longer_waved_through_for_lacking_an_aggregation() {
         let mut alert = promql_multi_alert_fixture();
-        alert.creates_incident = true;
+        alert.trigger_condition.threshold = 3;
         assert!(alert.query_condition.aggregation.is_none());
         let err = validate_rules(&alert).unwrap_err();
         assert!(
-            format!("{err}").contains("incident"),
-            "expected the MN-11 rejection, got: {err}"
+            matches!(err, AlertError::InvalidMultiAlert(_)),
+            "expected the count-gate rejection, got: {err}"
         );
     }
 
@@ -5328,18 +5343,39 @@ mod threshold_validation_tests {
     }
 
     #[test]
-    fn test_the_rules_reject_multi_alert_with_incidents() {
-        // MN-11. Without this wiring the pure rule exists but every API
-        // client can still create the unsupported combination.
+    fn test_the_rules_accept_multi_alert_with_incidents() {
         let mut alert = multi_alert_fixture();
         alert.creates_incident = true;
+        assert!(validate_rules(&alert).is_ok());
 
-        let err = validate_rules(&alert).expect_err("must be rejected");
-        assert!(matches!(err, AlertError::InvalidMultiAlert(_)));
-        assert!(
-            err.to_string().contains("creates_incident"),
-            "the message must name the field: {err}"
-        );
+        let mut promql = promql_multi_alert_fixture();
+        promql.creates_incident = true;
+        assert!(validate_rules(&promql).is_ok());
+
+        // The save body needs no new field: its keys equal a simple incident alert's.
+        let mut simple = alert.clone();
+        simple
+            .query_condition
+            .aggregation
+            .as_mut()
+            .unwrap()
+            .multi_alert = false;
+        let keys = |a: &Alert| {
+            serde_json::to_value(a)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(keys(&alert), keys(&simple));
+
+        alert.trigger_condition.threshold = 3;
+        assert!(matches!(
+            validate_rules(&alert),
+            Err(AlertError::InvalidMultiAlert(_))
+        ));
     }
 
     #[test]
@@ -5401,7 +5437,6 @@ mod threshold_validation_tests {
         // Misconfiguration is user input, not a server fault — the same 400
         // the other threshold validations produce.
         for variant in [
-            config::meta::alerts::grouping::MultiAlertError::IncidentsUnsupported,
             config::meta::alerts::grouping::MultiAlertError::NotGrouped,
             config::meta::alerts::grouping::MultiAlertError::CountGateNotAnyGroup,
             config::meta::alerts::grouping::MultiAlertError::MultiTimeRangeUnsupported,

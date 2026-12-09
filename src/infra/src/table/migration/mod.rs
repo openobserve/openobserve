@@ -328,6 +328,9 @@ mod m20261231_000006_move_system_templates_to_meta;
 mod m20261231_000007_create_advisor_tables;
 mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
+mod m20261231_000010_add_group_key_to_alert_incident_alerts;
+mod m20261231_000011_create_oncall_response_groups;
+mod m20261231_000012_add_episode_incident_at_to_alert_states;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1111,6 +1114,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000007_create_advisor_tables::Migration),
             Box::new(m20261231_000008_drop_old_secret_store::Migration),
             Box::new(m20261231_000009_create_org_secrets::Migration),
+            Box::new(m20261231_000010_add_group_key_to_alert_incident_alerts::Migration),
+            Box::new(m20261231_000011_create_oncall_response_groups::Migration),
+            Box::new(m20261231_000012_add_episode_incident_at_to_alert_states::Migration),
         ]
     }
 }
@@ -1291,6 +1297,15 @@ mod tests {
         (192, "m20261231_000007_create_advisor_tables"),
         (193, "m20261231_000008_drop_old_secret_store"),
         (194, "m20261231_000009_create_org_secrets"),
+        (
+            195,
+            "m20261231_000010_add_group_key_to_alert_incident_alerts",
+        ),
+        (196, "m20261231_000011_create_oncall_response_groups"),
+        (
+            197,
+            "m20261231_000012_add_episode_incident_at_to_alert_states",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1526,6 +1541,10 @@ mod tests {
                 "m20261028_000001_add_group_label_set_to_alert_states",
             ),
             (
+                "m20260725_000001_create_alert_states_tables",
+                "m20261231_000012_add_episode_incident_at_to_alert_states",
+            ),
+            (
                 "m20250109_092400_recreate_tables_with_ksuids",
                 "m20261009_000001_create_downtimes",
             ),
@@ -1572,6 +1591,18 @@ mod tests {
             (
                 "m20260326_000001_add_field_name_mapping_to_service_streams",
                 "m20261222_000001_incident_membership_and_catalog_cleanup",
+            ),
+            (
+                "m20251204_000001_create_alert_incidents_table",
+                "m20261231_000010_add_group_key_to_alert_incident_alerts",
+            ),
+            (
+                "m20251204_000001_create_alert_incidents_table",
+                "m20261231_000011_create_oncall_response_groups",
+            ),
+            (
+                "m20260806_000001_create_oncall_tables",
+                "m20261231_000011_create_oncall_response_groups",
             ),
             (
                 "m20260725_000001_create_alert_states_tables",

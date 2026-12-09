@@ -125,21 +125,31 @@ pub async fn advance_delivery_state(
     episode: DeliveryEpisode,
     outcome: DeliveryOutcome,
     mint: Option<&str>,
+    incident_id: Option<&str>,
 ) -> Result<DeliveryAdvance> {
     let advance = infra::table::alert_states::advance_delivery_state(
-        alert_id, group_key, episode, outcome, mint,
+        alert_id,
+        group_key,
+        episode,
+        outcome,
+        mint,
+        incident_id,
     )
     .await?;
 
-    // A refused delivery write is still published when it minted, so every region records the key.
+    // A refused delivery write is still published when it minted or kept an incident link.
     #[cfg(feature = "enterprise")]
-    if advance.applied || advance.mint == infra::table::alert_states::MintOutcome::Minted {
+    if advance.applied
+        || advance.mint == infra::table::alert_states::MintOutcome::Minted
+        || advance.incident_kept
+    {
         publish(AlertStateMessage::AdvanceDeliveryState {
             alert_id: alert_id.to_string(),
             group_key: group_key.to_string(),
             episode,
             outcome,
             mint_episode_id: mint.map(str::to_string),
+            incident_id: incident_id.map(str::to_string),
         })
         .await;
     }

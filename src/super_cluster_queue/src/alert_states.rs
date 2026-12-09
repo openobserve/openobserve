@@ -110,6 +110,7 @@ async fn process_msg(msg: AlertStateMessage) -> Result<()> {
             episode,
             outcome,
             mint_episode_id,
+            incident_id,
         } => {
             // A refused guard is not an error here: this region's row had already
             // moved on, which is what the guard is for. The mint still lands.
@@ -119,6 +120,7 @@ async fn process_msg(msg: AlertStateMessage) -> Result<()> {
                 episode,
                 outcome,
                 mint_episode_id.as_deref(),
+                incident_id.as_deref(),
             )
             .await?;
         }

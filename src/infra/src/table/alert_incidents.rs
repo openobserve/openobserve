@@ -44,7 +44,7 @@ const RELATED_IDS_KEY: &str = "related_incident_ids";
 /// Cases linked by promotion; kept apart from the escalation, which a case may have only one of.
 const LINKED_CASE_IDS_KEY: &str = "linked_case_ids";
 
-#[derive(Debug, sea_orm::FromQueryResult)]
+#[derive(Debug, Clone, sea_orm::FromQueryResult)]
 pub struct CorrelationCandidate {
     pub id: String,
     pub group_values: serde_json::Value,
@@ -273,6 +273,8 @@ pub struct FirstAlert<'a> {
     /// The firing's labels, as `config::meta::alerts::incidents::firing_labels_json` makes them.
     pub labels: Option<&'a str>,
     pub severity: Option<&'a str>,
+    /// The group of a per-group alert this firing is; `None` for every other firing.
+    pub group_key: Option<&'a str>,
 }
 
 /// What moving an alert out of an incident did.
@@ -350,6 +352,15 @@ pub enum Joining {
     Joined { new_alert_type: bool },
     /// Another write already placed this firing, in the incident with this id; nothing written.
     Held(String),
+}
+
+/// What [add_group_alert_to_incident] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupLink {
+    /// Placed as any other firing is, a separated alert's refusal included.
+    Linked(Linked),
+    /// The incident already holds another group of this alert; nothing written.
+    OtherGroupHeld,
 }
 
 /// One status episode of an incident: the status and resolution time its last status write left.
@@ -523,6 +534,7 @@ async fn link_firing<C: ConnectionTrait>(
             resolved_at: Set(None),
             labels: Set(alert.labels.map(str::to_string)),
             severity: Set(alert.severity.map(str::to_string)),
+            group_key: Set(alert.group_key.map(str::to_string)),
         }
         .insert(txn)
         .await
@@ -1199,6 +1211,7 @@ pub async fn create_with_first_alert_with(
         resolved_at: Set(None),
         labels: Set(alert.labels.map(str::to_string)),
         severity: Set(alert.severity.map(str::to_string)),
+        group_key: Set(alert.group_key.map(str::to_string)),
     }
     .insert(&txn)
     .await
@@ -1228,6 +1241,7 @@ pub async fn add_alert_to_incident(
         correlation_reason,
         labels: None,
         severity: None,
+        group_key: None,
     };
     let db = get_orm_client_rw().await;
     let linked = link_alert(db, incident_id, &alert, alert_fired_at, None, false, None).await?;
@@ -1248,6 +1262,57 @@ pub async fn add_labelled_alert_to_incident(
 ) -> Result<Linked, errors::Error> {
     let db = get_orm_client_rw().await;
     link_alert(db, incident_id, alert, alert_fired_at, None, true, None).await
+}
+
+/// [`add_labelled_alert_to_incident`] for one group's firing, named by `alert.group_key`: refused
+/// when the incident already holds another group of this alert.
+pub async fn add_group_alert_to_incident(
+    incident_id: &str,
+    alert: &FirstAlert<'_>,
+    alert_fired_at: i64,
+) -> Result<GroupLink, errors::Error> {
+    let db = get_orm_client_rw().await;
+    add_group_alert_to_incident_with(db, incident_id, alert, alert_fired_at).await
+}
+
+/// [add_group_alert_to_incident] on a given connection.
+pub async fn add_group_alert_to_incident_with<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    incident_id: &str,
+    alert: &FirstAlert<'_>,
+    alert_fired_at: i64,
+) -> Result<GroupLink, errors::Error> {
+    let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
+    let (alert_id, group_key) = (alert.alert_id, alert.group_key.unwrap_or_default());
+    let txn = db.begin().await.map_err(db_err)?;
+    // The row lock serialises two groups racing for one incident, so only one of them links.
+    alert_incidents::Entity::find_by_id(incident_id)
+        .lock(LockType::Update)
+        .one(&txn)
+        .await
+        .map_err(db_err)?;
+    let other = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::IncidentId)
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .filter(alert_incident_alerts::Column::AlertId.eq(alert_id))
+        .filter(alert_incident_alerts::Column::GroupKey.is_not_null())
+        .filter(alert_incident_alerts::Column::GroupKey.ne(group_key))
+        .into_tuple::<String>()
+        .one(&txn)
+        .await
+        .map_err(db_err)?;
+    if other.is_some() {
+        txn.rollback().await.map_err(db_err)?;
+        return Ok(GroupLink::OtherGroupHeld);
+    }
+    if separated_locked(&txn, incident_id, alert_id).await? {
+        txn.rollback().await.map_err(db_err)?;
+        return Ok(GroupLink::Linked(Linked::Separated));
+    }
+    let linked = link_firing(&txn, incident_id, alert, alert_fired_at, None).await?;
+    txn.commit().await.map_err(db_err)?;
+    Ok(GroupLink::Linked(linked))
 }
 
 /// [`add_labelled_alert_to_incident`] for a firing another region already placed: it never refuses
@@ -2287,22 +2352,45 @@ pub async fn links_with_alert_kind(
 /// clock is the evaluation's, not the junction row's, and a firing that landed
 /// twice in the same incident recovers once. Idempotent: rows already carrying
 /// a `resolved_at` are left at their first value.
+/// With `group_key`, only that group's firings recover, so the alert's other groups stay open.
 pub async fn resolve_alert_firings(
     incident_id: &str,
     alert_id: &str,
+    group_key: Option<&str>,
     resolved_at: i64,
 ) -> Result<u64, errors::Error> {
-    resolve_firings_fired_by(incident_id, alert_id, None, resolved_at).await
+    resolve_firings_fired_by(incident_id, alert_id, group_key, None, resolved_at).await
 }
 
 /// [`resolve_alert_firings`], only for the firings fired at or before `fired_by` when given.
 pub async fn resolve_firings_fired_by(
     incident_id: &str,
     alert_id: &str,
+    group_key: Option<&str>,
     fired_by: Option<i64>,
     resolved_at: i64,
 ) -> Result<u64, errors::Error> {
     let client = get_orm_client_rw().await;
+    resolve_firings_fired_by_with(
+        client,
+        incident_id,
+        alert_id,
+        group_key,
+        fired_by,
+        resolved_at,
+    )
+    .await
+}
+
+/// [resolve_firings_fired_by] on a given connection.
+pub async fn resolve_firings_fired_by_with<C: ConnectionTrait>(
+    client: &C,
+    incident_id: &str,
+    alert_id: &str,
+    group_key: Option<&str>,
+    fired_by: Option<i64>,
+    resolved_at: i64,
+) -> Result<u64, errors::Error> {
     let mut update = alert_incident_alerts::Entity::update_many()
         .col_expr(
             alert_incident_alerts::Column::ResolvedAt,
@@ -2313,6 +2401,9 @@ pub async fn resolve_firings_fired_by(
         .filter(alert_incident_alerts::Column::ResolvedAt.is_null());
     if let Some(fired_by) = fired_by {
         update = update.filter(alert_incident_alerts::Column::AlertFiredAt.lte(fired_by));
+    }
+    if let Some(group_key) = group_key {
+        update = update.filter(alert_incident_alerts::Column::GroupKey.eq(group_key));
     }
     let res = update
         .exec(client)
@@ -2422,6 +2513,84 @@ pub async fn find_open_incident_by_alert_id(
 ) -> Result<Option<alert_incidents::Model>, errors::Error> {
     // The primary: a replica behind a just-opened incident would let the next firing open another.
     find_open_incident_by_alert_id_with(get_orm_client_rw().await, org_id, alert_id, cases).await
+}
+
+/// [find_open_incident_by_alert_id] for one group of a per-group alert.
+pub async fn find_open_incident_by_alert_group(
+    org_id: &str,
+    alert_id: &str,
+    group_key: &str,
+    cases: CaseFilter,
+) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    // The primary: a replica behind a just-opened incident would let the next firing open another.
+    let db = get_orm_client_rw().await;
+    find_open_incident_by_alert_group_with(db, org_id, alert_id, group_key, cases).await
+}
+
+/// [find_open_incident_by_alert_group] on a given connection.
+pub async fn find_open_incident_by_alert_group_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    alert_id: &str,
+    group_key: &str,
+    cases: CaseFilter,
+) -> Result<Option<alert_incidents::Model>, errors::Error> {
+    let holding = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::IncidentId)
+        .filter(alert_incident_alerts::Column::AlertId.eq(alert_id))
+        .filter(alert_incident_alerts::Column::GroupKey.eq(group_key))
+        .into_query();
+    let mut query = alert_incidents::Entity::find()
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Status.ne("resolved"))
+        .filter(alert_incidents::Column::KeyType.eq("AlertId"))
+        .filter(alert_incidents::Column::Id.in_subquery(holding));
+    if let Some(condition) = case_condition(cases) {
+        query = query.filter(condition);
+    }
+    query
+        .one(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// Open incidents holding a group of this alert other than `group_key`, which that group must not
+/// join.
+pub async fn incidents_holding_other_groups(
+    org_id: &str,
+    alert_id: &str,
+    group_key: &str,
+) -> Result<std::collections::HashSet<String>, errors::Error> {
+    incidents_holding_other_groups_with(get_orm_client_rw().await, org_id, alert_id, group_key)
+        .await
+}
+
+/// [incidents_holding_other_groups] on a given connection.
+pub async fn incidents_holding_other_groups_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    alert_id: &str,
+    group_key: &str,
+) -> Result<std::collections::HashSet<String>, errors::Error> {
+    let holding = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::IncidentId)
+        .filter(alert_incident_alerts::Column::AlertId.eq(alert_id))
+        .filter(alert_incident_alerts::Column::GroupKey.is_not_null())
+        .filter(alert_incident_alerts::Column::GroupKey.ne(group_key))
+        .into_query();
+    let ids: Vec<String> = alert_incidents::Entity::find()
+        .select_only()
+        .column(alert_incidents::Column::Id)
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Status.ne("resolved"))
+        .filter(alert_incidents::Column::Id.in_subquery(holding))
+        .into_tuple()
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Every open AlertId incident holding a firing of `alert_id`.
@@ -3186,6 +3355,37 @@ pub async fn open_incident_ids_holding_alert_with<C: ConnectionTrait>(
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
     Ok(ids.into_iter().collect())
+}
+
+/// Moves `last_alert_at` of still-firing group incidents, so the stale sweep never closes them.
+pub async fn touch_open_incidents(
+    incident_ids: &[String],
+    at: i64,
+    older_than: i64,
+) -> Result<u64, errors::Error> {
+    touch_open_incidents_with(get_orm_client_rw().await, incident_ids, at, older_than).await
+}
+
+/// [touch_open_incidents] on a given connection.
+pub async fn touch_open_incidents_with<C: ConnectionTrait>(
+    db: &C,
+    incident_ids: &[String],
+    at: i64,
+    older_than: i64,
+) -> Result<u64, errors::Error> {
+    if incident_ids.is_empty() {
+        return Ok(0);
+    }
+    let res = alert_incidents::Entity::update_many()
+        .col_expr(alert_incidents::Column::LastAlertAt, Expr::value(at))
+        .col_expr(alert_incidents::Column::UpdatedAt, Expr::value(at))
+        .filter(alert_incidents::Column::Id.is_in(incident_ids.iter().cloned()))
+        .filter(alert_incidents::Column::Status.ne("resolved"))
+        .filter(alert_incidents::Column::LastAlertAt.lt(older_than))
+        .exec(db)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(res.rows_affected)
 }
 
 /// Upgrade incident group_values and key_type during hierarchical upgrade
@@ -4208,6 +4408,7 @@ mod tests {
             resolved_at: Set(None),
             labels: Set(None),
             severity: Set(None),
+            group_key: Set(None),
         }
         .insert(db)
         .await
@@ -4430,6 +4631,7 @@ mod tests {
                 resolved_at: Set(None),
                 labels: Set(None),
                 severity: Set(None),
+                group_key: Set(None),
             }
             .insert(db)
             .await
@@ -5341,6 +5543,7 @@ mod tests {
                 resolved_at: Set(None),
                 labels: Set(None),
                 severity: Set(None),
+                group_key: Set(None),
             }
             .insert(&db)
             .await
@@ -6134,6 +6337,7 @@ mod tests {
             resolved_at: Set(None),
             labels: Set(None),
             severity: Set(None),
+            group_key: Set(None),
         }
         .insert(db)
         .await
@@ -6250,6 +6454,7 @@ mod tests {
         correlation_reason: "alert_id",
         labels: None,
         severity: None,
+        group_key: None,
     };
 
     async fn open_fixed(
@@ -6703,5 +6908,225 @@ mod tests {
         assert_eq!(stored["nodes"][0]["service_name"], "checkoutservice");
         assert!(stored["nodes"][0].get("display_name").is_none());
         assert!(topology.nodes[0].display_name.is_some());
+    }
+
+    fn group_firing(group_key: &str) -> FirstAlert<'_> {
+        FirstAlert {
+            alert_id: "cpu-high",
+            alert_name: "cpu-high",
+            alert_kind: "alert",
+            correlation_reason: "alert_id",
+            labels: None,
+            severity: None,
+            group_key: Some(group_key),
+        }
+    }
+
+    async fn group_links(db: &DatabaseConnection, incident_id: &str) -> Vec<Option<String>> {
+        alert_incident_alerts::Entity::find()
+            .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+            .all(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| l.group_key)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_incident_holding_one_group_refuses_another_group_of_that_alert() {
+        for (name, db, schema) in kind_backends().await {
+            // A join by an alert the incident does not hold reads its remembered separations.
+            let backend = db.get_database_backend();
+            let pairs = Schema::new(backend)
+                .create_table_from_entity(crate::table::entity::alert_pair_verdicts::Entity);
+            db.execute(backend.build(&pairs)).await.unwrap();
+            let incident = incident_at(&db, "default", 100).await;
+            let first =
+                add_group_alert_to_incident_with(&db, &incident, &group_firing("web-1"), 100)
+                    .await
+                    .unwrap();
+            assert!(
+                matches!(first, GroupLink::Linked { .. }),
+                "{name}: {first:?}"
+            );
+            let again =
+                add_group_alert_to_incident_with(&db, &incident, &group_firing("web-1"), 200)
+                    .await
+                    .unwrap();
+            assert!(
+                matches!(again, GroupLink::Linked { .. }),
+                "{name}: its own group re-fires"
+            );
+            let other =
+                add_group_alert_to_incident_with(&db, &incident, &group_firing("web-2"), 200)
+                    .await
+                    .unwrap();
+            assert_eq!(other, GroupLink::OtherGroupHeld, "{name}");
+            let foreign = FirstAlert {
+                alert_id: "disk-full",
+                ..group_firing("web-2")
+            };
+            let joined = add_group_alert_to_incident_with(&db, &incident, &foreign, 300)
+                .await
+                .unwrap();
+            assert!(
+                matches!(joined, GroupLink::Linked { .. }),
+                "{name}: another alert joins"
+            );
+            let mut keys = group_links(&db, &incident).await;
+            keys.sort();
+            assert_eq!(
+                keys,
+                [
+                    Some("web-1".into()),
+                    Some("web-1".into()),
+                    Some("web-2".into())
+                ],
+                "{name}: the refused group wrote no link"
+            );
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn each_group_finds_only_its_own_open_incident() {
+        for (name, db, schema) in kind_backends().await {
+            let mut ids = Vec::new();
+            for key in ["web-1", "web-2", "web-3"] {
+                let incident = incident_at(&db, "default", 100).await;
+                add_group_alert_to_incident_with(&db, &incident, &group_firing(key), 100)
+                    .await
+                    .unwrap();
+                ids.push(incident);
+            }
+            for (key, id) in ["web-1", "web-2", "web-3"].iter().zip(&ids) {
+                let found = find_open_incident_by_alert_group_with(
+                    &db,
+                    "default",
+                    "cpu-high",
+                    key,
+                    CaseFilter::NoCases,
+                )
+                .await
+                .unwrap();
+                assert_eq!(found.map(|i| i.id).as_ref(), Some(id), "{name}: {key}");
+            }
+            let none = find_open_incident_by_alert_group_with(
+                &db,
+                "default",
+                "cpu-high",
+                "web-4",
+                CaseFilter::NoCases,
+            )
+            .await
+            .unwrap();
+            assert!(none.is_none(), "{name}: a new group has no incident");
+            let elsewhere = find_open_incident_by_alert_group_with(
+                &db,
+                "other",
+                "cpu-high",
+                "web-1",
+                CaseFilter::NoCases,
+            )
+            .await
+            .unwrap();
+            assert!(elsewhere.is_none(), "{name}: another org");
+            let held = incidents_holding_other_groups_with(&db, "default", "cpu-high", "web-1")
+                .await
+                .unwrap();
+            assert_eq!(
+                held,
+                ids[1..]
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::HashSet<_>>(),
+                "{name}"
+            );
+            update_status_with(&db, "default", &ids[0], "resolved")
+                .await
+                .unwrap();
+            let after = find_open_incident_by_alert_group_with(
+                &db,
+                "default",
+                "cpu-high",
+                "web-1",
+                CaseFilter::NoCases,
+            )
+            .await
+            .unwrap();
+            assert!(
+                after.is_none(),
+                "{name}: a re-fire after a resolve opens a new incident"
+            );
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_group_keyed_resolve_closes_only_that_groups_firings() {
+        for (name, db, schema) in kind_backends().await {
+            let incident = incident_at(&db, "default", 100).await;
+            let foreign = FirstAlert {
+                alert_id: "cpu-high",
+                ..FIRST
+            };
+            add_group_alert_to_incident_with(&db, &incident, &group_firing("web-1"), 100)
+                .await
+                .unwrap();
+            link_firing(&db, &incident, &foreign, 110, None)
+                .await
+                .unwrap();
+            let resolved =
+                resolve_firings_fired_by_with(&db, &incident, "cpu-high", Some("web-2"), None, 500)
+                    .await
+                    .unwrap();
+            assert_eq!(resolved, 0, "{name}: another group resolves nothing here");
+            let resolved =
+                resolve_firings_fired_by_with(&db, &incident, "cpu-high", Some("web-1"), None, 500)
+                    .await
+                    .unwrap();
+            assert_eq!(resolved, 1, "{name}: only the group's link");
+            let all = resolve_firings_fired_by_with(&db, &incident, "cpu-high", None, None, 600)
+                .await
+                .unwrap();
+            assert_eq!(
+                all, 1,
+                "{name}: without a key every open firing of the alert resolves"
+            );
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_touch_moves_only_open_incidents_quiet_past_the_bound() {
+        for (name, db, schema) in kind_backends().await {
+            let quiet = incident_at(&db, "default", 100).await;
+            let recent = incident_at(&db, "default", 900).await;
+            let closed = incident_at(&db, "default", 100).await;
+            update_status_with(&db, "default", &closed, "resolved")
+                .await
+                .unwrap();
+            let ids = [quiet.clone(), recent.clone(), closed.clone()];
+            assert_eq!(
+                touch_open_incidents_with(&db, &[], 1_000, 500)
+                    .await
+                    .unwrap(),
+                0
+            );
+            let moved = touch_open_incidents_with(&db, &ids, 1_000, 500)
+                .await
+                .unwrap();
+            assert_eq!(moved, 1, "{name}");
+            for (id, want) in [(&quiet, 1_000), (&recent, 900), (&closed, 100)] {
+                let row = alert_incidents::Entity::find_by_id(id.as_str())
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.last_alert_at, want, "{name}: {id}");
+            }
+            drop_kind_schema(schema).await;
+        }
     }
 }

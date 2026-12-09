@@ -64,6 +64,14 @@ pub struct TransitionBatch {
     pub last_id: Option<i64>,
 }
 
+/// A group episode's incident link and the time of the send that set it.
+#[derive(Clone, Copy, Debug)]
+struct EpisodeLink<'a> {
+    episode_id: &'a str,
+    incident_id: &'a str,
+    linked_at: i64,
+}
+
 /// Convert a stored row into the domain type. An unrecognised `last_outcome`
 /// integer degrades to `None` ("never evaluated") rather than failing the read —
 /// a value we cannot interpret is not worth taking the list endpoint down for.
@@ -91,6 +99,7 @@ impl From<alert_states::Model> for AlertState {
             episode_id: m.episode_id,
             episode_opened_at: m.episode_opened_at,
             episode_incident_id: m.episode_incident_id,
+            episode_incident_at: m.episode_incident_at,
             recovering_since: m.recovering_since,
             firing_started_at: m.firing_started_at,
             group_label_set: m
@@ -442,18 +451,28 @@ pub async fn firing_groups_with<C: sea_orm::ConnectionTrait>(
 /// observation fields it read before the latest evaluation.
 ///
 /// `mint` is the episode key a landed send carried; it is recorded even when the guard refuses.
+/// `incident_id` is the group incident that delivered, kept on the episode it minted.
 pub async fn advance_delivery_state(
     alert_id: &str,
     group_key: &str,
     episode: DeliveryEpisode,
     outcome: DeliveryOutcome,
     mint: Option<&str>,
+    incident_id: Option<&str>,
 ) -> Result<DeliveryAdvance, errors::Error> {
     let client = get_orm_client_rw().await;
-    advance_delivery_state_with(client, alert_id, group_key, episode, outcome, mint).await
+    advance_delivery_for_incident_with(
+        client,
+        alert_id,
+        group_key,
+        (episode, outcome),
+        mint,
+        incident_id,
+    )
+    .await
 }
 
-/// [`advance_delivery_state`] against a caller-supplied connection.
+/// [`advance_delivery_state`] against a caller-supplied connection, with no incident.
 pub async fn advance_delivery_state_with<C: sea_orm::ConnectionTrait + TransactionTrait>(
     conn: &C,
     alert_id: &str,
@@ -461,6 +480,19 @@ pub async fn advance_delivery_state_with<C: sea_orm::ConnectionTrait + Transacti
     episode: DeliveryEpisode,
     outcome: DeliveryOutcome,
     mint: Option<&str>,
+) -> Result<DeliveryAdvance, errors::Error> {
+    advance_delivery_for_incident_with(conn, alert_id, group_key, (episode, outcome), mint, None)
+        .await
+}
+
+/// [`advance_delivery_state`] against a caller-supplied connection.
+pub async fn advance_delivery_for_incident_with<C: sea_orm::ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    alert_id: &str,
+    group_key: &str,
+    (episode, outcome): (DeliveryEpisode, DeliveryOutcome),
+    mint: Option<&str>,
+    incident_id: Option<&str>,
 ) -> Result<DeliveryAdvance, errors::Error> {
     let txn = conn.begin().await?;
 
@@ -474,9 +506,11 @@ pub async fn advance_delivery_state_with<C: sea_orm::ConnectionTrait + Transacti
         return Ok(DeliveryAdvance {
             applied: false,
             mint: mint.map_or(MintOutcome::NotRequested, |_| MintOutcome::Orphaned),
+            incident_kept: false,
         });
     };
 
+    let key = mint;
     // First, and on its own: the vendor holds a ticket under this key whatever the guard decides.
     let mint = match (mint, outcome) {
         (Some(id), DeliveryOutcome::Delivered { at, .. }) => {
@@ -490,16 +524,36 @@ pub async fn advance_delivery_state_with<C: sea_orm::ConnectionTrait + Transacti
         }
         _ => MintOutcome::NotRequested,
     };
+    // Only onto the episode this send minted or holds, so a resolve finds the incident that sent.
+    let kept_incident = match (incident_id, mint, outcome) {
+        (
+            Some(incident),
+            MintOutcome::Minted | MintOutcome::Held,
+            DeliveryOutcome::Delivered { at, .. },
+        ) => {
+            let link = EpisodeLink {
+                episode_id: key.unwrap_or_default(),
+                incident_id: incident,
+                linked_at: at,
+            };
+            set_episode_incident(&txn, alert_id, group_key, link).await?
+        }
+        _ => false,
+    };
 
     let applied =
         apply_delivery_outcome(&txn, &current, alert_id, group_key, episode, outcome).await?;
     // A refused delivery write still commits the mint; with neither there is nothing to keep.
-    if applied || mint == MintOutcome::Minted {
+    if applied || mint == MintOutcome::Minted || kept_incident {
         txn.commit().await?;
     } else {
         txn.rollback().await?;
     }
-    Ok(DeliveryAdvance { applied, mint })
+    Ok(DeliveryAdvance {
+        applied,
+        mint,
+        incident_kept: kept_incident,
+    })
 }
 
 /// After an unack, repeats wait out one silence window from the unack (§5.5).
@@ -565,6 +619,8 @@ pub struct DeliveryAdvance {
     /// The guarded delivery-columns write landed.
     pub applied: bool,
     pub mint: MintOutcome,
+    /// The send's group incident landed on its episode, even when nothing else changed.
+    pub incident_kept: bool,
 }
 
 /// What became of the episode key a landed send carried.
@@ -730,6 +786,10 @@ async fn close_group_episode<C: sea_orm::ConnectionTrait>(
             Expr::value(Option::<String>::None),
         )
         .col_expr(
+            alert_states::Column::EpisodeIncidentAt,
+            Expr::value(Option::<i64>::None),
+        )
+        .col_expr(
             alert_states::Column::RecoveringSince,
             Expr::value(Option::<i64>::None),
         )
@@ -799,6 +859,39 @@ async fn mint_episode<C: sea_orm::ConnectionTrait>(
         > 0)
 }
 
+async fn set_episode_incident<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    alert_id: &str,
+    group_key: &str,
+    link: EpisodeLink<'_>,
+) -> Result<bool, errors::Error> {
+    use sea_orm::sea_query::Expr;
+
+    Ok(alert_states::Entity::update_many()
+        .col_expr(
+            alert_states::Column::EpisodeIncidentId,
+            Expr::value(Some(link.incident_id.to_string())),
+        )
+        .col_expr(
+            alert_states::Column::EpisodeIncidentAt,
+            Expr::value(Some(link.linked_at)),
+        )
+        .filter(alert_states::Column::AlertId.eq(alert_id))
+        .filter(alert_states::Column::GroupKey.eq(group_key))
+        .filter(alert_states::Column::EpisodeId.eq(link.episode_id))
+        // A hand resolve can move a firing episode to a new incident; a replayed older send must
+        // lose.
+        .filter(
+            sea_orm::Condition::any()
+                .add(alert_states::Column::EpisodeIncidentAt.is_null())
+                .add(alert_states::Column::EpisodeIncidentAt.lt(link.linked_at)),
+        )
+        .exec(conn)
+        .await?
+        .rows_affected
+        > 0)
+}
+
 /// A replica repairs a dropped delivery mint from the episode ids the plan's group rows carry.
 async fn converge_episodes<C: sea_orm::ConnectionTrait>(
     txn: &C,
@@ -816,6 +909,19 @@ async fn converge_episodes<C: sea_orm::ConnectionTrait>(
         }
         if let Some(id) = state.episode_id.as_deref() {
             mint_episode(txn, alert_id, &state.group_key, id, state.episode_opened_at).await?;
+            // A lost or early AdvanceDeliveryState leaves the link to the next plan of that
+            // episode.
+            if let (Some(incident), Some(linked_at)) = (
+                state.episode_incident_id.as_deref(),
+                state.episode_incident_at,
+            ) {
+                let link = EpisodeLink {
+                    episode_id: id,
+                    incident_id: incident,
+                    linked_at,
+                };
+                set_episode_incident(txn, alert_id, &state.group_key, link).await?;
+            }
         }
     }
     Ok(())
@@ -1108,6 +1214,7 @@ where
         episode_id: Set(state.episode_id.clone()),
         episode_opened_at: Set(state.episode_opened_at),
         episode_incident_id: Set(state.episode_incident_id.clone()),
+        episode_incident_at: Set(state.episode_incident_at),
         recovering_since: Set(state.recovering_since),
         last_downtime_id: sea_orm::ActiveValue::NotSet,
         firing_started_at: Set(state.firing_started_at),
@@ -1140,6 +1247,7 @@ where
             alert_states::Column::EpisodeId,
             alert_states::Column::EpisodeOpenedAt,
             alert_states::Column::EpisodeIncidentId,
+            alert_states::Column::EpisodeIncidentAt,
         ]);
     }
 
@@ -1557,6 +1665,7 @@ mod tests {
             episode_id: None,
             episode_opened_at: None,
             episode_incident_id: None,
+            episode_incident_at: None,
             recovering_since: None,
             group_label_set: None,
             last_downtime_id: None,
@@ -2774,6 +2883,128 @@ mod tests {
 
     async fn row(db: &sea_orm::DatabaseConnection) -> AlertState {
         get_with(db, "alert-1", G).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_group_incident_lands_only_on_the_episode_its_send_minted() {
+        let db = db().await;
+        insert_alert(&db, "alert-1", true).await;
+        persist_with(&db, &update_at(G, 1_000), None).await.unwrap();
+        let advance = advance_delivery_for_incident_with(
+            &db,
+            "alert-1",
+            G,
+            (critical_episode(1_000), delivered(1_500)),
+            Some("ep-1"),
+            Some("inc-1"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(advance.mint, MintOutcome::Minted);
+        assert_eq!(row(&db).await.episode_incident_id.as_deref(), Some("inc-1"));
+        let other = advance_delivery_for_incident_with(
+            &db,
+            "alert-1",
+            G,
+            (critical_episode(1_000), delivered(1_600)),
+            Some("ep-2"),
+            Some("inc-2"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(other.mint, MintOutcome::Orphaned);
+        assert_eq!(row(&db).await.episode_incident_id.as_deref(), Some("inc-1"));
+        let held = advance_delivery_for_incident_with(
+            &db,
+            "alert-1",
+            G,
+            (critical_episode(999), delivered(1_700)),
+            Some("ep-1"),
+            Some("inc-3"),
+        )
+        .await
+        .unwrap();
+        assert_eq!((held.applied, held.mint), (false, MintOutcome::Held));
+        assert!(
+            held.incident_kept,
+            "an incident-only change still commits and publishes"
+        );
+        assert_eq!(row(&db).await.episode_incident_id.as_deref(), Some("inc-3"));
+        let redelivered = advance_delivery_for_incident_with(
+            &db,
+            "alert-1",
+            G,
+            (critical_episode(999), delivered(1_500)),
+            Some("ep-1"),
+            Some("inc-1"),
+        )
+        .await
+        .unwrap();
+        assert!(!redelivered.incident_kept);
+        assert_eq!(row(&db).await.episode_incident_id.as_deref(), Some("inc-3"));
+    }
+
+    #[tokio::test]
+    async fn a_replica_plan_restores_a_lost_incident_link_but_never_an_older_one() {
+        let db = group_db_with_episode("ep-1").await;
+        assert_eq!(row(&db).await.episode_incident_id, None);
+        let plan = |episode: &str, incident: &str, linked_at: i64| {
+            let mut update = update_at(G, 2_000);
+            let state = update.state.as_mut().unwrap();
+            state.episode_id = Some(episode.to_string());
+            state.episode_opened_at = Some(1_500);
+            state.episode_incident_id = Some(incident.to_string());
+            state.episode_incident_at = Some(linked_at);
+            GroupPlan {
+                updates: vec![update],
+                ..Default::default()
+            }
+        };
+        for (episode, want) in [("ep-0", None), ("ep-1", Some("inc-old"))] {
+            persist_group_plan_with(
+                &db,
+                &plan(episode, "inc-old", 1_500),
+                "alert-1",
+                PlanApply::Replica,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                row(&db).await.episode_incident_id.as_deref(),
+                want,
+                "plan for {episode}"
+            );
+        }
+        // A hand resolve of inc-old while the group keeps firing moves the episode to inc-new.
+        let relinked = advance_delivery_for_incident_with(
+            &db,
+            "alert-1",
+            G,
+            (critical_episode(1_000), delivered(1_800)),
+            Some("ep-1"),
+            Some("inc-new"),
+        )
+        .await
+        .unwrap();
+        assert!(relinked.incident_kept);
+        for (incident, linked_at, want) in [
+            ("inc-old", 1_500, "inc-new"),
+            ("inc-next", 2_100, "inc-next"),
+        ] {
+            persist_group_plan_with(
+                &db,
+                &plan("ep-1", incident, linked_at),
+                "alert-1",
+                PlanApply::Replica,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                row(&db).await.episode_incident_id.as_deref(),
+                Some(want),
+                "plan carrying {incident}"
+            );
+        }
     }
 
     #[tokio::test]

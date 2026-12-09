@@ -674,11 +674,63 @@ pub async fn release_leaver_pages(org_id: &str, response_ids: &[String], leaver:
     }
 }
 
+/// Groups that join an acknowledged team page take its acker's ack, so nobody is paged for them.
+/// [weak: a row that fails to write is logged and the group reads unacknowledged; the next join
+/// writes it]
+#[cfg(feature = "enterprise")]
+pub async fn join_acked_page(org_id: &str, alert_id: &str, group_keys: &[String], holder: &str) {
+    if group_keys.is_empty() {
+        return;
+    }
+    let target = match resolve_target(org_id, alert_id).await {
+        Ok(t) => t,
+        Err(e) => {
+            log::error!("[ALERT_ACK] {alert_id} joined an acked page and could not be read: {e:?}");
+            return;
+        }
+    };
+    let acks = match infra::table::alert_acks::list_for_alert(org_id, alert_id).await {
+        Ok(acks) => acks,
+        Err(e) => {
+            log::error!("[ALERT_ACK] could not read the acks of {alert_id} for a page join: {e}");
+            return;
+        }
+    };
+    for (group_key, started) in firing_rows(&target).await {
+        if !group_keys.contains(&group_key)
+            || acks
+                .iter()
+                .any(|a| a.group_key == group_key && a.in_force_for(Some(started)))
+        {
+            continue;
+        }
+        if let Err(e) = write_firing(
+            &target,
+            &group_key,
+            started,
+            &RecordWrite::Claim,
+            holder,
+            AckSource::Oncall,
+        )
+        .await
+        {
+            log::error!(
+                "[ALERT_ACK] could not carry the page ack to {alert_id} {group_key}: {e:?}"
+            );
+        }
+    }
+}
+
 /// A firing that joins an acknowledged incident takes the incident's ack, so nobody is re-paged.
 /// [weak: a row that fails to write is logged and the firing reads unacknowledged; the next join
 /// writes it]
 #[cfg(feature = "enterprise")]
-pub async fn join_acked_incident(org_id: &str, incident_id: &str, alert_id: &str) {
+pub async fn join_acked_incident(
+    org_id: &str,
+    incident_id: &str,
+    alert_id: &str,
+    only_group: Option<&str>,
+) {
     let holder = match infra::table::alert_incidents::get(org_id, incident_id).await {
         Ok(Some(m)) if m.status == "acknowledged" => m.acknowledged_by,
         Ok(_) => None,
@@ -705,9 +757,11 @@ pub async fn join_acked_incident(org_id: &str, incident_id: &str, alert_id: &str
         }
     };
     for (group_key, started) in firing_rows(&target).await {
-        if acks
-            .iter()
-            .any(|a| a.group_key == group_key && a.in_force_for(Some(started)))
+        // A group incident holds one group, so its ack never reaches the alert's other groups.
+        if only_group.is_some_and(|g| g != group_key)
+            || acks
+                .iter()
+                .any(|a| a.group_key == group_key && a.in_force_for(Some(started)))
         {
             continue;
         }
@@ -1593,7 +1647,7 @@ async fn gather_incident(
             named: true,
         });
     }
-    for alert_id in incident_alert_ids(incident_id).await? {
+    for (alert_id, groups) in incident_alert_links(incident_id).await? {
         let target = match resolve_target(org_id, &alert_id).await {
             Ok(t) => t,
             Err(AckError::NotFound) => continue,
@@ -1601,6 +1655,13 @@ async fn gather_incident(
         };
         let acks = infra::table::alert_acks::list_for_alert(org_id, &alert_id).await?;
         for (group_key, started) in firing_rows(&target).await {
+            // A group incident holds only its own group; the alert's other groups are not its ack.
+            if groups
+                .as_ref()
+                .is_some_and(|keys| !keys.contains(&group_key))
+            {
+                continue;
+            }
             push_firing(g, &target, &group_key, started, &acks, false);
         }
         g.targets.insert(alert_id, target);
@@ -1628,6 +1689,40 @@ async fn incident_alert_ids(incident_id: &str) -> Result<Vec<String>, AckError> 
     ids.sort();
     ids.dedup();
     Ok(ids)
+}
+
+/// The alerts of an incident, each with the groups it links; `None` when a link holds the whole
+/// alert.
+#[cfg(feature = "enterprise")]
+async fn incident_alert_links(
+    incident_id: &str,
+) -> Result<Vec<(String, Option<std::collections::BTreeSet<String>>)>, AckError> {
+    let links = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
+    Ok(alerts_by_link(
+        links.into_iter().map(|a| (a.alert_id, a.group_key)),
+    ))
+}
+
+#[cfg(feature = "enterprise")]
+fn alerts_by_link(
+    links: impl Iterator<Item = (String, Option<String>)>,
+) -> Vec<(String, Option<std::collections::BTreeSet<String>>)> {
+    let mut by_alert: std::collections::BTreeMap<_, Option<std::collections::BTreeSet<String>>> =
+        std::collections::BTreeMap::new();
+    for (alert_id, group_key) in links {
+        let keys = by_alert
+            .entry(alert_id)
+            .or_insert_with(|| Some(std::collections::BTreeSet::new()));
+        match group_key {
+            Some(key) => {
+                if let Some(set) = keys.as_mut() {
+                    set.insert(key);
+                }
+            }
+            None => *keys = None,
+        }
+    }
+    by_alert.into_iter().collect()
 }
 
 /// Carries the plan out: the named records first, so a lost race writes nothing else.
@@ -2008,8 +2103,14 @@ async fn marked_problem_pages(
         Problem::Incident { incident_id, .. } => vec![(SubjectType::Incident, incident_id.clone())],
     };
     if let Problem::Incident { incident_id, .. } = p {
-        let alerts = incident_alert_ids(incident_id).await?;
-        subjects.extend(alerts.into_iter().map(|a| (SubjectType::Alert, a)));
+        // A per-group alert's team page follows every group, so a group incident never acts on it.
+        let alerts = incident_alert_links(incident_id).await?;
+        subjects.extend(
+            alerts
+                .into_iter()
+                .filter(|(_, groups)| groups.is_none())
+                .map(|(a, _)| (SubjectType::Alert, a)),
+        );
     }
     let mut found = Vec::new();
     for (kind, source) in subjects {
@@ -2076,6 +2177,10 @@ async fn team_name(_org_id: &str, team_id: &str) -> String {
 /// The incident the alert's firing is in, unless a downtime mutes it (then it is the mute's).
 #[cfg(feature = "enterprise")]
 async fn incident_of(target: &AckTarget) -> Result<Option<String>, AckError> {
+    // A per-group alert's problem is its team page; its group incidents never take the ack.
+    if target.multi_alert {
+        return Ok(None);
+    }
     let Some(id) = firing_incident_checked(&target.org_id, &target.alert_id).await? else {
         return Ok(None);
     };

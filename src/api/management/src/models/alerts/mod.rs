@@ -1895,7 +1895,6 @@ mod tests {
                 meta_alerts::grouping::validate_multi_alert(
                     &meta.query_condition,
                     &meta.trigger_condition,
-                    false,
                 )
                 .is_ok()
             );

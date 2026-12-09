@@ -200,7 +200,7 @@ pub const MAX_FANOUT_TEAMS: usize = 5;
 
 /// How many of a team's other groups the timeline names before it stops
 /// counting. A `GROUP BY` has no bound, and a timeline entry does.
-const NAMED_GROUPS: usize = 5;
+pub const NAMED_GROUPS: usize = 5;
 
 /// The line one team's record carries when the firing woke more than one team.
 /// A responder has to tell "my team's own page" from "part of something wider"

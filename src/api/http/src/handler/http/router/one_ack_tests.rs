@@ -705,7 +705,7 @@ async fn a_firing_joining_an_acknowledged_incident_is_acknowledged(f: &IncidentF
     alert_incidents::add_alert_to_incident(&f.incident_id, &late, "late", "alert", FIRING, "test")
         .await
         .unwrap();
-    ack::join_acked_incident(org(), &f.incident_id, &late).await;
+    ack::join_acked_incident(org(), &f.incident_id, &late, None).await;
     assert_eq!(
         row_holder(&late).await,
         Some((taker().to_string(), AckSource::Incident))
