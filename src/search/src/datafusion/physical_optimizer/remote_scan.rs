@@ -18,7 +18,7 @@ use std::sync::Arc;
 use config::{datafusion::request::Request, meta::cluster::NodeInfo};
 use datafusion::{
     common::{
-        Result, TableReference,
+        Result, TableReference, internal_err,
         tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
     },
     config::ConfigOptions,
@@ -292,6 +292,31 @@ impl RemoteScanRewriter {
         };
         Ok(Some(restored))
     }
+
+    // A follower interleaves its partitions, so each one merges its ordered partitions first.
+    // Partial reduce is skipped here: its hash repartition would drop that order.
+    fn remote_scan_ordered_repartition(
+        &self,
+        repartition: &RepartitionExec,
+        table_name: &TableReference,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let input = repartition.input();
+        let Some(ordering) = input.output_ordering().cloned() else {
+            return internal_err!("an order-preserving repartition has an unordered input");
+        };
+
+        let merge =
+            SortPreservingMergeExec::new(ordering, Arc::clone(input)).with_fetch(input.fetch());
+        let scan = RemoteScanExec::new(
+            Arc::new(merge),
+            self.remote_scan_nodes.get_remote_node(table_name),
+        )?;
+
+        Ok(Arc::new(
+            RepartitionExec::try_new(Arc::new(scan), repartition.partitioning().clone())?
+                .with_preserve_order(),
+        ))
+    }
 }
 
 impl TreeNodeRewriter for RemoteScanRewriter {
@@ -303,6 +328,15 @@ impl TreeNodeRewriter for RemoteScanRewriter {
             node.visit(&mut visitor)?;
             if !visitor.has_remote_scan {
                 let table_name = visitor.table_name.clone().unwrap();
+                if let Some(repartition) = node
+                    .downcast_ref::<RepartitionExec>()
+                    .filter(|repartition| repartition.preserve_order())
+                {
+                    self.is_changed = true;
+                    return Ok(Transformed::yes(
+                        self.remote_scan_ordered_repartition(repartition, &table_name)?,
+                    ));
+                }
                 let input = node.children()[0];
                 let remote_scan_input =
                     wrap_partial_reduce(self.partial_reduce_enabled, input.clone())?;
@@ -999,6 +1033,14 @@ mod tests {
         sql: &str,
         session_config: SessionConfig,
     ) -> (SessionContext, Arc<dyn ExecutionPlan>) {
+        cluster_plan_in_order(sql, session_config, sort_order_for(sql)).await
+    }
+
+    async fn cluster_plan_in_order(
+        sql: &str,
+        session_config: SessionConfig,
+        sort_order: crate::datafusion::sort_order::FileSortOrder,
+    ) -> (SessionContext, Arc<dyn ExecutionPlan>) {
         use tracing_opentelemetry::OpenTelemetrySpanExt;
         let schema = Arc::new(Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
@@ -1035,7 +1077,7 @@ mod tests {
         let partitions = ctx.state().config().target_partitions();
         let table = NewEmptyTable::new("t", schema)
             .with_partitions(partitions)
-            .with_sort_order(sort_order_for(sql));
+            .with_sort_order(sort_order);
         ctx.register_table("t", Arc::new(table)).unwrap();
         let logical = ctx.state().create_logical_plan(sql).await.unwrap();
         let plan = ctx.state().create_physical_plan(&logical).await.unwrap();
@@ -1340,6 +1382,38 @@ mod tests {
                         "{sql}: {joins:?}"
                     );
                 }
+            }
+        }
+    }
+
+    // These plans aggregate in time order, so the leader repartition must keep each follower's
+    // order.
+    #[tokio::test]
+    async fn test_cluster_aggregate_in_time_order_keeps_follower_order() {
+        let queries = [
+            "SELECT _timestamp, count(*) FROM t GROUP BY _timestamp ORDER BY _timestamp DESC LIMIT 10",
+            "SELECT DISTINCT _timestamp FROM t ORDER BY _timestamp DESC LIMIT 10",
+            "SELECT _timestamp, event_name, count(*) FROM t GROUP BY _timestamp, event_name \
+             ORDER BY _timestamp DESC LIMIT 10",
+            "SELECT _timestamp, count(*) FROM t WHERE value > 0 GROUP BY _timestamp \
+             HAVING count(*) > 1 ORDER BY _timestamp DESC LIMIT 10",
+        ];
+        for sql in queries {
+            for target_partitions in [2, 8] {
+                let (ctx, plan) = cluster_plan_in_order(
+                    sql,
+                    SessionConfig::new().with_target_partitions(target_partitions),
+                    crate::datafusion::sort_order::FileSortOrder::TimestampDesc,
+                )
+                .await;
+                let display = displayable(plan.as_ref()).indent(false).to_string();
+                if let Err(e) =
+                    check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer)
+                {
+                    panic!("{sql}: {e}\n{display}");
+                }
+                assert!(!has_empty_exec(&plan).unwrap(), "{sql}\n{display}");
+                assert!(display.contains("preserve_order=true"), "{sql}\n{display}");
             }
         }
     }
