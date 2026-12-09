@@ -986,7 +986,7 @@ async fn time_ordered_partitions(
     };
     let hits = parts
         .iter()
-        .filter(|part| part.source == RowsSource::Cached)
+        .filter(|part| matches!(part.source, RowsSource::Cached(_)))
         .count();
     log::info!(
         "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",

@@ -245,10 +245,10 @@ impl<'a> PartitionedSearch<'a> {
         };
 
         let need = req.query.size;
-        if part.source == RowsSource::Cached {
+        if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
-            if let Some(mut res) = key.read(part.range, need).await {
+            if let Some(mut res) = key.read_cells(cells, need).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
                 return Ok((res, Some(started_at)));
@@ -258,7 +258,7 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         }
 
-        // A cached cell that misses, or holds too few rows, is searched again and replaced.
+        // Cached cells that miss or run short are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
         cell_req.query.size = cell_fetch_size(need);
         let res = self.search_once(trace_id, &cell_req).await?;

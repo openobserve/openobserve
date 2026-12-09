@@ -103,8 +103,37 @@ impl RowsCacheKey {
         }
     }
 
+    /// Adjacent cached cells, oldest first, read in the query's order and joined until they hold
+    /// the `need` rows; `None` when a cell is missing or runs short before then.
+    pub async fn read_cells(&self, cells: &[[i64; 2]], need: i64) -> Option<Response> {
+        let mut ordered = cells.to_vec();
+        if self.is_descending {
+            ordered.reverse();
+        }
+
+        let mut joined: Option<Response> = None;
+        let mut left = need;
+        for range in ordered {
+            if left == 0 && joined.is_some() {
+                break;
+            }
+            let res = self.read(range, left).await?;
+            if left > 0 {
+                left -= res.hits.len() as i64;
+            }
+            match &mut joined {
+                Some(acc) => {
+                    acc.hits.extend(res.hits);
+                    acc.total = acc.hits.len();
+                }
+                None => joined = Some(res),
+            }
+        }
+        joined
+    }
+
     /// The cell's cached result when it holds the `need` rows a partition still asks for.
-    pub async fn read(&self, range: [i64; 2], need: i64) -> Option<Response> {
+    async fn read(&self, range: [i64; 2], need: i64) -> Option<Response> {
         let file = self.file(range);
         let data = disk::get(&file, None).await?;
         let entry: RowsEntry = match serde_json::from_slice(&data) {
@@ -350,6 +379,54 @@ mod tests {
         assert!(overlaps([0, 30], 5, 20));
         assert!(!overlaps([0, 5], 5, 20));
         assert!(!overlaps([20, 30], 5, 20));
+    }
+
+    #[tokio::test]
+    async fn adjacent_cells_join_newest_first_until_the_page_is_full() {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
+        let key =
+            RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true).unwrap();
+        let five = 5 * 60_000_000;
+        let (older, newer) = ([0, five], [five, 2 * five]);
+        key.write(older, 100, &entry(100, 40).response);
+        let mut newest = entry(100, 30).response;
+        newest
+            .hits
+            .iter_mut()
+            .for_each(|hit| hit["new"] = json!(true));
+        key.write(newer, 100, &newest);
+        wait_for(&key, &[older, newer]).await;
+
+        let res = key.read_cells(&[older, newer], 50).await.unwrap();
+        assert_eq!(res.hits.len(), 50);
+        assert_eq!(res.total, 50);
+        assert_eq!(res.hits[0]["new"], json!(true));
+        assert!(res.hits[30].get("new").is_none());
+        assert_eq!(
+            key.read_cells(&[older, newer], -1)
+                .await
+                .unwrap()
+                .hits
+                .len(),
+            70
+        );
+
+        key.clear(0, 2 * five).await;
+        assert!(key.read_cells(&[older, newer], 50).await.is_none());
+    }
+
+    async fn wait_for(key: &RowsCacheKey, cells: &[[i64; 2]]) {
+        for _ in 0..100 {
+            if key.read_cells(cells, -1).await.is_some() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("cells {cells:?} were never written");
     }
 
     #[tokio::test]

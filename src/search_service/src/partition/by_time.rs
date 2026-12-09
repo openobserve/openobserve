@@ -26,17 +26,17 @@ const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
 const CELL_MICROS: i64 = 5 * MINUTE_MICROS;
 
 /// Where a row partition's result comes from.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RowsSource {
-    /// A cell the row cache holds.
-    Cached,
+    /// Adjacent cells the row cache holds, oldest first, read as one partition.
+    Cached(Vec<[i64; 2]>),
     /// Whole cells past the delay window: searched, then cached.
     Cell,
     /// Searched and never cached.
     Uncached,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RowsPartition {
     pub range: [i64; 2],
     pub source: RowsSource,
@@ -110,21 +110,41 @@ fn grid_partitions(
     let mut parts = Vec::new();
     push_uncached(&mut parts, start, cells_start);
     let mut at = cells_start;
-    for &[s, e] in cached {
-        let on_grid = s % cell == 0 && e % cell == 0;
-        if !on_grid || s < at || e > cells_end {
-            continue;
-        }
+    for run in cached_runs(cached, (cells_start, cells_end), step) {
+        let (s, e) = (run[0][0], run[run.len() - 1][1]);
         push_cells(&mut parts, (at, s), chunk, cacheable_before);
         parts.push(RowsPartition {
             range: [s, e],
-            source: RowsSource::Cached,
+            source: RowsSource::Cached(run),
         });
         at = e;
     }
     push_cells(&mut parts, (at, cells_end), chunk, cacheable_before);
     push_uncached(&mut parts, cells_end, end);
     Some(parts)
+}
+
+/// Groups the cached cells on the grid inside `[start, end)` into runs of adjacent cells no longer
+/// than `step` together, so a dashboard's many small refresh cells stay few partitions.
+fn cached_runs(cached: &[[i64; 2]], (start, end): (i64, i64), step: i64) -> Vec<Vec<[i64; 2]>> {
+    let mut runs: Vec<Vec<[i64; 2]>> = Vec::new();
+    let mut at = start;
+    for &[s, e] in cached {
+        let on_grid = s % CELL_MICROS == 0 && e % CELL_MICROS == 0;
+        if !on_grid || s < at || e > end {
+            continue;
+        }
+        at = e;
+
+        let joins = runs
+            .last()
+            .is_some_and(|run| run[run.len() - 1][1] == s && e - run[0][0] <= step);
+        match runs.last_mut() {
+            Some(run) if joins => run.push([s, e]),
+            _ => runs.push(vec![[s, e]]),
+        }
+    }
+    runs
 }
 
 /// Oldest first, every partition `step` long but the newest.
@@ -175,7 +195,7 @@ fn push_cells(
 
 /// Splits a `mini`-long piece off the first uncached partition, so the first page comes fast.
 fn split_first_partition(parts: &mut Vec<RowsPartition>, order: OrderBy, mini: i64) {
-    let Some(first) = parts.first().copied() else {
+    let Some(first) = parts.first() else {
         return;
     };
     let [start, end] = first.range;
@@ -205,11 +225,16 @@ mod tests {
     const M: i64 = MINUTE_MICROS;
 
     fn ranges(parts: &[RowsPartition], source: RowsSource) -> Vec<[i64; 2]> {
+        let kind = std::mem::discriminant(&source);
         parts
             .iter()
-            .filter(|p| p.source == source)
+            .filter(|p| std::mem::discriminant(&p.source) == kind)
             .map(|p| p.range)
             .collect()
+    }
+
+    fn any_cached() -> RowsSource {
+        RowsSource::Cached(Vec::new())
     }
 
     #[test]
@@ -229,11 +254,31 @@ mod tests {
         let cached = [[540 * M, 570 * M], [570 * M, 600 * M]];
         let parts = row_partitions((427 * M, 607 * M), 30 * M, OrderBy::Desc, &cached, i64::MAX);
         assert_eq!(
-            ranges(&parts, RowsSource::Cached),
+            ranges(&parts, any_cached()),
             vec![[570 * M, 600 * M], [540 * M, 570 * M]]
         );
         assert!(parts.windows(2).all(|w| w[0].range[0] == w[1].range[1]));
         assert_eq!(parts[0].source, RowsSource::Uncached);
+    }
+
+    #[test]
+    fn adjacent_cached_cells_merge_up_to_the_step() {
+        let cached = [
+            [540 * M, 560 * M],
+            [560 * M, 580 * M],
+            [580 * M, 600 * M],
+            [600 * M, 620 * M],
+        ];
+        let parts = row_partitions((427 * M, 707 * M), 60 * M, OrderBy::Asc, &cached, i64::MAX);
+        let runs: Vec<_> = parts
+            .iter()
+            .filter_map(|p| match &p.source {
+                RowsSource::Cached(cells) => Some((p.range, cells.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs, vec![([540 * M, 600 * M], 3), ([600 * M, 620 * M], 1)]);
+        assert!(parts.windows(2).all(|w| w[0].range[1] == w[1].range[0]));
     }
 
     #[test]
