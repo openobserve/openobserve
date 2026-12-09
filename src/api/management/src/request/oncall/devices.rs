@@ -557,6 +557,38 @@ async fn send_removal_email(org_id: &str, notice: &RemovalNotice) {
     send_device_email(org_id, &notice.owner, &rendered, web_url, about).await;
 }
 
+/// Spawns each replaced device's "Pages moved" push and the owner's emails (MD-10). [weak: logged]
+#[cfg(feature = "enterprise")]
+pub(crate) fn spawn_tell_replaced(device: PushDevice, replaced: Vec<PushDevice>) {
+    tokio::spawn(async move { tell_replaced(&device, replaced).await });
+}
+
+/// Spawns the replaced devices' "Pages moved" pushes, then emails the owner once per device.
+#[cfg(feature = "enterprise")]
+async fn tell_replaced(device: &PushDevice, replaced: Vec<PushDevice>) {
+    use o2_enterprise::enterprise::oncall::{notify, push};
+
+    push::spawn_moved(replaced.clone(), device.device_name.clone());
+    let web_url = notify::web_root();
+    for old in &replaced {
+        let rendered = notify::render_device_replaced(
+            &device.org_id,
+            &old.device_name,
+            &device.device_name,
+            &web_url,
+        );
+        let about = "a newer device now gets your on-call pages";
+        send_device_email(
+            &device.org_id,
+            &device.user_email,
+            &rendered,
+            web_url.clone(),
+            about,
+        )
+        .await;
+    }
+}
+
 /// Logged, never returned: the row is already written (A2b-R9).
 #[cfg(feature = "enterprise")]
 async fn send_register_email(device: &PushDevice, notice: RegisterNotice) {
@@ -1543,6 +1575,71 @@ pub(crate) mod tests {
             device.session_id.as_deref(),
             Some(second.session_id.as_str())
         );
+    }
+
+    /// A7-R9, R10: a replaced phone is told on its next register, and takes pages back afresh.
+    #[tokio::test]
+    async fn test_a_replaced_phone_is_told_and_can_take_pages_back() {
+        use infra::table::oncall_push_devices::{list_for, verify_and_replace};
+
+        if !meta_store().await {
+            return;
+        }
+        let now = config::utils::time::now_micros();
+        let org = format!("t_devices_replaced_{now}");
+        let owner = format!("ana_{org}@o2.ai");
+        let old_app = app_caller(&org, &owner, "i_old", "k1").await;
+        let new_app = app_caller(&org, &owner, "i_new", "k2").await;
+        let put = async |app: &MobileCaller, extra: &str| {
+            register_as(
+                &org,
+                &app.install_id,
+                Some(app),
+                register_body(extra).as_bytes(),
+                true,
+            )
+            .await
+            .unwrap()
+            .0
+        };
+        let old = put(&old_app, &with_key(1)).await;
+        verify_and_replace(&old.id, now).await.unwrap().unwrap();
+        let new = put(&new_app, &with_key(2)).await;
+        let done = verify_and_replace(&new.id, now + 1).await.unwrap().unwrap();
+        assert_eq!(done.replaced.len(), 1);
+        assert_eq!(done.replaced[0].id, old.id);
+
+        let told = put(&old_app, "").await;
+        assert_eq!(told.id, old.id);
+        assert!(!told.enabled);
+        assert_eq!(told.disabled_reason.as_deref(), Some("replaced"));
+        let views = device_views(&org, &owner, now).await.unwrap();
+        let reasons: Vec<_> = views.iter().map(|v| v.disabled_reason.as_deref()).collect();
+        assert_eq!(reasons, [Some("replaced"), None]);
+
+        assert!(
+            remove_device(&org, &owner, "i_old", None, false)
+                .await
+                .unwrap()
+                .0
+        );
+        let fresh = put(&old_app, &with_key(3)).await;
+        assert_ne!(fresh.id, old.id);
+        assert!(fresh.enabled && fresh.verified_at.is_none() && fresh.disabled_reason.is_none());
+        let back = verify_and_replace(&fresh.id, now + 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.replaced.len(), 1);
+        assert_eq!(back.replaced[0].id, new.id);
+        let live: Vec<_> = list_for(&org, &owner)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(config::meta::oncall::device_reachable)
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(live, [fresh.id]);
     }
 
     /// Contract change: a re-register keeps the row's `registration_id`; a removal ends it.

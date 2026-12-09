@@ -15,7 +15,7 @@
 
 //! Mobile-app installs registered for on-call pages, one row per (org, person, install).
 
-use config::meta::oncall::PushDevice;
+use config::meta::oncall::{PushDevice, REPLACED, device_reachable, replacement_targets};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     TransactionTrait, sea_query::Expr,
@@ -23,6 +23,13 @@ use sea_orm::{
 
 use super::entity::oncall_push_devices;
 use crate::{db::get_orm_client_rw, errors};
+
+/// A registration "It rang" just verified, and the rows it replaced, as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    pub device: PushDevice,
+    pub replaced: Vec<PushDevice>,
+}
 
 /// One person's devices in one org, oldest first.
 pub async fn list_for(org_id: &str, user_email: &str) -> Result<Vec<PushDevice>, errors::Error> {
@@ -87,6 +94,11 @@ pub async fn set_verified(id: &str, at: i64) -> Result<bool, errors::Error> {
     set_verified_in(get_orm_client_rw().await, id, at).await
 }
 
+/// Verifies a live unverified row and replaces its live rivals (MD-10); `None` if not. [strong]
+pub async fn verify_and_replace(id: &str, at: i64) -> Result<Option<Verified>, errors::Error> {
+    verify_and_replace_in(get_orm_client_rw().await, id, at).await
+}
+
 /// Deletes `user_email`'s rows in `org_id`; returns their install ids, oldest first. [strong]
 pub async fn delete_for_user_in_org(
     org_id: &str,
@@ -143,6 +155,42 @@ async fn set_verified_in<C: ConnectionTrait>(
         .exec(conn)
         .await?;
     Ok(updated.rows_affected > 0)
+}
+
+async fn verify_and_replace_in<C: TransactionTrait>(
+    db: &C,
+    id: &str,
+    at: i64,
+) -> Result<Option<Verified>, errors::Error> {
+    let txn = db.begin().await?;
+    if !set_verified_in(&txn, id, at).await? {
+        return Ok(None);
+    }
+    // A row disabled after its test push must not take pages from a live device.
+    let Some(device) = get_by_id_in(&txn, id).await?.filter(device_reachable) else {
+        return Ok(None);
+    };
+    let rows = list_for_in(&txn, &device.org_id, &device.user_email).await?;
+    let ids: Vec<String> = replacement_targets(&device, &rows)
+        .into_iter()
+        .map(|d| d.id.clone())
+        .collect();
+    let mut replaced = Vec::with_capacity(ids.len());
+    for old in ids {
+        oncall_push_devices::Entity::update_many()
+            .col_expr(oncall_push_devices::Column::Enabled, Expr::value(false))
+            .col_expr(
+                oncall_push_devices::Column::DisabledReason,
+                Expr::value(REPLACED),
+            )
+            .col_expr(oncall_push_devices::Column::UpdatedAt, Expr::value(at))
+            .filter(oncall_push_devices::Column::Id.eq(&old))
+            .exec(&txn)
+            .await?;
+        replaced.extend(get_by_id_in(&txn, &old).await?);
+    }
+    txn.commit().await?;
+    Ok(Some(Verified { device, replaced }))
 }
 
 async fn delete_in<C: ConnectionTrait>(
@@ -689,5 +737,108 @@ mod tests {
 
         assert!(ids(&db, "acme", "ana@o2.ai").await.is_empty());
         assert_eq!(ids(&db, "beta", "ana@o2.ai").await, vec!["d_2"]);
+    }
+
+    fn verified(id: &str, org: &str, email: &str, install: &str) -> PushDevice {
+        PushDevice {
+            verified_at: Some(5),
+            ..device(id, org, email, install)
+        }
+    }
+
+    /// A7-R3, R4: "It rang" replaces the person's live phone, once; a repeat replaces nothing.
+    #[tokio::test]
+    async fn test_verify_and_replace_replaces_the_live_phone_once() {
+        let db = db().await;
+        for d in [
+            verified("old", "acme", "ana@o2.ai", "i_old"),
+            device("new", "acme", "ana@o2.ai", "i_new"),
+            verified("shared_bo", "acme", "bo@o2.ai", "i_old"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+
+        let done = verify_and_replace_in(&db, "new", 9).await.unwrap().unwrap();
+
+        assert_eq!(done.device.id, "new");
+        assert_eq!(done.device.verified_at, Some(9));
+        let replaced: Vec<_> = done.replaced.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(replaced, ["old"]);
+        let old = get_by_id_in(&db, "old").await.unwrap().unwrap();
+        assert!(!old.enabled);
+        assert_eq!(old.disabled_reason.as_deref(), Some("replaced"));
+        assert_eq!(old.updated_at, 9);
+        assert_eq!(done.replaced[0], old, "the stored row is returned");
+        let bo = get_by_id_in(&db, "shared_bo").await.unwrap().unwrap();
+        assert!(
+            bo.enabled && bo.disabled_reason.is_none(),
+            "R5: shared phone"
+        );
+        assert!(
+            verify_and_replace_in(&db, "new", 10)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            verify_and_replace_in(&db, "missing", 10)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A7-R3: a row disabled before its "It rang" verifies nothing and replaces nothing.
+    #[tokio::test]
+    async fn test_a_disabled_row_replaces_nothing() {
+        let db = db().await;
+        put_replica_in(&db, &verified("old", "acme", "ana@o2.ai", "i_old"))
+            .await
+            .unwrap();
+        let dead = PushDevice {
+            disabled_reason: Some("app_removed".into()),
+            enabled: false,
+            ..device("new", "acme", "ana@o2.ai", "i_new")
+        };
+        put_replica_in(&db, &dead).await.unwrap();
+
+        assert!(
+            verify_and_replace_in(&db, "new", 9)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        assert_eq!(
+            get_by_id_in(&db, "new").await.unwrap().unwrap().verified_at,
+            None
+        );
+        let old = get_by_id_in(&db, "old").await.unwrap().unwrap();
+        assert!(old.enabled && old.disabled_reason.is_none());
+    }
+
+    /// [strong]: a failed replace leaves the new row unverified and the old one live.
+    #[tokio::test]
+    async fn test_verify_and_replace_failure_changes_nothing() {
+        let db = db().await;
+        put_replica_in(&db, &verified("old", "acme", "ana@o2.ai", "i_old"))
+            .await
+            .unwrap();
+        put_replica_in(&db, &device("new", "acme", "ana@o2.ai", "i_new"))
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER fail_old BEFORE UPDATE ON oncall_push_devices WHEN OLD.id = 'old' \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )
+        .await
+        .unwrap();
+
+        assert!(verify_and_replace_in(&db, "new", 9).await.is_err());
+
+        let new = get_by_id_in(&db, "new").await.unwrap().unwrap();
+        assert_eq!(new.verified_at, None);
+        let old = get_by_id_in(&db, "old").await.unwrap().unwrap();
+        assert!(old.enabled && old.disabled_reason.is_none());
     }
 }
