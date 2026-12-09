@@ -50,7 +50,7 @@ const starter = (index: number, over: Partial<Starter> = {}): Starter => ({
   ...over,
 });
 
-const STARTERS = [starter(0), starter(1), starter(2, { kind: "recent", chatId: 42 })];
+const STARTERS = [starter(0), starter(1), starter(2, { kind: "learn" })];
 
 const mountWelcome = (props: Partial<AssistantWelcomeProps> = {}) =>
   mount(AssistantWelcome, {
@@ -146,12 +146,11 @@ describe("AssistantWelcome", () => {
     ).toHaveLength(1);
   });
 
-  it("emits a page starter for staging and opens a recent chat instead", async () => {
+  it("emits every starter for staging", async () => {
     const wrapper = mountWelcome();
     await wrapper.get('[data-test="assistant-starter-0"]').trigger("click");
     await wrapper.get('[data-test="assistant-starter-2"]').trigger("click");
-    expect(wrapper.emitted("select-starter")).toEqual([[STARTERS[0]]]);
-    expect(wrapper.emitted("open-chat")).toEqual([[{ chatId: 42 }]]);
+    expect(wrapper.emitted("select-starter")).toEqual([[STARTERS[0]], [STARTERS[2]]]);
     expect(track).toHaveBeenCalledWith("ai_welcome_starter", {
       starter_kind: "page",
       index: 0,
@@ -164,8 +163,8 @@ describe("AssistantWelcome", () => {
     mountWelcome({ container: "sidebar" });
     mountWelcome({ container: "full_view" });
     expect(track.mock.calls.filter(([name]) => name === "ai_welcome_shown")).toEqual([
-      ["ai_welcome_shown", { fresh_org: false, starter_kinds: ["page", "page", "recent"] }],
-      ["ai_welcome_shown", { fresh_org: false, starter_kinds: ["page", "page", "recent"] }],
+      ["ai_welcome_shown", { fresh_org: false, starter_kinds: ["page", "page", "learn"] }],
+      ["ai_welcome_shown", { fresh_org: false, starter_kinds: ["page", "page", "learn"] }],
     ]);
   });
 

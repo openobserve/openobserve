@@ -63,9 +63,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div :class="ownRow ? [ROW_CLASS, contentSize && SIZE_CLASS[contentSize]] : 'contents'">
       <!-- flex-1 is basis-0, so the min-w floor is what forces the actions to wrap. -->
       <div
-        class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 md:max-lg:min-w-40 @max-4xl/page:h-auto @max-4xl/page:self-stretch"
+        class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 md:max-lg:min-w-40 @max-4xl/page:h-auto @max-4xl/page:self-stretch md:@max-4xl/page:min-w-40"
         :class="[
-          statusComponent ? 'md:@max-4xl/page:min-w-40' : '',
           hasBack() ? 'max-md:min-w-40' : 'max-md:min-w-24',
           hasTabs() && !tabsBelow ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
         ]"
@@ -125,7 +124,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 ? 'shrink-0 max-md:shrink'
                 : statusComponent
                   ? ''
-                  : 'md:max-lg:min-w-32',
+                  : 'md:max-lg:min-w-32 md:@max-4xl/page:min-w-32',
             titleMinWidth ? 'min-w-40' : '',
           ]"
         >
