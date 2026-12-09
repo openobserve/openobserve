@@ -7760,7 +7760,7 @@
       "viewStreams": "Zobacz strumienie",
       "viewTraces": "Zobacz trace'y",
       "whatTheInstallerDoes": "Co robi instalator",
-      "windowsAgentFixBody": "Instalator rejestruje agenta jako usługę Windows. Jeśli nic nie przychodzi, potwierdź, że działa, i przeczytaj najnowsze wpisy z jego logu:",
+      "windowsAgentFixBody": "Instalator rejestruje agenta jako usługę systemu Windows. Jeśli dane nie docierają, sprawdź, czy usługa działa, i odczytaj jej najnowsze zdarzenia systemu Windows:",
       "windowsTroubleScriptA": "PowerShell domyślnie blokuje niepodpisane skrypty. Uruchom konsolę **jako administrator** i, jeśli to konieczne, zezwól na skrypt dla tej sesji za pomocą polecenia `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Skrypt w ogóle się nie uruchamia.",
       "writesTheseKeysTo": "Zapisuje te klucze do",

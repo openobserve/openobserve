@@ -7760,7 +7760,7 @@
       "viewStreams": "Streams bekijken",
       "viewTraces": "Traces bekijken",
       "whatTheInstallerDoes": "Wat de installer doet",
-      "windowsAgentFixBody": "Het installatieprogramma registreert de agent als een Windows-service. Als er niets binnenkomt, controleer dan of deze actief is en lees de meest recente vermeldingen uit het log:",
+      "windowsAgentFixBody": "De installer registreert de agent als een Windows-service. Als er niets binnenkomt, controleer dan of deze actief is en bekijk de meest recente Windows-gebeurtenissen:",
       "windowsTroubleScriptA": "PowerShell blokkeert standaard niet-ondertekende scripts. Voer de console **uit als administrator** en sta, indien nodig, het script voor die sessie toe met `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Het script kan helemaal niet worden uitgevoerd",
       "writesTheseKeysTo": "Schrijft deze sleutels naar",

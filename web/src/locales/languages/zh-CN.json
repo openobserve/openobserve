@@ -7760,7 +7760,7 @@
       "viewStreams": "查看数据流",
       "viewTraces": "查看追踪",
       "whatTheInstallerDoes": "安装程序的作用",
-      "windowsAgentFixBody": "安装程序会将代理注册为 Windows 服务。如果没有数据到达，请确认它正在运行，并阅读其日志中的最新条目：",
+      "windowsAgentFixBody": "安装程序会将采集器注册为 Windows 服务。如果没有收到任何数据，请确认该服务正在运行，并查看其最近的 Windows 事件：",
       "windowsTroubleScriptA": "PowerShell 默认阻止运行未签名脚本。请**以管理员身份**运行控制台，如有必要，使用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 允许该会话运行脚本。",
       "windowsTroubleScriptQ": "脚本根本无法运行",
       "writesTheseKeysTo": "将这些键写入",

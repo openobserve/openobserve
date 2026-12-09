@@ -7760,7 +7760,7 @@
       "viewStreams": "ストリームを表示",
       "viewTraces": "トレースを表示",
       "whatTheInstallerDoes": "インストーラーが行うこと",
-      "windowsAgentFixBody": "インストーラーはエージェントをWindowsサービスとして登録します。何も届かない場合は、サービスが実行されていることを確認し、そのログの最新エントリを参照してください。",
+      "windowsAgentFixBody": "インストーラーはエージェントを Windows サービスとして登録します。データが届かない場合は、サービスが実行中であることを確認し、最新の Windows イベントを確認してください:",
       "windowsTroubleScriptA": "PowerShellは既定で署名なしスクリプトをブロックします。コンソールを**管理者として実行**し、必要に応じて、そのセッションで `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` を使用してスクリプトを許可してください。",
       "windowsTroubleScriptQ": "スクリプトがまったく実行されない",
       "writesTheseKeysTo": "次のキーを書き込みます:",
