@@ -244,7 +244,7 @@ impl<'a> PartitionedSearch<'a> {
             return Ok((self.search_once(trace_id, req).await?, None));
         };
 
-        let need = req.query.size;
+        let need = key.rows_returned(req.query.size);
         if let RowsSource::Cached(cells) = &part.source {
             let started_at = now_micros();
             let start = Instant::now();
@@ -260,9 +260,17 @@ impl<'a> PartitionedSearch<'a> {
 
         // Cached cells that miss or run short are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
-        cell_req.query.size = cell_fetch_size(need);
-        let res = self.search_once(trace_id, &cell_req).await?;
-        key.write(part.range, key.rows_fetched(cell_req.query.size), &res);
+        if need > 0 {
+            cell_req.query.size = cell_fetch_size(need);
+        }
+        let mut res = self.search_once(trace_id, &cell_req).await?;
+        key.write(part.range, key.rows_returned(cell_req.query.size), &res);
+
+        // The rounded-up fetch must not reach a page that asked for no size, which no cut trims.
+        if need > 0 && res.hits.len() > need as usize {
+            res.hits.truncate(need as usize);
+            res.total = res.hits.len();
+        }
         Ok((res, None))
     }
 

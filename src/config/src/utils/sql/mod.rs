@@ -118,6 +118,18 @@ pub fn escape_sql_string(value: &str) -> String {
         .join("' || '")
 }
 
+/// The rows a search with this limit returns at most, `None` for no limit; zero or negative asks
+/// for the default limit plus a few rows that tell the caller more exist.
+pub fn engine_row_limit(limit: i64) -> Option<usize> {
+    if limit <= crate::QUERY_WITH_NO_LIMIT {
+        None
+    } else if limit > 0 {
+        Some(limit as usize)
+    } else {
+        Some(crate::get_config().limit.query_default_limit as usize + 5)
+    }
+}
+
 /// Splits `value` before every `'` that follows a `\` or another `'`.
 fn literal_pieces(value: &str) -> impl Iterator<Item = &str> {
     let mut rest = value;
@@ -270,5 +282,14 @@ mod tests {
         assert_eq!(quote_sql_string(r"a\b"), r"'a\b'");
         assert_eq!(quote_sql_string(r"a\'b"), r"('a\' || '''b')");
         assert_eq!(quote_sql_string("a''b"), "('a''' || '''b')");
+    }
+
+    #[test]
+    fn engine_row_limit_turns_unset_sizes_into_the_default_limit() {
+        let default = crate::get_config().limit.query_default_limit as usize + 5;
+        assert_eq!(engine_row_limit(30), Some(30));
+        assert_eq!(engine_row_limit(0), Some(default));
+        assert_eq!(engine_row_limit(-1), Some(default));
+        assert_eq!(engine_row_limit(crate::QUERY_WITH_NO_LIMIT), None);
     }
 }

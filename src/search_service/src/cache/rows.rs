@@ -25,7 +25,7 @@ use config::{
         search::{Request, Response},
         stream::StreamType,
     },
-    utils::hash::sum64,
+    utils::{hash::sum64, sql::engine_row_limit},
 };
 use infra::cache::file_data::disk;
 use serde::{Deserialize, Serialize};
@@ -157,10 +157,13 @@ impl RowsCacheKey {
         entry.serve(need)
     }
 
-    /// The row count a cell search asked for `size` rows really fetched: an explicit SQL LIMIT
-    /// overrides the size, so the cell then holds every row any page could get.
-    pub fn rows_fetched(&self, size: i64) -> i64 {
-        if self.has_sql_limit { -1 } else { size }
+    /// The most rows a search asked for `size` rows returns, -1 when no size returns more: an
+    /// explicit SQL LIMIT overrides the size, and an unset size means the engine's default limit.
+    pub fn rows_returned(&self, size: i64) -> i64 {
+        if self.has_sql_limit {
+            return -1;
+        }
+        engine_row_limit(size).map_or(-1, |n| n as i64)
     }
 
     /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
@@ -511,9 +514,25 @@ mod tests {
         };
         let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, true).unwrap();
         // SQL LIMIT 1000 returned all 1000 rows although the page asked for 100.
-        let fetch = key.rows_fetched(cell_fetch_size(30));
+        let fetch = key.rows_returned(cell_fetch_size(30));
         let cell = entry(fetch, 1000);
         assert_eq!(cell.serve(1500).unwrap().hits.len(), 1000);
+    }
+
+    #[test]
+    fn an_unset_size_fetches_the_default_limit_not_every_row() {
+        let req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, false).unwrap();
+        let default = get_config().limit.query_default_limit + 5;
+        assert_eq!(key.rows_returned(-1), default);
+        assert_eq!(key.rows_returned(30), 30);
+
+        // A size -1 search stopped at the default limit, so a larger page must search again.
+        let cell = entry(key.rows_returned(-1), default as usize);
+        assert!(cell.serve(default + 100).is_none());
     }
 
     #[test]
