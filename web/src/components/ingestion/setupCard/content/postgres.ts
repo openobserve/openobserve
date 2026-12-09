@@ -651,6 +651,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
             helpKey: h.logPath.helpKey,
           }
         : undefined,
+      noLogTail: !h.logPath,
     });
     const tail = `${t("ingestion.setupCard.dbInstallerNote", { version: DBM_CONTRIB_VERSION })} ${t("ingestion.setupCard.dbInstallerManualHint")}`;
     // The role and parameters sit ABOVE this step here, so the shared installer notes' "steps below" would point the wrong way.

@@ -563,6 +563,7 @@ export default function mysqlCard(subs: CardSubstitutions, t: TranslateFn): Rich
             helpKey: h.logPath.helpKey,
           }
         : undefined,
+      noLogTail: !h.logPath,
     });
     const tail = `${t("ingestion.setupCard.dbInstallerNote", { version: DBM_CONTRIB_VERSION })} ${t("ingestion.setupCard.dbInstallerManualHint")}`;
     // The user and parameters sit ABOVE this step, so the shared installer notes' "steps below" would point the wrong way.
