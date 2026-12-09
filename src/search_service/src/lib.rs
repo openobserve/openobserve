@@ -19,18 +19,17 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow::array::RecordBatch;
 use arrow_schema::{DataType, Field, Schema};
-use chrono::Utc;
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     META_ORG_ID,
     meta::self_reporting::usage::{AUDIT_STREAM, USAGE_STREAM},
 };
 use config::{
-    TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE,
     get_config, ider,
     meta::{
         cluster::RoleGroup,
+        dashboards::usage_report::DashboardInfo,
         function::RESULT_ARRAY,
         search::{self},
         self_reporting::{
@@ -41,7 +40,7 @@ use config::{
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
     utils::{
-        base64, json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
+        json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
         time::now_micros,
     },
 };
@@ -52,7 +51,6 @@ use proto::cluster_rpc::SearchQuery;
 use sql::Sql;
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use transform::{get_all_transform_keys, init_vrl_runtime};
 use usage_reporting::report_request_usage_stats;
 #[cfg(feature = "enterprise")]
 use {
@@ -80,6 +78,7 @@ pub mod file_list_dump;
 pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
+pub mod input;
 pub mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;
@@ -114,20 +113,18 @@ type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
 pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
 /// Whether one `search` call writes its own Search usage row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UsageReport {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum UsageReport<'a> {
     /// Only for search types that no outer caller reports.
     ByType,
-    Always,
-    /// The caller writes the row, for example `cache::search` for its deltas.
-    Never,
+    /// Names the dashboard panel that ran the search, if any.
+    Always(Option<&'a DashboardInfo>),
 }
 
-impl UsageReport {
+impl UsageReport<'_> {
     fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
         match self {
-            Self::Never => false,
-            Self::Always => true,
+            Self::Always(_) => true,
             Self::ByType => search_type.is_some_and(|t| {
                 !matches!(
                     t,
@@ -165,23 +162,18 @@ pub async fn search(
 }
 
 #[tracing::instrument(name = "service:search:enter", skip_all)]
-pub async fn search_with_usage(
+pub(crate) async fn search_with_usage(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-    usage: UsageReport,
+    usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
     let started_at = now_micros();
 
-    #[allow(unused_mut)]
-    let mut search_role = "leader".to_string();
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        search_role = "super".to_string();
-    }
+    let search_role = search_role();
 
     let trace_id = leader_trace_id(trace_id);
 
@@ -193,7 +185,7 @@ pub async fn search_with_usage(
                 .trace_id(trace_id.to_string())
                 .node_name(LOCAL_NODE.name.clone())
                 .component("service:search leader start".to_string())
-                .search_role(search_role.to_string())
+                .search_role(search_role.clone())
                 .build()
         )
     );
@@ -310,14 +302,11 @@ pub async fn search_with_usage(
         )
     );
 
-    let _work_group = registration.finish();
+    let work_group = registration.finish();
 
     match res {
         Ok(mut res) => {
-            if in_req.query.streaming_output && meta.order_by.is_empty() {
-                res = crate::streaming::order_search_results(res, None);
-            }
-            res.set_work_group(_work_group.clone());
+            res.set_work_group(work_group.clone());
             let time = start.elapsed().as_secs_f64();
             if usage.reports(in_req.search_type) {
                 let stream_name = match resolve_stream_names(&req_query.sql) {
@@ -350,8 +339,12 @@ pub async fn search_with_usage(
                     search_event_context: in_req.search_event_context.clone(),
                     trace_id: Some(trace_id),
                     took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-                    work_group: _work_group,
+                    work_group,
                     result_cache_ratio: Some(res.result_cache_ratio),
+                    dashboard_info: match usage {
+                        UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
+                        _ => None,
+                    },
                     peak_memory_usage: res.peak_memory_usage,
                     ..Default::default()
                 };
@@ -378,265 +371,6 @@ pub async fn search_with_usage(
     }
 }
 
-/// Returns Error if the first query is failed, otherwise returns the partial results.
-/// In case one query fails, the remaining queries are not executed.
-#[tracing::instrument(name = "service:search_multi:enter", skip(multi_req))]
-pub async fn search_multi(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    raw_streams: Option<search::RawStreams>,
-    multi_req: &search::MultiStreamRequest,
-) -> Result<search::Response, Error> {
-    let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
-    let trace_id = leader_trace_id(trace_id);
-
-    let mut per_query_resp = multi_req.per_query_response;
-
-    let mut query_fn = multi_req
-        .query_fn
-        .as_ref()
-        .and_then(|v| base64::decode_url(v).ok());
-
-    if let Some(vrl_function) = &query_fn {
-        if RESULT_ARRAY.is_match(vrl_function) {
-            // The query function expects results array as input
-            // Hence, per_query_resp should be true
-            per_query_resp = true;
-        }
-        if !vrl_function.trim().ends_with('.') {
-            query_fn = Some(format!("{vrl_function} \n ."));
-        }
-    }
-
-    let mut queries = multi_req.to_query_req();
-    log::info!(
-        "search_multi: trace_id: {}, queries.len(): {}",
-        trace_id,
-        queries.len()
-    );
-    let mut multi_res = search::Response::new(multi_req.from, multi_req.size);
-    // Before making any rpc requests, first check the sql expressions can be decoded correctly
-    for req in queries.iter_mut() {
-        if let Err(e) = req.decode() {
-            return Err(Error::Message(format!("decode sql error: {e:?}")));
-        }
-    }
-    let queries_len = queries.len();
-    let mut stream_names = vec![];
-    let mut sqls = vec![];
-    let mut index = 0;
-
-    for mut req in queries {
-        stream_names = match resolve_stream_names(&req.query.sql) {
-            Ok(v) => v,
-            Err(e) => {
-                log::error!("ParseSQLError(search_multi: parse sql error: {e:?})");
-                vec![]
-            }
-        };
-        sqls.push(req.query.sql.clone());
-        if !per_query_resp {
-            req.query.query_fn = query_fn.clone();
-        }
-
-        for fn_name in get_all_transform_keys(org_id).await {
-            if req.query.sql.contains(&format!("{fn_name}(")) {
-                req.query.uses_zo_fn = true;
-                break;
-            }
-        }
-
-        req.raw_streams = raw_streams.clone();
-        // Multi-period alerts reach here; no outer caller writes their Search usage.
-        let res = search_with_usage(
-            &trace_id,
-            org_id,
-            stream_type,
-            user_id.clone(),
-            &req,
-            UsageReport::Always,
-        )
-        .await;
-
-        match res {
-            Ok(res) => {
-                index += 1;
-                multi_res.took += res.took;
-                multi_res.took_detail.add(&res.took_detail);
-
-                if res.total > multi_res.total {
-                    multi_res.total = res.total;
-                }
-                multi_res.from = res.from;
-                multi_res.size += res.size;
-                multi_res.scan_files += res.scan_files;
-                multi_res.scan_size += res.scan_size;
-                multi_res.scan_records += res.scan_records;
-                multi_res.columns.extend(res.columns);
-
-                multi_res.trace_id = res.trace_id;
-                multi_res.cached_ratio = res.cached_ratio;
-                log::debug!(
-                    "search_multi: res.hits.len() for query timerange to {} from {} : {}",
-                    req.query.end_time,
-                    req.query.start_time,
-                    res.hits.len()
-                );
-
-                if per_query_resp {
-                    multi_res.hits.push(serde_json::Value::Array(res.hits));
-                } else {
-                    multi_res.hits.extend(res.hits);
-                }
-                merge_function_errors(&mut multi_res.function_error, res.function_error);
-            }
-            Err(e) => {
-                log::error!("search_multi: search error: {e:?}");
-                if index == 0 {
-                    // Error in the first query, return the error
-                    return Err(e); // TODO: return partial results
-                } else {
-                    // Error in subsequent queries, add the error to the response and break
-                    // No need to run the remaining queries
-                    multi_res.function_error.push(e.to_string());
-                    multi_res.is_partial = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    let mut report_function_usage = false;
-    multi_res.hits = if let Some(query_fn) = query_fn.as_ref()
-        && !multi_res.hits.is_empty()
-        && !multi_res.is_partial
-    {
-        // compile vrl function & apply the same before returning the response
-        let input_fn = query_fn.trim().to_string();
-
-        let apply_over_hits = RESULT_ARRAY.is_match(&input_fn);
-        let mut runtime = init_vrl_runtime();
-        let program = match transform::compile_vrl_function(&input_fn, org_id) {
-            Ok(program) => {
-                let registry = program
-                    .config
-                    .get_custom::<vector_enrichment::TableRegistry>()
-                    .unwrap();
-                registry.finish_load();
-                Some(program)
-            }
-            Err(err) => {
-                log::error!("[trace_id {trace_id}] search->vrl: compile err: {err:?}");
-                multi_res.function_error.push(err.to_string());
-                multi_res.is_partial = true;
-                None
-            }
-        };
-        match program {
-            Some(program) => {
-                report_function_usage = true;
-                let mut vrl_errors = transform::VrlRunErrors::default();
-                let out: Vec<serde_json::Value> = if apply_over_hits {
-                    let row_count = if per_query_resp {
-                        multi_res
-                            .hits
-                            .iter()
-                            .map(|v| v.as_array().map_or(1, |a| a.len()))
-                            .sum()
-                    } else {
-                        multi_res.hits.len()
-                    };
-                    let (ret_val, err) = transform::apply_vrl_fn_checked(
-                        &mut runtime,
-                        &config::meta::function::VRLResultResolver {
-                            program: program.program.clone(),
-                            fields: program.fields.clone(),
-                        },
-                        json::Value::Array(multi_res.hits),
-                        org_id,
-                        &stream_names,
-                    );
-                    vrl_errors.record_rows(row_count, err);
-                    flatten_result_array(&ret_val, per_query_resp)?
-                } else {
-                    multi_res
-                        .hits
-                        .into_iter()
-                        .filter_map(|hit| {
-                            let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_row_checked(
-                                &mut runtime,
-                                &config::meta::function::VRLResultResolver {
-                                    program: program.program.clone(),
-                                    fields: program.fields.clone(),
-                                },
-                                hit,
-                                org_id,
-                                &stream_names,
-                            );
-                            vrl_errors.record_rows(rows, err);
-                            flatten_vrl_result(ret_val)
-                        })
-                        .collect()
-                };
-                if let Some(msg) = vrl_errors.message() {
-                    log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
-                    multi_res.function_error.push(msg);
-                }
-                out
-            }
-            None => multi_res.hits,
-        }
-    } else {
-        multi_res.hits
-    };
-    log::debug!("multi_res len after applying vrl: {}", multi_res.hits.len());
-    let column_timestamp = TIMESTAMP_COL_NAME.to_string();
-    multi_res.cached_ratio /= queries_len;
-    multi_res.hits.sort_by(|a, b| {
-        if a.get(&column_timestamp).is_none() || b.get(&column_timestamp).is_none() {
-            return std::cmp::Ordering::Equal;
-        }
-        let a_ts = a.get(&column_timestamp).unwrap().as_i64().unwrap();
-        let b_ts = b.get(&column_timestamp).unwrap().as_i64().unwrap();
-        b_ts.cmp(&a_ts)
-    });
-    let time = start.elapsed().as_secs_f64();
-
-    if report_function_usage {
-        let req_stats = RequestStats {
-            // For functions, records = records * num_function, in this case num_function = 1
-            records: multi_res.total as i64,
-            response_time: time * 1000.0,
-            size: multi_res.scan_size as f64,
-            request_body: Some(json::to_string(&sqls).unwrap()),
-            user_email: None,
-            min_ts: None,
-            max_ts: None,
-            cached_ratio: None,
-            trace_id: None,
-            search_type: multi_req.search_type,
-            search_event_context: multi_req.search_event_context.clone(),
-            ..Default::default()
-        };
-        report_request_usage_stats(
-            req_stats,
-            org_id,
-            &stream_names.join(","),
-            stream_type,
-            UsageType::Functions,
-            0, // The request stats already contains function event
-            started_at,
-        )
-        .await;
-    }
-    Ok(multi_res)
-}
-
-#[allow(clippy::too_many_arguments)]
 #[tracing::instrument(name = "service:search_partition", skip(req))]
 pub async fn search_partition(
     trace_id: &str,
@@ -644,7 +378,6 @@ pub async fn search_partition(
     user_id: Option<&str>,
     stream_type: StreamType,
     req: &search::SearchPartitionRequest,
-    skip_max_query_range: bool,
     use_cache: bool,
 ) -> Result<search::SearchPartitionResponse, Error> {
     let cfg = get_config();
@@ -673,7 +406,7 @@ pub async fn search_partition(
         streaming_output: false,
         streaming_aggs: false,
         streaming_id: None,
-        is_histogram_eligible: is_eligible_for_histogram(&req.sql, false).unwrap_or(false),
+        is_histogram_eligible: is_eligible_for_histogram(&req.sql).unwrap_or(false),
     };
 
     let fields = match &ctx.mode {
@@ -687,12 +420,7 @@ pub async fn search_partition(
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
     let Some(fields) = fields else {
-        let max_query_range = if skip_max_query_range {
-            0
-        } else {
-            stream_files.max_query_range
-        };
-        resp.partitions = time_partitions(trace_id, &ctx, total_secs, max_query_range);
+        resp.partitions = time_partitions(trace_id, &ctx, total_secs, stream_files.max_query_range);
         return Ok(resp);
     };
 
@@ -1076,7 +804,6 @@ pub async fn search_partition_multi(
                 timezone: None,
                 raw_streams: None,
             },
-            false,
             false, // disable aggs cache
         )
         .await
@@ -1175,6 +902,15 @@ pub fn is_operational_stream(stream: &str) -> bool {
     OPERATIONAL_STREAMS.contains(&stream)
 }
 
+/// The role a leader's search logs name: "super" when super cluster is on, else "leader".
+pub(crate) fn search_role() -> String {
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().super_cluster.enabled {
+        return "super".to_string();
+    }
+    "leader".to_string()
+}
+
 /// The first row of each query; two orgs may run the same trace id, so a query is its org and id.
 #[cfg(any(feature = "enterprise", test))]
 fn unique_queries(
@@ -1227,29 +963,6 @@ fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
     (!value.is_null()).then(|| config::utils::flatten::flatten(value).unwrap())
 }
 
-/// Flattens a `#ResultArray#` function's output, one array per query when `per_query_resp`. [pure]
-fn flatten_result_array(
-    ret_val: &json::Value,
-    per_query_resp: bool,
-) -> Result<Vec<json::Value>, Error> {
-    let expected_array = || Error::Message("Expected array".to_string());
-    let mut out = Vec::new();
-    for v in ret_val.as_array().ok_or_else(expected_array)? {
-        if per_query_resp {
-            let flattened_array = v
-                .as_array()
-                .ok_or_else(expected_array)?
-                .iter()
-                .map(|item| config::utils::flatten::flatten(item.clone()).unwrap())
-                .collect::<Vec<_>>();
-            out.push(json::Value::Array(flattened_array));
-        } else if let Some(flattened) = flatten_vrl_result(v.clone()) {
-            out.push(flattened);
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1277,30 +990,8 @@ mod tests {
         assert!(!UsageReport::ByType.reports(Some(T::UI)));
         assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
         assert!(!UsageReport::ByType.reports(None));
-        assert!(!UsageReport::Never.reports(Some(T::SearchJob)));
-        assert!(UsageReport::Always.reports(Some(T::Alerts)));
-        assert!(UsageReport::Always.reports(None));
-    }
-
-    #[test]
-    fn test_result_array_output_that_is_not_an_array_is_an_error() {
-        let rows = json::json!([{"a": {"b": 1}}, null]);
-        assert_eq!(
-            flatten_result_array(&rows, false).unwrap(),
-            vec![json::json!({"a_b": 1})]
-        );
-        assert_eq!(
-            flatten_result_array(&json::json!([[{"a": {"b": 1}}]]), true).unwrap(),
-            vec![json::json!([{"a_b": 1}])]
-        );
-        for (ret_val, per_query_resp) in [
-            (json::json!({"a": 1}), false),
-            (json::json!({"a": 1}), true),
-            (json::json!([{"a": 1}]), true),
-        ] {
-            let err = flatten_result_array(&ret_val, per_query_resp).unwrap_err();
-            assert!(err.to_string().contains("Expected array"), "{err}");
-        }
+        assert!(UsageReport::Always(None).reports(Some(T::Alerts)));
+        assert!(UsageReport::Always(None).reports(None));
     }
 
     #[test]

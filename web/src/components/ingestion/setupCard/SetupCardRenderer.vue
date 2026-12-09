@@ -1541,16 +1541,19 @@ function fireConfetti() {
    Left-aligned field with breathing room before the steps (no divider). */
 .c-config {
   margin-bottom: 1.75rem;
+  container-type: inline-size;
 }
 
 .c-config :deep(label) {
   margin-bottom: 0.125rem;
 }
 
-/* Keep the hint on one line — it overflows the field into the empty space to its
-   right rather than wrapping (the input box itself stays md width). */
+/* The hint runs past the md-wide field into the space to its right, and wraps
+   only at the card's edge. */
 .c-config :deep(.text-input-hint) {
-  white-space: nowrap;
+  flex-shrink: 0;
+  width: max-content;
+  max-width: 100cqw;
 }
 
 /* ---- per-step free-form inputs (host/port …) — wrapping row above the code ---- */
@@ -1604,6 +1607,7 @@ function fireConfetti() {
   font-size: var(--text-xs);
   line-height: 1.5;
   margin: 0.625rem 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---- page-supplied step content + action button ---- */
