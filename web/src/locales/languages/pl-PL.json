@@ -18471,7 +18471,7 @@
       "gt1h": "> 1 godzina",
       "gt1d": "> 1 dzień",
       "gt1w": "> 1 tydzień",
-      "gt1Month": "> 1 miesiąc"
+      "gt1Month": " > 1 miesiąc"
     },
     "searchAll": "Szukaj użytkownika, organizacji, ID śladu lub SQL",
     "source": "Źródło",
