@@ -1137,8 +1137,11 @@ export class LogsPage {
                     // Wait deterministically for the popover to close — OSelect in multi-mode
                     // may stay open after toggle so we Escape and re-wait too.
                     await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
-                    await this.page.keyboard.press('Escape').catch(() => {});
-                    await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    // A stray Escape would also dismiss any toast the stream switch just raised.
+                    if (await popoverNode.isVisible()) {
+                        await this.page.keyboard.press('Escape').catch(() => {});
+                        await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    }
                     testLogger.info(`selectStream: Selected stream: ${stream}`);
                     return;
                 }
