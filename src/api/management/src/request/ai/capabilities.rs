@@ -46,7 +46,7 @@ use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
+    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -791,6 +791,18 @@ pub(crate) async fn is_org_admin(org_id: &str, user_id: &str) -> bool {
         || openobserve_core::users::get_user(Some(org_id), user_id)
             .await
             .is_some_and(|user| matches!(user.role, UserRole::Admin | UserRole::Root))
+}
+
+/// Whether the caller may use the Autobot toolset and shared-memory APIs at all.
+pub(crate) async fn may_manage_autobot(org_id: &str, user_id: &str) -> bool {
+    let rbac = rbac_on();
+    may_manage(rbac, !rbac && is_org_admin(org_id, user_id).await)
+}
+
+/// With RBAC on, the route's own check is the gate; without it nothing else limits who reaches
+/// toolset credentials or shared memory, so only org admins and root may.
+pub(crate) fn may_manage(rbac_on: bool, is_org_admin: bool) -> bool {
+    rbac_on || is_org_admin
 }
 
 async fn evaluate<F, Fut>(org_id: &str, allowed: F) -> Permissions

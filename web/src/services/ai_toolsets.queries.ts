@@ -52,6 +52,18 @@ export const mcpToolsetsQuery = (org: string, permission: ToolsetPermission = "l
     staleTime: NORMAL_STALE_TIME,
   });
 
+/** Ids of the toolsets of every kind the caller holds `permission` on, filtered by the server. */
+export const permittedToolsetIdsQuery = (org: string, permission: ToolsetPermission) =>
+  queryOptions({
+    queryKey: aiToolsetKeys.permitted(org, permission),
+    queryFn: async (): Promise<Set<string>> => {
+      const params = { limit: 100000, ...(permission === "list" ? {} : { permission }) };
+      const rows: { id: string }[] = (await aiToolsets.list(org, params)).data?.toolsets ?? [];
+      return new Set(rows.map((ts) => ts.id));
+    },
+    staleTime: NORMAL_STALE_TIME,
+  });
+
 /** The shipped presets; they change only with a server release. */
 export const aiToolsetPresetsQuery = (org: string) =>
   queryOptions({

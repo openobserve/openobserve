@@ -20,7 +20,6 @@ import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
 import buildFlags from "@/aws-exports";
-import { nextTick } from "vue";
 import {
   fullConfigLoad,
   markFullConfigFailed,
@@ -321,13 +320,14 @@ describe("SettingsIndex", () => {
       });
 
       it.each(["ai_toolsets", "ai_memory"])(
-        "shows %s to org admins only, and hides it while the role is unknown",
+        "shows %s to members and admins whether RBAC is on or off",
         (key) => {
-          expect(byKeyUnder({ is_org_admin: true })(key)?.visible).toBe(true);
-          expect(byKeyUnder({ is_org_admin: false })(key)?.visible).toBe(false);
-          expect(byKeyUnder({})(key)?.visible).toBe(false);
-          markFullConfigLoaded("previous-org");
-          expect(byKeyUnder({ is_org_admin: true })(key)?.visible).toBe(false);
+          for (const rbac_enabled of [true, false, undefined])
+            for (const is_org_admin of [true, false, undefined])
+              expect(byKeyUnder({ rbac_enabled, is_org_admin })(key)?.visible).toBe(true);
+          expect(
+            byKeyUnder({ is_org_admin: false, features: { ai_toolsets: "hidden" } })(key)?.visible,
+          ).toBe(false);
         },
       );
 
@@ -648,18 +648,11 @@ describe("SettingsIndex", () => {
       }
     };
 
-    it.each(["aiToolsets", "aiMemory"])("sends a member who opens %s to general", async (name) => {
-      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
-      onRoute(name, () => {
-        createWrapper();
-        expect(mockRouterPush).toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-      });
-    });
-
     it.each([
-      ["an org admin", { is_org_admin: true }],
+      ["an org admin without RBAC", { rbac_enabled: false, is_org_admin: true }],
+      ["an org admin with RBAC", { rbac_enabled: true, is_org_admin: true }],
+      ["a member without RBAC", { rbac_enabled: false, is_org_admin: false }],
+      ["a member with RBAC", { rbac_enabled: true, is_org_admin: false }],
       ["a user whose role is not loaded yet", {}],
     ])("keeps %s on the AI settings pages", async (_who, flag) => {
       mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
@@ -673,47 +666,18 @@ describe("SettingsIndex", () => {
       }
     });
 
-    it("keeps the page while the loaded config is another org's", async () => {
-      markFullConfigLoaded("previous-org");
-      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
-      onRoute("aiToolsets", () => {
-        createWrapper();
-        expect(mockRouterPush).not.toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-      });
-    });
-
-    it("sends a member to general once the selected org's config lands", async () => {
-      markFullConfigLoaded("previous-org");
-      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
-      const originalRoute = router.currentRoute.value;
-      router.currentRoute.value = { ...originalRoute, name: "aiMemory", path: "/aiMemory" } as any;
-      try {
-        createWrapper();
-        expect(mockRouterPush).not.toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-        markFullConfigLoaded("test-org");
-        await nextTick();
-        expect(mockRouterPush).toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-      } finally {
-        router.currentRoute.value = originalRoute;
-      }
-    });
-
-    it("sends the user to general when the selected org's config failed to load", async () => {
+    it("keeps a member on the AI settings pages when the org config failed to load", async () => {
       fullConfigLoad.loadedOrg = "";
       markFullConfigFailed("test-org");
-      mockStore.state.zoConfig = { service_streams_enabled: true } as any;
-      onRoute("aiToolsets", () => {
-        createWrapper();
-        expect(mockRouterPush).toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-      });
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+      for (const name of ["aiToolsets", "aiMemory"]) {
+        onRoute(name, () => {
+          createWrapper();
+          expect(mockRouterPush).not.toHaveBeenCalledWith(
+            expect.objectContaining({ path: "/settings/general" }),
+          );
+        });
+      }
     });
 
     const onQueryManagementRoute = (run: () => void) => {

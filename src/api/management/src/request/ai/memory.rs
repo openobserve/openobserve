@@ -50,6 +50,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
+use super::{capabilities, error};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// LIST on any of these reads org memory and its history; those GET routes are bypassed so the
@@ -57,9 +58,10 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 const ORG_READERS: &[&str] = &["ai", "ai_memory"];
 /// What the toolset memory GET route checks for LIST.
 const TOOLSET_READERS: &[&str] = &["ai_memory"];
-/// PUT on any of these saves org or toolset memory; those PUT routes are bypassed so the handler
-/// checks both. Only `ai_memory` PUT applies the edit; others' edits are held for one.
-const SHARED_WRITERS: &[&str] = &["ai", "ai_memory"];
+/// Any of these grants saves org or toolset memory; those PUT routes are bypassed so the handler
+/// checks them. Only `ai_memory` PUT applies the edit; Create proposes one held for approval.
+const SHARED_WRITERS: &[(&str, &str)] =
+    &[("ai", "PUT"), ("ai_memory", "POST"), ("ai_memory", "PUT")];
 
 /// `content` needs `base_rev`; settings never change `rev`.
 #[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
@@ -278,7 +280,16 @@ impl Grants {
     {
         Self {
             can_read: any_allows(readers, |resource| allowed(resource, "LIST")).await,
-            can_save: any_allows(SHARED_WRITERS, |resource| allowed(resource, "PUT")).await,
+            can_save: {
+                let mut can_save = false;
+                for &(resource, verb) in SHARED_WRITERS {
+                    if allowed(resource, verb).await {
+                        can_save = true;
+                        break;
+                    }
+                }
+                can_save
+            },
             is_memory_admin: allowed("ai_memory", "PUT").await,
         }
     }
@@ -339,14 +350,14 @@ pub async fn get_org_memory(
     tag = "AI",
     operation_id = "UpdateAiOrgMemory",
     summary = "Replace the org's Autobot memory text or change its settings",
-    description = "Needs `ai` or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
+    description = "Needs `ai` PUT, `ai_memory` POST or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = inline(MemoryUpdateRequest), content_type = "application/json"),
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Applied: `{state, rev, op_id}`", content_type = "application/json"),
         (status = 400, description = "Invalid request, or `{code: memory_too_large}`", content_type = "application/json"),
-        (status = 403, description = "No `ai` or `ai_memory` PUT, or settings from someone not a memory admin", content_type = "application/json"),
+        (status = 403, description = "No `ai` PUT or `ai_memory` POST or PUT, or settings from someone not a memory admin", content_type = "application/json"),
         (status = 409, description = "`{code: rev_conflict, rev, content}`; `content` only for a caller who may read the memory", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -356,6 +367,9 @@ pub async fn update_org_memory(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<MemoryUpdateRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let audited = PersonWrite::new(&org_id, &user_email.user_id, "ai/memory/org", &body);
     let resp = match caller(&org_id, &user_email.user_id, ORG_READERS).await {
         Ok(caller) => write_memory(&MemoryKey::org(&org_id), None, body, caller).await,
@@ -381,6 +395,9 @@ pub async fn list_org_memory_revisions(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
         return org_read_refused();
     }
@@ -410,6 +427,9 @@ pub async fn get_org_memory_revision(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     if !may_read(&org_id, &user_email.user_id, ORG_READERS).await {
         return org_read_refused();
     }
@@ -438,6 +458,9 @@ pub async fn revert_org_memory(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RevertRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     match caller(&org_id, &user_email.user_id, ORG_READERS).await {
         Ok(caller) => revert(&MemoryKey::org(&org_id), None, body.rev, caller).await,
         Err(resp) => resp,
@@ -468,6 +491,9 @@ pub async fn accept_org_memory_revision(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let admin = is_memory_admin(&org_id, &user_email.user_id).await;
     decide(&MemoryKey::org(&org_id), &id, Decision::Accept, admin).await
 }
@@ -495,6 +521,9 @@ pub async fn discard_org_memory_revision(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let admin = is_memory_admin(&org_id, &user_email.user_id).await;
     decide(&MemoryKey::org(&org_id), &id, Decision::Discard, admin).await
 }
@@ -522,7 +551,13 @@ pub struct MemoryResyncResponse {
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn resync_memory(Path(org_id): Path<String>) -> Response {
+pub async fn resync_memory(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let now = config::utils::time::now_micros();
     match ::db::ai_memory_replication::resync(&org_id, now).await {
         Ok(published) => Json(MemoryResyncResponse { published }).into_response(),
@@ -543,21 +578,14 @@ pub async fn resync_memory(Path(org_id): Path<String>) -> Response {
     responses((status = 200, description = "Pending edits", content_type = "application/json", body = PendingListResponse)),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn list_pending_memory_edits(Path(org_id): Path<String>) -> Response {
-    match memory_db::list_pending(&org_id).await {
-        Ok(pending) => Json(PendingListResponse {
-            pending: pending
-                .into_iter()
-                .map(|p| PendingEdit {
-                    scope: p.key.scope,
-                    scope_key: p.key.scope_key,
-                    revision: p.revision.into(),
-                })
-                .collect(),
-        })
-        .into_response(),
-        Err(e) => MetaHttpResponse::internal_error(e),
+pub async fn list_pending_memory_edits(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
     }
+    pending_edits(&org_id).await
 }
 
 #[utoipa::path(
@@ -579,6 +607,9 @@ pub async fn accept_pending_memory_edits(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<BulkDecisionRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let admin = is_memory_admin(&org_id, &user_email.user_id).await;
     decide_many(&org_id, body.ids, Decision::Accept, admin).await
 }
@@ -602,6 +633,9 @@ pub async fn discard_pending_memory_edits(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<BulkDecisionRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let admin = is_memory_admin(&org_id, &user_email.user_id).await;
     decide_many(&org_id, body.ids, Decision::Discard, admin).await
 }
@@ -654,7 +688,7 @@ pub async fn get_toolset_memory(
     tag = "AI",
     operation_id = "UpdateAiToolsetMemory",
     summary = "Replace an MCP toolset's Autobot memory text or change its settings",
-    description = "Needs `ai` or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
+    description = "Needs `ai` PUT, `ai_memory` POST or `ai_memory` PUT; a memory admin's edit applies, others' are held for one, and only a memory admin changes settings. `content` needs the `base_rev` it was edited against. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -664,7 +698,7 @@ pub async fn get_toolset_memory(
     responses(
         (status = 200, description = "Applied", content_type = "application/json"),
         (status = 400, description = "Invalid request, or `{code: memory_too_large}`", content_type = "application/json"),
-        (status = 403, description = "No `ai` or `ai_memory` PUT, or settings from someone not a memory admin", content_type = "application/json"),
+        (status = 403, description = "No `ai` PUT or `ai_memory` POST or PUT, or settings from someone not a memory admin", content_type = "application/json"),
         (status = 409, description = "`{code: rev_conflict, rev, content}`; `content` only for a caller who may read the memory", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -674,6 +708,9 @@ pub async fn update_toolset_memory(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<MemoryUpdateRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let path = format!("ai/toolsets/{id}/memory");
     let audited = PersonWrite::new(&org_id, &user_email.user_id, &path, &body);
     // The caller's grants come first, so a refused caller can't tell which toolsets exist.
@@ -704,7 +741,13 @@ pub async fn update_toolset_memory(
     responses((status = 200, description = "Revisions", content_type = "application/json", body = RevisionListResponse)),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn list_toolset_memory_revisions(Path((org_id, id)): Path<(String, String)>) -> Response {
+pub async fn list_toolset_memory_revisions(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     match toolset_key(&org_id, &id).await {
         Ok(key) => list_revisions(&key).await,
         Err(resp) => resp,
@@ -733,7 +776,11 @@ pub async fn list_toolset_memory_revisions(Path((org_id, id)): Path<(String, Str
 )]
 pub async fn get_toolset_memory_revision(
     Path((org_id, id, rev_id)): Path<(String, String, String)>,
+    Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     match toolset_key(&org_id, &id).await {
         Ok(key) => get_revision(&key, &rev_id).await,
         Err(resp) => resp,
@@ -765,6 +812,9 @@ pub async fn revert_toolset_memory(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RevertRequest>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
         Err(resp) => return resp,
@@ -800,6 +850,9 @@ pub async fn accept_toolset_memory_revision(
     Path((org_id, id, rev_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
         Err(resp) => return resp,
@@ -832,6 +885,9 @@ pub async fn discard_toolset_memory_revision(
     Path((org_id, id, rev_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(refused) = manage_refused(&org_id, &user_email.user_id).await {
+        return refused;
+    }
     let key = match toolset_key(&org_id, &id).await {
         Ok(key) => key,
         Err(resp) => return resp,
@@ -1188,6 +1244,33 @@ async fn may_read(org_id: &str, user_email: &str, readers: &[&str]) -> bool {
         holds(org_id, user_email, resource, "LIST")
     })
     .await
+}
+
+/// The org- and toolset-scope routes' first check; user memory and agent tool reads skip it.
+async fn manage_refused(org_id: &str, user_id: &str) -> Option<Response> {
+    if capabilities::may_manage_autobot(org_id, user_id).await {
+        return None;
+    }
+    Some(error::permission_denied(
+        "Only organization administrators can manage Autobot memory",
+    ))
+}
+
+async fn pending_edits(org_id: &str) -> Response {
+    match memory_db::list_pending(org_id).await {
+        Ok(pending) => Json(PendingListResponse {
+            pending: pending
+                .into_iter()
+                .map(|p| PendingEdit {
+                    scope: p.key.scope,
+                    scope_key: p.key.scope_key,
+                    revision: p.revision.into(),
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
 }
 
 fn org_read_refused() -> Response {
@@ -1966,6 +2049,7 @@ pub(crate) mod tests {
             ("ai_memory", "PUT"),
         ];
         const MEMORY_LIST: &[(&str, &str)] = &[("ai_memory", "LIST")];
+        const MEMORY_CREATE: &[(&str, &str)] = &[("ai_memory", "LIST"), ("ai_memory", "POST")];
         // (role, reads org memory and its history, saves org and toolset memory, reads toolset
         // memory, (can_apply, can_edit, can_propose))
         let cases = [
@@ -1979,6 +2063,14 @@ pub(crate) mod tests {
             ),
             ("ai", AI, true, true, false, (false, true, true)),
             ("ai_memory", MEMORY, true, true, true, (true, true, false)),
+            (
+                "ai_memory create",
+                MEMORY_CREATE,
+                true,
+                true,
+                true,
+                (false, true, true),
+            ),
             ("both", BOTH, true, true, true, (true, true, false)),
             (
                 "ai_memory LIST",
@@ -2315,7 +2407,7 @@ pub(crate) mod tests {
         assert_eq!(key, MemoryKey::toolset(&org, "datadog-prod"));
         let resp = write_memory(&key, Some(&id), text("## Quirks\n", 0), person(true)).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        let resp = super::super::toolsets::delete(Path((org.clone(), id.clone()))).await;
+        let resp = super::super::toolsets::delete_toolset(org.clone(), id.clone()).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(memory_db::get(&key).await.unwrap().is_none());
         // A write that resolved the toolset before the delete must not bring the memory back.
@@ -2349,11 +2441,11 @@ pub(crate) mod tests {
         // A memory written before the clash stays while either toolset still owns the name.
         let key = MemoryKey::toolset(&org, "datadog-prod");
         write_memory(&key, None, text("## Quirks\n", 0), person(true)).await;
-        let resp = super::super::toolsets::delete(Path((org.clone(), spaced))).await;
+        let resp = super::super::toolsets::delete_toolset(org.clone(), spaced).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(memory_db::get(&key).await.unwrap().is_some());
         assert_eq!(toolset_key(&org, &dashed).await.unwrap(), key);
-        let resp = super::super::toolsets::delete(Path((org.clone(), dashed))).await;
+        let resp = super::super::toolsets::delete_toolset(org.clone(), dashed).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(memory_db::get(&key).await.unwrap().is_none());
     }
@@ -3134,7 +3226,7 @@ pub(crate) mod tests {
         let plain = add("- checkout calls payments (http)");
         let (_, reply) = write_for_turn(agent_write(ids, MemoryScope::Org, None, 0, plain)).await;
         assert_eq!(reply["status"], "pending", "{reply}");
-        let body = body_of(list_pending_memory_edits(Path(org)).await).await;
+        let body = body_of(pending_edits(&org).await).await;
         let flags: Vec<Value> = body["pending"]
             .as_array()
             .unwrap()
@@ -3195,5 +3287,32 @@ pub(crate) mod tests {
             message.response_meta.error_msg.as_deref(),
             Some("rev_conflict")
         );
+    }
+
+    #[tokio::test]
+    async fn shared_memory_routes_refuse_a_non_admin_without_rbac() {
+        if openobserve_core::autoresolve::approve::rbac_on() || !meta_store().await {
+            return;
+        }
+        let org = unique_org("memory_gate");
+        let member = || {
+            Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            })
+        };
+        let toolset = || Path((org.clone(), "ts_1".to_string()));
+        let revision = || Path((org.clone(), "ts_1".to_string(), "r1".to_string()));
+        let responses = [
+            list_org_memory_revisions(Path(org.clone()), member()).await,
+            list_pending_memory_edits(Path(org.clone()), member()).await,
+            resync_memory(Path(org.clone()), member()).await,
+            list_toolset_memory_revisions(toolset(), member()).await,
+            get_toolset_memory_revision(revision(), member()).await,
+            discard_toolset_memory_revision(revision(), member()).await,
+        ];
+        for resp in responses {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+        assert!(manage_refused(&org, "member@example.com").await.is_some());
     }
 }
