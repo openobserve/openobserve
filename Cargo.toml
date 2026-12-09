@@ -433,6 +433,12 @@ aws-sdk-sns = { version = "1.97", default-features = false, features = [
     "default-https-client",
     "rt-tokio",
 ] }
+aws-sdk-sts = { version = "1", default-features = false, features = [
+    "behavior-version-latest",
+    "default-https-client",
+    "rt-tokio",
+] }
+aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 base64 = "0.22"
 bytes = "1.11"
 byteorder = "1.5"

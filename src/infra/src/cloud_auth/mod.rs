@@ -17,6 +17,8 @@
 
 pub mod aws;
 pub mod azure;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod fake_sts;
 pub mod gcp;
 
 use std::{sync::LazyLock, time::Duration};

@@ -117,6 +117,8 @@ export interface DrawerProps {
   secondaryButtonLabel?: I18nText;
   /** Label for the neutral action button (left side). Omit to hide. */
   neutralButtonLabel?: I18nText;
+  /** data-test for the neutral button. @default "o-drawer-neutral-btn" */
+  neutralButtonDataTest?: string;
 
   /** OButton variant for the primary button. @default "primary" */
   primaryButtonVariant?: ButtonVariant;
