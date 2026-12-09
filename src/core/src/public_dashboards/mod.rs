@@ -4164,7 +4164,7 @@ mod tests {
     {
         let (db, link) = leavers_link().await;
         let (engine, dash) = two_stream_engine(&link);
-        engine.delay_ms.store(400, Ordering::SeqCst);
+        engine.hold_builds();
         let flights = materialize::tests::flights(8, 1);
         let range = materialize::tests::rel(3600);
         let now = now_micros();
@@ -4174,13 +4174,21 @@ mod tests {
                 materialize::tests::read_at(engine, flights, &link, &dash, range, now).await
             })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        engine.build_started().await;
         let taken = take_over(&db, &link, HEIR).await.unwrap();
         *engine.link.lock().unwrap() = taken.clone();
 
         // A read after the takeover joins the leaver's build and gets none of it.
-        let joined =
-            materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await;
+        let joined = {
+            let (taken, dash) = (taken.clone(), dash.clone());
+            tokio::spawn(async move {
+                materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await
+            })
+        };
+        let key = store::key(&link.org_id, &link.id, &range.key());
+        materialize::tests::wait_for_follower(flights, &key).await;
+        engine.release_builds();
+        let joined = joined.await.unwrap();
         assert!(
             matches!(joined, materialize::Served::Building(_)),
             "{joined:?}"
@@ -4189,11 +4197,9 @@ mod tests {
         let early = early.await.unwrap();
         assert_eq!(built_by(materialize::tests::data(&early), "p2"), LEAVER);
         materialize::tests::settle(flights).await;
-        let key = store::key(&link.org_id, &link.id, &range.key());
         assert_eq!(store::read_header(&key).await.unwrap().published_by, LEAVER);
         assert_eq!(range_state(&taken).await, RangeState::NotCached);
 
-        engine.delay_ms.store(0, Ordering::SeqCst);
         let next =
             materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 2).await;
         assert_rebuilt_by_the_heir(&next);
