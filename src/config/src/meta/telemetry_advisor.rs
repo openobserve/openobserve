@@ -161,6 +161,8 @@ pub enum RefRole {
     Unparsed,
     /// Searches past the per-day read limit; the row has no stream.
     NotRead,
+    /// `match_all()` on the stream; readers count it as a filter on the stream's full-text fields.
+    MatchAll,
 }
 
 /// Searches of one day that used a field in one role; a reader takes each day's latest row set.
@@ -211,7 +213,7 @@ pub struct SampleDraw {
     pub draw_started_at: i64,
     /// `type/name` of each stream not reached yet, one per line; empty once the draw is done.
     pub draw_pending: String,
-    /// Streams attempted without an error, with or without files in the window.
+    /// Streams sampled without an error from files in the window.
     pub draw_sampled: u64,
     pub draw_failed: u64,
     pub draw_left: u64,
@@ -219,6 +221,9 @@ pub struct SampleDraw {
     /// them.
     #[serde(default)]
     pub draw_failed_streams: String,
+    /// `type/name` of each stream with no file in the window; the next draw skips them too.
+    #[serde(default)]
+    pub draw_empty_streams: String,
 }
 
 /// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.

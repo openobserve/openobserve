@@ -653,6 +653,23 @@ pub fn value_fields(sample: &LatestSample) -> Vec<FieldStats> {
     fields
 }
 
+/// `match_all()` rows as filters on the stream's full-text fields as they are now; history rows
+/// cannot name them, since a run may not have read the stream's settings.
+pub fn expand_match_all(
+    refs: Vec<(String, RefRole, i64, u64)>,
+    full_text: &[String],
+) -> Vec<(String, RefRole, i64, u64)> {
+    refs.into_iter()
+        .flat_map(|(field, role, day, queries)| match role {
+            RefRole::MatchAll => full_text
+                .iter()
+                .map(|f| (f.clone(), RefRole::Filter, day, queries))
+                .collect::<Vec<_>>(),
+            _ => vec![(field, role, day, queries)],
+        })
+        .collect()
+}
+
 /// Searches per day, and those whose text did not parse.
 pub fn day_queries(refs: &[(String, RefRole, i64, u64)]) -> (Vec<DayQueries>, u64) {
     let mut days: BTreeMap<i64, u64> = BTreeMap::new();
@@ -914,6 +931,28 @@ mod tests {
         let (days, unparsed) = day_queries(&refs);
         assert_eq!(days, vec![DayQueries { day: 1, queries: 9 }]);
         assert_eq!(unparsed, 2);
+    }
+
+    #[test]
+    fn a_match_all_row_counts_as_a_filter_on_each_full_text_field() {
+        let refs = vec![
+            (String::new(), RefRole::MatchAll, 1, 5),
+            ("log".to_string(), RefRole::Filter, 1, 2),
+            (String::new(), RefRole::Stream, 1, 5),
+        ];
+        let full_text = ["log".to_string(), "message".to_string()];
+        let mut expanded = expand_match_all(refs, &full_text);
+        expanded.sort();
+        assert_eq!(
+            expanded,
+            vec![
+                ("".to_string(), RefRole::Stream, 1, 5),
+                ("log".to_string(), RefRole::Filter, 1, 2),
+                ("log".to_string(), RefRole::Filter, 1, 5),
+                ("message".to_string(), RefRole::Filter, 1, 5),
+            ]
+        );
+        assert!(expand_match_all(vec![(String::new(), RefRole::MatchAll, 1, 5)], &[]).is_empty());
     }
 
     #[test]

@@ -47,9 +47,9 @@ use super::{
     read::{
         AnalyseView, FieldFlags, FieldParams, FieldsView, FindingParams, FindingView,
         IgnoreRequest, LastRun, LatestSample, Page, ReadError, StreamParams, StreamView,
-        SummaryView, UsageView, ValueFieldsView, can_read, day_queries, field_views, finding_views,
-        open_counts, paged, select_findings, stream_views, validate_ignore, value_fields,
-        visible_objects,
+        SummaryView, UsageView, ValueFieldsView, can_read, day_queries, expand_match_all,
+        field_views, finding_views, open_counts, paged, select_findings, stream_views,
+        validate_ignore, value_fields, visible_objects,
     },
     read_rows,
 };
@@ -206,6 +206,10 @@ pub async fn stream_fields(
                 .push(kind.to_string());
         }
     }
+    let full_text: Vec<String> = infra::schema::get_stream_setting_fts_fields(&Some(&settings))
+        .into_iter()
+        .filter(|field| fields.iter().any(|(name, _)| name == field))
+        .collect();
     let refs = stream_refs(
         org,
         stream_type,
@@ -214,6 +218,7 @@ pub async fn stream_fields(
         now,
     )
     .await?;
+    let refs = expand_match_all(refs, &full_text);
     let sample = latest_sample(org, stream_type, stream).await?;
     let run = last_run(org).await?;
     let flags = match &run {
