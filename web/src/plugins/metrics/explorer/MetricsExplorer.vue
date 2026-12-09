@@ -862,7 +862,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -911,7 +919,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 
 import ShareButton from "@/components/common/ShareButton.vue";
 import MetricCard from "./MetricCard.vue";
-import MetricsVisualize from "./MetricsVisualize.vue";
 import AddToDashboard from "../AddToDashboard.vue";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
 import LabelFilterBar from "./LabelFilterBar.vue";
@@ -963,6 +970,13 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+
+// Visualize mode only: keeps the panel editor off the Explore first load.
+const MetricsVisualize = defineAsyncComponent({
+  loader: () => import("./MetricsVisualize.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
 
 /**
  * Card min width; drives the responsive column count.
@@ -2191,6 +2205,8 @@ export default defineComponent({
     let writtenBlob = "";
     const syncVisualizeUrl = () => {
       if (route.name !== "metrics") return;
+      // While the lazy pane loads, the ref holds its placeholder; a deep link's blob must stay.
+      if (mode.value === "visualize" && !visualizeRef.value?.dashboardPanelData) return;
       const blob = mode.value === "visualize" ? visualizeBlob.value : "";
       if (String(blob) === String(route.query.metrics_data ?? "")) return;
       writtenBlob = blob;
@@ -2203,7 +2219,11 @@ export default defineComponent({
     };
     const debouncedSyncVisualizeUrl = debounce(syncVisualizeUrl, 300);
     watch(
-      () => [mode.value, mode.value === "visualize" ? visualizeBlob.value : ""],
+      () => [
+        mode.value,
+        mode.value === "visualize" ? visualizeBlob.value : "",
+        !!visualizeRef.value?.dashboardPanelData,
+      ],
       debouncedSyncVisualizeUrl,
     );
 

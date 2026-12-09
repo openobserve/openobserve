@@ -160,7 +160,11 @@ vi.mock("vue-router", () => ({
     fullPath: "/metrics",
   }),
 }));
-vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+// The real exports stay so a fresh module graph (lazy pane tests) can still build the app i18n.
+vi.mock("vue-i18n", async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  useI18n: () => ({ t: (k: string) => k }),
+}));
 const showErrorNotification = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useNotifications", () => ({
   default: () => ({ showErrorNotification }),
@@ -186,6 +190,43 @@ vi.mock("@/lib/vue-shortcut-manager", async (importOriginal) => ({
     list.forEach((s) => (shortcuts.handlers[s.id] = s.handler)),
 }));
 
+// The real lazy pane is swapped for a light one; `gate` holds the chunk, `fail` rejects it.
+const lazyVisualize = vi.hoisted(() => {
+  const state = {
+    loads: 0,
+    fail: false,
+    gate: null as Promise<void> | null,
+    factory: async () => {
+      state.loads += 1;
+      if (state.gate) await state.gate;
+      if (state.fail) throw new Error("chunk gone");
+      const { defineComponent, reactive } = await import("vue");
+      return {
+        __esModule: true,
+        default: defineComponent({
+          props: { seed: { type: Object, default: null } },
+          emits: ["seed-consumed"],
+          setup(props, { emit }) {
+            const dashboardPanelData = reactive({
+              data: { type: "line", queries: [{ query: "", fields: {} }] },
+              layout: {},
+            });
+            if (props.seed) {
+              Object.assign(dashboardPanelData.data, props.seed);
+              emit("seed-consumed");
+            }
+            return { dashboardPanelData };
+          },
+          template:
+            '<div data-test="metrics-visualize-loaded">{{ dashboardPanelData.data.queries[0].query }}</div>',
+        }),
+      };
+    },
+  };
+  return state;
+});
+vi.mock("./MetricsVisualize.vue", () => lazyVisualize.factory());
+
 import MetricsExplorer from "./MetricsExplorer.vue";
 import analytics from "@/services/product_analytics";
 import { isCancelled } from "@/composables/metrics/useMetricsPreviewQueue";
@@ -209,10 +250,12 @@ let visualizePanel: any = null;
 const mountExplorer = (
   stubOverrides: Record<string, any> = {},
   provide: Record<string, unknown> = {},
+  { component = MetricsExplorer, errorHandler }: { component?: any; errorHandler?: any } = {},
 ) =>
-  mount(MetricsExplorer, {
+  mount(component, {
     global: {
       provide,
+      config: errorHandler ? { errorHandler } : {},
       stubs: {
         OPageHeader: true,
         DateTimePickerDashboard: true,
@@ -3033,6 +3076,97 @@ describe("MetricsExplorer wiring", () => {
       expect(short.find('[data-test="metrics-explorer-refresh-failed-short-retry"]').exists()).toBe(
         true,
       );
+    });
+  });
+
+  describe("the Visualize pane loads only when Visualize opens", () => {
+    const blobFor = (data: any) => encodeMetricsConfig(getMetricsConfig({ data }));
+    const settle = async () => {
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+    };
+    // A fresh module graph, so the async pane is not already cached by an earlier test.
+    const mountFresh = async (errorHandler = vi.fn()) => {
+      vi.resetModules();
+      vi.doMock("./MetricsVisualize.vue", () => lazyVisualize.factory());
+      const { default: component } = await import("./MetricsExplorer.vue");
+      const wrapper = mountExplorer({ MetricsVisualize: false }, {}, { component, errorHandler });
+      await settle();
+      return wrapper;
+    };
+
+    beforeEach(() => {
+      lazyVisualize.loads = 0;
+      lazyVisualize.fail = false;
+      lazyVisualize.gate = null;
+    });
+
+    it("does not load the pane in Explore, loads it once across Visualize > Explore > Visualize, and keeps the search", async () => {
+      grid.searchTerm.value = "http";
+      const wrapper = await mountFresh();
+      expect(lazyVisualize.loads).toBe(0);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+
+      (wrapper.vm as any).setMode("explore");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(false);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.loads).toBe(1);
+      expect(grid.searchTerm.value).toBe("http");
+      grid.searchTerm.value = "";
+    });
+
+    it("opens a Visualize deep link: placeholder while loading, the URL chart kept, then the seeded pane", async () => {
+      // Earlier tests' wrappers stay mounted; let their debounced URL syncs land first.
+      await new Promise((r) => setTimeout(r, 350));
+      routerState.replace.mockClear();
+      const metricsData = blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] });
+      routerState.query = { mode: "visualize", metrics_data: metricsData };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+
+      const wrapper = await mountFresh();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+      // Past the 300 ms URL-sync debounce while the chunk is still loading.
+      await new Promise((r) => setTimeout(r, 400));
+      const dropped = routerState.replace.mock.calls.filter(
+        (c: any) => c[0]?.query && !("metrics_data" in c[0].query),
+      );
+      expect(dropped).toEqual([]);
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect((wrapper.vm as any).visualizeSeed).toBeNull();
+    });
+
+    it("reports a failed pane chunk to the app error handler and Explore keeps working", async () => {
+      lazyVisualize.fail = true;
+      const errorHandler = vi.fn();
+      const wrapper = await mountFresh(errorHandler);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(false);
+      expect(errorHandler).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.stringContaining("async component loader"),
+      );
+
+      (wrapper.vm as any).setMode("explore");
+      await settle();
+      expect((wrapper.vm as any).mode).toBe("explore");
+      expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
+      expect(grid.paused.value).toBe(false);
     });
   });
 });
