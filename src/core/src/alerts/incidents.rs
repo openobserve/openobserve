@@ -6840,6 +6840,24 @@ pub async fn get_incident_with_triggers(
     incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
 }
 
+/// [get_incident_with_alerts] without the RCA runs and related cases: the same alerts the user
+/// may read, for a reader of its firings and alerts only.
+pub async fn get_incident_for_reader(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
+    incident_with_alerts(
+        org_id,
+        incident_id,
+        false,
+        |alert_id: String, folder_id: String| async move {
+            can_read_alert(org_id, user_id, &alert_id, &folder_id).await
+        },
+    )
+    .await
+}
+
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
 #[cfg(feature = "enterprise")]
 async fn can_read_alert(org_id: &str, user_id: &str, alert_id: &str, folder_id: &str) -> bool {
@@ -7019,20 +7037,16 @@ where
         }
     }
 
-    // Get unique alert names from triggers
-    let unique_alert_names: std::collections::HashSet<String> = incident_alerts
+    // A name repeats across streams, so each alert that fired is loaded by its own id.
+    let unique_alert_ids: std::collections::BTreeSet<&str> = incident_alerts
         .iter()
-        .map(|a| a.alert_name.clone())
+        .map(|a| a.alert_id.as_str())
         .collect();
 
-    // Fetch full alert details for each unique alert name
     let mut alerts = Vec::new();
     let mut composite_alerts = Vec::new();
-    for alert_name in unique_alert_names {
-        // We need to fetch by name, but we don't have stream_type and stream_name
-        // We'll need to get these from the alert record itself
-        // For now, let's try to get the alert by ID from the first matching trigger
-        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_name == alert_name) {
+    for alert_id in unique_alert_ids {
+        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_id == alert_id) {
             // Parse alert_id as Ksuid
             if let Ok(alert_ksuid) = trigger.alert_id.parse() {
                 match super::alert::get_by_id(
