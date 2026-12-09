@@ -101,7 +101,8 @@ pub async fn link_subscription(
         );
     }
 
-    // 3. Check if org is free tier (cannot link paid orgs)
+    // 3. Any billing that holds a subscription blocks the link, a free one too: save_subscription
+    // refuses it, and only after the subscription was activated at Azure.
     let subscription = match billings::get_billing_by_org_id(org_id).await {
         Ok(v) => v,
         Err(e) => {
@@ -110,11 +111,9 @@ pub async fn link_subscription(
         }
     };
 
-    if let Some(sub) = subscription
-        && !sub.subscription_type.is_free_sub()
-    {
+    if subscription.is_some() {
         return MetaHttpResponse::bad_request(
-            "Only free tier organizations can be linked to Azure Marketplace",
+            "This organization already has a subscription and cannot be linked to Azure Marketplace",
         );
     }
 
