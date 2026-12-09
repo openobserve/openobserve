@@ -605,7 +605,8 @@ async fn streamed_within(
     }
 }
 
-/// The partitioned streaming search folded into one answer; a clamped range or cut answer fails.
+/// The partitioned search folded into one answer, led by a Background querier when it fits one
+/// reply; a clamped range or cut answer fails.
 async fn search_streamed(
     trace_id: &str,
     org: &str,
@@ -615,10 +616,27 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
+    let started = std::time::Instant::now();
     let req = engine_request(sql, range, (0, size), timeout);
-    let input =
-        SearchInput::new(trace_id, org, stream_type, req).with_range_limit(RangeLimit::Skip);
-    let resp = search_by_partitions(input).await?;
+    let folded = search_service::grpc_search::fold_on_querier(
+        trace_id,
+        org,
+        stream_type,
+        &req,
+        timeout.as_secs().max(1),
+    )
+    .await?;
+    let resp = match folded {
+        Some(resp) => resp,
+        None => {
+            // the outer timeout still bounds the read, so the local search gets what is left
+            let left = timeout.saturating_sub(started.elapsed());
+            let req = engine_request(sql, range, (0, size), left);
+            let input = SearchInput::new(trace_id, org, stream_type, req)
+                .with_range_limit(RangeLimit::Skip);
+            search_by_partitions(input).await?
+        }
+    };
     if resp.is_partial {
         return Err(InfraError::Message(format!(
             "partial streamed search: {}",

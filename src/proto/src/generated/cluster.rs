@@ -1117,6 +1117,12 @@ pub struct SearchRequest {
     pub request: ::prost::alloc::vec::Vec<u8>,
     #[prost(string, repeated, tag = "6")]
     pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// run the partitioned search and return the folded response inline
+    #[prost(bool, tag = "7")]
+    pub fold_partitions: bool,
+    /// the largest reply body, in bytes, that the client decodes; 0 means unknown
+    #[prost(uint64, tag = "8")]
+    pub max_reply_bytes: u64,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1128,6 +1134,9 @@ pub struct SearchResponse {
     /// set when the result was written to storage and `response` is empty
     #[prost(string, optional, tag = "3")]
     pub result_path: ::core::option::Option<::prost::alloc::string::String>,
+    /// set by a folded search whose reply does not fit in one gRPC message; `response` is empty
+    #[prost(bool, tag = "4")]
+    pub reply_too_large: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeleteResultRequest {

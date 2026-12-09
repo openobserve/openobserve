@@ -3440,9 +3440,7 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let input =
-        SearchInput::new(&trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
-    let resp = search_by_partitions(input)
+    let resp = anomaly_search(&trace_id, org_id, stream_type, req)
         .await
         .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
@@ -3458,6 +3456,32 @@ pub async fn execute_anomaly_query(
         );
     }
     parse_search_results_to_timeseries(&resp, anomaly_id, value_column.as_deref())
+}
+
+/// The scheduler only reads the result: a Background querier leads the partitioned search, so
+/// its streaming aggregation cache is the one that holds the id.
+#[cfg(feature = "enterprise")]
+async fn anomaly_search(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    req: config::meta::search::Request,
+) -> std::result::Result<config::meta::search::Response, infra::errors::Error> {
+    let deadline_secs = config::get_config().limit.anomaly_search_deadline_secs;
+    let folded = search_service::grpc_search::fold_on_querier(
+        trace_id,
+        org_id,
+        stream_type,
+        &req,
+        deadline_secs,
+    )
+    .await?;
+    if let Some(resp) = folded {
+        return Ok(resp);
+    }
+    let input =
+        SearchInput::new(trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
+    search_by_partitions(input).await
 }
 
 /// Rows a complete series fits in: every bucket the window meets, never below the legacy size.
