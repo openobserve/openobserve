@@ -7758,7 +7758,7 @@
       "viewStreams": "عرض التدفقات",
       "viewTraces": "عرض التتبعات",
       "whatTheInstallerDoes": "ما يفعله المُثبِّت",
-      "windowsAgentFixBody": "يقوم المثبّت بتسجيل الوكيل كخدمة Windows. إذا لم يصل شيء، تأكد من أنه يعمل واقرأ أحدث الإدخالات من سجله:",
+      "windowsAgentFixBody": "يسجّل برنامج التثبيت الوكيل كخدمة Windows. إذا لم تصل أي بيانات، فتأكد من أنه يعمل واقرأ أحدث أحداث Windows الخاصة به:",
       "windowsTroubleScriptA": "يقوم PowerShell بحظر السكريبتات غير الموقّعة بشكل افتراضي. قم بتشغيل الكونسول **كمسؤول**، وإذا لزم الأمر، اسمح للسكريبت لهذه الجلسة باستخدام `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "الفشل في تشغيل السكريبت على الإطلاق",
       "writesTheseKeysTo": "يكتب هذه المفاتيح إلى",

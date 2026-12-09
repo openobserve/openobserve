@@ -7758,7 +7758,7 @@
       "viewStreams": "Ver streams",
       "viewTraces": "Ver traces",
       "whatTheInstallerDoes": "O que o instalador faz",
-      "windowsAgentFixBody": "O instalador regista o agente como um serviço do Windows. Se nada aparecer, confirme se está em execução e leia as entradas mais recentes do log:",
+      "windowsAgentFixBody": "O instalador regista o agente como um serviço do Windows. Se nada chegar, confirme que está em execução e leia os eventos do Windows mais recentes:",
       "windowsTroubleScriptA": "O PowerShell bloqueia scripts não assinados por predefinição. Execute a consola **como Administrador** e, se necessário, permita o script para essa sessão com `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "O script não é executado de todo",
       "writesTheseKeysTo": "Escreve estas chaves em",

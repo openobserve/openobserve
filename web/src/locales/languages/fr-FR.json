@@ -7758,7 +7758,7 @@
       "viewStreams": "Afficher les flux",
       "viewTraces": "Afficher les traces",
       "whatTheInstallerDoes": "Ce que fait l'installateur",
-      "windowsAgentFixBody": "Le programme d'installation enregistre l'agent en tant que service Windows. Si rien n'arrive, vérifiez qu'il est en cours d'exécution et lisez les entrées les plus récentes de son log :",
+      "windowsAgentFixBody": "L'installateur enregistre l'agent en tant que service Windows. Si aucune donnée n'arrive, vérifiez qu'il est en cours d'exécution et consultez ses événements Windows les plus récents :",
       "windowsTroubleScriptA": "PowerShell bloque les scripts non signés par défaut. Exécutez la console **en tant qu'administrateur** et, si nécessaire, autorisez le script pour cette session avec `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Le script ne s'exécute pas du tout",
       "writesTheseKeysTo": "Écrit ces clés dans",

@@ -7758,7 +7758,7 @@
       "viewStreams": "Akışları görüntüle",
       "viewTraces": "İzleri görüntüle",
       "whatTheInstallerDoes": "Yükleyici ne yapar",
-      "windowsAgentFixBody": "Yükleyici, aracıyı bir Windows hizmeti olarak kaydeder. Hiçbir şey gelmezse, çalıştığını doğrulayın ve logundan en son kayıtları okuyun:",
+      "windowsAgentFixBody": "Yükleyici, ajanı bir Windows hizmeti olarak kaydeder. Hiçbir veri gelmezse, çalıştığını doğrulayın ve en son Windows olaylarını okuyun:",
       "windowsTroubleScriptA": "PowerShell, imzasız betikleri varsayılan olarak engeller. Konsolu **Yönetici olarak** çalıştırın ve gerekirse, `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` ile betiğin o oturum için çalıştırılmasına izin verin.",
       "windowsTroubleScriptQ": "Betik hiç çalışmıyor",
       "writesTheseKeysTo": "Bu anahtarları şuraya yazar",

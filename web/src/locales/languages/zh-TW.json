@@ -7758,7 +7758,7 @@
       "viewStreams": "檢視串流",
       "viewTraces": "檢視追蹤",
       "whatTheInstallerDoes": "安裝程式的作用",
-      "windowsAgentFixBody": "安裝程式會將代理程式註冊為 Windows 服務。如果沒有任何資料到達，請確認它正在執行，並從其日誌中讀取最近的項目：",
+      "windowsAgentFixBody": "安裝程式會將代理程式註冊為 Windows 服務。如果沒有收到任何資料，請確認它正在執行，並讀取其最新的 Windows 事件：",
       "windowsTroubleScriptA": "PowerShell 預設會封鎖未簽署的指令碼。請**以系統管理員身分**執行主控台，如有需要，可使用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 允許該工作階段的指令碼。",
       "windowsTroubleScriptQ": "指令碼完全無法執行",
       "writesTheseKeysTo": "將這些金鑰寫入",

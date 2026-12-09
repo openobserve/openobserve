@@ -7758,7 +7758,7 @@
       "viewStreams": "Streams anzeigen",
       "viewTraces": "Traces anzeigen",
       "whatTheInstallerDoes": "Was das Installationsprogramm tut",
-      "windowsAgentFixBody": "Der Installer registriert den Agenten als Windows-Dienst. Wenn nichts ankommt, stellen Sie sicher, dass er läuft, und lesen Sie die neuesten Einträge aus seinem Log:",
+      "windowsAgentFixBody": "Der Installer registriert den Agenten als Windows-Dienst. Wenn nichts ankommt, prüfen Sie, ob er läuft, und sehen Sie sich seine neuesten Windows-Ereignisse an:",
       "windowsTroubleScriptA": "PowerShell blockiert standardmäßig nicht signierte Skripte. Führen Sie die Konsole **als Administrator** aus und erlauben Sie das Skript bei Bedarf für diese Sitzung mit `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Das Skript lässt sich überhaupt nicht ausführen.",
       "writesTheseKeysTo": "Schreibt diese Schlüssel in",

@@ -7758,7 +7758,7 @@
       "viewStreams": "Xem stream",
       "viewTraces": "Xem trace",
       "whatTheInstallerDoes": "Trình cài đặt làm gì",
-      "windowsAgentFixBody": "Trình cài đặt đăng ký agent như một dịch vụ Windows. Nếu không có gì đến, hãy xác nhận nó đang chạy và đọc các mục gần nhất từ log của nó:",
+      "windowsAgentFixBody": "Trình cài đặt đăng ký agent dưới dạng dịch vụ Windows. Nếu không có dữ liệu nào đến, hãy xác nhận agent đang chạy và đọc các sự kiện Windows gần nhất của nó:",
       "windowsTroubleScriptA": "PowerShell chặn các tập lệnh chưa ký theo mặc định. Chạy console **với quyền Quản trị viên** và, nếu cần, cho phép tập lệnh cho phiên đó bằng `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Tập lệnh hoàn toàn không chạy được",
       "writesTheseKeysTo": "Ghi các khóa này vào",

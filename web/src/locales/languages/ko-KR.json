@@ -7758,7 +7758,7 @@
       "viewStreams": "스트림 보기",
       "viewTraces": "트레이스 보기",
       "whatTheInstallerDoes": "설치 프로그램이 하는 일",
-      "windowsAgentFixBody": "설치 프로그램은 에이전트를 Windows 서비스로 등록합니다. 아무것도 도착하지 않으면 실행 중인지 확인하고 로그에서 가장 최근 항목을 읽으세요:",
+      "windowsAgentFixBody": "설치 프로그램은 에이전트를 Windows 서비스로 등록합니다. 데이터가 들어오지 않으면 서비스가 실행 중인지 확인하고 최근 Windows 이벤트를 읽어 보세요:",
       "windowsTroubleScriptA": "PowerShell은 기본적으로 서명되지 않은 스크립트를 차단합니다. 콘솔을 **관리자 권한으로** 실행하고, 필요한 경우 해당 세션에서 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`로 스크립트를 허용하세요.",
       "windowsTroubleScriptQ": "스크립트가 전혀 실행되지 않습니다",
       "writesTheseKeysTo": "다음 키를 작성합니다:",
