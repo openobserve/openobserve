@@ -38815,7 +38815,8 @@
         "retypeNotice": "This server version needs every secret entered again when you save.",
         "saveFailed": "The toolset could not be saved.",
         "skillTemplate": "## When to use\n\n## Steps\n\n## Examples\n",
-        "updated": "Toolset updated"
+        "updated": "Toolset updated",
+        "viewTitle": "View toolset"
       },
       "healthUnsupported": "Status, last used and per-toolset enable need a newer server version.",
       "kinds": {
