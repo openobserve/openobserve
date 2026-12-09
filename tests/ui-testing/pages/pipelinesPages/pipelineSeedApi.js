@@ -75,36 +75,6 @@ class PipelineSeedApi {
     return (await this._call('POST', 'pipelines', payload)).id;
   }
 
-  /** Posts a realtime source -> condition -> destination pipeline with the condition's io_type as given, and returns the raw reply. */
-  async postConditionPipeline(name, source, destination, conditionIoType) {
-    const node = (id, ioType, data, y) => ({ id, type: ioType, io_type: ioType, position: { x: 200, y }, data });
-    const stamp = Date.now();
-    const payload = {
-      name,
-      description: '',
-      source: { source_type: 'realtime' },
-      org: this.org,
-      nodes: [
-        node(`in-${stamp}`, 'input', { node_type: 'stream', stream_type: 'logs', stream_name: source, org_id: this.org }, 50),
-        node(`cond-${stamp}`, conditionIoType, {
-          node_type: 'condition', conditions: { column: 'level', operator: '=', value: 'lpf2p_match' },
-        }, 250),
-        node(`out-${stamp}`, 'output', { node_type: 'stream', stream_type: 'logs', stream_name: destination, org_id: this.org }, 450),
-      ],
-      edges: [
-        { id: `e1-${stamp}`, source: `in-${stamp}`, target: `cond-${stamp}` },
-        { id: `e2-${stamp}`, source: `cond-${stamp}`, target: `out-${stamp}` },
-      ],
-    };
-    const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.org}/pipelines`, {
-      method: 'POST',
-      headers: { Authorization: this.api.authHeader, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : {} };
-  }
-
   /**
    * Deletes what a test made, pipelines first since a function a pipeline calls cannot be deleted.
    * Throws once every delete has been tried if any returned other than 2xx or 404.

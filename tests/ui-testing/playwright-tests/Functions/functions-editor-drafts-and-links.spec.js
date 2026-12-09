@@ -48,6 +48,7 @@ test.describe('Functions: editor drafts and deep links', { tag: ['@functions', '
     await expect(fns.addButtonDraftDot).toBeVisible({ timeout: 15000 });
     await fns.clickAddFunctionButton(org);
     await fns.startFreshDraft();
+    await expect(fns.functionEditorQueryDiv, 'the editor is mounted before its content is read').toBeVisible({ timeout: 15000 });
     await expect.poll(() => fns.getEditorContent(), { timeout: 15000 }).not.toContain('lpf3_draft');
     await fns.clickCancelButton();
     await expect(fns.addFunctionButton, 'the list is back before the dot is checked').toBeVisible({ timeout: 15000 });

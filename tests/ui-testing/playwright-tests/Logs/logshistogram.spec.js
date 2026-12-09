@@ -301,8 +301,8 @@ test.describe("Logs histogram in a non-UTC browser", () => {
 
     expect(xs.filter((x) => x < T0 || x >= T_END), 'every bucket lies inside the selected range').toEqual([]);
     expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== STEP_MS), 'buckets are contiguous 10 s steps').toEqual([]);
-    expect(buckets.length).toBeGreaterThanOrEqual(89);
-    expect(buckets.length).toBeLessThanOrEqual(90);
+    expect(buckets.length, 'one 10 s bucket per step across the 15-minute range').toBe(90);
+    expect(xs[0], 'the range-start bucket is drawn').toBe(T0);
     expect(buckets.filter(([, y]) => y > 0), 'each row sits in its own UTC 10 s bucket').toEqual(ROWS_MS.map((ms) => [floor10s(ms), 1]));
     expect(buckets.reduce((sum, [, y]) => sum + y, 0)).toBe(ROWS_MS.length);
   });
@@ -324,7 +324,7 @@ test.describe("Logs histogram for a range under 10 seconds", () => {
     const rows = Object.entries(WINDOWS).flatMap(([key, start]) =>
       ROW_OFFSETS[key].map((off) => ({ _timestamp: (start + off) * 1000, message: `lpf3 hist1s ${key}` })));
     await ingestRows(request, getOrgIdentifier(), STREAM, rows);
-    await waitForSearchable(request, getOrgIdentifier(), STREAM, 2);
+    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length);
   });
 
   test.afterAll(async ({ request }) => {
@@ -360,6 +360,6 @@ test.describe("Logs histogram for a range under 10 seconds", () => {
 
     const xs = buckets.map(([x]) => x);
     expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== 1000), 'empty buckets fill the gaps at 1 s steps').toEqual([]);
-    expect(buckets.length, 'one bucket per second of the range').toBeGreaterThanOrEqual(8);
+    expect(buckets.length, 'one bucket per second of the range').toBe(9);
   });
 });
