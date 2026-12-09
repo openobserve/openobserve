@@ -47,7 +47,9 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
   };
 });
 // The drawer's chunk fails to load, as it does offline or after a deploy renamed it.
+const drawerLoads = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./StarterPackDrawer.vue", () => {
+  drawerLoads.count++;
   throw new Error("chunk load failed");
 });
 
@@ -112,9 +114,19 @@ describe("StarterPackHeaderChip when the drawer chunk fails to load", () => {
     await flushPromises();
     const popup = useStarterPackPopup(ORG);
 
+    popup.openList();
+    await flushPromises();
+    expect(drawerLoads.count).toBeGreaterThan(0);
+    popup.close();
+    await flushPromises();
+
     popup.openPack("kubernetes");
-    await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
-    expect(errorHandler.mock.calls[0][2]).toBe("async component loader");
+    // The list pane also logs render errors from this spec's thin mocks, so look for the loader's.
+    await vi.waitFor(() =>
+      expect(errorHandler.mock.calls.map((call) => call[2])).toContain("async component loader"),
+    );
+    expect(popup.open.value).toBe(false);
+    expect(wrapper.find('[data-test="starter-pack-popup"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="header-starter-packs-btn"]').exists()).toBe(true);
 
     popup.openList();
