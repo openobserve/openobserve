@@ -503,7 +503,6 @@ import MetricChartTile, {
 } from "./MetricChartTile.vue";
 import MetricCardChart from "./MetricCardChart.vue";
 import MetricOverlayKey from "./MetricOverlayKey.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PanelBar from "@/components/common/PanelBar.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -658,7 +657,8 @@ export default defineComponent({
     MetricChartTile,
     MetricCardChart,
     MetricOverlayKey,
-    AddToDashboard,
+    // Async: the folder picker and its icon set load with the detail view, not with Explore.
+    AddToDashboard: defineAsyncComponent(() => import("../AddToDashboard.vue")),
     PanelBar,
     OButton,
     OIcon,
