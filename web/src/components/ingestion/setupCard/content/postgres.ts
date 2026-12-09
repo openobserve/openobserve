@@ -637,6 +637,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       hostInputId: h.hostId,
       hostDefault: h.hostDefault,
       hostLabelKey: h.hostLabelKey,
+      sslmode: h.sslmode,
       defaultPort: "5432",
       defaultUser: "myuser",
       defaultDatabase: "postgres",
@@ -672,10 +673,6 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       id: stepId(h, "quick-install"),
       hostings: only(h),
       sectionKey: SECTION_COLLECTOR,
-      // install.sh connects with sslmode=require; where the card itself expects no SSL, the user must know before copying.
-      ...(h.sslmode === "disable"
-        ? { descriptionKey: "dbmSources.pgQuickInstallSslDesc" as const }
-        : {}),
       variants: step.variants?.map((v) =>
         "variants" in v ? v : { ...v, note: notes[v.id] ?? v.note },
       ),

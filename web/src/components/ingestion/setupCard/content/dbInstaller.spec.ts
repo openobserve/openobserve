@@ -30,7 +30,7 @@ import redisCard from "./redis";
 
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
 const SCRIPT =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/d23d6b7cfb34b6c09f2583318063da82c84eafa3/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
 
 const CARDS = {
   postgres: postgresCard(SUBS, gt),
@@ -197,6 +197,26 @@ describe("dbQuickInstallStep", () => {
     expect(gt(logpath.helpKey!)).toContain("/var/log/mariadb/mariadb.log");
   });
 
+  it("passes --sslmode only when set, in every variant", () => {
+    const opts = {
+      db: "postgres" as const,
+      hostLabelKey: "ingestion.setupCard.postgresHostLabel" as const,
+      defaultPort: "5432",
+      defaultUser: "myuser",
+      dbm: true,
+    };
+    for (const v of dbQuickInstallStep(gt, SUBS, opts).variants as RichCardStepVariant[]) {
+      expect(v.code.raw).not.toContain("--sslmode");
+    }
+    for (const mode of ["disable", "require", "verify-full"] as const) {
+      const step = dbQuickInstallStep(gt, SUBS, { ...opts, sslmode: mode });
+      for (const v of step.variants as RichCardStepVariant[]) {
+        expect(v.code.raw).toContain(` \\\n  --sslmode=${mode} \\\n  --o2-url=`);
+        expect(v.code.masked).toContain(`--sslmode=${mode}`);
+      }
+    }
+  });
+
   it("does not claim nothing secret is on the command line", () => {
     const note = quick(CARDS.mongodb).note!;
     expect(note).not.toContain("nothing secret");
@@ -283,6 +303,7 @@ describe("the six database cards (defaults)", () => {
         "--port='5432'",
         "--db-user='myuser'",
         "--database='postgres'",
+        "--sslmode=disable",
       ],
       absent: [],
       dbm: true,

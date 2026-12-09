@@ -258,6 +258,8 @@ export function collectorRunCommands(opts: {
   network: CollectorNetwork;
   /** The log-path input id whose directory the Docker collector must read. */
   logPathId?: string;
+  /** Input id of a user-defined Docker network to join, replacing `network`: a collector reaches other containers by name only on their network. */
+  dockerNetworkInputId?: string;
 }): { unix: string; windows: string; docker: string; kubernetes: string } {
   const { collectorName: name, namespace: ns, env } = opts;
   const image = contribImage(DBM_CONTRIB_VERSION);
@@ -267,8 +269,9 @@ export function collectorRunCommands(opts: {
     : "";
   // A database on the host's loopback needs host networking (Linux only); a published container port is
   // reachable everywhere through host.docker.internal once the gateway alias exists.
-  const network =
-    opts.network === "host"
+  const network = opts.dockerNetworkInputId
+    ? ` \\\n  --network {${opts.dockerNetworkInputId}}`
+    : opts.network === "host"
       ? " \\\n  --network host"
       : opts.network === "gateway"
         ? " \\\n  --add-host=host.docker.internal:host-gateway"
@@ -277,6 +280,7 @@ export function collectorRunCommands(opts: {
   const winEnv = env.map(([k, v]) => `$env:${k}='${v}'`).join("; ");
   const dockerEnv = env.map(([k, v]) => `-e ${k}='${v}'`).join(" ");
   const k8sEnv = env.map(([k, v]) => `--from-literal=${k}='${v}'`).join(" ");
+  // Recreate: the closing rollout restart under RollingUpdate briefly runs two collectors and doubles DB connections.
   return {
     unix: `${unixEnv} otelcol-contrib --config ./config.yaml`,
     windows: `${winEnv}
@@ -297,6 +301,8 @@ metadata:
   name: ${name}
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: ${name}

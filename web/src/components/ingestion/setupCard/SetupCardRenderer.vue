@@ -527,10 +527,13 @@ const onStepAction = (step: RichCardStep, index: number) => {
 
 const linkLabel = (link: RichCardStepLink): I18nText =>
   link.labelKey ? t(link.labelKey) : (link.label ?? raw(""));
-// Only the org travels: a `?hosting=` or step input in the query means nothing on the destination page.
+// Only the org travels from this page: a `?hosting=` or step input means nothing on the destination page.
 const onStepLink = (link: RichCardStepLink) => {
   if (!link.to) return;
-  router.push({ path: link.to, query: { org_identifier: route.query.org_identifier } });
+  router.push({
+    path: link.to,
+    query: { ...link.query, org_identifier: route.query.org_identifier },
+  });
 };
 
 // First not-done step is "active"; -1 once everything is done. OStepper's
