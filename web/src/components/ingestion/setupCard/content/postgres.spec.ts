@@ -41,7 +41,7 @@ import {
 } from "./dbmShared";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 import postgresCard, { type PgHostingId } from "./postgres";
-import mysqlCard from "./mysql";
+import mariadbCard from "./mariadb";
 
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "test-ingest-token" };
 const card = postgresCard(SUBS, gt);
@@ -440,9 +440,10 @@ describe("the collector container variants are opt-in", () => {
     const unix = ["linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "windows-amd64"];
     expect(variantIds(collectorInstallStep(gt))).toEqual(unix);
     expect(writeConfigVariants("x", SUBS).map((v) => v.id)).toEqual(unix);
-    const mysql = mysqlCard(SUBS, gt);
-    expect(mysql.hostings).toBeUndefined();
-    expect(variantIds(mysql.steps.find((s) => s.id === "install")!)).toEqual(unix);
+    // MariaDB has no hosting tabs, so it shows the unchanged shared install step.
+    const mariadb = mariadbCard(SUBS, gt);
+    expect(mariadb.hostings).toBeUndefined();
+    expect(variantIds(mariadb.steps.find((s) => s.id === "install")!)).toEqual(unix);
   });
 
   it("mounts the log directory into the Docker collector only where a log exists", () => {
