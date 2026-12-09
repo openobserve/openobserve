@@ -40,9 +40,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="sm-toolbar"
                 variant="outline"
                 icon-right="arrow-drop-down"
+                :aria-label="currentToggleOption.label"
               >
                 <OIcon :name="currentToggleOption.icon" size="sm" class="shrink-0" />
-                {{ currentToggleOption.label }}
+                <OTooltip
+                  v-if="toolbarToggleDropdownIconOnly"
+                  :content="currentToggleOption.label"
+                />
+                <template v-else>{{ currentToggleOption.label }}</template>
               </OButton>
             </template>
             <ODropdownItem
@@ -2756,6 +2761,10 @@ export default defineComponent({
     );
     const toolbarMoveResetToMenu = computed(() => availableLeftWidth.value < 288);
     const toolbarToggleAsDropdown = computed(() => availableLeftWidth.value < 216);
+    const toolbarToggleDropdownIconOnly = computed(
+      () =>
+        availableLeftWidth.value < TOGGLE_DROPDOWN_WIDTH + TOOLBAR_GAP + MORE_BUTTON_WIDTH.value,
+    );
 
     // Width consumed by the always-present left content (toggle group in its
     // current collapse state, reset) plus the reserved More button.
@@ -5685,6 +5694,7 @@ export default defineComponent({
       toolbarToggleIconOnly,
       toolbarMoveResetToMenu,
       toolbarToggleAsDropdown,
+      toolbarToggleDropdownIconOnly,
       isPinned,
       togglePin,
       pinSyntaxGuideIconOnly,
