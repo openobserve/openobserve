@@ -143,34 +143,29 @@ export function llmCallUsageSum(column: string): string {
 
 const AGENT_SPAN = `${OBSERVATION_TYPE_FIELD} = 'invoke_agent'`;
 
-/** Stored column holding a span's parent span id; a stream whose spans never had a parent lacks it. */
-export const PARENT_SPAN_FIELD = "reference_parent_span_id";
+/** Usage of every agent span; stands in when a trace's LLM calls report none. */
+export const agentUsageSum = (column: string) => `SUM(CASE WHEN ${AGENT_SPAN} THEN ${column} END)`;
 
-/** Joins each span to its `invoke_agent` parent; without the parent column every agent span is top-level. Mirrors `agent_parents_join` in session.rs. */
-export function agentParentsJoin(stream: string, hasParentSpan: boolean): string {
-  const agents = `SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS agent_parent_span FROM ${quoteStream(stream)}`;
-  return hasParentSpan
-    ? ` LEFT JOIN (${agents} WHERE ${AGENT_SPAN}) AS agent_parents ` +
-        `ON trace_id = agent_parent_trace AND ${PARENT_SPAN_FIELD} = agent_parent_span`
-    : ` LEFT JOIN (${agents} WHERE false) AS agent_parents ON trace_id = agent_parent_trace`;
-}
-
-/** Nested agents are skipped because their parent's usage already includes theirs; needs `agentParentsJoin` in FROM. */
-export const topLevelAgentUsage = (column: string) =>
-  `SUM(CASE WHEN ${AGENT_SPAN} AND agent_parent_span IS NULL THEN ${column} END)`;
-
-/** Top-level agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
+/** Agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
 export const agentFallbackUsage = (column: string) =>
   `CASE WHEN COALESCE(${llmCallUsageSum(column)}, 0) = 0 ` +
-  `THEN COALESCE(${topLevelAgentUsage(column)}, 0) ELSE 0 END`;
+  `THEN COALESCE(${agentUsageSum(column)}, 0) ELSE 0 END`;
 
-/** Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased. */
+/** Spans that can add to a usage sum: one with none of `columns` set adds nothing to `llmCallUsageSum` or `agentUsageSum`. */
+export const usageSpanFilter = (columns: string[]): string =>
+  `(${columns.map((c) => `${c} IS NOT NULL`).join(" OR ")})`;
+
+/**
+ * Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased.
+ * Only usage-carrying spans are read, so `first_ts` is the trace's first usage span, not its first span.
+ */
 function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: string): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
+  const usageColumns = [...new Set([...columns.map(([col]) => col), havingColumn])];
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
-    FROM {{stream}}{{agentParents}}
-    WHERE trace_id IS NOT NULL{{scope}}
+    FROM {{stream}}
+    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}{{scope}}
     GROUP BY trace_id
     HAVING ${agentFallbackUsage(havingColumn)} > 0`;
 }
@@ -382,8 +377,6 @@ export function renderPanelSql(
     agentFilter?: string;
     /** Translated name of the series for usage with no model ({{unattributed}}). */
     unattributedLabel?: string;
-    /** The stream stores span parents ({{agentParents}}); false or absent when it has none. */
-    hasParentSpan?: boolean;
   },
 ): string {
   const marked = sql.includes("{{scope}}");
@@ -397,8 +390,7 @@ export function renderPanelSql(
     .replace(
       /\{\{unattributed\}\}/g,
       () => `'${(ctx.unattributedLabel ?? "Unattributed").replace(/'/g, "''")}'`,
-    )
-    .replace(/\{\{agentParents\}\}/g, () => agentParentsJoin(ctx.stream, !!ctx.hasParentSpan));
+    );
 
   if (!ctx.agentFilter || marked) return compactSql(rendered);
 

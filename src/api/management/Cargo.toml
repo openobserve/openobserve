@@ -57,6 +57,7 @@ enrichment-data.workspace = true
 futures.workspace = true
 hashbrown.workspace = true
 http.workspace = true
+http-body-util.workspace = true
 infra.workspace = true
 ingester.workspace = true
 itertools.workspace = true
@@ -76,6 +77,7 @@ openobserve-node.workspace = true
 openobserve-org-storage = { workspace = true, optional = true }
 openobserve-sourcemaps.workspace = true
 opentelemetry.workspace = true
+promql-parser.workspace = true
 promql-service.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -85,6 +87,8 @@ search_service.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+sha256.workspace = true
 stream.workspace = true
 svix-ksuid.workspace = true
 time.workspace = true
@@ -101,6 +105,7 @@ zip.workspace = true
 async-trait.workspace = true
 cron.workspace = true
 jsonschema = { version = "0.38", default-features = false }
+jsonwebtoken.workspace = true
 infra = { workspace = true, features = ["test-utils"] }
 o2_enterprise = { workspace = true, default-features = false, features = ["test-utils"] }
 openobserve-core = { workspace = true, features = ["test-utils"] }

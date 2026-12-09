@@ -66,6 +66,7 @@ export const AI_EVENT_NAMES = [
   "ai_composer_cap_hit",
   "ai_composer_enter_blocked",
   "ai_composer_cleared",
+  "ai_composer_steer",
   "ai_turn_sent",
   "ai_turn_first_byte",
   "ai_turn_state",
@@ -93,6 +94,7 @@ export const AI_EVENT_NAMES = [
   "ai_shared_view",
   "ai_fork",
   "ai_answer_link",
+  "ai_answer_feedback",
   "ai_branch",
   "ai_local_import",
   "ai_consent",
@@ -120,6 +122,7 @@ export const TURN_SCOPED_EVENTS = [
   "ai_approval_decided",
   "ai_approval_result",
   "ai_approval_expired",
+  "ai_answer_feedback",
 ] as const;
 
 /** `99` §3.4: a property with one of these names could carry user content. */
@@ -211,7 +214,7 @@ export type PlacementMode = "sidebar" | "window" | "sheet" | "docked" | "full";
 
 export type LengthBucket = "0" | "1_20" | "21_100" | "101_500" | "500_plus";
 
-export type StarterKind = "ingest" | "page" | "recent" | "object" | "learn" | "pack";
+export type StarterKind = "ingest" | "page" | "object" | "learn" | "pack";
 
 export type QueryLanguage = "sql" | "promql" | "vrl" | "json" | "regex" | "js";
 
@@ -230,6 +233,9 @@ export type BlockKind =
   | "trail";
 
 export type ApprovalOp = "create" | "update" | "delete" | "run";
+
+/** Why a reader marked an answer not helpful; picked from a fixed menu, never typed. */
+export type AnswerFeedbackReason = "wrong_data" | "wrong_query" | "too_slow" | "other";
 
 /** Property types per event, so an unknown property or value is a compile error. */
 export interface AiEventProps {
@@ -297,6 +303,7 @@ export interface AiEventProps {
   ai_composer_cap_hit: { cap: "images" | "rows" | "bytes" | "type" | "size" };
   ai_composer_enter_blocked: { reason: "running" | "inert" | "empty" | "elsewhere" };
   ai_composer_cleared: { reason: "new_chat" | "org_switch"; undone: boolean };
+  ai_composer_steer: { outcome: "sent" | "limit" | "queued" };
   ai_turn_sent: {
     input: TurnInput;
     chip_count: number;
@@ -422,12 +429,13 @@ export interface AiEventProps {
       | "copy_answer"
       | "copy_markdown"
       | "copy_thread"
+      | "copy_for_agent"
       | "continue"
       | "version_switch";
     had_running?: boolean;
     had_draft?: boolean;
     scope?: "server" | "browser";
-    format?: "markdown" | "json";
+    format?: "markdown" | "json" | "summary" | "full";
     to?: PlacementMode;
     count?: number;
   };
@@ -449,6 +457,8 @@ export interface AiEventProps {
   ai_fork: { result: "ok" | "unavailable" | "failed" };
   /** `stop` is the reader's Pause or Stop, never the end of the text. */
   ai_answer_link: { result: "copied" | "failed" };
+  /** A thumbs vote on one answer, tracked once `/ai/feedback` accepted it. */
+  ai_answer_feedback: { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
   /** `status` is the HTTP status of a refused branch (409 while the answer still runs). */
   ai_branch: { result: "created" | "failed"; status?: number };
   ai_local_import: {

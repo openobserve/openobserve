@@ -1858,6 +1858,7 @@ mod tests {
             SystemJobType::AutoResolve,
             SystemJobType::AutoObserve,
             SystemJobType::SessionReplay,
+            SystemJobType::TelemetryAdvisor,
         ] {
             let writer = IngestUser::SystemJob(job);
             assert!(is_internal_writer(&writer, false), "{job:?}");
@@ -1866,6 +1867,7 @@ mod tests {
                 AUTORESOLVE_RUNS_STREAM,
                 "_o2_autoobserve_health",
                 "_o2_sessionreplay_resources",
+                config::meta::telemetry_advisor::FACTS_STREAM,
             ] {
                 assert!(!is_blocked_internal_rollup_write(stream, &writer, false));
                 assert!(is_platform_write(false, true, stream, stream), "{stream}");

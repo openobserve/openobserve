@@ -57,7 +57,6 @@ const TOOLS_WITH_SHARED_SCHEMA: &[(&str, &str)] = &[
 const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     // Top-level URL params — internal routing / UI hints
     "/properties/is_ui_histogram",
-    "/properties/is_multi_stream_search",
     "/properties/validate",
     // Request body (Request struct) — internal tracking fields
     "/properties/request_body/properties/encoding",
@@ -70,9 +69,6 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     "/properties/request_body/properties/query/properties/streaming_id",
     "/properties/request_body/properties/query/properties/streaming_output",
     "/properties/request_body/properties/query/properties/track_total_hits",
-    "/properties/request_body/properties/query/properties/skip_wal",
-    "/properties/request_body/properties/query/properties/sampling_config",
-    "/properties/request_body/properties/query/properties/sampling_ratio",
 ];
 
 const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] = &[
@@ -145,7 +141,7 @@ pub fn simplify_schema(tool_name: &str, mut schema: Value) -> Value {
     // Each path points directly to the field inside a `properties` object, e.g.:
     //   "/properties/is_ui_histogram"
     //   "/properties/request_body/properties/search_event_context"
-    //   "/properties/request_body/properties/query/properties/skip_wal"
+    //   "/properties/request_body/properties/query/properties/track_total_hits"
     if let Some(paths) = TOOLS_WITH_REMOVED_FIELD_PATHS
         .iter()
         .find(|(name, _)| *name == tool_name)
@@ -553,7 +549,6 @@ mod tests {
                 // Top-level URL query params (internal)
                 "org_id": {"type": "string"},
                 "is_ui_histogram": {"type": "boolean"},
-                "is_multi_stream_search": {"type": "boolean"},
                 "validate": {"type": "boolean"},
                 "request_body": {
                     "type": "object",
@@ -568,12 +563,9 @@ mod tests {
                             "properties": {
                                 "sql": {"type": "string"},
                                 "start_time": {"type": "integer"},
-                                "skip_wal": {"type": "boolean"},
                                 "streaming_id": {"type": "string"},
                                 "streaming_output": {"type": "boolean"},
-                                "quick_mode": {"type": "boolean"},
-                                "sampling_config": {"type": "object"},
-                                "sampling_ratio": {"type": "number"}
+                                "quick_mode": {"type": "boolean"}
                             }
                         }
                     }
@@ -588,10 +580,6 @@ mod tests {
         assert!(
             top.get("is_ui_histogram").is_none(),
             "is_ui_histogram should be removed"
-        );
-        assert!(
-            top.get("is_multi_stream_search").is_none(),
-            "is_multi_stream_search should be removed"
         );
         assert!(top.get("validate").is_none(), "validate should be removed");
         assert!(top.get("org_id").is_some(), "org_id should be preserved");
@@ -613,14 +601,7 @@ mod tests {
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &[
-            "skip_wal",
-            "streaming_id",
-            "streaming_output",
-            "quick_mode",
-            "sampling_config",
-            "sampling_ratio",
-        ] {
+        for field in &["streaming_id", "streaming_output", "quick_mode"] {
             assert!(
                 q.get(field).is_none(),
                 "{field} should be removed from query"
@@ -647,7 +628,7 @@ mod tests {
                             "type": "object",
                             "properties": {
                                 "sql": {"type": "string"},
-                                "skip_wal": {"type": "boolean"}
+                                "track_total_hits": {"type": "boolean"}
                             }
                         }
                     }
@@ -664,7 +645,7 @@ mod tests {
         );
         assert!(
             simplified["properties"]["request_body"]["properties"]["query"]["properties"]
-                .get("skip_wal")
+                .get("track_total_hits")
                 .is_none()
         );
         assert!(

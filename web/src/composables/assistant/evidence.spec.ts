@@ -41,6 +41,7 @@ import {
   windowsOf,
 } from "./evidence";
 import type { ContextChip } from "./context/types";
+import { WALKTHROUGH_PREVIEWS_EXPECTED } from "./__fixtures__/projectionGoldens";
 import { projectRecord } from "./record";
 
 const US = 1000;
@@ -105,9 +106,74 @@ describe("stepsOf", () => {
     });
   });
 
+  it("reads a latest-traces step as a query with its row count and timing", () => {
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "GetLatestTraces",
+          call_id: "t1",
+          stepState: "done",
+          result: { items: [{ trace_id: "a" }], total: 42, took: 7 },
+        },
+      ]),
+      "acme",
+    );
+    expect([step.kind, step.rows, step.tookMs]).toEqual(["traces", 42, 7]);
+  });
+
   it("never shows a step without its result as done; a stored one reads interrupted", () => {
     const facts = stepsOf(answer([{ type: "tool_call", tool: "SearchSQL", call_id: "c" }]), "acme");
     expect(facts[0].state).toBe("interrupted");
+  });
+
+  it("masks a percent-encoded signature parameter echoed in a step error", () => {
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e1",
+          stepState: "failed",
+          resultMessage: "fetch https://b.example.com/o?X%2DAmz%2DSignature=deadbeef1&a=1 failed",
+        },
+      ]),
+      "acme",
+    );
+    expect(step.error).toBe(
+      "fetch https://b.example.com/o?X%2DAmz%2DSignature=[redacted]&a=1 failed",
+    );
+  });
+
+  it("keeps a failed step's whole error body for its open row and its sentence for the title", () => {
+    const body = '{"code":10002,"message":"Service unavailable","trace_id":"4bf92f3577b34da6"}';
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e2",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body} token=hunter22`,
+        },
+      ]),
+      "acme",
+    );
+    expect(step.error).toBe(`Error 503: ${body} token=[redacted]`);
+    expect(step.errorLine).toBe(`${body} token=[redacted]`);
+    const [plain] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e3",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body}`,
+        },
+      ]),
+      "acme",
+    );
+    expect(plain.errorLine).toBe("Service unavailable");
   });
 
   it("keeps a policy refusal out of the trail; it renders as its notice", () => {
@@ -213,6 +279,20 @@ describe("bounded payloads (untrusted data is capped)", () => {
     expect(Object.keys(result.hits![0])).toHaveLength(20);
     expect(result.hits![0].f0).toHaveLength(500);
     expect(result).toMatchObject({ total: 2341, took: 12 });
+  });
+
+  it("keeps a list preview's 10 items in its column order, and 12 fields of an object", () => {
+    const items = Array.from({ length: 15 }, (_, i) => ({ name: `s${i}`, n: i, x: { y: 1 } }));
+    const list = boundedResult({ columns: ["name", "n", 3], items, total: 42 })!;
+    expect(list.columns).toEqual(["name", "n"]);
+    expect(list.items).toHaveLength(10);
+    expect(list.items![2]).toEqual({ name: "s2", n: "2", x: '{"y":1}' });
+    expect(list.total).toBe(42);
+    const fields = Array.from({ length: 20 }, (_, i) => [`k${i}`, i % 2 ? true : "v".repeat(900)]);
+    const object = boundedResult({ fields: [...fields, "bad", [1, 2]] })!;
+    expect(object.fields).toHaveLength(12);
+    expect(object.fields![0]).toEqual(["k0", "v".repeat(500)]);
+    expect(object.fields![1]).toEqual(["k1", "true"]);
   });
 
   it("serialises objects in a row as text, never as markup", () => {
@@ -560,5 +640,47 @@ describe("boundedChartSeries: non-measure columns", () => {
         series: [line("a", [1.7e9, 1.7e9 + 1]), line("b", [1.7e12, 1.7e12 + 1])],
       }),
     ).toBeNull();
+  });
+});
+
+describe("the walkthrough reads what o2-ai and the server projection send", () => {
+  // The golden is o2-ai's projection of these events, and the server's projection must match it.
+  const golden = { expected: WALKTHROUGH_PREVIEWS_EXPECTED };
+  const detail = parseChatDetail({
+    session_id: "s1",
+    title: "t",
+    created_at: 1,
+    updated_at: 1,
+    last_committed_seq: golden.expected.last_seq,
+    turns: golden.expected.turns.map((turn: Record<string, unknown>) => ({
+      ...turn,
+      turn_id: "t1",
+      status: "completed",
+    })),
+  });
+  const reloaded = projectRecord(detail.turns ?? [], "owner", {
+    timezone: "UTC",
+    scrubModels: false,
+  })[1];
+
+  it("shows a list step's first 10 rows of 42 and an object step's fields and link", () => {
+    const [streams, alert, destination] = stepsOf(reloaded, "default");
+    expect(destination.result?.fields).toContainEqual([
+      "url",
+      "https://hooks.slack.com/[redacted]",
+    ]);
+    expect(JSON.stringify(destination.result)).not.toContain("tok-123");
+    expect(streams.tool).toBe("StreamList");
+    expect(streams.result?.total).toBe(42);
+    expect(streams.result?.items).toHaveLength(10);
+    expect(streams.result?.columns?.slice(0, 3)).toEqual(["name", "stream_type", "stats.doc_num"]);
+    expect(streams.result?.items?.[0]).toMatchObject({
+      name: "default",
+      "stats.doc_num": "18200000",
+    });
+    expect(alert.tool).toBe("GetAlert");
+    expect(alert.result?.fields?.[0]).toEqual(["name", "checkout-5xx"]);
+    expect(alert.result?.fields?.length).toBeLessThanOrEqual(12);
+    expect(alert.link).toMatchObject({ resource_type: "alert", target: { alert_id: "2qXyz" } });
   });
 });

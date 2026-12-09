@@ -64,6 +64,7 @@ const TS_HEX_ALLOWLIST = [
   "utils/metrics/metricPalette.ts",
   "utils/traces/treeTooltipHelpers.ts",
   "utils/alerts/alertChartData.ts",
+  "utils/ingestionUsageChart.ts",
   "composables/useAlertForm.ts", // ECharts markLine colour
   // Ingestion vendor brand accents (D12-style fixed brand colour; `tone` is a
   // reserved-future field that is never read — see setup-card content types)

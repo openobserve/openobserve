@@ -5,10 +5,17 @@ import { LoginPage } from '../generalPages/loginPage.js';
 import { IngestionPage } from '../generalPages/ingestionPage.js';
 import { ManagementPage } from '../generalPages/managementPage.js';
 import { openNavFlyoutChild, clickNavUntilRoute, selectLogsViewMode, revealFieldRowAction, clickFieldRowAction } from '../commonActions.js';
-import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
+import { openOSelectDropdown, selectOSelectOption } from '../alertsPages/oselectHelpers.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
+import { decodedSqlOf } from '../tracesPages/tracesPage.js';
+import { canvasDateTimeTextsWithin } from '../../playwright-tests/utils/canvas-text-recorder.js';
+import { EDITOR_HOSTS, seedEditor, waitForMenu } from '../../playwright-tests/utils/suggest-menu-helpers.js';
+
+// A Drill down compare query bounds the selection side by the brushed window; the baseline side uses `<` ... `OR`.
+export const DRILL_DOWN_SELECTION_WINDOW = /"_timestamp" >= (\d+) AND "_timestamp" <= (\d+)/;
+export const DRILL_DOWN_BASELINE_WINDOW = /"_timestamp" < \d+ OR "_timestamp" > \d+/;
 
 // The app's url-safe base64 (b64EncodeUnicode in web/src/utils/formatters.ts): '+/=' become '-_.'.
 export const encodeUrlSafeBase64 = (text) =>
@@ -20,6 +27,8 @@ export const decodeUrlSafeBase64 = (text) =>
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
+const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
+const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
     /**
@@ -47,6 +56,7 @@ export class LogsPage {
         this.queryButton = "[data-test='logs-search-bar-refresh-btn']";
         this.runQueryButton = "button[data-test='logs-search-bar-refresh-btn']:not([title*='Cancel'])";
         this.queryEditor = '[data-test="logs-search-bar-query-editor"]';
+        this.queryEditorPlaceholder = '[data-test="logs-search-bar-query-placeholder"]';
         // Post UX-revamp: renamed from logs-search-bar-quick-mode-toggle-btn
         this.quickModeToggle = '[data-test="logs-search-bar-menu-quick-mode-toggle-btn"]';
         // FieldListPagination schema-toggle buttons (data-test set per-slot in FieldListPagination.vue).
@@ -400,6 +410,12 @@ export class LogsPage {
         this.logsRowNavLive = '[data-test="logs-row-nav-live"]';
         this.logDetailDialog = '[data-test="logs-search-result-detail-dialog"]';
         this.logDetailWrapToggle = '[data-test="log-detail-wrap-values-toggle-btn"]';
+        this.firstMessageCell = '[data-test="o2-table-cell-message"]';
+        this.viewTraceStreamSelect = '[data-test="log-detail-view-trace-stream-select"]';
+        this.viewTraceBtn = '[data-test="log-detail-view-trace-btn"]';
+        this.detailChunkedContainer = '[data-test="logs-chunked-content-container"]:visible';
+        this.detailChunkedLoadMoreBtn = '[data-test^="load-more-btn-"]';
+        this.drilldownStreamSelect = '[data-test="logs-drilldown-stream-select"]';
 
         // ===== VIEW RELATED / CORRELATION SELECTORS (Enterprise Feature) =====
         this.viewRelatedBtn = '[data-test="log-correlation-btn"]';
@@ -416,26 +432,41 @@ export class LogsPage {
         this.correlationLoadingSpinner = '[data-test="logs-correlation-loading-indicator"]';
         this.correlationErrorMessage = '.tw\\:text-red-500';
 
-        // ===== ANALYZE DIMENSIONS SELECTORS (VERIFIED against Vue source) =====
-        // Drill down renders the dashboard embedded; the Search toggle replaces close.
+        // ===== DRILL DOWN SELECTORS (web/src/plugins/logs/drilldown) =====
+        // The Search toggle leaves Drill down; a field's checkbox in its sidebar shows and keeps that field's panel.
         this.logsAnalyzeDimensionsButton = '[data-test="logs-drilldown-toggle"]';
-        this.analysisDashboardCard = '[data-test="traces-analysis-dashboard-page"]';
+        this.analysisDashboardCard = '[data-test="logs-drilldown"]';
         this.analysisDashboardClose = '[data-test="logs-logs-toggle"]';
-        // Dimension sidebar (visible by default in analysis dashboard, not a dialog)
-        this.dimensionSelectorSidebar = '[data-test="dimension-selector-sidebar"]';
-        this.dimensionSelectorCollapseBtn = '[data-test="dimension-selector-collapse-btn"]';
-        this.dimensionSearchInput = '[data-test="dimension-search-input"]';
-        // OInput's inner native <input> field — required for `fill()` (the wrapper div above isn't editable)
-        this.dimensionSearchInputField = '[data-test="dimension-search-input-field"]';
-        // Analysis dashboard states
-        this.analysisDashboardLoading = '[data-test="traces-analysis-dashboard-page"] [data-test="traces-analysis-dashboard-loading-indicator"]';
-        this.analysisDashboardError = '[data-test="traces-analysis-dashboard-page"] [data-test="traces-analysis-dashboard-error"]';
-        // Loading indicator (top-level — appears immediately on click, before drawer's scoped placement)
-        this.analysisDashboardLoadingIndicator = '[data-test="traces-analysis-dashboard-loading-indicator"]';
-        // Dimension checkboxes (any value)
-        this.dimensionCheckboxAny = '[data-test^="dimension-checkbox-"]';
-        // Dashboard chart panel inside the analysis dashboard page (via data-test prefix)
-        this.analysisDashboardChartPanel = '[data-test="traces-analysis-dashboard-page"] [data-test^="dashboard-panel-"]';
+        // Scoped to the Drill down sidebar: the hidden Search-tab field list reuses generic field-list data-tests.
+        this.drillDownDimensions = '[data-test="logs-drilldown-dimensions"]';
+        this.drillDownDimensionRow = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-list"] > li[data-dimension="${field}"]`;
+        this.drillDownDimensionRowAny = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-list"] > li[data-dimension]`;
+        this.drillDownDimensionMetric = (field) => `${this.drillDownDimensionRow(field)} [data-test="logs-drilldown-dimension-metric"]`;
+        this.drillDownDimensionMetricInfo = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-metric-info"]`;
+        this.drillDownDimensionCheckbox = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimension-checkbox-${field}"]`;
+        this.drillDownDimensionCheckboxAny = `${this.drillDownDimensions} [data-test^="logs-drilldown-dimension-checkbox-"]`;
+        this.drillDownDimensionSearch = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-search"]`;
+        this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-toggle"]';
+        this.drillDownDimensionsNoMatch = '[data-test="logs-drilldown-dimensions-no-match"]';
+        this.drillDownFieldRailSelector = '[data-test="logs-drilldown-dimensions"]';
+        this.drillDownStreamSelectTrigger = '[data-test="logs-drilldown-stream-select-trigger"]';
+        this.drillDownCard = '[data-test="logs-drilldown-card"]';
+        this.drillDownCardChart = '[data-test="logs-drilldown-card"] [data-test="logs-drilldown-card-chart"]';
+        this.drillDownLoading = '[data-test="logs-drilldown-card-skeleton"], [data-test="logs-drilldown-strip-placeholder"]';
+        this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
+        this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
+        this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
+        this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
+        this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
+        this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
+        this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
+        this.drillDownSidebarStreamSelectSelector = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
+        this.drillDownCardPlot = '[data-test="logs-drilldown-card-plot"]';
+        this.drillDownCardError = '[data-test="logs-drilldown-card-error"]';
+        this.drillDownNoEventsText = '[data-test="logs-drill-down-no-events-found-text"]';
+        this.drillDownNoStreamText = '[data-test="logs-drill-down-no-stream-selected-text"]';
+        this.drillDownApplySearchText = '[data-test="logs-drill-down-apply-search-text"]';
         // SQL Mode toggle (OSwitch) — sourced from SearchBar.vue
         this.sqlModeToggleBtn = '[data-test="logs-search-bar-sql-mode-toggle-btn"]';
         // Inner <button role="switch"> rendered by OSwitch — carries data-state="checked|unchecked"
@@ -585,6 +616,7 @@ export class LogsPage {
         this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
         this.filterBuilderToggle = '[data-test="logs-search-bar-filter-builder-toggle"]';
+        this.filterBuilderUnparsableBanner = '[data-test="logs-search-bar-filter-builder-unparsable"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
         this.recentSearchesDrawer = '[data-test="recent-searches-drawer"]';
         this.recentSearchesDrawerSearch = `${this.recentSearchesDrawer} [data-test="recent-searches-search"] input`;
@@ -1104,8 +1136,11 @@ export class LogsPage {
                     // Wait deterministically for the popover to close — OSelect in multi-mode
                     // may stay open after toggle so we Escape and re-wait too.
                     await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
-                    await this.page.keyboard.press('Escape').catch(() => {});
-                    await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    // A stray Escape would also dismiss any toast the stream switch just raised.
+                    if (await popoverNode.isVisible()) {
+                        await this.page.keyboard.press('Escape').catch(() => {});
+                        await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    }
                     testLogger.info(`selectStream: Selected stream: ${stream}`);
                     return;
                 }
@@ -2293,22 +2328,30 @@ export class LogsPage {
     }
 
     /**
-     * Rendered text and wrapping of a sidebar field's first value row.
-     *
-     * The wrapping lives on an inner value div carrying `title`, not on the
-     * labelled element itself, so reading the label's own computed style
-     * reports the wrapper's `normal` and misses the fix entirely.
+     * Rendered text and wrapping of the full value of a sidebar field's first value row.
+     * The row shows a multi-line value as its first line, so the whole value lives in the hover tooltip.
      */
     async getFirstFieldValueRendering(field) {
-        const label = this.page.locator(this.fieldValueLabelPrefix(field)).first();
-        await label.waitFor({ state: 'visible', timeout: 20000 });
-        const value = label.locator('div[title]').first();
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        await row.locator('[data-test="field-values-panel-value-text"]').hover();
+        // The bubble's first span holds only the value; the bubble itself also carries the arrow.
+        const value = this.page.locator('[data-test="o-tooltip-content"]').filter({ visible: true }).first().locator('span').first();
         await value.waitFor({ state: 'visible', timeout: 10000 });
         return await value.evaluate((el) => ({
             whiteSpace: getComputedStyle(el).whiteSpace,
             text: el.innerText,
             newlineCount: (el.innerText.match(/\n/g) || []).length,
         }));
+    }
+
+    /** The text a sidebar field's first value row shows on screen (its visible part, not the screen-reader copy). */
+    async getFirstFieldValueRowShownText(field) {
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        const shown = row.locator('[data-test="field-values-panel-value-text"] > span[aria-hidden="true"]:visible').first();
+        await shown.waitFor({ state: 'visible', timeout: 10000 });
+        return await shown.innerText();
     }
 
     /** Sidebar fields that offer an "=" filter, in render order; the set varies by dataset. */
@@ -3120,6 +3163,47 @@ export class LogsPage {
         return await this.page.keyboard.type(text);
     }
 
+    // Escape closes the editor's suggestion list, which can cover the field search the user then clicks.
+    async leaveQueryEditor() {
+        await this.page.keyboard.press('Escape');
+        await this.page.locator(this.logSearchIndexListFieldSearchInput).click();
+    }
+
+    // The typewriter types its examples once and rests on the last, so recording must start before navigation.
+    async recordQueryPlaceholder() {
+        await this.page.addInitScript((selector) => {
+            window.__o2PlaceholderTexts = [];
+            window.__o2PlaceholderChangedAt = Date.now();
+            new MutationObserver(() => {
+                const texts = window.__o2PlaceholderTexts;
+                const text = document.querySelector(selector)?.textContent ?? '';
+                if (text === texts[texts.length - 1]) return;
+                texts.push(text);
+                window.__o2PlaceholderChangedAt = Date.now();
+            }).observe(document, { subtree: true, childList: true, characterData: true });
+        }, this.queryEditorPlaceholder);
+    }
+
+    // Waits for the placeholder to change and rest, then returns the examples typed out since the previous call.
+    async takeQueryPlaceholderExamples({ restMs = 3000, timeout = 60000 } = {}) {
+        // restMs exceeds the typewriter's 2s hold, so a still text is the final rest, not a pause between examples.
+        await expect.poll(() => this.page.evaluate((rest) => {
+            const texts = window.__o2PlaceholderTexts ?? [];
+            return texts.length > (window.__o2PlaceholderTaken ?? 0)
+                && Boolean(texts[texts.length - 1]?.trim())
+                && Date.now() - window.__o2PlaceholderChangedAt >= rest;
+        }, restMs), { timeout, message: 'the query placeholder must change, finish typing and rest' }).toBe(true);
+        const texts = await this.page.evaluate(() => {
+            const all = window.__o2PlaceholderTexts;
+            const taken = all.slice(window.__o2PlaceholderTaken ?? 0);
+            window.__o2PlaceholderTaken = all.length;
+            return taken;
+        });
+        const peaks = texts.filter((t, i) => t.trim() && !(texts[i + 1] ?? '').startsWith(t));
+        // An example swapped in whole, without its last keystroke, was shown but not typed.
+        return [...new Set(peaks)].filter((p) => texts.includes(p.slice(0, -1)) && !texts.some((o) => o !== p && o.startsWith(p)));
+    }
+
     /**
      * Set the Monaco query editor to exactly `text`, replacing any existing content.
      * Uses the Monaco API (same as clickQueryEditor) for reliable focus + value set.
@@ -3916,6 +4000,64 @@ export class LogsPage {
         const row = this.page.locator(this.logsSearchResultTableRows).filter({ hasText: text }).first();
         await row.locator('[data-test^="o2-table-cell-"]').first().click();
         await this.page.locator(this.logDetailDialog).waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async openFirstRowDetail() {
+        await this.page.locator(this.firstMessageCell).first().click();
+        await expect(this.page.locator(this.logDetailDialog)).toBeVisible({ timeout: 15000 });
+    }
+
+    async viewTraceFromDetail(tracesStream) {
+        await selectOSelectOption(this.page, this.viewTraceStreamSelect, tracesStream);
+        await this.page.locator(this.viewTraceBtn).click();
+    }
+
+    detailChunkedContent(hasText) {
+        return this.page.locator(this.logDetailDialog).locator(this.detailChunkedContainer).filter({ hasText });
+    }
+
+    detailChunkedLoadMore(chunked) {
+        return chunked.locator(this.detailChunkedLoadMoreBtn);
+    }
+
+    async selectDrilldownStream(stream) {
+        await selectOSelectOption(this.page, this.drilldownStreamSelect, stream, { search: true });
+    }
+
+    /** Waits until `sent` (from trackSearchRequests) holds an insights search on `stream` and every search has finished. */
+    async expectDrilldownInsightsSettled(sent, stream) {
+        await expect
+            .poll(() => sent.filter((r) => r.searchType === 'insights' && r.sql.includes(`"${stream}"`)).length, {
+                timeout: 60000,
+                message: `Drill down sends its insight searches for ${stream}`,
+            })
+            .toBeGreaterThan(0);
+        await expect
+            .poll(() => sent.filter((r) => !r.done).length, { timeout: 60000, message: 'every search finishes' })
+            .toBe(0);
+    }
+
+    /** Drill down searches on `stream` in trackSearchRequests() entries; traces send search_type=ui, so their count SQL marks them. */
+    drillDownSearches(sent, stream) {
+        return sent.filter(
+            (r) =>
+                r.sql.includes(`FROM "${stream}"`) &&
+                (r.searchType === 'insights' || r.sql.includes('count(*) AS n, approx_distinct(trace_id) AS traces'))
+        );
+    }
+
+    /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
+    async typeWordAndReadSuggestions(stream, word) {
+        await this.openLogsWithParams(stream, { period: '15m', sql_mode: 'false', quick_mode: 'false' });
+        await this.ensureQueryEditorMode();
+        await this.expectNoQueryInFlight(60000);
+        await seedEditor(this.page, EDITOR_HOSTS.logs, '');
+        await this.page.keyboard.type(word, { delay: 60 });
+        return (await waitForMenu(this.page, 10000)).rows;
+    }
+
+    getFilterBuilderUnparsableBanner() {
+        return this.page.locator(this.filterBuilderUnparsableBanner);
     }
 
     async getLogDetailDialogText() {
@@ -6687,6 +6829,25 @@ export class LogsPage {
         await this.page.locator(this.fnEditor).first().waitFor({ state: 'visible', timeout: 15000 });
     }
 
+    /** Expands the first result row and picks "Create regex pattern" from `field`'s menu. */
+    async openRegexPatternFromExpandedField(field) {
+        await this.page.locator('[data-test="o2-table-expand-0"]').click();
+        const row = this.page.locator(`[data-test="log-detail-row-${field}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 15000 });
+        await row.locator('[data-test="log-details-include-exclude-field-btn"]').click();
+        await this.page.locator('[data-test="redirect-to-regex-pattern-btn"]').click();
+    }
+
+    /** Turns the function editor off from the utilities menu; the function text stays loaded. */
+    async hideFunctionEditor() {
+        const editor = this.page.locator(this.fnEditor).first();
+        await expect(editor, 'Precondition: the function editor is shown').toBeVisible({ timeout: 15000 });
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-transform-editor-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+        await expect(editor).toBeHidden({ timeout: 15000 });
+    }
+
     async clickMonacoEditor() {
         // Wait for Monaco editor to be fully rendered (Firefox needs longer)
         const monacoEditor = this.page.locator('[data-test="logs-vrl-function-editor"]').first().locator('.monaco-editor').last();
@@ -7093,18 +7254,12 @@ export class LogsPage {
      * // Returns: ['service-a', 'service-b', 'service-c']
      */
     async getFieldValuesText(fieldName) {
-        const valueElements = this.page.locator(`[data-test^="logs-search-subfield-add-${fieldName}-"]`);
-        const count = await valueElements.count();
-        const values = [];
-        for (let i = 0; i < count; i++) {
-            const text = await valueElements.nth(i).textContent();
-            if (text) {
-                // Extract just the value part (before any count indicator)
-                const cleanValue = text.trim().split(/\s+/)[0];
-                values.push(cleanValue);
-            }
-        }
-        return values;
+        // A middle-cut value shows "head…tail" and keeps the whole value in a screen-reader span.
+        return await this.page
+            .locator(`[data-test^="logs-search-subfield-add-${fieldName}-"] [data-test="field-values-panel-value-text"]`)
+            .evaluateAll((els) => els
+                .map((el) => (el.querySelector('.sr-only') ?? el).textContent.trim())
+                .filter(Boolean));
     }
 
     /**
@@ -7637,114 +7792,225 @@ export class LogsPage {
     }
 
     /**
-     * Check if Dimension Selector sidebar is visible in Analysis Dashboard
-     * The sidebar is visible by default when the dashboard opens.
+     * Whether the Drill down Dimensions sidebar lists its checkboxes
      * @returns {Promise<boolean>}
      */
     async isDimensionSidebarVisible() {
-        return await this.page.locator(this.dimensionSelectorSidebar).isVisible().catch(() => false);
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).first().isVisible({ timeout: 5000 }).catch(() => false);
     }
 
     /**
-     * Toggle dimension selector sidebar via collapse button
+     * Collapse or expand the Dimensions sidebar
      */
     async toggleDimensionSidebar() {
-        const sidebar = this.page.locator(this.dimensionSelectorSidebar);
-        const sidebarVisible = await sidebar.isVisible().catch(() => false);
-        if (sidebarVisible) {
-            // Sidebar is open — click the collapse btn inside it
-            const btn = this.page.locator(this.dimensionSelectorCollapseBtn);
-            await btn.click();
-            await sidebar.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-        } else {
-            // Sidebar is collapsed — click the collapsed bar to expand
-            const collapsedBar = this.page.locator('[data-test="dimension-selector-collapsed-bar"]');
-            await collapsedBar.click();
-            await sidebar.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-        }
-        testLogger.info('Toggled Dimension Selector sidebar');
+        await this.page.locator(this.drillDownDimensionsCollapse).first().click();
+        testLogger.info('Toggled Dimensions sidebar');
     }
 
     /**
-     * Check if dimension search input is visible in sidebar
-     * @returns {Promise<boolean>}
+     * Type into the Dimensions sidebar search
+     * @param {string} text
      */
-    async isDimensionSearchInputVisible() {
-        return await this.page.locator(this.dimensionSearchInput).isVisible({ timeout: 3000 }).catch(() => false);
+    async searchDimension(text) {
+        const root = this.page.locator(this.drillDownDimensionSearch).first();
+        const isInput = await root.evaluate((el) => el.tagName === 'INPUT');
+        const input = isInput ? root : root.locator('input').first();
+        await input.fill(text);
+        testLogger.info(`Searched dimension: ${text}`);
     }
 
     /**
-     * Search for a dimension in the sidebar
-     * @param {string} searchText
+     * The figure beside a field in the Drill down sidebar (coverage, or difference while comparing)
+     * @param {string} field
+     * @returns {Promise<string>}
      */
-    async searchDimension(searchText) {
-        // OInput exposes the native <input> at `-field` — required for fill()
-        const inputField = this.page.locator(this.dimensionSearchInputField);
-        await inputField.click();
-        await inputField.fill(searchText);
-        // Wait deterministically for the input to actually carry the value (filter is reactive on input)
-        await expect(inputField).toHaveValue(searchText, { timeout: 5000 });
-        testLogger.info(`Searched dimension: ${searchText}`);
+    async getDrillDownDimensionMetric(field) {
+        return ((await this.page.locator(this.drillDownDimensionMetric(field)).textContent()) || '').trim();
     }
 
     /**
-     * Get the count of dimension checkboxes visible in sidebar
+     * Number of dimension checkboxes in the sidebar
      * @returns {Promise<number>}
      */
     async getDimensionCheckboxCount() {
-        return await this.page.locator(this.dimensionCheckboxAny).count();
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).count();
     }
 
     /**
-     * Toggle a specific dimension checkbox by its value
-     * @param {string} dimensionValue
+     * Number of field cards Drill down shows
+     * @returns {Promise<number>}
+     */
+    async getDrillDownCardCount() {
+        return await this.page.locator(this.drillDownCard).count();
+    }
+
+    /**
+     * Field names of the Drill down cards, in ranked order
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownCardFields() {
+        return await this.page.locator(this.drillDownCard).evaluateAll((els) => els.map((el) => el.getAttribute('data-field')));
+    }
+
+    /**
+     * Field names whose sidebar checkbox is ticked
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownCheckedFields() {
+        const prefix = 'logs-drilldown-dimension-checkbox-';
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).evaluateAll((els, prefix) =>
+            els
+                .filter((el) => {
+                    const box = el.matches('[role=checkbox]') ? el : el.querySelector('[role=checkbox]');
+                    return box?.getAttribute('aria-checked') === 'true' || box?.getAttribute('data-state') === 'checked';
+                })
+                .map((el) => el.getAttribute('data-test').slice(prefix.length)), prefix);
+    }
+
+    /**
+     * Field names listed in the sidebar, in its order
+     * @returns {Promise<string[]>}
+     */
+    async getDrillDownDimensionFields() {
+        const prefix = 'logs-drilldown-dimension-checkbox-';
+        return await this.page.locator(this.drillDownDimensionCheckboxAny).evaluateAll(
+            (els, prefix) => els.map((el) => el.getAttribute('data-test').slice(prefix.length)), prefix);
+    }
+
+    /**
+     * Tick or untick a field's sidebar checkbox
+     * @param {string} field
+     */
+    async toggleDrillDownField(field) {
+        await this.page.locator(this.drillDownDimensionCheckbox(field)).click();
+        testLogger.info(`Toggled Drill down field: ${field}`);
+    }
+
+    /**
+     * Pick a comparison from the compare menu
+     * @param {'errors'|'slow'|'filter'|'recent'} preset
+     */
+    async selectDrillDownPreset(preset) {
+        await this.page.locator(this.drillDownPresetButton).first().click();
+        await this.page.locator(this.drillDownPresetOption(preset)).click();
+        testLogger.info(`Selected Drill down preset: ${preset}`);
+    }
+
+    /**
+     * Whether the compare menu offers a preset
+     * @param {'errors'|'slow'|'filter'|'recent'} preset
      * @returns {Promise<boolean>}
      */
-    async toggleDimensionCheckbox(dimensionValue) {
-        const checkbox = this.page.locator(`[data-test="dimension-checkbox-${dimensionValue}"]`);
-        if (await checkbox.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await checkbox.click();
-            await this.page.waitForTimeout(500);
-            testLogger.info(`Toggled dimension checkbox: ${dimensionValue}`);
-            return true;
-        }
-        return false;
+    async isDrillDownPresetOffered(preset) {
+        await this.page.locator(this.drillDownPresetButton).first().click();
+        const offered = await this.page.locator(this.drillDownPresetOption(preset)).isVisible({ timeout: 5000 }).catch(() => false);
+        await this.page.keyboard.press('Escape');
+        return offered;
     }
 
     /**
-     * Check if analysis dashboard has chart panels rendered
+     * Chart kind a field's panel renders, from its `data-kind`
+     * @param {string} field
+     * @returns {Promise<string|null>}
+     */
+    async getDrillDownCardKind(field) {
+        return await this.page.locator(this.drillDownCardFor(field)).getAttribute('data-kind');
+    }
+
+    /**
+     * Switch a field's panel between values and histogram from its ⋮ menu
+     * @param {string} field
+     */
+    async toggleDrillDownChartKind(field) {
+        await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+        await this.page.locator(this.drillDownCardChartKindToggle).click();
+        testLogger.info(`Toggled Drill down chart kind: ${field}`);
+    }
+
+    /**
+     * Whether the field's Dimensions checkbox is ticked
+     * @param {string} field
+     * @returns {Promise<boolean>}
+     */
+    async isDrillDownDimensionChecked(field) {
+        return await this.page.locator(this.drillDownDimensionCheckbox(field)).evaluate((el) => {
+            const box = el.matches('[role=checkbox]') ? el : el.querySelector('[role=checkbox]');
+            return box?.getAttribute('aria-checked') === 'true' || box?.getAttribute('data-state') === 'checked';
+        });
+    }
+
+    /**
+     * Brush a window on the Drill down histogram strip
+     * @param {number} startRatio
+     * @param {number} endRatio
+     */
+    async brushDrillDownStrip(startRatio, endRatio) {
+        const box = await this.page.locator(this.drillDownStripPlot).boundingBox();
+        expect(box, 'Precondition: the Drill down strip is drawn').toBeTruthy();
+        const y = box.y + box.height * 0.5;
+        await this.page.mouse.move(box.x + box.width * startRatio, y);
+        await this.page.mouse.down();
+        await this.page.mouse.move(box.x + box.width * endRatio, y, { steps: 20 });
+        await this.page.mouse.up();
+        await expect(this.page.locator(this.drillDownSelectedChip)).toBeVisible({ timeout: 10000 });
+        testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
+    }
+
+    /**
+     * Check if Drill down has field charts rendered
      * @returns {Promise<boolean>}
      */
     async hasAnalysisDashboardCharts() {
-        const chartPanel = this.page.locator(this.analysisDashboardChartPanel);
-        return await chartPanel.first().isVisible({ timeout: 10000 }).catch(() => false);
+        return await this.page.locator(this.drillDownCardChart).first().isVisible({ timeout: 10000 }).catch(() => false);
     }
 
     /**
-     * Check if the analysis dashboard is in loading state
+     * Check if Drill down is still loading (strip or card skeletons)
      * @returns {Promise<boolean>}
      */
     async isAnalysisDashboardLoading() {
-        return await this.page.locator(this.analysisDashboardLoading).isVisible({ timeout: 2000 }).catch(() => false);
+        return (await this.countOnScreenDrillDownLoading()) > 0;
+    }
+
+    /** Loading Drill down panels the user can see: inside the window and every scrolling ancestor, as the lazy loader sees them. */
+    async countOnScreenDrillDownLoading() {
+        return await this.page.evaluate((selector) =>
+            [...document.querySelectorAll(selector)].filter((el) => {
+                let { top, bottom, left, right } = el.getBoundingClientRect();
+                if (right <= left) return false;
+                top = Math.max(top, 0);
+                bottom = Math.min(bottom, window.innerHeight);
+                for (let node = el.parentElement; node; node = node.parentElement) {
+                    if (getComputedStyle(node).overflowY === 'visible') continue;
+                    const clip = node.getBoundingClientRect();
+                    top = Math.max(top, clip.top);
+                    bottom = Math.min(bottom, clip.bottom);
+                }
+                return bottom > top;
+            }).length,
+        this.drillDownLoading);
+    }
+
+    /** The first shown panel whose menu offers the values/histogram switch; null when none does. */
+    async findDrillDownFieldWithChartKindToggle() {
+        for (const field of await this.getDrillDownCardFields()) {
+            await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+            const offered = await this.page.locator(this.drillDownCardChartKindToggle).isVisible({ timeout: 2000 }).catch(() => false);
+            await this.page.keyboard.press('Escape');
+            if (offered) return field;
+        }
+        return null;
     }
 
     /**
-     * Wait for Analysis Dashboard to load completely
+     * Wait for Drill down to finish scoring and show its cards
      */
     async waitForAnalysisDashboardLoad() {
-        // Wait for loading spinner to disappear
-        const spinner = this.page.locator(this.analysisDashboardLoadingIndicator);
-        try {
-            if (await spinner.isVisible({ timeout: 1000 })) {
-                await spinner.waitFor({ state: 'hidden', timeout: 30000 });
-            }
-        } catch {
-            // Spinner might not appear or already hidden
-        }
-
-        // Wait for dashboard content
-        await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-        testLogger.info('Analysis Dashboard loaded');
+        await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 });
+        await this.page.locator(this.drillDownCard).first().waitFor({ state: 'visible', timeout: 30000 });
+        // Panels load only once on screen, like dashboard panels, so only the ones in view must finish.
+        await expect.poll(() => this.countOnScreenDrillDownLoading(), { timeout: 60000 }).toBe(0);
+        testLogger.info('Drill down loaded');
     }
 
     /**
@@ -7755,16 +8021,6 @@ export class LogsPage {
         return await this.page.locator('[data-test="logs-search-no-events-found-text"]').isVisible({ timeout: 5000 }).catch(() => false);
     }
 
-    /**
-     * Close any open dialog by clicking the close button
-     */
-    async closeDimensionSelectorDialog() {
-        await this.page.locator('[data-test="o-dialog-close-btn"]').click().catch(() =>
-            this.page.locator('body').click({ position: { x: 10, y: 10 } })
-        );
-        await this.page.waitForTimeout(500);
-        testLogger.info('Closed dimension selector dialog');
-    }
 
     /**
      * Wait for search results to load after clicking refresh.
@@ -8065,6 +8321,40 @@ export class LogsPage {
         testLogger.info('Share link URL captured', { url: sharedUrl });
 
         return sharedUrl;
+    }
+
+    /** Opens `stream` in grid mode over the last 15 minutes, runs it and waits for the first page of rows. */
+    async runStreamInGrid(org, stream) {
+        await this.page.goto(
+            `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs&period=15m&refresh=0` +
+            '&sql_mode=false&quick_mode=false&show_histogram=false',
+        );
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().waitFor({ timeout: 60000 });
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await expect(this.page.locator('[data-test="logs-search-result-logs-table"] [data-test="o2-table-row-0"]')).toBeAttached({ timeout: 60000 });
+        await expect(this.page.locator(`${this.resultsProgressBar} [role="progressbar"]`)).toHaveCount(0, { timeout: 60000 });
+    }
+
+    /** Replaces the query with `query`, runs it and waits for a 200 from `/patterns/extract`. */
+    async runPatternsQuery(query) {
+        const extracted = this.page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().click();
+        await this.page.keyboard.press('ControlOrMeta+a');
+        await this.typeInQueryEditor(query);
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await extracted;
+    }
+
+    /** Resolves a /short/<id> share link through the API and returns the long URL's query params. */
+    async sharedLinkParams(request, org, url) {
+        const match = /\/short\/([^/?#]+)/.exec(url);
+        if (!match) return this.parseUrlParams(url);
+        const response = await request.get(`${process.env.ZO_BASE_URL}/api/${org}/short/${match[1]}?type=ui`, {
+            headers: getAuthHeaders(),
+        });
+        expect(response.ok(), await response.text()).toBe(true);
+        // The API may answer with a path, so resolve it against the server.
+        return this.parseUrlParams(new URL(JSON.parse(await response.text()), process.env.ZO_BASE_URL).href);
     }
 
     /**
@@ -11517,6 +11807,15 @@ export class LogsPage {
         return count;
     }
 
+    // SQL OFF Build init resets customQuery before it writes the parsed filter, so a filter here means a Custom click sticks.
+    async expectBuildFilterConditionCount(count, timeout = 30000) {
+        const layout = this.page
+            .locator('[data-test="logs-build-query-page"] [data-test="dashboard-filter-layout"][data-condition-count]:visible')
+            .first();
+        await expect(layout).toHaveAttribute('data-condition-count', String(count), { timeout });
+        testLogger.info(`Build filter has ${count} condition(s)`);
+    }
+
     /**
      * Expect the logs table to be visible (when on Logs tab)
      */
@@ -13498,6 +13797,28 @@ export class LogsPage {
         return sent;
     }
 
+    /** Resolves with the next POST logs search response. */
+    waitForLogsSearchResponse(timeout = 60000) {
+        return this.page.waitForResponse(
+            (res) => /\/_search(_stream)?\?type=logs/.test(res.url()) && res.request().method() === 'POST',
+            { timeout },
+        );
+    }
+
+    /** Resolves with the next `/streams/{stream}/patterns/extract` response. */
+    waitForPatternsExtractResponse(timeout = 60000) {
+        return this.page.waitForResponse((res) => /\/streams\/[^/]+\/patterns\/extract/.test(res.url()), { timeout });
+    }
+
+    /** The Logs view-mode toggle for `view` (`logs`, `patterns`, `visualize`). */
+    getViewModeToggle(view) {
+        return this.page.locator(`[data-test="logs-${view}-toggle"]`);
+    }
+
+    getSearchIndexList() {
+        return this.page.locator(this.logsSearchIndexList);
+    }
+
     // An extract call follows the toggle within a second when it is made, so `timeout` without one means none.
     /** Resolves to the next `/patterns/extract` URL, or null if none is sent within `timeout`. */
     waitForPatternsExtract(timeout = 10000) {
@@ -13540,7 +13861,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13555,12 +13876,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let from;
             let startTime;
             let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                from = q.from;
                 startTime = q.start_time;
                 endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
@@ -13576,6 +13899,7 @@ export class LogsPage {
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
+                from,
                 sql,
                 startTime,
                 endTime,
@@ -13694,17 +14018,86 @@ export class LogsPage {
         return () => answered;
     }
 
-    drillDownNoDimensionsState() {
-        return this.page.locator('[data-test="traces-analysis-dashboard-no-dimensions"]');
+    drillDownFieldRail() {
+        return this.page.locator(this.drillDownFieldRailSelector);
     }
 
-    drillDownStreamRow() {
-        return this.page.locator('[data-test="logs-drill-down-stream-row"]');
+    drillDownStreamSelect() {
+        return this.page.locator(this.drillDownStreamSelectTrigger);
     }
 
-    // The Selected chip has no data-test or role; it renders only when a brushed range is compared.
+    drillDownSidebarStreamSelect() {
+        return this.page.locator(this.drillDownSidebarStreamSelectSelector);
+    }
+
+    drillDownFieldRailSelect() {
+        return this.drillDownFieldRail().locator(this.drillDownStreamSelectTrigger);
+    }
+
+    drillDownToggle() {
+        return this.page.locator(this.logsAnalyzeDimensionsButton);
+    }
+
+    drillDownDashboard() {
+        return this.page.locator(this.analysisDashboardCard);
+    }
+
+    drillDownNoEventsMessage() {
+        return this.page.locator(this.drillDownNoEventsText);
+    }
+
+    // Without results Drill down asks for a stream, or for a query once one is picked.
+    drillDownEmptyPrompt() {
+        return this.page.locator(this.drillDownNoStreamText).or(this.page.locator(this.drillDownApplySearchText));
+    }
+
+    drillDownFieldCard(field) {
+        return this.page.locator(this.drillDownCardFor(field));
+    }
+
+    drillDownFieldCardPlot(field) {
+        return this.drillDownFieldCard(field).locator(this.drillDownCardPlot);
+    }
+
+    drillDownFieldCardError(field) {
+        return this.drillDownFieldCard(field).locator(this.drillDownCardError);
+    }
+
+    async getDrillDownCheckedFieldsSorted() {
+        return (await this.getDrillDownCheckedFields()).sort();
+    }
+
+    // Comparing, a field's panel asks both sides in one streamed UNION ALL query.
+    waitForDrillDownCompareResponse(field, timeout = 60000) {
+        const isCompare = (request) => {
+            if (!/\/_search_stream\b/.test(request.url())) return false;
+            const sql = decodedSqlOf(request)?.sql || '';
+            return (
+                sql.includes(`GROUP BY "${field}"`) &&
+                sql.includes(' UNION ALL ') &&
+                DRILL_DOWN_SELECTION_WINDOW.test(sql) &&
+                DRILL_DOWN_BASELINE_WINDOW.test(sql)
+            );
+        };
+        return this.page.waitForResponse((r) => isCompare(r.request()), { timeout });
+    }
+
+    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen. Returns the unroute.
+    async delayDrillDownPanelQueries(ms = 2000) {
+        const delayed = (url) =>
+            url.pathname.startsWith('/api/') &&
+            url.pathname.endsWith('/_search_stream') &&
+            url.searchParams.get('search_type') === 'insights';
+        await this.page.route(delayed, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await route.continue();
+        });
+        return () => this.page.unroute(delayed);
+    }
+
+    // Renders only while a brushed window is compared.
     drillDownSelectedRangeChip() {
-        return this.page.locator('.time-range-chip.selected-chip');
+        return this.page.locator(this.drillDownSelectedChip);
     }
 
     async expectDateTimeButtonText(text, timeout = 15000) {
@@ -13737,6 +14130,38 @@ export class LogsPage {
     async getVisibleResultTitleText() {
         const title = this.page.locator(`${this.paginationRowCountTitle}:visible`).first();
         return ((await title.textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+    }
+
+    // Include/Exclude only writes the filter; Run applies it.
+    /** Runs the query and polls until the visible title reports `expected` as its "out of" total. */
+    async expectResultTotalAfterRun(expected, message) {
+        await this.expectLogsTableVisible();
+        await this.runQueryAndWaitForResults();
+        await expect.poll(async () => {
+            const title = await this.getVisibleResultTitleText();
+            return Number((title.match(/out of\s+([\d,]+)/) || [])[1]?.replace(/,/g, ''));
+        }, { timeout: 60000, message }).toBe(expected);
+    }
+
+    /**
+     * Runs `query` on `stream`, opens Patterns, waits for `expectedCards` cards whose template matches `family`,
+     * and returns the index of the one matching `target`.
+     */
+    async openPatternsAndFindCard(stream, { query, range, family, expectedCards, target }) {
+        await this.openLogsWithQueryText(stream, query, range);
+        await this.runQueryAndWaitForResults();
+        await this.clickPatternsToggle();
+        expect(await this.waitForPatternsToLoad(60000), 'Precondition: the seeded stream yields patterns').toMatch(/patterns|statistics/);
+        let templates = [];
+        await expect.poll(async () => {
+            const count = await this.getPatternCardCount();
+            templates = [];
+            for (let i = 0; i < count; i++) templates.push(await this.getPatternCardTemplateText(i));
+            return templates.filter((t) => family.test(t)).length;
+        }, { timeout: 30000, message: 'Precondition: one card per seeded template' }).toBe(expectedCards);
+        const index = templates.findIndex((t) => target.test(t));
+        expect(index, `a ${target} card among ${JSON.stringify(templates)}`).toBeGreaterThanOrEqual(0);
+        return index;
     }
 
     // Scoped to the visible title: Visualize renders a second, stale copy of SearchResult.
@@ -13866,6 +14291,40 @@ export class LogsPage {
         return await actions
             .locator('[data-test^="log-details-include-field-"], [data-test^="log-details-exclude-field-"]')
             .count();
+    }
+
+    // The clipboard is emptied first so a value left by an earlier copy cannot pass for this one.
+    async waitForCopiedText(copy) {
+        await this.page.evaluate(() => navigator.clipboard.writeText(''));
+        await copy();
+        await expect.poll(() => this.readClipboard(), { timeout: 10000 }).not.toBe('');
+        return await this.readClipboard();
+    }
+
+    /** Copy a cell's value with the Copy button in its hover actions; returns the clipboard text. */
+    async copyCellValueFromHoverActions(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.hover();
+            const copyBtn = this.page
+                .locator(`[data-test="o2-table-cell-hover-actions-${columnId}"]`)
+                .locator('[data-test="logs-cell-actions-copy-btn"]');
+            await copyBtn.waitFor({ state: 'visible', timeout: 10000 });
+            await copyBtn.click();
+        });
+    }
+
+    /** Copy a cell's value with Copy in its right-click menu; returns the clipboard text. */
+    async copyCellValueFromContextMenu(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.click({ button: 'right' });
+            const copyItem = this.page.locator('[data-test="log-context-menu-copy-value"]');
+            await copyItem.waitFor({ state: 'visible', timeout: 10000 });
+            await copyItem.click();
+        });
     }
 
     /** Open the logs explorer already scoped to a stream type. */
@@ -14017,6 +14476,36 @@ export class LogsPage {
 
     getStreamPickerTrigger() {
         return this.page.locator(this.indexDropDownTrigger);
+    }
+
+    /** Every element on the page whose text contains `text`. */
+    getTextOnPage(text) {
+        return this.page.getByText(text);
+    }
+
+    /**
+     * Clicks Run with `org`'s results `_search_stream` parked; returns `outcome`, which resolves to "finished"
+     * or "failed: <reason>" for that request, and `release`, which lets it through.
+     */
+    async runQueryWithHeldSearchStream(org) {
+        let release;
+        const held = new Promise((resolve) => (release = resolve));
+        await this.page.route(new RegExp(`/api/${org}/_search_stream`), async (route) => {
+            await held;
+            // The request may already be aborted by then; the caller asserts its outcome.
+            await route.continue().catch(() => {});
+        });
+        const heldRequest = this.page.waitForRequest(
+            (r) => r.url().includes(`/api/${org}/_search_stream`) && !r.url().includes('is_ui_histogram'),
+            { timeout: 30000 },
+        );
+        await this.page.locator(this.runQueryButton).click();
+        const request = await heldRequest;
+        const outcome = new Promise((resolve) => {
+            this.page.on('requestfinished', (r) => r === request && resolve('finished'));
+            this.page.on('requestfailed', (r) => r === request && resolve(`failed: ${r.failure()?.errorText}`));
+        });
+        return { outcome, release };
     }
 
     getStreamPickerPopover() {
@@ -14200,7 +14689,7 @@ export class LogsPage {
         return this.page.locator(this.logsSearchResultLogsTable);
     }
 
-    /** Refreshes and waits for the results table to render. */
+    /** Refreshes, waits for the results table to render and returns this click's results-search response. */
     async runSearchAndWaitForResults(timeout = 30000) {
         // The button reads Run before the load-time search starts, so first wait for that search to have produced a state.
         await expect(this.page.locator(this.searchSettledStates).first()).toBeVisible({ timeout });
@@ -14223,6 +14712,7 @@ export class LogsPage {
         }
         await this.waitForRunQueryButton(timeout);
         await expect(this.resultsTable()).toBeVisible({ timeout });
+        return response;
     }
 
     /** Body cells of one column in the results table. */
@@ -14534,9 +15024,9 @@ export class LogsPage {
         await this.expectSuggestWidgetVisible();
     }
 
-    /** Field-value row (label) in the expanded field list, matched by visible text. */
+    /** Field-value row in the expanded field list, matched by its value text. */
     fieldValueRow(field, text) {
-        return this.page.locator(`label${this.fieldValueLabelPrefix(field)}`).filter({ hasText: text });
+        return this.page.locator(this.fieldValueLabelPrefix(field)).filter({ hasText: text });
     }
 
     /** Checkbox inside the field-value row matched by text. */
@@ -14697,6 +15187,330 @@ export class LogsPage {
             } catch { /* non-JSON body */ }
         });
         return seen;
+    }
+
+    async openMoreOptionsAndReadDownloadLabel() {
+        await this.clickMoreOptionsButton();
+        const trigger = this.page.locator(this.downloadSubmenuTrigger).first();
+        await trigger.waitFor({ state: 'visible', timeout: 10000 });
+        return (await trigger.innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    // Call with More options already open.
+    async downloadCurrentPageCsvBytes() {
+        await this.hoverDownloadResults();
+        const [download] = await Promise.all([this.page.waitForEvent('download', { timeout: 30000 }), this.clickDownloadCsv()]);
+        return fs.readFileSync(await download.path());
+    }
+
+    /** Serves the streams list with these data bounds for `stream`, since stream stats lag ingest by ZO_CALCULATE_STATS_INTERVAL. */
+    async routeStreamDocTimeRange(stream, docTimeMinUs, docTimeMaxUs) {
+        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => null);
+            if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
+            for (const entry of body.list) {
+                if (entry.name === stream) entry.stats = { ...(entry.stats || {}), doc_time_min: docTimeMinUs, doc_time_max: docTimeMaxUs };
+            }
+            return route.fulfill({ response, json: body });
+        });
+    }
+
+    async clickJumpToLatestData() {
+        const card = this.page.locator('[data-test="logs-no-events-jump-to-data-card"]');
+        await card.waitFor({ state: 'visible', timeout: 30000 });
+        await card.click();
+    }
+
+    logsUrlTimeParams() {
+        const params = new URL(this.page.url()).searchParams;
+        return { period: params.get('period'), from: params.get('from'), to: params.get('to') };
+    }
+
+    async openShortLink(id) {
+        const orgId = getOrgIdentifier() || 'default';
+        await this.page.goto(`${process.env.ZO_BASE_URL}/web/short/${id}?org_identifier=${orgId}`);
+    }
+
+    /** Turns SQL mode on from the utilities menu, as a user does while Drill down is open. */
+    async turnOnSqlModeFromMenu() {
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-sql-mode-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+    }
+
+    drillDownSqlModeMessage() {
+        return this.page.locator('[data-test="logs-drill-down-sql-mode-text"]');
+    }
+
+    drillDownTurnOffSqlModeButton() {
+        return this.drillDownSqlModeMessage().locator('[data-test="o2-empty-state-action-turn-off-sql-mode"]');
+    }
+
+    /** Sets the user's display timezone before the app boots; call before the first navigation. */
+    async setUserTimezoneBeforeLoad(zone) {
+        await this.page.addInitScript((tz) => window.localStorage.setItem('timezone', tz), zone);
+    }
+
+    // Visualize keeps a hidden second copy of the panel, whose No Data state must not count.
+    async expectShownVisualizeChartRendered(timeout = 45000) {
+        await expect(this.page.locator(this.renderedChartIndicator).first()).toBeVisible({ timeout });
+        await expect(this.page.locator(`${this.noDataMessage}:visible`)).toHaveCount(0, { timeout: 15000 });
+    }
+
+    async selectBuildChartType(chartType) {
+        const option = this.page.locator(`[data-test="logs-build-query-page"] [data-test="selected-chart-${chartType}-item"]`);
+        await option.waitFor({ state: 'visible', timeout: 15000 });
+        await option.click();
+        await expect(option).toHaveAttribute('data-selected', 'true');
+    }
+
+    // Visualize keeps a hidden second copy of the panel editor, so only the shown button counts.
+    visibleAddToDashboardButton() {
+        return this.page.locator('[data-test="panel-editor-add-to-dashboard-btn"]:visible').first();
+    }
+
+    async openSavedViewsMenuFilteredTo(viewName) {
+        await this.clickSavedViewsExpand();
+        await this.clickSavedViewSearchInput();
+        await this.fillSavedViewSearchInput(viewName);
+    }
+
+    savedViewFavoriteButton(viewId) {
+        return this.page.locator(`[data-test="logs-search-bar-menu-saved-views-favorite-${viewId}"]`);
+    }
+
+    async readFunctionErrorPanelText() {
+        const panel = this.page.locator('[data-test="log-search-result-function-error"]').first();
+        await panel.waitFor({ state: 'visible', timeout: 30000 });
+        await panel.locator('[data-test="table-row-expand-menu"]').click();
+        const body = panel.locator('pre');
+        await body.waitFor({ state: 'visible', timeout: 10000 });
+        return await body.innerText();
+    }
+
+    async openCreateAlertFromLogs() {
+        await this.clickMoreOptionsButton();
+        await this.page.locator('[data-test="logs-create-alert-btn"]').first().click();
+        await this.page.waitForURL(/\/alerts\/add\?.*prefill=logs/, { timeout: 30000 });
+    }
+
+    alertPrefillWarning(key) {
+        return this.page.locator(`[data-test="add-alert-prefill-warning-${key}"]`);
+    }
+
+    /** The rendered value of `key` in the first expanded result row's JSON view, and whether it is drawn as a real null. */
+    async getExpandedRowJsonValue(key) {
+        const entry = this.page.locator(`${this.logsSearchResultLogsTable} [data-test="log-expand-detail-key-${key}"]`).first();
+        await entry.waitFor({ state: 'visible', timeout: 15000 });
+        return await entry.evaluate((el) => {
+            const value = el.querySelector('.log-key')?.nextElementSibling?.nextElementSibling;
+            return { text: (value?.textContent ?? '').replace(/\s+/g, ''), isNull: Boolean(value?.querySelector('.log-null')) };
+        });
+    }
+
+    /** The SVG markup of a field-list row's type icon; equal markup means the same type icon. */
+    async getFieldTypeIconMarkup(field) {
+        const label = this.page.locator(`[data-test="logs-field-list-item-${field}"]`).first();
+        await label.waitFor({ state: 'visible', timeout: 15000 });
+        return await label.locator('svg').first().evaluate((svg) => svg.innerHTML);
+    }
+
+    fieldListGroupHeader(name) {
+        return this.page.locator(`[data-test="o-field-list-group-${name}"]`);
+    }
+
+    // innerText, unlike textContent, carries CSS text-transform, so a capitalised header fails.
+    /** A field-list group header's rendered text, whitespace-collapsed; "" while it is absent. */
+    async getFieldListGroupHeaderRenderedText(name) {
+        return this.fieldListGroupHeader(name)
+            .evaluate((el) => el.innerText.replace(/\s+/g, ' ').trim())
+            .catch(() => '');
+    }
+
+    /** Date-time texts drawn on the shown Build chart's canvas only; needs recordCanvasText before load. */
+    async getBuildChartDateTimeTexts() {
+        return canvasDateTimeTextsWithin(this.page, this.page.locator('[data-test="logs-build-query-page"] canvas:visible').first());
+    }
+
+    /** The open stream picker's listbox, found by role so a missing role fails. */
+    streamPickerListbox() {
+        return this.getStreamPickerPopover().getByRole('listbox');
+    }
+
+    streamPickerOptionByRole(streamName) {
+        return this.streamPickerListbox().getByRole('option', { name: streamName, exact: true });
+    }
+
+    /** Ticks a stream's checkbox cell, which adds it to the selection and keeps the picker open. */
+    async tickStreamPickerOption(streamName) {
+        await this.page
+            .locator(`${this.indexDropDownPopover} [data-test="log-search-index-list-select-stream-option"][data-test-value="${streamName}"] [data-select-checkbox-cell]`)
+            .click();
+    }
+
+    dateTimeGateMessage() {
+        return this.page.locator('[data-test="date-time-gate-message"]');
+    }
+
+    dateTimeStartInputByLabel() {
+        return this.page.getByLabel('Start time', { exact: true });
+    }
+
+    dateTimeEndInputByLabel() {
+        return this.page.getByLabel('End time', { exact: true });
+    }
+
+    /** The picker's Start time input, reached by data-test so the check does not depend on its label. */
+    dateTimeStartInput() {
+        return this.page.locator('[data-test="datetime-start-time"] input').first();
+    }
+
+    async getDateTimeButtonText() {
+        return (await this.page.locator('[data-test="date-time-btn"]').innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    async openAbsoluteTimePicker() {
+        await this.clickDateTimeButton();
+        await this.clickAbsoluteTimeTab();
+        await this.dateTimeStartInput().waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    /** Sets the Logs query input (`builder` or `editor`) for the next page load; the choice is remembered per browser. */
+    async setQueryInputModeBeforeLoad(mode) {
+        await this.page.addInitScript((value) => {
+            try {
+                localStorage.setItem('o2.logs.queryInput', value);
+            } catch (_) { /* storage unavailable */ }
+        }, mode);
+    }
+
+    async reloadPage() {
+        await this.page.reload();
+        await this.page.waitForLoadState('domcontentloaded');
+    }
+
+    /** Sets the browser's remembered Auto Run toggle for the next page load. */
+    async setAutoRunBeforeLoad(enabled) {
+        await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
+    }
+
+    /** Opens Logs on `stream` with the filter builder as query input; `queryText` seeds its chips. Returns the builder. */
+    async openLogsInFilterBuilder(stream, { queryText, period = '1h' } = {}) {
+        await this.setQueryInputModeBeforeLoad('builder');
+        await this.openLogsWithParams(stream, {
+            period,
+            sql_mode: 'false',
+            quick_mode: 'false',
+            ...(queryText ? { query: Buffer.from(queryText, 'utf8').toString('base64') } : {}),
+        });
+        const builder = new FilterBuilderDriver(this.page, 'logs-search-bar-filter-builder-bar');
+        await expect(builder.barInput).toBeVisible({ timeout: 30000 });
+        return builder;
+    }
+
+    async openLogsInQueryEditor(stream, period = '1h') {
+        await this.setQueryInputModeBeforeLoad('editor');
+        await this.openLogsWithParams(stream, { period, sql_mode: 'false', quick_mode: 'false' });
+    }
+
+    /** Runs the query and returns this run's hit count, failing unless its results search is answered 200. */
+    async runQueryAndReadHitsCount() {
+        const response = await this.runSearchAndWaitForResults(60000);
+        expect(response.status(), 'the results search must succeed').toBe(200);
+        return this.getResultHitsCount();
+    }
+
+    /** Sets `sql` in the editor, runs it, fails on an error banner and returns the hit count of a 200 search. */
+    async runTypedQueryAndReadHits(sql, errorMessage) {
+        await this.setQueryEditorValue(sql);
+        await this.waitForQueryEditorValue(sql.split('\n')[0]);
+        const hits = await this.runQueryAndReadHitsCount();
+        await this.expectNoQueryError(errorMessage);
+        return hits;
+    }
+
+    /** Clicks the query editor's text, the way a user focuses it. */
+    async clickQueryEditorLines() {
+        await this.page.locator(this.queryEditorViewLines).click();
+    }
+
+    /** Returns a live list of the decoded SQL of every results search from now on; histogram and page-count searches are left out. */
+    trackResultSearchSql() {
+        const seen = [];
+        this.page.on('request', (req) => {
+            const url = req.url();
+            if (req.method() !== 'POST' || !/\/_search(_stream)?\?/.test(url) || url.includes('is_ui_histogram')) return;
+            try {
+                const body = JSON.parse(req.postData() || '{}');
+                const query = body.query && typeof body.query === 'object' ? body.query : body;
+                if (query.size === 0) return;
+                const sql = decodeSql(body);
+                if (sql && !/histogram\(/i.test(sql)) seen.push(sql);
+            } catch { /* non-JSON body */ }
+        });
+        return seen;
+    }
+
+    /** Full text of the open editor suggest menu, status rows such as the values cap included. */
+    async getSuggestWidgetText() {
+        const widget = this.page.locator(this.suggestWidgetVisible);
+        if (!(await widget.isVisible().catch(() => false))) return '';
+        return (await widget.locator('.monaco-list-row').allInnerTexts()).join('\n');
+    }
+
+    recentSearchesFocusDropdown() {
+        return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
+    }
+
+    async getRecentFocusRowTimes() {
+        const rows = this.recentSearchesFocusDropdown().locator('[data-test^="recent-searches-row-"]');
+        await expect(rows.first()).toBeVisible({ timeout: 15000 });
+        return rows.evaluateAll((els) => els.map((el) => (el.innerText || '').trim().split('\n').pop().trim()));
+    }
+
+    /** Opens a field's values in the sidebar and clicks one; in SQL mode that writes it into the WHERE clause. */
+    async includeSidebarFieldValue(field, value) {
+        const expand = this.page.locator(`[data-test="log-search-expand-${field}-field-btn"]`).first();
+        await expand.scrollIntoViewIfNeeded();
+        await expand.click();
+        const row = this.page.locator(`[data-test="logs-search-subfield-add-${field}-${value}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 30000 });
+        await row.click();
+    }
+
+    async isRunQueryPending() {
+        return (await this.page.locator(this.runQueryButton).first().getAttribute('data-run-pending')) === 'true';
+    }
+
+    // Monaco bumps the version on every setValue, even an unchanged one, so it shows a write has landed.
+    async getQueryEditorVersionId() {
+        return this.page.evaluate((selector) => {
+            const host = document.querySelector(selector);
+            const ed = (window.monaco?.editor?.getEditors?.() ?? []).find((e) => host?.contains(e.getDomNode?.()));
+            return ed?.getModel()?.getVersionId() ?? -1;
+        }, this.queryEditor);
+    }
+
+    // A reopen can be gone again by the next read, so every appearance is counted as it happens.
+    async startCountingRecentSearchesDropdownShows() {
+        await this.page.evaluate(() => {
+            window.__e2eRecentsShows = 0;
+            let shown = false;
+            const check = () => {
+                const el = document.querySelector('[data-test="recent-searches-focus-dropdown"]');
+                const now = Boolean(el?.checkVisibility?.());
+                if (now && !shown) window.__e2eRecentsShows += 1;
+                shown = now;
+            };
+            check();
+            new MutationObserver(check).observe(document.body, { childList: true, subtree: true, attributes: true });
+        });
+    }
+
+    async recentSearchesDropdownShowCount() {
+        return this.page.evaluate(() => window.__e2eRecentsShows);
     }
 
 }

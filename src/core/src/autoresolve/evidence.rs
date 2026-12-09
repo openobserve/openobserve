@@ -19,7 +19,8 @@
 use std::collections::BTreeMap;
 
 use config::meta::autoresolve::{
-    AUTORESOLVE_RUNS_STREAM, PlanInput, RunState, StepState, Verdict, name_list, redacted_text,
+    AUTORESOLVE_RUNS_STREAM, PlanInput, RunState, StepState, Verdict, name_list,
+    plans_refused_text, redacted_text,
 };
 use infra::table::entity::{autoresolve_runs, autoresolve_steps};
 use sea_orm::ConnectionTrait;
@@ -31,6 +32,17 @@ use crate::ingestion::feature_writer::{self, FeatureWriter, GrpcTransport};
 const MAX_NAME_CHARS: usize = 60;
 const CANNOT_ACT: &str = "None of this run's MCPs can do this, so nothing was changed.";
 const CANNOT_ACT_AFTER_STEPS: &str = "None of this run's MCPs can do what is still needed.";
+const PLANS_REFUSED: &str =
+    "The agent's plans did not pass OpenObserve's checks, so nothing was changed.";
+
+/// Why a run ended on a plan with no option: no MCP of the run can make the fix, or OpenObserve
+/// refused every plan the agent made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoFix {
+    No,
+    CannotAct,
+    PlansRefused,
+}
 
 /// The step rows are the record, so a failed write is only logged. `result_raw` and the
 /// connection fingerprint never leave the row.
@@ -43,15 +55,20 @@ pub(crate) async fn write_step(
 }
 
 /// "2 of 3 approved steps ran: a and b. Failed: c.", naming failed, held and not-run steps;
-/// `cannot_act` says no MCP of the run could make the fix its last plan needed.
+/// `no_fix` says why its last plan had no option.
 pub(crate) fn system_summary(
     steps: &[autoresolve_steps::Model],
     prior_verdict: Option<&str>,
-    cannot_act: bool,
+    no_fix: NoFix,
 ) -> String {
     let approved = approved_steps(steps);
-    if cannot_act && approved.is_empty() {
-        return CANNOT_ACT.to_string();
+    let cannot_act = no_fix == NoFix::CannotAct;
+    if approved.is_empty() {
+        match no_fix {
+            NoFix::CannotAct => return CANNOT_ACT.to_string(),
+            NoFix::PlansRefused => return PLANS_REFUSED.to_string(),
+            NoFix::No => {}
+        }
     }
     let named: Vec<_> = counted_names(&approved)
         .into_iter()
@@ -97,11 +114,23 @@ pub(crate) fn system_summary(
 
 /// A run that ended `no_change` on a plan with no option, only a missing capability.
 pub(crate) fn cannot_act(state: &str, plan: Option<&str>) -> bool {
+    no_fix(state, plan) == NoFix::CannotAct
+}
+
+/// Why a `no_change` run's plan has no option; [NoFix::No] for every other run.
+pub(crate) fn no_fix(state: &str, plan: Option<&str>) -> NoFix {
     if state != RunState::NoChange.as_str() {
-        return false;
+        return NoFix::No;
     }
-    plan.and_then(|p| serde_json::from_str::<PlanInput>(p).ok())
-        .is_some_and(|p| p.options.is_empty() && p.missing_capability.is_some())
+    let plan = plan.and_then(|p| serde_json::from_str::<PlanInput>(p).ok());
+    match plan
+        .filter(|p| p.options.is_empty())
+        .and_then(|p| p.missing_capability)
+    {
+        Some(missing) if plans_refused_text(&missing) => NoFix::PlansRefused,
+        Some(_) => NoFix::CannotAct,
+        None => NoFix::No,
+    }
 }
 
 /// An approved run that ended `no_change` before any step of its plan was sent: its execute turn
@@ -148,8 +177,8 @@ pub(crate) async fn finish_run_with<C: ConnectionTrait>(conn: &C, org: &str, run
             return;
         }
     };
-    let cannot = cannot_act(&run.state, run.plan.as_deref());
-    let summary = system_summary(&steps, run.prior_verdict.as_deref(), cannot);
+    let no_fix = no_fix(&run.state, run.plan.as_deref());
+    let summary = system_summary(&steps, run.prior_verdict.as_deref(), no_fix);
     let not_needed = no_longer_needed(
         &run.state,
         run.chosen_option_id.as_deref(),
@@ -197,6 +226,7 @@ fn run_end_record(run: &autoresolve_runs::Model, summary: &str, no_longer_needed
         "trigger_kind": run.trigger_kind,
         "requester": run.requester,
         "approved_by": run.approved_by,
+        "declined_by": run.declined_by,
         "approval_channel": run.approval_channel,
         "outcome_verdict": run.outcome_verdict,
         "prior_verdict": run.prior_verdict,
@@ -370,7 +400,7 @@ mod tests {
             (
                 "all done",
                 None,
-                false,
+                NoFix::No,
                 vec![
                     step(1, a, 1, "create_branch", Done),
                     step(1, a, 2, "open_pull_request", Done),
@@ -382,7 +412,7 @@ mod tests {
             (
                 "step 2 failed",
                 None,
-                false,
+                NoFix::No,
                 vec![
                     step(1, a, 1, "create_branch", Done),
                     step(1, a, 2, "open_pull_request", Failed),
@@ -400,7 +430,7 @@ mod tests {
             (
                 "one held",
                 None,
-                false,
+                NoFix::No,
                 vec![
                     step(1, a, 1, "create_branch", Done),
                     step(1, a, 2, "open_pull_request", Superseded),
@@ -420,7 +450,7 @@ mod tests {
             (
                 "hold then declined",
                 None,
-                false,
+                NoFix::No,
                 [
                     held_rev1(),
                     vec![
@@ -441,7 +471,7 @@ mod tests {
             (
                 "hold then re-approved",
                 None,
-                false,
+                NoFix::No,
                 [
                     held_rev1(),
                     vec![
@@ -458,7 +488,7 @@ mod tests {
             (
                 "revert after worse",
                 Some("worse"),
-                false,
+                NoFix::No,
                 vec![
                     step(1, a, 1, "create_branch", Done),
                     step(1, a, 2, "open_pull_request", Done),
@@ -475,7 +505,7 @@ mod tests {
             (
                 "declined unapproved",
                 None,
-                false,
+                NoFix::No,
                 vec![
                     unapproved(step(1, a, 1, "create_branch", NotRun)),
                     unapproved(step(1, a, 2, "merge", NotRun)),
@@ -486,7 +516,7 @@ mod tests {
             (
                 "same tool twice",
                 None,
-                false,
+                NoFix::No,
                 vec![
                     step(1, a, 1, "restart_pod", Done),
                     step(1, a, 2, "restart_pod", Done),
@@ -497,7 +527,7 @@ mod tests {
             (
                 "zero steps",
                 None,
-                false,
+                NoFix::No,
                 vec![],
                 vec!["No", "steps"],
                 vec![" of ", ":"],
@@ -505,7 +535,7 @@ mod tests {
             (
                 "no option: no MCP can make the fix",
                 None,
-                true,
+                NoFix::CannotAct,
                 vec![unapproved(step(1, a, 1, "analyze_table", Superseded))],
                 vec!["None of this run's MCPs can do this, so nothing was changed."],
                 vec!["No approved steps ran", "analyze table"],
@@ -513,7 +543,7 @@ mod tests {
             (
                 "no option after an earlier fix ran",
                 None,
-                true,
+                NoFix::CannotAct,
                 vec![step(1, a, 1, "restart_pod", Done)],
                 vec![
                     "1 of 1",
@@ -522,9 +552,17 @@ mod tests {
                 ],
                 vec!["nothing was changed"],
             ),
+            (
+                "no option: OpenObserve refused every plan",
+                None,
+                NoFix::PlansRefused,
+                vec![],
+                vec!["did not pass OpenObserve's checks, so nothing was changed."],
+                vec!["None of this run's MCPs"],
+            ),
         ];
-        for (label, prior, cannot_act, rows, present, absent) in cases {
-            let summary = system_summary(&rows, prior, cannot_act);
+        for (label, prior, no_fix, rows, present, absent) in cases {
+            let summary = system_summary(&rows, prior, no_fix);
             for word in present {
                 assert!(
                     summary.contains(word),
@@ -561,15 +599,48 @@ mod tests {
             .to_string()
         };
         let vacuum = Some("VACUUM public.orders");
+        let refused = Some(
+            "The agent could not make a plan this AutoResolve can carry out. Its plans did not \
+             pass OpenObserve's checks.",
+        );
         #[rustfmt::skip]
         let cases = [
             ("no option, a missing capability", "no_change", Some(plan(json!([]), vacuum)), true),
             ("the model's answer, no plan", "no_change", None, false),
             ("a plan with an option", "no_change", Some(plan(json!([option]), vacuum)), false),
             ("its replan failed", "failed", Some(plan(json!([]), vacuum)), false),
+            ("its plans were refused", "no_change", Some(plan(json!([]), refused)), false),
         ];
         for (label, state, plan, want) in cases {
             assert_eq!(cannot_act(state, plan.as_deref()), want, "{label}");
         }
+        let ended = no_fix("no_change", Some(plan(json!([]), refused)).as_deref());
+        assert_eq!(ended, NoFix::PlansRefused);
+    }
+
+    #[tokio::test]
+    async fn the_run_end_record_names_who_declined() {
+        use infra::table::autoresolve_runs::{RunPatch, get_with, insert_with, set_state_with};
+
+        use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+        let db = memory_db().await;
+        insert_with(&db, new_run("r1")).await.unwrap();
+        let patch = RunPatch {
+            declined_by: Some("ada@example.com".into()),
+            updated_at_us: 9,
+            ..Default::default()
+        };
+        let from = [RunState::Investigating];
+        set_state_with(&db, ORG, "r1", &from, RunState::Declined, patch)
+            .await
+            .unwrap();
+        let run = get_with(&db, ORG, "r1").await.unwrap().unwrap();
+        let record = run_end_record(&run, "", false);
+        assert_eq!(record["declined_by"], "ada@example.com");
+        let open = autoresolve_runs::Model {
+            declined_by: None,
+            ..run
+        };
+        assert_eq!(run_end_record(&open, "", false)["declined_by"], Value::Null);
     }
 }

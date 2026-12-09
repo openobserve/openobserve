@@ -1,5 +1,6 @@
 {
   "slack_firing": {
+    "text": "🔴 High error rate firing",
     "blocks": [
       {
         "type": "section",
@@ -88,6 +89,7 @@
     ]
   },
   "slack_resolved": {
+    "text": "🟢 High error rate resolved",
     "blocks": [
       {
         "type": "section",

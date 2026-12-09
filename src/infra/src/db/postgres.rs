@@ -154,33 +154,22 @@ impl super::Db for PostgresDb {
     }
 
     async fn get(&self, key: &str) -> Result<Bytes> {
-        let (module, key1, key2) = super::parse_key(key);
-        let pool = CLIENT_RO.clone();
-        DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
-        let query = "SELECT value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC;";
-        let value: String = match sqlx::query_scalar(query)
-            .bind(&module)
-            .bind(&key1)
-            .bind(&key2)
-            .fetch_one(&pool)
-            .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                if let sqlx::Error::RowNotFound = e {
-                    return Err(Error::from(DbError::KeyNotExists(key.to_string())));
-                } else if let sqlx::Error::Database(_) = e {
-                    // stay typed: lc_messages localizes the text but not the SQLSTATE
-                    return Err(Error::from(e));
-                } else {
-                    return Err(Error::from(DbError::DBOperError(
-                        e.to_string(),
-                        key.to_string(),
-                    )));
-                }
+        get_from(&CLIENT_RO, key).await
+    }
+
+    async fn get_primary(&self, key: &str) -> Result<Bytes> {
+        get_from(&CLIENT_RW, key).await
+    }
+
+    async fn get_with_revision_primary(&self, key: &str) -> Result<Option<(Bytes, u64)>> {
+        match get_from(&CLIENT_RW, key).await {
+            Ok(value) => {
+                let revision = super::value_revision(&value);
+                Ok(Some((value, revision)))
             }
-        };
-        Ok(Bytes::from(value))
+            Err(Error::DbError(DbError::KeyNotExists(_))) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     async fn put(
@@ -265,13 +254,7 @@ impl super::Db for PostgresDb {
         let (module, key1, key2) = super::parse_key(key);
         let pool = CLIENT_RW.clone();
         let mut tx = pool.begin().await?;
-        let lock_key = format!("get_for_update_{key}");
-        let lock_id = config::utils::hash::gxhash::new().sum64(&lock_key);
-        let lock_id = if lock_id > i64::MAX as u64 {
-            (lock_id >> 1) as i64
-        } else {
-            lock_id as i64
-        };
+        let lock_id = get_for_update_lock_id(key);
         DB_QUERY_NUMS.with_label_values(&["get_lock", ""]).inc();
         if let Err(e) = sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(lock_id)
@@ -287,7 +270,7 @@ impl super::Db for PostgresDb {
         let row = if let Some(start_dt) = start_dt {
             DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
             match sqlx::query_as::<_,super::MetaRecord>(
-                r#"SELECT id, module, key1, key2, start_dt, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 AND start_dt = $4;"#
+                r#"SELECT id, module, key1, key2, start_dt, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 AND start_dt = $4 FOR UPDATE;"#
             )
             .bind(&module)
             .bind(&key1)
@@ -311,7 +294,7 @@ impl super::Db for PostgresDb {
         } else {
             DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
             match sqlx::query_as::<_,super::MetaRecord>(
-                r#"SELECT id, module, key1, key2, start_dt, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC;"#
+                r#"SELECT id, module, key1, key2, start_dt, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC FOR UPDATE;"#
             )
             .bind(&module)
             .bind(&key1)
@@ -481,41 +464,34 @@ impl super::Db for PostgresDb {
         Ok(())
     }
 
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        let Some((value, current)) = self.get_with_revision_primary(key).await? else {
+            return Ok(false);
+        };
+        if current != revision {
+            return Ok(false);
+        }
+        // One statement on the exact value read, so a write since the read keeps its row.
+        let (module, key1, key2) = super::parse_key(key);
+        DB_QUERY_NUMS.with_label_values(&["delete", "meta"]).inc();
+        let deleted = sqlx::query(
+            r#"DELETE FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 AND value = $4;"#,
+        )
+        .bind(module)
+        .bind(key1)
+        .bind(key2)
+        .bind(String::from_utf8(value.to_vec()).unwrap_or_default())
+        .execute(&*CLIENT_RW)
+        .await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
-        let (module, key1, key2) = super::parse_key(prefix);
-        let mut sql =
-            "SELECT id, module, key1, key2, start_dt, value FROM meta WHERE 1=1".to_string();
-        let mut params = Vec::new();
+        list_from(&CLIENT_RO, prefix).await
+    }
 
-        if !module.is_empty() {
-            sql.push_str(" AND module = $1");
-            params.push(module);
-        }
-        if !key1.is_empty() {
-            sql.push_str(&format!(" AND key1 = ${}", params.len() + 1));
-            params.push(key1);
-        }
-        if !key2.is_empty() {
-            push_key2_filter(&mut sql, &mut params, key2);
-        }
-        sql.push_str(" ORDER BY start_dt ASC");
-
-        let pool = CLIENT_RO.clone();
-        DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
-        let mut query = sqlx::query_as::<_, super::MetaRecord>(&sql);
-        for p in params {
-            query = query.bind(p);
-        }
-        let ret = query.fetch_all(&pool).await?;
-        Ok(ret
-            .into_iter()
-            .map(|r| {
-                (
-                    super::build_key(&r.module, &r.key1, &r.key2, r.start_dt),
-                    Bytes::from(r.value),
-                )
-            })
-            .collect())
+    async fn list_primary(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
+        list_from(&CLIENT_RW, prefix).await
     }
 
     async fn list_keys(&self, prefix: &str) -> Result<Vec<String>> {
@@ -831,14 +807,18 @@ pub async fn drop_column(table: &str, column: &str) -> Result<()> {
     Ok(())
 }
 
-/// Builds the SQL string and string-typed bind parameters for `list_values_by_start_dt`.
-///
-/// Returns `(sql, str_params)` where `str_params` contains the string-typed positional
-/// parameters (module / key1 / key2). The caller must then bind `min_dt` and `max_dt`
-/// as `i64` **after** the string params so that PostgreSQL sees them as BIGINT, not TEXT.
-///
-/// Keeping this logic in a standalone function makes the SQL generation unit-testable
-/// without requiring a live database connection.
+/// The advisory lock `get_for_update` takes for `key`, shared by `super::update_on`.
+pub(crate) fn get_for_update_lock_id(key: &str) -> i64 {
+    let lock_id = config::utils::hash::gxhash::new().sum64(&format!("get_for_update_{key}"));
+    if lock_id > i64::MAX as u64 {
+        (lock_id >> 1) as i64
+    } else {
+        lock_id as i64
+    }
+}
+
+/// The SQL and string binds for `list_values_by_start_dt`; the caller binds `min_dt` and `max_dt`
+/// as `i64` after them, so PostgreSQL types them BIGINT, not TEXT.
 pub(crate) fn build_list_by_start_dt_sql(
     prefix: &str,
     min_dt: i64,
@@ -899,6 +879,71 @@ fn build_delete_sql(
         sql.push_str(&format!(" AND start_dt = ${}", params.len() + 1));
     }
     (sql, params)
+}
+
+async fn list_from(pool: &Pool<Postgres>, prefix: &str) -> Result<HashMap<String, Bytes>> {
+    let (module, key1, key2) = super::parse_key(prefix);
+    let mut sql = "SELECT id, module, key1, key2, start_dt, value FROM meta WHERE 1=1".to_string();
+    let mut params = Vec::new();
+
+    if !module.is_empty() {
+        sql.push_str(" AND module = $1");
+        params.push(module);
+    }
+    if !key1.is_empty() {
+        sql.push_str(&format!(" AND key1 = ${}", params.len() + 1));
+        params.push(key1);
+    }
+    if !key2.is_empty() {
+        push_key2_filter(&mut sql, &mut params, key2);
+    }
+    sql.push_str(" ORDER BY start_dt ASC");
+
+    let pool = pool.clone();
+    DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
+    let mut query = sqlx::query_as::<_, super::MetaRecord>(&sql);
+    for p in params {
+        query = query.bind(p);
+    }
+    let ret = query.fetch_all(&pool).await?;
+    Ok(ret
+        .into_iter()
+        .map(|r| {
+            (
+                super::build_key(&r.module, &r.key1, &r.key2, r.start_dt),
+                Bytes::from(r.value),
+            )
+        })
+        .collect())
+}
+
+async fn get_from(pool: &Pool<Postgres>, key: &str) -> Result<Bytes> {
+    let (module, key1, key2) = super::parse_key(key);
+    DB_QUERY_NUMS.with_label_values(&["select", "meta"]).inc();
+    let query = "SELECT value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC;";
+    let value: String = match sqlx::query_scalar(query)
+        .bind(&module)
+        .bind(&key1)
+        .bind(&key2)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if let sqlx::Error::RowNotFound = e {
+                return Err(Error::from(DbError::KeyNotExists(key.to_string())));
+            } else if let sqlx::Error::Database(_) = e {
+                // stay typed: lc_messages localizes the text but not the SQLSTATE
+                return Err(Error::from(e));
+            } else {
+                return Err(Error::from(DbError::DBOperError(
+                    e.to_string(),
+                    key.to_string(),
+                )));
+            }
+        }
+    };
+    Ok(Bytes::from(value))
 }
 
 fn push_key2_filter(sql: &mut String, params: &mut Vec<String>, key2: String) {
@@ -1374,5 +1419,104 @@ mod tests {
         let next = tokio::runtime::Runtime::new().unwrap();
         next.block_on(sqlx::query("SELECT 1").execute(&pool))
             .unwrap();
+    }
+
+    /// An open claim on another node holds its rows: a claim waits for it and reads its commit,
+    /// and a conditional delete of the old value finds the value changed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn row_lock_serializes_claims_and_deletes() {
+        if config::get_config().common.meta_store != "postgres" {
+            eprintln!("skipped: needs ZO_META_STORE=postgres");
+            return;
+        }
+        crate::db::create_table().await.unwrap();
+        let db = crate::db::get_db().await;
+        let run = config::utils::rand::random_hex(6);
+        let claimed = format!("/mcp_oauth_code/row_lock_claim_{run}");
+        let deleted = format!("/mcp_oauth_code/row_lock_delete_{run}");
+        for (key, value) in [(&claimed, "v1"), (&deleted, "d1")] {
+            db.put(key, Bytes::from(value), false, None).await.unwrap();
+        }
+        let mut holder = CLIENT_RW.begin().await.unwrap();
+        let holder_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+        let mut ids: Vec<i64> = Vec::new();
+        for key in [&claimed, &deleted] {
+            let (module, key1, key2) = super::super::parse_key(key);
+            let id = sqlx::query_scalar(
+                "SELECT id FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 FOR UPDATE",
+            )
+            .bind(module)
+            .bind(key1)
+            .bind(key2)
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+
+        let claim = tokio::spawn({
+            let key = claimed.clone();
+            async move {
+                let seen = Arc::new(std::sync::Mutex::new(None));
+                let slot = seen.clone();
+                db.get_for_update(
+                    &key,
+                    false,
+                    None,
+                    Box::new(move |value| {
+                        *slot.lock().unwrap() = value;
+                        Ok(None)
+                    }),
+                )
+                .await
+                .unwrap();
+                seen.lock().unwrap().take()
+            }
+        });
+        let delete = tokio::spawn({
+            let key = deleted.clone();
+            async move {
+                let revision = crate::db::value_revision(b"d1");
+                db.delete_if_revision(&key, revision).await.unwrap()
+            }
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(holder_pid)
+            .fetch_one(&*CLIENT_RW)
+            .await
+            .unwrap();
+            if waiting == 2 {
+                break;
+            }
+            assert!(
+                !claim.is_finished() && !delete.is_finished(),
+                "a claim or delete ran past the held row lock"
+            );
+            assert!(std::time::Instant::now() < deadline, "{waiting} of 2 wait");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for (id, value) in ids.iter().zip(["v2", "d2"]) {
+            sqlx::query("UPDATE meta SET value = $1 WHERE id = $2")
+                .bind(value)
+                .bind(id)
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+        }
+        holder.commit().await.unwrap();
+
+        assert_eq!(claim.await.unwrap(), Some(Bytes::from("v2")));
+        assert!(!delete.await.unwrap(), "the delete re-checks the value");
+        assert_eq!(db.get_primary(&deleted).await.unwrap(), Bytes::from("d2"));
+        for key in [&claimed, &deleted] {
+            db.delete_if_exists(key, false, false).await.unwrap();
+        }
     }
 }

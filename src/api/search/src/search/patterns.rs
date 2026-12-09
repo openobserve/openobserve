@@ -24,15 +24,15 @@ use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use {
     o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    openobserve_core::authz::{StreamPermissionResourceType, check_cipher_key_permissions},
-    search_service::streaming,
-    tokio::sync::mpsc,
+    search_service::patterns,
 };
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use crate::{
-    common::utils::http::client_search_type, search::error_utils::map_error_to_http_response,
+use crate::search::{
+    context::{self, SearchCtx},
+    error_utils::map_error_to_http_response,
+    utils::StreamPermissionResourceType,
 };
 
 /// Extract patterns from search results
@@ -68,7 +68,7 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Extract log patterns", "category": "patterns", "readOnlyHint": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Extract log patterns", "category": "patterns", "readOnlyHint": true}))
     )
 )]
 #[axum::debug_handler]
@@ -80,11 +80,19 @@ pub async fn extract_patterns(
     // `Bytes` honours the router's DefaultBodyLimit; a raw body read does not.
     body: Bytes,
 ) -> Response {
-    let user_id = user_email.user_id;
-
     #[cfg(feature = "enterprise")]
     {
-        let trace_id = config::ider::generate_trace_id();
+        let headers = axum::http::HeaderMap::new();
+        let span = tracing::Span::none();
+        // The URL carries no search options here, so only the body's apply and the type is logs.
+        let ctx =
+            match SearchCtx::from_request(org_id, user_email, &headers, &span, Default::default())
+                .await
+            {
+                Ok(ctx) => ctx,
+                Err(refusal) => return refusal.response,
+            };
+        let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
 
         log::info!(
             "[PATTERNS trace_id {trace_id}] Pattern extraction requested for {org_id}/{stream_name}"
@@ -103,84 +111,35 @@ pub async fn extract_patterns(
         {
             return MetaHttpResponse::bad_request(msg);
         }
-        if let Some(Err(e)) = req.search_type.map(client_search_type) {
-            return MetaHttpResponse::bad_request(e);
-        }
-
-        // Create audit context
-        let audit_ctx = Some(search::AuditContext {
-            method: method.to_string(),
-            path: uri.path().to_string(),
-            query_params: uri.query().unwrap_or("").to_string(),
-            body: String::from_utf8_lossy(&body).to_string(),
-        });
-
-        // Create a channel to receive search results
-        let (tx, mut rx) = mpsc::channel(100);
-
-        // Extract stream names from SQL query (just like _search_stream does)
-        let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
+        let stream_names = match context::prepare(&ctx, &mut req) {
             Ok(names) => names,
-            Err(e) => {
-                log::error!(
-                    "[PATTERNS trace_id {trace_id}] Failed to resolve stream names from SQL: {e}"
-                );
-                return MetaHttpResponse::bad_request(format!("Invalid SQL query: {e}"));
-            }
+            Err(refusal) => return refusal.response,
         };
-
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Resolved stream names from SQL: {stream_names:?}",
-        );
-
-        if let Some(res) = crate::search::check_sql_stream_permissions(
-            &req.query.sql,
-            &org_id,
-            &user_id,
-            config::meta::stream::StreamType::Logs,
+        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let query_fn = req.query.query_fn.as_deref();
+        if let Err(refusal) = context::authorize(
+            &ctx,
             StreamPermissionResourceType::PatternExtract,
-            &trace_id,
+            &req.query.sql,
+            query_fn.as_slice(),
+            clear_cache,
         )
         .await
         {
             log::warn!(
-                "[PATTERNS trace_id {trace_id}] Unauthorized access attempt by user {user_id} for streams {stream_names:?}"
+                "[PATTERNS trace_id {trace_id}] Refused user {user_id} for streams {stream_names:?}: {}",
+                refusal.reason
             );
-            return res;
-        }
-        if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-            return res;
-        }
-        if let Some(res) = crate::search::check_query_fn_permissions(
-            &org_id,
-            &user_id,
-            req.query.query_fn.as_deref().as_slice(),
-        )
-        .await
-        {
-            return res;
+            return refusal.response;
         }
 
-        // Size limit for pattern extraction (max logs to analyze). This bounds the
-        // sample the clustering runs on. NOTE: per-pattern volume sparklines are
-        // NOT derived from this sample — the UI fetches an exact, tantivy-indexed
-        // histogram per pattern — so this only needs to be a representative sample
-        // for cluster discovery, not a time-uniform one.
-        req.query.size = streaming::extraction_size(
+        // Bounds the sample the miner clusters; per-pattern sparklines come from their own exact
+        // histogram query, so the sample need not be time-uniform.
+        req.query.size = patterns::extraction_size(
             req.query.size,
             get_o2_config().log_patterns.max_logs_for_extraction,
             config::get_config().limit.query_default_limit,
         );
-
-        // Extraction deliberately does not use row-group sampling.
-        //
-        // The streaming layer splits the window into equal time slices and fetches
-        // each with its own limit, which both bounds the read (the limit stops the
-        // scan early on time-sorted files) and spreads the sample across the whole
-        // window. Row-group sampling on top of that made results non-deterministic:
-        // row-group time ranges are interpolated from file min/max, so a slice
-        // whose selected row group didn't actually overlap it returned nothing.
-        req.query.sampling_ratio = None;
 
         log::info!(
             "[PATTERNS trace_id {trace_id}] Query configuration - size: {}",
@@ -192,73 +151,43 @@ pub async fn extract_patterns(
             req.search_type = Some(config::meta::search::SearchEventType::Other);
         }
 
-        // Spawn the search task with pattern extraction enabled
-        let trace_id_clone = trace_id.clone();
-        tokio::spawn(async move {
-            streaming::process_search_stream_request(
-                trace_id_clone,
-                org_id,
-                user_id,
-                req,
-                config::meta::stream::StreamType::Logs,
-                stream_names, // Use resolved stream names from SQL
-                config::meta::sql::OrderBy::default(),
-                tracing::Span::current(),
-                tx,
-                None,      // values_ctx
-                None,      // fallback_order_by_col
-                audit_ctx, // audit_ctx - now populated for auditing
-                false,     // is_multi_stream_search
-                true,      // extract_patterns = TRUE
-            )
-            .await;
-        });
-
-        // Collect only the pattern results
-        let mut patterns_result = None;
-        let mut response_count = 0;
-
-        while let Some(result) = rx.recv().await {
-            response_count += 1;
-            log::debug!("[PATTERNS trace_id {trace_id}] Received response #{response_count}");
-
-            match result {
-                Ok(config::meta::search::StreamResponses::PatternExtractionResult { patterns }) => {
-                    log::info!("[PATTERNS trace_id {trace_id}] Received pattern extraction result",);
-                    patterns_result = Some(patterns);
-                    break; // We only need the patterns
-                }
-                Ok(_) => {
-                    // Ignore other response types (histogram, search results, etc.)
-                    continue;
-                }
-                Err(e) => {
-                    log::error!(
-                        "[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}",
-                    );
-                    return map_error_to_http_response(&e, Some(trace_id.clone()));
-                }
+        match patterns::extract(trace_id, org_id, user_id, req, &stream_names).await {
+            Ok(Some(patterns)) => {
+                with_audit_trace(MetaHttpResponse::json(patterns), trace_id.clone())
             }
-        }
-
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Channel closed after {response_count} responses"
-        );
-
-        if let Some(patterns) = patterns_result {
-            log::info!("[PATTERNS trace_id {trace_id}] Successfully extracted patterns",);
-            MetaHttpResponse::json(patterns)
-        } else {
-            log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted",);
-            MetaHttpResponse::json(serde_json::json!({
-                "patterns": [],
-                "statistics": {
-                    "total_logs_analyzed": 0,
-                    "total_patterns_found": 0,
-                    "coverage_percentage": 0.0,
-                    "extraction_time_ms": 0
+            Ok(None) => {
+                log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted");
+                let empty = MetaHttpResponse::json(serde_json::json!({
+                    "patterns": [],
+                    "statistics": {
+                        "total_logs_analyzed": 0,
+                        "total_patterns_found": 0,
+                        "coverage_percentage": 0.0,
+                        "extraction_time_ms": 0
+                    }
+                }));
+                with_audit_trace(empty, trace_id.clone())
+            }
+            Err(e) => {
+                log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
+                // The audit middleware skips failures other than 403, so record this one here.
+                let code = e.http_status();
+                if code != axum::http::StatusCode::FORBIDDEN.as_u16() {
+                    audit::report_http(
+                        user_id.clone(),
+                        org_id.clone(),
+                        trace_id.clone(),
+                        code,
+                        Some(e.to_string()),
+                        method.to_string(),
+                        uri.path().to_string(),
+                        uri.query().unwrap_or("").to_string(),
+                        String::from_utf8_lossy(&body).to_string(),
+                    )
+                    .await;
                 }
-            }))
+                map_error_to_http_response(&e, Some(trace_id.clone()))
+            }
         }
     }
 
@@ -269,9 +198,18 @@ pub async fn extract_patterns(
         drop(method);
         drop(uri);
         drop(body);
-        drop(user_id);
+        drop(user_email);
         MetaHttpResponse::forbidden("Pattern extraction is an enterprise feature")
     }
+}
+
+/// Tags a successful extraction with its trace, so its audit record links to the search.
+#[cfg(feature = "enterprise")]
+fn with_audit_trace(mut response: Response, trace_id: String) -> Response {
+    response
+        .extensions_mut()
+        .insert(crate::common::meta::http::AuditTraceId(trace_id));
+    response
 }
 
 #[cfg(test)]

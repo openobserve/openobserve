@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use axum::{
     body::Body,
@@ -21,20 +21,14 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use axum_extra::extract::cookie::{Cookie, SameSite};
 #[cfg(feature = "cloud")]
 use common::meta::user::UserList;
-use config::{
-    Config, get_config,
-    meta::user::UserRole,
-    utils::{base64, json},
-};
+use config::{get_config, meta::user::UserRole};
 use openobserve_api_common::{auth::validator::AuthError, extractors::Headers};
 use openobserve_core::{
     auth::{UserEmail, generate_presigned_url, is_valid_email},
     users,
 };
-use serde::Serialize;
 #[cfg(feature = "enterprise")]
 use utoipa::ToSchema;
 #[cfg(feature = "enterprise")]
@@ -58,14 +52,15 @@ use crate::{
         self,
         http::HttpResponse as MetaHttpResponse,
         user::{
-            AuthTokens, PostUserRequest, RolesResponse, SignInResponse, SignInUser, UpdateUser,
-            UserOrgRole, UserRequest, UserRoleRequest, UserUpdateMode, get_roles,
+            PostUserRequest, RolesResponse, SignInResponse, SignInUser, UpdateUser, UserOrgRole,
+            UserRequest, UserRoleRequest, UserUpdateMode, get_roles,
         },
     },
     request::{BulkDeleteRequest, BulkDeleteResponse},
 };
 
 pub mod service_accounts;
+pub mod session;
 
 const CLOUD_ADD_MEMBER_REFUSED: &str =
     "On OpenObserve Cloud, add members with an invitation: POST /api/{org}/invites";
@@ -76,7 +71,7 @@ const CLOUD_ADD_MEMBER_REFUSED: &str =
 /// someone who can read the escalation level and the remaining seconds can derive the thresholds
 /// behind them and pace attempts to stay underneath.
 #[cfg(feature = "enterprise")]
-#[derive(Serialize, ToSchema)]
+#[derive(serde::Serialize, ToSchema)]
 pub struct UserDetailsResponse {
     #[serde(flatten)]
     pub user: UserResponse,
@@ -118,6 +113,8 @@ config::any_of_schema!(SaveUserAnswer, SaveUserVariants);
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all users",
             "category": "users",
             "summary_fields": ["email", "role", "first_name", "last_name"]
@@ -198,7 +195,7 @@ pub async fn list(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get a user's details and lockout state", "category": "users"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get a user's details and lockout state", "category": "users"}))
     )
 )]
 pub async fn get(
@@ -292,24 +289,11 @@ pub async fn save(
         return MetaHttpResponse::forbidden(CLOUD_ADD_MEMBER_REFUSED);
     }
     let initiator_id = user_email.user_id;
+    let sso = user.signs_in_with_sso;
     let mut user = UserRequest::from(&user);
     user.email = user.email.trim().to_lowercase();
 
-    let bad_req_msg = if let Some(msg) = validate_org_id(&org_id) {
-        Some(msg.to_string())
-    } else if let Err(msg) = db::password_policy::validate_password(&user.password).await {
-        Some(msg)
-    } else if user.role.base_role == UserRole::Root {
-        Some("Not allowed".to_string())
-    } else if user.role.base_role == UserRole::SreAgent {
-        Some("SRE Agent role cannot be assigned via API".to_string())
-    } else if !is_valid_email(user.email.as_str()) {
-        Some("Invalid Email address".to_string())
-    } else {
-        None
-    };
-
-    if let Some(msg) = bad_req_msg {
+    if let Some(msg) = create_refusal(&org_id, &user, sso, sso_set_up()).await {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .header(header::CONTENT_TYPE, "application/json")
@@ -502,27 +486,6 @@ pub async fn add_user_to_org(
     }
 }
 
-fn _prepare_cookie<'a, T: Serialize + ?Sized, E: Into<time::OffsetDateTime>>(
-    conf: &Arc<Config>,
-    cookie_name: &'a str,
-    token_struct: &T,
-    cookie_expiry: E,
-) -> Cookie<'a> {
-    let tokens = json::to_string(token_struct).unwrap();
-    let tokens = base64::encode(&tokens);
-    let mut auth_cookie = Cookie::new(cookie_name, tokens);
-    auth_cookie.set_expires(cookie_expiry.into());
-    auth_cookie.set_http_only(true);
-    auth_cookie.set_secure(conf.auth.cookie_secure_only);
-    auth_cookie.set_path("/");
-    if conf.auth.cookie_same_site_lax {
-        auth_cookie.set_same_site(SameSite::Lax);
-    } else {
-        auth_cookie.set_same_site(SameSite::None);
-    }
-    auth_cookie
-}
-
 /// RemoveUserFromOrganization
 #[utoipa::path(
     delete,
@@ -687,7 +650,7 @@ context_path = "/auth",
     )
 )]
 pub async fn authentication(
-    #[cfg(feature = "enterprise")] headers: HeaderMap,
+    headers: HeaderMap,
     #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
     #[cfg(feature = "enterprise")] Query(_query): Query<HashMap<String, String>>,
     auth: Option<axum::Json<SignInUser>>,
@@ -705,7 +668,7 @@ pub async fn authentication(
             .unwrap();
     }
 
-    // Until decoding the token or body, we can not know the the user_email
+    // Until decoding the token or body, we can not know the user_email
     #[cfg(feature = "enterprise")]
     let mut audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
@@ -778,60 +741,50 @@ pub async fn authentication(
             return unauthorized_error(resp);
         }
     }
-    match openobserve_api_common::auth::validator::validate_user(&auth.name, &auth.password).await {
-        Ok(v) => {
-            if v.is_valid {
-                resp.status = true;
-            } else {
+    let user_email =
+        match openobserve_api_common::auth::validator::validate_user(&auth.name, &auth.password)
+            .await
+        {
+            Ok(v) => {
+                if v.is_valid {
+                    resp.status = true;
+                    v.user_email
+                } else {
+                    #[cfg(feature = "enterprise")]
+                    audit_unauthorized_error(audit_message).await;
+                    return unauthorized_error(resp);
+                }
+            }
+            Err(AuthError::Locked { retry_after_secs }) => {
+                #[cfg(feature = "enterprise")]
+                audit_locked_error(audit_message).await;
+                return locked_error(resp, retry_after_secs);
+            }
+            Err(_e) => {
                 #[cfg(feature = "enterprise")]
                 audit_unauthorized_error(audit_message).await;
                 return unauthorized_error(resp);
             }
-        }
-        Err(AuthError::Locked { retry_after_secs }) => {
-            #[cfg(feature = "enterprise")]
-            audit_locked_error(audit_message).await;
-            return locked_error(resp, retry_after_secs);
-        }
-        Err(_e) => {
-            #[cfg(feature = "enterprise")]
-            audit_unauthorized_error(audit_message).await;
-            return unauthorized_error(resp);
-        }
-    };
+        };
     if resp.status {
-        let cfg = get_config();
-
         #[cfg(feature = "enterprise")]
         {
             resp.password_rotation_warning = password_rotation::warning_days(&auth.name).await;
         }
 
-        let access_token = format!(
-            "Basic {}",
-            base64::encode(&format!("{}:{}", auth.name, auth.password))
-        );
-        let tokens = json::to_string(&AuthTokens {
-            access_token,
-            refresh_token: "".to_string(),
-            login_id: None,
-        })
-        .unwrap();
-
-        let tokens = base64::encode(&tokens);
-        let mut auth_cookie = Cookie::new("auth_tokens", tokens);
-        auth_cookie.set_expires(
-            time::OffsetDateTime::now_utc()
-                + time::Duration::seconds(db::password_policy::cookie_max_age_secs().await),
-        );
-        auth_cookie.set_http_only(true);
-        auth_cookie.set_secure(cfg.auth.cookie_secure_only);
-        auth_cookie.set_path("/");
-        if cfg.auth.cookie_same_site_lax {
-            auth_cookie.set_same_site(SameSite::Lax);
-        } else {
-            auth_cookie.set_same_site(SameSite::None);
-        }
+        let Some(auth_cookie) = session::sign_in(
+            &headers,
+            &user_email,
+            session::Credential::Password(&auth.password),
+            config::utils::time::now_micros(),
+            session::cookie_expiry().await,
+        )
+        .await
+        else {
+            #[cfg(feature = "enterprise")]
+            audit_unauthorized_error(audit_message).await;
+            return unauthorized_error(resp);
+        };
         // audit the successful login
         #[cfg(feature = "enterprise")]
         audit(audit_message).await;
@@ -1099,7 +1052,7 @@ pub async fn get_auth(
                     Ok(v) => {
                         if v.is_valid {
                             resp.status = true;
-                            (name, password)
+                            (v.user_email, password)
                         } else {
                             audit_login_failure(
                                 audit_message,
@@ -1143,9 +1096,20 @@ pub async fn get_auth(
                 "email": name,
                 "name": name,
             });
-            let Some(expiry) =
-                time::OffsetDateTime::now_utc().checked_add(time::Duration::seconds(expires_in))
-            else {
+            let credential = match request_time {
+                Some(request_time) => {
+                    session::Credential::Link(&password, request_time, expires_in)
+                }
+                None => session::Credential::Password(&password),
+            };
+            let auth_cookie = match session::link_session_expiry(req_ts, expires_in) {
+                Some(session_expiry) => {
+                    session::sign_in(&headers, &name, credential, now_micros(), session_expiry)
+                        .await
+                }
+                None => None,
+            };
+            let Some(auth_cookie) = auth_cookie else {
                 audit_login_failure(
                     audit_message,
                     LoginFailure::InvalidLoginLink,
@@ -1154,43 +1118,13 @@ pub async fn get_auth(
                 .await;
                 return unauthorized_error(resp);
             };
-            let cookie_name = "auth_tokens";
-            let auth_cookie = if req_ts == 0 {
-                let access_token =
-                    format!("Basic {}", base64::encode(&format!("{name}:{password}")));
-                let tokens = AuthTokens {
-                    access_token,
-                    refresh_token: "".to_string(),
-                    login_id: None,
-                };
-
-                log::debug!("Setting cookie for user: {name} - {cookie_name}");
-                _prepare_cookie(&cfg, cookie_name, &tokens, expiry)
-            } else {
-                let cookie_name = "auth_ext";
-                let auth_ext = format!(
-                    "{} {}",
-                    cookie_name,
-                    base64::encode(&format!("{name}:{password}"))
-                );
-
-                let tokens = AuthTokensExt {
-                    auth_ext,
-                    refresh_token: "".to_string(),
-                    request_time: req_ts,
-                    expires_in,
-                };
-
-                log::debug!("Setting cookie for user: {name} - {cookie_name}");
-                _prepare_cookie(&cfg, cookie_name, &tokens, expiry)
-            };
 
             let url = format!(
                 "{}{}/web/cb#id_token={}.{}",
                 cfg.common.web_url,
                 cfg.common.base_uri,
                 ID_TOKEN_HEADER,
-                base64::encode(&id_token.to_string())
+                config::utils::base64::encode(&id_token.to_string())
             );
             audit_message._timestamp = chrono::Utc::now().timestamp_micros();
             audit(audit_message).await;
@@ -1305,6 +1239,55 @@ async fn audit_unauthorized_error(audit_message: AuditMessage) {
     .await;
 }
 
+/// Why a new user is refused before any write: a Native user's password meets the instance
+/// policy, an SSO account needs SSO set up and no password.
+async fn create_refusal(
+    org_id: &str,
+    user: &UserRequest,
+    sso: bool,
+    sso_set_up: bool,
+) -> Option<String> {
+    if let Some(msg) = validate_org_id(org_id) {
+        Some(msg.to_string())
+    } else if let Some(msg) = sso_account_refusal(sso, &user.role.base_role, sso_set_up) {
+        Some(msg.to_string())
+    } else if !sso && let Err(msg) = db::password_policy::validate_password(&user.password).await {
+        Some(msg)
+    } else if user.role.base_role == UserRole::Root {
+        Some("Not allowed".to_string())
+    } else if user.role.base_role == UserRole::SreAgent {
+        Some("SRE Agent role cannot be assigned via API".to_string())
+    } else if !is_valid_email(user.email.as_str()) {
+        Some("Invalid Email address".to_string())
+    } else {
+        None
+    }
+}
+
+/// An account that signs in with SSO needs SSO set up, and is never root or a service account.
+fn sso_account_refusal(sso: bool, role: &UserRole, sso_set_up: bool) -> Option<&'static str> {
+    if !sso {
+        None
+    } else if !sso_set_up {
+        Some("Signing in with SSO needs SSO to be set up")
+    } else if matches!(role, UserRole::Root | UserRole::ServiceAccount) {
+        Some("Root and service accounts cannot sign in with SSO")
+    } else {
+        None
+    }
+}
+
+fn sso_set_up() -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        o2_dex::config::get_config().dex_enabled
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        false
+    }
+}
+
 #[cfg(feature = "enterprise")]
 async fn audit_locked_error(audit_message: AuditMessage) {
     audit_login_failure(
@@ -1400,10 +1383,19 @@ pub async fn decline_invitation(
                             .unwrap();
                     }
                 };
+                let name = format!("{} {}", db_user.first_name, db_user.last_name);
+                // The request already passed the binding check in `token_validator`.
+                let via = jwt::SignInConnector {
+                    subject: None,
+                    entry: None,
+                };
                 let _ = jwt::check_and_add_to_org(
                     user_id,
-                    &format!("{} {}", db_user.first_name, db_user.last_name),
+                    &name,
                     Default::default(),
+                    Some(db_user),
+                    &via,
+                    None,
                 )
                 .await;
             }
@@ -1420,13 +1412,7 @@ pub async fn decline_invitation(
                 .unwrap()
         }
 
-        Err(err) => Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_string(&serde_json::json!({"message": err.to_string()})).unwrap(),
-            ))
-            .unwrap(),
+        Err(err) => organization::invite_error_response(&err),
     }
 }
 
@@ -1553,6 +1539,37 @@ pub async fn list_invitations(Headers(_user_email): Headers<UserEmail>) -> Respo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_native_user_meets_the_password_policy_and_an_sso_account_needs_sso() {
+        let weak = db::password_policy::validate_password("short")
+            .await
+            .expect_err("the policy refuses a short password");
+        let user = |password: &str, role| UserRequest {
+            email: "new@example.com".into(),
+            first_name: String::new(),
+            last_name: String::new(),
+            password: password.into(),
+            role: UserOrgRole {
+                base_role: role,
+                custom_role: None,
+            },
+            is_external: false,
+            token: None,
+        };
+        #[rustfmt::skip]
+        let cases = [
+            ("a weak Native password", "short", false, UserRole::Admin, false, Some(weak.as_str())),
+            ("a strong Native password", "Complexpass#123456", false, UserRole::Admin, false, None),
+            ("SSO, no password", "", true, UserRole::Editor, true, None),
+            ("SSO before SSO is set up", "", true, UserRole::Admin, false, Some("Signing in with SSO needs SSO to be set up")),
+            ("SSO for a service account", "", true, UserRole::ServiceAccount, true, Some("Root and service accounts cannot sign in with SSO")),
+        ];
+        for (name, password, sso, role, set_up, want) in cases {
+            let got = create_refusal("default", &user(password, role), sso, set_up).await;
+            assert_eq!(got.as_deref(), want, "{name}");
+        }
+    }
 
     #[cfg(feature = "cloud")]
     fn caller() -> Headers<UserEmail> {

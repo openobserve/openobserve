@@ -33,6 +33,9 @@ import { MAX_FLOATING_CHATS } from "./windows";
 
 export const RECALL_CAP = 10;
 
+/** How many @ menu picks its Recent group keeps. */
+export const RECENT_MENTIONS_CAP = 3;
+
 /** How often a live tab refreshes its marker, so a copied marker can be told from one a crash left behind. */
 export const TAB_HEARTBEAT_MS = 5_000;
 
@@ -57,6 +60,7 @@ const LEGACY_RECALL = (k: string) => `ai-chat-query-history:${k}`;
 
 const LOCAL_KEYS = {
   recall: (k: string) => `o2.assistant.recall:${k}`,
+  mentions: (k: string) => `o2.assistant.mentions:${k}`,
   sidebar: (k: string) => `o2.assistant.sidebar:${k}`,
   home: (k: string) => `o2.assistant.home:${k}`,
   hints: (k: string) => `o2.assistant.hints:${k}`,
@@ -68,6 +72,7 @@ const LOCAL_KEYS = {
   keptOnSignOut: (userHash: string) => `o2.assistant.keptOnSignOut:${userHash}`,
   historyKeys: (userHash: string) => `o2.assistant.historyKeys:${userHash}`,
   annotations: (k: string) => `o2.assistant.annotations:${k}`,
+  approvalDetails: (k: string) => `o2.assistant.approvalDetails:${k}`,
 };
 
 // The chats whose votes, "Opened" lines, asked windows and approval records a browser keeps; the oldest go first.
@@ -81,6 +86,7 @@ const OUTCOME_STATES: ReadonlySet<unknown> = new Set<ApprovalOutcome["state"]>([
   "done",
   "partial",
   "failed",
+  "skipped",
   "declined",
   "new_chat",
   "stopped",
@@ -117,6 +123,7 @@ const SESSION_KEYS = {
   windows: (k: string) => `o2.assistant.windows:${k}`,
   historyFilter: (k: string) => `o2.assistant.historyFilter:${k}`,
   tab: (k: string) => `o2.assistant.tab:${k}`,
+  walkthrough: (k: string) => `o2.assistant.walkthrough:${k}`,
 };
 
 // One restore per user+org per page load, so a later "New chat" is never undone by it (constraint 19).
@@ -185,6 +192,29 @@ export function pushRecall(userOrgKey: string, entry: RecallEntry): void {
 export function removeRecall(userOrgKey: string): void {
   removeKey("local", LOCAL_KEYS.recall(userOrgKey));
   removeKey("local", LEGACY_RECALL(userOrgKey));
+}
+
+/** The newest @ menu picks first; anything stored that is not a named chip is dropped. */
+export function readRecentMentions(userOrgKey: string): ContextChip[] {
+  const stored = readJson<unknown>("local", LOCAL_KEYS.mentions(userOrgKey));
+  if (!Array.isArray(stored)) return [];
+  return stored
+    .filter((item): item is ContextChip => isChip(item) && typeof item.label === "string")
+    .slice(0, RECENT_MENTIONS_CAP);
+}
+
+/** Re-reads, puts the pick first once and caps, so two tabs never drop each other's picks. */
+export function pushRecentMention(userOrgKey: string, chip: ContextChip): void {
+  const rest = readRecentMentions(userOrgKey).filter((held) => held.id !== chip.id);
+  writeJson(
+    "local",
+    LOCAL_KEYS.mentions(userOrgKey),
+    [chip, ...rest].slice(0, RECENT_MENTIONS_CAP),
+  );
+}
+
+export function removeRecentMentions(userOrgKey: string): void {
+  removeKey("local", LOCAL_KEYS.mentions(userOrgKey));
 }
 
 /** The kept annotations of one chat; anything stored that is not a vote, an "Opened" time or a window is dropped. */
@@ -307,6 +337,15 @@ export function writeVoiceOptIn(userOrgKey: string, on: boolean): void {
   writeJson("local", LOCAL_KEYS.voice(userOrgKey), on);
 }
 
+/** Whether approval cards open Details: the reader's last choice, closed until they first open it. */
+export function readApprovalDetailsOpen(userOrgKey: string): boolean {
+  return readJson<boolean>("local", LOCAL_KEYS.approvalDetails(userOrgKey)) === true;
+}
+
+export function writeApprovalDetailsOpen(userOrgKey: string, open: boolean): void {
+  writeJson("local", LOCAL_KEYS.approvalDetails(userOrgKey), open);
+}
+
 export function isImportDismissed(userOrgKey: string): boolean {
   return readRaw("local", LOCAL_KEYS.importDismissed(userOrgKey)) === "1";
 }
@@ -423,6 +462,26 @@ export function readHistoryFilter(userOrgKey: string): HistoryFilter | null {
 
 export function writeHistoryFilter(userOrgKey: string, filter: HistoryFilter): void {
   writeJson("session", SESSION_KEYS.historyFilter(userOrgKey), filter);
+}
+
+/** The answer whose walkthrough pane this tab has open, if any. */
+export function readWalkthrough(userOrgKey: string): { sid: Sid; turnId: string } | null {
+  const stored = readJson<{ sid?: unknown; turnId?: unknown }>(
+    "session",
+    SESSION_KEYS.walkthrough(userOrgKey),
+  );
+  return typeof stored?.sid === "string" && typeof stored.turnId === "string"
+    ? { sid: stored.sid as Sid, turnId: stored.turnId }
+    : null;
+}
+
+export function writeWalkthrough(
+  userOrgKey: string,
+  open: { sid: Sid; turnId: string } | null,
+): void {
+  const key = SESSION_KEYS.walkthrough(userOrgKey);
+  if (!open) return removeKey("session", key);
+  writeJson("session", key, open);
 }
 
 /** Every `o2.assistant.*` sessionStorage key of this user+org, drafts included (sign-out, SH-03 AC 8). */
@@ -559,6 +618,9 @@ function keptOutcome(value: any): ApprovalOutcome | null {
     ...(isNumber(value.httpStatus) && { httpStatus: value.httpStatus }),
     ...(typeof value.by === "string" && { by: value.by.slice(0, 200) }),
     ...(typeof value.reason === "string" && value.reason && { reason: value.reason.slice(0, 500) }),
+    ...((value.skipCode === "changed_since" || value.skipCode === "recheck_failed") && {
+      skipCode: value.skipCode,
+    }),
   };
 }
 
@@ -581,7 +643,7 @@ function keptDecision(value: any): ApprovalDecision | null {
 function keptResult(value: any): ApprovalResult | null {
   const status = value?.status;
   if (
-    (status !== "done" && status !== "partial" && status !== "failed") ||
+    (status !== "done" && status !== "partial" && status !== "failed" && status !== "skipped") ||
     !isNumber(value.resolvedAt)
   )
     return null;
@@ -593,9 +655,9 @@ function keptResult(value: any): ApprovalResult | null {
             {
               type: item.type.slice(0, 40),
               name: item.name.slice(0, 200),
-              status: item.status === "done" ? "done" : "failed",
+              status: item.status === "done" || item.status === "skipped" ? item.status : "failed",
               ...(typeof item.id === "string" && { id: item.id.slice(0, 200) }),
-              ...(typeof item.code === "string" && { code: item.code.slice(0, 10) }),
+              ...(typeof item.code === "string" && { code: item.code.slice(0, 40) }),
               ...(typeof item.ledgerId === "string" &&
                 item.undoable === true && {
                   undoable: true,

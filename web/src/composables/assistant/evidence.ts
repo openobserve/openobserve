@@ -22,9 +22,17 @@ import {
   streamTypeOf,
 } from "@/utils/assistant/explorerRoutes";
 
+import { raw } from "@/types/i18n";
+import { redactText } from "@/utils/assistant/prompts/redact";
+import { maskSignedParams } from "@/utils/assistant/resultPreview";
+import { gt } from "@/types/i18n";
+import { parseSearchError } from "@/utils/query/searchError";
+
 import type { QueryRef } from "./actions/types";
+import { approvalFailureText } from "./approvalRefusal";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
+import { isVendorLabel } from "./vendorTools";
 
 /** A typed query from a `query` frame or a tool result's `query`; times are epoch ms. */
 export interface QueryBlockData {
@@ -80,6 +88,11 @@ export interface FooterUsage {
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
 export interface StepResult {
   hits?: Record<string, string>[];
+  /** A listing tool's first rows, in the column order its preview names. */
+  items?: Record<string, string>[];
+  columns?: string[];
+  /** An object read's scalar fields, in order. */
+  fields?: [string, string][];
   total?: number;
   took?: number;
   scannedBytes?: number;
@@ -111,9 +124,17 @@ export type StepKind =
   | "create"
   | "update"
   | "delete"
+  | "delete_request"
   | "tool";
 
-export type StepStateName = "running" | "done" | "failed" | "interrupted";
+/** `waiting`: a queued delete whose card nobody has decided yet. */
+export type StepStateName = "running" | "done" | "failed" | "interrupted" | "waiting";
+
+/** The chat an answer sits in: a later turn may decide or withdraw its delete card. */
+export interface StepChat {
+  messages: readonly ChatMessage[];
+  live: boolean;
+}
 
 /** One trail row's facts; the component composes the sentence from them. */
 export interface StepFacts {
@@ -131,11 +152,23 @@ export interface StepFacts {
   tookMs: number | null;
   /** The tool's own failure message, bounded; shown as text, never as HTML. */
   error: string | null;
+  /** The failure's own sentence for the row's title; `error` keeps the whole body for the open row. */
+  errorLine: string | null;
   suggestion: string | null;
   result: StepResult | null;
   command: string | null;
   /** An `update_memory` call's own one-line outcome, which the trail shows as is. */
   memory?: MemoryLine | null;
+  /** The resource a read or write named, as the reducer routed it; null when it named none. */
+  link: NavigationAction | null;
+  /** The folder a listing step was scoped to. */
+  folder?: string;
+}
+
+/** One row of an answer's trail: its first step and the steps folded under it. */
+export interface TrailGroup {
+  step: StepFacts;
+  folded: StepFacts[];
 }
 
 /** A fence of the answer as a runnable query. */
@@ -150,6 +183,8 @@ export const MAX_HIT_ROWS = 10;
 export const MAX_RESULT_ROWS = 50;
 
 const MAX_HIT_COLUMNS = 20;
+
+const MAX_PREVIEW_FIELDS = 12;
 
 const MAX_CELL_CHARS = 500;
 
@@ -166,6 +201,9 @@ const QUERY_KINDS: ReadonlySet<StepKind> = new Set(["query", "promql", "traces"]
 const POLICY_CODES: ReadonlySet<string> = new Set(["permission_denied_tool", "data_level_blocked"]);
 
 const CLI_TOOL = /command|cli|shell|kubectl|exec/i;
+
+// o2-ai words a failed call as "Error {status}: {body}", the body often the server's JSON error.
+const HTTP_ERROR = /^Error (\d{3}):\s*([\s\S]*)$/;
 
 const STREAM_CHIPS: ReadonlySet<string> = new Set([
   "stream",
@@ -223,6 +261,13 @@ export function boundedResult(raw: unknown): StepResult | undefined {
   const source = raw as Record<string, unknown>;
   const out: StepResult = {};
   if (Array.isArray(source.hits)) out.hits = source.hits.slice(0, MAX_HIT_ROWS).map(boundedRow);
+  if (Array.isArray(source.items)) out.items = source.items.slice(0, MAX_HIT_ROWS).map(boundedRow);
+  if (Array.isArray(source.columns))
+    out.columns = source.columns
+      .filter((column): column is string => typeof column === "string")
+      .slice(0, MAX_HIT_COLUMNS)
+      .map((column) => column.slice(0, 100));
+  if (Array.isArray(source.fields)) out.fields = boundedFields(source.fields);
   const total = finite(source.total);
   if (total !== null) out.total = total;
   const took = finite(source.took);
@@ -240,6 +285,17 @@ export function boundedResult(raw: unknown): StepResult | undefined {
   if (exit !== null) out.exitCode = exit;
   if (source.truncated === true || (stdout?.length ?? 0) > MAX_OUTPUT_CHARS) out.truncated = true;
   return Object.keys(out).length ? out : undefined;
+}
+
+// Each field is a `[name, value]` pair; anything else on the wire is dropped.
+function boundedFields(raw: unknown[]): [string, string][] {
+  return raw
+    .filter(
+      (pair): pair is [string, unknown] =>
+        Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string",
+    )
+    .slice(0, MAX_PREVIEW_FIELDS)
+    .map(([key, value]) => [key.slice(0, 100), cellText(value)]);
 }
 
 /** One result row as display strings, at most 20 columns of 500 characters. */
@@ -394,8 +450,12 @@ export function footerUsage(raw: unknown): FooterUsage | undefined {
 }
 
 /** The answer's steps in order; a policy refusal renders as its notice, not as a row. */
-export function stepsOf(message: ChatMessage | null | undefined, org: string): StepFacts[] {
-  return stepsOfBlocks(message?.contentBlocks ?? [], org);
+export function stepsOf(
+  message: ChatMessage | null | undefined,
+  org: string,
+  chat?: StepChat,
+): StepFacts[] {
+  return stepsOfBlocks(message?.contentBlocks ?? [], org, chat);
 }
 
 /** How many steps an answer took, counted as the rows its trail opens to. */
@@ -403,15 +463,22 @@ export function answerStepCount(blocks: ContentBlock[] | null | undefined): numb
   return trailRowCount(stepsOfBlocks(blocks ?? [], ""));
 }
 
-function stepsOfBlocks(all: ContentBlock[], org: string): StepFacts[] {
-  const blocks = all.filter(
-    (block) =>
-      block.type === "tool_call" &&
-      !!block.tool &&
-      !block.pendingConfirmation &&
-      !POLICY_CODES.has(block.errorType ?? ""),
+/** A block that is one row of the steps trail; a held or policy-refused call is not. */
+export function isStepBlock(block: ContentBlock): boolean {
+  return (
+    block.type === "tool_call" &&
+    !!block.tool &&
+    !block.pendingConfirmation &&
+    !POLICY_CODES.has(block.errorType ?? "")
   );
-  return blocks.map((block, index) => stepFacts(block, index + 1, org));
+}
+
+function stepsOfBlocks(all: ContentBlock[], org: string, chat?: StepChat): StepFacts[] {
+  const blocks = all.filter(isStepBlock);
+  const decisions = chat ? chat.messages.flatMap((message) => message.contentBlocks ?? []) : all;
+  return blocks.map((block, index) =>
+    withDeleteDecision(stepFacts(block, index + 1, org), all, decisions, chat?.live ?? false),
+  );
 }
 
 /** Only a live step is running; a stored one without its result never reads as done. */
@@ -441,10 +508,29 @@ export function queryCount(steps: StepFacts[]): number {
   return steps.filter((step) => QUERY_KINDS.has(step.kind) && step.state === "done").length;
 }
 
-/** Rows the finished trail shows: every step, with two or more read schemas folded into one; the live status counts the same. */
+/** Rows the finished trail shows, as `trailGroups` folds them; the live status counts the same. */
 export function trailRowCount(steps: StepFacts[]): number {
-  const schemas = steps.filter((step) => step.kind === "schema" && step.state === "done").length;
-  return steps.length - Math.max(0, schemas - 1);
+  return trailGroups(steps).length;
+}
+
+/** The trail's rows for every view: read schemas fold into the first, and a run of identical finished non-query steps into its first. */
+export function trailGroups(steps: StepFacts[]): TrailGroup[] {
+  const schemas = steps.filter((step) => step.kind === "schema" && step.state === "done");
+  const out: TrailGroup[] = [];
+  let lastKey: string | null = null;
+  for (const step of steps) {
+    if (schemas.length > 1 && schemas.includes(step)) {
+      if (step === schemas[0]) out.push({ step, folded: schemas.slice(1) });
+      lastKey = null;
+      continue;
+    }
+    // Each query stays its own row, so "N queries" counts the rows it opens to.
+    const key = step.state === "done" && !QUERY_KINDS.has(step.kind) ? sameStepKey(step) : null;
+    if (key !== null && key === lastKey) out.at(-1)!.folded.push(step);
+    else out.push({ step, folded: [] });
+    lastKey = key;
+  }
+  return out;
 }
 
 /** Every query of the answer ran and reported zero rows; a policy-denied call or an unknown count is never empty (PO A26). */
@@ -589,6 +675,24 @@ export function turnAnnotationKey(turnId: string, what: "window"): string {
   return `turn:${turnId}:${what}`;
 }
 
+// Everything a row shows of a finished step but its timing; equal keys read as the same row.
+function sameStepKey(step: StepFacts): string {
+  const { tool, kind, target, query, range, rows, count, result, command, memory, folder } = step;
+  return JSON.stringify([
+    tool,
+    kind,
+    target,
+    query?.text,
+    range,
+    rows,
+    count,
+    result,
+    command,
+    memory,
+    folder,
+  ]);
+}
+
 function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
   const tool = block.tool ?? "";
   const args = {
@@ -619,12 +723,74 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     rows,
     count: QUERY_KINDS.has(kind) ? null : summaryCount,
     tookMs: (summaryRecord ? finite(summaryRecord.took) : null) ?? result?.took ?? null,
-    error: failed ? bounded(block.resultMessage) : null,
-    suggestion: failed ? bounded(block.suggestion) : null,
+    error: failed ? redactedText(block.resultMessage) : null,
+    errorLine: failed ? redactedText(errorLineOf(block.resultMessage)) : null,
+    suggestion: failed ? redactedText(block.suggestion) : null,
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
     memory: tool === "update_memory" && !failed ? memoryLine(block.resultMessage) : null,
+    link:
+      block.navigationAction?.action === "navigate_direct" && isFirstPartyTool(tool)
+        ? block.navigationAction
+        : null,
+    ...(folderOf(args) && { folder: folderOf(args) }),
   };
+}
+
+// A queued delete deleted nothing yet: its row follows the decision on the card that holds it.
+// o2-ai sends no card for a stopped, errored or refused turn, so a finished turn without one deleted nothing.
+function withDeleteDecision(
+  step: StepFacts,
+  own: ContentBlock[],
+  decisions: ContentBlock[],
+  live: boolean,
+): StepFacts {
+  if (step.kind !== "delete_request" || step.state === "running" || step.state === "failed")
+    return step;
+  const card = deleteCard(step, own);
+  const resolved = card
+    ? latestResolution(decisions, (entry) => entry.id === card.id)
+    : latestResolution(own, (entry) => !!entry.items?.some((item) => item.name === step.target));
+  if (!resolved) {
+    if (card?.recorded)
+      return { ...step, state: card.recorded.status === "approved" ? "done" : "interrupted" };
+    const pending = card ? !card.noDecision : live && step.state === "done";
+    return { ...step, state: pending ? "waiting" : "interrupted" };
+  }
+  const item = resolved.items?.find((entry) => entry.name === step.target);
+  const status =
+    !resolved.approved || resolved.outcome === "denied"
+      ? "skipped"
+      : (item?.status ?? (resolved.outcome === "failed" ? "failed" : "done"));
+  if (status === "done") return { ...step, state: "done" };
+  if (status === "failed") {
+    const message = item?.message ?? resolved.detail;
+    const why =
+      message || item?.code ? approvalFailureText({ code: item?.code, message }, gt) : null;
+    return { ...step, state: "failed", error: redactedText(why) };
+  }
+  return { ...step, state: "interrupted" };
+}
+
+function deleteCard(step: StepFacts, own: ContentBlock[]) {
+  const cards = own.flatMap((block) =>
+    block.type === "approval" && block.approval?.kind === "delete" ? [block.approval] : [],
+  );
+  return (
+    cards.find((candidate) => candidate.callId === step.callId) ??
+    cards.find((candidate) => candidate.targets.some((target) => target.name === step.target))
+  );
+}
+
+function latestResolution(
+  blocks: ContentBlock[],
+  ours: (resolved: NonNullable<ContentBlock["resolved"]>) => boolean,
+) {
+  let latest: NonNullable<ContentBlock["resolved"]> | null = null;
+  for (const block of blocks)
+    if (block.type === "approval_result" && block.resolved && ours(block.resolved))
+      latest = block.resolved;
+  return latest;
 }
 
 // CLI and VRL tool results carry their counts in the summary, not the response.
@@ -710,13 +876,43 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
   return { sql: query.sql, start_time: query.start_time, end_time: query.end_time };
 }
 
+// A tool's error can echo the credential it was sent, so every view reads it redacted.
+function redactedText(value: unknown): string | null {
+  const text = bounded(value);
+  return text === null ? null : maskSignedParams(redactText(text));
+}
+
+// Read before the cut, which can break the JSON; the search reader unwraps its envelope too.
+function errorLineOf(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return null;
+  const http = HTTP_ERROR.exec(text);
+  const error = http ? { response: { status: Number(http[1]), data: jsonOr(http[2]) } } : text;
+  return String(parseSearchError(error, raw(text)).message);
+}
+
+function jsonOr(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function folderOf(args: Record<string, unknown>): string | undefined {
+  return text(args.folder) ?? text(args.folder_id) ?? undefined;
+}
+
 function kindOf(tool: string, args: Record<string, unknown>): StepKind {
+  if (isVendorLabel(tool)) return "tool";
   const name = tool.replace(/^o2_/, "");
   if (/^searchsql$/i.test(name)) return "query";
   if (/promql|prometheus/i.test(name)) return "promql";
-  if (/trace/i.test(name) && /search/i.test(name)) return "traces";
+  if (/trace/i.test(name) && /search|latest/i.test(name)) return "traces";
   if (/^streamlist$/i.test(name)) return "stream_list";
   if (/^streamschema$/i.test(name)) return "schema";
+  // `o2_delete` only queues the target for an end-of-turn card; named deletes run after approval.
+  if (/^delete$/i.test(name)) return "delete_request";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";

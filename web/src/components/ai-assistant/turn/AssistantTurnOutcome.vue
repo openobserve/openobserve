@@ -159,7 +159,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="ROW_ACTION_CLASS"
           :aria-describedby="titleId"
           data-test="assistant-turn-outcome-action"
-          :data-settings="settingsHref ? '' : undefined"
         >
           {{ actionLabel }}
           <span class="sr-only">{{ t("assistant.docs.opensInNewTab") }}</span>
@@ -259,6 +258,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ actionLabel }}
           </OButton>
         </div>
+        <AssistantErrorDetails
+          v-else-if="kind === 'doneNotSaved' && error"
+          variant="popover"
+          :error="error"
+          :at="at ?? now()"
+          :is-admin="role === 'admin'"
+        />
       </div>
     </div>
   </OBanner>
@@ -287,10 +293,13 @@ export interface AssistantTurnOutcomeProps {
   manualRoute?: QueryRef;
   readonly?: boolean;
   retrySnapshotAvailable: boolean;
+  answerRunning?: boolean;
   /** When the turn ended, for Details. */
   at?: number;
   /** Answer text is visible above, so "Findings so far are kept above." is true; steps render only from WP-08. */
   partial?: boolean;
+  /** A stop another tab or login made; it reads as a stop, worded for either. */
+  elsewhere?: boolean;
   cancelUnconfirmed?: boolean;
   /** The values titles name: the org of `credits_exhausted`, the elapsed of `stream_dropped`. */
   org?: string;
@@ -386,15 +395,6 @@ const STARTS_TURN: ReadonlySet<OutcomeAction> = new Set([
 // Billing opens in a new tab so the open thread is never left.
 const BILLING_ACTIONS: ReadonlySet<OutcomeAction> = new Set(["manage_usage", "view_plans"]);
 
-/** The Settings › Assistant tab a settings action opens, per code; it opens in a new tab like billing. */
-export const SETTINGS_TABS: Readonly<Record<string, string>> = {
-  not_enabled: "access",
-  off_for_org: "access",
-  permission_denied_tool: "permissions",
-  data_level_blocked: "data",
-  agent_disabled: "access",
-};
-
 // A code the client does not know is labelled by its action, never by the unknown code's Retry.
 const ACTION_LABEL_KEYS: Partial<Record<OutcomeAction, I18nKey>> = {
   sign_in: "assistant.outcome.actions.signIn",
@@ -460,7 +460,8 @@ export function outcomeActionOf(
   opts: { role: "admin" | "member"; persistence: boolean; signedIn: boolean; gated?: boolean },
 ): OutcomeAction | null {
   if (kind === "stopped") return "continue";
-  if (kind === "doneNotSaved") return opts.persistence ? "retry_save" : null;
+  if (kind === "doneNotSaved")
+    return opts.persistence && error?.action !== "none" ? "retry_save" : null;
   if (kind === "expired") return opts.gated ? null : "ask_again";
   if (kind === "restored" || kind === "cancelledElsewhere" || !error) return null;
   // The unsent text is back in the composer, so Send is the retry.
@@ -468,6 +469,8 @@ export function outcomeActionOf(
   if (error.code === "session_expired" && opts.signedIn) return "retry";
   if (error.action === "none" || error.action === "send_again") return null;
   if (ROLE_SPLIT_KINDS[error.code] && opts.role === "member") return "ask_admin";
+  // No settings page offers these org controls any more, so an admin gets no dead button.
+  if (error.action === "open_settings" || error.action === "change_level") return null;
   return error.action;
 }
 </script>
@@ -514,8 +517,10 @@ const props = withDefaults(defineProps<AssistantTurnOutcomeProps>(), {
   steps: 0,
   manualRoute: undefined,
   readonly: false,
+  answerRunning: false,
   at: undefined,
   partial: false,
+  elsewhere: false,
   cancelUnconfirmed: false,
   org: "",
   elapsedMs: undefined,
@@ -592,6 +597,7 @@ const askKind = computed<AskAdminKind>(() => ROLE_SPLIT_KINDS[code.value ?? ""] 
 const title = computed<I18nText>(() => {
   switch (props.kind) {
     case "stopped":
+      if (props.elsewhere) return t("assistant.turn.stoppedElsewhere");
       return props.steps > 0
         ? t("assistant.turn.stoppedAfter", { n: props.steps }, props.steps)
         : t("assistant.turn.stoppedIncomplete");
@@ -659,17 +665,7 @@ const action = computed<OutcomeAction | null>(
 const billingHref = computed(() =>
   action.value && BILLING_ACTIONS.has(action.value) ? billingHrefOf(router, props.org) : null,
 );
-const settingsHref = computed(() => {
-  const tab = SETTINGS_TABS[code.value ?? ""];
-  if (!tab || (action.value !== "open_settings" && action.value !== "change_level")) return null;
-  const target = {
-    name: "assistantSettings",
-    params: { tab },
-    query: { org_identifier: props.org },
-  };
-  return router?.hasRoute("assistantSettings") ? router.resolve(target).href : null;
-});
-const newTabHref = computed(() => billingHref.value ?? settingsHref.value);
+const newTabHref = computed(() => billingHref.value);
 const newTabIcon = assistantGlyph.newTab;
 
 // Retry after `retry_after` counts down once a second; the count is never announced (`80` §2.4).
@@ -702,6 +698,7 @@ const turnLock = useTurnLock(() => props.sid ?? null);
 const disabledReason = computed<I18nText | null>(() => {
   if (turnLock.value && STARTS_TURN.has(action.value ?? "none"))
     return t(turnLockKey(turnLock.value));
+  if (action.value === "continue" && props.answerRunning) return t("assistant.composer.running");
   if (!RETRYING.has(action.value ?? "none")) return null;
   if (!props.online) return t("assistant.outcome.retryOffline");
   if (!props.retrySnapshotAvailable) return t("assistant.outcome.noSnapshot");

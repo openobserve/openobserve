@@ -31,11 +31,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         : 'border-border-default z-5000',
       obscured === 'collapsed' ? 'h-10 overflow-hidden' : 'h-[calc(var(--o-window-h,0)*1rem)]',
       obscured === 'hidden' ? 'invisible' : '',
+      resizing || mode === 'resize' ? 'ring-accent/50 ring-2' : '',
     ]"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
+    @lostpointercapture="onPointerCancel"
     @focusin="onFocusIn"
   >
     <span
@@ -43,8 +45,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="edge"
       aria-hidden="true"
       :data-resize-edge="edge"
-      :class="['absolute', EDGE_CLASSES[edge]]"
-    />
+      :class="['absolute z-10', EDGE_CLASSES[edge], EDGE_CURSORS[edge]]"
+      @pointerenter="hoverEdge(edge)"
+      @pointerleave="hoverEdge(null)"
+    >
+      <!-- The edge or corner a resize would move lights up while resizing, or after the pointer rests on it -->
+      <span
+        :class="[
+          'border-accent bg-accent pointer-events-none absolute opacity-0 transition-opacity duration-150 motion-reduce:transition-none',
+          EDGE_MARKS[edge],
+          shownEdge === edge ? 'opacity-100' : '',
+        ]"
+        :data-active="shownEdge === edge ? '' : undefined"
+        data-test="assistant-window-resize-mark"
+      />
+    </span>
     <AssistantShell
       placement="window"
       :sid="win.sid"
@@ -88,6 +103,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
     </AssistantShell>
+    <!-- Holds one cursor over the page and the window's own content until the gesture ends -->
+    <div
+      v-if="gestureKind"
+      aria-hidden="true"
+      :class="[
+        'fixed inset-0 z-20 select-none',
+        gestureKind === 'drag' ? 'cursor-default' : EDGE_CURSORS[gestureKind],
+      ]"
+      data-test="assistant-window-gesture-cover"
+    />
     <OText
       v-if="mode"
       :id="hintId"
@@ -120,16 +145,42 @@ export interface AssistantWindowProps {
 
 const RESIZE_EDGES: ResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
+// A grab a pixel outside the window must still resize, and a corner must win over its two edges.
 const EDGE_CLASSES: Record<ResizeEdge, string> = {
-  n: "inset-x-2 -top-2 h-2 cursor-ns-resize",
-  s: "inset-x-2 -bottom-2 h-2 cursor-ns-resize",
-  e: "inset-y-2 -end-2 w-2 cursor-ew-resize",
-  w: "inset-y-2 -start-2 w-2 cursor-ew-resize",
-  ne: "-end-2 -top-2 size-3 cursor-nesw-resize",
-  nw: "-start-2 -top-2 size-3 cursor-nwse-resize",
-  se: "-end-2 -bottom-2 size-3 cursor-nwse-resize",
-  sw: "-start-2 -bottom-2 size-3 cursor-nesw-resize",
+  n: "inset-x-1.5 -top-1.5 h-2",
+  s: "inset-x-1.5 -bottom-1.5 h-2",
+  e: "inset-y-1.5 -end-1.5 w-2",
+  w: "inset-y-1.5 -start-1.5 w-2",
+  ne: "-end-1.5 -top-1.5 size-3",
+  nw: "-start-1.5 -top-1.5 size-3",
+  se: "-end-1.5 -bottom-1.5 size-3",
+  sw: "-start-1.5 -bottom-1.5 size-3",
 };
+
+const EDGE_CURSORS: Record<ResizeEdge, string> = {
+  n: "cursor-ns-resize",
+  s: "cursor-ns-resize",
+  e: "cursor-ew-resize",
+  w: "cursor-ew-resize",
+  ne: "cursor-nesw-resize",
+  nw: "cursor-nwse-resize",
+  se: "cursor-nwse-resize",
+  sw: "cursor-nesw-resize",
+};
+
+const EDGE_MARKS: Record<ResizeEdge, string> = {
+  n: "inset-x-0 bottom-0.5 h-0.5",
+  s: "inset-x-0 top-0.5 h-0.5",
+  e: "inset-y-0 start-0.5 w-0.5",
+  w: "inset-y-0 end-0.5 w-0.5",
+  ne: "end-0 top-0 size-2.5 border-e-2 border-t-2 bg-transparent! rounded-se-default",
+  nw: "start-0 top-0 size-2.5 border-s-2 border-t-2 bg-transparent! rounded-ss-default",
+  se: "end-0 bottom-0 size-2.5 border-e-2 border-b-2 bg-transparent! rounded-ee-default",
+  sw: "start-0 bottom-0 size-2.5 border-s-2 border-b-2 bg-transparent! rounded-es-default",
+};
+
+/** How long the pointer rests on a resize zone before it lights up. */
+const EDGE_REST_MS = 200;
 
 const KEY_STEP_REM = 1;
 
@@ -141,6 +192,9 @@ const GRIP = "[data-test='assistant-window-grip']";
 const CONTROLS = "button, a, input, textarea, select, [role='button'], [role='menuitem']";
 
 const CHROME = "[data-assistant-chrome]";
+
+// Home's Ask box sits mid-page where a window cannot always clear it, so a window keeps off its agent, mic and Send.
+const KEEP_CLEAR = "[data-assistant-keep-clear] [data-composer-controls]";
 </script>
 
 <script setup lang="ts">
@@ -170,6 +224,8 @@ import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped } from "@/types/i18n";
 
 import AssistantShell from "./AssistantShell.vue";
+import { growFromOrigin } from "./minimiseMotion";
+import { freeSpot, remRect } from "./windowPlacement";
 
 const props = withDefaults(defineProps<AssistantWindowProps>(), {
   obscured: null,
@@ -201,8 +257,22 @@ let gesture: {
   x: number;
   y: number;
   start: WindowRect;
+  dir: 1 | -1;
 } | null = null;
 let dropTarget: DropTarget = null;
+// Pointer moves arrive faster than frames; only the latest one per frame is laid out.
+let pendingMove: PointerEvent | null = null;
+let moveFrame = 0;
+const gestureKind = ref<"drag" | ResizeEdge | null>(null);
+const resizing = computed<ResizeEdge | null>(() =>
+  gestureKind.value && gestureKind.value !== "drag" ? gestureKind.value : null,
+);
+const restingEdge = ref<ResizeEdge | null>(null);
+let restTimer: ReturnType<typeof setTimeout> | undefined;
+// A pointer resize lights its own edge; a keyboard resize grows from the far corner, so that corner lights.
+const shownEdge = computed<ResizeEdge | null>(
+  () => resizing.value ?? (mode.value === "resize" ? "se" : restingEdge.value),
+);
 
 const titleText = computed(() =>
   String(store.state.sessions[props.win.sid]?.title ?? t("assistant.thread.newChatTitle")),
@@ -239,8 +309,20 @@ function direction(): 1 | -1 {
   return getComputedStyle(root.value ?? document.documentElement).direction === "rtl" ? -1 : 1;
 }
 
+function hoverEdge(edge: ResizeEdge | null): void {
+  clearTimeout(restTimer);
+  if (!edge) {
+    restingEdge.value = null;
+    return;
+  }
+  restTimer = setTimeout(() => (restingEdge.value = edge), EDGE_REST_MS);
+}
+
 function startGesture(kind: "drag" | ResizeEdge, id: number, x: number, y: number): void {
-  gesture = { kind, pointerId: id, x, y, start: rect.value };
+  gesture = { kind, pointerId: id, x, y, start: rect.value, dir: direction() };
+  gestureKind.value = kind;
+  clearTimeout(restTimer);
+  restingEdge.value = null;
   root.value?.setPointerCapture?.(id);
   live.value = rect.value;
 }
@@ -261,7 +343,17 @@ function onPointerDown(event: PointerEvent): void {
 
 function onPointerMove(event: PointerEvent): void {
   if (!gesture || event.pointerId !== gesture.pointerId) return;
-  const dx = ((event.clientX - gesture.x) / 16) * direction();
+  pendingMove = event;
+  if (!moveFrame) moveFrame = requestAnimationFrame(flushMove);
+}
+
+function flushMove(): void {
+  cancelAnimationFrame(moveFrame);
+  moveFrame = 0;
+  const event = pendingMove;
+  pendingMove = null;
+  if (!gesture || !event) return;
+  const dx = ((event.clientX - gesture.x) / 16) * gesture.dir;
   const dy = (event.clientY - gesture.y) / 16;
   if (gesture.kind === "drag") return dragTo(dx, dy, event);
   live.value = resizeRect(gesture.start, gesture.kind, dx, dy, bounds.value, props.bandRem);
@@ -271,7 +363,7 @@ function dragTo(dx: number, dy: number, event: PointerEvent): void {
   if (!gesture) return;
   const moved = { ...gesture.start, x: gesture.start.x + dx, y: gesture.start.y + dy };
   live.value = clampRect(snapRect(moved, props.area, props.bandRem), bounds.value, props.bandRem);
-  const x = direction() === 1 ? event.clientX / 16 : props.area.viewport - event.clientX / 16;
+  const x = gesture.dir === 1 ? event.clientX / 16 : props.area.viewport - event.clientX / 16;
   const target = dropTargetAt(x, event.clientY / 16, props.area);
   if (target !== dropTarget) {
     dropTarget = target;
@@ -281,6 +373,7 @@ function dragTo(dx: number, dy: number, event: PointerEvent): void {
 
 function onPointerUp(event: PointerEvent): void {
   if (!gesture || event.pointerId !== gesture.pointerId) return;
+  flushMove();
   const { kind } = gesture;
   const finished = live.value;
   const target = dropTarget;
@@ -294,12 +387,17 @@ function onPointerUp(event: PointerEvent): void {
 }
 
 function onPointerCancel(): void {
-  endGesture();
+  if (gesture) endGesture();
 }
 
 function endGesture(): void {
-  if (gesture) root.value?.releasePointerCapture?.(gesture.pointerId);
+  cancelAnimationFrame(moveFrame);
+  moveFrame = 0;
+  pendingMove = null;
+  const active = gesture;
   gesture = null;
+  if (active) root.value?.releasePointerCapture?.(active.pointerId);
+  gestureKind.value = null;
   live.value = null;
   if (dropTarget) emit("drop-target", null);
   dropTarget = null;
@@ -380,6 +478,22 @@ function onGripKey(event: KeyboardEvent): void {
   place(next);
 }
 
+// A window keeps its own rect unless that lands on another open window or the Ask box's controls; then it takes the nearest clear spot.
+function findRoom(): void {
+  const rtl = direction() === -1;
+  const others = [
+    ...document.querySelectorAll<HTMLElement>(`[data-assistant-window], ${KEEP_CLEAR}`),
+  ].filter((el) => el !== root.value && el.dataset.assistantWindow !== props.win.sid);
+  const obstacles = others
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => remRect(r, rtl));
+  if (!obstacles.length) return;
+  const current = rect.value;
+  const next = freeSpot(current, obstacles, bounds.value);
+  if (next.x !== current.x || next.y !== current.y) place(next);
+}
+
 const unregisterRung = registerEscapeRung("e", (event) => {
   const from = event.target instanceof Node ? event.target : document.activeElement;
   if (!mode.value || !root.value?.contains(from)) return false;
@@ -390,7 +504,9 @@ const unregisterRung = registerEscapeRung("e", (event) => {
 watch(rect, writeRect, { flush: "post" });
 
 onMounted(() => {
+  if (!props.tearOff) findRoom();
   writeRect();
+  if (root.value) growFromOrigin(props.win.sid, root.value);
   const drag = props.tearOff;
   if (!drag) return;
   tearOffRequest.value = null;
@@ -398,6 +514,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(restTimer);
   unregisterRung();
   endGesture();
 });

@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
 import { closeSearchSocket } from "@/composables/useSearchWebSocket";
 import { dismissAll } from "@/lib/feedback/Toast/useToast";
 import { resetAccess } from "@/composables/useAccessStore";
@@ -21,6 +20,7 @@ import { PANEL_DRAFT_PREFIX } from "@/composables/dashboard/usePanelDraft";
 import { EDITOR_DRAFT_INDEX_KEY, EDITOR_DRAFT_PREFIX } from "@/utils/drafts/editorDraftStore";
 import { DRAFT_SIGNED_OUT_KEY } from "@/utils/drafts/draftSession";
 import { clearSessionStorageKeepingDrafts } from "@/utils/clearSessionStorage";
+import { callRum } from "@/utils/rum/rumSdk";
 import { getPath, useLocalCurrentUser, useLocalUserInfo } from "@/utils/zincutils";
 
 const DRAFT_KEY_PREFIXES = [
@@ -44,9 +44,11 @@ export const stopSessionServices = (store: SessionServicesStore): void => {
   dismissAll();
   resetAccess();
   if (store.state.zoConfig?.rum?.enabled) {
-    openobserveRum.stopSessionReplayRecording();
-    openobserveRum.clearUser();
-    openobserveRum.clearAccount();
+    callRum((rum) => {
+      rum.stopSessionReplayRecording();
+      rum.clearUser();
+      rum.clearAccount();
+    });
   }
 };
 
@@ -83,10 +85,13 @@ export const expireSession = (
   {
     clearLocalStorage = false,
     toLogin = false,
+    signInFailed = false,
   }: {
     clearLocalStorage?: boolean;
     /** Goes to the login page instead of reloading, for a page whose reload would sign in again (the login callback). */
     toLogin?: boolean;
+    /** Like `toLogin`, showing the generic sign-in failure notice. */
+    signInFailed?: boolean;
   } = {},
 ): void => {
   stopSessionServices(store);
@@ -98,6 +103,7 @@ export const expireSession = (
   clearSessionStorageKeepingDrafts();
   // The session is gone, so an editor's "leave site?" prompt could only keep the user on a dead page.
   silenceUnloadPrompts();
-  if (toLogin) window.location.assign(`${getPath()}login`);
+  if (signInFailed) window.location.assign(`${getPath()}login?sso_error=sign_in_failed`);
+  else if (toLogin) window.location.assign(`${getPath()}login`);
   else window.location.reload();
 };

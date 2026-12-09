@@ -69,6 +69,15 @@ describe("foldSearchFrame", () => {
     expect(second.columns).toEqual(["a", "b"]);
     expect(second.total).toBe(120);
   });
+
+  it("drops the rows read so far when the frame replaces them", () => {
+    const empty = { kind: "rows" as const, columns: [], rows: [], total: null };
+    const first = foldSearchFrame(empty, hitsFrame([{ a: 1, b: 1 }]));
+    const second = foldSearchFrame(first, hitsFrame([{ a: 2 }]), true);
+
+    expect(second.rows).toEqual([{ a: 2 }]);
+    expect(second.columns).toEqual(["a"]);
+  });
 });
 
 describe("foldPromqlFrame", () => {

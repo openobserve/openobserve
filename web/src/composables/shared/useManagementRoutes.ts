@@ -1,16 +1,15 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import {
-  buildFeatureGateContext,
-  checkFeatureAccess,
-  featureLockedLocation,
-  withFeatureGate,
-} from "@/utils/enterpriseFeatures";
+import { withFeatureGate } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
 
 const Settings = () => import("@/components/settings/index.vue");
+const ASSISTANT_TAB_PAGES = new Map([
+  ["toolsets", "aiToolsets"],
+  ["memory", "aiMemory"],
+]);
 
 const useManagementRoutes = () => {
   const routes: any = [
@@ -99,14 +98,15 @@ const useManagementRoutes = () => {
     },
   ];
 
-  // Every edition registers it so OSS reaches the locked page; writes are gated inside the view.
+  // Old assistant settings links: toolsets and memory have their own pages; pure Cloud registers neither.
+  const selfHosted = config.isEnterprise == "true" || config.isCloud != "true";
   routes[0].children.push({
     path: "assistant/:tab?",
-    name: "assistantSettings",
-    component: () => import("@/components/settings/assistant/AssistantSettingsView.vue"),
-    props: true,
-    meta: { titleKey: "assistant.settings.title" },
-    beforeEnter: withFeatureGate("aiAssistant", routeGuard),
+    redirect: (to: any) => ({
+      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "general",
+      params: {},
+      query: to.query,
+    }),
   });
 
   // Shared stand-in page for any enterprise/cloud-only route this build
@@ -199,25 +199,28 @@ const useManagementRoutes = () => {
           },
           beforeEnter: withFeatureGate("cipherKeys", routeGuard),
         },
-        {
-          // Old links and bookmarks keep working; `?action=` and `?id=` open the same form in the tab.
+        withLicenseFeature("ai_toolsets", {
           path: "ai_toolsets",
           name: "aiToolsets",
-          // A redirect record skips `beforeEnter`, so the redirect applies the gate itself.
-          redirect: (to: any) =>
-            checkFeatureAccess("aiToolsets", buildFeatureGateContext()).allowed
-              ? { name: "assistantSettings", params: { tab: "toolsets" }, query: to.query }
-              : featureLockedLocation("aiToolsets", to),
-        },
-        {
-          // Memory is an assistant settings tab; old links land on it, gated like toolsets.
+          component: () => import("@/components/settings/AiToolsets.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "aiToolset.header",
+            alsoLicenseFeature: "ai_assistant",
+          },
+          beforeEnter: withFeatureGate("aiToolsets", routeGuard),
+        }),
+        withLicenseFeature("ai_toolsets", {
           path: "ai_memory",
           name: "aiMemory",
-          redirect: (to: any) =>
-            checkFeatureAccess("aiToolsets", buildFeatureGateContext()).allowed
-              ? { name: "assistantSettings", params: { tab: "memory" }, query: to.query }
-              : featureLockedLocation("aiToolsets", to),
-        },
+          component: () => import("@/components/settings/AiMemory.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "aiMemory.header",
+            alsoLicenseFeature: "ai_assistant",
+          },
+          beforeEnter: withFeatureGate("aiToolsets", routeGuard),
+        }),
         {
           path: "pipeline_destinations",
           name: "pipelineDestinations",

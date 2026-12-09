@@ -15,47 +15,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-w-0 items-center" :data-test="dataTest">
-    <input
-      v-if="editing"
-      ref="field"
-      v-model="draft"
-      type="text"
-      :maxlength="maxlength"
-      :aria-label="t('assistant.thread.renameLabel')"
-      :class="[
-        'bg-input-bg text-input-text ring-input-border-focus rounded-default -mx-1.5 w-full min-w-0 px-1.5 ring-1 outline-none ring-inset',
-        textClasses,
-      ]"
-      :data-test="`${dataTest}-input`"
-      @keydown="onKeydown"
-      @blur="commit(false)"
-    />
-    <span v-else-if="readonly" :class="['truncate', textClasses]" :data-test="`${dataTest}-value`">
-      {{ title }}
-    </span>
-    <button
-      v-else
-      ref="trigger"
-      type="button"
-      :aria-describedby="hintId"
-      :aria-busy="pending ? 'true' : undefined"
-      :class="[
-        'focus-visible:outline-accent/40 rounded-default min-w-0 cursor-text truncate text-start outline-offset-2 focus-visible:outline-2',
-        'max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
-        textClasses,
-        pending ? 'text-text-secondary' : '',
-      ]"
-      :data-test="`${dataTest}-trigger`"
-      @click="start"
-      @keydown.f2.prevent="start"
-    >
-      {{ title }}
-    </button>
-    <span v-if="!editing && !readonly" :id="hintId" class="sr-only">{{
-      t("assistant.thread.renameChat")
-    }}</span>
-  </div>
+  <OInlineEdit
+    ref="field"
+    :model-value="shown"
+    :size="size"
+    :readonly="readonly"
+    :maxlength="maxlength"
+    :aria-label="label"
+    :show-icon="false"
+    :submit-on-enter="false"
+    :aria-busy="pending ? 'true' : undefined"
+    :class="[TARGET_CLASS, pending && 'opacity-70']"
+    :data-test="dataTest"
+    @edit-start="onEditStart"
+    @commit="commit"
+    @cancel="onCancel"
+  />
 </template>
 
 <script lang="ts">
@@ -66,22 +41,20 @@ export interface AssistantTitleEditProps {
   pending?: boolean;
   maxlength?: number;
   dataTest?: string;
-  /** `lg` heads a full page; `sm` sits in a panel or window bar. */
-  size?: "lg" | "sm";
+  /** `lg` heads a page of its own; `md` sits under a page header; `sm` in a panel or window bar. */
+  size?: "lg" | "md" | "sm";
 }
 
-// Same size and weight in both modes, so the title never jumps as it turns into a field.
-const TEXT_CLASSES = {
-  lg: "text-text-heading text-lg leading-[1.45] font-semibold tracking-[-0.02em]",
-  sm: "text-text-heading text-sm leading-normal font-medium",
-} as const;
+const TARGET_CLASS =
+  "[&_[data-inline-edit-trigger]]:max-md:min-h-11 [&_[data-inline-edit-trigger]]:max-md:min-w-11 [&_[data-inline-edit-trigger]]:pointer-coarse:min-h-11 [&_[data-inline-edit-trigger]]:pointer-coarse:min-w-11";
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from "vue";
+import { computed, ref } from "vue";
 
 import { editableTitle } from "@/components/ai-assistant/history/chatStatus";
-import { useI18nTyped } from "@/types/i18n";
+import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
+import { raw, useI18nTyped } from "@/types/i18n";
 
 const props = withDefaults(defineProps<AssistantTitleEditProps>(), {
   readonly: false,
@@ -98,49 +71,34 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const field = ref<InstanceType<typeof OInlineEdit> | null>(null);
 const editing = ref(false);
-const draft = ref("");
-const field = ref<HTMLInputElement | null>(null);
-const trigger = ref<HTMLButtonElement | null>(null);
-const hintId = `assistant-title-${useId()}-hint`;
-const textClasses = computed(() => TEXT_CLASSES[props.size]);
+// A title the server cut shows its ellipsis; only a rename starts without it.
+const editable = computed(() => editableTitle(props.title));
+const shown = computed(() => (editing.value ? editable.value : props.title));
 
-async function start(): Promise<void> {
-  if (props.readonly || editing.value) return;
-  draft.value = editableTitle(props.title);
+// A button's accessible name must contain its visible text; the field keeps the plain label.
+const label = computed(() =>
+  editing.value || !props.title.trim()
+    ? t("assistant.thread.renameLabel")
+    : raw(`${t("assistant.thread.renameLabel")}: ${props.title}`),
+);
+
+function onEditStart(): void {
   editing.value = true;
   emit("edit-start");
-  await nextTick();
-  field.value?.focus();
-  field.value?.select();
 }
 
-// Enter and Escape hand focus back to the title; a blur already moved focus on purpose.
-async function close(refocus: boolean): Promise<void> {
+function onCancel(): void {
   editing.value = false;
-  if (!refocus) return;
-  await nextTick();
-  trigger.value?.focus();
+  emit("cancel");
 }
 
-function commit(refocus: boolean): void {
-  if (!editing.value) return;
-  emit("commit", draft.value.trim());
-  void close(refocus);
+// Opening and leaving the field untouched must not rename a chat to its display form.
+function commit(value: string): void {
+  editing.value = false;
+  if (value !== editable.value) emit("commit", value);
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === "Enter") {
-    event.preventDefault();
-    commit(true);
-  } else if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    if (editing.value) emit("cancel");
-    void close(true);
-  }
-}
-
-defineExpose({ focus: start });
+defineExpose({ focus: () => field.value?.focus() });
 </script>

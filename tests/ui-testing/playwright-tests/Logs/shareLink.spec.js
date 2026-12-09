@@ -1115,25 +1115,6 @@ test.describe('Line links (4c Part C)', () => {
     expect(await page.evaluate(() => history.length)).toBe(before + 1);
   });
 
-  test('J-C29: after a grid run A, a Patterns run B is what Share names', async ({ page, request }) => {
-    await runStream(page, LINE_STREAM);
-    const patterns = page.locator('[data-test="logs-patterns-toggle"]');
-    test.skip(!(await patterns.isVisible()), 'Patterns is not available on this build (OSS)');
-    await patterns.click();
-    const extracted = page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
-    await page.locator('[data-test="logs-search-bar-query-editor"] .monaco-editor').first().click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type("level = 'warn'");
-    await page.locator('[data-test="logs-search-bar-refresh-btn"]').click();
-    await extracted;
-    await expect.poll(() => paramsOf(page.url()).logs_visualize_toggle, { timeout: 30000 }).toBe('patterns');
-    const pm = new PageManager(page);
-    const shared = paramsOf(await expandLink(request, await pm.logsPage.clickShareLinkAndGetUrl()));
-    const query = Buffer.from(shared.query.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString();
-    expect(query).toBe("level = 'warn'");
-    expect(shared.logs_visualize_toggle).toBe('patterns');
-  });
-
   test('J-C30: a share made later names the bounds of the displayed run', async ({ page, request }) => {
     const hits = [];
     page.on('request', (r) => {

@@ -40,7 +40,7 @@ const ABORTED_TEXT: &str = "Tool execution aborted";
 /// opencode 2.x's message for that call, under its error type `aborted`.
 const INTERRUPTED_TEXT: &str = "Tool execution interrupted";
 /// What a failed call leaves as the toolset's `last_error`, the same as the live stream's.
-const CALL_FAILED: &str = "The last call through this toolset failed";
+pub(crate) const CALL_FAILED: &str = "The last call through this toolset failed";
 /// o2-ai's `toolset_policy.refusal`, whole: each names the toolset, which no vendor is told.
 const REFUSALS: [&str; 4] = [
     "{tool} in {toolset} isn't allowed",
@@ -127,24 +127,32 @@ impl Failure {
 #[derive(Debug, Clone)]
 struct TurnOwner {
     org_id: String,
-    user_id: String,
+    /// The audit log is searched by email, never by the internal user id.
+    user_email: String,
     session_id: String,
     turn_id: String,
 }
 
+impl TurnOwner {
+    fn new(identity: &TurnIdentity, user_email: &str) -> Self {
+        Self {
+            org_id: identity.org_id.clone(),
+            user_email: user_email.to_string(),
+            session_id: identity.session_id.clone(),
+            turn_id: identity.turn_id.clone(),
+        }
+    }
+}
+
 /// `on_commit` that also records the batch's calls of `toolsets`, the turn's own: one deleted while
-/// the turn runs is still recorded.
+/// the turn runs is still recorded. `user_email` is the email of `identity.user_id`.
 pub fn with_toolset_calls(
     identity: &TurnIdentity,
+    user_email: &str,
     toolsets: ToolsetNames,
     inner: Option<OnCommit>,
 ) -> OnCommit {
-    let owner = Arc::new(TurnOwner {
-        org_id: identity.org_id.clone(),
-        user_id: identity.user_id.clone(),
-        session_id: identity.session_id.clone(),
-        turn_id: identity.turn_id.clone(),
-    });
+    let owner = Arc::new(TurnOwner::new(identity, user_email));
     Arc::new(move |events: &[DurableEvent]| {
         if let Some(inner) = &inner {
             inner(events);
@@ -261,7 +269,7 @@ fn audit_message(owner: &TurnOwner, call: &ToolsetCall, now: i64) -> AuditMessag
     AuditMessage {
         login_ip: None,
         user_agent: None,
-        user_email: owner.user_id.clone(),
+        user_email: owner.user_email.clone(),
         org_id: owner.org_id.clone(),
         _timestamp: call.at.unwrap_or(now),
         protocol: Protocol::Http,
@@ -290,7 +298,7 @@ mod tests {
     fn owner(user: &str) -> TurnOwner {
         TurnOwner {
             org_id: "org".to_string(),
-            user_id: user.to_string(),
+            user_email: user.to_string(),
             session_id: "chat-1".to_string(),
             turn_id: "turn-1".to_string(),
         }
@@ -506,6 +514,26 @@ mod tests {
             (Failure::Refused.status(), Failure::Aborted.status()),
             (403, 499)
         );
+    }
+
+    #[test]
+    fn an_audit_entry_carries_the_user_s_email_not_the_user_id() {
+        let identity = TurnIdentity {
+            org_id: "org".to_string(),
+            session_id: "chat-1".to_string(),
+            user_id: "3MbGiUlyUserKsuid".to_string(),
+            agent_type: "sre",
+            turn_id: "turn-1".to_string(),
+            trace_id: "trace".to_string(),
+            epoch: 1,
+            last_committed_seq: 0,
+            opencode_session_id: None,
+        };
+        let calls = toolset_calls(&session().events, &toolsets());
+        let owner = TurnOwner::new(&identity, "alice@example.com");
+        let entry = audit_message(&owner, &calls[0], 1);
+        assert_eq!(entry.user_email, "alice@example.com");
+        assert_eq!(entry.org_id, "org");
     }
 
     #[test]

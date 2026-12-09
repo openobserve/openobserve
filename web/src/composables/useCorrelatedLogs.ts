@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { PlaceScope } from "@/plugins/correlation/correlationHeader";
+import { isAlertStream } from "@/plugins/correlation/alertSignal";
 import type { I18nText, TranslateFn } from "@/types/i18n";
 
 import { ref, computed, watch, onUnmounted } from "vue";
@@ -38,6 +40,8 @@ export interface CorrelatedLogsProps {
   additionalDimensions?: Record<string, string>;
   matchedSetId?: string;
   chipDimensions?: Record<string, string>;
+  /** The semantic group each chipDimensions field belongs to in this answer (`chipDimensionGroups`). */
+  chipGroups?: Record<string, string>;
   sourceEvent?: {
     timestamp?: number | string;
     severity?: string;
@@ -60,6 +64,8 @@ export interface CorrelatedLogsProps {
   hideSearchTermActions?: boolean;
   hideDimensionFilters?: boolean;
   hideResetFiltersButton?: boolean;
+  indentHeader?: boolean;
+  placeScope?: PlaceScope | null;
 }
 
 export interface LogEntry {
@@ -104,7 +110,8 @@ export function useCorrelatedLogs(props: CorrelatedLogsProps, t: TranslateFn) {
   // then applies it as an overlay on top of each stream's own filters.
   const buildInitialFilters = (): Record<string, string> => {
     const merged: Record<string, string> = {};
-    for (const stream of props.logStreams) {
+    // An alert stream's filters carry its own condition, which no other stream shares.
+    for (const stream of props.logStreams.filter((s) => !isAlertStream(s))) {
       for (const [k, v] of Object.entries(stream.filters ?? {})) {
         if (v && v !== SELECT_ALL_VALUE && !k.startsWith("_")) merged[k] = v;
       }
@@ -180,6 +187,9 @@ export function useCorrelatedLogs(props: CorrelatedLogsProps, t: TranslateFn) {
 
         conditions.push(buildStreamFilterCondition(streamInfo, field, String(value)));
       }
+
+      // An alert's stream shows the rows its alert counts.
+      if (streamInfo.alert_condition) conditions.push(`(${streamInfo.alert_condition})`);
 
       // Always quote stream name to match dashboard behavior
       const quotedStream = `"${streamInfo.stream_name.replace(/"/g, '""')}"`;

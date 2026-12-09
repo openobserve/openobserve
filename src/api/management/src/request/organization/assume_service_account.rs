@@ -175,7 +175,8 @@ pub async fn assume_service_account(
             // Enterprise hands over the expiry in seconds; the sessions table stores microseconds.
             let expires_at = expires_at.saturating_mul(1_000_000);
             Box::pin(async move {
-                db::session::set_with_expiry(&session_id, &auth_token, expires_at).await
+                let login_at = config::utils::time::now_micros();
+                db::session::set_with_expiry(&session_id, &auth_token, login_at, expires_at).await
             })
         },
     )

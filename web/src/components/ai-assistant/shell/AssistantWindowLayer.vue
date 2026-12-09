@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="win.sid"
       :win="win"
       :area="area"
-      :band-rem="trayBand"
+      :band-rem="0"
       :focused="focusedSid === win.sid"
       :obscured="obscured[win.sid] ?? null"
       :tear-off="tearOffRequest?.sid === win.sid ? tearOffRequest : null"
@@ -43,6 +43,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :order="trayOrder"
       :chat-open="chatOpen"
       @restore="restore"
+    />
+    <AssistantMinimisedEdge
+      :pills="trayPills"
+      :windows="windowsShown"
+      @restore="restore"
       @close="close"
     />
     <div
@@ -54,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div
       v-else-if="lgUp && dropTarget === 'tray'"
-      class="border-border-strong text-text-secondary fixed end-[calc((var(--o-tray-end,0)+0.75)*1rem)] bottom-3 z-5000 flex h-10 w-60 items-center justify-center border-2 border-dashed text-sm"
+      class="border-border-strong text-text-secondary fixed end-[calc((var(--o-tray-end,0)+0.75)*1rem)] bottom-15 z-5000 flex h-10 w-60 items-center justify-center border-2 border-dashed text-sm"
       data-test="assistant-drop-tray"
     >
       {{ t("assistant.window.dropTray") }}
@@ -71,21 +76,21 @@ const MAIN_SELECTOR = "main[data-test='main-content']";
 const UNMOUNTED_GATES: ReadonlySet<string> = new Set(["loading", "not_entitled", "not_configured"]);
 
 // Only the assistant's own surfaces stay out of the focus-not-obscured check.
-const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar']`;
+const OWN_SURFACES = `${ASSISTANT_SURFACES_SELECTOR}, [data-test='threads-bar'], [data-test^='assistant-minimised-']`;
 </script>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
-import { isFullThreadRoute } from "@/composables/assistant/pure";
+import { fullThreadLocation, isFullThreadRoute } from "@/composables/assistant/pure";
 import {
   coversFully,
+  geometryOf,
   intersects,
   isRunning,
   openWindowsOf,
   registerEscapeRung,
-  TRAY_FOOTPRINT_REM,
   useAssistantCapability,
   useAssistantRuns,
   useAssistantStore,
@@ -99,7 +104,11 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
+import { flyIntoTab, noteRestoreOrigin, tabBox } from "./minimiseMotion";
+import { remRect } from "./windowPlacement";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
+import { minimisedPill } from "./threadsBar";
 import ThreadsBar from "./ThreadsBar.vue";
 import AssistantWindow from "./AssistantWindow.vue";
 import { tearOffRequest, type WindowKeyboardMode } from "./shellHelpers";
@@ -109,6 +118,7 @@ const store = useAssistantStore();
 const runs = useAssistantRuns();
 const capability = useAssistantCapability();
 const route = useRoute();
+const router = useRouter();
 const { lgUp } = useBreakpoint();
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
 const tray = ref<InstanceType<typeof ThreadsBar> | null>(null);
@@ -123,20 +133,22 @@ let modalWatch: MutationObserver | null = null;
 
 const shell = computed(() => store.state.shell);
 const mountable = computed(() => !UNMOUNTED_GATES.has(capability.gate.value));
-const onShellPage = computed(() => !isFullThreadRoute(route));
-// Floating windows need the wide shell and stay off the full page; the chips show at every width and on every page.
-const windowsShown = computed(() => (lgUp.value && onShellPage.value ? openWindows.value : []));
+// Floating windows need the wide shell and stay up over the full page; that page's own chat leaves its window.
+const windowsShown = computed(() => (lgUp.value ? openWindows.value : []));
 const openWindows = computed(() => openWindowsOf(shell.value));
 // Every minimised chat keeps its chip, except the one the full page shows.
 const trayOrder = computed(() => {
   const onScreen = shell.value.placement.kind === "full" ? shell.value.activeSid : null;
   return shell.value.trayOrder.filter((sid) => sid !== onScreen);
 });
+const trayPills = computed(() =>
+  trayOrder.value.map((sid) =>
+    minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
+  ),
+);
 const chatOpen = computed(
   () => shell.value.placement.kind !== "hidden" || windowsShown.value.length > 0,
 );
-// Windows keep their bottom edge above the minimised chips.
-const trayBand = computed(() => (shell.value.trayOrder.length > 0 ? TRAY_FOOTPRINT_REM : 0));
 const focusedSid = computed(() => {
   const focused = shell.value.lastFocusedContainer;
   return focused && focused !== "sidebar" ? focused.window : null;
@@ -173,25 +185,37 @@ function titleOf(title: I18nText | null | undefined): ReturnType<typeof raw> {
   return raw(String(title ?? t("assistant.thread.newChatTitle")));
 }
 
-// Focus goes to the previous container's composer, else the page element it came from, else the minimised chip.
+// Focus goes to the previous container's composer, else the page element it came from, else the minimised chats.
 function leaveWindow(minimised: Sid | null = null): void {
   if (store.focusNextContainer()) return;
   if (pageFocus?.isConnected) return pageFocus.focus();
-  if (minimised) return void nextTick(() => focusChip(minimised));
+  if (minimised) return void nextTick(focusTray);
   document.querySelector<HTMLElement>(MAIN_SELECTOR)?.focus();
 }
 
-function focusChip(sid: Sid): void {
-  const chip = document.querySelector<HTMLElement>(
-    `[data-test="assistant-tray-chip"][data-sid="${CSS.escape(sid)}"] [data-test="assistant-tray-chip-restore"]`,
-  );
-  (chip ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
+function focusTray(): void {
+  const menu = document.querySelector<HTMLElement>('[data-test="assistant-minimised-focus"]');
+  (menu ?? document.querySelector<HTMLElement>(MAIN_SELECTOR))?.focus();
 }
 
-function minimise(sid: Sid, reason: MinimiseReason): void {
+// A window flies into the tab first; the store minimises it once the flight lands.
+const minimising = new Set<Sid>();
+async function minimise(sid: Sid, reason: MinimiseReason): Promise<void> {
+  if (minimising.has(sid)) return;
+  minimising.add(sid);
+  const el = windowEl(sid);
+  // The rect it is minimised from is the one it comes back to, saved before the flight transforms it; a drop keeps its pre-drag rect.
+  if (el && reason !== "drop") {
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+    store.setWindowGeometry(sid, geometryOf(remRect(el.getBoundingClientRect(), rtl), area.value));
+  }
+  const flight = el ? await flyIntoTab(el) : null;
+  minimising.delete(sid);
   store.minimiseWindow(sid, reason);
   trackAssistant("ai_window_minimised", { reason });
   leaveWindow(sid);
+  await nextTick();
+  flight?.release();
 }
 
 function close(sid: Sid): void {
@@ -227,7 +251,14 @@ function pin(sid: Sid): void {
   trackAssistant("ai_container_moved", { from: "window", to: "sidebar", turn_running: false });
 }
 
+// The full page has no windows, so a chat restored there takes the page instead.
 function restore(sid: Sid): void {
+  if (isFullThreadRoute(route)) {
+    store.open({ kind: "full" }, { sid, focus: "composer" });
+    void router.push(fullThreadLocation(sid, route.query)).catch(() => undefined);
+    return;
+  }
+  if (store.windowOf(sid)?.state === "minimised") noteRestoreOrigin(sid, tabBox(), { keep: true });
   store.restoreWindow(sid);
   trackAssistant("ai_window_restored", {});
 }
@@ -300,7 +331,7 @@ const unregisterRung = registerEscapeRung("g", (event) => {
   const root = from?.closest<HTMLElement>("[data-assistant-window]");
   const sid = root?.dataset.assistantWindow;
   if (!sid) return false;
-  minimise(sid, "escape");
+  void minimise(sid, "escape");
   return true;
 });
 

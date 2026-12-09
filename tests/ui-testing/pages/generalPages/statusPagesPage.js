@@ -53,6 +53,31 @@ export class StatusPagesPage {
     return body.build_type;
   }
 
+  adminApi() {
+    const baseUrl = (process.env['INGESTION_URL'] || process.env['ZO_BASE_URL']).replace(/\/+$/, '');
+    const auth = Buffer.from(
+      `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`,
+    ).toString('base64');
+    return { baseUrl, headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' } };
+  }
+
+  /** Creates a status page via the admin API so the table always has a row to open; returns its id. */
+  async seedStatusPage(orgId, name) {
+    const { baseUrl, headers } = this.adminApi();
+    const response = await this.page.request.post(`${baseUrl}/api/${orgId}/status_pages`, {
+      headers,
+      data: { name, description: 'seeded by status-pages-enterprise-gating specs' },
+    });
+    expect(response.status(), 'seeding a status page via the admin API should succeed').toBe(200);
+    return (await response.json()).id;
+  }
+
+  async deleteStatusPage(orgId, id) {
+    const { baseUrl, headers } = this.adminApi();
+    const response = await this.page.request.delete(`${baseUrl}/api/${orgId}/status_pages/${id}`, { headers });
+    expect([200, 404], 'deleting the seeded status page should succeed').toContain(response.status());
+  }
+
   /** Open the row's "more" (kebab) dropdown. Returns nothing; items become queryable. */
   async openRowMenu(rowId) {
     const trigger = this.page.locator(`[data-test="status-pages-more-btn-${rowId}"]`);

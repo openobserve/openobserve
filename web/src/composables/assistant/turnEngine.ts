@@ -68,6 +68,7 @@ import { useAssistantName } from "./uiHelpers";
 import {
   answerProgress,
   emptyExtras,
+  expiryMsOf,
   interruptSteps,
   reduce,
   type ReducerCtx,
@@ -130,6 +131,8 @@ const PAGE_CONTEXT_FIELDS = [
   "currentVRLQuery",
   "currentQuery",
   "dashboardId",
+  "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",
@@ -213,6 +216,8 @@ interface TurnRecord {
   replyToApproval?: string;
   /** Regenerate: the stored turn whose answer this attempt versions; the server links them so a reload keeps the versions. */
   replacesTurnId?: string;
+  /** Retry of an attempt the server never admitted: no stored turn has its id, so this versions what that attempt would have. */
+  inherits?: { replacesTurnId?: string };
   /** Fixed at the send, so a pick during the turn applies to the next one. */
   agent: { agent?: AgentId; handoffFrom?: AgentId };
   /** `turn_started` was read; a replayed one on a reconnect commits nothing twice. */
@@ -246,6 +251,9 @@ interface LastTurn {
   source: TurnSource;
   editedFrom?: number;
   idSends: number;
+  /** The server took the turn, so it holds a record under `turnId`. */
+  admitted: boolean;
+  replacesTurnId?: string;
   mode?: "chat" | "generate_query";
 }
 
@@ -254,6 +262,7 @@ interface RetryOf {
   snapshot: ComposerSnapshot;
   source: TurnSource;
   clearsComposer: boolean;
+  inherits?: { replacesTurnId?: string };
 }
 
 /** `TurnEngine` of WP-01: the one place a turn is sent, streamed, stopped and retried. */
@@ -420,7 +429,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       out.turn.push(...next.effects);
       if (session.turn.state !== "awaiting_approval") clearApproval(rec);
       else if (frame.type === "confirmation_required" || frame.type === "ask_user")
-        watchApproval(rec, session.pendingApproval?.expiresAt ?? frame.expires_at);
+        watchApproval(
+          rec,
+          session.pendingApproval?.expiresAt ?? expiryMsOf(frame.expires_at) ?? undefined,
+        );
       return out;
     };
 
@@ -640,6 +652,8 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       source: rec.source,
       ...(rec.editedFrom && { editedFrom: rec.editedFrom }),
       idSends: rec.idSends,
+      admitted: rec.admittedGeneration > 0,
+      ...(rec.replacesTurnId && { replacesTurnId: rec.replacesTurnId }),
       mode: rec.mode,
     });
     release(rec, toRaw(session.turn) as TurnTerminal);
@@ -950,6 +964,7 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     if (!snapshot || (!snapshot.text.trim() && !snapshot.chips.length && !snapshot.images.length))
       return refusedUnknown();
     const rec = newRecord(session, opts, snapshot, source, deps);
+    if (retryOf?.inherits) rec.inherits = retryOf.inherits;
     if (rec.agent.agent === "generate-query") rec.mode ??= "generate_query";
     const previous = last.get(sid);
     if (previous && previous.turnId === rec.turnId) rec.idSends = previous.idSends;
@@ -1069,7 +1084,8 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       const clearsComposer = edited || restored;
       // A failed answer's question stands, so the attempt replaces the answer and asks nothing new.
       const source = turn.state === "failed" && !edited ? "regenerate" : previous.source;
-      return start(sid, opts, { snapshot, source, clearsComposer });
+      const inherits = previous.admitted ? undefined : { replacesTurnId: previous.replacesTurnId };
+      return start(sid, opts, { snapshot, source, clearsComposer, inherits });
     },
     // Sent as its own snapshot, so a draft in the composer stays where it is.
     continueTurn(sid) {
@@ -1101,7 +1117,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     },
     canRetry(sid) {
       const session = sessionOf(sid);
-      return !!last.get(sid) && !record(sid) && !!session && isTerminal(session.turn);
+      if (!session || !isTerminal(session.turn)) return false;
+      // The resume is single-use, so the same turn again can only be refused again.
+      if ("error" in session.turn && session.turn.error.code === "resume_refused") return false;
+      return !!last.get(sid) && !record(sid);
     },
     async cancelTurn(sid, turnId) {
       const session = sessionOf(sid);
@@ -1245,6 +1264,7 @@ function newRecord(
 
 function sourceOf(opts: Parameters<TurnEngine["send"]>[1] = {}): TurnSource {
   if (opts.input === "regenerate") return "regenerate";
+  if (opts.input === "continue" && opts.replyToApproval) return "internal";
   return opts.snapshot || opts.input === "edit_resend" ? "edit" : "composer";
 }
 
@@ -1275,6 +1295,7 @@ function queueTurn(
     recallIndex: -1,
     recallDraft: null,
     homeStarter: undefined,
+    queuedParts: undefined,
   });
   return { stream: [], turn: effects };
 }
@@ -1361,9 +1382,12 @@ function queueAttempt(session: AssistantSession, rec: TurnRecord): void {
   rec.replaced = replaced;
   const previous = replaced.filter((message) => message.role === "assistant");
   const prompt = session.messages[userIndex];
-  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   const shown = previous.at(-1);
-  const versioned = footerOf(shown)?.serverTurnId ?? shown?.turnId ?? prompt?.turnId;
+  // An attempt the server never admitted has no stored turn, so a first message resends as a new turn.
+  const versioned = rec.inherits
+    ? rec.inherits.replacesTurnId
+    : footerOf(shown)?.serverTurnId || shown?.turnId || prompt?.turnId;
+  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   if (versioned && !prompt?.carried) rec.replacesTurnId = versioned;
   // An attempt that failed with nothing said is a banner, not an answer, so it never becomes a version.
   const versions = previous.flatMap((message) => [
@@ -1611,6 +1635,7 @@ function snapshotOf(composer: AssistantSession["composer"]): ComposerSnapshot {
     timeOverride: raw.timeOverride ? { ...raw.timeOverride } : null,
     removedPageKeys: [...raw.removedPageKeys],
     ...(raw.homeStarter && { homeStarter: true }),
+    ...(raw.queuedParts && { queuedParts: raw.queuedParts.map((part) => ({ ...part })) }),
   };
 }
 

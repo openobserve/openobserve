@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -29,15 +29,18 @@ use config::{
         stream::StreamParams,
     },
 };
+use dashmap::DashMap;
 use infra::{
     coordinator::pipelines::PIPELINES_WATCH_PREFIX,
+    db::Event,
     pipeline as infra_pipeline,
-    pipeline::{self as db_pipeline, UnreadablePipeline},
+    pipeline::{self as db_pipeline, PipelineRef, UnreadablePipeline},
 };
+use tokio::sync::mpsc;
 
 use crate::{
     cache::STREAM_EXECUTABLE_PIPELINES,
-    common::infra::config::{PIPELINE_ID_TO_ORG, PIPELINE_STREAM_MAPPING, SCHEDULED_PIPELINES},
+    common::infra::config::{PIPELINE_STREAM_MAPPING, SCHEDULED_PIPELINES},
     pipeline::batch_execution::ExecutablePipeline,
 };
 
@@ -48,6 +51,8 @@ static BROKEN_REALTIME_PIPELINES: LazyLock<tokio::sync::RwLock<HashMap<String, B
     LazyLock::new(Default::default);
 static BROKEN_PIPELINE_LAST_LOG: LazyLock<Mutex<HashMap<StreamParams, Instant>>> =
     LazyLock::new(Default::default);
+/// Every pipeline of every kind, so ownership checks and one org's list need no database read.
+static PIPELINE_REFS: LazyLock<RefCache> = LazyLock::new(Default::default);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PipelineError {
@@ -95,11 +100,116 @@ struct BrokenPipeline {
     error: String,
 }
 
+/// Pipelines by org, then by id, plus the org of each id: a delete event names only the id.
+/// Writes to one id serialize on its `org_of` entry; `orgs` is only ever locked inside it.
+#[derive(Debug, Default)]
+struct RefCache {
+    orgs: DashMap<String, HashMap<String, CachedRef>>,
+    org_of: DashMap<String, String>,
+}
+
+impl RefCache {
+    /// Replaces the contents with `refs`; an id dropped here that a writer just added comes back
+    /// through that writer's event, which the watcher applies after the load.
+    fn load(&self, refs: Vec<PipelineRef>) {
+        let loaded: HashSet<&str> = refs.iter().map(|pipeline| pipeline.id.as_str()).collect();
+        let stale: Vec<String> = self
+            .org_of
+            .iter()
+            .filter(|owner| !loaded.contains(owner.key().as_str()))
+            .map(|owner| owner.key().clone())
+            .collect();
+        for pipeline_id in stale {
+            self.remove(&pipeline_id);
+        }
+        for pipeline in refs {
+            self.upsert(pipeline);
+        }
+    }
+
+    fn upsert(&self, pipeline: PipelineRef) {
+        let PipelineRef {
+            id,
+            org,
+            name,
+            enabled,
+            kind,
+        } = pipeline;
+        let mut owner = self.org_of.entry(id.clone()).or_insert_with(|| org.clone());
+        if *owner != org {
+            self.drop_from_org(&owner, &id);
+            *owner = org.clone();
+        }
+        self.orgs.entry(org).or_default().insert(
+            id,
+            CachedRef {
+                name,
+                enabled,
+                kind,
+            },
+        );
+        drop(owner);
+    }
+
+    fn remove(&self, pipeline_id: &str) {
+        self.org_of.remove_if(pipeline_id, |_, org_id| {
+            self.drop_from_org(org_id, pipeline_id);
+            true
+        });
+    }
+
+    /// Drops an org left with no pipelines under its shard lock, so no concurrent insert is lost.
+    fn drop_from_org(&self, org_id: &str, pipeline_id: &str) {
+        self.orgs.remove_if_mut(org_id, |_, org| {
+            org.remove(pipeline_id);
+            org.is_empty()
+        });
+    }
+
+    /// Applies what a put event's read of the primary found.
+    fn apply_put(&self, pipeline_id: &str, read: infra::errors::Result<Option<PipelineRef>>) {
+        match read {
+            Ok(Some(pipeline)) => self.upsert(pipeline),
+            Ok(None) => self.remove(pipeline_id),
+            // Kept: a real delete arrives as its own event, and the next put re-reads the row.
+            Err(e) => log::warn!("[Pipeline::watch] {pipeline_id} kept as cached: {e}"),
+        }
+    }
+
+    fn org_of(&self, pipeline_id: &str) -> Option<String> {
+        self.org_of.get(pipeline_id).map(|org_id| org_id.clone())
+    }
+
+    fn list(&self, org_id: &str) -> Vec<PipelineRef> {
+        let Some(org) = self.orgs.get(org_id) else {
+            return vec![];
+        };
+        org.iter()
+            .map(|(id, cached)| PipelineRef {
+                id: id.clone(),
+                org: org_id.to_string(),
+                name: cached.name.clone(),
+                enabled: cached.enabled,
+                kind: cached.kind.clone(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug)]
+struct CachedRef {
+    name: String,
+    enabled: bool,
+    kind: PipelineKind,
+}
+
 /// Stores a new pipeline to database.
 ///
 /// Pipeline validation should be handled by the caller.
 pub async fn set(pipeline: &Pipeline) -> Result<(), PipelineError> {
     infra_pipeline::put(pipeline).await?;
+    // Before the event: its re-read of the primary must land last, in case a delete raced.
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
     Ok(())
@@ -118,6 +228,7 @@ pub async fn update(
     }
 
     infra_pipeline::put(pipeline).await?;
+    PIPELINE_REFS.upsert(PipelineRef::from(pipeline));
     update_cache(PipelineTableEvent::Add(pipeline)).await;
 
     Ok(())
@@ -197,41 +308,37 @@ pub async fn get_by_id(pipeline_id: &str) -> Result<Pipeline, PipelineError> {
     Ok(db_pipeline::get_by_id(pipeline_id).await?)
 }
 
-/// Returns the owning org for a pipeline id from the in-memory `PIPELINE_ID_TO_ORG` cache.
-///
-/// On a cache miss this falls back to a DB read so callers do not see false negatives during
-/// startup or briefly after a pipeline is created. The cache is populated for every pipeline
-/// (enabled or disabled, realtime or scheduled) by `cache_id_to_org()` and kept in sync by the
-/// `watch()` loop.
+/// The org owning a pipeline. A miss asks the primary but never fills the cache, so a stale read
+/// cannot bring back a deleted pipeline.
 pub async fn get_org_by_id(pipeline_id: &str) -> Option<String> {
-    if let Some(org) = PIPELINE_ID_TO_ORG.read().await.get(pipeline_id).cloned() {
+    if let Some(org) = PIPELINE_REFS.org_of(pipeline_id) {
         return Some(org);
     }
-    match db_pipeline::get_by_id(pipeline_id).await {
-        Ok(p) => {
-            PIPELINE_ID_TO_ORG
-                .write()
-                .await
-                .insert(p.id.clone(), p.org.clone());
-            Some(p.org)
+    match db_pipeline::get_ref_primary(pipeline_id).await {
+        Ok(found) => found.map(|pipeline| pipeline.org),
+        Err(e) => {
+            log::error!("[Pipeline] error reading the org of pipeline {pipeline_id}: {e}");
+            None
         }
-        Err(_) => None,
     }
 }
 
-/// Populates `PIPELINE_ID_TO_ORG` from the DB. Lightweight — does not initialize any
-/// `ExecutablePipeline` and is safe to call on every node type (routers included).
-pub async fn cache_id_to_org() -> Result<(), anyhow::Error> {
-    let pipelines = list().await?;
-    let mut id_to_org = PIPELINE_ID_TO_ORG.write().await;
-    id_to_org.clear();
-    for pl in pipelines.iter() {
-        id_to_org.insert(pl.id.clone(), pl.org.clone());
-    }
-    log::info!(
-        "[Pipeline] Cached id->org mapping for {} pipelines",
-        id_to_org.len()
-    );
+/// One org's pipelines of every kind, enabled or not, in no particular order, from memory.
+pub fn list_refs_by_org(org_id: &str) -> Vec<PipelineRef> {
+    PIPELINE_REFS.list(org_id)
+}
+
+/// Loads every pipeline's [`PipelineRef`], then applies pipeline events on this node.
+/// Subscribes before the load, so a write during the load is applied after it, not lost.
+pub async fn cache_refs_and_watch() -> Result<(), anyhow::Error> {
+    let events = infra::db::get_coordinator()
+        .await
+        .watch(PIPELINES_WATCH_PREFIX)
+        .await?;
+    let refs = db_pipeline::list_refs_primary().await?;
+    log::info!("[Pipeline] cached {} pipeline refs", refs.len());
+    PIPELINE_REFS.load(refs);
+    tokio::task::spawn(watch(events));
     Ok(())
 }
 
@@ -302,21 +409,28 @@ pub async fn delete(pipeline_id: &str) -> Result<(), PipelineError> {
     update_cache(PipelineTableEvent::Remove(pipeline_id)).await;
 
     infra_pipeline::delete(pipeline_id).await?;
+    PIPELINE_REFS.remove(pipeline_id);
 
     Ok(())
 }
 
-/// Preload all enabled pipelines into the cache at startup.
+/// Deletes every pipeline row of an org and returns the deleted ids, evicted on every node.
+pub async fn delete_by_org(org_id: &str) -> Result<Vec<String>, PipelineError> {
+    let deleted = infra_pipeline::delete_by_org(org_id).await?;
+    evict_deleted(&deleted, runs_pipelines(), |pipeline_id| async move {
+        update_cache(PipelineTableEvent::Remove(&pipeline_id)).await;
+    })
+    .await;
+    Ok(deleted)
+}
+
+/// Preloads the enabled pipelines this node executes; the refs load in [`cache_refs_and_watch`].
 pub async fn cache<W, WFut>(wait_for_mmdb: W) -> Result<(), anyhow::Error>
 where
     W: FnOnce() -> WFut,
     WFut: Future<Output = ()>,
 {
-    // The id->org map is needed on every node type (including routers) for cross-org
-    // IDOR checks in HTTP handlers, so populate it before the heavy-cache early-return.
-    cache_id_to_org().await?;
-
-    if !LOCAL_NODE.is_ingester() && !LOCAL_NODE.is_querier() && !LOCAL_NODE.is_scheduler() {
+    if !runs_pipelines() {
         return Ok(());
     }
     let db_pipeline::DecodedPipelines {
@@ -531,50 +645,6 @@ async fn update_cache(event: PipelineTableEvent<'_>) {
     }
 }
 
-/// Lightweight watcher that only maintains the `PIPELINE_ID_TO_ORG` cache.
-///
-/// Runs on every node type (including dedicated routers) so HTTP handlers can perform
-/// O(1) cross-org ownership checks without a DB round trip. The heavy `watch()` below
-/// (which also initializes `ExecutablePipeline` objects) remains gated to ingester /
-/// querier / scheduler nodes.
-pub async fn watch_id_to_org() -> Result<(), anyhow::Error> {
-    let cluster_coordinator = infra::db::get_coordinator().await;
-    let mut events = cluster_coordinator.watch(PIPELINES_WATCH_PREFIX).await?;
-    let events = Arc::get_mut(&mut events).unwrap();
-    log::info!("[Pipeline::watch_id_to_org] started");
-    loop {
-        let ev = match events.recv().await {
-            Some(ev) => ev,
-            None => {
-                log::error!("[Pipeline::watch_id_to_org] event channel closed");
-                break;
-            }
-        };
-        match ev {
-            infra::db::Event::Put(ev) => {
-                let pipeline_id = ev.key.strip_prefix(PIPELINES_WATCH_PREFIX).unwrap();
-                let Ok(pipeline) = get_by_id(pipeline_id).await else {
-                    log::error!(
-                        "[Pipeline::watch_id_to_org] error getting pipeline {pipeline_id} from db"
-                    );
-                    continue;
-                };
-                PIPELINE_ID_TO_ORG
-                    .write()
-                    .await
-                    .insert(pipeline.id, pipeline.org);
-            }
-            infra::db::Event::Delete(ev) => {
-                let pipeline_id = ev.key.strip_prefix(PIPELINES_WATCH_PREFIX).unwrap();
-                PIPELINE_ID_TO_ORG.write().await.remove(pipeline_id);
-            }
-            infra::db::Event::Empty => {}
-        }
-    }
-    log::info!("[Pipeline::watch_id_to_org] ended");
-    Ok(())
-}
-
 /// Inserts or replaces a realtime pipeline's `ExecutablePipeline` in the stream caches.
 ///
 /// A coordinator Put event fires for updates as well as creates, so any previously cached
@@ -621,120 +691,140 @@ async fn remove_realtime_pipeline_cache(pipeline_id: &str) -> bool {
     true
 }
 
-pub async fn watch() -> Result<(), anyhow::Error> {
-    let cluster_coordinator = infra::db::get_coordinator().await;
-    let mut events = cluster_coordinator.watch(PIPELINES_WATCH_PREFIX).await?;
-    let events = Arc::get_mut(&mut events).unwrap();
-    log::info!("[Pipeline::watch] His watch is started");
-    loop {
-        let ev = match events.recv().await {
-            Some(ev) => ev,
-            None => {
-                log::error!("[Pipeline::watch] event channel closed");
-                break;
-            }
-        };
-        match ev {
-            infra::db::Event::Put(ev) => {
-                let pipeline_id = ev.key.strip_prefix(PIPELINES_WATCH_PREFIX).unwrap();
-                let pipeline = match db_pipeline::get_decoded_by_id(pipeline_id).await {
-                    Ok(Ok(pipeline)) => pipeline,
-                    Ok(Err(row)) => {
-                        forget_unreadable_pipeline(&row).await;
-                        continue;
-                    }
+/// Whether this node executes pipelines, so it caches their compiled form, not only their refs.
+fn runs_pipelines() -> bool {
+    LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler()
+}
+
+/// One subscription serves both caches: the SQLite coordinator keeps one watcher per prefix.
+async fn watch(mut events: Arc<mpsc::Receiver<Event>>) {
+    let Some(events) = Arc::get_mut(&mut events) else {
+        log::error!("[Pipeline::watch] event receiver is shared");
+        return;
+    };
+    log::info!("[Pipeline::watch] started");
+    while let Some(event) = events.recv().await {
+        apply_event(event).await;
+    }
+    log::error!("[Pipeline::watch] event channel closed");
+}
+
+async fn apply_event(event: Event) {
+    let (Event::Put(ev) | Event::Delete(ev)) = &event else {
+        return;
+    };
+    let Some(pipeline_id) = ev.key.strip_prefix(PIPELINES_WATCH_PREFIX) else {
+        log::warn!("[Pipeline::watch] malformed key: {}", ev.key);
+        return;
+    };
+    if matches!(event, Event::Delete(_)) {
+        forget_deleted(pipeline_id, runs_pipelines()).await;
+        return;
+    }
+    // A put can arrive after the delete that followed it, so the primary decides.
+    let read = db_pipeline::get_ref_primary(pipeline_id).await;
+    PIPELINE_REFS.apply_put(pipeline_id, read);
+    if runs_pipelines() {
+        cache_executable_pipeline(pipeline_id).await;
+    }
+}
+
+/// Recompiles or drops one pipeline's executable caches after its put event.
+async fn cache_executable_pipeline(pipeline_id: &str) {
+    let pipeline = match db_pipeline::get_decoded_by_id(pipeline_id).await {
+        Ok(Ok(pipeline)) => pipeline,
+        Ok(Err(row)) => {
+            forget_unreadable_pipeline(&row).await;
+            return;
+        }
+        Err(e) => {
+            log::error!("[Pipeline::watch] error getting pipeline {pipeline_id} from db: {e}");
+            return;
+        }
+    };
+    match &pipeline.source {
+        config::meta::pipeline::components::PipelineSource::Realtime(stream_params) => {
+            if pipeline.enabled {
+                match compile_realtime_pipeline(&pipeline, stream_params).await {
                     Err(e) => {
                         log::error!(
-                            "[Pipeline::watch] error getting pipeline {pipeline_id} from db: {e}"
+                            "[Pipeline::watch] {}/{}/{}: Error initializing pipeline into ExecutablePipeline when updating cache: {}",
+                            pipeline.org,
+                            pipeline.name,
+                            pipeline.id,
+                            e
                         );
-                        continue;
+                    }
+                    Ok(exec_pl) => {
+                        upsert_realtime_pipeline_cache(pipeline_id, stream_params, exec_pl).await;
+                        log::info!(
+                            "[Pipeline::watch]: realtime pipeline {} added to cache.",
+                            pipeline.id
+                        );
                     }
                 };
-                PIPELINE_ID_TO_ORG
-                    .write()
-                    .await
-                    .insert(pipeline.id.clone(), pipeline.org.clone());
-                match &pipeline.source {
-                    config::meta::pipeline::components::PipelineSource::Realtime(stream_params) => {
-                        if pipeline.enabled {
-                            match compile_realtime_pipeline(&pipeline, stream_params).await {
-                                Err(e) => {
-                                    log::error!(
-                                        "[Pipeline::watch] {}/{}/{}: Error initializing pipeline into ExecutablePipeline when updating cache: {}",
-                                        pipeline.org,
-                                        pipeline.name,
-                                        pipeline.id,
-                                        e
-                                    );
-                                }
-                                Ok(exec_pl) => {
-                                    upsert_realtime_pipeline_cache(
-                                        pipeline_id,
-                                        stream_params,
-                                        exec_pl,
-                                    )
-                                    .await;
-                                    log::info!(
-                                        "[Pipeline::watch]: realtime pipeline {} added to cache.",
-                                        pipeline.id
-                                    );
-                                }
-                            };
-                        } else {
-                            BROKEN_REALTIME_PIPELINES.write().await.remove(pipeline_id);
-                            if remove_realtime_pipeline_cache(pipeline_id).await {
-                                log::info!(
-                                    "[Pipeline]: realtime pipeline {pipeline_id} disabled and removed from cache."
-                                );
-                            }
-                        }
-                    }
-                    config::meta::pipeline::components::PipelineSource::Scheduled(_) => {
-                        BROKEN_REALTIME_PIPELINES.write().await.remove(pipeline_id);
-                        let mut scheduled_pipelines_cache = SCHEDULED_PIPELINES.write().await;
-                        if pipeline.enabled {
-                            scheduled_pipelines_cache.insert(pipeline_id.to_string(), pipeline);
-                            log::info!(
-                                "[Pipeline::watch]: scheduled pipeline {pipeline_id} added to cache."
-                            );
-                        } else {
-                            // remove pipeline from cache if the update is to disable
-                            if scheduled_pipelines_cache.remove(pipeline_id).is_some() {
-                                log::info!(
-                                    "[Pipeline]: scheduled pipeline {pipeline_id} disabled and removed from cache."
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            infra::db::Event::Delete(ev) => {
-                let pipeline_id = ev.key.strip_prefix(PIPELINES_WATCH_PREFIX).unwrap();
-                PIPELINE_ID_TO_ORG.write().await.remove(pipeline_id);
+            } else {
                 BROKEN_REALTIME_PIPELINES.write().await.remove(pipeline_id);
                 if remove_realtime_pipeline_cache(pipeline_id).await {
                     log::info!(
-                        "[Pipeline]: realtime pipeline {pipeline_id} deleted and removed from cache."
-                    );
-                }
-                // Also remove from scheduled pipelines cache
-                if SCHEDULED_PIPELINES
-                    .write()
-                    .await
-                    .remove(pipeline_id)
-                    .is_some()
-                {
-                    log::info!(
-                        "[Pipeline]: scheduled pipeline {pipeline_id} deleted and removed from cache."
+                        "[Pipeline]: realtime pipeline {pipeline_id} disabled and removed from cache."
                     );
                 }
             }
-            infra::db::Event::Empty => {}
+        }
+        config::meta::pipeline::components::PipelineSource::Scheduled(_) => {
+            BROKEN_REALTIME_PIPELINES.write().await.remove(pipeline_id);
+            let mut scheduled_pipelines_cache = SCHEDULED_PIPELINES.write().await;
+            if pipeline.enabled {
+                scheduled_pipelines_cache.insert(pipeline_id.to_string(), pipeline);
+                log::info!("[Pipeline::watch]: scheduled pipeline {pipeline_id} added to cache.");
+            } else {
+                // remove pipeline from cache if the update is to disable
+                if scheduled_pipelines_cache.remove(pipeline_id).is_some() {
+                    log::info!(
+                        "[Pipeline]: scheduled pipeline {pipeline_id} disabled and removed from cache."
+                    );
+                }
+            }
         }
     }
+}
 
-    log::info!("[Pipeline::watch] His watch is ended");
-    Ok(())
+/// Drops a deleted pipeline from this node's caches; an id it never cached changes nothing.
+async fn forget_deleted(pipeline_id: &str, executes: bool) {
+    PIPELINE_REFS.remove(pipeline_id);
+    if executes {
+        uncache_executable_pipeline(pipeline_id).await;
+    }
+}
+
+/// Evicts each id here before broadcasting it, so this node never waits for its own event.
+async fn evict_deleted<B, BFut>(pipeline_ids: &[String], executes: bool, broadcast: B)
+where
+    B: Fn(String) -> BFut,
+    BFut: Future<Output = ()>,
+{
+    for pipeline_id in pipeline_ids {
+        forget_deleted(pipeline_id, executes).await;
+        broadcast(pipeline_id.clone()).await;
+    }
+}
+
+/// Drops one pipeline from the executable caches after its delete event.
+async fn uncache_executable_pipeline(pipeline_id: &str) {
+    BROKEN_REALTIME_PIPELINES.write().await.remove(pipeline_id);
+    if remove_realtime_pipeline_cache(pipeline_id).await {
+        log::info!("[Pipeline]: realtime pipeline {pipeline_id} deleted and removed from cache.");
+    }
+    // Also remove from scheduled pipelines cache
+    if SCHEDULED_PIPELINES
+        .write()
+        .await
+        .remove(pipeline_id)
+        .is_some()
+    {
+        log::info!("[Pipeline]: scheduled pipeline {pipeline_id} deleted and removed from cache.");
+    }
 }
 
 /// Pipelines whose functions read enrichment table `table_org/table_name`, in every org it serves.
@@ -812,16 +902,13 @@ async fn cached_enrichment_table_readers((table_org, table_name): (&str, &str)) 
             )
         })
         .collect();
-    let candidates: Vec<(String, String, Vec<String>)> = {
-        let id_to_org = PIPELINE_ID_TO_ORG.read().await;
-        cached
-            .into_iter()
-            .filter_map(|(id, functions)| {
-                let org = id_to_org.get(&id)?;
-                (org == table_org || table_org == DEFAULT_ORG).then(|| (id, org.clone(), functions))
-            })
-            .collect()
-    };
+    let candidates: Vec<(String, String, Vec<String>)> = cached
+        .into_iter()
+        .filter_map(|(id, functions)| {
+            let org = PIPELINE_REFS.org_of(&id)?;
+            (org == table_org || table_org == DEFAULT_ORG).then_some((id, org, functions))
+        })
+        .collect();
     candidates
         .into_iter()
         .filter(|(_, org, functions)| {
@@ -1435,10 +1522,10 @@ mod tests {
             let pipeline = function_pipeline(id, stream, function);
             let exec_pl = compile_realtime_pipeline(&pipeline, stream).await.unwrap();
             upsert_realtime_pipeline_cache(id, stream, exec_pl).await;
-            PIPELINE_ID_TO_ORG
-                .write()
-                .await
-                .insert(id.to_string(), org.to_string());
+            PIPELINE_REFS.upsert(PipelineRef {
+                org: org.to_string(),
+                ..PipelineRef::from(&pipeline)
+            });
         }
     }
 
@@ -1461,11 +1548,9 @@ mod tests {
         for name in functions {
             transform::QUERY_FUNCTIONS.remove(&format!("{org}/{name}"));
         }
-        let mut id_to_org = PIPELINE_ID_TO_ORG.write().await;
         for id in ids {
-            id_to_org.remove(*id);
+            PIPELINE_REFS.remove(id);
         }
-        drop(id_to_org);
         let mut broken = BROKEN_REALTIME_PIPELINES.write().await;
         for id in ids {
             broken.remove(*id);
@@ -1594,6 +1679,245 @@ mod tests {
         for (org, name) in [(org_a, "lookup"), (org_b, "lookup"), (org_b, "plain")] {
             transform::QUERY_FUNCTIONS.remove(&format!("{org}/{name}"));
         }
+    }
+
+    fn pipeline_ref(org: &str, id: &str, name: &str, enabled: bool) -> PipelineRef {
+        PipelineRef {
+            id: id.to_string(),
+            org: org.to_string(),
+            name: name.to_string(),
+            enabled,
+            kind: PipelineKind::User,
+        }
+    }
+
+    fn cache_of(refs: Vec<PipelineRef>) -> RefCache {
+        let cache = RefCache::default();
+        cache.load(refs);
+        cache
+    }
+
+    fn sorted(mut refs: Vec<PipelineRef>) -> Vec<PipelineRef> {
+        refs.sort_by(|a, b| a.id.cmp(&b.id));
+        refs
+    }
+
+    #[test]
+    fn list_returns_only_the_orgs_pipelines_of_every_kind() {
+        let mut evaluation = pipeline_ref("a", "2", "Eval", false);
+        evaluation.kind = PipelineKind::Evaluation;
+        let cache = cache_of(vec![
+            pipeline_ref("a", "1", "One", true),
+            evaluation.clone(),
+            pipeline_ref("b", "3", "Three", true),
+        ]);
+        assert_eq!(
+            sorted(cache.list("a")),
+            [pipeline_ref("a", "1", "One", true), evaluation]
+        );
+        assert_eq!(cache.org_of("3").as_deref(), Some("b"));
+        assert!(cache.list("missing").is_empty());
+        assert_eq!(cache.org_of("missing"), None);
+    }
+
+    #[test]
+    fn upsert_replaces_the_fields_and_moves_a_pipeline_to_its_new_org() {
+        let cache = cache_of(vec![pipeline_ref("a", "1", "Old", true)]);
+        cache.upsert(pipeline_ref("a", "1", "New", false));
+        assert_eq!(cache.list("a"), [pipeline_ref("a", "1", "New", false)]);
+        cache.upsert(pipeline_ref("b", "1", "Moved", true));
+        assert_eq!(cache.org_of("1").as_deref(), Some("b"));
+        assert!(!cache.orgs.contains_key("a"));
+        assert_eq!(cache.list("b"), [pipeline_ref("b", "1", "Moved", true)]);
+    }
+
+    #[test]
+    fn remove_drops_the_pipeline_and_an_emptied_org() {
+        let cache = cache_of(vec![
+            pipeline_ref("a", "1", "One", true),
+            pipeline_ref("b", "2", "Two", true),
+        ]);
+        cache.remove("1");
+        cache.remove("missing");
+        assert_eq!(cache.org_of("1"), None);
+        assert!(!cache.orgs.contains_key("a"));
+        assert_eq!(cache.list("b"), [pipeline_ref("b", "2", "Two", true)]);
+    }
+
+    /// Every id in `org_of` sits in its org's map and in no other, and no org map is empty.
+    fn assert_indexes_agree(cache: &RefCache) {
+        let orgs: Vec<(String, Vec<String>)> = cache
+            .orgs
+            .iter()
+            .map(|org| (org.key().clone(), org.keys().cloned().collect()))
+            .collect();
+        let owners: Vec<(String, String)> = cache
+            .org_of
+            .iter()
+            .map(|owner| (owner.key().clone(), owner.value().clone()))
+            .collect();
+        for (org_id, ids) in &orgs {
+            assert!(!ids.is_empty(), "org {org_id} kept empty");
+            for id in ids {
+                assert!(
+                    owners.contains(&(id.clone(), org_id.clone())),
+                    "{id} in {org_id}"
+                );
+            }
+        }
+        let indexed = orgs.iter().map(|(_, ids)| ids.len()).sum::<usize>();
+        assert_eq!(indexed, owners.len(), "{orgs:?} vs {owners:?}");
+    }
+
+    #[test]
+    fn the_load_replaces_entries_written_before_it() {
+        // A super-cluster eval-job consumer can write before the load; the row may be gone since.
+        let cache = cache_of(vec![
+            pipeline_ref("a", "gone", "Gone", true),
+            pipeline_ref("a", "kept", "Old", true),
+        ]);
+        cache.load(vec![
+            pipeline_ref("a", "kept", "New", false),
+            pipeline_ref("b", "new", "New", true),
+        ]);
+        assert_eq!(cache.org_of("gone"), None);
+        assert_eq!(cache.list("a"), [pipeline_ref("a", "kept", "New", false)]);
+        assert_eq!(cache.list("b"), [pipeline_ref("b", "new", "New", true)]);
+        assert_indexes_agree(&cache);
+    }
+
+    #[test]
+    fn concurrent_upserts_moves_and_removes_of_one_pipeline_leave_the_indexes_agreeing() {
+        let cache = RefCache::default();
+        let barrier = std::sync::Barrier::new(4);
+        for _ in 0..500 {
+            std::thread::scope(|scope| {
+                let (cache, barrier) = (&cache, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("a", "1", "A", true));
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.remove("1");
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("b", "1", "B", true));
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    cache.upsert(pipeline_ref("a", "2", "Other", true));
+                });
+            });
+            assert_indexes_agree(&cache);
+            // Dropping an emptied org "a" must never lose this concurrent insert.
+            assert_eq!(cache.org_of("2").as_deref(), Some("a"));
+            assert!(cache.list("a").iter().any(|p| p.id == "2"));
+            cache.remove("2");
+        }
+    }
+
+    #[test]
+    fn a_put_event_applies_the_primary_row_its_absence_or_keeps_on_a_failed_read() {
+        let cache = cache_of(vec![
+            pipeline_ref("a", "1", "One", true),
+            pipeline_ref("a", "2", "Two", true),
+        ]);
+        cache.apply_put("1", Ok(Some(pipeline_ref("a", "1", "Renamed", false))));
+        cache.apply_put("new", Ok(Some(pipeline_ref("a", "new", "New", true))));
+        cache.apply_put("2", Ok(None));
+        cache.apply_put(
+            "1",
+            Err(infra::errors::Error::Message("read failed".to_string())),
+        );
+        assert_eq!(
+            sorted(cache.list("a")),
+            [
+                pipeline_ref("a", "1", "Renamed", false),
+                pipeline_ref("a", "new", "New", true)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ownership_and_an_orgs_list_are_answered_from_memory() {
+        PIPELINE_REFS.upsert(pipeline_ref("memory-org", "memory-pl", "M", true));
+        assert_eq!(
+            get_org_by_id("memory-pl").await.as_deref(),
+            Some("memory-org")
+        );
+        assert_eq!(
+            list_refs_by_org("memory-org"),
+            [pipeline_ref("memory-org", "memory-pl", "M", true)]
+        );
+        PIPELINE_REFS.remove("memory-pl");
+    }
+
+    #[tokio::test]
+    async fn an_org_delete_evicts_each_deleted_id_here_and_broadcasts_every_one() {
+        let org = "org_del_org";
+        let stream = StreamParams::new(org, "org_del_stream", StreamType::Logs);
+        let realtime = realtime_pipeline("org_del_rt", &stream);
+        let exec_pl = ExecutablePipeline::new(&realtime).await.unwrap();
+        upsert_realtime_pipeline_cache(&realtime.id, &stream, exec_pl).await;
+        let mut scheduled = realtime.clone();
+        scheduled.id = "org_del_sched".to_string();
+        SCHEDULED_PIPELINES
+            .write()
+            .await
+            .insert(scheduled.id.clone(), scheduled);
+        PIPELINE_REFS.upsert(pipeline_ref(org, "org_del_rt", "R", true));
+        PIPELINE_REFS.upsert(pipeline_ref(org, "org_del_kept", "K", true));
+        let sent = Mutex::new(Vec::new());
+        let sent_ref = &sent;
+        let broadcast = move |id: String| async move { sent_ref.lock().unwrap().push(id) };
+        // A stale node lacks org_del_sched's ref and never cached org_del_none; both still go out.
+        let deleted = ["org_del_rt", "org_del_sched", "org_del_none"].map(String::from);
+
+        evict_deleted(&deleted, true, broadcast).await;
+
+        assert_eq!(*sent.lock().unwrap(), deleted);
+        assert_eq!(get_org_by_id("org_del_rt").await, None);
+        assert_eq!(
+            list_refs_by_org(org),
+            [pipeline_ref(org, "org_del_kept", "K", true)]
+        );
+        assert!(get_executable_pipelines(&stream).await.is_empty());
+        assert!(
+            !SCHEDULED_PIPELINES
+                .read()
+                .await
+                .contains_key("org_del_sched")
+        );
+        PIPELINE_REFS.remove("org_del_kept");
+    }
+
+    #[tokio::test]
+    async fn a_node_that_runs_no_pipelines_evicts_only_the_refs() {
+        let mut pipeline = realtime_pipeline("org_del_router", &StreamParams::default());
+        pipeline.org = "org_del_router_org".to_string();
+        SCHEDULED_PIPELINES
+            .write()
+            .await
+            .insert(pipeline.id.clone(), pipeline);
+        PIPELINE_REFS.upsert(pipeline_ref(
+            "org_del_router_org",
+            "org_del_router",
+            "R",
+            true,
+        ));
+
+        evict_deleted(&["org_del_router".to_string()], false, |_| async {}).await;
+
+        assert!(list_refs_by_org("org_del_router_org").is_empty());
+        assert!(
+            SCHEDULED_PIPELINES
+                .write()
+                .await
+                .remove("org_del_router")
+                .is_some()
+        );
     }
 
     #[tokio::test]

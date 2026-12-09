@@ -86,7 +86,7 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List dismissed alert calibration findings", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List dismissed alert calibration findings", "category": "alerts"}))
     )
 )]
 pub async fn list_dismissals(
@@ -156,7 +156,7 @@ pub async fn list_dismissals(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Dismiss one alert's calibration finding", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Dismiss one alert's calibration finding", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn dismiss_finding(
@@ -218,7 +218,7 @@ pub async fn dismiss_finding(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Reopen a dismissed alert calibration finding", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Reopen a dismissed alert calibration finding", "category": "alerts"}))
     )
 )]
 pub async fn reopen_dismissal(

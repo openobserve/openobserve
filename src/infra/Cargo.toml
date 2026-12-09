@@ -11,6 +11,7 @@ cloud = []
 test-utils = []
 
 [dependencies]
+aes-siv.workspace = true
 anyhow.workspace = true
 arc-swap.workspace = true
 arrow.workspace = true
@@ -33,6 +34,7 @@ log.workspace = true
 http.workspace = true
 async-nats.workspace = true
 object_store.workspace = true
+openobserve-tls.workspace = true
 parking_lot.workspace = true
 parquet.workspace = true
 serde.workspace = true
@@ -54,6 +56,7 @@ utoipa.workspace = true
 tonic.workspace = true
 tonic-tracing-opentelemetry.workspace = true
 tower.workspace = true
+zeroize.workspace = true
 opentelemetry.workspace = true
 proto.workspace = true
 

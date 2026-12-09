@@ -43,6 +43,8 @@ use o2_openfga::{
 };
 
 use super::db::org_users::get_cached_user_org;
+#[cfg(feature = "enterprise")]
+use crate::ofga::deferred::{grant_membership, run_or_defer};
 use crate::{
     auth::{get_hash, get_role, is_valid_email},
     common::{
@@ -51,7 +53,10 @@ use crate::{
             http::HttpResponse as MetaHttpResponse,
             organization::OrgRoleMapping,
             service_account::ServiceAccountCreateResponse,
-            user::{UpdateUser, UserList, UserOrgRole, UserRequest, UserResponse, UserUpdateMode},
+            user::{
+                EXISTING_SSO_ACCOUNT_ADDED, ExistingSsoAccountAdded, UpdateUser, UserList,
+                UserOrgRole, UserRequest, UserResponse, UserUpdateMode,
+            },
         },
     },
     organization,
@@ -63,6 +68,8 @@ const MEMBER_ROLE_REFUSED: &str = "A member's role can be Admin, Editor, Viewer 
 const NEW_SERVICE_ACCOUNT_DOMAIN: &str = "@sa.internal";
 #[cfg(feature = "cloud")]
 const SYSTEM_IDENTITY_DOMAIN: &str = "openobserve.internal";
+const MCP_CUT_OFF_REFUSED: &str =
+    "The user was not removed because their MCP access could not be revoked. Try again";
 
 /// The account kind a removal endpoint acts on; any other membership answers as not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +87,14 @@ impl RemovalTarget {
             Self::Any => true,
         }
     }
+}
+
+/// What removing a user's last membership does to their users row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastMembership {
+    DeletesUser,
+    /// The row stays, so an SSO sign-in that removes its own user goes on as the same account.
+    KeepsUser,
 }
 
 /// An account that already exists, as the cloud service-account check sees it.
@@ -109,6 +124,15 @@ fn openfga_role_swap(old: &UserRole, new: &UserRole) -> Option<(String, String)>
     };
     let (old, new) = (relation(old), relation(new));
     (old != new).then_some((old, new))
+}
+
+/// Adding a user whose email already signs in with SSO says so, however the admin added it.
+fn existing_sso_account_added() -> Response {
+    MetaHttpResponse::json(ExistingSsoAccountAdded {
+        code: 200,
+        message: EXISTING_SSO_ACCOUNT_ADDED.to_string(),
+        existing_sso_account: true,
+    })
 }
 
 fn redact_token(token: &str) -> String {
@@ -213,9 +237,16 @@ pub async fn post_user(
                     "Password required to create new user",
                 ));
             }
-            let salt = ider::uuid();
-            let password = get_hash(&usr_req.password, &salt);
-            let password_ext = get_hash(&usr_req.password, &config::get_ext_auth_salt());
+            // An external row created without a password stores none, so no password matches it.
+            let (password, salt, password_ext) =
+                if usr_req.is_external && usr_req.password.is_empty() {
+                    Default::default()
+                } else {
+                    let salt = ider::ksuid();
+                    let password = get_hash(&usr_req.password, &salt);
+                    let ext = get_hash(&usr_req.password, &config::get_ext_auth_salt());
+                    (password, salt, ext)
+                };
             let token = generate_random_string(16);
             let token_for_response = token.clone();
             let rum_token = format!("rum{}", generate_random_string(16));
@@ -230,7 +261,10 @@ pub async fn post_user(
                 password_ext,
             );
 
-            // Save the user in the database
+            // The insert keeps a row that already exists, so an SSO account gains the membership.
+            let existing_sso = db::user::get_user_by_email(&usr_req.email)
+                .await
+                .is_some_and(|user| user.is_external);
             if db::user::add(&user).await.is_err() {
                 return Ok(MetaHttpResponse::internal_error("Failed to save user"));
             }
@@ -275,6 +309,8 @@ pub async fn post_user(
                     token: token_for_response,
                     user: usr_req.email.clone(),
                 }))
+            } else if existing_sso {
+                Ok(existing_sso_account_added())
             } else {
                 Ok(MetaHttpResponse::ok("User saved successfully"))
             }
@@ -286,9 +322,10 @@ pub async fn post_user(
     }
 }
 
-pub async fn create_new_user(mut db_user: DBUser) -> Result<(), anyhow::Error> {
+/// `id` fixes the new row's id; SSO sign-ups only.
+pub async fn create_new_user(mut db_user: DBUser, id: Option<String>) -> Result<(), anyhow::Error> {
     if db_user.password.is_empty() {
-        let salt = ider::uuid();
+        let salt = ider::ksuid();
         let generated_pass = generate_random_string(8);
         let password = get_hash(&generated_pass, &salt);
         db_user.password = password;
@@ -304,7 +341,9 @@ pub async fn create_new_user(mut db_user: DBUser) -> Result<(), anyhow::Error> {
             org.rum_token = Some(rum_token);
         };
     }
-    db::user::add(&db_user).await?;
+    // SSO provisioning is the only caller: a row that appeared after its check must not gain
+    // memberships.
+    db::user::add_new(&db_user, id).await?;
     Ok(())
 }
 
@@ -758,7 +797,7 @@ pub async fn add_admin_to_org(org_id: &str, user_email: &str) -> Result<(), anyh
             if get_openfga_config().enabled {
                 let mut tuples = vec![];
                 get_add_user_to_org_tuples(org_id, user_email, &role.to_string(), &mut tuples);
-                match update_tuples(tuples, vec![]).await {
+                match grant_membership(move || update_tuples(tuples, vec![])).await {
                     Ok(_) => {
                         log::info!("User added to org successfully in openfga");
                     }
@@ -866,12 +905,19 @@ pub async fn add_user_to_org(
                 if get_openfga_config().enabled {
                     let mut tuples = vec![];
                     get_add_user_to_org_tuples(org_id, email, &base_role.to_string(), &mut tuples);
+                    let membership_only = role.custom_role.is_none();
                     if let Some(custom_roles) = role.custom_role {
                         custom_roles.iter().for_each(|crole| {
                             tuples.push(get_user_crole_tuple(org_id, crole, email));
                         });
                     }
-                    match update_tuples(tuples, vec![]).await {
+                    let write = move || update_tuples(tuples, vec![]);
+                    let written = if membership_only {
+                        grant_membership(write).await
+                    } else {
+                        run_or_defer(write).await
+                    };
+                    match written {
                         Ok(_) => {
                             log::info!("User added to org successfully in openfga");
                         }
@@ -881,7 +927,13 @@ pub async fn add_user_to_org(
                     }
                 }
             }
-            Ok(MetaHttpResponse::ok("User added to org successfully"))
+            if existing_user.user_type.is_external() {
+                Ok(existing_sso_account_added())
+            } else {
+                Ok(MetaHttpResponse::ok(
+                    "User added to organization successfully",
+                ))
+            }
         } else {
             Ok(MetaHttpResponse::forbidden("Not Allowed"))
         }
@@ -895,6 +947,29 @@ pub async fn add_user_to_org(
         )
             .into_response())
     }
+}
+
+/// Sets an SSO user's role in `membership`, read from its row, to the one its IdP sent; only
+/// inside an SSO sign-in's guarded provisioning, so it applies only while the row is external.
+pub async fn set_sso_org_role(
+    email: &str,
+    membership: &UserOrg,
+    role: UserRole,
+) -> Result<(), anyhow::Error> {
+    if role == UserRole::Root {
+        anyhow::bail!("SSO never grants root");
+    }
+    if !infra::table::sso_write_guard::is_held(email) {
+        anyhow::bail!("{email} is not being provisioned by an SSO sign-in");
+    }
+    db::org_users::update(
+        &membership.name,
+        email,
+        role,
+        &membership.token,
+        membership.rum_token.clone(),
+    )
+    .await
 }
 
 pub async fn get_user(org_id: Option<&str>, name: &str) -> Option<User> {
@@ -1147,6 +1222,24 @@ pub async fn remove_user_from_org(
     initiator_id: &str,
     target: RemovalTarget,
 ) -> Result<Response, Error> {
+    remove_user_from_org_with(
+        org_id,
+        email_id,
+        initiator_id,
+        target,
+        LastMembership::DeletesUser,
+    )
+    .await
+}
+
+/// As [`remove_user_from_org`]; `last` says whether a last membership takes the users row with it.
+pub async fn remove_user_from_org_with(
+    org_id: &str,
+    email_id: &str,
+    initiator_id: &str,
+    target: RemovalTarget,
+    last: LastMembership,
+) -> Result<Response, Error> {
     let initiating_user = if is_root_user(initiator_id) {
         ROOT_USER.get("root").unwrap().to_owned()
     } else {
@@ -1196,7 +1289,7 @@ pub async fn remove_user_from_org(
         return Ok(MetaHttpResponse::forbidden("Not Allowed"));
     }
     // Resolved now: the users row may be gone by the time shares are revoked.
-    let user_id = match infra::table::users::get_id_by_email(email_id).await {
+    let user_id = match user_id_on_primary(email_id).await {
         Ok(id) => id,
         Err(e) => {
             log::error!("error resolving the id of {email_id}: {e}");
@@ -1222,12 +1315,14 @@ pub async fn remove_user_from_org(
         return Ok(resp);
     }
 
-    let removal =
-        if user.organizations.len() == 1 && is_sole_membership(&membership, email_id).await {
-            remove_user_with_last_membership(&user, &membership, user_id.as_deref()).await
-        } else {
-            remove_one_membership(&user, &membership).await
-        };
+    let removal = if last == LastMembership::DeletesUser
+        && user.organizations.len() == 1
+        && is_sole_membership(&membership, email_id).await
+    {
+        remove_user_with_last_membership(&user, &membership, user_id.as_deref()).await
+    } else {
+        remove_one_membership(&user, &membership).await
+    };
     if let Some(resp) = removal {
         return Ok(resp);
     }
@@ -1256,11 +1351,16 @@ pub async fn remove_user_from_org(
         log::error!("error deleting query history of {email_id} in {org_id}: {e}");
     }
     revoke_ai_chat_shares(org_id, email_id, user_id.as_deref()).await;
+    revoke_mcp_grants(org_id, email_id, user_id.as_deref()).await;
     Ok(MetaHttpResponse::ok("User removed from organization"))
 }
 
 pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
-    let user_id = match infra::table::users::get_id_by_email(email_id).await {
+    // first and org-independent, so no membership read or failed step below can leave a grant
+    if let Some(refusal) = cut_off_mcp_everywhere(email_id).await {
+        return Ok(refusal);
+    }
+    let user_id = match user_id_on_primary(email_id).await {
         Ok(id) => id,
         Err(e) => {
             log::error!("error resolving the id of {email_id}: {e}");
@@ -1275,10 +1375,10 @@ pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
             log::error!("error revoking AI chat shares of {email_id}: {e}");
         }
     }
-    let orgs: Vec<String> = match db::user::get_db_user(email_id).await {
-        Ok(user) => user.organizations.iter().map(|o| o.name.clone()).collect(),
-        Err(_) => vec![],
-    };
+    let orgs = memberships_on_primary(email_id).await;
+    for org_id in &orgs {
+        revoke_mcp_grants(org_id, email_id, user_id.as_deref()).await;
+    }
     let deleted = db::user::delete(email_id).await;
     if deleted.is_ok() {
         delete_ai_chats(&orgs, email_id, user_id.as_deref()).await;
@@ -1375,7 +1475,7 @@ pub async fn list_user_invites(user_id: &str, only_pending: bool) -> Result<Resp
 }
 
 pub async fn create_root_user(org_id: &str, user_req: UserRequest) -> Result<(), anyhow::Error> {
-    let salt = ider::uuid();
+    let salt = ider::ksuid();
     let password = get_hash(&user_req.password, &salt);
     let password_ext = get_hash(&user_req.password, &config::get_ext_auth_salt());
     let token = user_req
@@ -1494,6 +1594,70 @@ async fn revoke_ai_chat_shares(org_id: &str, email_id: &str, user_id: Option<&st
     }
 }
 
+/// From the primary: a replica that has not seen the user yet would skip every revoke.
+async fn user_id_on_primary(email_id: &str) -> Result<Option<String>, infra::errors::Error> {
+    Ok(infra::table::users::find_row_primary(email_id)
+        .await?
+        .map(|row| row.id))
+}
+
+/// From the primary, so a membership a replica has not seen yet is still revoked; on a failure
+/// the cached memberships are the best list left, as no cut-off spans every org.
+async fn memberships_on_primary(email_id: &str) -> Vec<String> {
+    let err = match infra::table::org_users::list_org_ids_by_user_on_writer(email_id).await {
+        Ok(org_ids) => return org_ids,
+        Err(e) => e,
+    };
+    log::error!(
+        "error reading the memberships of {email_id} on the primary, so its grants are revoked in the cached ones only: {err}"
+    );
+    match db::user::get_db_user(email_id).await {
+        Ok(user) => user.organizations.into_iter().map(|o| o.name).collect(),
+        Err(e) => {
+            log::error!(
+                "error reading the cached memberships of {email_id}, so none of its grants are revoked: {e}"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Written even while MCP OAuth is off, or a grant from another region or a later flag-on
+/// revives it; the per-request membership check backs up a failure.
+async fn revoke_mcp_grants(org_id: &str, email_id: &str, user_id: Option<&str>) {
+    let now = config::utils::time::now_micros();
+    if let Err(e) = db::mcp_policy::revoke_user(org_id, email_id, user_id, now).await {
+        log::error!("error revoking the MCP grants of {email_id} in {org_id}: {e}");
+    }
+}
+
+/// The cut-off of every org, written before any users-row delete; `Some` refuses the delete, which
+/// the caller retries, as the row and the cut-off share one meta store.
+async fn cut_off_mcp_everywhere(email_id: &str) -> Option<Response> {
+    let now = config::utils::time::now_micros();
+    let e = db::mcp_policy::revoke_user_everywhere(email_id, now)
+        .await
+        .err()?;
+    log::error!(
+        "error cutting off the MCP grants of {email_id} in every org, so the user is kept: {e}"
+    );
+    Some(MetaHttpResponse::internal_error(MCP_CUT_OFF_REFUSED))
+}
+
+/// The org's cut-off before a membership delete, dated past any consent racing it, so a re-add
+/// revives no grant the later delete misses; `Some` refuses the removal, which the caller retries.
+async fn cut_off_mcp_in(org_id: &str, email_id: &str) -> Option<Response> {
+    let ahead = config::utils::time::now_micros()
+        .saturating_add(infra::mcp_oauth::policy::CONSENT_DURING_DELETE_MICROS);
+    let e = db::mcp_policy::bump_not_before(org_id, email_id, ahead)
+        .await
+        .err()?;
+    log::error!(
+        "error cutting off the MCP grants of {email_id} in {org_id}, so the membership is kept: {e}"
+    );
+    Some(MetaHttpResponse::internal_error(MCP_CUT_OFF_REFUSED))
+}
+
 /// Re-reads the stored memberships, so a membership added since the first read is not deleted.
 async fn is_sole_membership(membership: &UserOrg, email_id: &str) -> bool {
     match infra::table::org_users::list_org_ids_by_user_on_writer(email_id).await {
@@ -1514,7 +1678,11 @@ async fn remove_user_with_last_membership(
     if membership.role.eq(&UserRole::ServiceAccount) && user.is_external {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
     }
-    let deleted = db::user::delete(&user.email).await;
+    // before the row delete: a region whose replicated delete fails keeps its row and user id
+    if let Some(refusal) = cut_off_mcp_everywhere(&user.email).await {
+        return Some(refusal);
+    }
+    let deleted = remove_with_tuples(user, membership, db::user::delete(&user.email)).await;
     // The user row went with the last org; their chats must not outlive it.
     if deleted.is_ok() {
         delete_ai_chats(std::slice::from_ref(&membership.name), &user.email, user_id).await;
@@ -1522,27 +1690,6 @@ async fn remove_user_with_last_membership(
     if let Err(e) = deleted.and_then(|d| d.notified) {
         log::error!("error deleting user from db : {e}");
         return Some(MetaHttpResponse::internal_error(e.to_string()));
-    }
-    #[cfg(feature = "enterprise")]
-    if get_openfga_config().enabled {
-        let fga_role = fga_member_role(&membership.role);
-        log::debug!("delete user single org, role: {fga_role}");
-        if let Err(e) = o2_openfga::authorizer::authz::delete_user_from_org(
-            &membership.name,
-            &user.email,
-            &fga_role,
-        )
-        .await
-        {
-            log::error!(
-                "error deleting openfga tuples of {} in {} : {e}",
-                user.email,
-                membership.name
-            );
-        }
-        if membership.role.eq(&UserRole::ServiceAccount) {
-            delete_service_account_from_org(&membership.name, &user.email).await;
-        }
     }
     None
 }
@@ -1557,7 +1704,12 @@ async fn remove_one_membership(user: &DBUser, membership: &UserOrg) -> Option<Re
     {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
     }
-    if let Err(e) = db::org_users::remove(&membership.name, &user.email).await {
+    if let Some(refusal) = cut_off_mcp_in(&membership.name, &user.email).await {
+        return Some(refusal);
+    }
+    // bounded as a user delete is, so a stalled removal fails for retry instead of hanging
+    let removal = db::org_users::remove_bounding(&membership.name, &user.email, true);
+    if let Err(e) = remove_with_tuples(user, membership, removal).await {
         log::error!(
             "error deleting user {} from {} : {e}",
             user.email,
@@ -1565,28 +1717,91 @@ async fn remove_one_membership(user: &DBUser, membership: &UserOrg) -> Option<Re
         );
         return Some(MetaHttpResponse::internal_error(e.to_string()));
     }
+    None
+}
+
+/// Runs `removal` of `membership` and drops its OpenFGA tuples; inside an SSO sign-in they go in
+/// the removal's transaction, so they never outlive that account into a replacement.
+async fn remove_with_tuples<T>(
+    user: &DBUser,
+    membership: &UserOrg,
+    removal: impl std::future::Future<Output = Result<T, anyhow::Error>>,
+) -> Result<T, anyhow::Error> {
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled {
-        let fga_role = fga_member_role(&membership.role);
-        log::debug!("user_fga_role, multi org: {fga_role}");
-        if let Err(e) = o2_openfga::authorizer::authz::delete_user_from_org(
-            &membership.name,
-            &user.email,
-            &fga_role,
-        )
-        .await
-        {
-            log::error!(
-                "error deleting openfga tuples of {} in {} : {e}",
-                user.email,
-                membership.name
-            );
+        use infra::table::sso_write_guard;
+
+        if sso_write_guard::is_held(&user.email) {
+            let revoke = membership_revocation(user, membership, true);
+            return sso_write_guard::revoke_before_commit(
+                Box::new(move || Box::pin(revoke)),
+                removal,
+            )
+            .await;
         }
-        if membership.role.eq(&UserRole::ServiceAccount) {
-            delete_service_account_from_org(&membership.name, &user.email).await;
+        let removed = removal.await;
+        // A removal can fail after its delete committed, in a notification; only a read that
+        // finds the row gone revokes, so an unsure outcome keeps the access the DB may still grant.
+        let gone = match &removed {
+            Ok(_) => true,
+            Err(_) => {
+                match infra::table::org_users::get_optional_primary(&membership.name, &user.email)
+                    .await
+                {
+                    Ok(row) => row.is_none(),
+                    Err(e) => {
+                        log::error!(
+                            "error re-reading {} in {} after a failed removal, keeping its tuples: {e}",
+                            user.email,
+                            membership.name
+                        );
+                        false
+                    }
+                }
+            }
+        };
+        if gone && let Err(e) = membership_revocation(user, membership, false).await {
+            log::error!("{e}");
         }
+        return removed;
     }
-    None
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (user, membership);
+    removal.await
+}
+
+/// Deletes a removed membership's OpenFGA tuples; `retryable` deletes nothing on a failed read,
+/// for a removal that rolls back when it fails.
+#[cfg(feature = "enterprise")]
+fn membership_revocation(
+    user: &DBUser,
+    membership: &UserOrg,
+    retryable: bool,
+) -> impl std::future::Future<Output = Result<(), anyhow::Error>> + Send + 'static {
+    let (org_id, email, role) = (
+        membership.name.clone(),
+        user.email.clone(),
+        membership.role.clone(),
+    );
+    async move {
+        let fga_role = fga_member_role(&role);
+        log::debug!("delete user from org {org_id}, role: {fga_role}");
+        let deleted = if retryable {
+            o2_openfga::authorizer::authz::delete_user_from_org_retryable(
+                &org_id, &email, &fga_role,
+            )
+            .await
+        } else {
+            o2_openfga::authorizer::authz::delete_user_from_org(&org_id, &email, &fga_role).await
+        };
+        let deleted = deleted.map_err(|e| {
+            anyhow::anyhow!("error deleting openfga tuples of {email} in {org_id} : {e}")
+        });
+        if role.eq(&UserRole::ServiceAccount) {
+            delete_service_account_from_org(&org_id, &email).await;
+        }
+        deleted
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1679,7 +1894,7 @@ pub async fn create_service_account_if_not_exists(email: &str) -> Result<(), any
 
     // Create the user record in the users table
     let random_password = generate_random_string(32);
-    let salt = ider::uuid();
+    let salt = ider::ksuid();
     let password_hash = get_hash(&random_password, &salt);
     let password_ext = get_hash(&random_password, &config::get_ext_auth_salt());
     let now = chrono::Utc::now().timestamp_micros();
@@ -1749,6 +1964,7 @@ mod tests {
     use config::meta::user::{UserRole, UserType};
     use infra::{
         db::{self as infra_db, get_orm_client_rw},
+        mcp_oauth::policy,
         table as infra_table,
     };
     #[cfg(feature = "enterprise")]
@@ -1914,25 +2130,86 @@ mod tests {
     #[tokio::test]
     async fn test_post_user() {
         let _guard = set_up().await;
-
-        let resp = post_user(
-            "dummy",
-            UserRequest {
-                email: "user@zo.dev".to_string(),
-                password: "Pass#1234567890".to_string(),
-                role: common::meta::user::UserOrgRole {
-                    base_role: UserRole::Admin,
-                    custom_role: None,
-                },
-                first_name: "user".to_owned(),
+        for email in ["sso@zo.dev", "sso2@zo.dev"] {
+            infra::table::users::add(infra::table::users::UserRecord {
+                email: email.to_string(),
+                password: String::new(),
+                salt: String::new(),
+                first_name: "sso".to_owned(),
                 last_name: "".to_owned(),
-                is_external: false,
-                token: None,
-            },
-            "admin@zo.dev",
-        )
-        .await;
-        assert!(resp.is_ok());
+                password_ext: None,
+                user_type: UserType::External,
+                is_root: false,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            })
+            .await
+            .unwrap();
+        }
+        let role = || common::meta::user::UserOrgRole {
+            base_role: UserRole::Admin,
+            custom_role: None,
+        };
+
+        // (email, added as an existing user, message, existing SSO account, signs in with SSO)
+        for (email, existing, message, existing_sso, sso) in [
+            ("user@zo.dev", false, "User saved successfully", None, false),
+            (
+                "SSO@zo.dev",
+                false,
+                EXISTING_SSO_ACCOUNT_ADDED,
+                Some(true),
+                false,
+            ),
+            (
+                "sso2@zo.dev",
+                true,
+                EXISTING_SSO_ACCOUNT_ADDED,
+                Some(true),
+                false,
+            ),
+            (
+                "new-sso@zo.dev",
+                false,
+                "User saved successfully",
+                None,
+                true,
+            ),
+        ] {
+            let resp = if existing {
+                add_user_to_org("dummy", email, role(), "admin@zo.dev").await
+            } else {
+                let request = UserRequest {
+                    email: email.to_string(),
+                    password: if sso { "" } else { "Pass#1234567890" }.to_string(),
+                    role: role(),
+                    first_name: "user".to_owned(),
+                    last_name: "".to_owned(),
+                    is_external: sso,
+                    token: None,
+                };
+                post_user("dummy", request, "admin@zo.dev").await
+            }
+            .unwrap();
+            assert_eq!(resp.status(), 200, "{email}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["message"], message, "{email}");
+            assert_eq!(
+                body["existing_sso_account"].as_bool(),
+                existing_sso,
+                "{email}"
+            );
+            let row = infra::table::users::get(email).await.unwrap();
+            assert_eq!(row.user_type.is_external(), sso || existing_sso.is_some());
+            assert_eq!(row.password.is_empty(), sso || existing_sso.is_some());
+        }
     }
 
     #[tokio::test]
@@ -2030,7 +2307,7 @@ mod tests {
             }],
         };
 
-        let result = create_new_user(db_user).await;
+        let result = create_new_user(db_user, None).await;
         if let Err(e) = &result {
             println!("Error creating user: {e:?}");
         }
@@ -2054,7 +2331,7 @@ mod tests {
             }],
         };
 
-        let result = create_new_user(db_user2).await;
+        let result = create_new_user(db_user2, None).await;
         assert!(result.is_ok());
     }
 
@@ -2093,7 +2370,7 @@ mod tests {
                 role: UserRole::User,
             }],
         };
-        create_new_user(user).await.unwrap();
+        create_new_user(user, None).await.unwrap();
         for org in ["dummy", "other"] {
             infra_table::query_history::record(infra_table::query_history::NewRun {
                 org_id: org,
@@ -2118,11 +2395,59 @@ mod tests {
             .len()
     }
 
+    /// One MCP grant of `email` in each org, and the user's id.
+    async fn seed_mcp_grants(email: &str, orgs: &[&str]) -> (String, Vec<String>) {
+        use infra::mcp_oauth::grant::{self, AppClass, Grant};
+        let user_id = infra_table::users::get_id_by_email(email)
+            .await
+            .unwrap()
+            .unwrap();
+        let now = config::utils::time::now_micros();
+        let grant = Grant {
+            seq: 1,
+            client_id: "client".to_string(),
+            app_class: AppClass::Local,
+            client_name: "App".to_string(),
+            client_domain: String::new(),
+            redirect_host: "127.0.0.1".to_string(),
+            redirect_hash: String::new(),
+            access: grant::ACCESS_READ,
+            region: "default".to_string(),
+            remote_machine: false,
+            remote_machine_at: 0,
+            created_at: now,
+            consented_at: now,
+            last_used_at: now,
+            revoked_at: 0,
+            signed_in_at: now,
+        };
+        let mut keys = Vec::new();
+        for org in orgs {
+            let key = grant::grant_key(org, &user_id, "g").unwrap();
+            assert!(grant::create(&key, &grant).await.unwrap(), "{key}");
+            keys.push(key);
+        }
+        (user_id, keys)
+    }
+
+    /// Whether the grant is gone, and whether the cut-off that keeps a copy of it dead is set.
+    async fn mcp_revoked(org: &str, user_id: &str, email: &str, key: &str) -> (bool, bool) {
+        let gone = infra::mcp_oauth::grant::get(key).await.unwrap().is_none();
+        let policy = policy::user_policy(org, user_id, email).await.unwrap();
+        (
+            gone,
+            policy.not_before.contains_key(&policy::email_hash(email)),
+        )
+    }
+
     #[tokio::test]
-    async fn test_remove_user_from_org_deletes_their_query_history_in_that_org() {
+    async fn test_remove_user_from_org_deletes_their_query_history_and_mcp_grants_in_that_org() {
         let _guard = set_up().await;
         let email = "history-leaver@example.com";
         create_user_with_history(email).await;
+        let (user_id, grants) = seed_mcp_grants(email, &["dummy", "other"]).await;
+        let far = config::utils::time::now_micros() + 86_400_000_000;
+        let seeded = policy::bump_user_cut_off(email, far).await.unwrap();
 
         let resp = remove_user_from_org("dummy", email, "admin@zo.dev", RemovalTarget::User)
             .await
@@ -2130,6 +2455,73 @@ mod tests {
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert_eq!(history_count("dummy", email).await, 0);
         assert_eq!(history_count("other", email).await, 1);
+        assert_eq!(
+            mcp_revoked("dummy", &user_id, email, &grants[0]).await,
+            (true, true)
+        );
+        // the only membership took the users row, so the cut-off of every org covers "other"
+        assert_eq!(
+            mcp_revoked("other", &user_id, email, &grants[1]).await,
+            (false, true)
+        );
+        // one write before the delete, and one in the transaction that removed the row
+        let policy = policy::user_policy("other", &user_id, email).await.unwrap();
+        assert_eq!(policy.cut_off(email), seeded + 2);
+    }
+
+    #[tokio::test]
+    async fn removing_one_membership_cuts_off_mcp_before_the_delete_and_after_a_re_add() {
+        let _guard = set_up().await;
+        // The cut-offs outlive the run, so each run needs its own email.
+        let email = format!("mcp-one-org-leaver-{}@example.com", config::ider::uuid());
+        let email = email.as_str();
+        create_user_with_history(email).await;
+        organization::check_and_create_org_without_ofga("other")
+            .await
+            .unwrap();
+        infra_table::org_users::add("other", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let (user_id, grants) = seed_mcp_grants(email, &["dummy"]).await;
+
+        let removing_at = config::utils::time::now_micros();
+        let resp = remove_user_from_org("dummy", email, "admin@zo.dev", RemovalTarget::User)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        assert_eq!(
+            mcp_revoked("dummy", &user_id, email, &grants[0]).await,
+            (true, true)
+        );
+        // a racing consent: membership read before the delete, grant written after the cut-off
+        let (_, raced) = seed_mcp_grants(email, &["dummy"]).await;
+        let removed = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        assert!(removed.cut_off(email) >= removing_at + policy::CONSENT_DURING_DELETE_MICROS);
+        // a delete paused past every removal cut-off: the grant is newer than all of them
+        let paused = infra::mcp_oauth::grant::grant_key("dummy", &user_id, "paused").unwrap();
+        let (mut late, _) = infra::mcp_oauth::grant::get(&raced[0])
+            .await
+            .unwrap()
+            .unwrap();
+        late.consented_at = removed.cut_off(email) + 1;
+        late.created_at = late.consented_at;
+        assert!(
+            infra::mcp_oauth::grant::create(&paused, &late)
+                .await
+                .unwrap()
+        );
+        infra_table::org_users::add("dummy", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let policy = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        let now = config::utils::time::now_micros();
+        for key in [&raced[0], &paused] {
+            let (grant, _) = infra::mcp_oauth::grant::get(key).await.unwrap().unwrap();
+            assert!(
+                !infra::mcp_oauth::grant::is_live(&grant, &policy, email, now),
+                "{key}"
+            );
+        }
     }
 
     async fn write_user_memory(org: &str, user_id: &str) {
@@ -2198,18 +2590,19 @@ mod tests {
             return;
         }
         let _guard = set_up().await;
-        let email = format!("memory-leaver-{}@example.com", config::ider::uuid());
+        let email = format!("memory-leaver-{}@example.com", config::ider::ksuid());
         create_user_with_history(&email).await;
         let user_id = infra_table::users::get_id_by_email(&email)
             .await
             .unwrap()
             .unwrap();
         write_user_memory("dummy", &user_id).await;
-        let chat = config::ider::uuid();
+        let chat = config::ider::ksuid();
         infra_table::ai_chat_sessions::get_or_create("dummy", &chat, &user_id, &email, "chat", 1)
             .await
             .unwrap();
-        let active_chats = || infra_table::ai_chat_sessions::active_ids_for_user("dummy", &user_id);
+        let active_chats =
+            || infra_table::ai_chat_sessions::active_ids_for_user("dummy", &user_id, &[]);
 
         block_memory_delete("dummy", &user_id, true).await;
         let resp = remove_user_from_org("dummy", &email, "admin@zo.dev", RemovalTarget::User)
@@ -2239,7 +2632,7 @@ mod tests {
             return;
         }
         let _guard = set_up().await;
-        let email = format!("memory-deleted-{}@example.com", config::ider::uuid());
+        let email = format!("memory-deleted-{}@example.com", config::ider::ksuid());
         create_user_with_history(&email).await;
         let user_id = infra_table::users::get_id_by_email(&email)
             .await
@@ -2260,7 +2653,7 @@ mod tests {
             .await
             .unwrap();
         // The test database outlives the run, so nothing here may collide with an earlier run.
-        let id = config::ider::uuid();
+        let id = config::ider::ksuid();
         let email = format!("publisher-{id}@example.com");
         let email = email.as_str();
         create_user_with_history(email).await;
@@ -2308,15 +2701,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_delete_user_deletes_their_query_history() {
+    async fn test_delete_user_deletes_their_query_history_and_mcp_grants() {
         let _guard = set_up().await;
         let email = "history-deleted@example.com";
         create_user_with_history(email).await;
+        organization::check_and_create_org_without_ofga("other")
+            .await
+            .unwrap();
+        infra_table::org_users::add("other", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let orgs = ["dummy", "other"];
+        let (user_id, grants) = seed_mcp_grants(email, &orgs).await;
 
+        let deleting_at = config::utils::time::now_micros();
         let resp = delete_user(email).await.unwrap();
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert_eq!(history_count("dummy", email).await, 0);
         assert_eq!(history_count("other", email).await, 0);
+        for (org, key) in orgs.iter().zip(&grants) {
+            assert_eq!(
+                mcp_revoked(org, &user_id, email, key).await,
+                (true, true),
+                "{org}"
+            );
+        }
+        let policy = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        assert!(policy.cut_off(email) >= deleting_at + policy::CONSENT_DURING_DELETE_MICROS);
     }
 
     async fn drop_query_history_table() {
@@ -2377,7 +2788,7 @@ mod tests {
                 })
                 .collect(),
         };
-        create_new_user(user).await.unwrap();
+        create_new_user(user, None).await.unwrap();
     }
 
     async fn membership_orgs(email: &str) -> Vec<String> {
@@ -2970,22 +3381,25 @@ mod tests {
         organization::check_and_create_org_without_ofga(org)
             .await
             .unwrap();
-        create_new_user(DBUser {
-            email: "joiner@example.com".to_string(),
-            password: String::new(),
-            salt: String::new(),
-            first_name: "Joiner".to_string(),
-            last_name: String::new(),
-            password_ext: None,
-            is_external: false,
-            organizations: vec![UserOrg {
-                name: "dummy".to_string(),
-                org_name: "dummy".to_string(),
-                token: String::new(),
-                rum_token: None,
-                role: UserRole::User,
-            }],
-        })
+        create_new_user(
+            DBUser {
+                email: "joiner@example.com".to_string(),
+                password: String::new(),
+                salt: String::new(),
+                first_name: "Joiner".to_string(),
+                last_name: String::new(),
+                password_ext: None,
+                is_external: false,
+                organizations: vec![UserOrg {
+                    name: "dummy".to_string(),
+                    org_name: "dummy".to_string(),
+                    token: String::new(),
+                    rum_token: None,
+                    role: UserRole::User,
+                }],
+            },
+            None,
+        )
         .await
         .unwrap();
         let mut admin = ORG_USERS.get("dummy/admin@zo.dev").unwrap().clone();

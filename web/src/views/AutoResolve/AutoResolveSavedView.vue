@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState
         v-if="loadForbidden"
         preset="no-access"
+        :description="loadRefusal"
         data-test="autoresolve-saved-forbidden"
       />
       <OEmptyState
@@ -281,6 +282,7 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
   autoresolveErrorStatus,
+  autoresolveForbiddenMessage,
   DEFAULT_MAX_CONNECTIONS,
   type AutoResolveSaved,
 } from "@/services/autoresolve";
@@ -355,6 +357,10 @@ const activeError = computed(() =>
 );
 const loadStatus = computed(() => autoresolveErrorStatus(activeError.value));
 const loadForbidden = computed(() => !!activeError.value && loadStatus.value === 403);
+const loadRefusal = computed(() => {
+  const message = autoresolveForbiddenMessage(activeError.value);
+  return message ? raw(message) : undefined;
+});
 const loadError = computed<I18nText | null>(() => {
   if (!activeError.value || loadForbidden.value) return null;
   const message = autoresolveErrorMessage(activeError.value);

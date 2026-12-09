@@ -63,7 +63,13 @@ import type {
   WindowGeometry,
 } from "./assistantStore.types";
 import type { ContextChip } from "./context/types";
-import { createDraftStore, queuedDraftSid, type DraftPayload, type DraftStore } from "./drafts";
+import {
+  createDraftStore,
+  queuedDraftSids,
+  steerLedgerSid,
+  type DraftPayload,
+  type DraftStore,
+} from "./drafts";
 import {
   forgetTabs,
   markedUserOrgKeys,
@@ -79,6 +85,7 @@ import {
   removeAllSessionKeys,
   removeAnnotations,
   removeRecall,
+  removeRecentMentions,
   watchPrefs,
   writeAnnotation,
   writePlacement,
@@ -100,6 +107,9 @@ export const MAX_CHIP_ROWS = 20;
 export const MAX_CHIP_BYTES = 32 * 1024;
 
 export const MAX_IMAGES = 4;
+
+/** The server's prompt cap (`AI_SERVICE_MAX_QUERY_CHARS`); every ask field holds the same. */
+export const MAX_PROMPT_CHARS = 200_000;
 
 /** A chat is named after its first question until the server names it; the header ellipsizes, never this cap. */
 export const DEFAULT_TITLE_CHARS = 200;
@@ -272,6 +282,13 @@ export interface AssistantStoreInternal extends AssistantStoreApi {
   startNewChat(init: SessionInit): Sid;
   /** Resends the latest prompt as a new attempt; the composer draft is untouched (EB-09 AC 2). */
   regenerate(sid: Sid): Promise<TurnTerminal>;
+  /** Puts a sent message in the composer to edit; the draft steps aside until the edit is sent or cancelled. */
+  startEdit(
+    sid: Sid,
+    message: { text: string; chips: ContextChip[]; images: ImageAttachment[]; from: number },
+  ): void;
+  /** Leaves Edit and resend without sending; the draft it set aside comes back. */
+  endEdit(sid: Sid): void;
   /** Sends an edited prompt as a new turn captioned "Edited from message {n}" (without B-12, EB-09 AC 4). */
   editResend(
     sid: Sid,
@@ -371,6 +388,9 @@ interface StoreCore {
   openSeq: number;
   /** Every user+org this store was bound to, for the sign-out purge. */
   identities: Set<string>;
+  /** The org hashed into `state.userOrgKey`; the live store org can run ahead of it while the key is computed. */
+  identityOrg: string | null;
+  identity(): AssistantStoreIdentity | null;
   signOutKeys(): Promise<string[]>;
   session(sid: Sid | null | undefined): AssistantSession | undefined;
   writable(session: AssistantSession): boolean;
@@ -535,9 +555,8 @@ export function sessionView(session: AssistantSession, shell: ShellState): Sessi
   };
 }
 
-/** The windows on screen: the full view hides them all, and the tray is not visible. */
+/** The windows on screen, over the full view too (its own chat never keeps a window); the tray is not visible. */
 export function openWindowsOf(shell: ShellState): FloatingWindow[] {
-  if (shell.placement.kind === "full") return [];
   return shell.windows.filter((w) => w.state === "open");
 }
 
@@ -612,19 +631,27 @@ function createCore(
     activeSeq: 0,
     openSeq: 0,
     identities: new Set(),
+    identityOrg: null,
+    identity: () =>
+      state.userOrgKey && core.identityOrg
+        ? { userOrgKey: state.userOrgKey, org: core.identityOrg }
+        : null,
     signOutKeys: options.signOutKeys ?? (async () => []),
     session: (sid) => (sid ? state.sessions[sid] : undefined),
     // Rule 7: a write under another user+org than the session's captured key is refused.
-    writable: (session) => state.ready && session.userOrgKey === state.userOrgKey,
+    writable: (session) =>
+      state.ready && session.userOrgKey === state.userOrgKey && session.org === core.identityOrg,
     persistDraft(session) {
       // A helper or analysis request is never written anywhere, not even as a draft.
       if (!core.writable(session) || session.record.ephemeral) return;
-      const { chips, timeOverride, removedPageKeys, images, mode, replyStash, homeStarter } = toRaw(
-        session.composer,
-      );
+      const box = toRaw(session.composer);
+      const { timeOverride, removedPageKeys, mode, replyStash } = box;
+      // An edit is not a draft: the one kept is the draft it set aside.
+      const { chips, images, homeStarter } = box.editing?.draft ?? box;
       const pendingAgent = session.nextAgentId ?? session.agentId;
-      // A reply is not a draft: the one kept is the text Reply set aside.
-      const text = mode === "reply" ? (replyStash ?? "") : session.composer.text;
+      // A reply is not a draft either: the one kept is the text Reply set aside.
+      const text =
+        box.editing?.draft.text ?? (mode === "reply" ? (replyStash ?? "") : session.composer.text);
       const unsent =
         session.messages.length === 0 &&
         !core.released.has(session.sid) &&
@@ -706,25 +733,27 @@ function createSessionSlice(core: StoreCore) {
       return api.createSession(init);
     },
     createSession(init) {
-      if (!state.ready || !state.userOrgKey) throw new Error("The assistant store is inert here");
+      const identity = core.identity();
+      if (!state.ready || !identity) throw new Error("The assistant store is inert here");
       if (init.ephemeral) {
         const own = deps.uuid();
-        state.sessions[own] = blankSession(own, state.userOrgKey, deps, init);
+        state.sessions[own] = blankSession(own, identity, deps, init);
         return own;
       }
       if (init.detached) {
         const own = deps.uuid();
-        state.sessions[own] = blankSession(own, state.userOrgKey, deps, init);
+        state.sessions[own] = blankSession(own, identity, deps, init);
         state.recent = [own, ...state.recent];
         return own;
       }
       const active = core.session(state.shell.activeSid);
-      if (active && active.userOrgKey === state.userOrgKey && isEmptySession(active)) {
+      if (active && active.userOrgKey === identity.userOrgKey && isEmptySession(active)) {
+        active.org = identity.org;
         applyInit(active, init);
         return active.sid;
       }
       const sid = deps.uuid();
-      state.sessions[sid] = blankSession(sid, state.userOrgKey, deps, init);
+      state.sessions[sid] = blankSession(sid, identity, deps, init);
       core.setActive(sid);
       return sid;
     },
@@ -765,7 +794,8 @@ function createSessionSlice(core: StoreCore) {
       const session = core.session(sid);
       if (!session) return;
       core.drafts.remove(session.userOrgKey, sid);
-      core.drafts.remove(session.userOrgKey, queuedDraftSid(sid));
+      for (const key of [...queuedDraftSids(sid), steerLedgerSid(sid)])
+        core.drafts.remove(session.userOrgKey, key);
       deps.engine.forget?.(sid);
       delete state.sessions[sid];
       delete core.notices[sid];
@@ -777,11 +807,11 @@ function createSessionSlice(core: StoreCore) {
       if (state.shell.invoker?.sid === sid) state.shell.invoker = null;
     },
     adoptSession(sid, init) {
-      const userOrgKey = state.userOrgKey;
-      if (!userOrgKey) return;
+      const identity = core.identity();
+      if (!identity) return;
       const known = core.session(sid);
       const session =
-        known ?? blankSession(sid, userOrgKey, deps, { origin: init.origin, messages: [] });
+        known ?? blankSession(sid, identity, deps, { origin: init.origin, messages: [] });
       // A turn this tab streams owns the transcript; the history copy waits for its save.
       if (!known || !(isRunning(known.turn) && known.turnMeta.ownedByThisTab))
         session.messages = [...init.messages];
@@ -1053,7 +1083,9 @@ function createWindowSlice(core: StoreCore) {
       const ticket = takeOpenTicket(core);
       const sid = await loadChat(core, target);
       if (sid === windowSid || superseded(core, ticket)) return sid;
-      if (windowOf(state.shell, sid)) {
+      const parked = windowOf(state.shell, sid);
+      // A chat waiting in the tray comes into this window; restoring its own would open a second one.
+      if (parked && (parked.state === "open" || !windowOf(state.shell, windowSid))) {
         showWindow(core, sid, "composer");
         return sid;
       }
@@ -1061,6 +1093,7 @@ function createWindowSlice(core: StoreCore) {
         requestFocus(core);
         return sid;
       }
+      if (parked) removeWindow(core, sid);
       api.replaceWindowChat(windowSid, sid);
       return sid;
     },
@@ -1116,6 +1149,8 @@ function createComposerSlice(core: StoreCore) {
     | "setTimeOverride"
     | "startReply"
     | "cancelReply"
+    | "startEdit"
+    | "endEdit"
     | "clearDraft"
     | "undoClear"
     | "recall"
@@ -1167,6 +1202,7 @@ function createComposerSlice(core: StoreCore) {
       edit(sid, (composer) => {
         Object.assign(composer, patch);
         if (patch.text !== undefined && !patch.text.trim()) composer.homeStarter = undefined;
+        if (patch.text !== undefined && !("queuedParts" in patch)) composer.queuedParts = undefined;
       });
     },
     restoreDraft(sid, snapshot) {
@@ -1241,6 +1277,24 @@ function createComposerSlice(core: StoreCore) {
         delete composer.replyApprovalId;
         delete composer.replyStash;
       });
+    },
+    startEdit(sid, message) {
+      edit(sid, (composer) => {
+        // A second Edit swaps the message; the draft set aside stays the one typed before the first.
+        const { text, chips, images, homeStarter, queuedParts } = composer;
+        const draft = composer.editing?.draft ?? { text, chips, images, homeStarter, queuedParts };
+        Object.assign(composer, {
+          editing: { from: message.from, draft },
+          text: message.text,
+          chips: message.chips.map((chip) => ({ ...toRaw(chip) })),
+          images: message.images.map((image) => withImageId(image, deps.uuid)),
+          homeStarter: undefined,
+          queuedParts: undefined,
+        });
+      });
+    },
+    endEdit(sid) {
+      edit(sid, endEditing);
     },
     clearDraft(sid, reason) {
       const session = core.session(sid);
@@ -1429,6 +1483,8 @@ function createTurnSlice(core: StoreCore) {
       if (!session || !core.writable(session)) return Promise.resolve(refusedUnknown());
       const locked = refusedByLock(core.turnLock(sid));
       if (locked) return Promise.resolve(locked);
+      const running = runningOf(sid);
+      if (running) return running;
       const range = toRaw(session.composer.timeOverride);
       const snapshot: ComposerSnapshot = {
         text: edit.text,
@@ -1437,9 +1493,15 @@ function createTurnSlice(core: StoreCore) {
         mentions: [],
         timeOverride: range ? { ...range } : null,
       };
-      return track(sid, null, () =>
+      const run = track(sid, null, () =>
         deps.engine.send(sid, { input: "edit_resend", snapshot, editedFrom: edit.editedFrom }),
       );
+      // The edit is on its way, so an Edit holding the box gives back the draft it set aside.
+      if (session.composer.editing) {
+        endEditing(session.composer);
+        core.persistDraft(session);
+      }
+      return run;
     },
     resend(sid, snapshot, input, opts) {
       const session = core.session(sid);
@@ -1475,6 +1537,11 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
     if (!state.userOrgKey) return;
     const stored = readSidebar(state.userOrgKey);
     if (typeof stored.widthRem === "number") state.shell.sidebarWidthRem = stored.widthRem;
+  };
+
+  const resetActive = () => {
+    for (const sid of Object.keys(core.notices)) delete core.notices[sid];
+    state.shell.activeSid = null;
   };
 
   // Sessions of the org switched back to are still here; only a reload needs them read again.
@@ -1517,7 +1584,10 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
   };
 
   const updateReady = () => {
-    const ready = !!state.userOrgKey && !INERT_GATES.has(state.capability.gate);
+    const { gate, canReadHistory } = state.capability;
+    // A role that may only read its chats still opens them; it gets no composer.
+    const readsHistory = gate === "no_permission" && canReadHistory === true;
+    const ready = !!state.userOrgKey && (!INERT_GATES.has(gate) || readsHistory);
     state.ready = ready;
     if (!ready || !state.userOrgKey) return;
     restoreTab(state.userOrgKey);
@@ -1537,10 +1607,13 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
     | "reset"
   > = {
     setIdentity(identity) {
-      if (identity?.userOrgKey === state.userOrgKey) return;
+      if (identity?.userOrgKey === state.userOrgKey && identity?.org === core.identityOrg) return;
+      // Login, plans and boot paths switch org without the navbar's onOrgSwitch; the old chat must not stay in front.
+      if (identity && core.identityOrg && identity.org !== core.identityOrg) resetActive();
       stopPrefsWatch?.();
       stopPrefsWatch = null;
       state.userOrgKey = identity?.userOrgKey ?? null;
+      core.identityOrg = identity?.org ?? null;
       // An org's windows leave with it and come back from its own stored list.
       clearWindows(core);
       windowsLoaded = null;
@@ -1565,8 +1638,7 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
       if (hint.type === "prefs_changed" && hint.key !== "prompt_history") loadSidebarPrefs();
     },
     async onOrgSwitch(next) {
-      for (const sid of Object.keys(core.notices)) delete core.notices[sid];
-      state.shell.activeSid = null;
+      resetActive();
       deps.hints.rebind(next.userOrgKey);
       return "proceed";
     },
@@ -1584,6 +1656,7 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
         core.drafts.clearAllForUser(userOrgKey);
         removeAllSessionKeys(userOrgKey);
         removeRecall(userOrgKey);
+        removeRecentMentions(userOrgKey);
         removeAnnotations(userOrgKey);
       }
       core.identities.clear();
@@ -1653,6 +1726,7 @@ function initialCapability(): AssistantCapability {
     canShare: "unknown",
     canShareRead: "unknown",
     persistence: false,
+    sharing: false,
     publicLinks: false,
     publicMaxExpiryDays: 0,
     isAdmin: false,
@@ -1664,7 +1738,7 @@ function initialCapability(): AssistantCapability {
 
 function blankSession(
   sid: Sid,
-  userOrgKey: string,
+  { userOrgKey, org }: AssistantStoreIdentity,
   deps: AssistantStoreDeps,
   init: SessionInit,
 ): AssistantSession {
@@ -1673,7 +1747,7 @@ function blankSession(
     sid,
     chatId: chatIdOf(sid),
     userOrgKey,
-    org: deps.getOrg()?.identifier ?? "",
+    org,
     title: init.title ?? null,
     titleSource: init.title ? "object" : "generated",
     origin: { ...init.origin },
@@ -1783,6 +1857,14 @@ function sameChip(a: ContextChip, b: ContextChip): boolean {
   return a.ref.type === b.ref.type && a.ref.id === b.ref.id && a.ref.org === b.ref.org;
 }
 
+// Edit and resend ends the same way sent or cancelled: the draft it set aside comes back whole.
+function endEditing(composer: ComposerState): void {
+  const held = composer.editing;
+  if (!held) return;
+  Object.assign(composer, held.draft);
+  delete composer.editing;
+}
+
 function withImageId(image: ImageAttachment, uuid: () => string): ImageAttachment {
   return image.id ? { ...image } : { ...image, id: uuid() };
 }
@@ -1877,9 +1959,9 @@ function httpStatusOf(err: unknown): number | undefined {
 // History cannot re-read this chat yet, so a stored draft comes back on a blank chat of the same id (CT-06 AC 3).
 function reviveDraft(core: StoreCore, sid: Sid): void {
   const { state, deps } = core;
-  const key = state.userOrgKey;
-  if (!key || state.sessions[sid] || !core.drafts.read(key, sid)) return;
-  state.sessions[sid] = blankSession(sid, key, deps, {
+  const identity = core.identity();
+  if (!identity || state.sessions[sid] || !core.drafts.read(identity.userOrgKey, sid)) return;
+  state.sessions[sid] = blankSession(sid, identity, deps, {
     origin: { entryKind: "empty_state", objectKind: "none", container: "sidebar" },
   });
   restoreStoredDraft(core, sid);

@@ -58,7 +58,8 @@ pub static METRIC_CLUSTER_MAP: Lazy<Arc<RwAHashMap<String, Vec<String>>>> =
 pub static METRIC_CLUSTER_LEADER: Lazy<Arc<RwAHashMap<String, ClusterLeader>>> =
     Lazy::new(|| Arc::new(tokio::sync::RwLock::new(HashMap::new())));
 pub static STREAM_ALERTS: Lazy<RwAHashMap<String, Vec<String>>> = Lazy::new(Default::default);
-pub static ALERTS: Lazy<RwAHashMap<String, (Folder, Alert)>> = Lazy::new(Default::default);
+/// Each alert is shared, so the ingest path reads a stream's realtime alerts without copying them.
+pub static ALERTS: Lazy<RwAHashMap<String, (Folder, Arc<Alert>)>> = Lazy::new(Default::default);
 // Key for realtime alert triggers cache is org/alert_id
 pub static ALERTS_TEMPLATES: Lazy<RwHashMap<String, Template>> = Lazy::new(Default::default);
 // Parsed `ContentSpec` cache for content-kind templates, keyed the same as
@@ -76,15 +77,6 @@ pub static PIPELINE_STREAM_MAPPING: Lazy<RwAHashMap<String, StreamParams>> =
 
 pub static SCHEDULED_PIPELINES: Lazy<RwAHashMap<String, Pipeline>> = Lazy::new(Default::default);
 
-// Maps every pipeline_id (enabled or disabled, realtime or scheduled) to its owning org.
-// Used by HTTP handlers to perform O(1) cross-org IDOR checks without a DB round trip.
-// Populated by the pipeline `cache()` startup hook and kept in sync by `watch()`.
-pub static PIPELINE_ID_TO_ORG: Lazy<RwAHashMap<String, String>> = Lazy::new(Default::default);
-
-// Maps every dashboard_id to its owning org for O(1) cross-org IDOR checks in HTTP
-// handlers (e.g. timed annotations). Populated at startup by the dashboard
-// `cache_id_to_org()` hook and kept in sync by a coordinator-driven watch loop.
-pub static DASHBOARD_ID_TO_ORG: Lazy<RwAHashMap<String, String>> = Lazy::new(Default::default);
 pub static USER_SESSIONS: Lazy<RwHashMap<String, String>> = Lazy::new(Default::default);
 pub static USER_SESSIONS_EXPIRY: Lazy<RwHashMap<String, i64>> = Lazy::new(Default::default);
 pub static SHORT_URLS: Lazy<RwHashMap<String, ShortUrlRecord>> = Lazy::new(DashMap::default);
@@ -193,8 +185,8 @@ mod tests {
         assert!(read_guard.contains_key("test_metric"));
         if let Some(nodes) = read_guard.get("test_metric") {
             assert_eq!(nodes.len(), 2);
-            assert!(nodes.contains(&"node1".to_string()));
-            assert!(nodes.contains(&"node2".to_string()));
+            assert!(nodes.iter().any(|i: &String| i == "node1"));
+            assert!(nodes.iter().any(|i: &String| i == "node2"));
         }
     }
 

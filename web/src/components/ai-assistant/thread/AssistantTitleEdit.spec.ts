@@ -44,4 +44,26 @@ describe("AssistantTitleEdit", () => {
     expect(wrapper.emitted("commit")).toEqual([["チェック"]]);
     wrapper.unmount();
   });
+
+  it("edits in place with the shared inline editor and no pencil, showing a cut title's ellipsis but renaming without it", async () => {
+    const wrapper = mount(AssistantTitleEdit, {
+      props: { title: "Explain the dashboard panel…" },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('[data-test="assistant-thread-heading-edit-trigger"]');
+    expect(trigger.text()).toBe("Explain the dashboard panel…");
+    expect(trigger.findComponent({ name: "OIcon" }).exists()).toBe(false);
+    await trigger.trigger("click");
+    await flushPromises();
+    const input = wrapper.get('[data-test="assistant-thread-heading-edit-input"]');
+    expect((input.element as HTMLInputElement).value).toBe("Explain the dashboard panel");
+    await input.trigger("blur");
+    await flushPromises();
+    expect(wrapper.emitted("commit")).toBeUndefined();
+    expect(wrapper.get('[data-test="assistant-thread-heading-edit-trigger"]').text()).toBe(
+      "Explain the dashboard panel…",
+    );
+    wrapper.unmount();
+  });
 });

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, InjectionKey, ShallowRef } from "vue";
 
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import type { I18nText } from "@/types/i18n";
@@ -30,6 +30,8 @@ import type {
 export type { CreditMode, GateCode } from "./assistantStore.types";
 
 export { ASSISTANT_SURFACES_SELECTOR } from "./uiHelpers";
+// The one `_search_stream` client that folds partitions and cancels server-side on abort; Drill down shares it.
+export { streamSearch, type SearchStream } from "./actions/streamSearch";
 export {
   ASSISTANT_SET_QUERY_KEY,
   decodeAssistantSet,
@@ -48,6 +50,7 @@ export {
   isHomeAskShown,
   leaveFullTabHandoff,
   movedToTab,
+  newChatHandoffWaiting,
   pushFromThread,
   startingOver,
   startOverOnHost,
@@ -56,8 +59,10 @@ export {
   threadParam,
   withoutThread,
   homeQueryFrom,
+  askOrigin,
+  noteNavigation,
 } from "./fullThreadRoute";
-export type { FullTabHandoff } from "./fullThreadRoute";
+export type { AskOrigin, FullTabHandoff } from "./fullThreadRoute";
 export { INLINE_HOST_IDS, isDockHostId } from "./chatHelpers";
 export { openTabWithoutOpener } from "./uiHelpers";
 export { answerTextOf, lastAnswerOf, markdownMessage } from "./chatHelpers";
@@ -75,6 +80,13 @@ export {
   projectRecord,
 } from "./record";
 export type { ProjectRecordOptions, RecordAudience, StoredTurn } from "./record";
+export { approvalResumeOf, isApprovalResumePrompt, type ApprovalResume } from "./approvalResume";
+export {
+  approvalFailureText,
+  readableReason,
+  REFUSAL_TEXT,
+  refusalCodeOf,
+} from "./approvalRefusal";
 export {
   DEFAULT_AGENT,
   agentIdOf,
@@ -104,7 +116,8 @@ export {
   type TurnProgress,
 } from "./turnStateMachine";
 export { isRunning, isTerminal } from "./turnStates";
-export { widerPeriodText } from "./chatHelpers";
+export { isVendorLabel } from "./vendorTools";
+export { orgDisplayName, widerPeriodText } from "./chatHelpers";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {
   assistantObjectNameKey,
@@ -160,6 +173,7 @@ export {
   promptRange,
   queryCount,
   stateOf,
+  trailGroups,
   trailRowCount,
   stepsOf,
   toolLinksOf,
@@ -182,7 +196,10 @@ export type {
   StepFacts,
   StepKind,
   StepResult,
+  StepStateName,
+  TrailGroup,
 } from "./evidence";
+export { narrationLine, narrationOf, rowNarration, type NarrationSplit } from "./narration";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";
 export {
@@ -192,6 +209,7 @@ export {
   approvalToolEntity,
   approvalNotifies,
   approvalFolderId,
+  approvalStream,
   approvalUntil,
   approvalName,
   approvalObjectId,
@@ -211,8 +229,13 @@ export {
   approvalNoun,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetName,
+  approvalTargetNames,
+  approvalTargetRoute,
+  approvalTotal,
   approvalVerbText,
   entityKeyOf,
+  remoteApprovalState,
   undoLimitsApply,
 } from "./useAssistantApprovals";
 export type {
@@ -242,6 +265,30 @@ export const assistantSessionSourceKey: InjectionKey<(sid: Sid) => ComputedRef<C
 export const assistantTranscriptHostKey: InjectionKey<AssistantTranscriptHost> =
   /* @__PURE__ */ Symbol("assistantTranscriptHost");
 
+/** The full page's walkthrough pane; side and floating containers provide none (D5). */
+export const assistantWalkthroughKey: InjectionKey<AssistantWalkthroughHost> =
+  /* @__PURE__ */ Symbol("assistantWalkthrough");
+
+/** Which answer's steps the pane shows; the transcript fills `entry` from the turn it names. */
+export interface AssistantWalkthroughHost {
+  turnId: ComputedRef<string | null>;
+  entry: ShallowRef<AssistantWalkthroughEntry | null>;
+  toggle(turnId: string): void;
+  /** Moves an open pane to a new answer; a closed pane stays closed. */
+  follow(turnId: string): void;
+  close(): void;
+  /** Opens the pane on a cited answer and names the step it should ring. */
+  reveal(turnId: string, callId: string): void;
+  /** The step a citation named; a new object per citation, cleared by any other open or close. */
+  revealed: ShallowRef<{ callId: string } | null>;
+}
+
+export interface AssistantWalkthroughEntry {
+  message: ChatMessage;
+  turn: AssistantTurnView | null;
+  live: boolean;
+}
+
 /** What a live transcript reads of its session and asks of the store; a shared page provides none (constraint 29). */
 export interface AssistantTranscriptHost {
   session(sid: Sid): AssistantSession | null;
@@ -262,8 +309,6 @@ export interface AssistantTranscriptHost {
   canRetry(sid: Sid): boolean;
   /** After a turn action whose control unmounts (`95` §3, HT-04 AC 10). */
   focusComposer(): void;
-  /** Puts a suggested follow-up in the composer for the reader to edit before Send (A28). */
-  stageFollowUp(sid: Sid, text: string): void;
 }
 
 /** What evidence blocks ask of the live store; every action still goes through `dispatch`. */

@@ -21,12 +21,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
+import { approvalOf } from "@/composables/assistant/reducer";
 import { shownTurns } from "@/composables/assistant/historyRecords";
 import { projectRecord, type StoredTurn } from "@/composables/assistant/record";
 import { parseChatDetail } from "@/services/assistant";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
+import { b64DecodeUnicode } from "@/utils/formatters";
 
+import { assistantApprovalsHostKey } from "../approvals/approvals.types";
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantMessage, {
@@ -38,7 +41,9 @@ import {
   resetMarkdownForTests,
   setMarkdownParserForTests,
   syncMarkdownParserForTests,
+  type ParserEvents,
 } from "./markdown";
+import { parseBlock, type ParseRequest } from "./markdownCore";
 
 import brandLocale from "@/locales/languages/en-US.json";
 
@@ -118,6 +123,35 @@ describe("AssistantMessage", () => {
     expect(typed.text().split("Typed answer.")).toHaveLength(2);
   });
 
+  it("F1: shows a message the user added mid-answer in place, with whether the agent read it", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "Looking at checkout." },
+        { type: "steer", steer: { id: "stg_a", text: "also check the deploy", state: "read" } },
+        { type: "steer", steer: { id: "stg_b", text: "keep it to 6 h", state: "sent" } },
+        { type: "steer", steer: { id: "stg_c", text: "and 14:00", state: "pending" } },
+      ]),
+      { live: true },
+    );
+    await flushPromises();
+    const steers = wrapper.findAll('[data-test="assistant-steer"]');
+    expect(steers.map((steer) => steer.attributes("data-state"))).toEqual([
+      "read",
+      "sent",
+      "pending",
+    ]);
+    expect(steers[2]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Not read yet · the agent sees it with your next message",
+    );
+    expect(steers[0]!.get('[data-test="assistant-steer-text"]').text()).toBe(
+      "also check the deploy",
+    );
+    expect(steers[0]!.get('[data-test="assistant-steer-tag"]').text()).toBe("Read by the agent");
+    expect(steers[1]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Sent · the agent reads it at its next step",
+    );
+  });
+
   it("heads an answer with its agent only when that is not the default one", () => {
     const message = { role: "assistant", content: raw("hi") } as const;
     const handed = mount(AssistantMessage, {
@@ -136,7 +170,7 @@ describe("AssistantMessage", () => {
       props: { message: { ...prompt, agentId: "sre", handoffFrom: "o2-ai" }, turnId: "t1" },
     });
     expect(handed.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
     const later = mount(AssistantMessage, {
       props: { message: { ...prompt, agentId: "sre" }, turnId: "t1" },
@@ -170,6 +204,34 @@ describe("AssistantMessage", () => {
     expect(plain.element.firstChild?.nodeType).toBe(Node.TEXT_NODE);
     expect(plain.text()).toBe(text);
     expect(wrapper.find("strong").exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-block-text"]').attributes("aria-hidden")).toBe(
+      undefined,
+    );
+  });
+
+  it("#17506-24: keeps a block's raw Markdown from screen readers until the worker renders it", async () => {
+    let held: { requests: ParseRequest[]; events: ParserEvents } | null = null;
+    setMarkdownParserForTests({
+      run: (requests, events) => void (held = { requests, events }),
+      reset: () => undefined,
+    });
+    // Its own turn id: a message an earlier spec left mounted re-renders its `t1` blocks on reset.
+    const wrapper = mountMessage(answer([{ type: "text", text: "| a |\n| --- |\n| 1 |" }]), {
+      turnId: "t24",
+    });
+    await flushPromises();
+    const block = () => wrapper.get('[data-test="assistant-block-text"]');
+    expect(block().attributes("aria-busy")).toBe("true");
+    expect(block().attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get('[data-test="assistant-block-pending"]').text()).toBe("Loading answer");
+    const { requests, events } = held!;
+    events.start(0);
+    events.done(0, parseBlock(requests[0]));
+    await flushPromises();
+    expect(block().attributes("aria-busy")).toBeUndefined();
+    expect(block().attributes("aria-hidden")).toBeUndefined();
+    expect(wrapper.find('[data-test="assistant-block-pending"]').exists()).toBe(false);
+    expect(wrapper.find("table").exists()).toBe(true);
   });
 
   it("shows no time range under the question, only a right-aligned tinted bubble", () => {
@@ -248,7 +310,7 @@ describe("AssistantMessage", () => {
     expect(wrapper.get('[data-test="assistant-message-chips"]').classes()).toContain("justify-end");
   });
 
-  it("shows the user's text as plain text, never Markdown, and no time on the answer line", () => {
+  it("shows the user's text as plain text, never Markdown, and the answer's end time on its line", () => {
     const wrapper = mountMessage(user());
     const body = wrapper.get('[data-test="assistant-message-text"]');
     expect(body.text()).toBe("**not bold** <img src=x onerror=alert(1)>");
@@ -256,11 +318,20 @@ describe("AssistantMessage", () => {
     expect(body.classes()).toContain("whitespace-pre-wrap");
     expect(wrapper.find('[data-test="assistant-message-meta"]').exists()).toBe(false);
     expect(wrapper.attributes("data-test")).toBe("assistant-message-user");
-    const reply = mountMessage(answer([{ type: "text", text: "a" }]), {
-      turn: { prompt: user() } as never,
+    const sentAt = Date.UTC(2026, 0, 2, 3, 4);
+    const blocks: NonNullable<ChatMessage["contentBlocks"]> = [
+      { type: "text", text: "a" },
+      { type: "footer", footer: { durationMs: 90_000 } },
+    ];
+    const reply = mountMessage(answer(blocks), { turn: { prompt: user({ sentAt }) } as never });
+    const time = reply.get('[data-test="assistant-answer-time"]');
+    expect(time.attributes("datetime")).toBe(new Date(sentAt + 90_000).toISOString());
+    expect(time.text()).toMatch(/\d{2}:\d{2}/);
+    const streaming = mountMessage(answer(blocks), {
+      live: true,
+      turn: { prompt: user({ sentAt }) } as never,
     });
-    expect(reply.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
-    expect(reply.text()).not.toMatch(/\d{2}:\d{2}/);
+    expect(streaming.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
   });
 
   it("names the author of a Slack-era record and lists sent chips read-only (CT-02 AC 10)", () => {
@@ -282,6 +353,141 @@ describe("AssistantMessage", () => {
     expect(wrapper.get('[data-test="assistant-message-meta"]').text()).toBe("ada@example.com");
     expect(wrapper.get('[data-test="assistant-message-chips"]').text()).toBe("Log row · cart");
     expect(wrapper.find('[data-test="assistant-context-chip-remove"]').exists()).toBe(false);
+  });
+
+  describe("mention tokens", () => {
+    const mention = (id: string, label: string, tokenAt?: number) => ({
+      id,
+      kind: "panel" as const,
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention" as const,
+      sent: "whitelist" as const,
+      ...(tokenAt !== undefined && { tokenAt }),
+    });
+    const door = {
+      id: "c1",
+      kind: "log_row" as const,
+      label: raw("Log row · cart"),
+      sizeBytes: 3,
+      provenance: "door" as const,
+      sent: "serialized" as const,
+    };
+
+    it("draws each picked token as a chip with its kind icon in place of the @", () => {
+      const content = "is @Checkout slower than @Checkout (prod) or @Checkout?";
+      const chips = [mention("m1", "Checkout", 3), mention("m2", "Checkout (prod)", 25), door];
+      const wrapper = mountMessage(user({ content: raw(content), chips }));
+      const bubble = wrapper.get('[data-test="assistant-message-text"]');
+      // The last `@Checkout` was typed, not picked, so it stays plain text.
+      expect(bubble.element.textContent).toBe(
+        "is Checkout slower than Checkout (prod) or @Checkout?",
+      );
+      const tokens = bubble.findAll('[data-test="assistant-mention-token"]');
+      expect(tokens.map((token) => token.text())).toEqual(["Checkout", "Checkout (prod)"]);
+      expect(
+        tokens.every((t) => t.find('[data-test="assistant-mention-token-icon"]').exists()),
+      ).toBe(true);
+      // Chips on two lines would touch at the text's own line height.
+      expect(bubble.classes()).toContain("leading-6.5");
+      expect(wrapper.get('[data-test="assistant-message-chips"]').text()).toBe("Log row · cart");
+    });
+
+    it("drops the chips line when every chip is inline, and keeps it for an older message", () => {
+      const inline = mountMessage(
+        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout", 11)] }),
+      );
+      expect(inline.find('[data-test="assistant-message-chips"]').exists()).toBe(false);
+      const older = mountMessage(
+        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout")] }),
+      );
+      expect(older.get('[data-test="assistant-message-chips"]').text()).toBe("Checkout");
+      expect(older.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+    });
+  });
+
+  describe("a long message (#3955)", () => {
+    const BUBBLE = '[data-test="assistant-message-text"]';
+    const TOGGLE = '[data-test="assistant-message-text-toggle"]';
+    const content = `look at @Checkout\n${"GET /cart 500 upstream timed out\n".repeat(250)}`;
+    const long = () =>
+      user({
+        content: raw(content),
+        chips: [
+          {
+            id: "m1",
+            kind: "panel",
+            label: raw("Checkout"),
+            sizeBytes: 8,
+            provenance: "mention",
+            sent: "whitelist",
+            tokenAt: 8,
+          },
+        ],
+      });
+    // The cut is measured: a box taller than its clamp is cut, one that fits is not.
+    const measured = (scrollHeight: number) => {
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+        configurable: true,
+        get: () => 240,
+      });
+    };
+
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+      Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    });
+
+    it("folds behind Show more, keeps its mention chips, and opens in full", async () => {
+      measured(8_000);
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      const bubble = wrapper.get(BUBBLE);
+      const toggle = wrapper.get(TOGGLE);
+      expect(bubble.classes()).toContain("line-clamp-12");
+      expect(toggle.element.tagName).toBe("BUTTON");
+      expect(toggle.text()).toBe("Show more");
+      expect(toggle.attributes("aria-expanded")).toBe("false");
+      expect(toggle.attributes("aria-controls")).toBe(bubble.attributes("id"));
+      expect(bubble.get('[data-test="assistant-mention-token"]').text()).toBe("Checkout");
+
+      await toggle.trigger("click");
+      expect(bubble.classes()).not.toContain("line-clamp-12");
+      expect(toggle.text()).toBe("Show less");
+      expect(toggle.attributes("aria-expanded")).toBe("true");
+      expect(bubble.element.textContent).toBe(content.replace("@Checkout", "Checkout"));
+    });
+
+    it("folds again on Show less and brings the message back into view", async () => {
+      measured(8_000);
+      const scrolled = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        configurable: true,
+        value: scrolled,
+      });
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      await wrapper.get(TOGGLE).trigger("click");
+      expect(scrolled).not.toHaveBeenCalled();
+      await wrapper.get(TOGGLE).trigger("click");
+      await flushPromises();
+      expect(wrapper.get(BUBBLE).classes()).toContain("line-clamp-12");
+      expect(wrapper.get(TOGGLE).attributes("aria-expanded")).toBe("false");
+      expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+      expect(scrolled.mock.contexts[0]).toBe(wrapper.get(BUBBLE).element);
+    });
+
+    it("has no toggle when the message fits its clamp", async () => {
+      measured(240);
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      expect(wrapper.find(TOGGLE).exists()).toBe(false);
+    });
   });
 
   it("renders a legacy record's delimiter blocks as attachment blocks, not text (CT-02 AC 9)", () => {
@@ -370,7 +576,48 @@ describe("AssistantMessage", () => {
       ]),
     );
     expect(wrapper.find('[data-test="assistant-lead"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain("I'll list your streams.");
+    expect(wrapper.text()).toContain("You have 47 streams.");
+  });
+
+  it("folds narration into the steps trail and shows only the final answer in the body", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count **errors**." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "done" },
+        { type: "text", text: "You have 47 streams." },
+      ]),
+    );
+    const body = wrapper.findAll('[data-test="assistant-block-text"]').map((item) => item.text());
+    expect(body).toEqual(["You have 47 streams."]);
+    expect(wrapper.find('[data-test="assistant-queries-narration"]').exists()).toBe(false);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    const folded = wrapper.findAll('[data-test="assistant-queries-narration"]');
+    expect(folded.map((item) => item.text())).toEqual([
+      "I'll list your streams.",
+      "Let me count errors.",
+    ]);
+  });
+
+  it("shows only the newest narration as one status line while the turn works", () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count errors." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "running" },
+      ]),
+      { live: true },
+    );
+    expect(wrapper.findAll('[data-test="assistant-block-text"]')).toHaveLength(0);
+    const lines = wrapper.findAll('[data-test="assistant-message-narration"]');
+    expect(lines.map((line) => line.text())).toEqual(["Let me count errors."]);
+    expect(
+      mountMessage(answer([{ type: "text", text: "Let me count errors." }]), { live: true })
+        .find('[data-test="assistant-message-narration"]')
+        .exists(),
+    ).toBe(false);
   });
 
   it("B-conversation-17: sets only the lead sentence in medium weight, never a callout's paragraph or the rest of the lead paragraph", () => {
@@ -490,9 +737,11 @@ describe("AssistantMessage", () => {
     };
     const open = (blocks: unknown[]) =>
       mountMessage(answer(blocks as never)).get('[data-test="assistant-query-open"]');
-    expect(open([step, { type: "text", text: `\`\`\`sql\n${sql}\n\`\`\`` }]).text()).toBe("Traces");
+    expect(open([step, { type: "text", text: `\`\`\`sql\n${sql}\n\`\`\`` }]).text()).toMatch(
+      /^Open in Traces/,
+    );
     const typed = { language: "sql", text: sql, from: 1, to: 2 };
-    expect(open([step, { type: "query", query: typed }]).text()).toBe("Traces");
+    expect(open([step, { type: "query", query: typed }]).text()).toMatch(/^Open in Traces · /);
   });
 
   it("shows a query once when the server's query frame repeats the fence in the answer", () => {
@@ -507,6 +756,67 @@ describe("AssistantMessage", () => {
       ] as never),
     );
     expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+  });
+
+  it("#17506-3: makes one query block per statement of a SQL fence, each opening only its own", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE msg = 'a;b'";
+    const wrapper = mount(AssistantMessage, {
+      props: {
+        message: answer([
+          { type: "text", text: `\`\`\`sql\n${first};\n\n${second};\n\`\`\`` },
+          { type: "query", query: { language: "sql", text: second } },
+        ] as never),
+        turnId: "t1",
+        turn: { prompt: user(), org: "default" } as never,
+      },
+      global: { plugins: [fakeRouter()] },
+      attachTo: document.body,
+    });
+    const blocks = wrapper.findAll('[data-test="assistant-query-block"]');
+    expect(blocks).toHaveLength(2);
+    const opened = blocks.map((block) => {
+      const href = block.get('[data-test="assistant-query-open"]').attributes("href")!;
+      const query = new URL(href, "http://localhost").searchParams.get("query")!;
+      return b64DecodeUnicode(query);
+    });
+    expect(opened).toEqual([first, second]);
+    expect(new Set(blocks.map((block) => block.attributes("data-block-id"))).size).toBe(2);
+  });
+
+  it("#17506-3: shows no third card when the server's query frame repeats a whole two-statement fence", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE level = 'error'";
+    const whole = `${first};\n\n${second};`;
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: `\`\`\`sql\n${whole}\n\`\`\`` },
+        { type: "query", query: { language: "sql", text: whole } },
+        { type: "query", query: { language: "sql", text: `${first};\n${second}` } },
+      ] as never),
+    );
+    expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+  });
+
+  it("#17506-3: drops a navigation link to a whole two-statement fence as well as one to a statement", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE level = 'error'";
+    const link = (query: string) => ({
+      type: "link",
+      link: {
+        resourceType: "logs",
+        action: "load_query",
+        label: "Open in Logs",
+        target: { query, sql_mode: true, stream: "default", from: 1, to: 2 },
+      },
+    });
+    const fence = { type: "text", text: `\`\`\`sql\n${first};\n\n${second};\n\`\`\`` };
+    for (const query of [`${first};\n${second};`, second]) {
+      const wrapper = mountMessage(answer([link(query), fence] as never));
+      expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+      expect(wrapper.find('[data-test="assistant-link-card"]').exists(), query).toBe(false);
+      wrapper.unmount();
+    }
   });
 
   it("never shows the raw link a stopped answer was cut in, but keeps a complete answer as sent (TA1-02)", () => {
@@ -569,9 +879,7 @@ describe("AssistantMessage", () => {
     expect(notice.text()).toContain(
       "Blocked by policy: o2_UpdateAlert. Writes are off for this organization.",
     );
-    expect(notice.text()).toContain(
-      `An admin can allow it in Settings › ${brandNames.autobot} › Permissions.`,
-    );
+    expect(notice.text()).toContain("An admin can allow it.");
   });
 
   it("renders a registered kind through its renderer, and counts an unregistered kind once", () => {
@@ -672,7 +980,30 @@ describe("AssistantMessage", () => {
       }
     });
 
-    it("runs no trail: the steps are rows of the queries line, after the text", () => {
+    it("runs a fence the turn never ran on the window the turn evaluated, not a default", () => {
+      const from = Date.UTC(2026, 11, 1, 14, 10);
+      const to = from + 24 * 3_600_000;
+      const wrapper = mountLive([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "call_9",
+          stepState: "done",
+          query: {
+            language: "sql",
+            text: 'SELECT * FROM "app_logs"',
+            stream: "app_logs",
+            from,
+            to,
+          },
+        } as never,
+        { type: "text", text: '```sql\nSELECT count(*) FROM "other"\n```' },
+      ]);
+      const block = wrapper.findComponent({ name: "AssistantQueryBlock" }).props("block");
+      expect(block.query).toMatchObject({ from, to });
+    });
+
+    it("leads the answer with what its steps did, and closes it with the facts line", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -681,12 +1012,20 @@ describe("AssistantMessage", () => {
       expect(wrapper.find('[data-test="assistant-steps"]').exists()).toBe(false);
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
+      expect(texts.map((text) => text.text())).toEqual(["after"]);
       expect(
-        texts.at(-1)!.element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe(
+        "Listed streams and ran 1 query · 2 steps",
+      );
+      const end = wrapper.get('[data-test="assistant-answer-end"]').element;
+      expect(
+        texts[0].element.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
-    it("renders claim markers as numbered chips inside the sentence, never the raw marker", async () => {
+    it("renders claim markers as superscripts numbered in reading order, never the raw marker", async () => {
       const wrapper = mountLive([
         ...steps,
         { type: "text", text: "Reset by peer [^call_3] and [^call_3], see [^call_1]." },
@@ -694,37 +1033,127 @@ describe("AssistantMessage", () => {
       await flushPromises();
       const root = wrapper.element as HTMLElement;
       expect(root.textContent).not.toContain("[^");
-      const chips = Array.from(
+      const marks = Array.from(
         root.querySelectorAll<HTMLElement>('[data-test^="assistant-claim-"]'),
       );
-      expect(chips.map((chip) => [chip.dataset.test, chip.dataset.callId])).toEqual([
-        ["assistant-claim-2", "call_3"],
-        ["assistant-claim-2", "call_3"],
-        ["assistant-claim-1", "call_1"],
+      expect(marks.map((mark) => [mark.dataset.test, mark.dataset.callId])).toEqual([
+        ["assistant-claim-1", "call_3"],
+        ["assistant-claim-1", "call_3"],
+        ["assistant-claim-2", "call_1"],
       ]);
-      expect(chips.every((chip) => chip.closest("p span[data-claim]"))).toBe(true);
+      expect(marks.every((mark) => mark.closest("p span[data-claim] sup"))).toBe(true);
       expect(root.querySelector("p")?.textContent?.replace(/\s+/g, " ")).toBe(
-        "Reset by peer2 and2, see1.",
+        "Reset by peer1 and1, see2.",
       );
     });
 
-    it("never counts a cited write behind its card as a citation an admin must unlock", async () => {
+    it("lists the cited steps under closed Sources after the answer, a mark opening it at its own", async () => {
+      const from = Date.UTC(2026, 9, 14, 8, 13);
+      const sql = "SELECT count(*) FROM \"checkout\"\n  WHERE level = 'error'";
+      const wrapper = mountLive([
+        { type: "tool_call", tool: "StreamList", call_id: "call_1", stepState: "done" },
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "call_3",
+          stepState: "done",
+          callArgs: {
+            stream_name: "checkout",
+            sql,
+            start_time: from * 1000,
+            end_time: (from + 3_600_000) * 1000,
+          },
+        },
+        { type: "text", text: "646 errors [^call_3] across 3 streams [^call_1] [^call_9]." },
+      ]);
+      await flushPromises();
+      const list = wrapper.get('[data-test="assistant-sources"]');
+      const text = wrapper.get('[data-test="assistant-block-text"]').element;
+      expect(
+        text.compareDocumentPosition(list.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(list.findAll("li")).toHaveLength(0);
+      expect(list.get("button").text()).toBe("Sources (2)");
+      const mark = wrapper.get('[data-test="assistant-claim-1"]');
+      await mark.trigger("click");
+      await flushPromises();
+      const items = list.findAll("li");
+      expect(
+        items.map((item) => [item.attributes("value"), item.attributes("data-call-id")]),
+      ).toEqual([
+        ["1", "call_3"],
+        ["2", "call_1"],
+      ]);
+      await vi.waitFor(() => expect(document.activeElement).toBe(items[0].element));
+      expect(items[0].get('[data-test="assistant-source-title"]').text()).toMatch(
+        /^Queried checkout · \d\d:\d\d–\d\d:\d\d /,
+      );
+      expect(items[0].get('[data-test="assistant-source-query"]').text()).toBe(
+        "SELECT count(*) FROM \"checkout\" WHERE level = 'error'",
+      );
+      expect(items[0].get('[data-test="assistant-source-open-1"]').text()).toBe("Open in Logs");
+      expect(items[1].find('[data-test="assistant-source-query"]').exists()).toBe(false);
+      expect(mark.attributes("href")).toBe(`#${items[0].attributes("id")}`);
+      expect(mark.attributes("aria-label")).toBe(
+        `Source 1: ${items[0].get('[data-test="assistant-source-title"]').text()}`,
+      );
+      const missing = wrapper.get('[data-test="assistant-claim-3"]');
+      expect(missing.attributes("aria-hidden")).toBe("true");
+      expect(missing.find("a").exists()).toBe(false);
+    });
+
+    it("numbers the findings' citations first, as the findings lead the answer", async () => {
+      const wrapper = mountLive([
+        ...steps,
+        {
+          type: "findings",
+          findings: {
+            likelyCause: "payments resets connections",
+            confidence: "high",
+            evidence: [{ text: "92% are resets", callId: "call_1", kind: "verified" }],
+            ruledOut: [],
+            unknowns: [],
+            nextSteps: [],
+          },
+        },
+        { type: "text", text: "See [^call_3]." },
+      ]);
+      await flushPromises();
+      expect(
+        wrapper
+          .get('[data-test="assistant-findings-evidence"] [data-test="assistant-claim-1"]')
+          .attributes("data-call-id"),
+      ).toBe("call_1");
+      expect(wrapper.get('[data-test="assistant-claim-2"]').attributes("data-call-id")).toBe(
+        "call_3",
+      );
+      await wrapper.get('[data-test="assistant-sources"] button').trigger("click");
+      await flushPromises();
+      expect(
+        wrapper
+          .findAll('[data-test="assistant-sources"] li')
+          .map((li) => li.attributes("data-call-id")),
+      ).toEqual(["call_1", "call_3"]);
+    });
+
+    it("reports a missing citation without blaming permissions or counting a cited write", async () => {
       const wrapper = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1], lost [^call_7]." },
       ]);
       await flushPromises();
-      expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toMatch(
-        /^1 citation unavailable/,
+      expect(wrapper.get('[data-test="assistant-citations-unavailable"]').text()).toBe(
+        "1 citation unavailable",
       );
+      expect(wrapper.find('[data-test="assistant-queries-ask-admin"]').exists()).toBe(false);
       const plain = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1]." },
       ]);
       await flushPromises();
-      expect(plain.find('[data-test="assistant-queries-no-access"]').exists()).toBe(false);
+      expect(plain.find('[data-test="assistant-citations-unavailable"]').exists()).toBe(false);
     });
 
     it("turns a navigation frame into one link card, deduped against the same Markdown link", () => {
@@ -745,6 +1174,105 @@ describe("AssistantMessage", () => {
       const cards = wrapper.findAll('[data-test="assistant-link-card"]');
       expect(cards).toHaveLength(1);
       expect(cards[0].attributes("data-source")).toBe("navigation");
+    });
+
+    describe("a dashboard the turn's approval created", () => {
+      const created = (id: string) =>
+        [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c1",
+              tool: "CreateDashboard",
+              kind: "create",
+              targets: [{ type: "dashboard", name: "CreateDashboard" }],
+              args: { request_body: { title: "Home overview" } },
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c1",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [{ id, type: "dashboard", name: "Home overview", status: "done" }],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+      const linkTo = (id: string) =>
+        ({
+          type: "link",
+          link: {
+            resourceType: "dashboard",
+            action: "navigate_direct",
+            target: { dashboard_id: id, folder: "default" },
+          },
+        }) as never;
+      const mountWith = (blocks: NonNullable<ChatMessage["contentBlocks"]>) => {
+        const evidence = fakeEvidence();
+        const host = { pendingId: () => null, currentUser: () => "ada" } as never;
+        return mount(AssistantMessage, {
+          props: { message: answer(blocks), turnId: "t1", turn: evidence.turn() },
+          attachTo: document.body,
+          global: {
+            plugins: [fakeRouter(routes)],
+            provide: { ...evidence.provide, [assistantApprovalsHostKey as symbol]: host },
+          },
+        });
+      };
+
+      it("renders one Open when the link names the object the approval created", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d1")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.find('[data-test="assistant-link-card"]').exists()).toBe(false);
+      });
+
+      it("keeps the links of a batch write, whose result opens only the list", async () => {
+        const batch = [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c2",
+              tool: "UpdateDashboard",
+              kind: "update",
+              targets: [
+                { type: "dashboard", name: "One", id: "d1" },
+                { type: "dashboard", name: "Two", id: "d2" },
+              ],
+              args: {},
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c2",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [
+                { id: "d1", type: "dashboard", name: "One", status: "done" },
+                { id: "d2", type: "dashboard", name: "Two", status: "done" },
+              ],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+        const wrapper = mountWith([...batch, linkTo("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(2);
+      });
+
+      it("keeps a link to another dashboard, which no approval result opens", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(1);
+      });
     });
 
     it("renders a redacted link with the fixed label and no query, stream, window or Open", () => {
@@ -834,20 +1362,6 @@ describe("AssistantMessage", () => {
       expect(texts([{ type: "text", text: "Done.\n\nFindings" }])[0]).toContain("Findings");
     });
 
-    it("puts the live line above the text, under the question", () => {
-      const wrapper = mount(AssistantMessage, {
-        props: {
-          message: answer([{ type: "text", text: "partial" }]),
-          turnId: "t1",
-          live: true,
-        },
-        slots: { status: '<p data-test="status">live</p>' },
-      });
-      const status = wrapper.get('[data-test="status"]').element;
-      const text = wrapper.get('[data-test="assistant-block-text"]').element;
-      expect(status.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
     it("adds the answer line only once the turn is done, never with feedback", () => {
       const blocks = [
         ...steps,
@@ -861,7 +1375,9 @@ describe("AssistantMessage", () => {
       const line = done.get('[data-test="assistant-answer-line"]');
       expect(line.find('[data-test="actions"]').exists()).toBe(true);
       const trigger = done.get('[data-test="assistant-queries-line"]').element;
-      expect(trigger.parentElement?.contains(line.element)).toBe(true);
+      expect(
+        trigger.compareDocumentPosition(line.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       expect(done.find('[data-test="assistant-feedback"]').exists()).toBe(false);
       const live = mount(AssistantMessage, {
         props: { message: answer(blocks, { sentAt: 0 }), turnId: "t1", live: true },

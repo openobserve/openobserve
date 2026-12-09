@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SharedChat } from "@/services/ai_chat_share";
@@ -55,8 +55,9 @@ describe("SharedChatNotices", () => {
     expect(kinds(wrapper)).toEqual([]);
   });
 
-  it("shows each notice once, in order", () => {
+  it("folds every hidden-content reason into one quiet line that lists them", async () => {
     const wrapper = mount(SharedChatNotices, {
+      attachTo: document.body,
       props: {
         chat: chat({
           redact_tools: true,
@@ -68,10 +69,37 @@ describe("SharedChatNotices", () => {
         timezone: "UTC",
       },
     });
-    expect(kinds(wrapper)).toEqual(["redacted", "attachments", "truncated", "streamHidden"]);
-    expect(wrapper.text()).toContain(
+    const summary = wrapper.findAll('[data-test="assistant-shared-hidden-summary"]');
+    expect(summary).toHaveLength(1);
+    expect(summary[0].text()).toBe("Some content is hidden");
+    expect(wrapper.find(".o-banner, [role='alert']").exists()).toBe(false);
+    await summary[0].trigger("click");
+    await flushPromises();
+    const items = [...document.body.querySelectorAll('[data-test="assistant-shared-notice"]')];
+    expect(items.map((n) => n.getAttribute("data-kind"))).toEqual([
+      "redacted",
+      "attachments",
+      "truncated",
+      "streamHidden",
+    ]);
+    expect(document.body.textContent).toContain(
       "Tool inputs and outputs were hidden by the owner. You see the answers and which tools ran.",
     );
+  });
+
+  it("names no stream reason when the server withheld nothing from this reader", async () => {
+    const wrapper = mount(SharedChatNotices, {
+      attachTo: document.body,
+      props: {
+        chat: chat({ redact_tools: true, hidden: {} }),
+        polling: polling(),
+        timezone: "UTC",
+      },
+    });
+    await wrapper.find('[data-test="assistant-shared-hidden-summary"]').trigger("click");
+    await flushPromises();
+    const items = [...document.body.querySelectorAll('[data-test="assistant-shared-notice"]')];
+    expect(items.map((n) => n.getAttribute("data-kind"))).toEqual(["redacted"]);
   });
 
   it("keeps content and says when it loaded while offline, with Retry", async () => {

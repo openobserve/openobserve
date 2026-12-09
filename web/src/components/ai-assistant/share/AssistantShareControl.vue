@@ -32,9 +32,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :anchor="quickAnchor"
       side="bottom"
       align="start"
+      :collision-padding="8"
       :z-index="zIndex"
       :aria-label="t('assistant.share.title')"
       :content-class="quickWidth"
+      @open-auto-focus="focusCopy"
     >
       <AssistantShareQuick
         v-if="open"
@@ -44,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sid="sid"
         :share="current"
         :running="running"
-        :public-links="capability.publicLinks"
+        :public-links="publicLinks"
         :public-max-expiry-days="capability.publicMaxExpiryDays"
         :redact-attachments="redactAttachments"
         :has-attachments="attachments"
@@ -119,6 +121,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import { assistantSettingsQuery } from "@/services/assistant_settings.queries";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 
 import AssistantShareQuick from "./AssistantShareQuick.vue";
@@ -149,6 +152,16 @@ const created = ref<ShareView | null>(null);
 const anotherLink = ref(false);
 const escaped = ref(false);
 
+// The read-only link field would otherwise open with a focus ring before any click.
+function focusCopy(event: Event): void {
+  const copy = (event.target as HTMLElement | null)?.querySelector<HTMLElement>(
+    '[data-test="assistant-share-quick-copy"]',
+  );
+  if (!copy) return;
+  event.preventDefault();
+  copy.focus();
+}
+
 const org = computed(
   () => view.session.value?.org ?? vuex.state.selectedOrganization?.identifier ?? "",
 );
@@ -165,8 +178,21 @@ const stored = computed(() => {
 });
 const sharesRead = useQuery(() =>
   Object.assign(chatSharesQuery(org.value, props.sid), {
-    enabled: !!org.value && !!props.sid && capability.value.persistence && stored.value,
+    enabled:
+      !!org.value &&
+      !!props.sid &&
+      capability.value.persistence &&
+      capability.value.sharing &&
+      capability.value.canShareRead !== "no" &&
+      stored.value,
   }),
+);
+// Members read only `{enabled}` (null here), so only an admin's policy can hide the option up front.
+const policy = useQuery(() =>
+  Object.assign(assistantSettingsQuery(org.value), { enabled: !!org.value && open.value }),
+);
+const publicLinks = computed(
+  () => capability.value.publicLinks && policy.data.value?.public_sharing !== false,
 );
 const shares = computed<ShareView[]>(() => {
   const list = sharesRead.data.value ?? [];
@@ -186,7 +212,7 @@ const state = computed(() => {
   const session = view.session.value;
   const turn = view.turn.value;
   return shareButtonState({
-    persistence: capability.value.persistence,
+    persistence: capability.value.persistence && capability.value.sharing,
     canShare: capability.value.canShare,
     denied: isShareDenied(org.value),
     // A history row's chat is not loaded, and a listed chat always holds a turn.
@@ -204,12 +230,12 @@ const quickWidth = computed(() => (mdUp.value ? "w-80 p-3" : "w-70 p-3"));
 
 const settingsProps = computed(() => ({
   org: org.value,
-  orgName: orgDisplayName(org.value, vuex.state.selectedOrganization),
+  orgName: orgDisplayName(org.value, vuex.state.selectedOrganization, vuex.state.organizations),
   sid: props.sid,
   share: anotherLink.value ? null : current.value,
   cancelable: anotherLink.value,
   running: running.value,
-  publicLinks: capability.value.publicLinks,
+  publicLinks: publicLinks.value,
   publicMaxExpiryDays: capability.value.publicMaxExpiryDays,
   redactAttachments: redactAttachments.value,
   hasAttachments: attachments.value,

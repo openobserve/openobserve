@@ -18,6 +18,7 @@ import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { sqlStreamOf } from "@/utils/assistant/explorerRoutes";
 
 import { DEFAULT_AGENT, agentIdOf, agentName } from "./agents";
+import { isVendorLabel } from "./vendorTools";
 import {
   ERROR_LEDGER,
   isAssistantErrorCode,
@@ -333,8 +334,9 @@ export function stepDoneLabel(tool: string): { key: I18nKey; params: Record<stri
     : { key: "assistant.steps.step.ranTool", params: { tool: toolWords(tool) } };
 }
 
-/** A tool name as words, so no row reads a raw identifier: "o2_GetAlertHistory" is "get alert history". */
+/** A tool name as words: "o2_GetAlertHistory" is "get alert history"; a toolset's `toolset · tool` stays as named. */
 export function toolWords(tool: string): string {
+  if (isVendorLabel(tool)) return tool;
   return tool
     .replace(/^o2_/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -384,6 +386,7 @@ export function outcomeRecordOf(
       kind: "stopped",
       steps: terminal.steps,
       at: ids.at,
+      ...(terminal.elsewhere && { elsewhere: true }),
       ...(ids.cancelUnconfirmed && { cancelUnconfirmed: true }),
       ...(ids.turnId && { turnId: ids.turnId }),
     };
@@ -624,16 +627,21 @@ function onFrame(turn: TurnState, frame: AssistantFrame, ctx: TurnReducerCtx): S
     case "complete":
       return onComplete(frame, ctx);
     case "cancelled":
-      // B-02 names who stopped it: a sign-out elsewhere reads as that, anything else as another tab or the server.
-      return end(
-        failure(frame.by === "signed_out" ? "signed_out" : "cancelled_elsewhere", "post_admission"),
-        ctx,
-      );
+      return onCancelledElsewhere(frame.by, ctx);
     default:
       return QUIET_FRAMES.has(frame.type) && turn.state === "connecting"
         ? step({ state: "responding.thinking" })
         : same(turn);
   }
+}
+
+// B-02 names who stopped it: only the user's Stop in another tab or login is a stop. A rebuilt terminal
+// frame names no one, and also ends a deleted chat's turn, so it stays a failure.
+function onCancelledElsewhere(by: string | undefined, ctx: TurnReducerCtx): Step {
+  if (by === "signed_out") return end(failure("signed_out", "post_admission"), ctx);
+  if (by !== "user") return end(failure("cancelled_elsewhere", "post_admission"), ctx);
+  const steps = ctx.steps ?? 0;
+  return end({ state: "stopped", steps, partial: ctx.partial ?? false, elsewhere: true }, ctx);
 }
 
 function onFrameAfterComplete(turn: TurnState, frame: AssistantFrame): Step {
@@ -766,6 +774,7 @@ function endedEffect(terminal: TurnTerminal): TurnEffect {
 
 function terminalAnnouncement(terminal: TurnTerminal, ctx: TurnReducerCtx): TurnEffect {
   if (terminal.state === "stopped") {
+    if (terminal.elsewhere) return { kind: "announce", key: "assistant.turn.stoppedElsewhere" };
     if (terminal.steps === 0 || !terminal.partial)
       return { kind: "announce", key: "assistant.turn.stopped" };
     const params = { n: terminal.steps };
@@ -876,8 +885,10 @@ export function elapsedText(ms: number, t: TranslateFn): I18nText {
   return t("assistant.turn.elapsedMinutes", { m: Math.floor(total / 60), s: total % 60 });
 }
 
-function mutationVerb(tool: string): "create" | "update" | "delete" | null {
+function mutationVerb(tool: string): "create" | "update" | "delete" | "deleteRequest" | null {
   const name = tool.replace(/^o2_/, "");
+  // `o2_delete` only queues the target for approval at turn end; named deletes run it.
+  if (/^delete$/i.test(name)) return "deleteRequest";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";

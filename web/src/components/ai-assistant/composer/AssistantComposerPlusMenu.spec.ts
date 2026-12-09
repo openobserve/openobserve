@@ -16,9 +16,12 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { computed } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
+
+import locale from "@/locales/languages/en-US.json";
 
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
@@ -45,6 +48,10 @@ vi.mock("@/composables/useFeatureLock", async (importOriginal) => ({
 vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/enterpriseFeatures")>()),
   checkFeatureAccess: () => ({ allowed: gate.allowed }),
+  aiToolsetsState: () => {
+    if (!gate.allowed) return "hidden";
+    return locked.value ? "locked" : "enabled";
+  },
 }));
 
 // ODropdown renders its items only when open; the stub renders them in place.
@@ -78,7 +85,7 @@ const TOOLSETS = [
   { id: "t3", name: "kubectl", kind: "cli", description: "", enabled: false },
 ];
 
-function setup(actions: ComposerPlusAction[], disabled = false) {
+function setup(actions: ComposerPlusAction[], disabled = false, isOrgAdmin: boolean | null = true) {
   const queryClient = new QueryClient();
   return mount(AssistantComposerPlusMenu, {
     props: { actions, disabled },
@@ -90,14 +97,19 @@ function setup(actions: ComposerPlusAction[], disabled = false) {
           routes: [
             { path: "/", component: { render: () => null } },
             {
-              path: "/settings/assistant/:tab?",
-              name: "assistantSettings",
+              path: "/settings/ai_toolsets",
+              name: "aiToolsets",
               component: { render: () => null },
             },
           ],
         }),
         [VueQueryPlugin, { queryClient }],
-        createStore({ state: { selectedOrganization: { identifier: "acme" }, zoConfig: {} } }),
+        createStore({
+          state: {
+            selectedOrganization: { identifier: "acme" },
+            zoConfig: isOrgAdmin === null ? {} : { is_org_admin: isOrgAdmin },
+          },
+        }),
       ],
     },
   });
@@ -110,17 +122,37 @@ beforeEach(() => {
   gate.allowed = true;
 });
 
+beforeEach(() => markFullConfigLoaded("acme"));
+
 describe("AssistantComposerPlusMenu", () => {
-  it("offers Photo and Connectors, in that order (D3)", async () => {
+  it("offers Photo and AI Toolsets, in that order (D3)", async () => {
     const wrapper = setup(["connectors", "attach"]);
     await flushPromises();
     const plus = wrapper.get('[data-test="assistant-composer-plus"]');
     expect(plus.attributes("aria-label")).toBe("Add to message");
     expect(wrapper.get('[data-test="assistant-attach-image"]').text().trim()).toBe("Photo");
-    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain("Connectors");
+    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain(
+      `${locale.brand.autobot} Toolsets`,
+    );
     expect(wrapper.html().indexOf("assistant-attach-image")).toBeLessThan(
       wrapper.html().indexOf("assistant-composer-connectors"),
     );
+  });
+
+  it("leads with Add to context and keeps focus off the + after it, so the @ menu keeps the textbox", async () => {
+    const wrapper = setup(["attach", "context"]);
+    const html = wrapper.html();
+    expect(wrapper.get('[data-test="assistant-plus-context"]').text().trim()).toBe(
+      "Add to context",
+    );
+    expect(html.indexOf("assistant-plus-context")).toBeLessThan(
+      html.indexOf("assistant-attach-image"),
+    );
+    await wrapper.get('[data-test="assistant-plus-context"]').trigger("click");
+    const event = new Event("focus", { cancelable: true });
+    wrapper.findComponent({ name: "ODropdown" }).vm.$emit("close-auto-focus", event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.emitted("select")).toEqual([["context"]]);
   });
 
   it("lists the org's enabled toolsets with a switch, and hides disabled ones (D4')", async () => {
@@ -175,22 +207,69 @@ describe("AssistantComposerPlusMenu", () => {
     expect(tag.classes()).not.toContain("rounded-full");
   });
 
-  it("opens Settings toolsets in a new tab from Add a toolset", async () => {
+  it("opens the add-toolset form in a new tab from Add a toolset", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();
     await wrapper.get('[data-test="assistant-connectors-add"]').trigger("click");
-    expect(open).toHaveBeenCalledWith(expect.stringContaining("/assistant/toolsets"), "_blank");
+    expect(open).toHaveBeenCalledWith(
+      expect.stringMatching(/\/settings\/ai_toolsets\?.*action=add/),
+      "_blank",
+    );
     open.mockRestore();
   });
 
-  it("leaves Connectors out where the Toolsets license or edition gate is closed", async () => {
+  it("says toolset, never connector, in every line of the AI Toolsets menu", async () => {
+    listToolsets.mockResolvedValue({ data: { toolsets: [] } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-empty"]').text()).toBe(
+      "No toolsets are on for this organization.",
+    );
+    expect(wrapper.get('[data-test="assistant-connectors-add"]').text()).toBe("Add a toolset");
+    const strings = locale.assistant.composer.connectors;
+    expect(strings.failed).toBe("Couldn't load toolsets.");
+    expect(Object.values(strings).join(" ").toLowerCase()).not.toContain("connector");
+  });
+
+  it("says only an admin can change toolsets when the server refuses a switch", async () => {
+    setEnabled.mockRejectedValueOnce({ response: { status: 403 } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-connector-github"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-scope"]').text()).toBe(
+      "Only an admin can change toolsets.",
+    );
+  });
+
+  it("hides Add a toolset from a caller who cannot create toolsets", async () => {
+    listToolsets.mockResolvedValue({ data: { toolsets: TOOLSETS, can_create: false } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-connector-github"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-connectors-add"]').exists()).toBe(false);
+  });
+
+  it("leaves AI Toolsets out where the Toolsets license or edition gate is closed", async () => {
     locked.value = true;
     expect(setup(["attach", "connectors"]).find('[data-test="sub"]').exists()).toBe(false);
     locked.value = false;
     gate.allowed = false;
     expect(setup(["attach", "connectors"]).find('[data-test="sub"]').exists()).toBe(false);
     expect(listToolsets).not.toHaveBeenCalled();
+  });
+
+  it("leaves AI Toolsets out for a member, or while the role is unknown, keeping Photo", async () => {
+    for (const role of [false, null]) {
+      const wrapper = setup(["attach", "connectors"], false, role);
+      await flushPromises();
+      expect(wrapper.find('[data-test="sub"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-attach-image"]').exists()).toBe(true);
+    }
+    expect(
+      setup(["connectors"], false, false).find('[data-test="assistant-composer-plus"]').exists(),
+    ).toBe(false);
   });
 
   it("draws nothing with nothing to offer, and turns off as a whole", () => {

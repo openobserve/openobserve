@@ -30,6 +30,7 @@ import { closeLockedPanel } from "@/components/ai-assistant/shell/shellHelpers";
 
 import AssistantView, { chatRef, RAIL_DEFAULT_REM, railPx, viewFor } from "./AssistantView.vue";
 import en from "@/locales/languages/en-US.json";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 
 const SID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 
@@ -50,6 +51,17 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+// The memory panel ships with toolsets, an enterprise feature.
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
+  return {
+    ...actual,
+    checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
+      key === "aiToolsets"
+        ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
+        : actual.checkFeatureAccess(key, ctx),
+  };
+});
 vi.mock("@/views/Error404.vue", () => ({
   default: { template: '<div data-test="error-404">not found</div>' },
 }));
@@ -89,6 +101,14 @@ async function setup(
   return { wrapper, router, store: fake.current.store };
 }
 
+// An empty bare thread hands over to Home's landing, so a bare view on screen holds a conversation.
+function withConversation(store: any): void {
+  const sid = store.createSession({
+    origin: { entryKind: "home_launcher", objectKind: "none", container: "full_view" },
+  });
+  store.state.sessions[sid].messages.push({ role: "user", content: "hi" });
+}
+
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
@@ -111,6 +131,11 @@ describe("viewFor and chatRef", () => {
     ["available", false, "shell"],
   ] as const)("renders %s for admin=%s as %s", (gate, admin, view) => {
     expect(viewFor(gate, admin)).toBe(view);
+  });
+
+  it("opens a read-only role's own chat in the shell, and only a chat", () => {
+    expect(viewFor("no_permission", false, true)).toBe("shell");
+    expect(viewFor("off_for_org", false, true)).toBe("gate");
   });
 
   it("reads a session id or a local chat id from the route", () => {
@@ -456,6 +481,20 @@ describe("AssistantView", () => {
     expect(wrapper.get('[data-test="assistant-history"]').attributes("data-mode")).toBe("rail");
   });
 
+  it("leaves the page heading to its host's layout and the chat's title when bare (#34)", async () => {
+    const { wrapper } = await setup("/assistant", "available", {}, withConversation, true);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-shell-full"]').exists()).toBe(true);
+    expect(wrapper.find("h1").exists()).toBe(false);
+  });
+
+  it("says Loading once for the loading view, not once per placeholder (#34)", async () => {
+    const { wrapper } = await setup("/assistant", "loading");
+    await flushPromises();
+    const loading = wrapper.get('[data-test="assistant-view-loading"]');
+    expect(liveRegions(loading.element)).toHaveLength(1);
+  });
+
   it("draws neither inside Home's layout, and New chat goes back to Home's Ask box", async () => {
     const { wrapper, router } = await setup(`/assistant/${SID}`, "available", {}, undefined, true);
     await flushPromises();
@@ -469,6 +508,43 @@ describe("AssistantView", () => {
     expect(router.currentRoute.value.name).toBe("home");
     expect(router.currentRoute.value.query.thread).toBeUndefined();
     expect(router.currentRoute.value.query.focus).toBe("ask");
+  });
+
+  it("#33: hands an empty thread with nothing to show to Home's landing, without a new chat", async () => {
+    const { router, store } = await setup("/assistant", "available", {}, undefined, true);
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("home");
+    expect(router.currentRoute.value.query.thread).toBeUndefined();
+    expect(router.currentRoute.value.query.focus).toBe("ask");
+    expect(store.state.shell.activeSid).toBeNull();
+    expect(store.state.shell.placement.kind).not.toBe("full");
+  });
+
+  it("#33: keeps an empty thread on screen for a draft, or a draft another tab hands to a new chat", async () => {
+    const drafted = await setup("/logs", "available", {}, undefined, true);
+    const sid = drafted.store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    drafted.store.setDraft(sid, { text: "half a question" });
+    await drafted.router.push("/assistant");
+    await flushPromises();
+    expect(drafted.router.currentRoute.value.name).toBe("assistant");
+    expect(drafted.store.state.shell.placement.kind).toBe("full");
+    drafted.wrapper.unmount();
+
+    const handed = await setup("/logs", "available", {}, undefined, true);
+    const key = handed.store.state.userOrgKey as string;
+    leaveFullTabHandoff({
+      userOrgKey: key,
+      target: null,
+      text: "from the other tab",
+      chips: [],
+      at: Date.now(),
+    });
+    await handed.router.push("/assistant");
+    await flushPromises();
+    expect(handed.router.currentRoute.value.name).toBe("assistant");
+    expect(handed.wrapper.find('[data-test="assistant-welcome"]').exists()).toBe(true);
   });
 
   it("starts over on Home's Ask box without popping the old chat into the side panel", async () => {
@@ -491,10 +567,7 @@ describe("AssistantView", () => {
 
   it("floats New Chat and More in the chat's corner on a phone, never a Home button, a move or the ⓘ", async () => {
     reactive(wide).value = false;
-    const { wrapper, router, store } = await setup("/assistant", "available", {}, undefined, true);
-    await flushPromises();
-    const sid = store.state.shell.activeSid as string;
-    store.state.sessions[sid].messages.push({ role: "user", content: "hi" });
+    const { wrapper, router } = await setup("/assistant", "available", {}, withConversation, true);
     await flushPromises();
     const chrome = wrapper.get('[data-test="assistant-shell-chrome"]');
     expect(chrome.classes()).toContain("border-b");
@@ -505,12 +578,10 @@ describe("AssistantView", () => {
       .findAll("button")
       .map((button) => button.attributes("data-test"))
       .filter(Boolean);
-    // Every header carries New, Memory and the moves; what it sees opens from the composer.
+    // Memory lives in More, and the mode already shown has no move button.
     expect(ids).toEqual([
       "assistant-thread-heading-edit-trigger",
       "assistant-thread-new",
-      "ai-memory-panel-btn",
-      "assistant-shell-place-full",
       "assistant-shell-place-sidebar",
       "assistant-thread-more",
     ]);

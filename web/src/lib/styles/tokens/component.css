@@ -553,11 +553,16 @@
   --color-progress-bar-track: var(--color-grey-200);
   --color-progress-bar-label: var(--color-white);
 
+  /* Drill down comparison series: baseline vs the selected rows, shared by chips and charts */
+  --color-drilldown-baseline: var(--color-blue-600);
+  --color-drilldown-selection: var(--color-teal-500);
+
   /* Timeline (OTimeline, OTimelineItem) */
   --color-timeline-line: var(--color-border-default);
   --color-timeline-dot-primary: var(--color-primary-600);
   --color-timeline-dot-success: var(--color-success-700);
   --color-timeline-dot-destructive: var(--color-error-600);
+  --color-timeline-dot-warning: var(--color-warning-700);
   --color-timeline-dot-info: var(--color-primary-600);
   --color-timeline-dot-muted: var(--color-grey-400);
   --color-timeline-dot-fg: var(--color-white);
@@ -683,6 +688,9 @@
   --color-checkbox-checked-fg: var(--color-white);
   --color-checkbox-disabled-bg: var(--color-surface-subtle);
   --color-checkbox-disabled-border: var(--color-border-default);
+  --color-checkbox-checked-disabled-bg: var(--color-primary-600);
+  --color-checkbox-checked-disabled-border: var(--color-primary-600);
+  --color-checkbox-checked-disabled-fg: var(--color-white);
   --color-checkbox-focus-ring: var(--color-focus-ring-accent);
   --color-checkbox-label: var(--color-text-heading);
   --color-checkbox-label-disabled: var(--color-text-disabled);
@@ -1632,6 +1640,9 @@
   --color-checkbox-checked-fg: var(--color-checkbox-checked-fg);
   --color-checkbox-disabled-bg: var(--color-checkbox-disabled-bg);
   --color-checkbox-disabled-border: var(--color-checkbox-disabled-border);
+  --color-checkbox-checked-disabled-bg: var(--color-checkbox-checked-disabled-bg);
+  --color-checkbox-checked-disabled-border: var(--color-checkbox-checked-disabled-border);
+  --color-checkbox-checked-disabled-fg: var(--color-checkbox-checked-disabled-fg);
   --color-checkbox-focus-ring: var(--color-checkbox-focus-ring);
   --color-checkbox-label: var(--color-checkbox-label);
   --color-checkbox-label-disabled: var(--color-checkbox-label-disabled);
@@ -2029,11 +2040,16 @@
   --color-progress-bar-track: var(--color-progress-bar-track);
   --color-progress-bar-label: var(--color-progress-bar-label);
 
+  /* Drill down comparison series */
+  --color-drilldown-baseline: var(--color-drilldown-baseline);
+  --color-drilldown-selection: var(--color-drilldown-selection);
+
   /* Timeline (OTimeline, OTimelineItem) */
   --color-timeline-line: var(--color-timeline-line);
   --color-timeline-dot-primary: var(--color-timeline-dot-primary);
   --color-timeline-dot-success: var(--color-timeline-dot-success);
   --color-timeline-dot-destructive: var(--color-timeline-dot-destructive);
+  --color-timeline-dot-warning: var(--color-timeline-dot-warning);
   --color-timeline-dot-info: var(--color-timeline-dot-info);
   --color-timeline-dot-muted: var(--color-timeline-dot-muted);
   --color-timeline-dot-fg: var(--color-timeline-dot-fg);
@@ -2518,6 +2534,13 @@
     inset 0 1px 0 color-mix(in srgb, var(--color-primary-200) 55%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--color-primary-600) 18%, transparent);
   /* eslint-enable local/no-hardcoded-px */
+  /* The minimised tab's landing ring, start and end frames; the reduced pair only fades. */
+  --shadow-assistant-pulse-from: 0 0 0 0
+    color-mix(in srgb, var(--color-assistant-primary) 70%, transparent);
+  --shadow-assistant-pulse-to: 0 0 0 0.5rem transparent;
+  --shadow-assistant-pulse-reduced-from: 0 0 0 0.25rem
+    color-mix(in srgb, var(--color-assistant-primary) 70%, transparent);
+  --shadow-assistant-pulse-reduced-to: 0 0 0 0.25rem transparent;
   /* Assistant link and primary roles (PO A10): a darker existing shade, since light primary-600 is under 4.5:1 on white. */
   --color-assistant-link: var(--color-primary-700);
   --color-assistant-link-hover: var(--color-primary-800);

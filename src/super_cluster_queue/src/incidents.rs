@@ -72,20 +72,36 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             first_alert_at,
             title,
             muted_by_downtime_id,
+            incident_id,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Create incident org={org_id} key_type={key_type}"
             );
-            alert_incidents::create_with_mute(
-                &org_id,
-                &severity,
+            let create = alert_incidents::IncidentCreate {
+                severity: &severity,
                 group_values,
-                &key_type,
+                key_type: &key_type,
                 first_alert_at,
                 title,
                 muted_by_downtime_id,
-            )
-            .await?;
+            };
+            match incident_id {
+                Some(id) => {
+                    alert_incidents::create_as(&org_id, &id, create).await?;
+                }
+                None => {
+                    alert_incidents::create_with_mute(
+                        &org_id,
+                        create.severity,
+                        create.group_values,
+                        create.key_type,
+                        create.first_alert_at,
+                        create.title,
+                        create.muted_by_downtime_id,
+                    )
+                    .await?;
+                }
+            }
         }
         IncidentMessage::UpdateStatus {
             org_id,
@@ -242,6 +258,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_remote_create_keeps_an_escalated_incidents_id_and_picks_one_otherwise() {
+        meta_store().await;
+        let org = format!("create_{}", config::ider::ksuid());
+        let create = |incident_id: Option<&str>| IncidentMessage::Create {
+            org_id: org.clone(),
+            correlation_key: "AlertId".to_string(),
+            severity: "P1".to_string(),
+            stable_dimensions: serde_json::json!({}),
+            first_alert_at: ONSET,
+            title: Some("Brute force".to_string()),
+            muted_by_downtime_id: None,
+            incident_id: incident_id.map(str::to_string),
+        };
+        let escalated = config::ider::ksuid();
+        // (message id, rows the org holds after it): a repeat of the escalated create adds none.
+        for (incident_id, rows) in [
+            (None, 1),
+            (Some(escalated.as_str()), 2),
+            (Some(escalated.as_str()), 2),
+        ] {
+            process_msg(create(incident_id)).await.unwrap();
+            let held = alert_incidents::count(&org, None).await.unwrap();
+            assert_eq!(held, rows, "{incident_id:?}");
+        }
+        let held = alert_incidents::get(&org, &escalated)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (held.severity.as_str(), held.title.as_deref()),
+            ("P1", Some("Brute force"))
+        );
+    }
+
+    #[tokio::test]
     async fn a_remote_firing_and_recovery_of_a_separated_alert_land_where_its_origin_holds_it() {
         use config::meta::alerts::incidents::{InferredBy, SplitNote};
 
@@ -263,7 +314,7 @@ mod tests {
         ];
         let mut landed = Vec::new();
         for (moved_here, recovered, rekeyed) in cases {
-            let org = format!("separated_{}", config::ider::uuid());
+            let org = format!("separated_{}", config::ider::ksuid());
             let pair = |opener: &str| alert_pair_verdicts::Model {
                 org_id: org.clone(),
                 alert_a: "moved".to_string(),

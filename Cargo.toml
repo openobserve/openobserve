@@ -158,6 +158,7 @@ reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 webpki-roots.workspace = true
+webpki-root-certs.workspace = true
 sea-orm.workspace = true
 segment.workspace = true
 serde.workspace = true
@@ -226,6 +227,7 @@ search_service.workspace = true
 super_cluster_queue = { workspace = true, optional = true }
 usage_reporting.workspace = true
 openobserve-jobs.workspace = true
+openobserve-tls.workspace = true
 openobserve-mcp.workspace = true
 
 [dev-dependencies]
@@ -402,7 +404,20 @@ http-body-util = "0.1"
 anyhow = "1.0"
 arc-swap = "1.8"
 argon2 = { version = "0.5", features = ["alloc", "password-hash"] }
-async-nats = "0.47"
+async-nats = { version = "0.47", default-features = false, features = [
+    "server_2_10",
+    "server_2_11",
+    "server_2_12",
+    "service",
+    "aws-lc-rs",
+    "jetstream",
+    "nkeys",
+    "crypto",
+    "object-store",
+    "kv",
+    "websockets",
+    "nuid",
+] }
 async-stream = "0.3"
 async-trait = "0.1"
 async-recursion = "1.0"
@@ -427,7 +442,6 @@ chromiumoxide = { git = "https://github.com/mattsse/chromiumoxide", features = [
 ], default-features = false, rev = "6f2392f78ae851e2acf33df8e9764cc299d837db" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
-cityhasher = { version = "0.1", default-features = false }
 collapse = "0.1.2"
 cron = "0.15"
 dashmap = { version = "6.1", features = ["serde"] }
@@ -473,13 +487,13 @@ lettre = { version = "0.11", default-features = false, features = [
     "smtp-transport",
     "pool",
     "tokio1",
-    "tokio1-rustls-tls",
+    "tokio1-rustls",
     "aws-lc-rs",
+    "webpki-roots",
 ] }
 log = "0.4"
 md5 = "0.8.0"
 memchr = "2.7"
-murmur3 = "0.5"
 ordered-float = { version = "5.1.0", features = ["serde"] }
 opentelemetry = "0.32"
 opentelemetry_sdk = { version = "0.32", features = [
@@ -496,6 +510,7 @@ opentelemetry-otlp = { version = "0.32", features = [
     "trace",
     "reqwest-client",
     "grpc-tonic",
+    "tls-provider-agnostic",
 ] }
 opentelemetry-proto = { version = "0.32", features = [
     "gen-tonic",
@@ -517,6 +532,7 @@ plotters = { version = "0.3.7", default-features = false, features = [
 prometheus = { version = "0.14", features = ["process"] }
 prost = "0.14"
 prost-wkt-types = "0.7"
+psl = "2.1"
 rand = "0.10"
 rayon = "1.10"
 regex = "1.11"
@@ -533,24 +549,27 @@ reqwest = { version = "0.13", default-features = false, features = [
     "multipart",
 ] }
 rquickjs = { version = "0.11.0", features = ["array-buffer", "classes"] }
-rustls = { version = "0.23", default-features = false, features = [
+rustls = { version = "0.23.46", default-features = false, features = [
     "std",
     "tls12",
+    "aws-lc-rs",
+    "prefer-post-quantum",
 ] }
 rustls-native-certs = "0.8"
 uaparser = "0.6.4"
 version-compare = "0.2.0"
 webpki-roots = "1.0"
+webpki-root-certs = "1.0"
 sea-orm = { version = "1.1.20", features = [
     "sqlx-postgres",
     "sqlx-sqlite",
-    "runtime-tokio-rustls",
+    "runtime-tokio",
     "macros",
 ] }
 sea-orm-migration = { version = "1.1.20", features = [
     "sqlx-postgres",
     "sqlx-sqlite",
-    "runtime-tokio-rustls",
+    "runtime-tokio",
 ] }
 segment = "~0.2.4"
 serde = { version = "1", features = ["derive"] }
@@ -561,7 +580,8 @@ sha256 = "1.6"
 snafu = "0.9"
 snap = "1"
 sqlx = { version = "0.8.6", features = [
-    "runtime-tokio-rustls",
+    "runtime-tokio",
+    "tls-rustls-aws-lc-rs",
     "postgres",
     "sqlite",
     "chrono",
@@ -595,6 +615,7 @@ tracing-subscriber = { version = "0.3.22", features = [
     "json",
     "registry",
 ] }
+unicode-normalization = "0.1.25"
 url = "2.5"
 urlencoding = "2.1"
 utoipa = { version = "5.4", features = ["axum_extras", "openapi_extensions"] }
@@ -607,6 +628,7 @@ vrl = { version = "0.31", features = [
     "compiler",
     "test",
 ] }
+zeroize = { version = "1.9", features = ["serde"] }
 zip = "9.0"
 zstd = "0.13"
 

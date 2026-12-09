@@ -48,6 +48,7 @@ import {
 import { streamGroupLabels } from "@/composables/useFieldGrouping";
 import { interestingRowsOf, storedInterestingFields } from "@/utils/logs/interestingFields";
 import { buildStreamNameColumn, shouldShowStreamNameColumn } from "@/utils/logs/streamNameColumn";
+import { LOGS_TIMESTAMP_COL_WIDTH } from "@/utils/logs/logsTableLayout";
 import type { KeyFieldsConfig, FieldGroupingConfig } from "@/composables/useServiceCorrelation";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { getCachedSemanticGroups } from "@/utils/semanticGroupsCache";
@@ -77,7 +78,7 @@ export interface InitialStreamInput {
 export interface InitialStreamPick {
   selected: string[];
   missing: string[];
-  source: "url" | "current" | "persisted" | "latest" | "none";
+  source: "url" | "current" | "persisted" | "default" | "latest" | "none";
 }
 
 export interface StreamListOptions {
@@ -123,6 +124,12 @@ export function pickInitialLogsStreams(input: InitialStreamInput): InitialStream
   }
   const persisted = input.persisted.filter((name) => readable.has(name));
   if (persisted.length) return { selected: persisted, missing: [], source: "persisted" };
+  const hasDefault = input.list.some(
+    (entry) => entry.name === "default" && Number(entry.stats?.doc_time_max ?? 0) > 0,
+  );
+  if (input.allowLatest && hasDefault) {
+    return { selected: ["default"], missing: [], source: "default" };
+  }
   const latest = input.allowLatest ? pickLatestStream(input.list) : null;
   if (latest) return { selected: [latest], missing: [], source: "latest" };
   return { selected: [], missing: [], source: "none" };
@@ -161,6 +168,16 @@ export const useStreamFields = () => {
       searchObj.meta.sqlMode = false;
     },
     querySource: () => searchObj.data.query,
+    // Explore pushes query "" for this stream; a non-empty or absent query (search, Refresh, Back) must still restore.
+    skipRestore: (stream: string) => {
+      const q = router?.currentRoute?.value?.query;
+      return (
+        q?.query === "" &&
+        String(q?.stream ?? "")
+          .split(",")
+          .includes(stream)
+      );
+    },
   });
   retainCorrelationQueryWatcher(correlationFilters.watchQuery);
 
@@ -897,11 +914,7 @@ export const useStreamFields = () => {
               showWrap: false,
               wrapContent: false,
             },
-            // 236 + the 24px expand gutter = the 260 the pre-migration table
-            // gave the timestamp cell, which rendered the chevron INSIDE it.
-            // The arrow is its own column here (so it stays put if timestamp
-            // ever stops being first), so its width comes out of this budget.
-            size: 236,
+            size: LOGS_TIMESTAMP_COL_WIDTH,
           });
         }
 
@@ -919,8 +932,8 @@ export const useStreamFields = () => {
             // columns are named differently on purpose; do not unify them.
             header: raw("source"),
             sortable: true,
-            // Elastic: the source column fills the width left beside the
-            // fixed-width timestamp column.
+            // The source column fills the width left beside the fixed-width
+            // timestamp column.
             resizable: false,
             meta: {
               closable: false,
@@ -963,11 +976,7 @@ export const useStreamFields = () => {
               showWrap: false,
               wrapContent: false,
             },
-            // 236 + the 24px expand gutter = the 260 the pre-migration table
-            // gave the timestamp cell, which rendered the chevron INSIDE it.
-            // The arrow is its own column here (so it stays put if timestamp
-            // ever stops being first), so its width comes out of this budget.
-            size: 236,
+            size: LOGS_TIMESTAMP_COL_WIDTH,
           });
         }
 

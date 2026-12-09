@@ -66,6 +66,9 @@ pub enum Feature {
     Byob,
     Security,
     Autoresolve,
+    AiFactory,
+    SecretStore,
+    TelemetryAdvisor,
 }
 
 impl Feature {
@@ -114,6 +117,9 @@ impl Feature {
             Feature::Byob => "Bring Your Own Bucket",
             Feature::Security => "Security (SIEM)",
             Feature::Autoresolve => "AutoResolve",
+            Feature::AiFactory => "AI Factory",
+            Feature::SecretStore => "Secret Store",
+            Feature::TelemetryAdvisor => "Telemetry Advisor",
         }
     }
 }
@@ -142,6 +148,9 @@ mod tests {
             ("rbac", Feature::Rbac),
             ("byob", Feature::Byob),
             ("security", Feature::Security),
+            ("ai_factory", Feature::AiFactory),
+            ("secret_store", Feature::SecretStore),
+            ("telemetry_advisor", Feature::TelemetryAdvisor),
         ] {
             assert_eq!(Feature::from_str(key).unwrap(), f);
             assert_eq!(<&str>::from(f), key);
@@ -156,6 +165,7 @@ mod tests {
     fn indices_are_unique() {
         let indices: HashSet<u64> = Feature::all().map(Feature::index).collect();
         assert_eq!(indices.len(), Feature::all().count());
-        assert_eq!(Feature::all().count(), 32);
+        assert_eq!(Feature::all().count(), 35);
+        assert_eq!(Feature::SecretStore.index(), 33);
     }
 }

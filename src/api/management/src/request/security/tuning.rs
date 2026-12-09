@@ -925,7 +925,7 @@ async fn exception_targets(org_id: &str, alert_id: &str) -> Vec<ExceptionTarget>
                 && (alert_id == ALL_DETECTIONS
                     || alert.id.is_some_and(|id| id.to_string() == alert_id))
         })
-        .map(|(_, (_, alert))| alert.clone())
+        .map(|(_, (_, alert))| config::meta::alerts::alert::Alert::clone(alert))
         .collect();
     let mut schemas: std::collections::HashMap<(String, String), Vec<String>> =
         std::collections::HashMap::new();
@@ -1181,7 +1181,7 @@ mod tests {
         use o2_enterprise::enterprise::security::tuning::ExceptionOperator;
 
         super::super::tests::meta_store().await;
-        let org = format!("tune{}", &config::ider::uuid().replace('-', "")[..10]);
+        let org = format!("tune{}", &config::ider::ksuid().replace('-', "")[..10]);
         let created = stream::create_stream(
             &org,
             "fw",
@@ -1221,7 +1221,7 @@ mod tests {
         for (id, alert) in [(&joined, join_alert), (&plain, plain_alert)] {
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let exception = |alert_id: &str| {

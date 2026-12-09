@@ -1002,6 +1002,7 @@ describe("useStarterPacks", () => {
     });
 
     describe("a setup that stopped partway", () => {
+      afterEach(() => sessionStorage.clear());
       const ago = (us: number) => Date.now() * 1000 - us;
       // An install that failed one alert, then handed to another user and left quiet.
       const stopIt = async (patch: Record<string, unknown> = {}) => {
@@ -1031,6 +1032,33 @@ describe("useStarterPacks", () => {
         expect(JSON.parse(fake.state.kv.get(key)!).installedBy).toBe("first@example.com");
         expect([...fake.state.kv.keys()]).toEqual([key]);
         expect(counts()).toEqual(FULL);
+      });
+
+      it("finishes this tab's own setup at once after a reload stopped it", async () => {
+        const { api, first, key } = await stopIt({ status: "installing", updatedAt: ago(5e6) });
+        window.dispatchEvent(new Event("pagehide"));
+
+        const record = await api.installPack(PACK, { resumeOf: first.installId });
+
+        expect(record.installId).toBe(first.installId);
+        expect(record.status).toBe("complete");
+        expect(JSON.parse(fake.state.kv.get(key)!).runId).not.toBe(first.runId);
+        expect(counts()).toEqual(FULL);
+      });
+
+      it("still refuses a live setup this tab did not start, after a reload", async () => {
+        const { api, first } = await stopIt({
+          status: "installing",
+          updatedAt: ago(5e6),
+          runId: "other-tab",
+        });
+        window.dispatchEvent(new Event("pagehide"));
+
+        const error = await api
+          .installPack(PACK, { resumeOf: first.installId })
+          .catch((caught) => caught);
+
+        expect(error).toBeInstanceOf(StarterPackBusyError);
       });
 
       it("finishes an older record with no updatedAt once its start is old", async () => {
@@ -1681,7 +1709,7 @@ describe("useStarterPacks", () => {
       ]);
     });
 
-    it("reads a logs stream's schema when traces has a stream of the same name", async () => {
+    it("reads a logs stream's schema over a traces one of the same name, and reads it again to install", async () => {
       const logsPack: StarterPack = {
         ...PACK,
         alerts: [],
@@ -1695,14 +1723,12 @@ describe("useStarterPacks", () => {
               tabs: [
                 {
                   tabId: "t",
-                  panels: [
-                    {
-                      title: "By host",
-                      queryType: "sql",
-                      layout: { x: 0, y: 0, w: 4, h: 4 },
-                      queries: [{ query: 'SELECT host FROM "kube_present"' }],
-                    },
-                  ],
+                  panels: ["host", "pod"].map((field, x) => ({
+                    title: field,
+                    queryType: "sql",
+                    layout: { x: x * 4, y: 0, w: 4, h: 4 },
+                    queries: [{ query: `SELECT ${field} FROM "kube_present"` }],
+                  })),
                 },
               ],
             }),
@@ -1711,10 +1737,15 @@ describe("useStarterPacks", () => {
       };
       library.schemas = { logs: ["value", "host"], traces: ["value"], metrics: ["value"] };
       try {
-        expect((await packs().previewPack(logsPack)).panels).toEqual({ kept: 1, dropped: 0 });
+        const api = packs();
+        expect((await api.previewPack(logsPack)).panels).toEqual({ kept: 1, dropped: 1 });
+        library.schemas.logs.push("pod");
+        await api.installPack(logsPack);
       } finally {
         library.schemas = {};
       }
+      const panels = fake.state.dashboards[0].body.tabs[0].panels;
+      expect(panels.map((p: any) => p.title)).toEqual(["host", "pod"]);
     });
 
     it("still fails a pack with no bundled copy", async () => {

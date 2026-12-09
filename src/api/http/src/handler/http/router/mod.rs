@@ -31,7 +31,9 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Path, RawPathParams, Request},
+    extract::{
+        DefaultBodyLimit, FromRequestParts, MatchedPath, Path, RawPathParams, Request, State,
+    },
     http::{Method, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
@@ -48,11 +50,12 @@ use openobserve_api_management::request::profiling;
 #[cfg(any(feature = "enterprise", test))]
 use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
-    alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders, gen_ai_health,
-    ingest_rejections, kv, metrics_usage, model_pricing, organization, public_dashboards,
-    query_history, resources, rum_analytics, sample_data, security, service_accounts,
-    service_identity, service_streams, service_versions, short_url, slack, slos, sourcemaps,
-    starter_packs, status, status_pages, stream, synthetics, users,
+    ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
+    gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, security,
+    service_accounts, service_identity, service_streams, service_versions, short_url,
+    sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
+    stream, synthetics, users,
 };
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::{cloud, organization::billing_group};
@@ -62,7 +65,7 @@ use openobserve_api_search::{
 };
 use openobserve_core::auth::{AuthExtractor, org_from_path, routed_path};
 use tower_http::{
-    cors::{AllowOrigin, CorsLayer},
+    cors::{AllowCredentials, AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
 };
 use utoipa::OpenApi;
@@ -80,6 +83,7 @@ use {
         },
         fleet::opamp,
         license::check_features,
+        secret_store::handlers as secret_store,
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
     openobserve_api_management::request::{
@@ -94,7 +98,7 @@ use {
 
 use super::request::mcp;
 #[cfg(feature = "enterprise")]
-use super::request::ratelimit;
+use super::request::{mcp_oauth, ratelimit};
 #[cfg(feature = "enterprise")]
 use crate::handler::http::router::middlewares::search_license_middleware;
 use crate::{
@@ -116,6 +120,17 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
+const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
+/// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
+/// named `secrets`.
+const SECRETS_STREAM_SUFFIXES: [&str; 5] =
+    ["_multi", "_json", "_around", "_values", "traces/values/dag"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+
+/// A rerouted request's original extensions, restored under the inner router's params and route.
+#[derive(Clone)]
+struct ReroutedExtensions(axum::http::Extensions);
 
 /// Create CORS layer for axum
 pub fn cors_layer() -> CorsLayer {
@@ -153,9 +168,28 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            // The alert editor saves only while the alert is still at the version it opened.
+            header::IF_MATCH,
+            header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
+            // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
+            // without.
+            header::HeaderName::from_static("x-o2-csrf"),
+            // Browser MCP clients send these. Mcp-Param-* is a prefix tower-http can't list, and
+            // no O2 tool declares a header-mirrored param, so no client sends one.
+            header::HeaderName::from_static("mcp-session-id"),
+            header::HeaderName::from_static("mcp-protocol-version"),
+            header::HeaderName::from_static("mcp-method"),
+            header::HeaderName::from_static("mcp-name"),
         ])
-        // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
-        .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
+        // Unreadable cross-origin unless exposed; a browser MCP client finds the OAuth metadata
+        // only through the 401's www-authenticate.
+        .expose_headers([
+            header::ETAG,
+            header::RETRY_AFTER,
+            header::DATE,
+            header::WWW_AUTHENTICATE,
+            header::HeaderName::from_static("mcp-session-id"),
+        ])
         // Restrict CORS to the configured web_url origin, plus any extra origins in
         // ZO_CORS_ALLOWED_ORIGINS (comma-separated).  mirror_request() + allow_credentials(true)
         // allows any origin to make credentialed requests — effectively disabling same-origin
@@ -163,26 +197,32 @@ pub fn cors_layer() -> CorsLayer {
         // We extract only the scheme+host+port from each URL (ignoring any path) because the Origin
         // header per RFC 6454 never carries a path component.  This prevents prefix-match bypasses
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
-        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
-            let cfg = config::get_config();
-            let web_url = cfg.common.web_url.trim_end_matches('/');
-            if is_origin_allowed(origin.as_bytes(), web_url) {
-                return true;
-            }
-            // Also check any extra origins in ZO_CORS_ALLOWED_ORIGINS.
-            let extra = cfg.common.cors_allowed_origins.trim();
-            if !extra.is_empty() {
-                for url in extra.split(',') {
-                    let url = url.trim().trim_end_matches('/');
-                    if is_origin_allowed(origin.as_bytes(), url) {
-                        return true;
-                    }
-                }
-            }
-            false
-        }))
-        .allow_credentials(true)
+        .allow_origin(AllowOrigin::predicate(cors_allows))
+        .allow_credentials(AllowCredentials::predicate(cors_allows))
         .max_age(Duration::from_secs(3600))
+}
+
+fn cors_allows(origin: &header::HeaderValue, _parts: &Parts) -> bool {
+    let cfg = config::get_config();
+    is_origin_allowed_by_config(
+        origin.as_bytes(),
+        &cfg.common.web_url,
+        &cfg.common.cors_allowed_origins,
+    )
+}
+
+/// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
+pub(crate) fn is_origin_allowed_by_config(
+    request_origin: &[u8],
+    web_url: &str,
+    extra_origins: &str,
+) -> bool {
+    is_origin_allowed(request_origin, web_url.trim_end_matches('/'))
+        || extra_origins
+            .split(',')
+            .map(|url| url.trim().trim_end_matches('/'))
+            .filter(|url| !url.is_empty())
+            .any(|url| is_origin_allowed(request_origin, url))
 }
 
 /// Returns `true` if `request_origin` should be permitted for CORS.
@@ -221,7 +261,8 @@ pub(crate) fn is_origin_allowed(request_origin: &[u8], web_url: &str) -> bool {
 
 /// If `resp` is a 401 for an MCP endpoint, attach the RFC 9728 `WWW-Authenticate`
 /// header so MCP clients start the OAuth flow. No-op for every other route/status.
-fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response) -> Response {
+/// `bearer_sent` marks a refused bearer, which RFC 6750 answers with `error="invalid_token"`.
+fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response, bearer_sent: bool) -> Response {
     if resp.status() != StatusCode::UNAUTHORIZED {
         return resp;
     }
@@ -255,15 +296,15 @@ fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response) -> Response {
 
     // On the OSS build MCP OAuth discovery is a 404 anyway, so there is nothing
     // to advertise — `attach_mcp_www_authenticate` is a no-op there.
-    attach_mcp_www_authenticate(org_id, resp)
+    attach_mcp_www_authenticate(org_id, resp, bearer_sent)
 }
 
 /// Enterprise: attach the RFC 9728 `WWW-Authenticate` header pointing at this
 /// org's protected-resource metadata, unless Dex is disabled.
 #[cfg(feature = "enterprise")]
-fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
+fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response, bearer_sent: bool) -> Response {
     let dex = o2_dex::config::get_config();
-    if !dex.dex_enabled {
+    if !dex.dex_enabled && !openobserve_core::mcp_oauth::o2_oauth_on() {
         return resp; // no auth server to advertise
     }
     let cfg = config::get_config();
@@ -279,7 +320,11 @@ fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
         cfg.common.base_uri,
         external_resource_path
     );
-    let value = format!(r#"Bearer resource_metadata="{resource_meta}""#);
+    let value = if bearer_sent {
+        format!(r#"Bearer error="invalid_token", resource_metadata="{resource_meta}""#)
+    } else {
+        format!(r#"Bearer resource_metadata="{resource_meta}""#)
+    };
     if let Ok(hv) = header::HeaderValue::from_str(&value) {
         resp.headers_mut().insert(header::WWW_AUTHENTICATE, hv);
     }
@@ -288,8 +333,36 @@ fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
 
 /// OSS: no MCP OAuth discovery, so the 401 is returned unchanged.
 #[cfg(not(feature = "enterprise"))]
-fn attach_mcp_www_authenticate(_org_id: &str, resp: Response) -> Response {
+fn attach_mcp_www_authenticate(_org_id: &str, resp: Response, _bearer_sent: bool) -> Response {
     resp
+}
+
+/// The MCP transport requires 403 for any Origin present and not allowed, cookie or not, also
+/// after DNS rebinding. Routers and the nodes they proxy to both run it.
+async fn mcp_origin_guard(request: Request, next: Next) -> Response {
+    let cfg = get_config();
+    let refusal = mcp_origin_refusal(
+        request.uri().path(),
+        request.headers(),
+        &cfg.common.web_url,
+        &cfg.common.cors_allowed_origins,
+    );
+    match refusal {
+        Some(response) => response,
+        None => next.run(request).await,
+    }
+}
+
+fn mcp_origin_refusal(
+    path: &str,
+    headers: &header::HeaderMap,
+    web_url: &str,
+    extra_origins: &str,
+) -> Option<Response> {
+    let origin = headers.get(header::ORIGIN)?;
+    (config::router::is_mcp_endpoint(path)
+        && !is_origin_allowed_by_config(origin.as_bytes(), web_url, extra_origins))
+    .then(mcp::refused_web_origin)
 }
 
 /// Rejects missing organizations and disagreements between routing and auth.
@@ -338,20 +411,54 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
     None
 }
 
+/// The license denial, else the secret store's `store_disabled`, which it owes even a refused role.
+fn route_denial(feature: Option<&'static [Feature]>, route: Option<&str>) -> Option<Response> {
+    let denial = feature.and_then(license_denial);
+    #[cfg(feature = "enterprise")]
+    let denial = denial.or_else(|| {
+        route
+            .filter(|route| is_secret_store_route(route))
+            .and_then(|_| secret_store::refusal_when_off())
+    });
+    #[cfg(not(feature = "enterprise"))]
+    let _ = route;
+    denial
+}
+
+/// One of the store's five management templates; a stream named `secrets` keeps its aliases.
+#[cfg(any(feature = "enterprise", test))]
+fn is_secret_store_route(route: &str) -> bool {
+    const TEMPLATES: [&str; 5] = [
+        "/{org_id}/secrets",
+        "/{org_id}/secrets/backends",
+        "/{org_id}/secrets/backends/{backend_id}",
+        "/{org_id}/secrets/backends/{backend_id}/test",
+        "/{org_id}/secrets/{secret_id}",
+    ];
+    TEMPLATES.iter().any(|template| route.ends_with(template))
+}
+
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
-fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
+fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
         (AuthError::RoleRefused { .. }, Some(denied)) => denied,
+        (AuthError::RoleRefused { .. }, None) if o2_type.starts_with("autoresolve:") => {
+            (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL).into_response()
+        }
         (error, _) => error.into_response(),
     }
 }
 
-/// The route template axum matched, which a caller cannot shape the way it shapes the path.
+/// Ingestion auth classifies route templates, so concrete stream aliases must keep their
+/// parameterized stream identity.
 pub(crate) fn matched_route(request: &Request) -> Option<String> {
-    request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|route| route.as_str().to_owned())
+    let route = request.extensions().get::<MatchedPath>()?.as_str();
+    if let Some((prefix, suffix)) = route.rsplit_once("/{org_id}/secrets/")
+        && matches!(suffix, "_json" | "_multi")
+    {
+        return Some(format!("{prefix}/{{org_id}}/{{stream_name}}/{suffix}"));
+    }
+    Some(route.to_owned())
 }
 
 /// Authentication middleware for API routes.
@@ -375,9 +482,14 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     if let Err(error) = validate_routed_org(&mut parts).await {
         return error.into_response();
     }
+    let bearer_sent = req_data
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("Bearer "));
     let auth_info = match AuthExtractor::from_request_parts(&mut parts, &()).await {
         Ok(info) => info,
-        Err(e) => return maybe_add_mcp_www_authenticate(&uri, e.into_response()),
+        Err(e) => return maybe_add_mcp_www_authenticate(&uri, e.into_response(), bearer_sent),
     };
 
     // Validate authentication using extracted data
@@ -392,13 +504,23 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             {
                 audit_refusal(&parts, user_email, message).await;
             }
-            let denial = auth_info.feature.and_then(license_denial);
-            return maybe_add_mcp_www_authenticate(&uri, refusal_response(e, denial));
+            let denial = route_denial(auth_info.feature, req_data.route.as_deref());
+            return maybe_add_mcp_www_authenticate(
+                &uri,
+                refusal_response(e, denial, &auth_info.o2_type),
+                bearer_sent,
+            );
         }
     };
+    // MCP's tool calls send this request's `Authorization` again, so it must be what was checked.
+    if openobserve_core::auth::is_mcp_endpoint(routed_path(uri.path()))
+        && !openobserve_core::auth::header_is_checked(&req_data.headers, &auth_info.auth)
+    {
+        return AuthError::Unauthorized("Unauthorized Access".to_string()).into_response();
+    }
 
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
-    if let Some(denied) = auth_info.feature.and_then(license_denial) {
+    if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
         #[cfg(feature = "enterprise")]
         audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
         return denied;
@@ -422,12 +544,32 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     if let Some(caller) = result.delegation {
         parts.extensions.insert(caller);
     }
+    if result
+        .user_role
+        .as_ref()
+        .is_some_and(config::meta::user::UserRole::is_service_account)
+    {
+        let email = result.user_email.clone();
+        parts
+            .extensions
+            .insert(openobserve_core::mcp_oauth::ServiceAccountCaller { email });
+    }
+    if let Some(caller) = result.mcp {
+        parts.extensions.insert(caller);
+    }
 
     let mut response = next.run(Request::from_parts(parts, body)).await;
     if let Some(token_name) = result.token_name {
         response.extensions_mut().insert(
             openobserve_core::ingestion::rejections::RejectionTokenName(token_name),
         );
+    }
+    // Upgrade window: a cookie still carrying the password is swapped for a session in place.
+    if auth_info.auth.starts_with("Basic ")
+        && let Some(cookie) = users::session::swap_legacy_cookie(&req_data.headers).await
+        && let Ok(value) = header::HeaderValue::from_str(&cookie.to_string())
+    {
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
 }
@@ -559,6 +701,9 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
+    if paths_after_org(&segments).any(is_credential_family_write) {
+        return true;
+    }
     if let Some(slack) = slack_path(&segments) {
         return is_slack_secret_write(method, slack);
     }
@@ -570,6 +715,54 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
         || task_path
             .iter()
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
+}
+
+/// Every store route, whatever its verb, so a value or credential never reaches the audit trail.
+#[cfg(any(feature = "enterprise", test))]
+fn drops_audit_body(method: &Method, path: &str, route: Option<&str>) -> bool {
+    route.is_some_and(is_secret_store_route) || is_secret_write(method, path)
+}
+
+/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
+#[cfg(any(feature = "enterprise", test))]
+fn is_credential_family_write(rest: &[&str]) -> bool {
+    match rest {
+        ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        | ["autoresolve", "runs", _, "steps", _, "result"]
+        | ["ai", "toolsets", ..]
+        | ["synthetics", "agent-tokens", ..]
+        | ["synthetics", "variables", ..]
+        | ["synthetics", "environments", _, "variables", ..]
+        | ["synthetics", _, "variables", ..]
+        | ["synthetics", "jobs", "ack"]
+        | ["synthetics"] => true,
+        ["synthetics", id] | ["synthetics", id, "run"] => !matches!(
+            *id,
+            "locations"
+                | "variables"
+                | "environments"
+                | "jobs"
+                | "agent"
+                | "agent-setup"
+                | "agent-tokens"
+        ),
+        _ => false,
+    }
+}
+
+// An org can itself be named `api`, so either slot may require redaction; a v2 path names its
+// org exactly as `org_from_path` does.
+#[cfg(any(feature = "enterprise", test))]
+fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
+    let (own, prefixed) = match segments {
+        ["v2", _, module, ..] if openobserve_core::auth::V2_ORG_MODULES.contains(module) => {
+            (None, segments.get(2..))
+        }
+        ["api", _, rest @ ..] => (segments.get(1..), Some(rest)),
+        _ => (segments.get(1..), None),
+    };
+    own.into_iter().chain(prefixed)
 }
 
 /// The segments after `{org}/slack/`: the audit layer runs below `/api` and the base URI.
@@ -650,9 +843,15 @@ fn delegated_chat_audit_body(
 
 /// The request body as the audit trail may store it.
 #[cfg(any(feature = "enterprise", test))]
-fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec<u8>) -> String {
+fn audit_body(
+    method: &Method,
+    path: &str,
+    route: Option<&str>,
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> String {
     use base64::Engine as _;
-    if is_secret_write(method, path) {
+    if drops_audit_body(method, path, route) {
         return "[REDACTED: secret write]".to_string();
     }
     #[cfg(feature = "enterprise")]
@@ -663,6 +862,9 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
     }
     if path.ends_with("/settings/logo") {
         return base64::engine::general_purpose::STANDARD.encode(&body);
+    }
+    if is_ai_content_write(method, path) {
+        return ai_content_audit_body(&body);
     }
     if body.is_empty() {
         return String::new();
@@ -678,6 +880,89 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
         }
         Err(_) => format!("[REDACTED: non-JSON body, {} bytes]", body.len()),
     }
+}
+
+/// AI writes whose body is chat content: prompts, answers, titles, comments or approval replies.
+#[cfg(any(feature = "enterprise", test))]
+fn is_ai_content_write(method: &Method, path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments = match segments.as_slice() {
+        ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
+        all => all,
+    };
+    if *method == Method::POST
+        && matches!(segments, [.., "incidents", _, "rca", "runs", _, "steer"])
+    {
+        return true;
+    }
+    if segments.get(1) != Some(&"ai") {
+        return false;
+    }
+    matches!(
+        (method, &segments[2..]),
+        (
+            &Method::POST,
+            ["chats", "import"]
+                | ["chats", "seeded"]
+                | ["chats", _, "steer"]
+                | ["feedback"]
+                | ["confirm", _]
+        ) | (&Method::PATCH, ["chats", _])
+    )
+}
+
+/// What the audit trail keeps of an AI content write: its ids, flags, numbers and sizes.
+#[cfg(any(feature = "enterprise", test))]
+fn ai_content_audit_body(body: &[u8]) -> String {
+    const MAX_BYTES: usize = 4096;
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) else {
+        return format!("[REDACTED: non-JSON body, {} bytes]", body.len());
+    };
+    let mut kept: serde_json::Map<String, serde_json::Value> = fields
+        .iter()
+        .map(|(name, value)| (name.clone(), content_free(name, value)))
+        .collect();
+    kept.insert("bytes".to_string(), body.len().into());
+    let text = serde_json::Value::Object(kept).to_string();
+    if text.len() <= MAX_BYTES {
+        return text;
+    }
+    serde_json::json!({"bytes": body.len(), "truncated": true}).to_string()
+}
+
+/// A field without its text: an id stays, a string becomes its length, a list its count and ids.
+#[cfg(any(feature = "enterprise", test))]
+fn content_free(name: &str, value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) if is_audit_id(name, text) => value.clone(),
+        Value::String(text) => format!("[REDACTED: {} chars]", text.chars().count()).into(),
+        Value::Array(items) => {
+            let ids: Vec<Value> = items
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|item| {
+                    item.iter()
+                        .filter(|(key, v)| v.as_str().is_some_and(|text| is_audit_id(key, text)))
+                        .map(|(_, v)| v.clone())
+                })
+                .take(50)
+                .collect();
+            serde_json::json!({"count": items.len(), "ids": ids})
+        }
+        Value::Object(_) => "[REDACTED: object]".into(),
+    }
+}
+
+/// An id field holding an id-shaped value, which no sentence or secret-length text can pass for.
+#[cfg(any(feature = "enterprise", test))]
+fn is_audit_id(name: &str, value: &str) -> bool {
+    (name == "id" || name.ends_with("_id"))
+        && (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -743,6 +1028,7 @@ fn is_secret_field(name: &str) -> bool {
         "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
     ) || name.ends_with("headers")
         || name.ends_with("token")
+        || name.ends_with("proof")
         || SECRET_KEYS.iter().any(|key| name.ends_with(key))
         || ["password", "secret", "credential"]
             .iter()
@@ -777,6 +1063,13 @@ fn audits_itself(path: &str) -> bool {
     path.ends_with("ai/chat_stream")
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
+        || sso_binding_write(path)
+}
+
+/// A `_meta/sso_bindings` write: its handler audits every outcome, naming the target.
+#[cfg(feature = "enterprise")]
+fn sso_binding_write(path: &str) -> bool {
+    path.rsplit('/').nth(1) == Some("sso_bindings")
 }
 
 #[cfg(feature = "enterprise")]
@@ -825,7 +1118,8 @@ fn refusal_audit(
         .extensions
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    if skips_audit(&parts.method, &path, route) {
+    // The binding handlers never run on an auth-layer 403, so this row is the only one.
+    if skips_audit(&parts.method, &path, route) && !sso_binding_write(&path) {
         return None;
     }
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -864,9 +1158,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
     let (audit_org, _) = audit_org_and_next(&path_columns);
 
-    if get_o2_config().common.audit_enabled
-        && !skips_audit(&http_method, &path, matched_route(&request).as_deref())
-    {
+    let route = matched_route(&request);
+    if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
 
@@ -904,16 +1197,23 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
         // Extract body
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, usize::MAX).await {
-            Ok(b) => b,
-            Err(_) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body").into_response();
-            }
+        let (request, request_body) = if route.as_deref().is_some_and(is_secret_store_route) {
+            // The store's audit body is dropped anyway, so it streams to the handler unread.
+            (axum::http::Request::from_parts(parts, body), Vec::new())
+        } else {
+            let bytes = match to_bytes(body, usize::MAX).await {
+                Ok(b) => b,
+                Err(_) => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
+                        .into_response();
+                }
+            };
+            let request_body = bytes.to_vec();
+            (
+                axum::http::Request::from_parts(parts, Body::from(bytes)),
+                request_body,
+            )
         };
-        let request_body = bytes.to_vec();
-
-        // Reconstruct request
-        let request = axum::http::Request::from_parts(parts, Body::from(bytes));
 
         // Call next
         let (mut response, touched_security) =
@@ -929,6 +1229,10 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
         response.headers_mut().remove(ERROR_HEADER);
         let named = response.extensions_mut().remove::<AuditTarget>();
         let outbound = response.extensions_mut().remove::<OutboundAudit>();
+        let trace_id = response
+            .extensions_mut()
+            .remove::<common::meta::http::AuditTraceId>()
+            .map(|t| t.0);
 
         if audits_response(response.status(), outbound.as_ref()) {
             let slack_chat = delegated_chat_audit_body(
@@ -944,7 +1248,13 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                 Protocol::Http
             };
             let body = slack_chat.unwrap_or_else(|| {
-                audit_body(&http_method, &path, content_type.as_deref(), request_body)
+                audit_body(
+                    &http_method,
+                    &path,
+                    route.as_deref(),
+                    content_type.as_deref(),
+                    request_body,
+                )
             });
 
             audit(AuditMessage {
@@ -961,7 +1271,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                     http_query_params: query_params,
                     http_response_code: response.status().as_u16(),
                     error_msg,
-                    trace_id: None,
+                    trace_id,
                 },
                 delegated,
                 fleet_id: named.as_ref().and_then(|n| n.fleet_id.clone()),
@@ -994,16 +1304,16 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool,
-/// and `agent_edits` checks the internal secret and the running turn.
+/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
+/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
         segments.as_slice(),
         [_org, "mcp"]
-            | [_org, "ai", "chat" | "chat_stream"]
+            | [_org, "ai", "chat" | "chat_stream" | "feedback"]
             | [_org, "ai", "confirm", _]
-            | [_org, "ai", "chats", _, "cancel"]
+            | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
     )
 }
@@ -1236,6 +1546,20 @@ pub fn basic_routes() -> Router {
             get(mcp::oauth_protected_resource_metadata_root),
         );
 
+    // The MCP authorization server, on the operator's flag: while off, `/oauth/*` is unrouted and
+    // answers 401 like any unknown path.
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().mcp_oauth.enabled {
+        router = router.merge(
+            mcp_oauth_server_routes()
+                .route_layer(middleware::from_fn(|req, next| {
+                    require_features(&[Feature::Mcp], req, next)
+                }))
+                .route_layer(middleware::from_fn(mcp_oauth::require_usable_key))
+                .layer(middleware::from_fn(mcp_oauth::security_headers)),
+        );
+    }
+
     // Auth routes (no authentication required)
     let auth_routes = Router::new()
         .route("/login", post(users::authentication).get(users::get_auth))
@@ -1394,7 +1718,7 @@ pub fn basic_routes() -> Router {
 
     // Unauthenticated like status pages: the share token is checked in the handler.
     #[cfg(feature = "enterprise")]
-    if get_config().public_ai_chat.enabled {
+    if get_config().ai_chat_sharing.enabled && get_config().public_ai_chat.enabled {
         router = router.route(
             "/api/public/ai_chats/{token}",
             get(openobserve_api_management::request::ai::shares::get_public).route_layer(
@@ -1450,6 +1774,8 @@ pub fn config_routes() -> Router {
         .route("/dex_login", get(status::dex_login))
         .route("/dex_refresh", get(status::refresh_token_with_dex))
         .route("/token", post(users::service_accounts::exchange_token))
+        .route("/sso_code/verify", post(status::sso_link::verify_code))
+        .route("/sso_code/resend", post(status::sso_link::resend_code))
 }
 
 /// Create main API service routes
@@ -1465,6 +1791,7 @@ fn ai_chat_routes(router: Router) -> Router {
             "/{org_id}/ai/capabilities/test",
             post(ai::capabilities::test_capabilities),
         )
+        .route("/{org_id}/ai/events", get(ai::events::events))
         .route("/{org_id}/ai/chat", post(ai::chat::chat))
         .route("/{org_id}/ai/chat_stream", post(ai::chat::chat_stream))
         .route("/{org_id}/ai/feedback", post(ai::chat::feedback))
@@ -1489,8 +1816,16 @@ fn ai_chat_routes(router: Router) -> Router {
             post(ai::chat::cancel),
         )
         .route(
+            "/{org_id}/ai/chats/{session_id}/steer",
+            post(ai::chat::steer),
+        )
+        .route(
             "/{org_id}/ai/chats/{session_id}/branch",
             post(ai::branch::branch),
+        )
+        .route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(ai::handoff::handoff_summary),
         )
         .route(
             "/{org_id}/ai/chats/{session_id}/turns/{turn_id}/stream",
@@ -1588,14 +1923,96 @@ fn autoresolve_routes(router: Router) -> Router {
 }
 
 #[rustfmt::skip]
-fn service_route_table() -> Router {
-    // Downtimes, Slack, search and service streams live in their own tables to keep this function under the line limit.
+fn sso_routes(router: Router) -> Router {
+    router
+        // SSO identity bindings, instance admins only
+        .route("/{org_id}/sso_bindings", get(sso_bindings::list))
+        .route("/{org_id}/sso_bindings/seed", post(sso_bindings::seed))
+        .route("/{org_id}/sso_bindings/allow", post(sso_bindings::allow))
+        .route("/{org_id}/sso_bindings/remap", post(sso_bindings::remap))
+        .route("/{org_id}/sso_bindings/republish", post(sso_bindings::republish))
+        .route("/{org_id}/sso_bindings/{id}", put(sso_bindings::update))
+
+        // SSO sign-in methods at an org's verified domains, org admins only
+        .route("/{org_id}/settings/sign_in_methods", get(sign_in_methods::list))
+        .route("/{org_id}/settings/sign_in_methods/retire", post(sign_in_methods::retire))
+        .route("/{org_id}/settings/sign_in_methods/restore", post(sign_in_methods::restore))
+        .route("/{org_id}/settings/sign_in_methods/allow_again", post(sign_in_methods::allow_again))
+        .route("/{org_id}/settings/sign_in_methods/refused", get(sign_in_methods::refused))
+        .route("/{org_id}/settings/sign_in_methods/refused/{key}/allow", post(sign_in_methods::allow))
+}
+
+fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router {
+    let target = router
+        .clone()
+        .route_layer(middleware::from_fn(restore_rerouted_extensions));
+    let service = tower::service_fn(move |mut request: Request| {
+        // Rerouting must replace the outer org capture, or tuple Path extractors see it twice.
+        let extensions = std::mem::take(request.extensions_mut());
+        request
+            .extensions_mut()
+            .insert(ReroutedExtensions(extensions));
+        tower::ServiceExt::oneshot(target.clone(), request)
+    });
+    for suffix in suffixes {
+        // These specialize existing stream operations; they do not add secret-store operations.
+        router = router.route_service(&format!("/{{org_id}}/secrets/{suffix}"), service.clone());
+    }
+    router
+}
+
+async fn restore_rerouted_extensions(mut request: Request, next: Next) -> Response {
+    if let Some(ReroutedExtensions(mut extensions)) =
+        request.extensions_mut().remove::<ReroutedExtensions>()
+    {
+        if extensions.get::<axum::extract::OriginalUri>().is_some() {
+            request
+                .extensions_mut()
+                .remove::<axum::extract::OriginalUri>();
+        }
+        extensions.extend(std::mem::take(request.extensions_mut()));
+        *request.extensions_mut() = extensions;
+    }
+    next.run(request).await
+}
+
+#[rustfmt::skip]
+fn stream_suffix_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
+        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
+        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
+        .route("/{org_id}/{stream_name}/_values", get(search::values))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
+}
+
+fn secrets_stream_suffix_routes() -> Router {
+    let router = Router::new().merge(stream_suffix_routes());
+    with_secrets_stream_aliases(router, &SECRETS_STREAM_SUFFIXES)
+}
+
+/// The first route tables of `service_route_table`, in the order it mounted them.
+fn leading_route_tables() -> Router {
     let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
-        .merge(search_routes());
+        .merge(search_routes())
+        .merge(secrets_stream_suffix_routes());
+    #[cfg(feature = "enterprise")]
+    {
+        router = router.merge(mcp_oauth_routes());
+    }
     router = public_dashboard_admin_routes(router);
+    router
+}
+
+#[rustfmt::skip]
+fn service_route_table() -> Router {
+    // Feature tables live in their own functions to keep this function under the line limit.
+    let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
+    router = router.merge(ai_factory_settings_routes());
+    router = router.merge(telemetry_advisor_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -1612,6 +2029,14 @@ fn service_route_table() -> Router {
                 .delete(users::delete),
         );
     }
+    // The assistant is enterprise-only; OSS answers its typed refusal instead of a 404.
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router = router.route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(openobserve_api_management::request::ai_oss::handoff_summary),
+        );
+    }
     #[cfg(feature = "enterprise")]
     {
         router = router.route(
@@ -1623,7 +2048,7 @@ fn service_route_table() -> Router {
         );
     }
 
-    router = router.route("/{org_id}/users", get(users::list).post(users::save))
+    router = sso_routes(router).route("/{org_id}/users", get(users::list).post(users::save))
         .route("/{org_id}/users/bulk", delete(users::delete_bulk))
         .route("/{org_id}/users/roles", get(users::list_roles))
         .route("/invites", get(users::list_invitations))
@@ -1692,8 +2117,6 @@ fn service_route_table() -> Router {
 
         // Logs ingestion
         .route("/{org_id}/_bulk", post(logs::ingest::bulk))
-        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
-        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
         .route("/{org_id}/_hec", post(logs::ingest::hec))
         .route("/{org_id}/loki/api/v1/push", post(logs::loki::loki_push))
         .route("/{org_id}/v1/logs", post(logs::ingest::otlp_logs_write))
@@ -1713,7 +2136,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/{stream_name}/traces/session/details", get(traces::session::get_session_details))
         .route("/{org_id}/{stream_name}/traces/user", get(traces::user::get_latest_users))
         .route("/{org_id}/{stream_name}/traces/time_range", get(traces::time_index::get_trace_time_range))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
 
         // Profiles query (ingest remains under /v1/profiles)
         .route("/{org_id}/{stream_name}/profiles/meta", get(profiles_query::get_profiles_meta))
@@ -1753,8 +2175,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/_search", post(search::search))
         .route("/{org_id}/query_functions", get(search::query_functions::list))
         .route("/{org_id}/_search_partition", post(search::search_partition))
-        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
-        .route("/{org_id}/{stream_name}/_values", get(search::values))
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
@@ -1911,21 +2331,7 @@ fn service_route_table() -> Router {
 
     #[cfg(feature = "enterprise")]
     {
-        router = router
-            .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
-            .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
-            .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
-            // Queue work across every page: search is a read, bulk and merge are triage
-            .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
-            .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
-            .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
-            // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
-            .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
-            .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
-            .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
-            .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
-            .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
-            .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression));
+        router = router.merge(security_case_routes());
     }
 
     #[cfg(feature = "enterprise")]
@@ -2034,8 +2440,7 @@ fn service_route_table() -> Router {
         .route("/{org_id}/service_accounts/bulk", delete(service_accounts::delete_bulk))
         .route("/{org_id}/service_accounts/{email_id}", put(service_accounts::update).delete(service_accounts::delete))
 
-        // MCP
-        .route("/{org_id}/mcp", get(mcp::handle_mcp_get).post(mcp::handle_mcp_post).delete(mcp::handle_mcp_delete))
+        .merge(mcp_routes())
 
         // sourcemaps
         .route("/{org_id}/sourcemaps",get(sourcemaps::list).post(sourcemaps::upload_maps).delete(sourcemaps::delete))
@@ -2304,41 +2709,20 @@ fn service_route_table() -> Router {
             .route("/{org_id}/cipher_keys/bulk", delete(keys::delete_bulk))
             .route("/{org_id}/cipher_keys/{key_name}", get(keys::get).put(keys::update).delete(keys::delete))
 
+            // Secret store
+            .route("/{org_id}/secrets", get(secret_store::list_secrets).post(secret_store::create_secret))
+            .route("/{org_id}/secrets/backends", get(secret_store::list_backends).post(secret_store::create_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}", put(secret_store::update_backend).delete(secret_store::delete_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
+            .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
+
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
             .route("/{org_id}/ratelimit/module_list", get(ratelimit::list_module_ratelimit))
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 
-            // AI
-            .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
-            .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
-            .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
-            .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
-            .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
-            .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
-            .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
-            .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
-            .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
-            .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
-            .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
-            .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
-            .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
-            .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
-            .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
-            .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
-            .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
-            .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+            .merge(ai_routes())
 
             // RE patterns
             .route("/{org_id}/re_patterns", get(re_pattern::list).post(re_pattern::save))
@@ -2534,6 +2918,30 @@ fn service_route_table() -> Router {
             .route(
                 "/{org_id}/status_pages/domains/{did}/verify",
                 post(status_pages::admin::verify_domain),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/{did}/check",
+                post(status_pages::admin::check_domain),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/release_shadowed",
+                post(status_pages::admin::release_shadowed),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation",
+                get(status_pages::admin::installation_status),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/check",
+                post(status_pages::admin::installation_check),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/reset_key_check",
+                post(status_pages::admin::installation_reset_key_check),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/recheck_epoch",
+                post(status_pages::admin::installation_recheck_epoch),
             );
 
         // The private-VPC-agent path, and the only part of synthetics that
@@ -2756,6 +3164,51 @@ fn with_service_layers(router: Router) -> Router {
         }))
 }
 
+/// Mounted on router nodes as well, so MCP's loopback tool calls go through the router's routing.
+fn mcp_routes() -> Router {
+    Router::new().route(
+        "/{org_id}/mcp",
+        get(mcp::handle_mcp_get)
+            .post(mcp::handle_mcp_post)
+            .delete(mcp::handle_mcp_delete),
+    )
+}
+
+/// The assistant's toolset and memory routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn ai_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
+        .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
+        .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
+        .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
+        .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
+        .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
+        .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
+        .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
+        .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
+        .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
+        .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
+        .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
+        .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
+        .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
+        .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
+        .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
+        .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+}
+
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
 #[rustfmt::skip]
 fn service_streams_routes() -> Router {
@@ -2763,6 +3216,67 @@ fn service_streams_routes() -> Router {
         .route("/{org_id}/service_streams/_analytics", get(service_streams::get_dimension_analytics))
         .route("/{org_id}/service_streams/_correlate", post(service_streams::correlate_streams))
         .route("/{org_id}/service_streams/_reset", delete(service_streams::reset_services))
+}
+
+/// The AI Factory settings document and dashboard definitions; both builds mount them so OSS answers 403, not 404.
+#[rustfmt::skip]
+fn ai_factory_settings_routes() -> Router {
+    Router::new()
+        .route(
+            "/{org_id}/ai_factory/settings",
+            get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
+        )
+        .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Both builds mount them so an OSS build answers 403, not 404.
+#[rustfmt::skip]
+fn telemetry_advisor_routes() -> Router {
+    use openobserve_api_management::request::telemetry_advisor;
+    Router::new()
+        .route(
+            "/{org_id}/advisor/config",
+            get(telemetry_advisor::get_advisor_config).put(telemetry_advisor::update_advisor_config),
+        )
+        .route("/{org_id}/advisor/run", post(telemetry_advisor::run_advisor))
+        .route("/{org_id}/advisor/summary", get(telemetry_advisor::get_advisor_summary))
+        .route("/{org_id}/advisor/findings", get(telemetry_advisor::list_advisor_findings))
+        .route("/{org_id}/advisor/streams", get(telemetry_advisor::list_advisor_streams))
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage",
+            get(telemetry_advisor::get_advisor_stream_usage),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields",
+            get(telemetry_advisor::list_advisor_stream_fields),
+        )
+        .route(
+            "/{org_id}/advisor/ignores",
+            get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
+        )
+        .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
+}
+
+/// Security case, triage and detection tuning routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn security_case_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
+        .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
+        .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
+        .route("/{org_id}/security/cases/{case_id}/escalate", post(security::cases::escalate_case))
+        // Queue work across every page: search is a read, bulk and merge are triage
+        .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
+        .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
+        .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
+        // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
+        .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
+        .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
+        .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
+        .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
+        .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
+        .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression))
 }
 
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.
@@ -2778,12 +3292,14 @@ fn search_routes() -> Router {
 #[rustfmt::skip]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
-    let router = Router::new()
+    let stream_routes = Router::new()
+        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
+    let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
+    let router = stream_routes
         .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
         .route("/{org_id}/_search_partition_multi", post(search::multi_streams::_search_partition_multi))
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
         .route("/v2/{org_id}/downtimes/values", post(downtimes::downtime_values))
@@ -2813,6 +3329,17 @@ fn search_routes_with(llm_eval: bool) -> Router {
             get(db_monitoring::handler::get_dbm_instance_metrics),
         )
         .route("/{org_id}/db_monitoring/badges", get(db_monitoring::handler::get_dbm_badges))
+        .route("/{org_id}/ai_factory/overview", get(ai_factory::handler::get_overview))
+        .route("/{org_id}/ai_factory/attribution", get(ai_factory::handler::get_attribution))
+        .route("/{org_id}/ai_factory/racks", get(ai_factory::handler::get_racks))
+        .route("/{org_id}/ai_factory/racks/{rack}", get(ai_factory::handler::get_rack))
+        .route("/{org_id}/ai_factory/hosts/{hostname}", get(ai_factory::handler::get_host))
+        .route("/{org_id}/ai_factory/gpus/{uuid}", get(ai_factory::handler::get_gpu))
+        .route("/{org_id}/ai_factory/workloads", get(ai_factory::handler::get_workloads))
+        .route("/{org_id}/ai_factory/workloads/{workload_id}", get(ai_factory::handler::get_workload))
+        .route("/{org_id}/ai_factory/tenants", get(ai_factory::handler::get_tenants))
+        .route("/{org_id}/ai_factory/tenants/{tenant_id}", get(ai_factory::handler::get_tenant))
+        .route("/{org_id}/ai_factory/incidents/{incident_id}/impact", get(ai_factory::handler::get_incident_impact))
         .route("/{org_id}/service_versions/compare", post(service_versions::compare));
     #[cfg(feature = "enterprise")]
     let router = {
@@ -3274,6 +3801,35 @@ fn is_opamp(request: &Request) -> bool {
         .ends_with("/v1/opamp")
 }
 
+/// Connected apps and the MCP OAuth admin APIs; the `grants/me` routes come before `{user_id}`,
+/// and the paths match the ENT `MCP_OAUTH_ROUTE_ROWS`.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+pub fn mcp_oauth_routes() -> Router {
+    use mcp_oauth::admin as adm;
+    Router::new()
+        .route("/{org_id}/mcp_oauth/grants/me", get(adm::list_my_grants))
+        .route("/{org_id}/mcp_oauth/grants/me/{grant_id}", delete(adm::revoke_my_grant).patch(adm::narrow_my_grant))
+        .route("/{org_id}/mcp_oauth/grants", get(adm::list_grants).delete(adm::revoke_all_grants))
+        .route("/{org_id}/mcp_oauth/grants/{user_id}/{grant_id}", delete(adm::revoke_grant).patch(adm::narrow_grant))
+        .route("/{org_id}/mcp_oauth/users/{user_id}/grants", delete(adm::revoke_user_grants))
+        .route("/{org_id}/mcp_oauth/policy", get(adm::get_policy).put(adm::put_policy))
+        .route("/{org_id}/mcp_oauth/blocked_domains", get(adm::get_blocked_domains).put(adm::put_blocked_domains))
+}
+
+/// The `/oauth/*` endpoints, before the licence and signing-key gates.
+#[cfg(feature = "enterprise")]
+pub fn mcp_oauth_server_routes() -> Router {
+    Router::new()
+        .route("/oauth/register", post(mcp_oauth::register))
+        .route("/oauth/authorize", get(mcp_oauth::authorize))
+        .route("/oauth/requests", post(mcp_oauth::requests))
+        .route("/oauth/consent", post(mcp_oauth::consent))
+        .route("/oauth/token", post(mcp_oauth::token))
+        .route("/oauth/revoke", post(mcp_oauth::revoke))
+        .layer(DefaultBodyLimit::max(mcp_oauth::MAX_BODY_BYTES))
+}
+
 /// Slack install and settings routes (section 7.2); the paths match the ENT `SLACK_ROUTE_ROWS`.
 #[rustfmt::skip]
 pub fn slack_routes() -> Router {
@@ -3424,33 +3980,7 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     let cfg = get_config();
 
     let mut app = if config::cluster::LOCAL_NODE.is_router() {
-        // Router node: use proxy routes that dispatch to backend nodes
-        // All routes under base_uri will be proxied to backend nodes
-
-        let mut router_routes = Router::new();
-        router_routes = router_routes
-            .merge(crate::router::http::create_router_routes())
-            .nest("/config", config_routes())
-            .merge(proxy_routes(true));
-
-        // Add rate limiting middleware for router nodes (enterprise feature)
-        #[cfg(feature = "enterprise")]
-        {
-            router_routes = router_routes.layer(
-                o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
-                    crate::router::ratelimit::resource_extractor::default_extractor,
-                )),
-            );
-        }
-
-        // basic_routes are at root level (not under base_uri)
-        Router::new()
-            .merge(basic_routes())
-            // Exactly one shape may claim the collector path: merging a proxy
-            // route and a local route onto it gives axum two fallbacks and
-            // panics at startup.
-            .merge(crate::router::http::create_splunk_collector_proxy_routes())
-            .merge(router_routes)
+        router_node_routes()
     } else {
         local_routes()
     };
@@ -3473,6 +4003,7 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
 
     // Set request body size limit (equivalent to actix-web's PayloadConfig)
     app = app
+        .layer(middleware::from_fn(mcp_origin_guard))
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(cfg.limit.req_payload_limit));
     // Outside every `auth_middleware`, so the route Check is counted with the handler's calls.
@@ -3488,7 +4019,16 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
         // In axum 0.8, nest("/abc", app) maps the inner "/" route to exactly "/abc",
         // but NOT "/abc/" (trailing slash). Add an explicit redirect for the trailing
         // slash case so both /abc and /abc/ work.
-        let mut outer = Router::new().nest(&cfg.common.base_uri, app);
+        let mut outer = Router::new()
+            .nest(&cfg.common.base_uri, app)
+            // RFC 8414 puts an issuer's path after the well-known segment, at the host root.
+            .route(
+                &format!(
+                    "/.well-known/oauth-authorization-server{}",
+                    cfg.common.base_uri
+                ),
+                get(mcp::oauth_authorization_server_metadata),
+            );
         if cfg.common.ui_enabled {
             let base_uri_slash = format!("{}/", cfg.common.base_uri);
             outer = outer.route(
@@ -3503,12 +4043,67 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     // wraps routes that exist at call time, so this has to come after the
     // "/" redirect, "/web" mount, and base_uri trailing-slash redirect above
     // or a custom domain's Host falls through to those unchecked.
-    if config::get_config().synthetics.enabled {
+    if status_pages::public::host_layer_wanted(
+        config::get_config().synthetics.enabled,
+        status_pages::public::host_boundary_needed(),
+    ) {
         outer = outer.layer(middleware::from_fn(
             status_pages::public::host_route_middleware,
         ));
     }
     outer
+}
+
+/// Every route of a router node, without the UI: MCP runs here, other API calls are dispatched.
+fn router_node_routes() -> Router {
+    let local_mcp = Router::new().nest("/api", with_service_layers(mcp_routes()));
+    let router_routes = Router::new()
+        .merge(serving_mcp_locally(
+            crate::router::http::create_router_routes(),
+            local_mcp,
+        ))
+        .nest("/config", config_routes())
+        .merge(proxy_routes(true));
+    #[cfg(feature = "enterprise")]
+    let router_routes = router_routes.layer(
+        o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
+            crate::router::ratelimit::resource_extractor::default_extractor,
+        )),
+    );
+
+    // basic_routes are at root level (not under base_uri)
+    Router::new()
+        .merge(basic_routes())
+        // Only one shape may claim the collector path: a proxy and a local route on it give axum
+        // two fallbacks, which panics at startup.
+        .merge(crate::router::http::create_splunk_collector_proxy_routes())
+        .merge(router_routes)
+}
+
+/// `dispatch_routes`, except that `local_mcp` serves `/api/{org}/mcp`, which axum cannot route
+/// beside their `/api/{*path}`.
+fn serving_mcp_locally(dispatch_routes: Router, local_mcp: Router) -> Router {
+    let local_mcp = local_mcp.route_layer(middleware::from_fn(restore_rerouted_extensions));
+    dispatch_routes.route_layer(middleware::from_fn_with_state(local_mcp, serve_mcp_locally))
+}
+
+async fn serve_mcp_locally(
+    State(local_mcp): State<Router>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let segments: Vec<&str> = request.uri().path().split('/').collect();
+    if !matches!(segments.as_slice(), ["", "api", org, "mcp"] if !org.is_empty()) {
+        return next.run(request).await;
+    }
+    // Moved aside so the dispatch route's params and template do not stack under the MCP route's.
+    let extensions = std::mem::take(request.extensions_mut());
+    request
+        .extensions_mut()
+        .insert(ReroutedExtensions(extensions));
+    tower::ServiceExt::oneshot(local_mcp, request)
+        .await
+        .unwrap_or_else(|never| match never {})
 }
 
 /// Every route a non-router node serves itself, without the UI.
@@ -3605,11 +4200,34 @@ mod tests {
     use axum::{body::Body, http::Request};
     use serde_json::Value;
     use tower::ServiceExt;
+    use utoipa::OpenApi;
 
     use super::*;
 
     const DD_ORG: &str = "dd_routes_org";
     const DD_KEY: &str = "o2oi_dd_routes_key";
+
+    #[test]
+    fn only_secret_store_templates_get_the_store_gate() {
+        for route in [
+            "/api/{org_id}/secrets",
+            "/api/{org_id}/secrets/{secret_id}",
+            "/api/{org_id}/secrets/backends",
+            "/api/{org_id}/secrets/backends/{backend_id}",
+            "/api/{org_id}/secrets/backends/{backend_id}/test",
+        ] {
+            assert!(is_secret_store_route(route), "{route}");
+        }
+        for route in [
+            "/api/{org_id}/{stream_name}/_json",
+            "/api/{org_id}/secrets/_values",
+            "/api/{org_id}/secrets/_around",
+            "/api/{org_id}/secrets_archive",
+            "/api/{org_id}/prompts/settings/secret",
+        ] {
+            assert!(!is_secret_store_route(route), "{route}");
+        }
+    }
 
     #[cfg(feature = "enterprise")]
     #[test]
@@ -3877,6 +4495,11 @@ mod tests {
             ("POST", "/api/default/status_pages/notices/n1/updates", 403, "require an enterprise license"),
             ("POST", "/api/default/status_pages/notices/n1/mark_false_positive", 403, "require an enterprise license"),
             ("POST", "/api/default/status_pages/s1/domains", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/release_shadowed", 403, "require an enterprise license"),
+            ("GET", "/api/default/status_pages/domains/installation", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/check", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/reset_key_check", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/recheck_epoch", 403, "require an enterprise license"),
             ("POST", "/api/v2/default/alerts/incidents", 403, "Service incidents require the enterprise build"),
             ("PUT", "/api/default/service_identity/overrides", 403, "Service versions require the enterprise build"),
             ("POST", "/api/default/service_identity/aliases", 403, "Service versions require the enterprise build"),
@@ -4027,6 +4650,67 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn ai_factory_routes_answer_403_not_404_in_the_oss_build() {
+        let reads = Router::new()
+            .route(
+                "/{org_id}/ai_factory/overview",
+                get(ai_factory::handler::get_overview),
+            )
+            .route(
+                "/{org_id}/ai_factory/racks/{rack}",
+                get(ai_factory::handler::get_rack),
+            )
+            .route(
+                "/{org_id}/ai_factory/incidents/{incident_id}/impact",
+                get(ai_factory::handler::get_incident_impact),
+            );
+        for (app, method, uri) in [
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/overview?start=1&end=2",
+            ),
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/racks/r1?start=1&end=2",
+            ),
+            (
+                reads,
+                Method::GET,
+                "/default/ai_factory/incidents/i1/impact",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::PUT,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/dashboards/facility",
+            ),
+        ] {
+            let what = format!("{method} {uri}");
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user_id", "root@example.com")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_bad_body_or_query_is_404_while_slack_is_off() {
@@ -4064,6 +4748,18 @@ mod tests {
             (Method::POST, "org/workflows/test"),
         ] {
             assert!(!is_secret_write(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_keeps_normal_audit_handling() {
+        for path in [
+            "org/secrets/_around",
+            "api/org/secrets/_around",
+            "org/secrets/_json",
+        ] {
+            assert!(!is_secret_write(&Method::POST, path), "{path}");
+            assert_eq!(audited(Method::POST, path, r#"{"q":"x"}"#), r#"{"q":"x"}"#);
         }
     }
 
@@ -4110,6 +4806,16 @@ mod tests {
         uri: &str,
         body: &str,
     ) -> String {
+        audited_through(slack_routes(), base, method, uri, body).await
+    }
+
+    async fn audited_through(
+        routes: Router,
+        base: &str,
+        method: Method,
+        uri: &str,
+        body: &str,
+    ) -> String {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = {
             let seen = seen.clone();
@@ -4118,17 +4824,22 @@ mod tests {
                 async move {
                     let path = audited_path(request.uri());
                     let method = request.method().clone();
+                    let route = matched_route(&request);
                     let (parts, body) = request.into_parts();
                     let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-                    seen.lock()
-                        .unwrap()
-                        .push(audit_body(&method, &path, None, bytes.to_vec()));
+                    seen.lock().unwrap().push(audit_body(
+                        &method,
+                        &path,
+                        route.as_deref(),
+                        None,
+                        bytes.to_vec(),
+                    ));
                     next.run(Request::from_parts(parts, Body::from(bytes)))
                         .await
                 }
             }
         };
-        let api = Router::new().nest("/api", slack_routes().layer(middleware::from_fn(record)));
+        let api = Router::new().nest("/api", routes.layer(middleware::from_fn(record)));
         let app = if base.is_empty() {
             api
         } else {
@@ -4190,6 +4901,63 @@ mod tests {
         assert_eq!(start, r#"{"source":"settings"}"#);
     }
 
+    #[tokio::test]
+    async fn no_secret_store_route_audits_its_value_or_credential() {
+        const ROUTES: [&str; 5] = [
+            "/{org_id}/secrets",
+            "/{org_id}/secrets/backends",
+            "/{org_id}/secrets/backends/{backend_id}",
+            "/{org_id}/secrets/backends/{backend_id}/test",
+            "/{org_id}/secrets/{secret_id}",
+        ];
+        let source = include_str!("mod.rs");
+        let any_verb = || {
+            get(|| async {})
+                .post(|| async {})
+                .put(|| async {})
+                .patch(|| async {})
+                .delete(|| async {})
+        };
+        let mut store = Router::new();
+        for route in ROUTES {
+            assert!(
+                source.contains(&format!(".route(\"{route}\", ")),
+                "{route} is registered"
+            );
+            store = store.route(route, any_verb());
+        }
+        let body = r#"{"name":"db","value":"sv-plain-1","credential":{"secret_access_key":"cr-plain-1"},"config":{"token":"cf-plain-1"}}"#;
+        for (method, uri) in [
+            (Method::POST, "/api/default/secrets"),
+            (Method::PUT, "/api/default/secrets/sec1"),
+            (Method::PATCH, "/api/default/secrets/sec1"),
+            (Method::DELETE, "/api/default/secrets/sec1"),
+            (Method::POST, "/api/default/secrets/backends"),
+            (Method::PUT, "/api/default/secrets/backends/b1"),
+            (Method::POST, "/api/default/secrets/backends/b1/test"),
+        ] {
+            for base in ["", "/o2"] {
+                let uri = format!("{base}{uri}");
+                let stored = audited_through(store.clone(), base, method.clone(), &uri, body).await;
+                assert_eq!(stored, "[REDACTED: secret write]", "{method} {uri}");
+            }
+        }
+        let stream = Router::new().route("/{org_id}/{stream_name}/_json", post(|| async {}));
+        let ingested = r#"[{"value":"row"}]"#;
+        let kept = audited_through(
+            stream,
+            "",
+            Method::POST,
+            "/api/default/secrets/_json",
+            ingested,
+        )
+        .await;
+        assert_eq!(
+            kept, ingested,
+            "a stream named secrets keeps its audit body"
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_delegated_chat_is_audited_without_the_question() {
@@ -4225,10 +4993,82 @@ mod tests {
         assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
         assert!(!audits_itself("api/acme/ai/toolsets"));
         assert!(!audits_itself("api/acme/ai/toolsets/t1"));
+        for write in ["seed", "allow", "remap", "republish", "binding-id"] {
+            assert!(
+                audits_itself(&format!("_meta/sso_bindings/{write}")),
+                "{write}"
+            );
+        }
+        assert!(!audits_itself("_meta/sso_bindings"), "the list is no write");
     }
 
     fn audited(method: Method, path: &str, body: &str) -> String {
-        audit_body(&method, path, None, body.as_bytes().to_vec())
+        audit_body(&method, path, None, None, body.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn ai_chat_content_never_reaches_the_audit_body_but_its_ids_do() {
+        const MARK: &str = "zq-marker-7731";
+        let cases = [
+            (
+                Method::POST,
+                "default/ai/chats/import",
+                serde_json::json!({"chats": [{
+                    "client_id": "c-1", "title": MARK, "origin": "none", "created": 1,
+                    "turns": [{"turn_id": "t-1", "user": {"text": MARK},
+                        "frames": [{"type": "message_delta", "content": MARK}]}],
+                }]}),
+                vec!["c-1"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/seeded",
+                serde_json::json!({"session_id": "s-1", "title": MARK, "agent_type": "o2-ai",
+                    "origin": "logs", "turns": [{"user": {"text": MARK}}]}),
+                vec!["s-1"],
+            ),
+            (
+                Method::PATCH,
+                "default/ai/chats/s-1",
+                serde_json::json!({"title": MARK, "pinned": true}),
+                vec!["\"pinned\":true"],
+            ),
+            (
+                Method::POST,
+                "default/ai/feedback",
+                serde_json::json!({"session_id": "s-1", "turn_id": "t-1", "rating": "thumbs_down",
+                    "comment": MARK, "message": {"content": MARK}}),
+                vec!["s-1", "t-1"],
+            ),
+            (
+                Method::POST,
+                "default/ai/confirm/s-1",
+                serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
+                    "items": ["x-1"]}),
+                vec!["apr_1", "\"approved\":false"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/s-1/steer",
+                serde_json::json!({"text": MARK, "turn_id": "t-1", "steer_id": "st-1"}),
+                vec!["t-1", "st-1"],
+            ),
+            (
+                Method::POST,
+                "api/v2/default/alerts/incidents/i-1/rca/runs/r-1/steer",
+                serde_json::json!({"text": MARK, "kind": "message"}),
+                vec![],
+            ),
+        ];
+        for (method, path, body, kept) in cases {
+            let stored = audited(method.clone(), path, &body.to_string());
+            assert!(!stored.contains(MARK), "{method} {path}: {stored}");
+            for id in kept {
+                assert!(stored.contains(id), "{method} {path} lost {id}: {stored}");
+            }
+        }
+        let other = audited(Method::GET, "default/ai/chats/s-1", r#"{"title":"kept"}"#);
+        assert!(other.contains("kept"), "{other}");
     }
 
     #[test]
@@ -4258,6 +5098,7 @@ mod tests {
         let body = audit_body(
             &Method::POST,
             "api/default/prometheus/api/v1/query_range",
+            None,
             Some("application/x-www-form-urlencoded"),
             b"query=up%7Bjob%3D%22api%22%7D&start=1&password=pf-1".to_vec(),
         );
@@ -4327,6 +5168,7 @@ mod tests {
         let form = audit_body(
             &Method::POST,
             path,
+            None,
             Some("application/x-www-form-urlencoded"),
             b"url=http%3A%2F%2Fuser%3Apw%40svc.ns%3A8080%2Fx%3Ftoken%3Dabc&name=n".to_vec(),
         );
@@ -4385,6 +5227,11 @@ mod tests {
         assert!(refusal_audit(&chat, "viewer@example.com", "Forbidden", 7).is_none());
         let stream = parts(Method::POST, "/default/_search_stream");
         assert!(refusal_audit(&stream, "viewer@example.com", "Forbidden", 7).is_none());
+        let binding = parts(Method::POST, "/_meta/sso_bindings/allow");
+        assert!(
+            refusal_audit(&binding, "viewer@example.com", "Forbidden", 7).is_some(),
+            "a binding write refused before its handler is still audited"
+        );
     }
 
     #[test]
@@ -4392,9 +5239,9 @@ mod tests {
         let body = audited(
             Method::PUT,
             "api/default/settings",
-            r#"{"items":[{"api_key":"k-1"}],"config":{"client_secret":"s-1","access_token":"t-1","passcode":"p-1","name":"kept"},"max_tokens":5}"#,
+            r#"{"items":[{"api_key":"k-1"}],"config":{"client_secret":"s-1","access_token":"t-1","passcode":"p-1","name":"kept"},"accept_proof":"a-1","max_tokens":5}"#,
         );
-        for secret in ["k-1", "s-1", "t-1", "p-1"] {
+        for secret in ["k-1", "s-1", "t-1", "p-1", "a-1"] {
             assert!(!body.contains(secret), "{secret} leaked: {body}");
         }
         assert!(
@@ -4417,10 +5264,7 @@ mod tests {
         for secret in ["u-1", "h-1", "h-2", "t-1", "c-1", "s-1", "e-1"] {
             assert!(!body.contains(secret), "{secret} leaked: {body}");
         }
-        assert!(
-            body.contains("kept") && body.contains("search_logs"),
-            "{body}"
-        );
+        assert_eq!(body, "[REDACTED: secret write]");
     }
 
     #[test]
@@ -5161,6 +6005,7 @@ mod tests {
                 "editor_suggest_mode",
                 "native_login_enabled",
                 "sso_enabled",
+                "sso_link_lifetime_minutes",
                 "telemetry_enabled",
             ],
             "unauthenticated /config must expose exactly the login-page bootstrap fields"
@@ -5830,7 +6675,7 @@ mod tests {
     // ── is_origin_allowed unit tests ──────────────────────────────────────────
 
     #[tokio::test]
-    async fn public_dashboard_polls_pass_cors_and_read_their_headers() {
+    async fn cross_origin_ui_calls_pass_cors_and_read_their_headers() {
         let app = Router::new()
             .route("/x", get(|| async { "ok" }))
             .layer(cors_layer());
@@ -5839,7 +6684,10 @@ mod tests {
             .uri("/x")
             .header(header::ORIGIN, "http://localhost:5080")
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
-            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "if-none-match")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "if-none-match,if-match,x-o2-csrf",
+            )
             .body(Body::empty())
             .unwrap();
         let get_req = Request::builder()
@@ -5848,19 +6696,36 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let preflight = app.clone().oneshot(preflight).await.unwrap();
-        let get_resp = app.oneshot(get_req).await.unwrap();
+        let get_resp = app.clone().oneshot(get_req).await.unwrap();
         let allowed = preflight.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
             .to_str()
             .unwrap()
             .to_lowercase();
-        assert!(allowed.contains("if-none-match"), "{allowed}");
+        for name in ["if-none-match", "if-match", "x-o2-csrf"] {
+            assert!(allowed.contains(name), "{allowed}");
+        }
         let exposed = get_resp.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["etag", "retry-after", "date"] {
+        for name in [
+            "etag",
+            "retry-after",
+            "date",
+            "www-authenticate",
+            "mcp-session-id",
+        ] {
             assert!(exposed.contains(name), "{exposed}");
         }
+        let credentials = header::ACCESS_CONTROL_ALLOW_CREDENTIALS;
+        assert_eq!(get_resp.headers()[&credentials], "true");
+        let foreign = Request::builder()
+            .uri("/x")
+            .header(header::ORIGIN, "https://elsewhere.example.org")
+            .body(Body::empty())
+            .unwrap();
+        let foreign = app.oneshot(foreign).await.unwrap();
+        assert!(!foreign.headers().contains_key(&credentials));
     }
 
     #[test]
@@ -5931,6 +6796,67 @@ mod tests {
     }
 
     #[test]
+    fn test_cors_blank_extra_origin_entries_do_not_allow_all() {
+        let web_url = "https://app.example.com";
+        for extra in ["https://b.example.com,", " , ", "/"] {
+            assert!(
+                !is_origin_allowed_by_config(b"https://evil.example.org", web_url, extra),
+                "{extra:?}"
+            );
+        }
+        let extra = " https://b.example.com/ , ,https://c.example.com,";
+        for allowed in [
+            "https://app.example.com",
+            "https://b.example.com",
+            "https://c.example.com",
+        ] {
+            assert!(
+                is_origin_allowed_by_config(allowed.as_bytes(), web_url, extra),
+                "{allowed}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_refuses_browser_origins_cors_does_not_allow() {
+        let (web_url, extra) = ("https://o2.example.com", "https://app.example.com");
+        let (mcp, elsewhere) = ("/api/default/mcp", "https://elsewhere.example.org");
+        for (path, origin, cookie, refused) in [
+            (mcp, None, true, false),
+            (mcp, Some("https://o2.example.com"), true, false),
+            (mcp, Some("https://app.example.com"), true, false),
+            (mcp, Some(elsewhere), true, true),
+            (mcp, Some(elsewhere), false, true),
+            (mcp, Some("null"), true, true),
+            ("/api/default/streams", Some(elsewhere), true, false),
+        ] {
+            let mut headers = header::HeaderMap::new();
+            if cookie {
+                let session = header::HeaderValue::from_static("auth_tokens=x");
+                headers.insert(header::COOKIE, session);
+            }
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, header::HeaderValue::from_static(origin));
+            }
+            let refusal = mcp_origin_refusal(path, &headers, web_url, extra);
+            let status = refusal.as_ref().map(|r| r.status());
+            assert_eq!(
+                status,
+                refused.then_some(StatusCode::FORBIDDEN),
+                "{path} {origin:?} cookie: {cookie}"
+            );
+            if let Some(response) = refusal {
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["jsonrpc"], "2.0");
+                assert!(body["id"].is_null() && body["error"]["message"].is_string());
+            }
+        }
+    }
+
+    #[test]
     fn test_cors_empty_web_url_allows_all() {
         // Empty web_url is permissive (dev mode)
         assert!(is_origin_allowed(b"https://any.origin.com", ""));
@@ -5952,7 +6878,8 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,last-event-id",
+                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,\
+                 last-event-id,mcp-session-id,mcp-protocol-version,mcp-method,mcp-name",
             )
             .body(Body::empty())
             .unwrap();
@@ -5970,6 +6897,10 @@ mod tests {
             X_O2_ASSISTANT_SESSION_ID.as_str(),
             X_O2_ASSISTANT_TURN_ID.as_str(),
             "last-event-id",
+            "mcp-session-id",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
         ] {
             assert!(
                 allowed.split(',').any(|h| h.trim() == name),
@@ -5985,12 +6916,14 @@ mod tests {
             "/default/ai/chat_stream",
             "/default/ai/confirm/s1",
             "/default/ai/chats/s1/cancel",
+            "/default/ai/chats/s1/steer",
             "/mcp/ai/chat",
             "/default/mcp",
             "/default/mcp/",
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
         }
@@ -6012,6 +6945,8 @@ mod tests {
             "/default/ai/toolsets/t1",
             "/default/ai/grants/g1",
             "/default/ai/chats/s1/shares",
+            "/default/ai/feedback/x",
+            "/v2/default/ai/feedback",
             "/default/ai/activity/a1/undo",
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",
@@ -6029,7 +6964,7 @@ mod tests {
     fn mcp_www_authenticate_skips_non_401() {
         let uri: Uri = "/default/mcp".parse().unwrap();
         let resp = (StatusCode::OK, "ok").into_response();
-        let out = maybe_add_mcp_www_authenticate(&uri, resp);
+        let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
         assert!(!out.headers().contains_key(header::WWW_AUTHENTICATE));
     }
 
@@ -6043,7 +6978,7 @@ mod tests {
         ] {
             let uri: Uri = p.parse().unwrap();
             let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-            let out = maybe_add_mcp_www_authenticate(&uri, resp);
+            let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
             assert!(
                 !out.headers().contains_key(header::WWW_AUTHENTICATE),
                 "non-mcp path {p} must not carry an MCP WWW-Authenticate challenge"
@@ -6070,7 +7005,7 @@ mod tests {
                 "//mcp".parse().unwrap()
             });
             let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-            let out = maybe_add_mcp_www_authenticate(&uri, resp);
+            let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
             if let Some(v) = out.headers().get(header::WWW_AUTHENTICATE) {
                 let v = v.to_str().unwrap();
                 assert!(
@@ -6085,7 +7020,7 @@ mod tests {
     fn mcp_www_authenticate_targets_mcp_endpoint() {
         let uri: Uri = "/default/mcp".parse().unwrap();
         let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-        let out = maybe_add_mcp_www_authenticate(&uri, resp);
+        let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
         // Enterprise adds the RFC 9728 challenge (when dex is enabled); OSS never does.
         // Assert only that the path classification did not panic and that any header
         // present is the expected RFC 9728 shape.
@@ -6099,6 +7034,81 @@ mod tests {
                 v.contains("/.well-known/oauth-protected-resource/api/default/mcp"),
                 "unexpected challenge: {v}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_router_node_serves_mcp_itself_and_dispatches_other_api_calls() {
+        let app = router_node_routes();
+        for (method, uri, served_locally) in [
+            (Method::POST, "/api/default/mcp", true),
+            (Method::GET, "/api/default/mcp", true),
+            (Method::DELETE, "/api/default/mcp", true),
+            (Method::POST, "/api/default/_search", false),
+            (Method::GET, "/api/default/streams", false),
+        ] {
+            let req = Request::builder()
+                .method(method.clone())
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            // Only `with_service_layers` stamps `x-api-node`; `dispatch` answers 503 with no nodes,
+            // or 502 when other tests have cached nodes that do not listen.
+            let stamped = response.headers().contains_key("x-api-node");
+            assert_eq!(stamped, served_locally, "{method} {uri}");
+            let status = response.status();
+            if served_locally {
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+            } else {
+                assert!(
+                    matches!(
+                        status,
+                        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE
+                    ),
+                    "{method} {uri}: {status}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rerouted_mcp_call_sees_only_its_own_params_and_route_and_keeps_the_rest() {
+        #[derive(Clone)]
+        struct Outer;
+        let probe = |Path(org): Path<String>,
+                     route: MatchedPath,
+                     outer: Option<axum::Extension<Outer>>,
+                     original: axum::extract::OriginalUri| async move {
+            format!(
+                "{org} {} {} {}",
+                route.as_str(),
+                outer.is_some(),
+                original.0.path()
+            )
+        };
+        let dispatch_routes = Router::new().route("/api/{*path}", any(|| async { "dispatch" }));
+        let local_mcp =
+            Router::new().nest("/api", Router::new().route("/{org_id}/mcp", any(probe)));
+        let app = Router::new()
+            .nest("/base", serving_mcp_locally(dispatch_routes, local_mcp))
+            .layer(axum::Extension(Outer));
+        for (uri, want) in [
+            (
+                "/base/api/acme/mcp",
+                "acme /api/{org_id}/mcp true /base/api/acme/mcp",
+            ),
+            ("/base/api/acme/_search", "dispatch"),
+            ("/base/api/acme/mcp/", "dispatch"),
+            ("/base/api/acme/streams/mcp", "dispatch"),
+            ("/base/api/mcp", "dispatch"),
+        ] {
+            let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), want, "{uri}");
         }
     }
 
@@ -6383,6 +7393,14 @@ mod tests {
     }
 
     async fn refusal_parts(error: AuthError, denied: bool) -> (StatusCode, String) {
+        refusal_parts_on(error, denied, "workflows:default").await
+    }
+
+    async fn refusal_parts_on(
+        error: AuthError,
+        denied: bool,
+        o2_type: &str,
+    ) -> (StatusCode, String) {
         let denial = denied.then(|| {
             let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("workflows".into());
             (
@@ -6391,7 +7409,7 @@ mod tests {
             )
                 .into_response()
         });
-        let response = refusal_response(error, denial);
+        let response = refusal_response(error, denial, o2_type);
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -6422,6 +7440,34 @@ mod tests {
             refusal_parts(AuthError::Forbidden("Not allowed".to_string()), true).await,
             (StatusCode::FORBIDDEN, "Not allowed".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_role_on_autoresolve_is_told_which_permission_it_lacks() {
+        let role = || AuthError::RoleRefused {
+            user_email: "editor@example.com".to_string(),
+            message: "Unauthorized Access".to_string(),
+        };
+        let refused = (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL.to_string());
+        let bare = (StatusCode::FORBIDDEN, "Unauthorized Access".to_string());
+        #[rustfmt::skip]
+        let cases: [(&str, AuthError, &str, (StatusCode, String)); 5] = [
+            ("autoresolve_org", role(), "autoresolve:myorg", refused.clone()),
+            ("autoresolve_all_org", role(), "autoresolve:_all_myorg", refused),
+            ("other_resource", role(), "workflows:myorg", bare.clone()),
+            ("prefix_lookalike", role(), "autoresolve_x:myorg", bare),
+            ("failed_credential", AuthError::Unauthorized("no".to_string()), "autoresolve:myorg", (StatusCode::UNAUTHORIZED, "no".to_string())),
+        ];
+        for (case, error, o2_type, expected) in cases {
+            assert_eq!(
+                refusal_parts_on(error, false, o2_type).await,
+                expected,
+                "{case}"
+            );
+        }
+        // An unlicensed AutoResolve still answers with the license denial.
+        let (_, body) = refusal_parts_on(role(), true, "autoresolve:myorg").await;
+        assert!(body.contains("40001"), "{body}");
     }
 
     /// Paths of the `.route(` calls in `source` that no `require_features` covers.
@@ -6650,7 +7696,17 @@ mod tests {
 
     /// Paths where `in_scope` admits a request that axum hands to a route it refuses, or back.
     fn dispatch_disagreements(in_scope: fn(&Method, &str) -> bool) -> Vec<String> {
-        let routes = api_routes();
+        let mut routes = api_routes();
+        // The aliases are built with format!, so the source parser never sees them.
+        for suffix in SECRETS_STREAM_SUFFIXES
+            .iter()
+            .chain(&SECRETS_SEARCH_SUFFIXES)
+        {
+            routes.insert(
+                format!("/{{org_id}}/secrets/{suffix}"),
+                ["GET", "POST"].map(String::from).into(),
+            );
+        }
         let templates: Vec<&str> = routes.keys().map(String::as_str).collect();
         let mut wrong = Vec::new();
         for r in &templates {
@@ -6808,18 +7864,77 @@ mod tests {
         #[allow(unused_mut)]
         let mut expected = vec![
             "GET /v2/{org_id}/alerts",
+            "GET /v2/{org_id}/alerts/history",
             "GET /v2/{org_id}/alerts/incidents",
             "GET /v2/{org_id}/alerts/incidents/stats",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}",
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs",
             "GET /v2/{org_id}/alerts/{alert_id}",
+            "GET /v2/{org_id}/alerts/{alert_id}/acks",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-references",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-timeline",
+            "GET /v2/{org_id}/downtimes",
+            "GET /v2/{org_id}/downtimes/{downtime_id}",
+            "GET /{org_id}/alerts/deduplication/semantic-groups",
+            "GET /{org_id}/dashboards",
+            "GET /{org_id}/dashboards/{dashboard_id}",
+            "GET /{org_id}/dashboards/{dashboard_id}/annotations",
+            "GET /{org_id}/db_monitoring/activity",
+            "GET /{org_id}/db_monitoring/blocking",
+            "GET /{org_id}/db_monitoring/databases",
+            "GET /{org_id}/db_monitoring/deadlocks",
+            "GET /{org_id}/db_monitoring/instance_metrics",
+            "GET /{org_id}/db_monitoring/instances",
+            "GET /{org_id}/db_monitoring/queries",
+            "GET /{org_id}/db_monitoring/query/endpoints",
+            "GET /{org_id}/db_monitoring/query/history",
+            "GET /{org_id}/db_monitoring/query/insights",
+            "GET /{org_id}/db_monitoring/samples",
+            "GET /{org_id}/db_monitoring/server_queries",
+            "GET /{org_id}/db_monitoring/server_samples",
+            "GET /{org_id}/db_monitoring/table_health",
             "GET /{org_id}/mcp",
+            "GET /{org_id}/pipelines",
+            "GET /{org_id}/pipelines/history",
+            "GET /{org_id}/pipelines/streams",
+            "GET /{org_id}/pipelines/{pipeline_id}",
+            "GET /{org_id}/prometheus/api/v1/format_query",
+            "GET /{org_id}/prometheus/api/v1/label/{label_name}/values",
+            "GET /{org_id}/prometheus/api/v1/labels",
+            "GET /{org_id}/prometheus/api/v1/metadata",
             "GET /{org_id}/prometheus/api/v1/query",
+            "GET /{org_id}/prometheus/api/v1/query_exemplars",
             "GET /{org_id}/prometheus/api/v1/query_range",
+            "GET /{org_id}/prometheus/api/v1/series",
+            "GET /{org_id}/query_functions",
+            "GET /{org_id}/service_streams/_analytics",
+            "GET /{org_id}/service_versions",
+            "GET /{org_id}/service_versions/_services",
+            "GET /{org_id}/service_versions/deploys",
+            "GET /{org_id}/service_versions/verdicts",
+            "GET /{org_id}/slos",
+            "GET /{org_id}/slos/{slo_id}",
+            "GET /{org_id}/slos/{slo_id}/groups",
             "GET /{org_id}/streams",
             "GET /{org_id}/streams/{stream_name}/schema",
+            "GET /{org_id}/synthetics",
+            "GET /{org_id}/synthetics/{id}/runs",
+            "GET /{org_id}/synthetics/{id}/runs/{run_id}",
             "GET /{org_id}/{stream_name}/_around",
             "GET /{org_id}/{stream_name}/_values",
+            "GET /{org_id}/{stream_name}/profiles/merge",
+            "GET /{org_id}/{stream_name}/profiles/meta",
+            "GET /{org_id}/{stream_name}/profiles/series",
+            "GET /{org_id}/{stream_name}/profiles/tag_values",
+            "GET /{org_id}/{stream_name}/traces/latest",
             "GET /{org_id}/{stream_name}/traces/latest_stream",
+            "GET /{org_id}/{stream_name}/traces/session",
+            "GET /{org_id}/{stream_name}/traces/session/details",
+            "GET /{org_id}/{stream_name}/traces/time_range",
+            "GET /{org_id}/{stream_name}/traces/user",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/dag",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/details",
+            "POST /{org_id}/_search",
             "POST /{org_id}/_search_multi_stream",
             "POST /{org_id}/_search_stream",
             "POST /{org_id}/mcp",
@@ -6828,6 +7943,24 @@ mod tests {
         ];
         #[cfg(feature = "enterprise")]
         expected.extend([
+            "GET /v2/{org_id}/alerts/history/summary",
+            "GET /v2/{org_id}/autoobserve/incidents",
+            "GET /v2/{org_id}/autoobserve/marks",
+            "GET /{org_id}/anomaly_detection",
+            "GET /{org_id}/anomaly_detection/history",
+            "GET /{org_id}/anomaly_detection/{config_id}",
+            "GET /{org_id}/fleet/audit",
+            "GET /{org_id}/fleet/collectors",
+            "GET /{org_id}/fleet/collectors/{id}",
+            "GET /{org_id}/fleet/fleets",
+            "GET /{org_id}/fleet/fleets/{fleet_id}",
+            "GET /{org_id}/fleet/pipelines",
+            "GET /{org_id}/fleet/rollouts",
+            "GET /{org_id}/fleet/rollouts/{id}",
+            "GET /{org_id}/fleet/summary",
+            "GET /{org_id}/service_streams",
+            "GET /{org_id}/service_streams/config/identity",
+            "GET /{org_id}/traces/service_graph/topology/current",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/consume",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/outcome",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/plan",
@@ -6850,7 +7983,7 @@ mod tests {
             (
                 "autoresolve",
                 in_autoresolve_scope,
-                "RESERVED_STREAM_SLOTS or ALERT_ID_LITERALS",
+                "RESERVED_STREAM_SLOTS or an *_ID_LITERALS list",
             ),
         ];
         for (scope, in_scope, fix) in cases {
@@ -6928,6 +8061,34 @@ mod tests {
             let status = app.clone().oneshot(req).await.unwrap().status();
             assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_unread_oauth_body_is_never_a_success() {
+        let form = "application/x-www-form-urlencoded";
+        let post = |path: &str, content_type: &str, len: usize| {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("content-type", content_type)
+                .body(Body::from(vec![b'a'; len]))
+                .unwrap();
+            mcp_oauth_server_routes().oneshot(req)
+        };
+        for path in [
+            "/oauth/register",
+            "/oauth/consent",
+            "/oauth/token",
+            "/oauth/revoke",
+        ] {
+            let resp = post(path, form, mcp_oauth::MAX_BODY_BYTES + 1)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        }
+        let resp = post("/oauth/revoke", "text/plain", 8).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "not a form");
     }
 
     #[tokio::test]
@@ -7059,15 +8220,7 @@ mod tests {
     // OSS documents enterprise-only operations without routing them, so this holds only there.
     #[cfg(feature = "enterprise")]
     /// `METHOD /path` OpenAPI operations a non-router node does not route.
-    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[
-        // The deprecated v1 folder API is still documented; only `/v2/{org_id}/folders` is routed.
-        "DELETE /api/{org_id}/folders/{folder_id}",
-        "GET /api/{org_id}/folders",
-        "GET /api/{org_id}/folders/name/{folder_name}",
-        "GET /api/{org_id}/folders/{folder_id}",
-        "POST /api/{org_id}/folders",
-        "PUT /api/{org_id}/folders/{folder_id}",
-    ];
+    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[];
 
     #[cfg(feature = "enterprise")]
     fn any_param(template: &str) -> String {

@@ -42,9 +42,12 @@
 //! fails `synthetics_folder_fk` here, forever. Messages carry the folder's
 //! public slug instead and it is resolved against this region's table below.
 
-use config::meta::{
-    folder::{DEFAULT_FOLDER, Folder, FolderType},
-    synthetics::Synthetic,
+use config::{
+    meta::{
+        folder::{DEFAULT_FOLDER, Folder, FolderType},
+        synthetics::Synthetic,
+    },
+    utils::encryption::{Algorithm, SECRET_PREFIX},
 };
 use infra::{
     db::get_orm_client_rw,
@@ -255,8 +258,11 @@ fn encrypt_with(dek: &[u8], check: &mut Synthetic) -> Result<()> {
         if value.is_empty() {
             return Ok(());
         }
-        *value = config::utils::encryption::encrypt_secret_value(dek, value)
+        // The wire carries plaintext only, so a value typed as `AESenc:...` is a literal.
+        let ciphertext = Algorithm::Aes256Siv
+            .encrypt(dek, value)
             .map_err(|e| Error::Message(format!("encrypt on apply failed: {e}")))?;
+        *value = format!("{SECRET_PREFIX}{ciphertext}");
         Ok::<(), Error>(())
     })
 }
@@ -434,27 +440,35 @@ mod encrypt_on_apply_tests {
         );
     }
 
-    /// A redelivered message re-encrypts an already-encrypted value; wrapping
-    /// it twice would make it undecryptable.
+    /// The wire is plaintext only, so a typed value that looks like ciphertext is stored as
+    /// ciphertext of itself; passing it through would leave an undecryptable credential.
     #[test]
-    fn re_applying_does_not_double_wrap() {
+    fn a_typed_prefix_value_is_encrypted_as_a_literal() {
         let dek = vec![5u8; 64];
         let mut check = Synthetic {
             auth: Some(SyntheticAuth::Bearer {
-                token: "hunter2".into(),
+                token: "AESenc:abc".into(),
             }),
             ..Default::default()
         };
+        check
+            .config_secrets
+            .insert("/body".into(), "AESenc:body".into());
         encrypt_with(&dek, &mut check).unwrap();
-        let once = match check.auth.as_ref().unwrap() {
+        let token = match check.auth.as_ref().unwrap() {
             SyntheticAuth::Bearer { token } => token.clone(),
             _ => unreachable!(),
         };
-        encrypt_with(&dek, &mut check).unwrap();
-        match check.auth.as_ref().unwrap() {
-            SyntheticAuth::Bearer { token } => assert_eq!(token, &once),
-            _ => unreachable!(),
-        }
+        assert_ne!(token, "AESenc:abc");
+        assert_eq!(
+            config::utils::encryption::decrypt_secret_value(&dek, &token).unwrap(),
+            "AESenc:abc"
+        );
+        assert_eq!(
+            config::utils::encryption::decrypt_secret_value(&dek, &check.config_secrets["/body"])
+                .unwrap(),
+            "AESenc:body"
+        );
     }
 
     /// "Unset" must not become ciphertext that decrypts to an empty string.

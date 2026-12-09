@@ -1125,28 +1125,9 @@ pub struct SearchResponse {
     pub trace_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "2")]
     pub response: ::prost::alloc::vec::Vec<u8>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SearchPartitionRequest {
-    #[prost(string, tag = "1")]
-    pub trace_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub org_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub stream_type: ::prost::alloc::string::String,
-    #[prost(bytes = "vec", tag = "5")]
-    pub request: ::prost::alloc::vec::Vec<u8>,
-    #[prost(bool, tag = "6")]
-    pub skip_max_query_range: bool,
-    #[prost(string, repeated, tag = "7")]
-    pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SearchPartitionResponse {
-    #[prost(string, tag = "1")]
-    pub trace_id: ::prost::alloc::string::String,
-    #[prost(bytes = "vec", tag = "2")]
-    pub response: ::prost::alloc::vec::Vec<u8>,
+    /// set when the result was written to storage and `response` is empty
+    #[prost(string, optional, tag = "3")]
+    pub result_path: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeleteResultRequest {
@@ -1166,7 +1147,7 @@ pub struct GetResultResponse {
     pub response: ::prost::alloc::vec::Vec<u8>,
 }
 /// Search request query
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchQuery {
     #[prost(string, tag = "1")]
     pub sql: ::prost::alloc::string::String,
@@ -1186,33 +1167,10 @@ pub struct SearchQuery {
     pub uses_zo_fn: bool,
     #[prost(string, tag = "13")]
     pub query_fn: ::prost::alloc::string::String,
-    #[prost(bool, tag = "14")]
-    pub skip_wal: bool,
     #[prost(int64, tag = "16")]
     pub histogram_interval: i64,
     #[prost(string, optional, tag = "17")]
     pub timezone: ::core::option::Option<::prost::alloc::string::String>,
-    /// Simplified sampling: just specify ratio (0.0-1.0), backend uses optimal defaults
-    /// Backend converts this to SamplingConfig for internal node communication
-    #[prost(double, optional, tag = "18")]
-    pub sampling_ratio: ::core::option::Option<f64>,
-}
-/// Sampling configuration for query performance optimization
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct SamplingConfig {
-    /// Sampling ratio (0.0 to 1.0, e.g., 0.1 = 10% sample)
-    #[prost(double, tag = "1")]
-    pub sampling_ratio: f64,
-    /// Sampling mode: "system" (row group level) or "bernoulli" (row level)
-    #[prost(string, tag = "2")]
-    pub sampling_mode: ::prost::alloc::string::String,
-    /// Temporal strategy: "random" or "stratified"
-    #[prost(string, tag = "3")]
-    pub temporal_strategy: ::prost::alloc::string::String,
-    /// Number of time buckets for stratified sampling (e.g., 24 for hourly over a day)
-    #[prost(int32, optional, tag = "4")]
-    pub num_time_strata: ::core::option::Option<i32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QueryStatus {
@@ -1562,30 +1520,6 @@ pub mod search_client {
                 .insert(GrpcMethod::new("cluster.Search", "SearchMulti"));
             self.inner.unary(req, path, codec).await
         }
-        pub async fn search_partition(
-            &mut self,
-            request: impl tonic::IntoRequest<super::SearchPartitionRequest>,
-        ) -> std::result::Result<
-            tonic::Response<super::SearchPartitionResponse>,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/cluster.Search/SearchPartition",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(GrpcMethod::new("cluster.Search", "SearchPartition"));
-            self.inner.unary(req, path, codec).await
-        }
         pub async fn get_result(
             &mut self,
             request: impl tonic::IntoRequest<super::GetResultRequest>,
@@ -1840,13 +1774,6 @@ pub mod search_server {
             &self,
             request: tonic::Request<super::SearchRequest>,
         ) -> std::result::Result<tonic::Response<super::SearchResponse>, tonic::Status>;
-        async fn search_partition(
-            &self,
-            request: tonic::Request<super::SearchPartitionRequest>,
-        ) -> std::result::Result<
-            tonic::Response<super::SearchPartitionResponse>,
-            tonic::Status,
-        >;
         async fn get_result(
             &self,
             request: tonic::Request<super::GetResultRequest>,
@@ -2195,51 +2122,6 @@ pub mod search_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = SearchMultiSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/cluster.Search/SearchPartition" => {
-                    #[allow(non_camel_case_types)]
-                    struct SearchPartitionSvc<T: Search>(pub Arc<T>);
-                    impl<
-                        T: Search,
-                    > tonic::server::UnaryService<super::SearchPartitionRequest>
-                    for SearchPartitionSvc<T> {
-                        type Response = super::SearchPartitionResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<super::SearchPartitionRequest>,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as Search>::search_partition(&inner, request).await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = SearchPartitionSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
@@ -3573,6 +3455,8 @@ pub struct StreamingAggsExecNode {
     >,
     #[prost(bool, tag = "8")]
     pub overwrite_cache: bool,
+    #[prost(bool, tag = "9")]
+    pub slice_only: bool,
 }
 /// Search request
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -3607,7 +3491,7 @@ pub struct QueryIdentifier {
     #[prost(bool, tag = "6")]
     pub enrich_mode: bool,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchInfo {
     #[prost(bytes = "vec", tag = "1")]
     pub plan: ::prost::alloc::vec::Vec<u8>,
@@ -3625,8 +3509,6 @@ pub struct SearchInfo {
     pub histogram_interval: i64,
     #[prost(bool, tag = "9")]
     pub is_analyze: bool,
-    #[prost(message, optional, tag = "10")]
-    pub sampling_config: ::core::option::Option<SamplingConfig>,
     #[prost(bool, tag = "11")]
     pub clear_cache: bool,
 }

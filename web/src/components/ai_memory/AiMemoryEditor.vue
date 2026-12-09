@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="flex min-w-0 flex-wrap items-center gap-x-2">
         <span v-if="!embedded" class="text-sm font-medium">{{ title }}</span>
         <span
-          v-if="memory && compact && memory.rev && memory.updated_at"
+          v-if="memory && compact && memory.rev && memory.updated_at && memory.content"
           class="text-text-secondary text-xs"
           data-test="ai-memory-saved-at"
         >
@@ -70,11 +70,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @action="load"
     />
     <div
-      v-else-if="readonly && memory"
+      v-else-if="(readonly || !canEdit) && memory"
       class="min-w-0"
+      data-test="ai-memory-readonly"
       :class="{
-        'rounded-default border-border-default bg-surface-subtle h-28 overflow-x-hidden overflow-y-auto border p-2':
-          compact,
+        'rounded-default border-border-default max-h-28 overflow-x-hidden overflow-y-auto border p-2':
+          compact && memory.content,
       }"
     >
       <div
@@ -82,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :class="{ 'text-text-secondary': compact && !memory.content }"
         data-test="ai-memory-view"
       >
-        {{ memory.content || t(compact ? "aiMemory.noOrgMemory" : "aiMemory.empty") }}
+        {{ memory.content || emptyText }}
       </div>
     </div>
     <OForm
@@ -129,16 +130,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           name="content"
           :label="compact ? undefined : t('aiMemory.notes')"
           :aria-label="t('aiMemory.notes')"
-          :placeholder="t('aiMemory.placeholder')"
+          :placeholder="t(memory.rev ? 'aiMemory.placeholderCleared' : 'aiMemory.placeholder')"
           :rows="compact ? 5 : 8"
           :autogrow="compact"
           :help-text="compact ? undefined : sizeHint"
           data-test="ai-memory-text"
         />
         <p
-          v-if="compact"
-          class="text-text-secondary -mt-1 text-xs"
-          :class="{ invisible: !showSizeHint }"
+          v-if="compact && showSizeHint"
+          class="-mt-1 text-xs"
+          :class="overLimit ? 'text-status-error-text' : 'text-text-secondary'"
           data-test="ai-memory-size"
         >
           {{ sizeHint }}
@@ -192,9 +193,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
           <OButton
             v-if="!embedded"
-            size="sm"
+            :size="compact ? 'xs' : 'sm'"
             :variant="compact ? 'outline' : 'primary'"
             type="submit"
+            :disabled="overLimit || !dirty"
             data-test="ai-memory-save"
           >
             {{ saveLabel }}
@@ -262,9 +264,18 @@ const testKey = computed(() =>
 const formId = computed(() => props.formId ?? `ai-memory-form-${testKey.value}`);
 // Shared memory settings are a memory admin's; a user's own notes are always theirs.
 const isAdmin = computed(() => props.target.scope === "user" || !!memory.value?.can_apply);
+// Servers without `can_edit` / `can_propose` let anyone try a save and treat a non-admin's as a proposal.
+const canEdit = computed(() => memory.value?.can_edit !== false);
+const proposes = computed(() => memory.value?.can_propose ?? memory.value?.can_apply === false);
 const saveLabel = computed(() =>
-  memory.value?.can_apply === false ? t("aiMemory.submitForApproval") : t("common.save"),
+  proposes.value ? t("aiMemory.submitForApproval") : t("common.save"),
 );
+const emptyText = computed(() => {
+  if (memory.value?.rev) return t("aiMemory.notesEmpty");
+  return t(
+    props.compact && props.target.scope === "org" ? "aiMemory.noOrgMemory" : "aiMemory.empty",
+  );
+});
 
 const modeOptions = computed(() => [
   {
@@ -277,7 +288,7 @@ const modeOptions = computed(() => [
   { label: t("aiMemory.off"), value: "off" },
 ]);
 
-const schema = makeAiMemorySchema(t);
+const schema = makeAiMemorySchema(t, () => props.target.scope);
 const form = useOForm<AiMemoryForm>({
   defaultValues: aiMemoryDefaults(),
   schema,
@@ -286,24 +297,26 @@ const form = useOForm<AiMemoryForm>({
 const draft = form.useStore((s: any) => s.values.content as string);
 const mode = form.useStore((s: any) => s.values.agent_memory_writes as string);
 
+const values = form.useStore((s: any) => s.values as AiMemoryForm);
 const maxKib = form.useStore((s: any) => s.values.max_kib as string);
 // Follows the limit typed below, so the hint matches what Save will apply.
 const shownMax = computed(() => {
   const kib = Number(maxKib.value);
   return maxKib.value !== "" && kib > 0 ? kib * 1024 : (memory.value?.max_bytes ?? 0);
 });
+const usedBytes = computed(() => new TextEncoder().encode(draft.value ?? "").length);
+// The server refuses a text over the limit (400 `memory_too_large`), so Save stays off past it.
+const overLimit = computed(() => shownMax.value > 0 && usedBytes.value > shownMax.value);
 const sizeHint = computed(() =>
-  t("aiMemory.sizeHint", {
-    size: formatBytes(new TextEncoder().encode(draft.value ?? "").length),
+  t(overLimit.value ? "aiMemory.tooLarge" : "aiMemory.sizeHint", {
+    size: formatBytes(usedBytes.value),
     max: formatBytes(shownMax.value),
   }),
 );
-// The counter only matters near the limit (or past it, where the save error shows too).
-const showSizeHint = computed(() => {
-  if (!props.compact) return true;
-  const used = new TextEncoder().encode(draft.value ?? "").length;
-  return shownMax.value > 0 && used >= shownMax.value * 0.8;
-});
+// The counter only matters near the limit, or past it.
+const showSizeHint = computed(
+  () => !props.compact || (shownMax.value > 0 && usedBytes.value >= shownMax.value * 0.8),
+);
 const modeHint = computed(() => {
   const unset = !mode.value || mode.value === "inherit";
   const key = unset ? (props.target.scope === "toolset" ? "inherit" : "default") : mode.value;
@@ -370,8 +383,13 @@ const changes = (v: AiMemoryForm, m: Memory): MemoryUpdate => {
   return body;
 };
 
+// Save stays off until the form would send something, as a pristine save is a no-op.
+const dirty = computed(
+  () => !!memory.value && Object.keys(changes(values.value, memory.value)).length > 0,
+);
+
 const save = async (values: AiMemoryForm) => {
-  if (!memory.value) return;
+  if (!memory.value || !canEdit.value || overLimit.value) return;
   const body = changes(values, memory.value);
   if (!Object.keys(body).length) return;
   try {
@@ -407,5 +425,5 @@ const takeCurrent = () => {
   conflict.value = null;
 };
 
-defineExpose({ load, formId, saveLabel });
+defineExpose({ load, formId, saveLabel, canEdit, overLimit, dirty });
 </script>

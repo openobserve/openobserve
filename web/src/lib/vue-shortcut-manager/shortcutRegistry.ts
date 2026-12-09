@@ -74,6 +74,7 @@ export interface ShortcutCapabilities {
   rbacEnabled: boolean;
   aiEnabled: boolean;
   downtimesEnabled: boolean;
+  cipherKeysEnabled: boolean;
   /** `useAssistantCapability().assistantCanChat`. */
   assistantCanChat: boolean;
 }
@@ -100,6 +101,7 @@ const onlineEvals = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.onlin
 const modelPricing = (c: ShortcutCapabilities) => c.modelPricingEnabled;
 const rbac = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.rbacEnabled;
 const downtimes = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.downtimesEnabled;
+const cipherKeys = (c: ShortcutCapabilities) => enterprise(c) && c.cipherKeysEnabled;
 const assistantChat = (c: ShortcutCapabilities) => c.aiEnabled && c.assistantCanChat;
 const dictationReady = shallowRef(false);
 // Cluster-scoped admin surfaces only render inside the _meta org.
@@ -280,10 +282,19 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       },
       {
         // Global like assistantOpen: a scope here would outrank, and silence, every page scope.
+        // Accepted: the Kubernetes page's palette keeps meta+shift+k, and Firefox claims ctrl+shift+k.
         id: "assistantHistory",
-        keyForWindows: "ctrl+shift+h",
-        keyForMac: "meta+shift+h",
+        keyForWindows: "ctrl+shift+k",
+        keyForMac: "meta+shift+k",
         descriptionKey: "shortcuts.actions.assistantHistory",
+        allowInInput: true,
+        visible: assistantChat,
+      },
+      {
+        id: "assistantNewChat",
+        keyForWindows: "ctrl+shift+o",
+        keyForMac: "meta+shift+o",
+        descriptionKey: "shortcuts.actions.assistantNewChat",
         allowInInput: true,
         visible: assistantChat,
       },
@@ -341,8 +352,20 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         visible: assistantChat,
       },
       {
+        id: "assistantComposerSendWindow",
+        display: "alt+enter",
+        descriptionKey: "shortcuts.actions.assistantComposerSendWindow",
+        visible: assistantChat,
+      },
+      {
         id: "assistantComposerNewline",
         display: "shift+enter",
+        descriptionKey: "shortcuts.actions.assistantComposerNewline",
+        visible: assistantChat,
+      },
+      {
+        id: "assistantComposerNewlineMod",
+        display: "ctrl+enter",
         descriptionKey: "shortcuts.actions.assistantComposerNewline",
         visible: assistantChat,
       },
@@ -354,8 +377,8 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       },
       {
         id: "assistantComposerDictate",
-        display: "ctrl+i",
-        descriptionKey: "shortcuts.actions.assistantComposerDictate",
+        display: "ctrl+shift+d",
+        descriptionKey: "shortcuts.actions.assistantComposerDictateToggle",
         visible: (caps) => assistantChat(caps) && dictationReady.value,
       },
       {
@@ -1174,7 +1197,7 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
   {
     pageKey: "shortcuts.pages.cipherKeys",
     scope: "cipher-keys",
-    visible: enterprise,
+    visible: cipherKeys,
     shortcuts: [
       { id: "cipherKeysRefresh", key: "r", descriptionKey: "shortcuts.actions.cipherKeysRefresh" },
     ],
@@ -1327,6 +1350,16 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
     visible: enterprise,
     shortcuts: [
       { id: "aiToolsetsRefresh", key: "r", descriptionKey: "shortcuts.actions.aiToolsetsRefresh" },
+    ],
+  },
+
+  // ── AI Memory ───────────────────────────────────────────────────────────
+  {
+    pageKey: "shortcuts.pages.aiMemory",
+    scope: "ai-memory",
+    visible: enterprise,
+    shortcuts: [
+      { id: "aiMemoryRefresh", key: "r", descriptionKey: "shortcuts.actions.aiMemoryRefresh" },
     ],
   },
 

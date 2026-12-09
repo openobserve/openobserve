@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 use futures::stream::StreamExt;
-use search_service::{self as SearchService, streaming::sorting::TopKHeap};
+use search_service as SearchService;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
@@ -33,6 +33,7 @@ use super::{
     plan::TraceListPlan,
     query::{TraceSearchContext, build_partition_query},
     response::TraceBatch,
+    topk::TopKHeap,
 };
 use crate::search::error_utils::map_error_to_http_response;
 
@@ -179,7 +180,6 @@ async fn run(
         query_fn: None,
         streaming_output: false,
         histogram_interval: 0,
-        sampling_ratio: None,
         search_type: Some(config::meta::search::SearchEventType::UI),
         timezone: None,
         raw_streams: None,
@@ -191,7 +191,6 @@ async fn run(
         Some(user_id.as_str()),
         stream_type,
         &partition_req,
-        false,
         use_cache,
     )
     .await

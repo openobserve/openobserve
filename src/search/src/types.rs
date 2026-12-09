@@ -25,5 +25,4 @@ pub struct QueryParams {
     pub stream_name: String,
     pub time_range: (i64, i64),
     pub work_group: Option<String>,
-    pub use_inverted_index: bool,
 }

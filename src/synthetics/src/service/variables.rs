@@ -754,7 +754,7 @@ pub async fn promote_check_variable(
     let (record, check) =
         promote_check_variable_in(conn, org_id, check_id, name, env, owner).await?;
     synthetics_variables::invalidate_and_publish(org_id).await;
-    synthetics_checks::invalidate_and_publish(org_id, check_id).await;
+    synthetics_checks::publish_saved(&check).await;
     publish_batch(org_id, &[env], std::slice::from_ref(&record), &[]).await;
     publish_check_update(org_id, check_id, &check).await;
     project_view(org_id, &record).await

@@ -20,16 +20,15 @@ use axum::{
     response::Response,
 };
 use config::meta::destinations::TemplateKind;
-use db::user::is_root_user;
+#[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::{UserEmail, check_permissions};
 use openobserve_core::{
     alerts::{
         notifications::preview::{PreviewError, PreviewRequest, preview},
         templates,
     },
-    auth::UserEmail,
     http::template_error_response,
 };
 
@@ -64,14 +63,10 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create alert template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create alert template", "category": "alerts"}))
     )
 )]
-pub async fn save_template(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-    Json(tmpl): Json<Template>,
-) -> Response {
+pub async fn save_template(Path(org_id): Path<String>, Json(tmpl): Json<Template>) -> Response {
     let requested_kind = match tmpl.kind.as_deref() {
         None => None,
         Some("custom") => Some(TemplateKind::Custom),
@@ -88,16 +83,7 @@ pub async fn save_template(
         Some(Err(e)) => return template_error_response(e),
     };
     let tmpl = tmpl.into(&org_id);
-    match templates::save(
-        "",
-        tmpl,
-        requested_kind,
-        applies_to,
-        true,
-        is_root_user(&user_email.user_id),
-    )
-    .await
-    {
+    match templates::save("", tmpl, requested_kind, applies_to, true).await {
         Ok(v) => MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Template saved")
                 .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
@@ -133,12 +119,11 @@ pub async fn save_template(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update alert template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update alert template", "category": "alerts"}))
     )
 )]
 pub async fn update_template(
     Path((org_id, name)): Path<(String, String)>,
-    Headers(user_email): Headers<UserEmail>,
     Json(tmpl): Json<Template>,
 ) -> Response {
     let requested_kind = match tmpl.kind.as_deref() {
@@ -157,16 +142,7 @@ pub async fn update_template(
         Some(Err(e)) => return template_error_response(e),
     };
     let tmpl = tmpl.into(&org_id);
-    match templates::save(
-        &name,
-        tmpl,
-        requested_kind,
-        applies_to,
-        false,
-        is_root_user(&user_email.user_id),
-    )
-    .await
-    {
+    match templates::save(&name, tmpl, requested_kind, applies_to, false).await {
         Ok(_) => MetaHttpResponse::ok("Template updated"),
         Err(e) => template_error_response(e),
     }
@@ -197,7 +173,7 @@ pub async fn update_template(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get template details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get template details", "category": "alerts"}))
     )
 )]
 pub async fn get_template(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -205,7 +181,7 @@ pub async fn get_template(Path((org_id, name)): Path<(String, String)>) -> Respo
         Ok(data) => data,
         Err(e) => return template_error_response(e),
     };
-    match templates::used_by(&data.org_id, &data.name).await {
+    match templates::used_by(&org_id, &data.name).await {
         Ok(used_by) => MetaHttpResponse::json(TemplateWithUsage {
             template: Template::from(data),
             used_by,
@@ -279,6 +255,8 @@ impl ListTemplatesQuery {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alert templates",
             "category": "alerts",
             "summary_fields": ["name", "type", "isDefault", "title"]
@@ -363,14 +341,11 @@ pub async fn list_templates(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete alert template", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete alert template", "category": "alerts", "requires_confirmation": true}))
     )
 )]
-pub async fn delete_template(
-    Path((org_id, name)): Path<(String, String)>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    match templates::delete(&org_id, &name, is_root_user(&user_email.user_id)).await {
+pub async fn delete_template(Path((org_id, name)): Path<(String, String)>) -> Response {
+    match templates::delete(&org_id, &name).await {
         Ok(_) => MetaHttpResponse::ok("Template deleted"),
         Err(e) => template_error_response(e),
     }
@@ -404,11 +379,11 @@ pub async fn delete_template(
 )]
 pub async fn delete_template_bulk(
     Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Json(req): Json<BulkDeleteRequest>,
 ) -> Response {
+    #[cfg(feature = "enterprise")]
     let user_id = user_email.user_id;
-    let root = is_root_user(&user_id);
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
@@ -434,7 +409,7 @@ pub async fn delete_template_bulk(
     let mut err = None;
 
     for name in req.ids {
-        match templates::delete(&org_id, &name, root).await {
+        match templates::delete(&org_id, &name).await {
             Ok(_) => {
                 successful.push(name);
             }
@@ -479,6 +454,8 @@ pub async fn delete_template_bulk(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "Get system prebuilt templates",
             "category": "alerts",
             "summary_fields": ["name", "type", "isDefault", "title"]

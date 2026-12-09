@@ -84,7 +84,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @service-graph-refresh="serviceGraphRef?.refresh()"
               @services-catalog-refresh="servicesCatalogRef?.refresh()"
               @filter-builder-growth="filterBuilderGrowth = $event"
-              @drill-down="searchResultRef?.openComparison()"
+              @drill-down="onDrillDownTab"
+              :drill-down-analyzing="drillDownAnalyzing"
+              :drill-down-active="drillDownActive || drillDownHeldBySql"
+              @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
               @assistant-set-cleared="onAssistantSetCleared"
               @sql-stream-change="onSqlStreamChange"
@@ -127,10 +130,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               id="tracesThirdLevel"
               class="traces-search-result-container relative-position relative h-full"
             >
-              <!-- Drill down teleports into this; it covers the results so their scroll and brush state survive. -->
-              <div id="traces-drill-down-page" class="absolute inset-0 z-20 hidden has-[>*]:flex" />
+              <!-- The Drill down tab teleports into this; it covers the results so their scroll and brush state survive. -->
+              <div
+                id="traces-drill-down-page"
+                class="bg-surface-base absolute inset-0 z-20 hidden flex-col has-[>*]:flex"
+              >
+                <!-- Same unavailable state as the Logs Drill down tab, so SQL mode reads alike on both pages. -->
+                <template v-if="drillDownHeldBySql">
+                  <DrilldownStreamRow>
+                    <LogsDrillDownStreamSelect
+                      :streams="drillDownPickerStreams"
+                      :model-value="searchObj.data.stream.selectedStream.value ?? null"
+                      @update:model-value="onDrillDownStreamChange"
+                    />
+                  </DrilldownStreamRow>
+                  <OEmptyState
+                    class="min-h-0 flex-1"
+                    size="hero"
+                    :title="t('search.drillDownUnavailableInSqlMode')"
+                    :description="t('search.drillDownSqlModeDescriptionKept')"
+                    :action-label="t('search.drillDownTurnOffSqlMode')"
+                    action-id="turn-off-sql-mode"
+                    data-test="traces-drill-down-sql-mode-text"
+                    @action="turnOffSqlMode"
+                  />
+                </template>
+              </div>
               <!-- Note: Splitter max-height to be dynamically calculated with JS -->
+              <!-- Hidden as well as inert, so the covered field list is no second visible copy of the Drill down one. -->
               <OSplitter
+                :inert="drillDownActive || undefined"
+                :class="{ invisible: drillDownActive || drillDownHeldBySql }"
                 v-model="searchObj.config.splitterModel"
                 :limits="isMobile ? [0, 0] : searchObj.config.splitterLimit"
                 separatorClass="w-px"
@@ -206,25 +236,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="traces-search-error-message"
                       class="bg-card-glass-bg flex h-full flex-col"
                     >
-                      <!-- The RED strip keeps its place above a failed query, each panel with its own state. -->
-                      <TracesMetricsDashboard
-                        v-if="
-                          searchObj.meta.sqlMode &&
-                          searchObj.meta.searchMode === 'spans' &&
-                          !statementsBlocked
-                        "
-                        v-show="searchObj.meta.showHistogram"
-                        class="shrink-0"
-                        :stream-name="searchObj.data.stream.selectedStream.value"
-                        :show="true"
-                        :ai-enabled="isAiEnabled"
-                        @time-range-selected="setHistogramDate"
-                        @editor-filter-set="onMetricsEditorFilterSet"
-                        @editor-filter-run="onMetricsEditorFilterRun"
-                        @send-to-ai-chat="sendToAiChat"
-                      />
+                      <p role="alert" class="sr-only" data-test="traces-search-error-alert">
+                        {{ errorAlertText }}
+                      </p>
                       <TracesSqlErrorState
-                        v-if="searchObj.meta.sqlMode"
+                        v-if="searchObj.meta.sqlMode || tracesErrorIsOutOfMemory()"
                         class="min-h-0 flex-1"
                         :error-code="searchObj.data.errorCode"
                         :error-msg="searchObj.data.errorMsg"
@@ -319,6 +335,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @action="() => searchData()"
                       />
                     </div>
+                    <!-- A later page keeps the pager, so its warning shows as the results strip. -->
+                    <div
+                      v-else-if="
+                        !searchObj.loading &&
+                        searchObj.data.functionError &&
+                        !searchObj.data.queryResults?.hits?.length &&
+                        searchObj.data.resultGrid.currentPage === 0
+                      "
+                      class="bg-card-glass-solid h-full"
+                    >
+                      <TracesNoEventsState
+                        :function-error="searchObj.data.functionError"
+                        :stream-doc-time-range="streamDocTimeRange"
+                        :query-window-us="queryWindowUs"
+                        data-test="traces-no-events-state"
+                        @jump-to-stream-data="onJumpToTracesStreamData"
+                      />
+                    </div>
                     <div v-else data-test="logs-search-search-result" class="h-full!">
                       <SearchResult
                         ref="searchResultRef"
@@ -344,6 +378,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @open-group="onOpenGroup"
                         @update:scope="onScopeChange"
                         @update:groupBy="onGroupByChange"
+                        @drill-down-analyzing="drillDownAnalyzing = $event"
+                        @drill-down-active="drillDownActive = $event"
+                        :drill-down-pending="drillDownPending"
+                        @metrics:show-spans="onDrillDownShowSpans"
+                        @metrics:group-by="onDrillDownGroupBy"
+                        @request:stream-change="onDrillDownStreamChange"
                       >
                         <template #ai-door>
                           <AiEntryButton v-bind="tracesErrorDoor" appearance="chip" />
@@ -411,7 +451,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="sm"
       :primary-button-label="t('traces.index.switchStream')"
       :secondary-button-label="t('traces.index.cancel')"
-      @click:primary="applyStreamChange(streamChangeDialog.pendingStream)"
+      @click:primary="applyStreamChange(streamChangeDialog.pendingStream, streamChangeDialog.run)"
       @click:secondary="streamChangeDialog.show = false"
     >
       <p>{{ t("traces.index.changeStreamMessage") }}</p>
@@ -440,7 +480,7 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors";
 import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
-import { useRouter } from "vue-router";
+import { useRouter, type LocationQuery } from "vue-router";
 import {
   ASSISTANT_SET_QUERY_KEY,
   decodeAssistantSet,
@@ -450,6 +490,7 @@ import {
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { HOME_RETURN_QUERY_KEY } from "@/composables/goto/homeReturn";
+import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 
 import useTraces from "@/composables/useTraces";
 import { useTracesHistoryRestore } from "@/composables/useTracesHistoryRestore";
@@ -502,7 +543,16 @@ import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { fieldsStoredInAll } from "@/utils/traces/tracesAllFields";
 import TracesSqlAwaitingRun from "./components/TracesSqlAwaitingRun.vue";
 import TracesSqlErrorState from "./components/TracesSqlErrorState.vue";
-import { ONE_HOUR_US } from "@/utils/traces/tracesSqlErrors";
+import TracesNoEventsState from "@/plugins/traces/TracesNoEventsState.vue";
+import { isOutOfMemoryError, ONE_HOUR_US } from "@/utils/traces/tracesSqlErrors";
+import {
+  clampRelativePeriod,
+  clampToMaxRange,
+  collectRunMessages,
+  emptyRunMessages,
+  settleRunNotice,
+  type TracesRunMessages,
+} from "@/utils/traces/tracesRunNotice";
 import {
   activeScopePredicate,
   isTracesScope,
@@ -525,6 +575,10 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
+import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
+import type { PickerStream } from "@/composables/useStreamPickerOptions";
+import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
@@ -571,9 +625,6 @@ const StreamFieldPanel = defineAsyncComponent(
   () => import("@/components/common/fieldPanel/StreamFieldPanel.vue"),
 );
 const SearchResult = defineAsyncComponent(() => import("./SearchResult.vue"));
-const TracesMetricsDashboard = defineAsyncComponent(
-  () => import("./metrics/TracesMetricsDashboard.vue"),
-);
 const ServiceGraph = defineAsyncComponent(() => import("./ServiceGraph.vue"));
 const ServicesCatalog = defineAsyncComponent(() => import("./ServicesCatalog.vue"));
 
@@ -635,11 +686,77 @@ const correlationFilters = useCorrelationFilters({
     searchObj.data.editorValue = whereClause;
   },
   querySource: () => searchObj.data.editorValue,
+  keyScope: "traces_page",
 });
 correlationFilters.watchQuery();
 
 const searchResultRef = ref<any>(null);
+// Drill down's own queries are in flight; the run button offers Cancel for them.
+const drillDownAnalyzing = ref(false);
+// The Drill down tab is shown over the Spans or Traces search it analyses.
+const drillDownActive = ref(false);
+// Picked from a view without a search; the Spans dashboard opens it on mount.
+const drillDownPending = ref(false);
+watch(drillDownActive, (active) => {
+  if (active) drillDownPending.value = false;
+});
+// SQL mode keeps the tab with an unavailable state, as Logs does; turning it off reopens Drill down.
+const drillDownHeldBySql = ref(false);
+const onSqlModeChange = (sql: boolean) => {
+  if (sql && drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+    drillDownHeldBySql.value = true;
+    return;
+  }
+  if (!sql && drillDownHeldBySql.value) {
+    drillDownHeldBySql.value = false;
+    drillDownPending.value = true;
+  }
+};
+watch(() => !!searchObj.meta.sqlMode, onSqlModeChange);
+const drillDownPickerStreams = computed<PickerStream[]>(() =>
+  tracesPickerStreams(searchObj.data.stream.streamLists),
+);
+
+// A loaded link's Drill down keys, kept until the dashboard mounts after the first search and restores them.
+let drillDownFromUrl: Record<string, string> | null = null;
+const holdDrillDownFromUrl = () => {
+  const query = router.currentRoute.value.query;
+  drillDownFromUrl = null;
+  if (query.drilldown !== "true" || query.sql_mode === "true") return;
+  drillDownFromUrl = {};
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) {
+    const value = query[key];
+    if (typeof value === "string") drillDownFromUrl[key] = value;
+  }
+};
+watch(drillDownActive, (active) => {
+  if (active) drillDownFromUrl = null;
+});
+// Leaving for a view without Drill down drops the link's request.
+watch(
+  () => searchObj.meta.searchMode,
+  (mode) => {
+    if (mode !== "spans" && mode !== "traces") drillDownFromUrl = null;
+  },
+);
+// The dashboard owns the drilldown* keys; a URL written while it is closed must not carry stale ones.
+const withoutClosedDrillDown = (query: LocationQuery): LocationQuery => {
+  if (drillDownActive.value) return query;
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
+  if (drillDownFromUrl) Object.assign(query, drillDownFromUrl);
+  return query;
+};
+// An unmounted Drill down never reports its analysis ending.
+watch(searchResultRef, (instance) => {
+  if (instance) return;
+  drillDownAnalyzing.value = false;
+  drillDownActive.value = false;
+});
 const searchBarRef = ref(null);
+// Leaves SQL mode the way the toolbar switch does: the SQL is kept and the filter runs.
+const turnOffSqlMode = () => searchBarRef.value?.setSqlMode?.(false);
 const serviceGraphRef = ref<any>(null);
 const servicesCatalogRef = ref<any>(null);
 // The toolbar's one refresh button shows whichever of these two tabs is open.
@@ -768,7 +885,7 @@ let stopUrlSync = syncUrlViewState();
 // A page's stream can open with an empty batch, so only an actual write may end the replace phase.
 const tracesRequestState: Record<
   string,
-  { hasWritten: boolean; isPartial?: boolean; held?: any[] }
+  { hasWritten: boolean; isPartial?: boolean; held?: any[]; messages: TracesRunMessages }
 > = {};
 const searchCancelled = ref(false);
 
@@ -914,7 +1031,11 @@ function resolveSearchWindow(reuseLastWindow: boolean) {
   if (reuseLastWindow && !pickerMoved && lastQuery?.start_time && lastQuery?.end_time) {
     return { startTime: lastQuery.start_time, endTime: lastQuery.end_time };
   }
-  if (datetime.type !== "relative") return cloneDeep(datetime);
+  if (datetime.type !== "relative") {
+    clampAbsoluteWindow(datetime);
+    return cloneDeep(datetime);
+  }
+  clampRelativeWindow(datetime);
 
   const timestamps: any = getConsumableRelativeTime(datetime.relativeTimePeriod);
   // The charts and side panels read datetime start/end, so they must match the window this request uses.
@@ -928,6 +1049,51 @@ function resolveSearchWindow(reuseLastWindow: boolean) {
     datetime.endTime = timestamps.endTime;
   }
   return timestamps;
+}
+
+// The largest relative period that fits stays relative, so the next run and auto refresh move forward.
+function clampRelativeWindow(datetime: any) {
+  const period = clampRelativePeriod(
+    datetime.relativeTimePeriod,
+    datetime.queryRangeRestrictionInHour,
+  );
+  if (!period) return;
+  datetime.relativeTimePeriod = period;
+  noteRangeClamped({ ...datetime, type: "relative", relativeTimePeriod: period });
+}
+
+function clampAbsoluteWindow(datetime: any) {
+  const window = clampToMaxRange(
+    { startTime: Number(datetime.startTime), endTime: Number(datetime.endTime) },
+    datetime.queryRangeRestrictionInHour,
+  );
+  if (!window.clamped) return;
+  datetime.startTime = window.startTime;
+  noteRangeClamped({ ...datetime, type: "absolute", startTime: window.startTime });
+}
+
+function noteRangeClamped(datetime: TracesSavedView["datetime"]) {
+  void syncSavedViewDateTime(datetime);
+  toast({
+    variant: "warning",
+    message: t("logs.searchBar.rangeExceedsLimit", {
+      hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+    }),
+  });
+}
+
+// A server limit tighter than the page knew narrows the run, so the picker, pager and charts follow it.
+function followServerClamp(range: { start: number; end: number } | null, sent: any): boolean {
+  if (!range || (range.start === sent.start_time && range.end === sent.end_time)) return false;
+  const datetime = searchObj.data.datetime;
+  datetime.type = "absolute";
+  datetime.startTime = range.start;
+  datetime.endTime = range.end;
+  sent.start_time = range.start;
+  sent.end_time = range.end;
+  void syncSavedViewDateTime({ ...datetime });
+  searchResultRef.value?.getDashboardData?.();
+  return true;
 }
 
 // A query-only write lands on whichever route is current and supersedes a pending navigation.
@@ -1023,17 +1189,21 @@ function dropKeptCount(results: any) {
   searchObj.meta.resultGrid.showPagination = false;
 }
 
+// A relative pick is one range however far the clock moved, so a plain refresh stays the same view.
+function rangeKeyOf(): string {
+  const dt = searchObj.data.datetime;
+  return dt.type === "relative" ? dt.relativeTimePeriod : `${dt.startTime}-${dt.endTime}`;
+}
+
 // Everything the count query reads, so a failed count only ever keeps the total of the same query.
 function countKeyOf(): string {
-  const dt = searchObj.data.datetime;
-  const range = dt.type === "relative" ? dt.relativeTimePeriod : `${dt.startTime}-${dt.endTime}`;
   return [
     selectedStreamName.value,
     searchObj.meta.searchMode,
     builtFromClause,
     builtWhereClause,
     submittedScope,
-    range,
+    rangeKeyOf(),
   ].join("\u0000");
 }
 
@@ -1055,12 +1225,8 @@ function keepLastCount(results: any): boolean {
   return true;
 }
 
-// Set by the run that was blocked, not read from the editor, so a typed `;` keeps the strip.
-const statementsBlocked = ref(false);
-
 // Empty SQL waits for typing; a statement in the Traces view filter gets its card instead.
 function runBlocked(): boolean {
-  statementsBlocked.value = false;
   const text = String(searchObj.data.editorValue ?? "");
   const inTraces = searchObj.meta.searchMode === "traces";
   const statement = inTraces && isAuthoredStatement(text);
@@ -1071,7 +1237,6 @@ function runBlocked(): boolean {
     return true;
   }
   if (sqlHasSecondStatement()) {
-    statementsBlocked.value = true;
     searchObj.data.errorMsg = t("traces.sqlMode.oneStatement");
     searchObj.data.errorDetail = "";
     searchObj.data.errorCode = 0;
@@ -1141,6 +1306,13 @@ function fetchTracesCount() {
     if (landed) results.countPending = false;
     else dropKeptCount(results);
   };
+  // A count that already landed stands; a failure after it must not replace it.
+  const fail = () => {
+    const current =
+      !landed && searchObj.data.queryResults === results && currentCountTraceId === countTraceId;
+    if (current && keepLastCount(results)) landed = true;
+    settle();
+  };
 
   fetchQueryDataWithHttpStream(
     {
@@ -1175,16 +1347,12 @@ function fetchTracesCount() {
       },
       error: (_payload: any, err: any) => {
         console.warn("Failed to fetch traces count", err);
-        // A count that already landed stands; an error after it must not replace it.
-        const current =
-          !landed &&
-          searchObj.data.queryResults === results &&
-          currentCountTraceId === countTraceId;
-        if (current && keepLastCount(results)) landed = true;
-        settle();
+        fail();
       },
+      // A count query always answers one row, so a completed count without one failed inside the query.
       complete: (_payload: any) => {
-        settle();
+        if (landed) settle();
+        else fail();
       },
       reset: (_payload: any) => {},
     },
@@ -1222,6 +1390,8 @@ function resultsViewKey() {
     // Rows read in another order are another view, so a failed re-sort never shows them under the new order.
     searchObj.meta.resultGrid.sortBy,
     searchObj.meta.resultGrid.sortOrder,
+    // Rows of another range are not a refresh, so a failure there shows its error, never them.
+    rangeKeyOf(),
   ].join("\u0000");
 }
 
@@ -1266,6 +1436,8 @@ async function getQueryData(
     if (!isPagination && runBlocked()) {
       // A blocked run answers with its reason, so the Run button no longer waits on it.
       cancelMainSearch();
+      // No results mount for a blocked run, so a pending Drill down would open on a later, unrelated one.
+      drillDownPending.value = false;
       searchObj.data.appliedEditorValue = String(searchObj.data.editorValue ?? "");
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
       sqlRanView.value = sqlHasSecondStatement() ? searchObj.meta.searchMode : null;
@@ -1274,17 +1446,12 @@ async function getQueryData(
     if (!isPagination) resetTraceRowSelection();
     searchObj.data.errorMsg = "";
     searchObj.data.errorDetail = "";
+    searchObj.data.functionError = "";
     searchObj.data.sqlSyntaxErrorRanges = [];
 
-    const dispatchViewKey = resultsViewKey();
-    // A re-run of the same view that fails keeps these rows under the failed-refresh notice, never a blank page.
-    const keptResults =
-      !isPagination &&
-      dispatchViewKey === lastSettledViewKey &&
-      searchObj.data.queryResults?.hits?.length
-        ? searchObj.data.queryResults
-        : null;
-    const keptPayload = keptResults ? searchObj.data.queryPayload : null;
+    let dispatchViewKey = resultsViewKey();
+    let keptResults: any = null;
+    let keptPayload: any = null;
     searchObj.searchApplied = true;
     searchObj.loading = true;
 
@@ -1304,6 +1471,13 @@ async function getQueryData(
       submittedScope = activeScopePredicate(searchObj);
       queryReq = buildSearch(isSort);
       if (queryReq == null) return false;
+      // A range clamp moves the window, so the run settles as the view it actually read.
+      dispatchViewKey = resultsViewKey();
+      // A re-run of the same view that fails keeps these rows under the failed-refresh notice, never a blank page.
+      if (dispatchViewKey === lastSettledViewKey && searchObj.data.queryResults?.hits?.length) {
+        keptResults = searchObj.data.queryResults;
+        keptPayload = searchObj.data.queryPayload;
+      }
       searchObj.data.queryPayload = queryReq;
       const dataset = `${selectedStreamName.value}|${searchObj.meta.searchMode}`;
       const sameDataset = dataset === countedDataset;
@@ -1405,7 +1579,7 @@ async function getQueryData(
     // Generate a unique ID for this search request
     const searchTraceId = getUUID().replace(/-/g, "");
     currentSearchTraceId = searchTraceId;
-    tracesRequestState[searchTraceId] = { hasWritten: false };
+    tracesRequestState[searchTraceId] = { hasWritten: false, messages: emptyRunMessages() };
     if (isPagination) {
       recordPageRequest(
         searchObj.meta.resultGrid.navigation,
@@ -1543,10 +1717,8 @@ async function getQueryData(
             if (!requestState) return;
 
             if (response.content?.results?.is_partial === true) requestState.isPartial = true;
-
-            if (submittedSql && response.content?.results?.is_partial === true) {
-              searchObj.data.queryResults.is_partial = true;
-            }
+            // A failed query answers with no hits, so its messages are read before the empty return.
+            collectRunMessages(requestState.messages, response.content?.results ?? {});
 
             const rawHits: any[] = response.content?.results?.hits || [];
             const step = hitsStep(response);
@@ -1621,8 +1793,10 @@ async function getQueryData(
           if (code) {
             searchObj.data.errorCode = code;
             const customMessage = logsErrorMessage(code);
-            // SQL-mode fix cards read the field or stream the server named in its own message.
-            if (customMessage && !searchObj.meta.sqlMode) errorMsg = t(customMessage);
+            // SQL-mode fix cards and the memory card read the server's own message.
+            const outOfMemory = isOutOfMemoryError(code, `${message ?? ""} ${error_detail ?? ""}`);
+            if (customMessage && !searchObj.meta.sqlMode && !outOfMemory)
+              errorMsg = t(customMessage);
           }
           sqlErrorSuggestions.value = Array.isArray(suggestions) ? suggestions : [];
           if (trace_id) {
@@ -1654,6 +1828,13 @@ async function getQueryData(
         complete: (_payload: any) => {
           const settled = tracesRequestState[searchTraceId];
           if (settled?.held?.length) showHits(settled.held, settled);
+          if (settled) settleTracesRun(settled.messages, settled.hasWritten);
+          if (
+            settled &&
+            !isPagination &&
+            followServerClamp(settled.messages.clampRange, queryReq.query)
+          )
+            dispatchViewKey = resultsViewKey();
           if (historyRun && tracesRequestState[searchTraceId]) {
             const state = tracesRequestState[searchTraceId];
             // A partial answer is not proof that nothing matched.
@@ -1703,6 +1884,23 @@ async function getQueryData(
   }
 }
 
+// A run with no rows that ran out of memory is an error page, so the memory card shows.
+function settleTracesRun(messages: TracesRunMessages, hasRows: boolean) {
+  const notice = settleRunNotice(messages, { timezone: store.state.timezone || "UTC" });
+  searchObj.data.queryResults.rowLimitCut = notice.rowLimitCut;
+  if (notice.outOfMemory && !hasRows) {
+    searchObj.data.errorMsg = notice.functionError;
+    searchObj.data.errorDetail = "";
+    return;
+  }
+  searchObj.data.functionError = notice.functionError;
+}
+
+function tracesErrorIsOutOfMemory() {
+  const { errorCode, errorMsg, errorDetail } = searchObj.data;
+  return isOutOfMemoryError(errorCode, `${errorMsg ?? ""} ${errorDetail ?? ""}`);
+}
+
 function isGroupsRun() {
   return (
     searchObj.meta.searchMode === "spans" && !searchObj.meta.sqlMode && !!searchObj.meta.groupBy
@@ -1746,6 +1944,7 @@ const showSearchCancelled = () => {
 };
 
 const cancelSearch = () => {
+  drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
   if (!currentSearchTraceId) return;
@@ -1796,6 +1995,11 @@ async function extractFields() {
     }
 
     if (searchObj.data.streamResults.list.length > 0) {
+      // The first run may start before the schema lands, so the listed limit applies until then.
+      const listed = searchObj.data.streamResults.list.find(
+        (s: any) => s.name === searchObj.data.stream.selectedStream.value,
+      );
+      if (listed?.settings) applyQueryRangeLimit(listed.settings);
       const stream = await getStream(searchObj.data.stream.selectedStream.value, "traces", true);
       if (superseded()) return;
       // Mirror the real stats (doc_time_min/max) into streamResults so that
@@ -1811,25 +2015,7 @@ async function extractFields() {
       // the streams name-list) is missing stats. This is the same value the
       // query uses, fetched via getStream(force) above.
       selectedStreamStats.value = stream?.stats ?? streamResultEntry?.stats ?? null;
-      searchObj.data.datetime.queryRangeRestrictionInHour = -1;
-      if (
-        (stream.settings.max_query_range > 0 || store.state.zoConfig.max_query_range > 0) &&
-        (searchObj.data.datetime.queryRangeRestrictionInHour > stream.settings.max_query_range ||
-          stream.settings.max_query_range == 0 ||
-          searchObj.data.datetime.queryRangeRestrictionInHour == -1) &&
-        searchObj.data.datetime.queryRangeRestrictionInHour != 0
-      ) {
-        searchObj.data.datetime.queryRangeRestrictionInHour =
-          stream.settings.max_query_range > 0
-            ? stream.settings.max_query_range
-            : store.state.zoConfig.max_query_range;
-        searchObj.data.datetime.queryRangeRestrictionMsg = t("search.queryRangeRestrictionMsg", {
-          range:
-            searchObj.data.datetime.queryRangeRestrictionInHour > 1
-              ? searchObj.data.datetime.queryRangeRestrictionInHour + " hours"
-              : searchObj.data.datetime.queryRangeRestrictionInHour + " hour",
-        });
-      }
+      applyQueryRangeLimit(stream.settings);
       // Ingestion packs fields outside a user-defined schema into the _all column.
       storesExtraFieldsInAll.value = (stream.settings?.defined_schema_fields?.length ?? 0) > 0;
       searchObj.data.stream.fieldsInAll = Object.fromEntries(
@@ -1853,6 +2039,20 @@ async function extractFields() {
   } finally {
     if (!superseded()) searchObj.meta.loadingFields = false;
   }
+}
+
+function applyQueryRangeLimit(settings: { max_query_range?: number }) {
+  const datetime = searchObj.data.datetime;
+  const streamHours = Number(settings?.max_query_range ?? 0);
+  const hours = streamHours > 0 ? streamHours : Number(store.state.zoConfig.max_query_range ?? 0);
+  datetime.queryRangeRestrictionInHour = -1;
+  if (!(hours > 0)) return;
+  datetime.queryRangeRestrictionInHour = hours;
+  datetime.queryRangeRestrictionMsg = t("search.queryRangeRestrictionMsg", {
+    range: hours > 1 ? hours + " hours" : hours + " hour",
+  });
+  // The clamped period reaches the picker before its limit prop does, so the picker cannot note the cut.
+  if (datetime.type === "relative") clampRelativeWindow(datetime);
 }
 
 function generateHistogramData() {
@@ -2079,6 +2279,7 @@ async function initializePage() {
   if (leftOrg) {
     resetSearchObj();
   }
+  holdDrillDownFromUrl();
   restoreUrlQueryParams();
   // A handoff URL from Service Graph / Services Catalog (or a bookmark of one)
   // carries a prebuilt filter; apply it before the first query runs.
@@ -2305,6 +2506,7 @@ function carriedQuery(): Record<string, string> {
   if (typeof homeReturn === "string") carried[HOME_RETURN_QUERY_KEY] = homeReturn;
   if (assistantSet.value.size > 0)
     carried[ASSISTANT_SET_QUERY_KEY] = encodeAssistantSet([...assistantSet.value]);
+  if (drillDownFromUrl && !drillDownActive.value) Object.assign(carried, drillDownFromUrl);
   return carried;
 }
 
@@ -2386,7 +2588,7 @@ const onMetricsEditorFilterSet = (text: string) => {
   if (store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) searchData();
 };
 
-// With auto-run off the comparison filter stays staged like any other edit; Run applies it and closes Drill down.
+// With auto-run off a Drill down filter stays staged like any other edit; Run applies it.
 const onMetricsEditorFilterRun = (text: string) => {
   searchObj.data.editorValue = text;
   searchBarRef.value?.setEditorValue?.(text);
@@ -2407,7 +2609,21 @@ const onErrorOnlyToggled = (value: boolean) => {
 };
 
 // Handler for Search Mode toggle (Service Graph / Traces / Spans / Services Catalog); `entrySql` is a history entry's own SQL.
-const onSearchModeChange = (mode: TraceSearchMode, entrySql?: string) => {
+const onSearchModeChange = (
+  mode: TraceSearchMode,
+  entrySql?: string,
+  options: { openDrillDown?: boolean } = {},
+) => {
+  const leavingDrillDown = drillDownActive.value || drillDownHeldBySql.value;
+  drillDownHeldBySql.value = false;
+  // Only the Drill down tab's own move to Spans keeps a request to open it.
+  if (!options.openDrillDown) drillDownPending.value = false;
+  if (drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+  }
+  // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
+  if (leavingDrillDown && mode === searchObj.meta.searchMode) return;
   statementInTraces.value = false;
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
   if (view === "service-graph" || view === "services-catalog") return;
@@ -2472,6 +2688,36 @@ const onScopeChange = (scope: TracesScope) => {
   getQueryData();
 };
 
+// From Service Graph or the catalog the Spans search runs first; its dashboard opens Drill down once it mounts.
+const onDrillDownTab = () => {
+  const mode = searchObj.meta.searchMode;
+  if (mode === "spans" || mode === "traces") {
+    searchResultRef.value?.openDrillDown();
+    return;
+  }
+  drillDownPending.value = true;
+  onSearchModeChange("spans", undefined, { openDrillDown: true });
+};
+
+// Show spans lists the compared slice in the Spans view, so it runs even with auto-run off.
+const onDrillDownShowSpans = (text: string) => {
+  searchObj.data.editorValue = text;
+  searchBarRef.value?.setEditorValue?.(text);
+  onAssistantSetCleared("query");
+  if (searchObj.meta.searchMode === "spans") searchData();
+  else onSearchModeChange("spans");
+};
+
+// Group by lives in the Spans view; moving there runs the grouped search.
+const onDrillDownGroupBy = (field: string) => {
+  if (searchObj.meta.searchMode === "spans") {
+    onGroupByChange(field);
+    return;
+  }
+  searchObj.meta.groupBy = field;
+  onSearchModeChange("spans");
+};
+
 // Like the scope, a new Group by runs at once; None returns to the span list.
 const onGroupByChange = (field: string) => {
   searchObj.meta.groupBy = field;
@@ -2518,7 +2764,7 @@ watch(
       return;
     }
     if (tab !== mode) {
-      const query = { ...router.currentRoute.value.query };
+      const query = withoutClosedDrillDown({ ...router.currentRoute.value.query });
       delete query.search_mode;
       query.tab = mode;
       router.replace({
@@ -2633,6 +2879,11 @@ const tracesErrorCode = computed(() => {
   return code < 10000 ? 0 : code;
 });
 
+// errorMsg ends with the TraceID markup the error page reads; a screen reader gets only the message.
+const errorAlertText = computed(() =>
+  String(searchObj.data.errorMsg ?? "").replace(/\s*<br>\s*<span[^>]*>TraceID:[\s\S]*$/, ""),
+);
+
 // Authoritative doc time range for the selected stream, captured from
 // getStream(force) in extractFields. Drives the empty-state "jump to latest
 // data" card. Held in the parent (like the logs page) so it never depends on
@@ -2699,7 +2950,11 @@ const tracesErrorDoor = computed(() => ({
   dataTest: "ai-entry-query-error-troubleshoot" as const,
   build: tracingQueryBuild(
     () => tracesDoorBase(searchObj, store.state),
-    () => String(searchObj.data.errorMsg ?? ""),
+    () =>
+      [searchObj.data.errorMsg, searchObj.data.errorDetail]
+        .map((part) => String(part ?? "").trim())
+        .filter(Boolean)
+        .join("\n"),
   ),
 }));
 
@@ -2758,7 +3013,8 @@ const loadSelectedStreamFields = async () => {
   refreshOpenFieldValues();
 };
 
-const onChangeStream = async () => {
+// `run` searches even with auto-run off, for a picker whose view shows nothing until a search lands.
+const onChangeStream = async (run = false) => {
   // SQL kept for Spans read the old stream; SQL on screen stays the user's to edit.
   if (!searchObj.meta.sqlMode) clearSqlText();
   await loadSelectedStreamFields();
@@ -2768,7 +3024,7 @@ const onChangeStream = async () => {
     searchObj.data.groupsRequest = null;
   }
   if (searchObj.meta.sqlMode) return;
-  if (!isAutoRunOff()) runQueryFn();
+  if (run || !isAutoRunOff()) runQueryFn();
 };
 
 // Typed SQL names its stream in FROM; the sidebar follows it, and the SQL waits for Run.
@@ -2947,9 +3203,9 @@ const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boole
   );
 };
 
-const streamChangeDialog = ref({ show: false, pendingStream: "" });
+const streamChangeDialog = ref({ show: false, pendingStream: "", run: false });
 
-const applyStreamChange = async (newStream: string) => {
+const applyStreamChange = async (newStream: string, run = false) => {
   onAssistantSetCleared("stream");
   searchObj.data.stream.selectedStream = {
     label: newStream,
@@ -2971,7 +3227,7 @@ const applyStreamChange = async (newStream: string) => {
     delete query.columns;
     router.push({ query });
   }
-  await onChangeStream();
+  await onChangeStream(run);
 };
 
 watch(
@@ -3011,13 +3267,16 @@ watch(
 // The sidebar's own picker switches at once, as the old index list did; only links from other tabs ask first.
 const onSidebarStreamChange = (newStream: string) => applyStreamChange(newStream);
 
-const onChildStreamChangeRequest = (newStream: string) => {
+const onChildStreamChangeRequest = (newStream: string, run = false) => {
   if (searchObj.data.editorValue?.trim()) {
-    streamChangeDialog.value = { show: true, pendingStream: newStream };
+    streamChangeDialog.value = { show: true, pendingStream: newStream, run };
   } else {
-    applyStreamChange(newStream);
+    applyStreamChange(newStream, run);
   }
 };
+
+// Drill down analyses the last search, so its stream pick always runs one.
+const onDrillDownStreamChange = (newStream: string) => onChildStreamChangeRequest(newStream, true);
 
 const showFields = computed(() => {
   return searchObj.meta.showFields;
@@ -3175,7 +3434,7 @@ watch(
     ) {
       return;
     }
-    const query = { ...router.currentRoute.value.query };
+    const query = withoutClosedDrillDown({ ...router.currentRoute.value.query });
     delete query.search_mode;
     query.tab = mode;
     router.replace({ query });

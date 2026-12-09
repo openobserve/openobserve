@@ -751,6 +751,21 @@ describe("turnEngine: refusals and retry (HT-03)", () => {
     expect(h.session().composer).toMatchObject({ text: "", chips: [], images: [] });
   });
 
+  it("never puts a refused approval resume's marker into an empty composer", async () => {
+    const h = setup();
+    const query = "[o2-approval-result apr_0123456789abcdef0123]";
+    const snapshot = { text: query, chips: [], images: [], mentions: [], timeOverride: null };
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await expect(
+      h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" }),
+    ).resolves.toMatchObject({ state: "refused", error: { code: "turn_busy" } });
+    expect(h.session().composer.text).toBe("");
+    expect(h.session().messages).toEqual([]);
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" });
+    expect(h.session().composer.text).toBe("");
+  });
+
   it("types a 409 lease as turn_busy carrying the running turn (SH-08)", async () => {
     const h = setup();
     h.type("q");
@@ -993,16 +1008,18 @@ describe("turnEngine: stop (HT-04)", () => {
     expect(h.save).toHaveBeenCalledWith(h.current.sid);
   });
 
-  it("fails a cancelled frame this tab did not cause (HT-04 edge)", async () => {
+  it("stops, never fails, on a cancelled frame another session caused (#3955)", async () => {
     const h = setup();
     h.type("why?");
     const run = h.store.send(h.current.sid);
     await settle();
-    h.feed({ type: "message_delta", content: "x" }, { type: "cancelled" });
-    await expect(run).resolves.toMatchObject({
-      state: "failed",
-      error: { code: "cancelled_elsewhere" },
-    });
+    h.feed({ type: "message_delta", content: "x" }, { type: "cancelled", by: "user" });
+    await expect(run).resolves.toMatchObject({ state: "stopped", elsewhere: true });
+    const outcome = h
+      .session()
+      .messages.flatMap((message) => message.contentBlocks ?? [])
+      .find((block) => block.type === "turn_outcome")?.outcome;
+    expect(outcome).toMatchObject({ kind: "stopped", elsewhere: true });
   });
 });
 
@@ -1724,7 +1741,7 @@ describe("turnEngine: outcomes", () => {
       type: "confirmation_required",
       tool: "o2_delete",
       call_id: "c9",
-      expires_at: clock + 25_000,
+      expires_at: (clock + 25_000) / 1000,
     });
     expect(h.session().turn).toEqual({ state: "awaiting_approval", callId: "c9" });
     await vi.advanceTimersByTimeAsync(26_000);
@@ -2317,6 +2334,28 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     expect(h.store.canRetry(h.current.sid)).toBe(true);
   });
 
+  it("offers no Retry when the approval result it resumed was already sent", async () => {
+    const h = setup();
+    h.results.push(
+      refusal(409, {
+        code: "resume_refused",
+        message: "This approval result was already sent to the assistant",
+        retryable: false,
+        action: "none",
+        error_code: "resume_refused",
+      }),
+    );
+    h.type("why?");
+    await h.store.send(h.current.sid);
+    const turn = h.session().turn;
+    expect(turn.state === "refused" && turn.error).toMatchObject({
+      code: "resume_refused",
+      retryable: false,
+      action: "none",
+    });
+    expect(h.store.canRetry(h.current.sid)).toBe(false);
+  });
+
   it.each(["dropSession", "reset"] as const)(
     "lets go of the ended turn's snapshot on %s, so a chat back under the same id offers no Retry (S2-2)",
     async (how) => {
@@ -2526,6 +2565,76 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     expect(h.last().req.message.text).toBe("why?");
   });
 
+  it("versions a failed attempt the server admitted, naming its turn (#43)", async () => {
+    const h = setup();
+    h.type("why?");
+    const first = h.store.send(h.current.sid);
+    await settle();
+    const failedTurn = h.last().req.turnId;
+    h.feed({ type: "error", error_type: "provider_error", message: "down" });
+    h.end();
+    await first;
+    void h.store.retry(h.current.sid);
+    await settle();
+    expect(h.last().req.replacesTurnId).toBe(failedTurn);
+  });
+
+  it("resends a first message the server never took as a new turn, not a version of an unknown one (#43)", async () => {
+    const h = setup();
+    h.type("why?");
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await expect(h.store.send(h.current.sid)).resolves.toMatchObject({
+      state: "failed",
+      error: { code: "agent_unavailable" },
+    });
+    const retry = h.store.retry(h.current.sid);
+    await settle();
+    expect(h.last().req.message.text).toBe("why?");
+    expect(h.last().req.replacesTurnId).toBeUndefined();
+    h.feed({ type: "message_delta", content: "ok" }, { type: "complete", persisted: true });
+    h.end();
+    await retry;
+    const messages = h.session().messages;
+    expect(messages.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(String(messages.at(-1)?.content)).toBe("ok");
+  });
+
+  it("keeps resending a first message as a new turn after the server refused two attempts (#43)", async () => {
+    const h = setup();
+    h.type("why?");
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.send(h.current.sid);
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await expect(h.store.retry(h.current.sid)).resolves.toMatchObject({ state: "failed" });
+    const third = h.store.retry(h.current.sid);
+    await settle();
+    expect(h.sends).toHaveLength(3);
+    expect(h.last().req.replacesTurnId).toBeUndefined();
+    h.feed({ type: "message_delta", content: "ok" }, { type: "complete", persisted: true });
+    h.end();
+    await third;
+    expect(String(h.session().messages.at(-1)?.content)).toBe("ok");
+  });
+
+  it("versions the admitted answer when a regenerate's retries never reach the server", async () => {
+    const h = setup();
+    h.type("why?");
+    const first = h.store.send(h.current.sid);
+    await settle();
+    const answered = h.last().req.turnId;
+    h.feed({ type: "message_delta", content: "kept" }, { type: "complete", persisted: true });
+    h.end();
+    await first;
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.regenerate(h.current.sid);
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.retry(h.current.sid);
+    void h.store.retry(h.current.sid);
+    await settle();
+    expect(h.sends).toHaveLength(4);
+    expect(h.last().req.replacesTurnId).toBe(answered);
+  });
+
   it("keeps the draft when an edit is refused, and Retry resends the edit (S7)", async () => {
     const h = setup();
     await answered(h, "kept");
@@ -2581,6 +2690,42 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     h.feed({ type: "message_delta", content: "ok" }, { type: "complete", persisted: true });
     h.end();
     await edit;
+  });
+
+  it("sends an edit made in the composer captioned with its source, then gives the draft back (#2)", async () => {
+    const h = setup();
+    await answered(h, "kept");
+    h.type("my draft");
+    h.store.startEdit(h.current.sid, { text: "why?", chips: [], images: [], from: 1 });
+    expect(h.session().composer.text).toBe("why?");
+    // A reload while editing finds the draft, not the edit.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.store.drafts.read("k1", h.current.sid)?.text).toBe("my draft");
+    h.type("why 5xx?");
+    const edit = h.store.editResend(h.current.sid, {
+      text: "why 5xx?",
+      chips: [],
+      images: [],
+      editedFrom: 1,
+    });
+    expect(h.session().composer.text).toBe("my draft");
+    expect(h.session().composer.editing).toBeUndefined();
+    await settle();
+    expect(h.last().req.message.text).toBe("why 5xx?");
+    expect(h.session().messages.at(-1)).toMatchObject({ content: "why 5xx?", editedFrom: 1 });
+    h.feed({ type: "message_delta", content: "ok" }, { type: "complete", persisted: true });
+    h.end();
+    await edit;
+  });
+
+  it("brings the draft back when an edit is cancelled (#2)", () => {
+    const h = setup();
+    h.type("my draft");
+    h.store.startEdit(h.current.sid, { text: "why?", chips: [], images: [], from: 1 });
+    h.store.startEdit(h.current.sid, { text: "and 4xx?", chips: [], images: [], from: 2 });
+    h.store.endEdit(h.current.sid);
+    expect(h.session().composer.text).toBe("my draft");
+    expect(h.session().composer.editing).toBeUndefined();
   });
 
   it("asks an edit about the thread's kept window, as a follow-up would (S2-3)", async () => {

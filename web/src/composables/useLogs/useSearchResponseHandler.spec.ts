@@ -176,10 +176,6 @@ vi.mock("@/utils/zincutils", () => ({
   getFunctionErrorMessage: vi.fn(() => "Function error message"),
 }));
 
-vi.mock("@/utils/date", () => ({
-  convertDateToTimestamp: vi.fn(() => ({ timestamp: 1000000 })),
-}));
-
 describe("useSearchResponseHandler", () => {
   let responseHandler: ReturnType<typeof useSearchResponseHandler>;
 
@@ -222,6 +218,111 @@ describe("useSearchResponseHandler", () => {
         responseHandler.handleHistogramStreamingHits({ meta: {} } as any, response),
       ).not.toThrow();
       expect(mockState.searchObj.data.queryResults.aggs).toHaveLength(1);
+    });
+
+    const zeroFill = (startIso: string, endIso: string, intervalSec: number, keys: string[]) => {
+      const data = mockState.searchObj.data as any;
+      data.customDownloadQueryObj = {
+        query: {
+          start_time: Date.parse(startIso) * 1000,
+          end_time: Date.parse(endIso) * 1000,
+        },
+      };
+      data.histogramInterval = intervalSec * 1000000;
+      const response: any = {
+        content: { results: { hits: keys.map((k) => ({ zo_sql_key: k, zo_sql_num: 1 })) } },
+      };
+      responseHandler.handleHistogramStreamingHits({ meta: {}, traceId: "z" } as any, response);
+
+      return (mockState.histogramResults.value as any[]).map((b) => b.zo_sql_key);
+    };
+
+    const seconds = (prefix: string, from: number, to: number) =>
+      Array.from(
+        { length: to - from + 1 },
+        (_, i) => `${prefix}${String(from + i).padStart(2, "0")}`,
+      );
+
+    it("fills exactly the range buckets for a sub-10-second range", () => {
+      const keys = zeroFill("2026-12-06T14:30:00Z", "2026-12-06T14:30:09Z", 1, [
+        "2026-12-06T14:30:06",
+        "2026-12-06T14:30:02",
+      ]);
+
+      expect(keys).toEqual(seconds("2026-12-06T14:30:", 0, 8));
+    });
+
+    it("fills the range when the newest bucket is in minute 59", () => {
+      const keys = zeroFill("2026-12-06T14:59:50Z", "2026-12-06T14:59:59Z", 1, [
+        "2026-12-06T14:59:57",
+        "2026-12-06T14:59:52",
+      ]);
+
+      expect(keys).toEqual(seconds("2026-12-06T14:59:", 50, 58));
+    });
+
+    it("includes the bucket holding an unaligned start and keeps bucket alignment", () => {
+      const keys = zeroFill("2026-12-06T14:00:25Z", "2026-12-06T14:01:05Z", 10, [
+        "2026-12-06T14:00:40",
+      ]);
+
+      expect(keys).toEqual([
+        "2026-12-06T14:00:20",
+        "2026-12-06T14:00:30",
+        "2026-12-06T14:00:40",
+        "2026-12-06T14:00:50",
+        "2026-12-06T14:01:00",
+      ]);
+    });
+  });
+
+  describe("histogram partitions", () => {
+    const bucket = (minute: number, count: number) => ({
+      zo_sql_key: `2024-01-01T00:0${minute}:00`,
+      zo_sql_num: count,
+    });
+
+    const sendPartition = (streamingAggs: boolean, chunks: unknown[][]) => {
+      const payload = { type: "histogram", traceId: "h", queryReq: { query: {} }, meta: {} };
+      responseHandler.handleSearchResponse(
+        payload as any,
+        {
+          type: "search_response_metadata",
+          content: {
+            results: { scan_size: 1, took: 1, result_cache_ratio: 0, order_by: "desc" },
+            streaming_aggs: streamingAggs,
+          },
+        } as any,
+      );
+      for (const hits of chunks) {
+        responseHandler.handleSearchResponse(
+          payload as any,
+          { type: "search_response_hits", content: { results: { hits } } } as any,
+        );
+      }
+    };
+
+    it("keeps only the last partition's buckets under streaming_aggs", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      sendPartition(true, [[bucket(1, 8)], [bucket(2, 3)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(1, 8), bucket(2, 3)]);
+    });
+
+    it("lays the zero-fill once per run although streaming_aggs empties the buckets", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      const filled = mockState.histogramResults.value.length;
+      sendPartition(true, [[bucket(1, 8)]]);
+
+      expect(filled).toBeGreaterThan(0);
+      expect(mockState.histogramResults.value).toHaveLength(filled);
+    });
+
+    it("appends each partition's buckets without streaming_aggs", () => {
+      sendPartition(false, [[bucket(2, 3)]]);
+      sendPartition(false, [[bucket(1, 5)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(2, 3), bucket(1, 5)]);
     });
   });
 

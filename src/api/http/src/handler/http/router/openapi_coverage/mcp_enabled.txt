@@ -397,7 +397,6 @@ all StreamSchema
 all SubmitSearchJob
 all SyntheticsJobAck
 all SyntheticsJobLease
-all SyntheticsJobResolve
 all SystemSettingGetResolved
 all SystemSettingListResolved
 all TestModelMatch

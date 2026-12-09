@@ -35,6 +35,7 @@ const ALL_ON: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 
@@ -84,10 +85,15 @@ describe("shortcut conflict audit (10 §6.4)", () => {
     );
   });
 
-  it("shares the dictate chord with assistantOpen on purpose, as a display entry that binds nothing", () => {
+  it("gives dictation its own chord, apart from assistantOpen, as a display entry that binds nothing", () => {
     expect(getShortcutDef("assistantComposerDictate")).toBeUndefined();
-    expect(getShortcutDisplay("assistantComposerDictate")).toBe("ctrl+i");
+    expect(getShortcutDisplay("assistantComposerDictate")).toBe("ctrl+shift+d");
     expect(getShortcutDisplay("assistantOpen")).toBe("ctrl+i");
+  });
+
+  it("shows both newline keys of the composer", () => {
+    expect(getShortcutDisplay("assistantComposerNewline")).toBe("shift+enter");
+    expect(getShortcutDisplay("assistantComposerNewlineMod")).toBe("ctrl+enter");
   });
 
   it("lists the dictate chord only while the assistant says dictation is ready", () => {
@@ -101,7 +107,7 @@ describe("shortcut conflict audit (10 §6.4)", () => {
   });
 
   it("never binds the palette chord to the assistant", () => {
-    const assistantKeys = ["assistantOpen", "assistantHistory"].flatMap((id) =>
+    const assistantKeys = ["assistantOpen", "assistantHistory", "assistantNewChat"].flatMap((id) =>
       resolveShortcutKeys(getShortcutDef(id)!, true),
     );
     expect(assistantKeys).not.toContain("meta+k");

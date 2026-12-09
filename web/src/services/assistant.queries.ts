@@ -17,7 +17,7 @@ import { keepPreviousData, mutationOptions, queryOptions } from "@tanstack/vue-q
 
 import { LIVE_STALE_TIME, SESSION_STALE_TIME } from "@/composables/query/cachePolicy";
 
-import assistant, { type ChatDetail } from "./assistant";
+import assistant, { type AnswerFeedbackBody, type ChatDetail } from "./assistant";
 import { assistantKeys } from "./assistant.querykeys";
 
 // The header light's own bound on how stale another device's chats may be (`00` §12.2).
@@ -56,13 +56,13 @@ export const assistantChatsQuery = (org: string, cursor?: string, q?: string) =>
     enabled: !!org,
   });
 
-/** The chats-in-progress read; it polls only while the page is visible (`00` §12.2). */
-export const assistantActiveChatsQuery = (org: string) =>
+/** The chats-in-progress read; it polls only while the page is visible and live sync is not healthy (`00` §12.2). */
+export const assistantActiveChatsQuery = (org: string, poll = true) =>
   queryOptions({
     queryKey: assistantKeys.activeChats(org),
     queryFn: () => assistant.listActiveChats(org),
     staleTime: LIVE_STALE_TIME,
-    refetchInterval: ACTIVE_CHATS_POLL_MS,
+    refetchInterval: poll ? ACTIVE_CHATS_POLL_MS : false,
     refetchOnWindowFocus: true,
     retry: false,
     enabled: !!org,
@@ -110,6 +110,13 @@ export const deleteChatMutation = (org: string, sid: string) =>
       removes: [assistantKeys.chat(org, sid)],
       silentError: true,
     },
+  });
+
+/** A thumbs vote; the answer's actions say when it failed, so the shared error toast stays off. */
+export const answerFeedbackMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (body: AnswerFeedbackBody) => assistant.answerFeedback(org, body),
+    meta: { silentError: true },
   });
 
 export const deleteAllChatsMutation = (org: string) =>

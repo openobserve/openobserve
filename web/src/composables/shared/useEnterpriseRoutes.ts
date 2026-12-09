@@ -15,6 +15,9 @@
 
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
+import type { RouteLocation } from "vue-router";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/fullThreadRoute";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
@@ -414,10 +417,13 @@ const useEnterpriseRoutes = () => {
     }),
     withLicenseFeature("ai_assistant", {
       path: "investigate",
-      name: "autobotInvestigate",
-      component: () => import("@/views/AutobotInvestigate.vue"),
-      meta: { titleKey: "menu.autobotInvestigate" },
-      beforeEnter: routeGuard,
+      name: "autoInvestigate",
+      // Investigations start from Home with the SRE agent picked; the user can switch agents there.
+      redirect: (to: RouteLocation) => ({
+        name: "home",
+        query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+      }),
+      meta: { titleKey: "menu.autoInvestigate" },
     }),
   );
 
@@ -446,6 +452,77 @@ const useEnterpriseRoutes = () => {
       path: "auto-observe-2",
       redirect: (to: any) => ({ name: "autoobserve", query: to.query }),
     });
+    // Every AI Factory API is Enterprise-only, so the routes (and with them the nav entry) exist only here.
+    routes.push(
+      withLicenseFeature("ai_factory", {
+        path: "infra/ai-factory",
+        component: () => import("@/views/AiFactory/AiFactoryShell.vue"),
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+        meta: { titleKey: "menu.aiFactory" },
+        children: [
+          {
+            path: "",
+            name: "aiFactoryOverview",
+            component: () => import("@/views/AiFactory/OverviewPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "fleet",
+            name: "aiFactoryFleet",
+            component: () => import("@/views/AiFactory/FleetPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "workloads",
+            name: "aiFactoryWorkloads",
+            component: () => import("@/views/AiFactory/WorkloadsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "facility",
+            name: "aiFactoryFacility",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "facility" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "gpu-fleet",
+            name: "aiFactoryGpuFleet",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "gpu-fleet" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "fabric",
+            name: "aiFactoryFabric",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "compute-fabric" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "compute-trays",
+            name: "aiFactoryComputeTrays",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "compute-trays" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "tenants",
+            name: "aiFactoryTenants",
+            component: () => import("@/views/AiFactory/TenantsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "settings",
+            name: "aiFactorySettings",
+            component: () => import("@/views/AiFactory/SettingsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+        ],
+      }),
+    );
     // Test builds only: the bulk review drawer with fixture rows, before any page opens it.
     if (import.meta.env.VITE_O2_UI_HARNESS === "true") {
       routes.push({

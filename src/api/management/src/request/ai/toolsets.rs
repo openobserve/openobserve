@@ -35,7 +35,7 @@ use config::{
 };
 use infra::table::{
     ai_memory::ToolsetDelete,
-    org_ai_toolsets::{HealthOutcome, OrgToolset},
+    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -78,6 +78,10 @@ const MAX_PENDING_LINE: usize = 1 << 20;
 // A toolset used many times in a turn is written once a minute unless its state changes.
 const HEALTH_WRITE_INTERVAL: Duration = Duration::from_secs(60);
 const CALL_FAILED: &str = "The last call through this toolset failed";
+/// The agent reads a toolset as failing only this long after its last failure; the page keeps
+/// showing it until a call succeeds.
+const AGENT_FAILING_WINDOW_US: i64 = 60 * 1_000_000;
+const STALE_EDIT: &str = "This toolset was changed by someone else. Reload it and try again.";
 // One sentence for every network outcome, so a test never tells hosts or ports apart.
 const TEST_FAILED: &str = "The toolset's server did not list its tools";
 const TEST_INVALID: &str = "The toolset's configuration is not valid";
@@ -369,7 +373,7 @@ impl AgentToolset {
     }
 
     fn from_row(kind: ToolsetKind, row: OrgToolset, colliding: &HashSet<String>) -> Self {
-        let health = AgentToolsetHealth::of(&row);
+        let health = AgentToolsetHealth::of(&row, now_micros());
         let enabled = row.enabled;
         let mut toolset = Self {
             id: row.id,
@@ -461,9 +465,13 @@ pub struct AgentToolsetHealth {
 }
 
 impl AgentToolsetHealth {
-    /// `None` before the first use or test, and while the toolset is turned off.
-    fn of(row: &OrgToolset) -> Option<Self> {
+    /// `None` before the first use or test, while the toolset is turned off, and once its last
+    /// failure is older than [`AGENT_FAILING_WINDOW_US`].
+    fn of(row: &OrgToolset, now: i64) -> Option<Self> {
         let state = row.status_state.as_deref();
+        if state == Some(STATE_FAILING) && failing_expired(row, now) {
+            return None;
+        }
         let status = ToolsetStatus::from_stored(row.enabled, state, row.status_since, None);
         let health = |status| Self {
             status,
@@ -476,6 +484,14 @@ impl AgentToolsetHealth {
             ToolsetState::NeverUsed | ToolsetState::Disabled => None,
         }
     }
+}
+
+/// A failing toolset's last use was its last failure: `last_used_at` moves on every use while
+/// `status_since` stays at the first failure.
+fn failing_expired(row: &OrgToolset, now: i64) -> bool {
+    row.last_used_at
+        .or(row.status_since)
+        .is_none_or(|at| now.saturating_sub(at) > AGENT_FAILING_WINDOW_US)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -511,8 +527,8 @@ struct UpdatedData {
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
-    summary = "Create an AI toolset",
-    description = "Creates a new AI toolset (MCP server, skill, or generic config). \
+    summary = "Create an Autobot toolset",
+    description = "Creates a new Autobot toolset (MCP server, skill, or generic config). \
                    The name must match `^[a-z0-9]+(-[a-z0-9]+)*$` and be at most 64 characters; \
                    a new MCP toolset's may not be the first word of one of the AI assistant's own \
                    tools. The `data` field is encrypted at rest using per-org envelope encryption. \
@@ -541,7 +557,19 @@ struct UpdatedData {
 pub async fn create(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
-    Json(mut body): Json<ToolsetCreateRequest>,
+    Json(body): Json<ToolsetCreateRequest>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    create_toolset(org_id, &user_email.user_id, body).await
+}
+
+/// [`create`] past its caller check.
+pub(crate) async fn create_toolset(
+    org_id: String,
+    user_id: &str,
+    mut body: ToolsetCreateRequest,
 ) -> Response {
     let kind = match body.kind.parse::<ToolsetKind>() {
         Ok(kind) => kind,
@@ -582,7 +610,7 @@ pub async fn create(
         kind: kind.to_string(),
         description: body.description.clone(),
         data: data_str,
-        created_by: user_email.user_id.clone(),
+        created_by: user_id.to_string(),
         created_at: now,
         updated_at: now,
         region_only: body.region_only,
@@ -600,16 +628,13 @@ pub async fn create(
         Ok(None) => {}
         Ok(Some(existing)) => {
             return MetaHttpResponse::conflict(format!(
-                "toolset '{existing}' in org '{org_id}' already has the name '{}' once \
-                 normalized; a second one would disable both",
+                "toolset '{existing}' already has the name '{}' once normalized; a second one \
+                 would disable both",
                 body.name
             ));
         }
         Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
-            return MetaHttpResponse::conflict(format!(
-                "toolset '{}' already exists in org '{}'",
-                body.name, org_id
-            ));
+            return MetaHttpResponse::conflict(name_taken(&body.name));
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     }
@@ -638,8 +663,8 @@ pub async fn create(
     context_path = "/api",
     tag = "AI",
     operation_id = "GetAiToolset",
-    summary = "Get an AI toolset",
-    description = "Retrieves a single AI toolset by its id. Only available in enterprise deployments.",
+    summary = "Get an Autobot toolset",
+    description = "Retrieves a single Autobot toolset by its id. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -657,12 +682,15 @@ pub async fn get(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let (org_id, id) = path;
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
     match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(t)) => {
             let mut toolsets = [ToolsetResponse::from_toolset(t)];
             flag_renames(&org_id, &mut toolsets).await;
             let writer = toolsets[0].kind == ToolsetKind::Mcp
-                && may_update_every_toolset(&org_id, &user_email.user_id).await;
+                && may_on_every_toolset(&org_id, &user_email.user_id, "PUT").await;
             hide_mcp_urls(&org_id, &user_email.user_id, &mut toolsets, writer).await;
             let [toolset] = toolsets;
             Json(toolset).into_response()
@@ -685,7 +713,8 @@ pub struct ListQuery {
     pub kind: Option<String>,
     /// Maximum number of results to return; a negative value is rejected with 400.
     pub limit: Option<u64>,
-    /// `list` (default) or `update`: list only the toolsets the caller holds that permission on.
+    /// `list` (default), `update` or `delete`: list only the toolsets the caller holds that
+    /// permission on.
     pub permission: Option<String>,
 }
 
@@ -695,17 +724,18 @@ pub struct ListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiToolsets",
-    summary = "List AI toolsets",
-    description = "Lists the org's AI toolsets the caller may list (or update), with optional filtering. \
-                   Org admins, and deployments without role-based access, get every toolset; a caller \
-                   with no grant gets an empty list. `can_create` says whether the caller may create \
-                   toolsets. Only available in enterprise deployments.",
+    summary = "List Autobot toolsets",
+    description = "Lists the org's Autobot toolsets the caller may list (or update, or delete), with optional \
+                   filtering. Org admins get every toolset; a caller with no grant gets an empty list. \
+                   Without role-based access only org admins and root may call this (403 otherwise). \
+                   `can_create` says whether the caller may create toolsets. \
+                   Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("name"   = Option<String>, Query, description = "Substring filter on name (case-insensitive)"),
         ("kind"   = Option<String>, Query, description = "Exact filter on kind: mcp | skill | generic"),
         ("limit"  = Option<u64>,   Query, description = "Maximum number of results, counted after the permission filter"),
-        ("permission" = Option<String>, Query, description = "list (default): toolsets the caller may list; update: toolsets the caller may update"),
+        ("permission" = Option<String>, Query, description = "list (default): toolsets the caller may list; update: toolsets the caller may update; delete: toolsets the caller may delete"),
     ),
     security(("Authorization" = [])),
     responses(
@@ -720,16 +750,22 @@ pub async fn list(
     Query(params): Query<ListQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    let permission = match params.permission.as_deref() {
-        None | Some("list") => "LIST",
-        Some("update") => "PUT",
-        Some(_) => return MetaHttpResponse::bad_request("permission must be list or update"),
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    let Some(permission) = list_permission(params.permission.as_deref()) else {
+        return MetaHttpResponse::bad_request("permission must be list, update or delete");
     };
     let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
         Ok(permitted) => permitted,
         Err(e) => return MetaHttpResponse::forbidden(e),
     };
-    let writer = may_update_every_toolset(&org_id, &user_email.user_id).await;
+    let writer = may_on_every_toolset(&org_id, &user_email.user_id, "PUT").await;
+    // Without RBAC the gate above already admitted only admins.
+    let can_create = !rbac_on() || may_on_every_toolset(&org_id, &user_email.user_id, "POST").await;
+    if list_refused(permission, permitted.as_deref(), can_create) {
+        return error::permission_denied("No permission to list toolsets");
+    }
     let filter = infra::table::org_ai_toolsets::ListFilter {
         name: params.name,
         kind: params.kind,
@@ -743,7 +779,7 @@ pub async fn list(
                     .into_iter()
                     .map(ToolsetResponse::from_toolset)
                     .collect(),
-                can_create: !rbac_on() || writer,
+                can_create,
             };
             flag_renames(&org_id, &mut res.toolsets).await;
             hide_mcp_urls(&org_id, &user_email.user_id, &mut res.toolsets, writer).await;
@@ -776,8 +812,8 @@ impl AgentListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "list_toolsets",
-    summary = "List AI toolsets for the agent",
-    description = "Lists each AI toolset's tool limits, credential type and health status, without \
+    summary = "List Autobot toolsets for the agent",
+    description = "Lists each Autobot toolset's tool limits, credential type and health status, without \
                    URLs, credentials, skill content or error texts; a turned-off toolset is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
@@ -794,7 +830,9 @@ impl AgentListQuery {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})),
         ("x-o2-mcp" = json!({
-            "description": "List the org's AI toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
+            "enabled": true,
+            "readOnlyHint": true,
+            "description": "List the org's Autobot toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
             "category": "ai",
             "pinned": true
         }))
@@ -824,8 +862,8 @@ pub async fn list_for_agent(
     context_path = "/api",
     tag = "AI",
     operation_id = "UpdateAiToolset",
-    summary = "Update an AI toolset",
-    description = "Updates the description and/or data of an existing AI toolset. \
+    summary = "Update an Autobot toolset",
+    description = "Updates the description and/or data of an existing Autobot toolset. \
                    `data` is merged over the stored config, keeping top-level keys it omits, \
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
@@ -843,7 +881,7 @@ pub async fn list_for_agent(
         ("id" = String, Path, description = "Toolset id (KSUID)"),
     ),
     request_body(
-        content = inline(ToolsetUpdateRequest),
+        content = inline(ToolsetUpdateBody),
         description = "Fields to update",
         content_type = "application/json",
     ),
@@ -852,16 +890,21 @@ pub async fn list_for_agent(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
         (status = 400, description = "Invalid request, or a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
 pub async fn update(
     Path(path): Path<(String, String)>,
-    Json(body): Json<ToolsetUpdateRequest>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<ToolsetUpdateBody>,
 ) -> Response {
     let (org_id, id) = path;
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
 
-    let updated = match write_update(&org_id, &id, body).await {
+    let updated = match write_update(&org_id, &id, body.update, body.base_updated_at).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
@@ -880,7 +923,7 @@ pub async fn update(
     context_path = "/api",
     tag = "AI",
     operation_id = "PatchAiToolset",
-    summary = "Turn an AI toolset on or off",
+    summary = "Turn an Autobot toolset on or off",
     description = "Body `{enabled}` only. A disabled toolset is not given to Autobot or \
                    incident analysis from their next turn on; its status reads `disabled`. \
                    Only available in enterprise deployments.",
@@ -897,11 +940,19 @@ pub async fn update(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> Response {
+pub async fn patch(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    body: Bytes,
+) -> Response {
+    // A malformed body is refused first: that reads no stored toolset.
     let body: ToolsetPatch = match error::json_body(&body) {
         Ok(body) => body,
         Err(response) => return response,
     };
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
     match infra::table::org_ai_toolsets::set_enabled(&org_id, &id, body.enabled, now_micros()).await
     {
         Ok(true) => {}
@@ -929,8 +980,9 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     context_path = "/api",
     tag = "AI",
     operation_id = "TestAiToolset",
-    summary = "Check that an AI toolset works",
-    description = "Org admins and root only. An MCP toolset is asked to list its tools with \
+    summary = "Check that an Autobot toolset works",
+    description = "Needs Update on the toolset; without role-based access, org admins and root \
+                   only. An MCP toolset is asked to list its tools with \
                    its stored credentials; a skill toolset has its configuration \
                    checked, since only Autobot runs it. Creates no chat, spends no \
                    credit and never returns a secret or the server's own text: \
@@ -947,7 +999,7 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Test result", body = ToolsetTestResult, content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 403, description = "No Update on the toolset, or not an org admin without role-based access", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 429, description = "Tested moments ago (`rate_limited`)", content_type = "application/json"),
     ),
@@ -957,8 +1009,8 @@ pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can test a toolset");
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
     }
     let admitted = capabilities::admit_test(
         &mut LAST_TEST.lock().unwrap(),
@@ -1013,7 +1065,7 @@ pub async fn test(
     context_path = "/api",
     tag = "AI",
     operation_id = "ListPrebuiltAiToolsets",
-    summary = "List AI toolset presets",
+    summary = "List Autobot toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
                    URL template, header names, tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
@@ -1027,8 +1079,14 @@ pub async fn test(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
-    Json(config::prebuilt_ai_toolsets::prebuilt_ai_toolsets()).into_response()
+pub async fn prebuilt(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    presets()
 }
 
 // ---------------------------------------------------------------------------
@@ -1050,6 +1108,8 @@ pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
                    client credentials a token is requested first; `token_request_failed` carries the \
                    token endpoint's `error` and `error_description`. A tool with \
                    `name_too_long` has a full name `<toolset>_<tool>` no model is offered. \
+                   A saved toolset's `id` needs Update on it, an unsaved config needs Create; \
+                   without role-based access, org admins and root only. \
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -1063,6 +1123,7 @@ pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
     responses(
         (status = 200, description = "The server's tools", content_type = "application/json", body = DiscoverResponse),
         (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed` or `token_request_failed`", content_type = "application/json"),
+        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, or not an org admin without role-based access", content_type = "application/json"),
         (status = 404, description = "No MCP toolset with this id", content_type = "application/json"),
         (status = 503, description = "`{code, message}`: `ai_service_unavailable` or `internal_secret_required`", content_type = "application/json"),
     ),
@@ -1073,6 +1134,10 @@ pub async fn discover(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<DiscoverRequest>,
 ) -> Response {
+    if let Some(refused) = discover_refused(&org_id, &user_email.user_id, body.id.as_deref()).await
+    {
+        return refused;
+    }
     let target = discover_target(&body);
     let result = run_discovery(&org_id, body).await;
     let (status, outcome, count) = match &result {
@@ -1104,8 +1169,8 @@ pub async fn discover(
     context_path = "/api",
     tag = "AI",
     operation_id = "DeleteAiToolset",
-    summary = "Delete an AI toolset",
-    description = "Permanently deletes an AI toolset and an MCP one's AI memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
+    summary = "Delete an Autobot toolset",
+    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -1118,9 +1183,18 @@ pub async fn discover(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn delete(Path(path): Path<(String, String)>) -> Response {
-    let (org_id, id) = path;
+pub async fn delete(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    delete_toolset(org_id, id).await
+}
 
+/// [`delete`] past its caller check.
+pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
     // Read first: the replication tombstone needs the row's name and "this region only" switch.
     let row = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(row)) => row,
@@ -1172,7 +1246,7 @@ pub struct ResyncResponse {
     context_path = "/api",
     tag = "AI",
     operation_id = "ResyncAiToolsets",
-    summary = "Re-send the org's AI toolsets to the other regions",
+    summary = "Re-send the org's Autobot toolsets to the other regions",
     description = "Republishes every toolset not marked \"this region only\", without secret \
                    values, plus the deletes of the last 30 days, so a region that missed changes \
                    catches up. Adds and updates only; never deletes a row another region lacks. \
@@ -1186,7 +1260,13 @@ pub struct ResyncResponse {
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn resync(Path(org_id): Path<String>) -> Response {
+pub async fn resync(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
     match db::ai_toolsets::resync(&org_id, now_micros()).await {
         Ok(published) => Json(ResyncResponse { published }).into_response(),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -1210,12 +1290,32 @@ fn hide_mcp_url(toolset: &mut ToolsetResponse) {
     }
 }
 
+/// A `PUT` body: the update plus the `updated_at` the editor loaded, when it sends one.
+#[derive(Deserialize, ToSchema)]
+pub struct ToolsetUpdateBody {
+    #[serde(flatten)]
+    pub update: ToolsetUpdateRequest,
+    /// The `updated_at` the edit started from; a different stored value refuses the update with
+    /// 409. Absent, the update applies over whatever is stored.
+    #[serde(default)]
+    pub base_updated_at: Option<i64>,
+}
+
+fn is_stale_edit(base_updated_at: Option<i64>, stored_updated_at: i64) -> bool {
+    base_updated_at.is_some_and(|base| base != stored_updated_at)
+}
+
+fn name_taken(name: &str) -> String {
+    format!("a toolset named '{name}' already exists")
+}
+
 /// Merges and writes an update against the primary's current row, re-reading when another update
 /// lands first.
 async fn write_update(
     org_id: &str,
     id: &str,
     body: ToolsetUpdateRequest,
+    base_updated_at: Option<i64>,
 ) -> Result<OrgToolset, Response> {
     const ATTEMPTS: usize = 3;
     let primary = infra::db::get_orm_client_rw().await;
@@ -1229,6 +1329,9 @@ async fn write_update(
             }
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         };
+        if is_stale_edit(base_updated_at, existing.updated_at) {
+            return Err(MetaHttpResponse::conflict(STALE_EDIT));
+        }
         let update = updated_data(&existing.kind, existing.data.as_deref(), body.data.clone())
             .map_err(|e| update_refused(org_id, id, e))?;
         if let Ok(kind) = existing.kind.parse::<ToolsetKind>() {
@@ -1729,6 +1832,46 @@ fn has_jsonrpc_result(body: &str) -> bool {
             .any(|data| has(data.trim()))
 }
 
+fn presets() -> Response {
+    Json(config::prebuilt_ai_toolsets::prebuilt_ai_toolsets()).into_response()
+}
+
+fn manage_refused() -> Response {
+    error::permission_denied("Only organization administrators can manage toolsets")
+}
+
+/// `_discover` has no route check: a saved toolset needs Update on it, an unsaved config needs
+/// Create; without RBAC, only org admins and root.
+fn may_discover(
+    rbac_on: bool,
+    is_org_admin: bool,
+    names_saved: bool,
+    holds_put_on_id: bool,
+    holds_post: bool,
+) -> bool {
+    match (rbac_on, names_saved) {
+        (false, _) => is_org_admin,
+        (true, true) => holds_put_on_id,
+        (true, false) => holds_post,
+    }
+}
+
+/// The list endpoint's `permission` as the verb a toolset grant must carry; `None` is invalid.
+fn list_permission(permission: Option<&str>) -> Option<&'static str> {
+    match permission {
+        None | Some("list") => Some("LIST"),
+        Some("update") => Some("PUT"),
+        Some("delete") => Some("DELETE"),
+        Some(_) => None,
+    }
+}
+
+/// Holding List on no toolset refuses the page, unless Create keeps the empty list reachable;
+/// the update and delete lists are only filters, so an empty one is an answer.
+fn list_refused(permission: &str, permitted: Option<&[String]>, can_create: bool) -> bool {
+    permission == "LIST" && !can_create && permitted.is_some_and(<[String]>::is_empty)
+}
+
 /// The first `limit` of `toolsets` that `permitted` lets the caller see; `None` permits every one.
 fn permitted_page(
     org_id: &str,
@@ -1744,20 +1887,54 @@ fn permitted_page(
         .collect()
 }
 
-/// Whether the caller holds Update on every toolset of the org, as creating one requires.
-async fn may_update_every_toolset(org_id: &str, user_id: &str) -> bool {
+/// Whether the caller holds `verb` on the org-wide toolsets object: POST creates, PUT edits all.
+async fn may_on_every_toolset(org_id: &str, user_id: &str, verb: &str) -> bool {
     check_permissions(
         org_id,
         org_id,
         user_id,
         "ai_toolsets",
-        "PUT",
+        verb,
         None,
         true,
         false,
         false,
     )
     .await
+}
+
+/// The 403 unless [`may_discover`] admits the caller; each grant is read only when it decides.
+async fn discover_refused(org_id: &str, user_id: &str, id: Option<&str>) -> Option<Response> {
+    let rbac = rbac_on();
+    let is_admin = !rbac && capabilities::is_org_admin(org_id, user_id).await;
+    let holds_put = match id {
+        // Self-parent: an org-wide Update grant counts for each toolset.
+        Some(id) if rbac => {
+            check_permissions(
+                id,
+                org_id,
+                user_id,
+                "ai_toolsets",
+                "PUT",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+        }
+        _ => false,
+    };
+    let holds_post = rbac && id.is_none() && may_on_every_toolset(org_id, user_id, "POST").await;
+    if may_discover(rbac, is_admin, id.is_some(), holds_put, holds_post) {
+        return None;
+    }
+    if !rbac {
+        return Some(manage_refused());
+    }
+    Some(error::permission_denied(
+        "Listing a saved toolset's tools needs Update on it; a new one's needs Create",
+    ))
 }
 
 /// An MCP URL can carry its key in the userinfo, path or query; only toolset writers see it whole.
@@ -1854,18 +2031,16 @@ mod tests {
             "a--b",
             &"a".repeat(65),
         ] {
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(ToolsetCreateRequest {
+            let resp = create_toolset(
+                "org".to_string(),
+                "u@example.com",
+                ToolsetCreateRequest {
                     name: name.to_string(),
                     kind: "skill".to_string(),
                     description: None,
                     data: Some(json!({"content": "x"})),
                     region_only: false,
-                }),
+                },
             )
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{name}");
@@ -1919,14 +2094,7 @@ mod tests {
             ),
         ] {
             let request: ToolsetCreateRequest = serde_json::from_value(body.clone()).unwrap();
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(request),
-            )
-            .await;
+            let resp = create_toolset("org".to_string(), "u@example.com", request).await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
             let message = body_of(resp).await["message"].to_string();
             assert!(message.contains(needle), "{message}");
@@ -2079,7 +2247,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_presets_route_returns_the_shipped_presets() {
-        let resp = prebuilt(Path("org".to_string())).await;
+        let resp = presets();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -2091,7 +2259,10 @@ mod tests {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["datadog", "dynatrace", "grafana"]);
+        assert_eq!(
+            ids,
+            ["datadog", "dynatrace", "github", "grafana", "kubernetes"]
+        );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
     }
 
@@ -2113,13 +2284,13 @@ mod tests {
     fn every_write_handler_replicates_its_change() {
         let source = include_str!("toolsets.rs");
         let body = |name: &str| {
-            let rest = &source[source.find(&format!("pub async fn {name}(")).unwrap()..];
+            let rest = &source[source.find(&format!(" async fn {name}(")).unwrap()..];
             &rest[..rest.find("\n}\n").unwrap()]
         };
-        assert!(body("create").contains("db::ai_toolsets::published_put(&saved)"));
+        assert!(body("create_toolset").contains("db::ai_toolsets::published_put(&saved)"));
         assert!(body("update").contains("db::ai_toolsets::published_put(&updated)"));
-        assert!(body("delete").contains("db::ai_toolsets::published_delete(&row, "));
-        for name in ["update", "delete"] {
+        assert!(body("delete_toolset").contains("db::ai_toolsets::published_delete(&row, "));
+        for name in ["update", "delete_toolset"] {
             assert!(
                 body(name).contains("tokens().forget(&org_id, &id)"),
                 "{name}"
@@ -2192,9 +2363,10 @@ mod tests {
         stored.description = Some("Datadog, production".to_string());
         stored.region_only = true;
         stored.status_state = Some("failing".to_string());
-        stored.status_since = Some(3);
+        let now = now_micros();
+        stored.status_since = Some(now - 3);
         stored.last_error = Some("401 v-secret".to_string());
-        stored.last_used_at = Some(5);
+        stored.last_used_at = Some(now - 1);
         let item = agent_list(vec![stored], &AgentListQuery::default()).remove(0);
         assert_eq!(
             item,
@@ -2213,8 +2385,8 @@ mod tests {
                 "region_only": true,
                 "health": {
                     "status": "failing",
-                    "since": 3,
-                    "last_used_at": 5
+                    "since": now - 3,
+                    "last_used_at": now - 1
                 }
             })
         );
@@ -2369,16 +2541,68 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_reads_failing_for_a_minute_after_the_last_failure_and_the_page_until_a_success() {
+        const SECOND: i64 = 1_000_000;
+        let now = now_micros();
+        let mut stored = row("mcp", json!({"url": "https://mcp.example.com/mcp"}));
+        stored.status_state = Some("failing".to_string());
+        // Failing since long ago, but the last call failed 59s ago.
+        stored.status_since = Some(now - 3600 * SECOND);
+        stored.last_used_at = Some(now - 59 * SECOND);
+        let health = AgentToolsetHealth::of(&stored, now).unwrap();
+        assert_eq!(health.status, ToolsetHealthStatus::Failing);
+
+        stored.last_used_at = Some(now - 61 * SECOND);
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+        stored.status_since = Some(now - 59 * SECOND);
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+        stored.status_since = None;
+        stored.last_used_at = None;
+        assert!(AgentToolsetHealth::of(&stored, now).is_none());
+
+        stored.status_since = Some(now - 5 * 3600 * SECOND);
+        stored.last_used_at = Some(now - 5 * 3600 * SECOND);
+        let page = serde_json::to_value(ToolsetResponse::from_toolset(stored.clone())).unwrap();
+        assert_eq!(page["status"]["state"], "failing", "{page}");
+
+        stored.status_state = Some("ok".to_string());
+        let health = AgentToolsetHealth::of(&stored, now).unwrap();
+        assert_eq!(health.status, ToolsetHealthStatus::Ok);
+    }
+
+    #[test]
+    fn an_edit_from_an_older_version_is_stale() {
+        assert!(!is_stale_edit(None, 7));
+        assert!(!is_stale_edit(Some(7), 7));
+        assert!(is_stale_edit(Some(6), 7));
+
+        let body: ToolsetUpdateBody = serde_json::from_value(json!({
+            "description": "d",
+            "data": {"schema": 2, "url": "https://mcp.example.com/mcp"},
+            "base_updated_at": 6
+        }))
+        .unwrap();
+        assert_eq!(body.base_updated_at, Some(6));
+        assert_eq!(body.update.description.as_deref(), Some("d"));
+        assert_eq!(body.update.data.unwrap()["schema"], 2);
+
+        let body: ToolsetUpdateBody = serde_json::from_value(json!({"region_only": true})).unwrap();
+        assert_eq!(body.base_updated_at, None);
+        assert_eq!(body.update.region_only, Some(true));
+    }
+
+    #[test]
     fn the_agent_s_list_reads_health_from_the_toolset_s_status() {
+        let now = now_micros();
         let mut failing = row("mcp", json!({"url": "https://mcp.example.com/mcp"}));
         failing.status_state = Some("failing".to_string());
-        failing.status_since = Some(3);
+        failing.status_since = Some(now - 3);
         failing.last_error = Some("The last call through this toolset failed".to_string());
-        failing.last_used_at = Some(5);
+        failing.last_used_at = Some(now - 1);
         let item = agent_view(failing.clone());
         assert_eq!(
             item["health"],
-            json!({"status": "failing", "since": 3, "last_used_at": 5})
+            json!({"status": "failing", "since": now - 3, "last_used_at": now - 1})
         );
         assert!(!item.to_string().contains("failed"), "{item}");
 
@@ -2976,6 +3200,9 @@ mod tests {
     async fn a_patch_with_anything_but_the_switch_is_the_400_envelope() {
         let response = patch(
             Path(("o".to_string(), "t1".to_string())),
+            Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            }),
             Bytes::from_static(br#"{"enabled": false, "name": "x"}"#),
         )
         .await;
@@ -3078,6 +3305,107 @@ mod tests {
             let got = permitted_page("acme", toolsets, permitted, limit);
             let got: Vec<&str> = got.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(got, want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_may_manage_admin_only_without_rbac() {
+        let cases = [
+            ("rbac on, non-admin", true, false, true),
+            ("rbac on, admin", true, true, true),
+            ("rbac off, non-admin", false, false, false),
+            ("rbac off, admin", false, true, true),
+        ];
+        for (case, rbac_on, is_admin, want) in cases {
+            assert_eq!(capabilities::may_manage(rbac_on, is_admin), want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_may_discover_needs_update_on_a_saved_toolset_or_create() {
+        // (case, rbac_on, is_admin, names_saved, holds_put_on_id, holds_post, want)
+        #[rustfmt::skip]
+        let cases = [
+            ("rbac off, admin, saved", false, true, true, false, false, true),
+            ("rbac off, admin, unsaved", false, true, false, false, false, true),
+            ("rbac off, non-admin", false, false, false, true, true, false),
+            ("rbac on, saved, update on it", true, false, true, true, false, true),
+            ("rbac on, saved, only create", true, false, true, false, true, false),
+            ("rbac on, unsaved, create", true, false, false, false, true, true),
+            ("rbac on, unsaved, only update", true, false, false, true, false, false),
+            ("rbac on, admin flag alone", true, true, false, false, false, false),
+        ];
+        for (case, rbac, admin, saved, put, post, want) in cases {
+            assert_eq!(may_discover(rbac, admin, saved, put, post), want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_list_refused_only_without_any_list_grant_or_create() {
+        let none: &[String] = &[];
+        let one = ["ai_toolsets:t1".to_string()];
+        let cases = [
+            ("no list grant", "LIST", Some(none), false, true),
+            ("no list grant but create", "LIST", Some(none), true, false),
+            ("one toolset listed", "LIST", Some(&one[..]), false, false),
+            ("every toolset", "LIST", None, false, false),
+            ("empty update filter", "PUT", Some(none), false, false),
+            ("empty delete filter", "DELETE", Some(none), false, false),
+        ];
+        for (case, permission, permitted, can_create, want) in cases {
+            assert_eq!(
+                list_refused(permission, permitted, can_create),
+                want,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_list_permission_maps_to_the_grant_verb() {
+        let cases = [
+            (None, Some("LIST")),
+            (Some("list"), Some("LIST")),
+            (Some("update"), Some("PUT")),
+            (Some("delete"), Some("DELETE")),
+            (Some("create"), None),
+            (Some("DELETE"), None),
+        ];
+        for (param, want) in cases {
+            assert_eq!(list_permission(param), want, "{param:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_handlers_refuse_a_non_admin_without_rbac() {
+        if rbac_on() || !crate::request::ai::memory::tests::meta_store().await {
+            return;
+        }
+        let org = "gate_org".to_string();
+        let member = || {
+            Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            })
+        };
+        let path = || Path((org.clone(), "ts_1".to_string()));
+        let skill = ToolsetCreateRequest {
+            name: "notes".to_string(),
+            kind: "skill".to_string(),
+            description: None,
+            data: Some(json!({"content": "x"})),
+            region_only: false,
+        };
+        let responses = [
+            create(Path(org.clone()), member(), Json(skill)).await,
+            get(path(), member()).await,
+            delete(path(), member()).await,
+            patch(path(), member(), Bytes::from_static(b"{\"enabled\":false}")).await,
+            prebuilt(Path(org.clone()), member()).await,
+            resync(Path(org.clone()), member()).await,
+            test(path(), member()).await,
+        ];
+        for resp in responses {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
     }
 }

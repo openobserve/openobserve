@@ -221,9 +221,13 @@ const subStream = (text?: string, variant?: RichCardStepVariant): string | undef
 };
 
 const inputValue = (id: string) => inputValues.value[id]?.trim() ?? "";
-const missingRequired = (variant?: RichCardStepVariant) =>
-  !!variant?.requireOneOf &&
-  variant.requireOneOf.ids.every((id) => !inputValue(id).replace(/[\s,]/g, ""));
+const blank = (id: string) => !inputValue(id).replace(/[\s,]/g, "");
+const unmetRequirement = (variant?: RichCardStepVariant) => {
+  if (variant?.requireOneOf?.ids.every(blank)) return variant.requireOneOf;
+  if (variant?.requireAll?.ids.some(blank)) return variant.requireAll;
+  return undefined;
+};
+const missingRequired = (variant?: RichCardStepVariant) => !!unmetRequirement(variant);
 // Helm list items end at an unescaped `,` or `}`; escaping stops a value from closing the list.
 const helmList = (v: string) =>
   v
@@ -853,7 +857,7 @@ function fireConfetti() {
                 :data-test="`ai-variant-require-${step.id}`"
               >
                 <OIcon name="warning-amber" size="sm" />
-                <span>{{ t(activeVariant(step)!.requireOneOf!.messageKey) }}</span>
+                <span>{{ t(unmetRequirement(activeVariant(step))!.messageKey) }}</span>
               </p>
 
               <!-- Page-supplied controls that CHOOSE this step's code (a client
@@ -1285,16 +1289,19 @@ function fireConfetti() {
    Left-aligned field with breathing room before the steps (no divider). */
 .c-config {
   margin-bottom: 1.75rem;
+  container-type: inline-size;
 }
 
 .c-config :deep(label) {
   margin-bottom: 0.125rem;
 }
 
-/* Keep the hint on one line — it overflows the field into the empty space to its
-   right rather than wrapping (the input box itself stays md width). */
+/* The hint runs past the md-wide field into the space to its right, and wraps
+   only at the card's edge. */
 .c-config :deep(.text-input-hint) {
-  white-space: nowrap;
+  flex-shrink: 0;
+  width: max-content;
+  max-width: 100cqw;
 }
 
 /* ---- per-step free-form inputs (host/port …) — wrapping row above the code ---- */
@@ -1348,6 +1355,7 @@ function fireConfetti() {
   font-size: var(--text-xs);
   line-height: 1.5;
   margin: 0.625rem 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---- page-supplied step content + action button ---- */

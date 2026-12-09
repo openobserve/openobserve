@@ -23,7 +23,7 @@ export const ENTERPRISE_FEATURES = [
   // sre_agent: o2.ws redirect resolves to /docs/administration/deployment/sre-agent-setup-guide/
   // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
   // the final user-visible URL.
-  { name: 'SRE Agent', slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
+  { name: `${BRAND.autoInvestigate} (${BRAND.aiSre})`, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
   { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
   { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
   { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
@@ -33,8 +33,26 @@ export const ENTERPRISE_FEATURES = [
   { name: 'Service Graph', slug: 'service_maps', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/traces/service-graph/' },
 ];
 
-// Cloud-only feature: rendered with v-show, so present in DOM but hidden on OSS/ENT.
-export const CLOUD_ONLY_FEATURE_NAME = 'Bring Your Own Bucket';
+// Cloud-only card: v-show hides it on OSS/ENT, so it stays in the DOM there.
+export const CLOUD_ONLY_FEATURE = { name: 'Bring Your Own Bucket', slug: 'byob', beta: true, ha: false, expectedPath: '/docs/administration/maintenance/storage-management/bring-your-own-bucket/' };
+
+// Cloud grid = coreFeatures + enterpriseFeatures (useEnterpriseOfferContent.ts); paths resolved live 2026-12-01.
+// The cloud layout renders no HA badges, so ha is false throughout.
+export const CLOUD_FEATURES = [
+  { name: 'Logs, Metrics, Traces', slug: 'logs_metrics_traces', beta: false, ha: false, expectedPath: '/docs/features/logs/' },
+  { name: 'RUM', slug: 'rum', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/rum/overview/' },
+  { name: 'Alerts', slug: 'alerts', beta: false, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/' },
+  { name: 'Dashboards', slug: 'dashboards', beta: false, ha: false, expectedPath: '/docs/user-guide/analytics/dashboards/dashboards-in-openobserve/' },
+  { name: 'Reports', slug: 'reports', beta: false, ha: false, expectedPath: '/docs/user-guide/analytics/reports/' },
+  { name: 'VRL Functions', slug: 'vrl_func', beta: false, ha: false, expectedPath: '/docs/user-guide/data-processing/functions/functions-in-openobserve/' },
+  { name: 'Pipelines', slug: 'pipelines', beta: false, ha: false, expectedPath: '/docs/user-guide/data-processing/pipelines/' },
+  { name: 'High Availability', slug: 'high_avail', beta: false, ha: false, expectedPath: '/docs/administration/deployment/ha-deployment/' },
+  { name: 'Multitenancy', slug: 'multitenancy', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/organizations/' },
+  { name: 'Dynamic Schema', slug: 'dynamic_schema', beta: false, ha: false, expectedPath: '/docs/' },
+  { name: 'Multilingual GUI', slug: 'multilang_gui', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/profile/language/' },
+  ...ENTERPRISE_FEATURES.map((feature) => ({ ...feature, ha: false })),
+  CLOUD_ONLY_FEATURE,
+];
 
 // Hero panel link buttons (EnterpriseUpgradeDialog.vue openDownloadPage/openDocsLink).
 export const HERO_LINKS = {
@@ -83,7 +101,13 @@ export class EditionFeaturesPage {
     await expect(this.tooltip.filter({ hasText: text })).toBeVisible({ timeout: 10000 });
   }
 
-  getFeatureItem(name) {
+  getFeatureItem(name, cloudLayout = false) {
+    if (cloudLayout) {
+      // Cloud cards have no feature-name hook; anchor the title so "Alerts" never matches a note.
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const title = this.page.locator('div.font-semibold').filter({ hasText: new RegExp(`^\\s*${escaped}\\s*(BETA)?\\s*$`, 'i') });
+      return this.featureItems.filter({ has: title });
+    }
     return this.featureItems.filter({
       has: this.page.locator('[data-test="enterprise-upgrade-feature-name"]', { hasText: name }),
     });
@@ -123,10 +147,23 @@ export class EditionFeaturesPage {
     }
   }
 
-  async expectFeatureCard({ name, beta, ha }) {
-    const item = this.getFeatureItem(name);
+  async expectCloudLayout(featuresTitle) {
+    await expect(this.dialog.locator('[data-test="enterprise-upgrade-features-list-cloud"]')).toBeVisible();
+    await expect(this.heroTitle, 'Cloud dialog must not render the hero panel').toHaveCount(0);
+    await expect(this.featuresTitle).toHaveText(featuresTitle);
+  }
+
+  // A card added in the UI without a test entry fails here instead of going unchecked.
+  async expectVisibleFeatureCount(count) {
+    await expect(this.featureItems.filter({ visible: true })).toHaveCount(count);
+  }
+
+  async expectFeatureCard({ name, beta, ha }, cloudLayout = false) {
+    const item = this.getFeatureItem(name, cloudLayout);
     await expect(item, `Feature card "${name}" should be visible`).toBeVisible();
-    await expect(item.locator('[data-test="enterprise-upgrade-feature-external-link"]'), `"${name}" should show external link icon`).toBeVisible();
+    if (!cloudLayout) {
+      await expect(item.locator('[data-test="enterprise-upgrade-feature-external-link"]'), `"${name}" should show external link icon`).toBeVisible();
+    }
     if (beta) {
       await expect(item.locator('[data-test="enterprise-upgrade-feature-beta-badge"]'), `"${name}" should show BETA badge`).toBeVisible();
     }
@@ -135,10 +172,13 @@ export class EditionFeaturesPage {
     }
   }
 
-  async expectCloudOnlyFeatureHidden() {
-    // byob is v-show gated: attached to the DOM but display:none on OSS/ENT
-    const item = this.getFeatureItem(CLOUD_ONLY_FEATURE_NAME);
-    await expect(item, `"${CLOUD_ONLY_FEATURE_NAME}" must stay hidden outside Cloud`).toBeHidden();
+  async expectCloudOnlyFeatureVisibility(cloudLayout) {
+    const item = this.getFeatureItem(CLOUD_ONLY_FEATURE.name, cloudLayout);
+    if (cloudLayout) {
+      await expect(item, `"${CLOUD_ONLY_FEATURE.name}" must be shown on Cloud`).toBeVisible();
+    } else {
+      await expect(item, `"${CLOUD_ONLY_FEATURE.name}" must stay hidden outside Cloud`).toBeHidden();
+    }
   }
 
   // Opens the popup for a link locator and returns the new page.
@@ -206,7 +246,52 @@ export class EditionFeaturesPage {
     }
   }
 
-  async captureFeatureLinkUrl(name) {
-    return this.clickAndCapturePopupUrl(this.getFeatureItem(name));
+  async captureFeatureLinkUrl(name, cloudLayout = false) {
+    return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
+  }
+
+  // Soft link assertions, so one broken link reports alongside the rest.
+  async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
+    testLogger.step(`Verifying header button label: ${buttonLabel}`);
+    await this.expectEditionButtonLabel(buttonLabel);
+
+    testLogger.step('Opening enterprise features dialog');
+    await this.openDialog();
+    if (cloudLayout) {
+      await this.expectCloudLayout(featuresTitle);
+    } else {
+      await this.expectHero(hero);
+    }
+
+    testLogger.step(`Validating ${features.length} feature cards`);
+    await this.expectVisibleFeatureCount(features.length);
+    for (const feature of features) {
+      await this.expectFeatureCard(feature, cloudLayout);
+    }
+    await this.expectCloudOnlyFeatureVisibility(cloudLayout);
+
+    testLogger.step('Verifying documentation link navigation for every feature');
+    for (const feature of features) {
+      const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
+      testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
+      expect
+        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on openobserve.ai`)
+        .toContain('openobserve.ai');
+      expect
+        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on ${feature.expectedPath}`)
+        .toContain(feature.expectedPath);
+    }
+
+    for (const heroLink of heroLinkButtons) {
+      testLogger.step(`Verifying hero button link: ${heroLink.label}`);
+      const finalUrl = await this.clickAndCapturePopupUrl(heroLink.locator(this));
+      testLogger.info('Hero button link resolved', { button: heroLink.label, finalUrl });
+      expect
+        .soft(finalUrl, `"${heroLink.label}" should land on openobserve.ai`)
+        .toContain('openobserve.ai');
+      expect
+        .soft(finalUrl, `"${heroLink.label}" should land on ${heroLink.expectedPath}`)
+        .toContain(heroLink.expectedPath);
+    }
   }
 }

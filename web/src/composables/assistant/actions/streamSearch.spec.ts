@@ -90,6 +90,75 @@ describe("streamSearch (WT-02)", () => {
     });
   });
 
+  it("searches as ui unless the caller asks for insights", () => {
+    const { stream } = fakeStream();
+    void streamSearch(stream, request(), "t1");
+    void streamSearch(stream, { ...request(), searchType: "insights" }, "t2");
+    const types = stream.fetchQueryDataWithHttpStream.mock.calls.map(
+      ([data]) => (data as { searchType: string }).searchType,
+    );
+    expect(types).toEqual(["ui", "insights"]);
+  });
+
+  it("keeps every hit for a size of 0 or less and passes the histogram interval through", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, { ...request(), size: -1 }, "t1");
+    emit("search_response_metadata", { results: { histogram_interval: 60, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }] } });
+    end();
+    await expect(pending).resolves.toMatchObject({
+      hits: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }],
+      histogram_interval: 60,
+    });
+  });
+
+  it("keeps only the last chunk of a streaming aggregate, which resends the whole result", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    emit("search_response_metadata", { results: { streaming_aggs: true, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ n: 3 }] } });
+    emit("search_response_hits", { results: { hits: [{ n: 7 }] } });
+    end();
+    await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
+  });
+
+  it("keeps a streaming aggregate's result when a later chunk carries no hits", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    emit("search_response_metadata", { results: { streaming_aggs: true, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ n: 7 }] } });
+    emit("search_response_hits", { results: { hits: [] } });
+    end();
+    await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
+  });
+
+  it("replaces the rows and the total under streaming_aggs", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    const meta = (total: number) => ({ total, took: 10, scan_size: 1, hits: [] });
+    emit("search_response_metadata", { results: meta(1), streaming_aggs: true });
+    emit("search_response_hits", { results: { hits: [{ k: 1, n: 1 }] } });
+    emit("search_response_metadata", { results: meta(5), streaming_aggs: true });
+    emit("search_response_hits", {
+      results: {
+        hits: [
+          { k: 1, n: 2 },
+          { k: 2, n: 3 },
+        ],
+      },
+    });
+    end();
+    await expect(pending).resolves.toEqual({
+      hits: [
+        { k: 1, n: 2 },
+        { k: 2, n: 3 },
+      ],
+      total: 5,
+      took: 20,
+      scan_size: 2,
+    });
+  });
+
   it("rejects an HTTP 403 so the Run says no access", async () => {
     const { stream, fail } = fakeStream();
     const { env, sid } = makeEnv();

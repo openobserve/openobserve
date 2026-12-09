@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <template v-else-if="view.state !== 'hidden'">
     <OButton
       ref="button"
-      variant="ghost"
+      variant="ai-subtle"
       size="icon-xs-sq"
       data-test="menu-link-ai-item"
       data-entry="ai-entry-header-ask"
@@ -37,26 +37,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click="onClick"
     >
       <span class="relative inline-flex">
-        <AssistantSpark
-          :size="20"
-          :working="view.state === 'working'"
-          :muted="view.state === 'off'"
-        />
+        <span
+          class="inline-flex transition-transform duration-600 ease-in-out group-hover:rotate-180 motion-reduce:transition-none"
+        >
+          <AssistantSpark
+            :size="20"
+            :working="view.state === 'working'"
+            :muted="view.state === 'off'"
+          />
+        </span>
         <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
         <span
           v-if="view.signal"
           data-test="assistant-header-status-anchor"
-          class="absolute start-4 -top-1 inline-flex"
+          class="absolute start-4 -top-1 inline-flex md:start-3 md:-top-2"
         >
           <AssistantStatusDot
             :state="view.signal"
             :count="view.count"
+            ring
             data-test="assistant-header-status-light"
           />
         </span>
         <span
           v-else-if="view.badge"
           aria-hidden="true"
+          data-test="menu-link-ai-badge"
           class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
         >
           <OIcon :name="assistantGlyph[view.badge]" size="xs" />
@@ -188,7 +194,7 @@ interface HeaderView {
   tooltip: I18nText;
   signal: AssistantSignal | null;
   count?: number;
-  badge: "locked" | "notSetUp" | null;
+  badge: "locked" | null;
   /** The pitch or setup card a click opens instead of the container. */
   dialog: GateReason | null;
 }
@@ -223,6 +229,7 @@ import {
   isHomeAskShown,
 } from "@/composables/assistant/pure";
 import {
+  headerLightOf,
   openAssistant,
   openWindowsOf,
   sessionView,
@@ -336,11 +343,9 @@ function gateView(): HeaderView | null {
     };
   if (gate === "not_configured") {
     if (!capability.value.isAdmin) return plain("hidden", raw(""), raw(""));
-    return {
-      ...plain("off", t("assistant.header.offName", p), t("assistant.gate.notConfigured.title", p)),
-      badge: "notSetUp",
-      dialog: "not_configured",
-    };
+    // The setup dialog a click opens already says it isn't set up, so the button stays at rest.
+    const name = t("assistant.header.tooltip", p);
+    return { ...plain("idle", name, name), dialog: "not_configured" };
   }
   if (gate === "no_permission" || gate === "off_for_org")
     return {
@@ -498,9 +503,9 @@ function toggleSidebar(): boolean {
   return true;
 }
 
-// A lit session is the one the click is about, so the container opens on it (SH-07 AC 4–5).
+// This tab's lit chat is the one the click is about; another tab's or device's opens from the chat list (SH-07 AC 4–5).
 function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
-  const light = store.headerLight.value;
+  const light = headerLightOf(store.state);
   const target = sid ?? (light.state !== "open" && light.state !== "idle" ? light.sid : null);
   // Home's AI tab has its own chat, so a windowed chat opens full-page there instead of in a window.
   if (target && store.windowOf(target) && isHomeAskShown(route)) {
@@ -509,9 +514,6 @@ function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
   }
   // A lit chat in a window opens where it lives: raised, or back from the tray.
   if (store.windowOf(target)) return store.restoreWindow(target as string);
-  // A chat only the server knows (another tab or device) is read in before the container opens on it.
-  const run = target && !store.state.sessions[target] ? runRow(target) : null;
-  if (run) return void runs.open(run, { focus: "card", invoker });
   if (target && store.state.sessions[target]) store.setActive(target);
   void openAssistant({
     entryKind: sid ? "toast" : "header_button",
@@ -523,17 +525,13 @@ function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
   });
 }
 
-function runRow(sid: string) {
-  return runs.rows.value.find((row) => row.sid === sid && !row.otherOrg) ?? null;
-}
-
 function closeDialog(): void {
   dialogGate.value = null;
   buttonEl()?.focus();
 }
 
 function onGateAction(cta: GateCta): void {
-  if (cta === "close" || cta === "see_plans" || cta === "open_settings") closeDialog();
+  if (cta === "close" || cta === "see_plans") closeDialog();
   if (cta !== "learn_more" || dialogGate.value === "not_entitled") return;
   // Focus stays put, so the closing sheet never hands it to the button and dismisses the dialog opening after it.
   dialogGate.value = null;
@@ -547,7 +545,7 @@ function onLockedOpen(open: boolean): void {
 
 // Ask an admin opens its own popover from the gate, so only the actions that leave close it.
 function onLockedAction(cta: GateCta): void {
-  if (cta === "learn_more" || cta === "open_settings") onLockedOpen(false);
+  if (cta === "learn_more") onLockedOpen(false);
 }
 
 function closeLearn(): void {

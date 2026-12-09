@@ -13,19 +13,8 @@ pub(crate) async fn synthetics_dek(org_id: &str) -> anyhow::Result<Vec<u8>> {
 
 // ── Auth encryption helpers ───────────────────────────────────────────────────
 
-/// Encrypts credential fields in `check.auth` with the org's AES-256-SIV DEK.
-///
-/// The UI sends credentials as plain text over TLS (which is required for all O2
-/// deployments). The backend AES-encrypts them before writing to Postgres so they
-/// are never stored in plain text at rest.
-///
-/// Besides the three top-level fields (`auth`, `variables`, `cookies`), secrets
-/// embedded inside the type-specific `config` blob are encrypted in-place at the
-/// paths declared by `SyntheticType::secret_config_paths` (e.g. SSH's
-/// `config.auth.secret`).
-///
-/// Credentials already stored with the `AESenc:` prefix are left unchanged so
-/// that update calls that don't touch auth don't re-encrypt unnecessarily.
+/// Encrypts auth, variables, cookies and `secret_config_paths` values with the org DEK.
+/// Values already `AESenc:` stay as they are, so an update that skips auth never re-encrypts.
 pub async fn encrypt_synthetic_auth(
     org_id: &str,
     mut check: Synthetic,
@@ -65,10 +54,8 @@ pub async fn encrypt_synthetic_auth(
         c.value = encrypt_secret(&dek, &c.value)?;
     }
 
-    // Extract secrets embedded in the type-specific config blob into the
-    // dedicated secrets column (keyed by JSON pointer), leaving empty strings
-    // behind — the config column stores no secret material, not even
-    // ciphertext. encrypt_secret skips values already AESenc: (round-trips).
+    // Config secrets move to `config_secrets` by JSON pointer; the config column keeps no
+    // ciphertext.
     for path in check.check_type.secret_config_paths() {
         for (pointer, value) in take_strings_at_path(&mut check.config, path) {
             check
@@ -122,15 +109,13 @@ pub fn redact_synthetic_auth(check: &mut Synthetic) {
     check.config_secrets.clear();
     for path in check.check_type.secret_config_paths() {
         let _ = for_each_string_at_path(&mut check.config, path, &mut |s: &mut String| {
-            *s = String::new();
+            s.clear();
             Ok::<(), ()>(())
         });
     }
 }
 
-/// Decrypts credential values in `check.auth` and `check.variables` in-place.
-/// Called only by `get_synthetic` — the edit endpoint returns full plaintext.
-/// `secure` on variables is a UI display flag only; decryption is unconditional.
+/// Decrypts auth and variables in place, `secure` ones too, for the edit form of `get_synthetic`.
 pub(crate) async fn decrypt_synthetic_secrets(
     org_id: &str,
     check: &mut Synthetic,

@@ -16,19 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="flex h-full flex-col p-0">
-    <!-- Embedded as an assistant settings tab, the tab strip is the header. -->
-    <component
-      :is="embedded ? 'div' : OPageLayout"
-      v-bind="
-        embedded
-          ? { class: 'flex min-h-0 flex-1 flex-col' }
-          : {
-              title: t('aiMemory.header'),
-              icon: 'psychology',
-              subtitle: t('aiMemory.subtitle'),
-              bleed: true,
-            }
-      "
+    <OPageLayout
+      :title="t('aiMemory.header')"
+      icon="psychology"
+      :subtitle="t('aiMemory.subtitle')"
+      bleed
       data-test="ai-memory-page"
     >
       <template #actions>
@@ -67,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           row-key="id"
           :loading="memoriesLoading"
           :error="memoriesError"
+          :forbidden="!memoryRows.length && hiddenCount > 0"
           :default-columns="false"
           :show-global-filter="false"
           table-id="settings-ai-memory-notes"
@@ -83,51 +76,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
           <template #toolbar-trailing>
+            <OPopover
+              v-model:open="aboutOpen"
+              side="bottom"
+              align="end"
+              :aria-label="t('aiMemory.about')"
+            >
+              <template #trigger>
+                <OButton
+                  variant="ghost"
+                  size="xs"
+                  icon-left="info-outline"
+                  data-test="ai-memory-about-trigger"
+                >
+                  <span class="max-md:sr-only">{{ t("aiMemory.about") }}</span>
+                </OButton>
+              </template>
+              <p
+                class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+                data-test="ai-memory-notes-hint"
+              >
+                <OText variant="meta">{{ t("aiMemory.notesHint") }}</OText>
+              </p>
+            </OPopover>
             <ORefreshButton
               layout="inline"
               variant="outline"
               :last-run-at="memoriesUpdatedAt"
               :loading="memoriesLoading"
+              shortcut-id="aiMemoryRefresh"
               data-test="ai-memory-refresh"
               @click="refresh"
             />
-            <OButton
-              v-if="embedded && (groups.length || pendingLoading || pendingError)"
-              variant="outline"
-              size="sm"
-              data-test="ai-memory-review-pending-btn"
-              @click="openPending()"
-            >
-              <span class="inline-flex items-center gap-2">
-                {{ t("aiMemory.reviewPending") }}
-                <OBadge
-                  v-if="groups.length"
-                  variant="warning-soft"
-                  size="sm"
-                  data-test="ai-memory-pending-count"
-                >
-                  {{ groups.length }}
-                </OBadge>
-              </span>
-            </OButton>
           </template>
           <template #empty>
             <OEmptyState
               size="hero"
               illustration="box"
-              :title="t('aiMemory.noMemories')"
-              :description="t('aiMemory.noMemoriesHint')"
+              :title="notesFilter ? undefined : t('aiMemory.noMemories')"
+              :description="notesFilter ? undefined : t('aiMemory.noMemoriesHint')"
+              :filtered="!!notesFilter"
+              :hide-action="!notesFilter"
+              data-test="ai-memory-empty"
+              @action="notesFilter = ''"
             />
           </template>
           <template #cell-name="{ row }">
             <ONameLinkCell :to="() => openMemory(row)" data-test="ai-memory-name-link">{{
               row.name
             }}</ONameLinkCell>
-          </template>
-          <template #subheader>
-            <p class="text-text-secondary px-3 py-2 text-xs" data-test="ai-memory-notes-hint">
-              {{ t("aiMemory.notesHint") }}
-            </p>
           </template>
           <template #cell-rev="{ row }">
             <span :class="row.rev ? '' : 'text-text-secondary'">{{
@@ -144,12 +141,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTable>
       </div>
-    </component>
+    </OPageLayout>
   </div>
 
   <ODrawer
     :open="pendingOpen"
     :title="t('aiMemory.pendingTitle')"
+    size="xxl"
     :secondary-button-label="t('common.close')"
     data-test="ai-memory-pending-drawer"
     @update:open="(open: boolean) => !open && (pendingOpen = false)"
@@ -158,7 +156,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex h-full min-h-0 flex-col" data-test="ai-memory-pending-body">
       <OTable
         :frame="false"
-        show-index
         sorting="client"
         pagination="client"
         :enable-column-resize="true"
@@ -173,7 +170,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :selected-ids="selectedIds"
         :default-columns="false"
         :show-global-filter="false"
-        table-id="settings-ai-memory-pending"
+        wrap
+        :cell-overflow-tooltip="false"
+        table-id="settings-ai-memory-pending-v3"
         data-test="ai-memory-pending"
         @update:selected-ids="selectedIds = $event"
         @retry="loadPending"
@@ -206,25 +205,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </template>
         <template #cell-change="{ row }">
-          <OTruncatedText>{{ row.change }}</OTruncatedText>
+          <div class="flex min-w-0 flex-col gap-1 py-2">
+            <OTruncatedText :lines="3" data-test="ai-memory-pending-change">{{
+              row.change
+            }}</OTruncatedText>
+            <div v-if="row.flags.length" class="flex flex-wrap gap-1">
+              <OTag
+                v-for="flag in row.flags"
+                :key="flag"
+                variant="warning-outline"
+                size="sm"
+                :label="t(`aiMemory.flag.${flag}`)"
+                :data-test="`ai-memory-flag-${flag}`"
+              />
+            </div>
+          </div>
         </template>
-        <template #cell-when="{ row }">
-          <OTimeCell :value="row.when" unit="us" />
-        </template>
-        <template #cell-flags="{ row }">
-          <div class="flex flex-wrap gap-1">
-            <OTag
-              v-for="flag in row.flags"
-              :key="flag"
-              variant="warning-outline"
-              size="sm"
-              :label="t(`aiMemory.flag.${flag}`)"
-              :data-test="`ai-memory-flag-${flag}`"
-            />
+        <template #cell-proposedBy="{ row }">
+          <div class="flex min-w-0 flex-col py-2">
+            <OTruncatedText>{{ row.proposedBy }}</OTruncatedText>
+            <OTimeCell :value="row.when" unit="us" class="text-text-secondary text-xs" />
           </div>
         </template>
         <template #cell-reason="{ row }">
           <OTruncatedText
+            :lines="3"
+            class="py-2"
             :class="row.failure ? 'text-status-error-text' : ''"
             :data-test="row.failure ? 'ai-memory-pending-failure' : undefined"
             >{{ row.failure || row.reason }}</OTruncatedText
@@ -292,7 +298,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
           <div class="text-text-secondary flex min-w-0 items-center gap-1 text-xs">
-            <OTruncatedText>{{ authorLabel(selected.updated_by) }}</OTruncatedText>
+            <OTruncatedText>{{ authorLabel(selected.updated_by, t) }}</OTruncatedText>
             <span>·</span>
             <OTimeCell :value="selected.created_at" unit="us" class="shrink-0" />
           </div>
@@ -372,7 +378,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTimeCell :value="r.created_at" unit="us" class="text-text-secondary text-xs" />
               </span>
               <OTruncatedText class="text-text-secondary text-xs">{{
-                authorLabel(r.updated_by)
+                authorLabel(r.updated_by, t)
               }}</OTruncatedText>
             </span>
           </ODropdownItem>
@@ -384,8 +390,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     :open="!!editing"
     :title="raw(editing?.name)"
-    :primary-button-label="editorRef?.saveLabel || t('common.save')"
-    :secondary-button-label="t('common.cancel')"
+    :primary-button-label="drawerEditable ? editorRef?.saveLabel || t('common.save') : undefined"
+    :primary-button-disabled="!!editorRef?.overLimit || !editorRef?.dirty"
+    :secondary-button-label="drawerEditable ? t('common.cancel') : t('common.close')"
     :form-id="EDITOR_FORM_ID"
     data-test="ai-memory-drawer"
     @update:open="(open: boolean) => !open && (editing = null)"
@@ -463,6 +470,10 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Table/OTable.types";
@@ -487,8 +498,6 @@ import {
   type PendingGroup,
 } from "@/components/ai_memory/memory";
 
-const { embedded = false } = defineProps<{ embedded?: boolean }>();
-
 // The editor puts this id on its form, so the drawer's primary button submits it.
 const EDITOR_FORM_ID = "ai-memory-drawer-form";
 const editorRef = ref<InstanceType<typeof AiMemoryEditor> | null>(null);
@@ -502,6 +511,7 @@ interface MemoryRow {
   writes: string;
   pending: number;
   updated: number | null;
+  canEdit: boolean;
 }
 interface PendingRow {
   id: string;
@@ -522,11 +532,13 @@ const errorText = (err: any) =>
   err?.response?.data?.message || err?.message || t("aiMemory.loadFailed");
 
 const pendingOpen = ref(false);
+const aboutOpen = ref(false);
 const toolsets = ref<{ id: string; name: string; kind: string }[]>([]);
 const memories = ref<Record<string, Memory>>({});
 const memoriesLoading = ref(true);
 const memoriesError = ref<string | null>(null);
 const memoriesUpdatedAt = ref<number | null>(null);
+const hiddenCount = ref(0);
 const pending = ref<PendingEdit[]>([]);
 const pendingLoading = ref(true);
 const pendingError = ref<string | null>(null);
@@ -542,7 +554,10 @@ const selected = ref<Revision | null>(null);
 const diff = ref({ original: "", modified: "" });
 const diffCounts = ref({ added: 0, removed: 0 });
 const failures = ref<Record<string, string>>({});
-const editing = ref<{ name: string; target: MemoryTarget } | null>(null);
+const editing = ref<{ name: string; target: MemoryTarget; canEdit: boolean } | null>(null);
+const drawerEditable = computed(
+  () => !!editing.value?.canEdit && editorRef.value?.canEdit !== false,
+);
 const reviewKey = ref<string | null>(null);
 const confirmDiscard = ref(false);
 const discardIds = ref<string[]>([]);
@@ -587,6 +602,7 @@ const memoryRows = computed<MemoryRow[]>(() => {
         writes: t(`aiMemory.${m.agent_memory_writes_effective}`),
         pending: m.pending_count,
         updated: m.rev ? m.updated_at : null,
+        canEdit: m.can_edit !== false,
       },
     ];
   });
@@ -632,7 +648,7 @@ const pendingRows = computed<PendingRow[]>(() =>
       id: g.key,
       name: memoryName(g.scope === "org" ? "org" : g.scope_key),
       change: changeSummary(g),
-      proposedBy: [...new Set(g.items.map((i) => authorLabel(i.updated_by)))].join(", "),
+      proposedBy: [...new Set(g.items.map((i) => authorLabel(i.updated_by, t)))].join(", "),
       when: Math.max(...g.items.map((i) => i.created_at)),
       flags: g.flags,
       reason: g.items.find((i) => i.reason)?.reason ?? "",
@@ -691,12 +707,13 @@ const memoryColumns: OTableColumnDef[] = [
   },
   { id: "actions", header: t("common.actions"), isAction: true, pinned: "right" },
 ];
+// Flags sit under Change and the time under the author, so every column fits the drawer.
 const pendingColumns: OTableColumnDef[] = [
   {
     id: "name",
     header: t("aiMemory.colMemory"),
     accessorKey: "name",
-    size: COL.name,
+    size: 130,
     meta: { align: "left" },
   },
   {
@@ -704,34 +721,21 @@ const pendingColumns: OTableColumnDef[] = [
     header: t("aiMemory.colChange"),
     accessorKey: "change",
     size: COL.description,
+    minSize: 220,
     meta: { align: "left", flex: true },
-  },
-  {
-    id: "proposedBy",
-    header: t("aiMemory.colProposedBy"),
-    accessorKey: "proposedBy",
-    size: COL.owner,
-    meta: { align: "left" },
-  },
-  {
-    id: "when",
-    header: t("aiMemory.colWhen"),
-    accessorKey: "when",
-    size: COL.updatedAt,
-    meta: { align: "left" },
-  },
-  {
-    id: "flags",
-    header: t("aiMemory.colFlags"),
-    accessorKey: "flags",
-    size: COL.type,
-    meta: { align: "left" },
   },
   {
     id: "reason",
     header: t("aiMemory.colReason"),
     accessorKey: "reason",
-    size: COL.description,
+    size: 220,
+    meta: { align: "left" },
+  },
+  {
+    id: "proposedBy",
+    header: t("aiMemory.colProposedBy"),
+    accessorKey: "when",
+    size: 150,
     meta: { align: "left" },
   },
   { id: "actions", header: t("common.actions"), isAction: true, pinned: "right" },
@@ -757,13 +761,14 @@ const pendingActions: OTableRowAction<PendingRow>[] = [
   },
 ];
 
-const openMemory = (row: MemoryRow) => (editing.value = { name: row.name, target: row.target });
+const openMemory = (row: MemoryRow) =>
+  (editing.value = { name: row.name, target: row.target, canEdit: row.canEdit });
 
 const memoryActions: OTableRowAction<MemoryRow>[] = [
   {
     id: "edit",
-    label: t("common.edit"),
-    icon: "edit",
+    label: (row) => (row.canEdit ? t("common.edit") : t("common.view")),
+    icon: (row) => (row.canEdit ? "edit" : "visibility"),
     onSelect: (row) => openMemory(row),
     dataTest: (row) => `ai-memory-${row.id}-edit`,
   },
@@ -795,20 +800,37 @@ const memoryActions: OTableRowAction<MemoryRow>[] = [
   },
 ];
 
-// `can_apply` on org memory is the caller's `ai_memory` write grant, which every admin control needs.
+// A 403 hides only that memory: a role may read pending edits without reading every memory.
+const readable = async <T,>(request: Promise<T>): Promise<T | null> => {
+  try {
+    return await request;
+  } catch (err: any) {
+    if (err?.response?.status === 403) return null;
+    throw err;
+  }
+};
+
+// `can_apply` is the caller's org-wide `ai_memory` write grant, so any readable memory carries it.
 const loadMemories = async () => {
   memoriesLoading.value = true;
   try {
-    const list = (await aiToolsets.list(org(), { kind: "mcp" })).data?.toolsets ?? [];
+    const [orgRes, listRes] = await Promise.all([
+      readable(aiMemory.get(org(), { scope: "org" })),
+      readable(aiToolsets.list(org(), { kind: "mcp" })),
+    ]);
+    const list: { id: string; name: string; kind: string }[] = listRes?.data?.toolsets ?? [];
     toolsets.value = list;
-    const keys = ["org", ...list.map((ts: { id: string }) => ts.id)];
     const results = await Promise.all(
-      keys.map((k) =>
-        aiMemory.get(org(), k === "org" ? { scope: "org" } : { scope: "toolset", toolsetId: k }),
-      ),
+      list.map((ts) => readable(aiMemory.get(org(), { scope: "toolset", toolsetId: ts.id }))),
     );
-    memories.value = Object.fromEntries(keys.map((k, i) => [k, results[i].data]));
-    isAdmin.value = !!results[0].data.can_apply;
+    const next: Record<string, Memory> = orgRes ? { org: orgRes.data } : {};
+    list.forEach((ts, i) => {
+      const res = results[i];
+      if (res) next[ts.id] = res.data;
+    });
+    memories.value = next;
+    hiddenCount.value = [orgRes, listRes, ...results].filter((r) => r === null).length;
+    isAdmin.value = Object.values(next).some((m) => m.can_apply);
     memoriesError.value = null;
     memoriesUpdatedAt.value = Date.now();
   } catch (err) {
@@ -855,6 +877,7 @@ const loadRevisions = async () => {
 const refresh = async () => {
   await Promise.all([loadMemories(), loadPending()]);
 };
+useShortcuts([{ id: "aiMemoryRefresh", handler: () => !isInputFocused() && void refresh() }]);
 
 const onEditorSaved = () => {
   editing.value = null;

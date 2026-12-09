@@ -55,14 +55,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </template>
   <template v-else>
     <AssistantIconButton
-      v-for="item in group"
+      v-for="item in others"
       :key="item.id"
       :label="item.label"
       :icon="item.newTab ? assistantGlyph.newTab : PLACE_ICONS[item.id]"
-      :pressed="item.checked"
-      :class="item.checked && PRESSED_CLASS"
       :data-test="`assistant-shell-place-${item.id}`"
-      @click="!item.checked && item.run()"
+      @click="item.run()"
     />
   </template>
 </template>
@@ -87,9 +85,6 @@ export interface AssistantModeButtonsProps {
   /** The dock this container is, for the modal check. */
   dockHost?: DockHostId;
 }
-
-// The current placement reads by its icon colour alone, so it never outweighs a hovered button.
-const PRESSED_CLASS = "text-accent!";
 
 const PLACE_ICONS: Record<PlaceId, IconName> = {
   sidebar: assistantGlyph.sidePanel,
@@ -122,8 +117,6 @@ const { places, freshFull } = useAssistantPlaces(() => ({
   sheet: props.sheet,
   dockHost: props.dockHost,
 }));
-// The menu never offers the container you are in, and a move that cannot run (window cap) is not drawn dead.
+// Neither form offers the container you are in, and a move that cannot run (window cap) is not drawn dead.
 const others = computed(() => places.value.filter((p) => !p.checked && !p.disabled));
-// The header group also shows where the chat is now, pressed, so the move reads as a choice.
-const group = computed(() => places.value.filter((p) => p.checked || !p.disabled));
 </script>

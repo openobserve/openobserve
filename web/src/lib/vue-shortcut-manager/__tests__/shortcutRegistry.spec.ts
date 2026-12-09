@@ -35,6 +35,7 @@ const OSS: ShortcutCapabilities = {
   rbacEnabled: false,
   aiEnabled: false,
   downtimesEnabled: false,
+  cipherKeysEnabled: false,
   assistantCanChat: false,
 };
 const ENTERPRISE: ShortcutCapabilities = {
@@ -47,6 +48,7 @@ const ENTERPRISE: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 const CLOUD: ShortcutCapabilities = {
@@ -59,6 +61,7 @@ const CLOUD: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
   assistantCanChat: true,
 };
 
@@ -230,6 +233,14 @@ describe("shortcut cheatsheet OSS gating", () => {
     expect(visiblePages(ENTERPRISE).has("shortcuts.pages.downtimes")).toBe(true);
   });
 
+  it("hides Cipher Keys on enterprise while cipher_keys_enabled is off, and on cloud always", () => {
+    expect(
+      visiblePages({ ...ENTERPRISE, cipherKeysEnabled: false }).has("shortcuts.pages.cipherKeys"),
+    ).toBe(false);
+    expect(visiblePages(ENTERPRISE).has("shortcuts.pages.cipherKeys")).toBe(true);
+    expect(visiblePages(CLOUD).has("shortcuts.pages.cipherKeys")).toBe(false);
+  });
+
   it("gates IAM Roles/Groups behind rbac_enabled on enterprise/cloud", () => {
     const entNoRbac: ShortcutCapabilities = { ...ENTERPRISE, rbacEnabled: false };
     const pages = visiblePages(entNoRbac);
@@ -388,8 +399,14 @@ describe("assistant entries", () => {
       allowInInput: true,
     });
     expect(getShortcutDef("assistantHistory")).toMatchObject({
-      keyForWindows: "ctrl+shift+h",
-      keyForMac: "meta+shift+h",
+      keyForWindows: "ctrl+shift+k",
+      keyForMac: "meta+shift+k",
+      scope: undefined,
+      allowInInput: true,
+    });
+    expect(getShortcutDef("assistantNewChat")).toMatchObject({
+      keyForWindows: "ctrl+shift+o",
+      keyForMac: "meta+shift+o",
       scope: undefined,
       allowInInput: true,
     });
@@ -407,7 +424,9 @@ describe("assistant entries", () => {
     for (const id of [
       "assistantComposerSend",
       "assistantComposerNewline",
+      "assistantComposerNewlineMod",
       "assistantComposerRecall",
+      "assistantComposerDictate",
     ])
       expect(getShortcutDef(id), id).toBeUndefined();
   });

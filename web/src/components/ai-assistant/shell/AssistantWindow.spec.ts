@@ -91,7 +91,9 @@ const vars = (wrapper: VueWrapper) => {
   return ["x", "y", "w", "h"].map((k) => Number(style.getPropertyValue(`--o-window-${k}`)));
 };
 
-const pointer = async (wrapper: VueWrapper, type: string, at: [number, number], target?: Element) =>
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+const firePointer = (wrapper: VueWrapper, type: string, at: [number, number], target?: Element) =>
   (target ?? dialog(wrapper).element).dispatchEvent(
     new PointerEvent(type, {
       bubbles: true,
@@ -101,6 +103,17 @@ const pointer = async (wrapper: VueWrapper, type: string, at: [number, number], 
       clientY: at[1],
     }),
   );
+
+// Moves are laid out once per frame, so a move settles on the next one.
+const pointer = async (
+  wrapper: VueWrapper,
+  type: string,
+  at: [number, number],
+  target?: Element,
+) => {
+  firePointer(wrapper, type, at, target);
+  if (type === "pointermove") await frame();
+};
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -200,6 +213,53 @@ describe("AssistantWindow", () => {
     expect(track).toHaveBeenCalledWith("ai_window_resized", {});
   });
 
+  it("lays out only the latest move of a frame and commits the last one on release", async () => {
+    const { wrapper, store, sid } = setup();
+    const [, , w] = vars(wrapper);
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    const edge = wrapper.get('[data-resize-edge="w"]').element;
+    firePointer(wrapper, "pointerdown", [500, 400], edge);
+    firePointer(wrapper, "pointermove", [484, 400]);
+    firePointer(wrapper, "pointermove", [468, 400]);
+    firePointer(wrapper, "pointermove", [452, 400]);
+    expect(raf).toHaveBeenCalledTimes(1);
+    await frame();
+    await nextTick();
+    expect(vars(wrapper)[2]).toBe(w + 3);
+    firePointer(wrapper, "pointermove", [436, 400]);
+    firePointer(wrapper, "pointerup", [436, 400]);
+    expect(store.windowOf(sid).geometry.wRem).toBe(w + 4);
+    raf.mockRestore();
+  });
+
+  it("holds the edge's cursor over the whole page while resizing, and drops it on release", async () => {
+    const { wrapper } = setup();
+    const cover = () => wrapper.find('[data-test="assistant-window-gesture-cover"]');
+    expect(cover().exists()).toBe(false);
+    const edge = wrapper.get('[data-resize-edge="nw"]').element;
+    await pointer(wrapper, "pointerdown", [500, 400], edge);
+    await nextTick();
+    expect(cover().classes()).toEqual(expect.arrayContaining(["fixed", "inset-0", "select-none"]));
+    expect(cover().classes()).toContain("cursor-nwse-resize");
+    await pointer(wrapper, "pointerup", [500, 400]);
+    await nextTick();
+    expect(cover().exists()).toBe(false);
+  });
+
+  it("drops an unfinished resize when the pointer capture is lost", async () => {
+    const { wrapper, store, sid } = setup();
+    const before = { ...store.windowOf(sid).geometry };
+    const start = vars(wrapper);
+    const edge = wrapper.get('[data-resize-edge="s"]').element;
+    await pointer(wrapper, "pointerdown", [500, 400], edge);
+    await pointer(wrapper, "pointermove", [500, 300]);
+    dialog(wrapper).element.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }));
+    await nextTick();
+    expect(vars(wrapper)).toEqual(start);
+    expect(store.windowOf(sid).geometry).toEqual(before);
+    expect(wrapper.find('[data-test="assistant-window-gesture-cover"]').exists()).toBe(false);
+  });
+
   it("raises on pointer down inside the transcript, not only on focus", async () => {
     const { wrapper, store, sid } = setup();
     const other = store.createSession({ origin: ORIGIN, detached: true });
@@ -207,6 +267,32 @@ describe("AssistantWindow", () => {
     expect(store.state.shell.lastFocusedContainer).toEqual({ window: other });
     await pointer(wrapper, "pointerdown", [800, 500], dialog(wrapper).element);
     expect(store.state.shell.lastFocusedContainer).toEqual({ window: sid });
+  });
+
+  it("opens clear of Home's Ask box controls instead of over them (#32)", async () => {
+    const first = setup();
+    await flushPromises();
+    const [x, y, w, h] = vars(first.wrapper);
+    first.wrapper.unmount();
+    // The Ask box's agent, mic and Send sit under the window's default spot.
+    const controls = { x: x + 4, y: y + 10, w: 8, h: 2.5 };
+    const box = document.createElement("div");
+    box.setAttribute("data-assistant-keep-clear", "");
+    const cluster = document.createElement("span");
+    cluster.setAttribute("data-composer-controls", "");
+    cluster.getBoundingClientRect = () =>
+      new DOMRect(controls.x * 16, controls.y * 16, controls.w * 16, controls.h * 16);
+    box.append(cluster);
+    document.body.append(box);
+    const { wrapper } = setup();
+    await flushPromises();
+    const [nx, ny] = vars(wrapper);
+    const overlaps =
+      nx < controls.x + controls.w &&
+      nx + w > controls.x &&
+      ny < controls.y + controls.h &&
+      ny + h > controls.y;
+    expect(overlaps).toBe(false);
   });
 
   it("keeps Open as on a default window's bar, which its borders leave 2 px under 24 rem", async () => {

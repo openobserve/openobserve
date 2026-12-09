@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import search from "./search";
+import config from "@/aws-exports";
 
 // Mock dependencies
 vi.mock("./http", () => ({
@@ -127,26 +128,10 @@ describe("Search Service", () => {
         is_ui_histogram: true,
       };
 
-      await search.search(params, "ui", false);
+      await search.search(params, "ui");
 
       expect(mockHttp.post).toHaveBeenCalledWith(
         "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_ui_histogram=true",
-        params.query,
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
-    it("should add is_multi_stream_search parameter when provided", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { query: { sql: "SELECT * FROM logs" } },
-        page_type: "logs",
-      };
-
-      await search.search(params, "ui", true);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_multi_stream_search=true",
         params.query,
         { transformResponse: [expect.any(Function)] },
       );
@@ -874,7 +859,37 @@ describe("Search Service", () => {
     });
   });
 
-  describe("delete_running_queries", () => {
+  describe("query manager cancel", () => {
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+
+    beforeEach(() => {
+      Object.assign(config, { isEnterprise: "true", isCloud: "false" });
+    });
+
+    afterEach(() => {
+      Object.assign(config, edition);
+    });
+
+    it("sends the cancel on a cloud-only build", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+
+      await search.delete_running_queries("test-org", ["trace1"]);
+
+      expect(mockHttp.put).toHaveBeenCalledWith("/api/test-org/query_manager/cancel", [
+        { trace_id: "trace1", org_id: "test-org" },
+      ]);
+    });
+
+    it("rejects without a request on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+
+      await expect(search.delete_running_queries("test-org", ["trace1"])).rejects.toThrow();
+      await expect(
+        search.cancel_running_queries("_meta", [{ trace_id: "trace1", org_id: "org-a" }]),
+      ).rejects.toThrow();
+      expect(mockHttp.put).not.toHaveBeenCalled();
+    });
+
     it("should delete running queries", async () => {
       const traceIDs = ["trace1", "trace2"];
 
@@ -885,9 +900,7 @@ describe("Search Service", () => {
         { trace_id: "trace2", org_id: "test-org" },
       ]);
     });
-  });
 
-  describe("cancel_running_queries", () => {
     it("should send each query with its org", async () => {
       const queries = [
         { trace_id: "trace1", org_id: "org-a" },

@@ -2,11 +2,11 @@
   <!-- ai button is only enabled when it is enteprise version and also ai is enabled from the BE -->
   <OButton
     v-if="config.isEnterprise == 'true' && store.state.zoConfig.ai_enabled"
-    variant="ghost"
+    variant="ai-subtle"
     size="icon-toolbar"
     @click.stop="sendToAiChat"
     data-test="o2-ai-context-add-btn"
-    :aria-label="t('menu.aiAssistant')"
+    :aria-label="label"
     :class="props.class"
     :style="props.style"
   >
@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { useI18nTyped } from "@/types/i18n";
+import type { I18nText } from "@/types/i18n";
 import { computed, type PropType } from "vue";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
@@ -23,10 +23,14 @@ import AssistantSpark, {
   type AssistantSparkSize,
 } from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-const { t } = useI18nTyped();
 //we can pass class to the button to make it customized
 //all of the props are optional
 const props = defineProps({
+  /** "Add <thing> to chat": the assistant's own name belongs to its header button, not to an add action. */
+  label: {
+    type: String as unknown as PropType<I18nText>,
+    required: true,
+  },
   class: {
     type: String,
     default: "",

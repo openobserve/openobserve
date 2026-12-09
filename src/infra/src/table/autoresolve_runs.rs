@@ -86,6 +86,7 @@ pub struct RunPatch {
     pub ended_at_us: Option<Option<i64>>,
     pub person_verdict: Option<Option<String>>,
     pub plan_history: Option<String>,
+    pub declined_by: Option<String>,
     pub updated_at_us: i64,
 }
 
@@ -114,6 +115,7 @@ impl RunPatch {
         let update = set(update, Column::Error, self.error);
         let update = set(update, Column::PersonVerdict, self.person_verdict);
         let update = set(update, Column::PlanHistory, self.plan_history);
+        let update = set(update, Column::DeclinedBy, self.declined_by);
         set(update, Column::EndedAtUs, self.ended_at_us)
     }
 }
@@ -198,6 +200,7 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         check_retried_at_us: Set(None),
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
+        declined_by: Set(None),
     }
     .insert(&txn)
     .await
@@ -301,6 +304,16 @@ pub async fn live_for_incident_with<C: ConnectionTrait>(
         .filter(Column::State.is_in(states))
         .one(conn)
         .await?)
+}
+
+/// The id of the run whose agent session is `session_id`.
+pub async fn id_for_session(org: &str, session_id: &str) -> Result<Option<String>, Error> {
+    let run = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::SessionId.eq(session_id))
+        .one(get_orm_client_rw().await)
+        .await?;
+    Ok(run.map(|r| r.id))
 }
 
 /// The incident's live run, else its newest run.
@@ -490,6 +503,9 @@ pub async fn create_tables_for_tests(
         .up(&SchemaManager::new(db))
         .await?;
     crate::table::migration::autoresolve_run_incident_migration_for_test()
+        .up(&SchemaManager::new(db))
+        .await?;
+    crate::table::migration::autoresolve_run_declined_by_migration_for_test()
         .up(&SchemaManager::new(db))
         .await
 }
@@ -823,6 +839,34 @@ mod tests {
                 .map(|m| m.id)
                 .collect();
             assert_eq!(ids, vec!["overdue".to_string()], "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn set_state_with_stores_who_declined() {
+        for (backend, db, schema) in backends().await {
+            insert_with(&db, new_run("r1")).await.unwrap();
+            let decline = RunPatch {
+                declined_by: Some("ada@acme.com".into()),
+                ended_at_us: Some(Some(NOW)),
+                updated_at_us: NOW,
+                ..Default::default()
+            };
+            let from = [RunState::Investigating];
+            assert!(
+                set_state_with(&db, "acme", "r1", &from, RunState::Declined, decline)
+                    .await
+                    .unwrap(),
+                "{backend}"
+            );
+            let row = Entity::find_by_id("r1").one(&db).await.unwrap().unwrap();
+            assert_eq!(
+                row.declined_by.as_deref(),
+                Some("ada@acme.com"),
+                "{backend}"
+            );
+            assert_eq!(row.ended_at_us, Some(NOW), "{backend}");
             drop_schema(schema).await;
         }
     }

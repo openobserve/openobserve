@@ -66,7 +66,9 @@ import { modesWithContent } from "@/utils/alerts/alertCondition";
 import {
   validateInputs as validateInputsUtil,
   validateSqlQuery as validateSqlQueryUtil,
+  runSqlQueryValidation,
   saveAlertJson as saveAlertJsonUtil,
+  type AlertFormData,
   type ValidationContext,
   type JsonValidationContext,
 } from "@/utils/alerts/alertValidation";
@@ -76,6 +78,9 @@ import {
   getAlertPayload as getAlertPayloadUtil,
   prepareAndSaveAlert as prepareAndSaveAlertUtil,
   stripFormExtras,
+  editVersionOf,
+  isEditConflict,
+  versionAfterSave,
   type PayloadContext,
   type PayloadFormData,
   type SaveAlertContext,
@@ -122,6 +127,7 @@ import {
   type ForecastAlert,
 } from "@/utils/alerts/forecastAlert";
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
@@ -218,6 +224,8 @@ export const defaultAlertValue: any = () => {
     // Off by default: a recovery is a new outbound message class, so it is opted into.
     notify_on_recovery: false,
     recovery_destinations: [],
+    // Empty = warning-level sends use `destinations`, same as every other level.
+    warning_destinations: [],
     // Seconds the condition must stay clear before recovering. 0 = immediately.
     keep_firing_for: 0,
     // Off by default: on, a still-firing alert sends nothing until its state changes.
@@ -230,6 +238,8 @@ export const defaultAlertValue: any = () => {
     // Empty means "route from the identity dimensions"; the payload layer
     // drops the key so alerts that never set a team serialize unchanged.
     oncall_team: "",
+    // Empty means no runbook; the payload layer drops the key.
+    runbook_url: "",
   };
 };
 
@@ -539,6 +549,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // ── Core State ──────────────────────────────────────────────────────────
 
   const beingUpdated = ref(false);
+  /** The `If-Match` for this edit, kept out of the form so neither save path can lose or change it. */
+  const editVersion = ref<string | null>(null);
   const addAlertForm: any = ref(null);
   const disableColor: any = ref("");
 
@@ -888,6 +900,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       (Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value) ||
         "default",
     );
+  useActiveFolderContext("alerts", currentFolder);
   /** The org and folder a save writes to, read once when the save starts. */
   const saveTargetNow = (): SaveTarget => ({
     org: store.state.selectedOrganization.identifier,
@@ -1433,8 +1446,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       const source = cloneDeep(form.state.values) as any;
       const contextAttributes = Object.fromEntries(
         (Array.isArray(source.context_attributes) ? source.context_attributes : [])
-          .filter((attribute: any) => attribute.key?.trim() && attribute.value?.trim())
-          .map((attribute: any) => [attribute.key, attribute.value]),
+          .filter((attribute: any) => attribute.key?.trim())
+          .map((attribute: any) => [attribute.key, attribute.value ?? ""]),
       );
       return {
         ...(source.id ? { id: source.id } : {}),
@@ -1496,6 +1509,19 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     };
     return validateSqlQueryUtil(formData.value, validationContext);
   };
+
+  // Save path: no debounce, and the form's current SQL, not the read-view's.
+  const validateSqlQueryNow = () =>
+    runSqlQueryValidation(form.state.values as unknown as AlertFormData, {
+      store,
+      t,
+      validateSqlQueryPromise,
+      sqlQueryErrorMsg,
+      sqlErrorRanges,
+      vrlFunctionError,
+      buildQueryPayload,
+      getParser,
+    });
 
   const validateConditionsAgainstUDS = () => {
     if (formData.value.is_real_time === "composite") {
@@ -1862,6 +1888,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     setF("recovery_destinations", destinations);
   };
 
+  const updateWarningDestinations = (destinations: any[]) => {
+    setF("warning_destinations", destinations);
+  };
+
   const updateWorkflows = (workflows: any[]) => {
     setF("workflows", workflows);
   };
@@ -1927,7 +1957,32 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // ── Error Handling ──────────────────────────────────────────────────────
 
   const HTTP_FORBIDDEN = 403;
+
+  // The host drops its local draft here, or the reopened editor would offer the stale edits back.
+  let beforeConflictReload = () => {};
+  const onBeforeConflictReload = (run: () => void) => {
+    beforeConflictReload = run;
+  };
+  /** Reopens the editor from its URL, so every step component starts from the stored alert. */
+  const reloadEditedAlert = () => {
+    beforeConflictReload();
+    window.location.reload();
+  };
+
   const handleAlertError = (err: any) => {
+    if (isEditConflict(err)) {
+      toast({
+        variant: "error",
+        message: t("alerts.messages.editConflict"),
+        timeout: 0,
+        action: {
+          label: t("alerts.messages.reloadAlert"),
+          handler: reloadEditedAlert,
+          dataTest: "alert-edit-conflict-reload-btn",
+        },
+      });
+      return;
+    }
     if (err.response?.status !== HTTP_FORBIDDEN) {
       toast({
         variant: "error",
@@ -1943,7 +1998,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
    *  formData had none of them, so strip them to show the alert resource the
    *  user actually edits (Rule ④). cloneDeep first — formData is a readonly
    *  read-view and stripFormExtras mutates. */
-  const jsonEditorData = computed(() => stripFormExtras(cloneDeep(formData.value)));
+  const jsonEditorData = computed(() => {
+    const data = stripFormExtras(cloneDeep(formData.value));
+    // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
+    data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
+    return data;
+  });
 
   const saveAlertJson = async (json: any) => {
     // Unparseable JSON falls through to the shared validation, which reports it.
@@ -1970,6 +2030,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         value: Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value,
       },
       handleAlertError,
+      editVersion,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
@@ -1998,7 +2059,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       props,
       validationErrors,
       showJsonEditorDialog,
-      resetForm,
+      // The form holds the pending period in minutes; the JSON holds seconds.
+      (obj: any) =>
+        resetForm({ ...obj, pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60 }),
       jsonValidationContext,
     );
   };
@@ -2519,6 +2582,20 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // reactive read-view and can lag by a tick after a just-written setF).
   const onSubmit = async () => {
     const target = saveTargetNow();
+    const savedSql = (): string | null => {
+      const values = form.state.values as unknown as AlertFormData;
+      const sql = String(values.query_condition?.sql ?? "");
+      return values.is_real_time == "false" && values.query_condition?.type == "sql" && sql.trim()
+        ? sql
+        : null;
+    };
+    // A click on Save can beat the blur-debounced check, and the SQL can change while
+    // its check is in flight, so validate until the checked text is the text saved.
+    let checkedSql: string | null = null;
+    for (let sql = savedSql(); sql !== null && sql !== checkedSql; sql = savedSql()) {
+      checkedSql = sql;
+      await validateSqlQueryNow().catch(() => {});
+    }
     if (!runImperativeQueryChecks()) return false;
 
     if (
@@ -2636,17 +2713,18 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     }
 
     if (beingUpdated.value) {
-      payload.folder_id = router.currentRoute.value.query.folder || "default";
       callAlert = alertsService.update_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
+        editVersion.value,
       );
       // Hold the settled promise so onSubmit (and therefore the form's
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
         .then((res: { data: any }) => {
+          editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
           resetForm(defaultAlertValue());
           emit("update:list", activeFolderId.value);
@@ -2780,6 +2858,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // a composite carries `alert_type` but not `is_real_time`. Re-derive the
       // composite flag so the composite form (not the scheduled form) renders.
       if (data.alert_type === "composite") data.is_real_time = "composite";
+      // An edit link without ?folder= saves, and returns, to the alert's own folder, not "default".
+      // The composite GET names it `folderId`.
+      const ownFolder = data.folder_id || data.folderId;
+      if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
       // Guard the enterprise workflows link: the edited alert is expected to
       // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
       // partially-populated row is ever passed, default it so an edit-save can't
@@ -2789,15 +2871,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // Same guard: the full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
+      if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
       // BE stores seconds; the form field displays minutes (mirrors the
       // frequency field's display unit). Falls back to 0 for any alert type
       // where the field is absent from the GET response (older cached
-      // response shape, etc.) rather than showing NaN.
-      const pendingMinutes = (Number(data.pending_period_sec) || 0) / 60;
-      data.pending_period_sec =
-        data.query_condition?.type === "promql" && data.query_condition.promql_rule_mode
-          ? pendingMinutes
-          : Math.round(pendingMinutes);
+      // response shape, etc.) rather than showing NaN. Not rounded: 90 s is 1.5 min.
+      data.pending_period_sec = (Number(data.pending_period_sec) || 0) / 60;
       isAggregationEnabled.value = !!data.query_condition?.aggregation;
       // The saved type is the user's earlier answer; ask again only on a switch.
       confirmedSaveMode.value = data.query_condition?.type ?? null;
@@ -2842,6 +2921,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     }
 
     data.is_real_time = data.is_real_time.toString();
+    editVersion.value = beingUpdated.value ? editVersionOf(data) : null;
+    delete data.version;
 
     // Convert context_attributes from object to array format
     if (
@@ -3381,6 +3462,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
     // Core state
     beingUpdated,
+    editVersion,
+    onBeforeConflictReload,
     addAlertForm,
     disableColor,
     formData,
@@ -3533,6 +3616,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     refreshTemplates,
     updateDestinations,
     updateRecoveryDestinations,
+    updateWarningDestinations,
     updateWorkflows,
     updateTab,
     handleGoToSqlEditor,

@@ -77,24 +77,38 @@ pub async fn save_org_domain_mapping(org_id: &str, domain: &str) -> Result<(), a
         domain: domain.to_owned(),
         state: OwnershipState::Pending,
     };
-    infra::table::org_domain_ownership::save_org_domain_mapping(record, false).await
+    let keys = [db::sso_lock::LockKey::Domain(domain)];
+    let saved = infra::table::org_domain_ownership::save_org_domain_mapping(record, false);
+    db::sso_lock::serialized(
+        &keys,
+        db::sso_outbox::owner_write(org_id, domain, false, saved),
+    )
+    .await
 }
 
 pub async fn delete_linked_domain(record: Model) -> Result<(), anyhow::Error> {
-    infra::table::org_domain_ownership::delete_linked_domain(&record.org_id, &record.domain)
-        .await?;
-    // only sync cache for domain which is verified
-    // non verified domain is not going to be in cache
-    if record.verification_state == OwnershipState::Verified as i32 {
-        let mut lock = CACHE.write().await;
-        let cached = lock.get(&record.domain);
-        if cached.is_some_and(|v| v == &record.org_id) {
-            lock.remove(&record.domain);
+    let keys = [db::sso_lock::LockKey::Domain(&record.domain)];
+    db::sso_lock::serialized(&keys, async {
+        db::sso_lock::fence().await?;
+        let deleted = infra::table::org_domain_ownership::delete_linked_domain(
+            &record.org_id,
+            &record.domain,
+        );
+        db::sso_outbox::owner_write(&record.org_id, &record.domain, true, deleted).await?;
+        // only sync cache for domain which is verified
+        // non verified domain is not going to be in cache
+        if record.verification_state == OwnershipState::Verified as i32 {
+            let mut lock = CACHE.write().await;
+            let cached = lock.get(&record.domain);
+            if cached.is_some_and(|v| v == &record.org_id) {
+                lock.remove(&record.domain);
+            }
+            drop(lock);
+            emit_sync_event(&record.org_id, &record.domain).await;
         }
-        drop(lock);
-        emit_sync_event(&record.org_id, &record.domain).await;
-    }
-    Ok(())
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
 }
 
 pub async fn get_domain_org_record(
@@ -129,31 +143,95 @@ pub async fn verify(mut record: Model) -> Result<Model, anyhow::Error> {
     record.verification_failure_reason = res.verification_failure_reason;
     record.verified_at = res.verified_at;
 
-    infra::table::org_domain_ownership::save_domain_org_record(record.clone()).await?;
+    db::sso_lock::fence().await?;
+    let saved = infra::table::org_domain_ownership::save_domain_org_record(record.clone());
+    db::sso_outbox::owner_write(&record.org_id, &record.domain, false, saved).await?;
 
     Ok(record)
 }
 
 pub async fn verify_domain_now(org_id: &str, domain: &str) -> Result<Model, anyhow::Error> {
-    let record = infra::table::org_domain_ownership::get_domain_org_record(org_id, domain).await?;
-    let Some(record) = record else {
-        return Err(anyhow::anyhow!(
-            "no mapping for domain {domain} found for org {org_id}"
-        ));
-    };
-    if record.meta_mapped {
-        return Ok(record);
-    }
-    let updated_record = verify(record).await?;
-    if updated_record.verification_state == OwnershipState::Verified as i32 {
-        let mut lock = CACHE.write().await;
-        lock.insert(domain.to_owned(), org_id.to_owned());
-    }
-    emit_sync_event(org_id, domain).await;
-    Ok(updated_record)
+    let keys = [db::sso_lock::LockKey::Domain(domain)];
+    db::sso_lock::serialized(&keys, async {
+        let record =
+            infra::table::org_domain_ownership::get_domain_org_record(org_id, domain).await?;
+        let Some(record) = record else {
+            return Err(anyhow::anyhow!(
+                "no mapping for domain {domain} found for org {org_id}"
+            ));
+        };
+        if record.meta_mapped {
+            return Ok(record);
+        }
+        let updated_record = verify(record).await?;
+        if updated_record.verification_state == OwnershipState::Verified as i32 {
+            let mut lock = CACHE.write().await;
+            lock.insert(domain.to_owned(), org_id.to_owned());
+        }
+        emit_sync_event(org_id, domain).await;
+        Ok::<_, anyhow::Error>(updated_record)
+    })
+    .await
 }
 
-pub async fn update_state(org_id: &str, domain: &str, new_state: i32) -> Result<(), anyhow::Error> {
+/// The re-check job's verify, under the domain's lock like every other writer of its authority.
+pub async fn reverify(record: Model) -> Result<Model, anyhow::Error> {
+    let domain = record.domain.clone();
+    let keys = [db::sso_lock::LockKey::Domain(&domain)];
+    db::sso_lock::serialized(&keys, async {
+        let before = record.verification_state;
+        let updated = verify(record).await?;
+        if updated.verification_state != before {
+            cache_state(&updated.org_id, &updated.domain, updated.verification_state).await;
+        }
+        Ok::<_, anyhow::Error>(updated)
+    })
+    .await
+}
+
+pub async fn get_domains_for_org(org_id: &str) -> Result<Vec<Model>, anyhow::Error> {
+    let records = infra::table::org_domain_ownership::get_domains_for_org(org_id).await?;
+    Ok(records)
+}
+
+pub async fn link_from_meta(org_id: &str, domain: &str) -> Result<(), anyhow::Error> {
+    let keys = [db::sso_lock::LockKey::Domain(domain)];
+    db::sso_lock::serialized(&keys, async {
+        let domains = get_domains_for_org(org_id).await?;
+        let mapped = domains
+            .into_iter()
+            .filter(|v| v.domain == domain)
+            .next()
+            .is_some();
+        db::sso_lock::fence().await?;
+        let linked = async {
+            if mapped {
+                infra::table::org_domain_ownership::mark_meta_mapped(org_id, domain).await
+            } else {
+                let record = OwnershipRecord {
+                    org_id: org_id.to_owned(),
+                    domain: domain.to_owned(),
+                    state: OwnershipState::Verified,
+                };
+                infra::table::org_domain_ownership::save_org_domain_mapping(record, true).await
+            }
+        };
+        db::sso_outbox::owner_write(org_id, domain, false, linked).await?;
+        emit_sync_event(org_id, domain).await;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+}
+
+pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
+    let domains = infra::table::org_domain_ownership::get_domains_for_org(org_id).await?;
+    for domain in domains {
+        delete_linked_domain(domain).await?;
+    }
+    Ok(())
+}
+
+async fn cache_state(org_id: &str, domain: &str, new_state: i32) {
     let mut lock = CACHE.write().await;
     let existing = lock.get(domain);
     if new_state == OwnershipState::Verified as i32 {
@@ -163,41 +241,6 @@ pub async fn update_state(org_id: &str, domain: &str, new_state: i32) -> Result<
     }
     drop(lock);
     emit_sync_event(org_id, domain).await;
-    Ok(())
-}
-
-pub async fn get_domains_for_org(org_id: &str) -> Result<Vec<Model>, anyhow::Error> {
-    let records = infra::table::org_domain_ownership::get_domains_for_org(org_id).await?;
-    Ok(records)
-}
-
-pub async fn link_from_meta(org_id: &str, domain: &str) -> Result<(), anyhow::Error> {
-    let domains = get_domains_for_org(org_id).await?;
-    let mapped = domains
-        .into_iter()
-        .filter(|v| v.domain == domain)
-        .next()
-        .is_some();
-    if mapped {
-        infra::table::org_domain_ownership::mark_meta_mapped(org_id, domain).await?;
-    } else {
-        let record = OwnershipRecord {
-            org_id: org_id.to_owned(),
-            domain: domain.to_owned(),
-            state: OwnershipState::Verified,
-        };
-        infra::table::org_domain_ownership::save_org_domain_mapping(record, true).await?;
-    }
-    emit_sync_event(org_id, domain).await;
-    Ok(())
-}
-
-pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
-    let domains = infra::table::org_domain_ownership::get_domains_for_org(org_id).await?;
-    for domain in domains {
-        delete_linked_domain(domain).await?;
-    }
-    Ok(())
 }
 
 async fn emit_sync_event(org_id: &str, domain: &str) {
@@ -245,7 +288,7 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                 continue;
             };
             log::info!("received sync event for org domain ownership for org {org}");
-            let record = match infra::table::org_domain_ownership::get_domain_org_record(
+            let record = match infra::table::org_domain_ownership::get_domain_org_record_primary(
                 org, domain,
             )
             .await

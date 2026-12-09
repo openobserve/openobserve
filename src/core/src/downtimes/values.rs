@@ -850,9 +850,11 @@ mod tests {
                     stream_type: StreamType::Logs,
                     filters: HashMap::new(),
                     dropped_dimensions: vec![],
+                    not_applied: vec![],
                     filter_spellings: HashMap::new(),
                     filter_aliases: HashMap::new(),
                     has_data: None,
+                    alerts: vec![],
                 }]),
                 ..Default::default()
             },
@@ -878,6 +880,7 @@ mod tests {
                 group: None,
                 fields: vec!["service".to_string(), "service_name".to_string()],
                 is_workload_type: false,
+                is_location: false,
             },
             FieldAlias {
                 id: "host".to_string(),
@@ -885,6 +888,7 @@ mod tests {
                 group: None,
                 fields: vec!["host".to_string(), "hostname".to_string()],
                 is_workload_type: false,
+                is_location: false,
             },
         ]
     }

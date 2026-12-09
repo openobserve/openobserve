@@ -14,18 +14,23 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use config::{get_config, meta::meta_store::MetaStore};
 use hashbrown::HashMap;
-use sea_orm::{DatabaseConnection, SqlxPostgresConnector, SqlxSqliteConnector};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, SqlxPostgresConnector,
+    SqlxSqliteConnector, Statement, Value,
+};
 use tokio::sync::{OnceCell, mpsc};
 
 use crate::errors::{DbError, Error, Result};
@@ -181,6 +186,49 @@ pub async fn delete_from_db_coordinator(
         .await
 }
 
+/// Sends each key, then sends the failed ones again up to `resends` times, backing off between
+/// rounds; the error names how many never went out.
+pub async fn send_until_delivered<F, Fut>(
+    mut pending: Vec<String>,
+    resends: u32,
+    send: F,
+) -> std::result::Result<(), anyhow::Error>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = std::result::Result<(), anyhow::Error>>,
+{
+    let mut last_error = None;
+    for round in 0..=resends {
+        if round > 0 {
+            tokio::time::sleep(Duration::from_millis(50 << round)).await;
+        }
+        let mut failed = Vec::new();
+        for key in pending {
+            if let Err(e) = send(key.clone()).await {
+                last_error = Some(e);
+                failed.push(key);
+            }
+        }
+        pending = failed;
+        if pending.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(anyhow::anyhow!(
+        "{} eviction event(s) failed: {}",
+        pending.len(),
+        last_error.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+/// Deletes the locks and gate state the removed secret store left in the coordinator.
+pub async fn remove_old_secret_store_keys() -> Result<()> {
+    get_coordinator()
+        .await
+        .delete_if_exists("/secret_store/", true, false)
+        .await
+}
+
 async fn init_super_cluster() -> Box<dyn Db> {
     if get_config().common.local_mode {
         panic!("super cluster is not supported in local mode");
@@ -208,6 +256,11 @@ pub trait Db: Sync + Send + 'static {
     async fn stats(&self) -> Result<Stats>;
     async fn get(&self, key: &str) -> Result<Bytes>;
 
+    /// `get` from the primary, for a read that must see a write a lagging replica may not have.
+    async fn get_primary(&self, key: &str) -> Result<Bytes> {
+        self.get(key).await
+    }
+
     /// Like `get`, but returns `None` when `key` is missing. Prefer it for
     /// exact-key lookups expected to miss: `get` falls back to a prefix scan,
     /// which on NATS costs a full bucket listing per miss.
@@ -225,6 +278,12 @@ pub trait Db: Sync + Send + 'static {
             let revision = value_revision(&value);
             (value, revision)
         }))
+    }
+
+    /// `get_with_revision` from the primary, for a cache refresh that must see the write it
+    /// follows.
+    async fn get_with_revision_primary(&self, key: &str) -> Result<Option<(Bytes, u64)>> {
+        self.get_with_revision(key).await
     }
 
     /// Writes `value` only while `key` still holds `revision` (`None`: only while missing).
@@ -250,6 +309,13 @@ pub trait Db: Sync + Send + 'static {
         )
         .await?;
         Ok(applied.load(Ordering::Acquire))
+    }
+
+    /// Deletes `key` only while it still holds `revision`; false when it changed or is gone.
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        Err(Error::Message(format!(
+            "conditional delete of {key} at {revision} is not supported"
+        )))
     }
 
     async fn put(
@@ -283,6 +349,11 @@ pub trait Db: Sync + Send + 'static {
     }
 
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>>;
+
+    /// `list` from the primary, for a reload that must not cache a state a replica lags behind.
+    async fn list_primary(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
+        self.list(prefix).await
+    }
     async fn list_keys(&self, prefix: &str) -> Result<Vec<String>>;
     async fn list_values(&self, prefix: &str) -> Result<Vec<Bytes>>;
     async fn list_values_by_start_dt(
@@ -353,7 +424,63 @@ pub fn build_key(module: &str, key1: &str, key2: &str, start_dt: i64) -> String 
     }
 }
 
-fn value_revision(value: &[u8]) -> u64 {
+/// `get_for_update` on a caller's open transaction, with its lock, row choice and encoding, so the
+/// write commits or rolls back with it; only for keys nothing watches.
+pub async fn update_on<C: ConnectionTrait>(
+    conn: &C,
+    key: &str,
+    decide: impl FnOnce(Option<&[u8]>) -> Bytes,
+) -> std::result::Result<(), DbErr> {
+    let backend = conn.get_database_backend();
+    let (module, key1, key2) = parse_key(key);
+    // SQLite has one write connection, which this transaction already holds
+    let lock = if backend == DbBackend::Postgres {
+        let lock_id = Value::from(postgres::get_for_update_lock_id(key));
+        let sql = "SELECT pg_advisory_xact_lock($1)";
+        conn.execute(Statement::from_sql_and_values(backend, sql, [lock_id]))
+            .await?;
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let select = format!(
+        "SELECT id, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 ORDER BY start_dt DESC, id DESC{lock};"
+    );
+    let names = [&module, &key1, &key2].map(|name| Value::from(name.as_str()));
+    let row = conn
+        .query_one(Statement::from_sql_and_values(backend, select, names))
+        .await?;
+    let current = match row {
+        Some(row) => Some((
+            row.try_get::<i64>("", "id")?,
+            row.try_get::<String>("", "value")?,
+        )),
+        None => None,
+    };
+    let value = decide(current.as_ref().map(|(_, value)| value.as_bytes()));
+    let value = Value::from(String::from_utf8(value.to_vec()).unwrap_or_default());
+    let write = match current {
+        Some((id, _)) => Statement::from_sql_and_values(
+            backend,
+            "UPDATE meta SET value = $1 WHERE id = $2;",
+            [value, Value::from(id)],
+        ),
+        None => Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, 0, $4);",
+            [
+                Value::from(module),
+                Value::from(key1),
+                Value::from(key2),
+                value,
+            ],
+        ),
+    };
+    conn.execute(write).await?;
+    Ok(())
+}
+
+pub(crate) fn value_revision(value: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()

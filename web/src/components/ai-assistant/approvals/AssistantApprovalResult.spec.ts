@@ -57,6 +57,8 @@ const routes = [
   { path: "/dashboards/view", name: "viewDashboard", component: { render: () => null } },
   { path: "/alerts", name: "alertList", component: { render: () => null } },
   { path: "/alerts/:alert_id", name: "alertDetail", component: { render: () => null } },
+  { path: "/metrics", name: "metrics", component: { render: () => null } },
+  { path: "/pipelines/edit", name: "pipelineEditor", component: { render: () => null } },
 ];
 
 function mountRecord(
@@ -91,6 +93,7 @@ function mountRecord(
     undo: vi.fn(async () => ({ ok: true }) as const),
     gated: () => over.gated === true,
   };
+  const router = fakeRouter(routes);
   const wrapper = mount(AssistantApprovalResult, {
     props: {
       block: over.blocks ? over.blocks[over.blocks.length - 1] : block,
@@ -99,7 +102,7 @@ function mountRecord(
       turn: evidence.turn({ outcome: over.live ? "live" : "done" }),
     },
     global: {
-      plugins: [fakeRouter(routes)],
+      plugins: [router],
       provide: {
         ...evidence.provide,
         [assistantApprovalsHostKey as symbol]: host,
@@ -110,7 +113,7 @@ function mountRecord(
     },
     ...(over.focusComposer && { attachTo: document.body }),
   });
-  return { wrapper, host, evidence };
+  return { wrapper, host, evidence, router };
 }
 
 const line = (wrapper: ReturnType<typeof mountRecord>["wrapper"]) =>
@@ -404,6 +407,151 @@ describe("AssistantApprovalResult", () => {
     expect(made({}).exists()).toBe(false);
   });
 
+  it("reads a finished create as one row: the name truncates, Open and Undo are a pair", async () => {
+    const create = approvalOf({
+      type: "confirmation_required",
+      id: "c9",
+      tool: "CreateDashboard",
+      kind: "create",
+      targets: [{ type: "dashboard", name: "CreateDashboard" }],
+      args: { request_body: { title: "Home overview" } },
+    });
+    const { wrapper, evidence } = mountRecord(
+      {
+        outcome: { state: "done", at: 1 },
+        result: {
+          status: "done",
+          items: [{ id: "d1", type: "dashboard", name: "Home overview", status: "done" }],
+          resolvedBy: "ada@example.com",
+          resolvedAt: 1,
+        },
+      },
+      { blocks: [{ type: "approval", approval: create }] },
+    );
+    evidence.store.state.sessions[evidence.sid]!.ledger.push({
+      id: "led-1",
+      approvalId: "c9",
+      turnId: "t1",
+      tool: "CreateDashboard",
+      op: "create" as const,
+      resource: { type: "dashboard", name: "Home overview" },
+      status: "done" as const,
+      undoable: true,
+      at: 1,
+    });
+    await nextTick();
+    const title = wrapper.get('[data-test="assistant-approval-result-line"]');
+    expect(title.text()).toBe("Created dashboard Home overview");
+    expect(title.classes()).toContain("truncate");
+    const actions = wrapper.get('[data-test="assistant-approval-result-actions"]');
+    expect(actions.find('[data-test="assistant-approval-result-open"]').exists()).toBe(true);
+    expect(actions.find('[data-test="assistant-approval-result-undo-led-1"]').exists()).toBe(true);
+    expect(wrapper.get("[data-approval-line]").element.contains(actions.element)).toBe(true);
+  });
+
+  it("after Undo of a created dashboard says Undone and offers no Open for what is gone", async () => {
+    const create = approvalOf({
+      type: "confirmation_required",
+      id: "c9",
+      tool: "CreateDashboard",
+      kind: "create",
+      targets: [{ type: "dashboard", name: "CreateDashboard" }],
+      args: { request_body: { title: "Home overview" } },
+    });
+    const { wrapper, evidence, host } = mountRecord(
+      {
+        outcome: { state: "done", at: 1 },
+        result: {
+          status: "done",
+          items: [{ id: "d1", type: "dashboard", name: "Home overview", status: "done" }],
+          resolvedBy: "ada@example.com",
+          resolvedAt: 1,
+        },
+      },
+      { blocks: [{ type: "approval", approval: create }] },
+    );
+    const session = evidence.store.state.sessions[evidence.sid]!;
+    session.ledger.push({
+      id: "led-1",
+      approvalId: "c9",
+      turnId: "t1",
+      tool: "CreateDashboard",
+      op: "create" as const,
+      resource: { type: "dashboard", id: "d1", name: "Home overview" },
+      status: "done" as const,
+      undoable: true,
+      at: 1,
+    });
+    vi.mocked(host.undo).mockImplementation(async () => {
+      session.ledger = session.ledger.map((entry) => ({ ...entry, status: "undone" as const }));
+      return { ok: true };
+    });
+    await nextTick();
+    const glyph = () =>
+      wrapper.getComponent('[data-test="assistant-approval-result-glyph"]').props("name");
+    expect(glyph()).toBe("check");
+    expect(wrapper.find('[data-test="assistant-approval-result-open"]').exists()).toBe(true);
+
+    await wrapper.get('[data-test="assistant-approval-result-undo-led-1"]').trigger("click");
+    await flushPromises();
+
+    expect(host.undo).toHaveBeenCalledWith(evidence.sid, "led-1");
+    expect(wrapper.find('[data-test="assistant-approval-result-open"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-approval-result-undo-restored-led-1"]').text()).toBe(
+      "Undone",
+    );
+    expect(wrapper.text()).not.toContain("Restored");
+    expect(glyph()).toBe("undo");
+    expect(evidence.host.announce).toHaveBeenCalledWith(
+      evidence.sid,
+      "Undone · Home overview deleted",
+    );
+  });
+
+  it("opens what a card made in this tab, on its own route with its folder, never in a new one", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const made = (type: string, id: string, args: Record<string, unknown>) => {
+      const create = approvalOf({
+        type: "confirmation_required",
+        id: "c9",
+        tool: type === "alert" ? "CreateAlert" : "CreateDashboard",
+        kind: "create",
+        targets: [{ type, name: "made" }],
+        args,
+      });
+      return mountRecord(
+        {
+          outcome: { state: "done", at: 1 },
+          result: {
+            status: "done",
+            items: [{ id, type, name: "made", status: "done" }],
+            resolvedBy: "ada@example.com",
+            resolvedAt: 1,
+          },
+        },
+        { blocks: [{ type: "approval", approval: create }] },
+      );
+    };
+    const dash = made("dashboard", "d1", { folder_id: "f7", request_body: { title: "made" } });
+    const push = vi.spyOn(dash.router, "push");
+    const link = dash.wrapper.get('[data-test="assistant-approval-result-open"]');
+    expect(link.attributes("target")).toBeUndefined();
+    await link.trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      name: "viewDashboard",
+      query: { dashboard: "d1", folder: "f7", org_identifier: "default" },
+    });
+    const alert = made("alert", "a7", { request_body: { name: "made" } });
+    const pushAlert = vi.spyOn(alert.router, "push");
+    await alert.wrapper.get('[data-test="assistant-approval-result-open"]').trigger("click");
+    expect(pushAlert).toHaveBeenCalledWith({
+      name: "alertDetail",
+      params: { alert_id: "a7" },
+      query: { folder: "default", org_identifier: "default" },
+    });
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("points a create saved without an id or link at its list, never a dead Open (TA2-05)", () => {
     const create = approvalOf({
       type: "confirmation_required",
@@ -481,6 +629,110 @@ describe("AssistantApprovalResult", () => {
     ).toContain("d1");
   });
 
+  describe("a created panel's label", () => {
+    const DASHBOARD_ID = "7533906963743113216";
+    const panelLine = (body: Record<string, unknown>, name: string) => {
+      const panel = approvalOf({
+        type: "confirmation_required",
+        id: "c9",
+        tool: "AddPanel",
+        kind: "create",
+        targets: [{ type: "panel", name, id: DASHBOARD_ID }],
+        args: { dashboard_id: DASHBOARD_ID, request_body: body },
+      });
+      const { wrapper } = mountRecord(
+        {
+          outcome: { state: "done", at: 1 },
+          result: {
+            status: "done",
+            items: [{ id: DASHBOARD_ID, type: "panel", name: DASHBOARD_ID, status: "done" }],
+            resolvedBy: "ada@example.com",
+            resolvedAt: 1,
+          },
+        },
+        { blocks: [{ type: "approval", approval: panel }] },
+      );
+      return {
+        text: wrapper.get('[data-test="assistant-approval-result-line"]').text(),
+        href: wrapper.get('[data-test="assistant-approval-result-open"]').attributes("href"),
+      };
+    };
+
+    it("names the panel by its title, and opens its dashboard on its tab", () => {
+      const out = panelLine({ tabId: "t1", panel: { title: "Total Error Logs" } }, DASHBOARD_ID);
+      expect(out.text).toMatch(/^Created panel Total Error Logs/);
+      expect(out.text).not.toContain(DASHBOARD_ID);
+      expect(out.href).toContain("tab=t1");
+    });
+
+    it("says only Created panel when the request has no title, never the id", () => {
+      const out = panelLine({}, DASHBOARD_ID);
+      expect(out.text).toMatch(/^Created panel(?! \d)/);
+      expect(out.text).not.toContain(DASHBOARD_ID);
+    });
+  });
+
+  describe("a failed write row", () => {
+    const ID = "7533906963743113216";
+    const failedRow = (title: string | null, withCard = true) => {
+      const panel = approvalOf({
+        type: "confirmation_required",
+        id: "c9",
+        tool: "AddPanel",
+        kind: "create",
+        targets: [{ type: "panel", name: ID, id: ID }],
+        args: { dashboard_id: ID, request_body: title ? { panel: { title } } : {} },
+      });
+      const { wrapper } = mountRecord(
+        {
+          outcome: { state: "failed", at: 1 },
+          result: {
+            status: "failed",
+            items: [
+              {
+                id: ID,
+                type: "panel",
+                name: ID,
+                status: "failed",
+                message: "Tool execution failed",
+              },
+            ],
+            resolvedBy: "ada@example.com",
+            resolvedAt: 1,
+          },
+        },
+        withCard ? { blocks: [{ type: "approval", approval: panel }] } : undefined,
+      );
+      return wrapper.get(`[data-test="assistant-approval-result-item-${ID}"]`).text();
+    };
+
+    it("names the target by its readable title, never the bare id", () => {
+      const text = failedRow("Total Error Logs");
+      expect(text).toContain("Total Error Logs failed");
+      expect(text).not.toContain(ID);
+    });
+
+    it("drops the id when the card has no readable name", () => {
+      expect(failedRow(null, false)).not.toContain(ID);
+    });
+
+    it("states the reason once: the grey line does not repeat the red row", () => {
+      const { wrapper } = mountRecord({
+        outcome: { state: "failed", at: 1 },
+        result: {
+          status: "failed",
+          items: [
+            { id: "p1", type: "panel", name: "Log Volume", status: "failed", message: "Boom" },
+          ],
+          resolvedBy: "ada@example.com",
+          resolvedAt: 1,
+        },
+      });
+      expect(line(wrapper)).toBe("Nothing was changed.");
+      expect(wrapper.text().match(/Boom/g)).toHaveLength(1);
+    });
+  });
+
   it("stays quiet while its turn still runs elsewhere, and when the turn's own expired outcome says it", () => {
     expect(
       mountRecord(null, { live: true })
@@ -502,6 +754,109 @@ describe("AssistantApprovalResult", () => {
     };
     const { wrapper } = mountRecord(null, { blocks: [block, resolved] });
     expect(line(wrapper)).toMatch(/^Approved in another tab · /);
+  });
+
+  it("renders the stored failure instead of a stale remote approval decision", () => {
+    const resolved: ContentBlock = {
+      type: "approval_result",
+      resolved: {
+        id: "c9",
+        approved: true,
+        outcome: "failed",
+        detail: "Alert not found",
+      },
+    };
+    const { wrapper } = mountRecord(
+      { outcome: { state: "approved_elsewhere", at: 1 } },
+      {
+        blocks: [block, resolved],
+      },
+    );
+    expect(line(wrapper)).toContain("Alert not found");
+  });
+
+  it("opens a completed alert update in its actual folder", () => {
+    const approval = approvalOf({
+      type: "confirmation_required",
+      tool: "UpdateAlert",
+      kind: "update",
+      call_id: "c9",
+      args: { alert_id: "a1", folder: "team-alerts" },
+      targets: [{ type: "alert", id: "a1", name: "Latency" }],
+    });
+    const { wrapper } = mountRecord(
+      { outcome: { state: "done", at: 1 } },
+      {
+        blocks: [{ type: "approval", approval }],
+      },
+    );
+    expect(
+      wrapper.get('[data-test="assistant-approval-result-open"]').attributes("href"),
+    ).toContain("folder=team-alerts");
+  });
+
+  it.each([
+    [
+      "stream",
+      "UpdateStreamSettings",
+      { stream_name: "cpu", type: "metrics" },
+      "cpu",
+      "/metrics?org_identifier=default&metric=cpu",
+    ],
+    [
+      "pipeline",
+      "UpdatePipeline",
+      { pipeline_id: "p1" },
+      "p1",
+      "/pipelines/edit?id=p1&org_identifier=default",
+    ],
+  ])("opens the actual target of a completed %s update", (type, tool, args, id, href) => {
+    const approval = approvalOf({
+      type: "confirmation_required",
+      tool,
+      kind: "update",
+      call_id: "c9",
+      args,
+      targets: [{ type, id, name: "Target" }],
+    });
+    const { wrapper } = mountRecord(
+      { outcome: { state: "done", at: 1 } },
+      {
+        blocks: [{ type: "approval", approval }],
+      },
+    );
+    expect(wrapper.get('[data-test="assistant-approval-result-open"]').attributes("href")).toBe(
+      href,
+    );
+  });
+
+  it("shows the result of an approved dashboard deletion on the listening tab", () => {
+    const approval = approvalOf({
+      type: "confirmation_required",
+      tool: "o2_delete",
+      call_id: "c9",
+      args: { items: [{ resource_type: "dashboard", name: "Old", id: "dash-old" }] },
+    });
+    const { wrapper } = mountRecord(null, {
+      live: true,
+      blocks: [
+        { type: "approval", approval },
+        {
+          type: "approval_result",
+          resolved: {
+            id: "c9",
+            approved: true,
+            outcome: "approved",
+            at: 1_760_000_000_000,
+            items: [{ type: "dashboard", id: "dash-old", name: "Old", status: "done" }],
+          },
+        },
+      ],
+    });
+    expect(line(wrapper)).toBe("Deleted 1 dashboard");
+    expect(wrapper.get('[data-test="assistant-approval-result-meta"]').text()).not.toMatch(
+      /^you · /,
+    );
   });
 
   it("reads a reopened chat's own decision as its normal record, never another tab's", () => {
@@ -576,17 +931,17 @@ describe("AssistantApprovalResult", () => {
           resolvedAt: 1,
         },
       }).wrapper;
+    const rowOf = (w: ReturnType<typeof refused>) =>
+      w.find('[data-test^="assistant-approval-result-item-"]').text();
     const conflict = refused('Error 409: {"code":"already_muted","downtime_id":"d1","until":1}');
-    expect(line(conflict)).toBe(
-      "Nothing was changed. It already exists or is already in that state",
-    );
+    expect(rowOf(conflict)).toBe("mute1 failed: It already exists or is already in that state");
     expect(conflict.text()).not.toContain("{");
-    expect(line(refused('Error 400: {"detail":{"message":"Duration is too long"}}'))).toBe(
-      "Nothing was changed. Duration is too long",
+    expect(rowOf(refused('Error 400: {"detail":{"message":"Duration is too long"}}'))).toBe(
+      "mute1 failed: Duration is too long",
     );
-    expect(line(refused("Error 418: {}"))).toBe("Nothing was changed. error 418");
-    expect(line(refused("whatever", "409"))).toBe(
-      "Nothing was changed. It already exists or is already in that state",
+    expect(rowOf(refused("Error 418: {}"))).toBe("mute1 failed: error 418");
+    expect(rowOf(refused("whatever", "409"))).toBe(
+      "mute1 failed: It already exists or is already in that state",
     );
   });
 

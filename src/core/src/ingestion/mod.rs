@@ -18,7 +18,7 @@ use std::{
     io::Write,
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -76,18 +76,27 @@ pub mod ingestion_service;
 pub mod realtime_mute;
 pub mod rejections;
 
+/// How often a floor take may prune expired floors.
+const REALTIME_FLOOR_PRUNE_MICROS: i64 = 60_000_000;
+
 /// Global atomic counter for round-robin distribution of requests across memory table buckets.
 /// This ensures even distribution of ingestion load across multiple buckets in axum.
 static REQUEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// `org/alert` and `org/alert/downtime` -> until, so one node evaluates each once per floor.
+/// `org/alert` and `org/alert/downtime` -> until, so one node fires each once per floor.
 static REALTIME_FLOOR_CLAIMS: LazyLock<DashMap<String, (i64, u64)>> = LazyLock::new(DashMap::new);
 
 /// Tells claims of one key apart, so a request releases only its own.
 static REALTIME_FLOOR_TOKENS: AtomicU64 = AtomicU64::new(0);
 
+/// When a floor take last pruned expired floors, in microseconds.
+static REALTIME_FLOOR_PRUNED_AT: AtomicI64 = AtomicI64::new(0);
+
 /// Each real-time alert with its matching rows and what is known of their downtime.
-pub type TriggerAlertData = Vec<(Alert, Vec<Map<String, Value>>, RealtimeMute)>;
+pub type TriggerAlertData = Vec<(Arc<Alert>, Vec<Map<String, Value>>, RealtimeMute)>;
+
+/// A firing the node-local floor admitted, with the token that may release that floor.
+type AdmittedTrigger = (Arc<Alert>, Vec<Map<String, Value>>, RealtimeMute, u64);
 
 /// The downtime decision a real-time trigger carries from ingestion.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +107,27 @@ pub enum RealtimeMute {
     Unmuted,
     /// Every matching row was muted; the merged downtime.
     Muted(config::meta::downtimes::ActiveDowntime),
+}
+
+/// How one admitted firing ended, which decides whether its floor outlives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Firing {
+    /// Another firing holds the cluster claim.
+    Lost,
+    /// An earlier suppression by the same downtime holds this node's per-downtime floor.
+    Deduped,
+    Suppressed,
+    Sent,
+    SendFailed,
+}
+
+/// What the cluster claim lets one firing do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Claim {
+    Won,
+    Lost,
+    /// The claim hit a DB error, so the firing sends without holding any claim row.
+    FailedOpen,
 }
 
 /// Memoizes the write partition per time bucket while no partition key is enabled.
@@ -249,22 +279,23 @@ pub async fn join_llm_evaluations(
 
 pub async fn get_stream_alerts(
     streams: &[StreamParams],
-    stream_alerts_map: &mut HashMap<String, Vec<Alert>>,
+    stream_alerts_map: &mut HashMap<String, Vec<Arc<Alert>>>,
 ) {
+    let now = Utc::now().timestamp_micros();
     for stream in streams {
         let key = alert::cache_stream_key(&stream.org_id, stream.stream_type, &stream.stream_name);
         if stream_alerts_map.contains_key(&key) {
             continue;
         }
 
-        let stream_alerts_cacher = STREAM_ALERTS.read().await;
-        let alerts_id_list = stream_alerts_cacher.get(&key);
-        if alerts_id_list.is_none() {
+        // Alert delete takes ALERTS then STREAM_ALERTS, so this guard must drop before ALERTS.
+        let Some(alert_ids) = STREAM_ALERTS.read().await.get(&key).cloned() else {
             continue;
-        }
+        };
         let mut alerts_list = vec![];
-        for alert_id in alerts_id_list.unwrap().iter() {
-            if let Some((_, alert)) = alert::get_alert_from_cache(&stream.org_id, alert_id).await {
+        for alert_id in alert_ids.iter() {
+            if let Some(alert) = alert::get_shared_alert_from_cache(&stream.org_id, alert_id).await
+            {
                 alerts_list.push(alert);
             }
         }
@@ -274,8 +305,9 @@ pub async fn get_stream_alerts(
             .into_iter()
             .filter(|alert| alert.enabled && alert.is_real_time)
             .filter(|alert| {
-                let key = format!("{}/{}", stream.org_id, alert.id.as_ref().unwrap());
-                realtime_alert_is_live(triggers_cache.get(&key))
+                let key = realtime_floor_key(alert);
+                realtime_alert_is_live(triggers_cache.get(&key), now)
+                    && !realtime_floor_held(&key, now)
             })
             .collect::<Vec<_>>();
         if alerts.is_empty() {
@@ -285,127 +317,11 @@ pub async fn get_stream_alerts(
     }
 }
 
-pub async fn evaluate_trigger(triggers: TriggerAlertData) {
-    if triggers.is_empty() {
-        return;
-    }
-    let mut trigger_usage_reports = vec![];
-    for (alert, val, mute) in triggers.iter() {
-        let module_key = scheduler_key(alert.id);
-        let now = Utc::now().timestamp_micros();
-        let mut trigger_data_stream = TriggerData {
-            _timestamp: now,
-            org: alert.org_id.to_string(),
-            module: TriggerDataType::Alert,
-            key: format!("{}/{module_key}", alert.name),
-            next_run_at: now,
-            is_realtime: true,
-            is_silenced: false,
-            status: RunOutcome::Firing,
-            start_time: now,
-            end_time: 0,
-            retries: 0,
-            error: None,
-            success_response: None,
-            is_partial: None,
-            delay_in_secs: None,
-            evaluation_took_in_secs: None,
-            source_node: Some(LOCAL_NODE.name.clone()),
-            query_took: None,
-            scheduler_trace_id: None,
-            time_in_queue_ms: None,
-            ..Default::default()
-        };
-        let trace_id = config::ider::generate_trace_id();
-        let trace_id = format!("eval_trigg_{trace_id}");
-        log::info!(
-            "Evaluating trigger for alert: {}/{} with trace id {trace_id}",
-            alert.org_id,
-            alert.name
-        );
-        // Only an org with an alert downtime pays for the identity work the claim guards.
-        let floor_key = format!("{}/{module_key}", alert.org_id);
-        let floor_claim = if crate::alerts::downtimes::any_for(
-            &alert.org_id,
-            config::meta::downtimes::TargetModule::Alerts,
-        ) {
-            let Some(token) =
-                claim_realtime_floor(&floor_key, now, TriggerCondition::min_silence_micros())
-            else {
-                log::debug!(
-                    "Realtime alert {}/{} already evaluated inside its floor on this node",
-                    alert.org_id,
-                    alert.name
-                );
-                continue;
-            };
-            Some(token)
-        } else {
-            None
-        };
-        let downtime = match mute {
-            RealtimeMute::Unchecked => realtime_downtime(alert, val, now).await,
-            RealtimeMute::Unmuted => None,
-            RealtimeMute::Muted(downtime) => Some(downtime.clone()),
-        };
-        let holds_silence = if let Some(downtime) = downtime {
-            // Downtime keys are never released, so expired claims are dropped before a new one.
-            REALTIME_FLOOR_CLAIMS.retain(|_, (until, _)| *until > now);
-            if claim_realtime_floor(
-                &format!("{floor_key}/{}", downtime.id),
-                now,
-                TriggerCondition::min_silence_micros(),
-            )
-            .is_none()
-            {
-                if let Some(token) = floor_claim {
-                    release_realtime_floor(&floor_key, token);
-                }
-                continue;
-            }
-            log::info!(
-                "Realtime alert {}/{} suppressed by downtime {}",
-                alert.org_id,
-                alert.name,
-                downtime.id
-            );
-            crate::alerts::alert::record_suppressed_run(
-                &mut trigger_data_stream,
-                "alerts",
-                downtime.id,
-            );
-            false
-        } else {
-            let outcome = alert
-                .send_notification(&trace_id, val, now, None, now, None, None, None, &[], None)
-                .await;
-            record_realtime_delivery(&mut trigger_data_stream, &outcome);
-            if let Err(e) = &outcome {
-                log::error!("Failed to send notification: {e}");
-            }
-            send_holds_silence(&outcome)
-        };
-        #[cfg(feature = "enterprise")]
-        record_realtime_mute(alert, &trigger_data_stream).await;
-        match realtime_silence_micros(alert, &trigger_data_stream, holds_silence) {
-            Some(silence_micros) => {
-                trigger_data_stream.next_run_at =
-                    apply_realtime_silence(alert, module_key, silence_micros, now).await;
-            }
-            // A failed send keeps no floor, so the next matching request retries it.
-            None => {
-                if let Some(token) = floor_claim {
-                    release_realtime_floor(&floor_key, token);
-                }
-            }
-        }
-        trigger_data_stream.end_time = Utc::now().timestamp_micros();
-        // Let all the alerts send notifications first
-        trigger_usage_reports.push(trigger_data_stream);
-    }
-
-    for trigger_data_stream in trigger_usage_reports {
-        publish_triggers_usage(trigger_data_stream);
+/// Takes each alert's node-local floor in the request, then fires only the admitted ones. [no-fail]
+pub fn spawn_realtime_triggers(triggers: TriggerAlertData) {
+    let admitted = admit_realtime_triggers(triggers, Utc::now().timestamp_micros());
+    if !admitted.is_empty() {
+        tokio::spawn(evaluate_trigger(admitted));
     }
 }
 
@@ -1127,7 +1043,7 @@ fn realtime_last_downtime(run: &TriggerData) -> Option<&str> {
     }
 }
 
-/// The token of the one caller that may evaluate `key` until `now + floor_micros` on this node.
+/// The token of the one caller that may fire `key` until `now + floor_micros` here. [no-fail]
 fn claim_realtime_floor(key: &str, now: i64, floor_micros: i64) -> Option<u64> {
     let token = REALTIME_FLOOR_TOKENS.fetch_add(1, Ordering::Relaxed);
     match REALTIME_FLOOR_CLAIMS.entry(key.to_string()) {
@@ -1143,55 +1059,304 @@ fn claim_realtime_floor(key: &str, now: i64, floor_micros: i64) -> Option<u64> {
     }
 }
 
-/// Drops the claim only while `token` still holds it, never a later request's.
+/// Drops the claim only while `token` still holds it, never a later request's. [no-fail]
 fn release_realtime_floor(key: &str, token: u64) {
     REALTIME_FLOOR_CLAIMS.remove_if(key, |_, (_, held)| *held == token);
 }
 
-/// A realtime alert is evaluated unless its trigger is inside a silence.
-fn realtime_alert_is_live(trigger: Option<&db::scheduler::Trigger>) -> bool {
-    trigger.is_none_or(|t| !t.is_silenced)
+/// A realtime alert is evaluated unless its trigger is inside an unexpired silence. [pure]
+fn realtime_alert_is_live(trigger: Option<&db::scheduler::Trigger>, now: i64) -> bool {
+    trigger.is_none_or(|t| !t.is_silenced || t.next_run_at <= now)
 }
 
-/// A suppressed run silences nothing, so an unmuted service of the same alert still pages.
-fn realtime_silence_micros(alert: &Alert, run: &TriggerData, holds_silence: bool) -> Option<i64> {
-    match run.status {
-        RunOutcome::Suppressed => None,
-        _ if holds_silence => Some(alert.trigger_condition.effective_silence_micros()),
-        _ => None,
+/// The key of an alert's node-local floor, its trigger cache key and its job's module key.
+fn realtime_floor_key(alert: &Alert) -> String {
+    format!("{}/{}", alert.org_id, scheduler_key(alert.id))
+}
+
+/// Whether this node holds an unexpired floor for `key`, without taking one. [no-fail]
+fn realtime_floor_held(key: &str, now: i64) -> bool {
+    REALTIME_FLOOR_CLAIMS
+        .get(key)
+        .is_some_and(|held| held.0 > now)
+}
+
+/// The triggers whose alert this node's floor admits, each with its floor token.
+fn admit_realtime_triggers(triggers: TriggerAlertData, now: i64) -> Vec<AdmittedTrigger> {
+    triggers
+        .into_iter()
+        .filter_map(|(alert, rows, mute)| {
+            let token = claim_alert_floor(&alert, now)?;
+            Some((alert, rows, mute, token))
+        })
+        .collect()
+}
+
+/// The token of this node's floor on `alert`, `None` while another request holds it.
+fn claim_alert_floor(alert: &Alert, now: i64) -> Option<u64> {
+    let token = claim_realtime_floor(
+        &realtime_floor_key(alert),
+        now,
+        TriggerCondition::min_silence_micros(),
+    )?;
+    // Kept floors are never released, so a take drops the expired ones, at most once a minute.
+    let last = REALTIME_FLOOR_PRUNED_AT.load(Ordering::Relaxed);
+    if now - last >= REALTIME_FLOOR_PRUNE_MICROS
+        && REALTIME_FLOOR_PRUNED_AT
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        REALTIME_FLOOR_CLAIMS.retain(|_, (until, _)| *until > now);
+    }
+    Some(token)
+}
+
+/// Sent or lost keeps the floor, so a muted service never hides an unmuted one. [pure]
+fn keeps_floor(firing: Firing) -> bool {
+    match firing {
+        Firing::Lost | Firing::Sent => true,
+        Firing::Deduped | Firing::Suppressed | Firing::SendFailed => false,
+    }
+}
+
+/// For each admitted alert: claim, then send or suppress, then report.
+/// [weak: a claim may stay after a crash mid-send; it expires at its window end]
+async fn evaluate_trigger(triggers: Vec<AdmittedTrigger>) {
+    for run in fire_admitted(triggers).await {
+        publish_triggers_usage(run);
+    }
+}
+
+/// Fires each admitted alert, gives back the floors the firings do not keep, and returns the runs.
+async fn fire_admitted(triggers: Vec<AdmittedTrigger>) -> Vec<TriggerData> {
+    let mut runs = Vec::with_capacity(triggers.len());
+    for (alert, rows, mute, token) in triggers {
+        let (firing, run) = fire_realtime(&alert, &rows, &mute).await;
+        if !keeps_floor(firing) {
+            release_realtime_floor(&realtime_floor_key(&alert), token);
+        }
+        runs.extend(run);
+    }
+    runs
+}
+
+/// Fires one admitted alert: the downtime, then the suppression, or the claim and the send.
+async fn fire_realtime(
+    alert: &Alert,
+    rows: &[Map<String, Value>],
+    mute: &RealtimeMute,
+) -> (Firing, Option<TriggerData>) {
+    let now = Utc::now().timestamp_micros();
+    let mut run = realtime_run(alert, &scheduler_key(alert.id), now);
+    let downtime = match mute {
+        RealtimeMute::Unchecked => realtime_downtime(alert, rows, now).await,
+        RealtimeMute::Unmuted => None,
+        RealtimeMute::Muted(downtime) => Some(downtime.clone()),
+    };
+    let firing = match downtime {
+        Some(downtime) => suppress_realtime(alert, downtime, now, &mut run),
+        None => claim_and_send(alert, rows, now, &mut run).await,
+    };
+    if matches!(firing, Firing::Lost | Firing::Deduped) {
+        return (firing, None);
+    }
+    #[cfg(feature = "enterprise")]
+    record_realtime_mute(alert, &run).await;
+    run.end_time = Utc::now().timestamp_micros();
+    (firing, Some(run))
+}
+
+/// Records a suppression unless one by the same downtime holds this node's floor; no DB silence.
+fn suppress_realtime(
+    alert: &Alert,
+    downtime: config::meta::downtimes::ActiveDowntime,
+    now: i64,
+    run: &mut TriggerData,
+) -> Firing {
+    // Per-downtime floors are never released, so expired ones are dropped before a new one.
+    REALTIME_FLOOR_CLAIMS.retain(|_, (until, _)| *until > now);
+    let key = format!("{}/{}", realtime_floor_key(alert), downtime.id);
+    if claim_realtime_floor(&key, now, TriggerCondition::min_silence_micros()).is_none() {
+        return Firing::Deduped;
+    }
+    log::info!(
+        "Realtime alert {}/{} suppressed by downtime {}",
+        alert.org_id,
+        alert.name,
+        downtime.id
+    );
+    crate::alerts::alert::record_suppressed_run(run, "alerts", downtime.id);
+    Firing::Suppressed
+}
+
+/// Claims the alert's silence, sends, and ends the claim if the send failed.
+async fn claim_and_send(
+    alert: &Alert,
+    rows: &[Map<String, Value>],
+    now: i64,
+    run: &mut TriggerData,
+) -> Firing {
+    let until = now + alert.trigger_condition.effective_silence_micros();
+    let claim = silenced_realtime_trigger(&alert.org_id, scheduler_key(alert.id), until, now);
+    let claimed = claim_realtime(alert, &claim, now).await;
+    if claimed == Claim::Lost {
+        return Firing::Lost;
+    }
+    run.next_run_at = until;
+    let trace_id = format!("eval_trigg_{}", config::ider::generate_trace_id());
+    log::info!(
+        "Evaluating trigger for alert: {}/{} with trace id {trace_id}",
+        alert.org_id,
+        alert.name
+    );
+    let outcome = alert
+        .send_notification(&trace_id, rows, now, None, now, None, None, None, &[], None)
+        .await;
+    let firing = realtime_delivery(run, &outcome);
+    if firing == Firing::SendFailed && claimed == Claim::Won {
+        release_realtime_claim(alert, &claim, run).await;
+    }
+    firing
+}
+
+/// Ends a failed send's claim; the run shows the alert live again only once the row is.
+async fn release_realtime_claim(
+    alert: &Alert,
+    claim: &db::scheduler::Trigger,
+    run: &mut TriggerData,
+) {
+    let released_at = Utc::now().timestamp_micros();
+    match db::scheduler::release_realtime_trigger(claim, released_at).await {
+        Ok(true) => run.next_run_at = released_at,
+        Ok(false) => log::warn!(
+            "Realtime alert {}/{} kept its silence after a failed send: the claim was not its own",
+            alert.org_id,
+            alert.name
+        ),
+        Err(e) => log::error!(
+            "Realtime alert {}/{} kept its silence after a failed send: {e}",
+            alert.org_id,
+            alert.name
+        ),
+    }
+}
+
+/// The usage row of one realtime firing, before its outcome is known.
+fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
+    TriggerData {
+        _timestamp: now,
+        org: alert.org_id.to_string(),
+        module: TriggerDataType::Alert,
+        key: format!("{}/{module_key}", alert.name),
+        next_run_at: now,
+        is_realtime: true,
+        is_silenced: false,
+        status: RunOutcome::Firing,
+        start_time: now,
+        end_time: 0,
+        retries: 0,
+        error: None,
+        success_response: None,
+        is_partial: None,
+        delay_in_secs: None,
+        evaluation_took_in_secs: None,
+        source_node: Some(LOCAL_NODE.name.clone()),
+        query_took: None,
+        scheduler_trace_id: None,
+        time_in_queue_ms: None,
+        ..Default::default()
+    }
+}
+
+/// Claims the alert's silence, re-creating a missing job row once; a DB error fails open.
+async fn claim_realtime(alert: &Alert, claim: &db::scheduler::Trigger, now: i64) -> Claim {
+    let mut claimed = db::scheduler::claim_realtime_trigger(claim, now).await;
+    if matches!(claimed, Ok(false)) && recreate_missing_realtime_row(alert, claim, now).await {
+        claimed = db::scheduler::claim_realtime_trigger(claim, now).await;
+    }
+    match claimed {
+        Ok(true) => Claim::Won,
+        Ok(false) => {
+            log::debug!(
+                "Realtime alert {}/{} already fired inside its silence",
+                alert.org_id,
+                alert.name
+            );
+            Claim::Lost
+        }
+        // The node floor still holds this node to one send per window.
+        Err(e) => {
+            log::warn!(
+                "Realtime alert {}/{} could not be claimed, sending anyway: {e}",
+                alert.org_id,
+                alert.name
+            );
+            Claim::FailedOpen
+        }
+    }
+}
+
+/// Re-creates the alert's job row when a read finds none; whether to claim again.
+async fn recreate_missing_realtime_row(
+    alert: &Alert,
+    claim: &db::scheduler::Trigger,
+    now: i64,
+) -> bool {
+    match db::scheduler::alert_job_exists(&claim.org, &claim.module_key).await {
+        Ok(true) => return false,
+        Ok(false) => {}
+        // A failed read must not turn a lost claim into a send.
+        Err(e) => {
+            log::error!(
+                "Realtime alert {}/{} lost its claim and its job row could not be read: {e}",
+                alert.org_id,
+                alert.name
+            );
+            return false;
+        }
+    }
+    let row = db::scheduler::Trigger {
+        org: claim.org.clone(),
+        module_key: claim.module_key.clone(),
+        next_run_at: now,
+        is_realtime: true,
+        is_silenced: false,
+        ..Default::default()
+    };
+    match db::scheduler::push(row).await {
+        Ok(()) => log::warn!(
+            "Realtime alert {}/{} had no scheduled job row; re-created it",
+            alert.org_id,
+            alert.name
+        ),
+        Err(e) => log::error!(
+            "Realtime alert {}/{} has no scheduled job row and re-creating it failed: {e}",
+            alert.org_id,
+            alert.name
+        ),
+    }
+    true
+}
+
+/// Records how the send went on `run` and names the firing it makes.
+fn realtime_delivery(
+    run: &mut TriggerData,
+    outcome: &Result<NotificationOutcome, AlertError>,
+) -> Firing {
+    record_realtime_delivery(run, outcome);
+    if let Err(e) = outcome {
+        log::error!("Failed to send notification: {e}");
+    }
+    if send_holds_silence(outcome) {
+        Firing::Sent
+    } else {
+        Firing::SendFailed
     }
 }
 
 /// A license denial holds the window too, or every matching request writes a history row.
 fn send_holds_silence(outcome: &Result<NotificationOutcome, AlertError>) -> bool {
     matches!(outcome, Ok(_) | Err(AlertError::FeatureNotLicensed(_)))
-}
-
-/// Silences the trigger for `silence_micros` and returns the wakeup time it wrote.
-async fn apply_realtime_silence(
-    alert: &Alert,
-    module_key: String,
-    silence_micros: i64,
-    fired_at: i64,
-) -> i64 {
-    log::debug!(
-        "Realtime alert {}/{}/{}/{} silenced for {silence_micros}us",
-        alert.org_id,
-        alert.stream_type,
-        alert.stream_name,
-        alert.name
-    );
-    let next_run_at = Utc::now().timestamp_micros() + silence_micros;
-    if let Err(e) = db::scheduler::update_trigger(
-        silenced_realtime_trigger(&alert.org_id, module_key, next_run_at, fired_at),
-        false,
-        "",
-    )
-    .await
-    {
-        log::error!("Failed to update trigger: {e}");
-    }
-    next_run_at
 }
 
 fn silenced_realtime_trigger(
@@ -1474,8 +1639,8 @@ mod tests {
             Some(crate::alerts::alert::WORKFLOWS_UNLICENSED_REASON)
         );
         assert_eq!(
-            realtime_silence_micros(&alert, &run, send_holds_silence(&denied)),
-            Some(TriggerCondition::min_silence_micros())
+            alert.trigger_condition.effective_silence_micros(),
+            TriggerCondition::min_silence_micros()
         );
     }
 
@@ -1490,28 +1655,6 @@ mod tests {
         assert!(claim_realtime_floor(key, floor + 1, floor).is_none());
         release_realtime_floor(key, b);
         assert!(claim_realtime_floor(key, floor + 2, floor).is_some());
-    }
-
-    #[test]
-    fn test_only_a_send_silences_a_realtime_alert() {
-        let mut alert = Alert::default();
-        alert.trigger_condition.silence = 60;
-        let failed = TriggerData {
-            status: RunOutcome::NotifyFailed,
-            ..Default::default()
-        };
-        assert_eq!(realtime_silence_micros(&alert, &failed, false), None);
-        assert_eq!(
-            realtime_silence_micros(&alert, &failed, true),
-            Some(3_600_000_000)
-        );
-        assert!(realtime_alert_is_live(None));
-        // A muted firing silences nothing, so another service's rows still evaluate.
-        let suppressed = TriggerData {
-            status: RunOutcome::Suppressed,
-            ..Default::default()
-        };
-        assert_eq!(realtime_silence_micros(&alert, &suppressed, false), None);
     }
 
     #[test]
@@ -2089,6 +2232,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }];
         let row = |service: &str| {
             serde_json::json!({ "service": service })

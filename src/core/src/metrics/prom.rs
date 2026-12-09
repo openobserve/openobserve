@@ -185,7 +185,7 @@ pub async fn remote_write(
     let mut stream_pipeline_inputs: HashMap<String, Vec<(json::Value, i64)>> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let decoded = config::utils::snappy::decode_raw_snappy(&body, cfg.limit.req_payload_limit)
@@ -642,14 +642,25 @@ pub async fn remote_write(
         );
     }
 
-    let (pipeline_outputs, _) = ingest::run_pipelines(
+    let (pipeline_outputs, failures) = ingest::run_pipelines(
         org_id,
         &stream_executable_pipelines,
         stream_pipeline_inputs,
+        sample_timestamp,
         &user_defined_schema_map,
         &mut stream_partitioning_map,
     )
     .await;
+    for failure in failures {
+        match failure {
+            // the response stays a full write; the drop shows on the pipeline's error list
+            ingest::PipelineFailure::DroppedOutputs { error, .. } => {
+                usage_reporting::publish_error(*error).await
+            }
+            ingest::PipelineFailure::MissingInputs { .. }
+            | ingest::PipelineFailure::Batch { .. } => {}
+        }
+    }
     for (stream_name, records) in pipeline_outputs {
         // a pipeline rewrote the labels, so the series hash is recomputed from its output
         json_data_by_stream.entry(stream_name).or_default().extend(
@@ -760,6 +771,14 @@ pub async fn remote_write(
     }
 
     Ok(outcome)
+}
+
+/// The sample timestamp of a pipeline output that no input sample stands behind.
+pub(super) fn sample_timestamp(record: &json::Map<String, json::Value>) -> anyhow::Result<i64> {
+    record
+        .get(TIMESTAMP_COL_NAME)
+        .and_then(json::Value::as_i64)
+        .ok_or_else(|| anyhow::anyhow!("{TIMESTAMP_COL_NAME} is missing or not an integer"))
 }
 
 pub async fn get_metadata(org_id: &str, req: RequestMetadata) -> Result<ResponseMetadata> {

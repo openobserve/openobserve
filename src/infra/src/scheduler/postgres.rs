@@ -36,6 +36,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
+      AND NOT (is_realtime AND module = $11)
     ORDER BY next_run_at, id
     LIMIT $10
     FOR UPDATE SKIP LOCKED
@@ -57,7 +58,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
-      AND module = $10
+      AND module = $10 AND NOT (is_realtime AND module = $12)
     ORDER BY next_run_at, id
     LIMIT $11
     FOR UPDATE SKIP LOCKED
@@ -112,7 +113,7 @@ SET status = $1, retries = $2, next_run_at = $3,
 WHERE id = $8 AND claim_epoch = $9 AND status = $10;"#;
 
 /// The scheduler table; `armed_for` is only written by the `OncallSlackSync` statements (SY-2).
-const CREATE_TABLE_QUERY: &str = r#"
+pub(crate) const CREATE_TABLE_QUERY: &str = r#"
 CREATE TABLE IF NOT EXISTS scheduled_jobs
 (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -909,6 +910,8 @@ INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, s
             q = q.bind(m);
         }
         q = q.bind(concurrency);
+        // Realtime alerts end their silence by time, so the scheduler never wakes them.
+        q = q.bind(TriggerModule::Alert);
         let jobs: Vec<Trigger> = match q.fetch_all(&mut *tx).await {
             Ok(jobs) => jobs,
             Err(e) => {
@@ -1204,7 +1207,7 @@ mod tests {
                 eprintln!("skipped: needs a postgres at ZO_META_POSTGRES_DSN");
                 return None;
             };
-            let schema = format!("s{}", config::ider::uuid().to_lowercase());
+            let schema = format!("s{}", config::ider::ksuid().to_lowercase());
             let admin = sqlx::PgPool::connect(&url).await.unwrap();
             sqlx::query(&format!("CREATE SCHEMA {schema}"))
                 .execute(&admin)
@@ -1240,6 +1243,7 @@ mod tests {
                 .bind(false)
                 .bind(TriggerModule::OncallSlackSync)
                 .bind(10_i64)
+                .bind(TriggerModule::Alert)
                 .fetch_all(&self.0)
                 .await
                 .unwrap()

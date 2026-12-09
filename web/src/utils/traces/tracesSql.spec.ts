@@ -41,6 +41,7 @@ import {
   parseTracesSql,
   resultKeys,
   resultShape,
+  openEndedPageCount,
   sqlPaging,
 } from "./tracesSql";
 
@@ -134,6 +135,15 @@ describe("analyzeTracesSql: query features", () => {
   it("reads the stream named in FROM", () => {
     expect(info(`SELECT * FROM "my stream" WHERE a = 1`).stream).toBe("my stream");
     expect(info(`SELECT * FROM default`).stream).toBe("default");
+  });
+
+  it("reads the statement inside brackets that wrap the whole text", () => {
+    const wrapped = info(`( SELECT * FROM "default" WHERE a = 1 LIMIT 5 )`);
+    expect(wrapped.isStatement).toBe(true);
+    expect(wrapped.stream).toBe("default");
+    expect(wrapped.where).toBe("a = 1");
+    expect(wrapped.limit).toBe(5);
+    expect(info(`(SELECT count(*) FROM "default") > 0`).isStatement).toBe(false);
   });
 
   it("keeps the typed FROM clause with its alias, up to the next clause", () => {
@@ -264,6 +274,13 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       keepsSubquery: false,
     });
     expect(s.dropped).toEqual(["orderBy", "limit", "offset"]);
+  });
+
+  it("reads the statement inside brackets that wrap the whole text", () => {
+    expect(set(`( SELECT * FROM "default" WHERE service_name = 'q' )`)).toMatchObject({
+      from: `"default"`,
+      where: "service_name = 'q'",
+    });
   });
 
   it("rule 2: drops a window function and QUALIFY, which the parser cannot read", () => {
@@ -570,6 +587,23 @@ describe("histogramLosesSpans", () => {
   });
 });
 
+describe("openEndedPageCount", () => {
+  it("offers the next page while the page came back full", () => {
+    expect(openEndedPageCount(1, 25, 25)).toBe(2);
+    expect(openEndedPageCount(2, 25, 25)).toBe(3);
+  });
+
+  it("stops at the current page once a page comes back short or empty", () => {
+    expect(openEndedPageCount(3, 7, 25)).toBe(3);
+    expect(openEndedPageCount(1, 0, 25)).toBe(1);
+  });
+
+  it("never offers less than one page", () => {
+    expect(openEndedPageCount(0, 0, 25)).toBe(1);
+    expect(openEndedPageCount(1, 10, 0)).toBe(1);
+  });
+});
+
 describe("sqlPaging", () => {
   it("does not page a query with OFFSET and no LIMIT by from", () => {
     expect(sqlPaging(info(`SELECT * FROM "a" ORDER BY start_time OFFSET 10`), 25, 2)).toEqual({
@@ -643,6 +677,12 @@ describe("insertTraceIdColumn / canAddTraceId", () => {
     );
     expect(insertTraceIdColumn(`select distinct service_name from "a"`)).toBe(
       `select distinct trace_id, service_name from "a"`,
+    );
+  });
+
+  it("puts trace_id into a statement wrapped in brackets", () => {
+    expect(insertTraceIdColumn(`( (SELECT service_name FROM "a") )`)).toBe(
+      `( (SELECT trace_id, service_name FROM "a") )`,
     );
   });
 

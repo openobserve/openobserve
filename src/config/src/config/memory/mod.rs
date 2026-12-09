@@ -42,11 +42,13 @@ pub enum MemoryConsumer {
     IndexResultCache,
     StreamingAggsCache,
     MemoryQueue,
+    #[cfg(feature = "enterprise")]
+    McpClientMetadataCache,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12] = [
+    pub const ALL: [MemoryConsumer; 12 + cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -59,6 +61,8 @@ impl MemoryConsumer {
         MemoryConsumer::IndexResultCache,
         MemoryConsumer::StreamingAggsCache,
         MemoryConsumer::MemoryQueue,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::McpClientMetadataCache,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -146,6 +150,13 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_MEMORY_QUEUE",
                 ..spec
             },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::McpClientMetadataCache => ConsumerSpec {
+                name: "mcp_client_metadata_cache",
+                enabled_on: EnabledOn::AnyNode,
+                ratio_env: "ZO_MEMORY_RATIO_MCP_CLIENT_METADATA_CACHE",
+                ..spec
+            },
         }
     }
 
@@ -198,6 +209,9 @@ pub enum EnabledOn {
     FileMemoryCacheSwitch,
     /// `ZO_QUEUE_STORE=memory`, which only local mode allows.
     MemoryQueueSwitch,
+    /// Every node serves `/oauth/authorize`, routers included.
+    #[cfg(feature = "enterprise")]
+    AnyNode,
 }
 
 impl EnabledOn {
@@ -213,6 +227,8 @@ impl EnabledOn {
                 switches.file_cache && (roles.querier || roles.scheduler)
             }
             EnabledOn::MemoryQueueSwitch => switches.memory_queue,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::AnyNode => true,
         }
     }
 }
@@ -290,7 +306,7 @@ pub struct BudgetInputs {
     pub switches: Switches,
     pub merge_threads: usize,
     pub pool_unbounded: bool,
-    pub settings: [ConsumerSetting; 12],
+    pub settings: [ConsumerSetting; MemoryConsumer::ALL.len()],
 }
 
 /// The quota of every consumer on this node, split from one budget by ratio.
@@ -692,6 +708,8 @@ mod tests {
     use crate::config::GB;
 
     const MERGE_THREADS: usize = 2;
+    // The MCP client metadata cache's ratio, registered only where MCP OAuth runs.
+    const MCP: u128 = cfg!(feature = "enterprise") as u128;
     const ROLE_SETS: [&str; 9] = [
         "querier",
         "ingester",
@@ -762,14 +780,14 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 103));
-        assert_eq!(quota(&querier, LabelCache), share(5, 103));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 103 + MCP));
+        assert_eq!(quota(&querier, LabelCache), share(5, 103 + MCP));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103 + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
-        assert_eq!(quota(&ingester, MemTable), share(80, 130));
-        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130));
+        assert_eq!(quota(&ingester, MemTable), share(80, 130 + MCP));
+        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130 + MCP));
     }
 
     #[test]
@@ -835,6 +853,11 @@ mod tests {
             ("querier,compactor", querier.clone()),
             ("all", all.clone()),
         ];
+        #[cfg(feature = "enterprise")]
+        let cases = cases.map(|(role, mut expected)| {
+            expected.push(McpClientMetadataCache);
+            (role, expected)
+        });
         for (node_role, expected) in cases {
             let allocation = allocate(&inputs(node_role, 16 * GB)).unwrap();
             assert_eq!(enabled(&allocation), expected, "{node_role}");
@@ -892,7 +915,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / 115) as usize
+            (set.budget() as u128 * 17 / (115 + MCP)) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -900,7 +923,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / 98) as usize
+            (off.budget() as u128 * 80 / (98 + MCP)) as usize
         );
     }
 
@@ -962,7 +985,8 @@ mod tests {
         let allocation = allocate(&inputs("compactor", 16 * GB)).unwrap();
         let pool = allocation.item(MemoryConsumer::DataFusionPool).unwrap();
         assert_eq!(pool.pools, MERGE_THREADS);
-        assert_eq!(pool.quota, allocation.budget() / MERGE_THREADS);
+        let share = (allocation.budget() as u128 * 80 / (80 + MCP)) as usize;
+        assert_eq!(pool.quota, share / MERGE_THREADS);
 
         let mixed = allocate(&inputs("querier,compactor", 16 * GB)).unwrap();
         assert_eq!(mixed.item(MemoryConsumer::DataFusionPool).unwrap().pools, 1);
@@ -1012,14 +1036,15 @@ mod tests {
         for (line, consumer) in lines[2..].iter().zip(MemoryConsumer::ALL) {
             assert!(line.trim_start().starts_with(consumer.name()), "{line}");
         }
+        let (pool, sum) = match MCP {
+            0 => ("6.40 GB  per pool x2", "   80 "),
+            _ => ("6.32 GB  per pool x2", "   81 "),
+        };
         let row = |name: &str| *lines.iter().find(|l| l.contains(name)).unwrap();
         assert!(row("memtable").contains(" no "), "{report}");
-        assert!(
-            row("datafusion_pool").contains("6.40 GB  per pool x2"),
-            "{report}"
-        );
+        assert!(row("datafusion_pool").contains(pool), "{report}");
         assert!(row("index_footer_cache").contains(" no "), "{report}");
-        assert!(lines[lines.len() - 1].contains("   80 "), "{report}");
+        assert!(lines[lines.len() - 1].contains(sum), "{report}");
         assert!(
             lines[lines.len() - 1].ends_with("12.80 GB  80% of node memory"),
             "{report}"
@@ -1072,6 +1097,8 @@ mod tests {
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
             (StreamingAggsCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

@@ -69,6 +69,7 @@ pub fn try_decode(
         node.is_complete_cache_hit,
         aggregate_plan,
         node.overwrite_cache,
+        node.slice_only,
     )))
 }
 
@@ -101,6 +102,7 @@ pub fn try_encode(
             .collect(),
         aggregate_plan: Some(aggregate_plan),
         overwrite_cache: node.overwrite_cache(),
+        slice_only: node.slice_only(),
     };
     let proto = cluster_rpc::PhysicalPlanNode {
         plan: Some(cluster_rpc::physical_plan_node::Plan::StreamingAggs(
@@ -183,6 +185,7 @@ mod tests {
             false,
             Arc::new(agg_plan),
             false,
+            true,
         ));
 
         // encode
@@ -203,6 +206,7 @@ mod tests {
         assert_eq!(plan.target_partitions(), plan2.target_partitions());
         assert_eq!(plan.is_complete_cache_hit(), plan2.is_complete_cache_hit());
         assert_eq!(plan.cached_files(), plan2.cached_files());
+        assert!(plan2.slice_only());
 
         Ok(())
     }
@@ -266,6 +270,7 @@ mod tests {
             1,
             false,
             Arc::new(agg_plan),
+            false,
             false,
         ));
 
@@ -334,6 +339,7 @@ mod tests {
             false,
             Arc::new(agg_plan),
             false,
+            false,
         ));
         let codec = super::super::get_physical_extension_codec();
         let bytes = physical_plan_to_bytes_with_extension_codec(plan, &codec)?;
@@ -400,6 +406,7 @@ mod tests {
             1,
             true,
             Arc::new(agg_plan),
+            false,
             false,
         ));
         let codec = super::super::get_physical_extension_codec();

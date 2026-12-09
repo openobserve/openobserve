@@ -72,6 +72,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   secondaryButtonLoading: false,
   neutralButtonLoading: false,
   initialFocus: "primary",
+  nested: false,
 });
 
 const emit = defineEmits<DialogEmits>();
@@ -299,7 +300,10 @@ function handleOpenAutoFocus(event: Event) {
     const btnEl = (btnRef.value as any)?.$el as HTMLElement | undefined;
     if (btnEl) {
       btnEl.focus();
+      return;
     }
+    // Focus left on the menu item that opened the dialog makes Escape count as that menu's.
+    body?.closest<HTMLElement>("[data-o2-dialog]")?.focus();
   });
 }
 
@@ -425,6 +429,14 @@ watchEffect((cleanup) => {
   });
 });
 
+// A new step is a new screen: the top pinned for the last one would cap this one's height.
+watch(
+  () => props.step,
+  () => {
+    pinnedTop.value = null;
+  },
+);
+
 // A fullscreen panel fills the viewport, so a top pinned at its earlier size would be stale when it shrinks back.
 watch(isFullSize, (full) => {
   if (full) pinnedTop.value = null;
@@ -460,7 +472,7 @@ const overlayScope = useOverlayScope();
         :style="{ zIndex: overlayZIndex }"
         :class="[
           'fixed inset-0',
-          'bg-dialog-overlay',
+          nested ? 'bg-transparent' : 'bg-dialog-overlay',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
           'data-[state=closed]:duration-(--duration-dialog-out) data-[state=open]:duration-(--duration-dialog-in)',

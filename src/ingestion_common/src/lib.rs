@@ -36,6 +36,8 @@ pub enum SystemJobType {
     AutoObserve,
     ServiceSignals,
     SessionReplay,
+    AiFactory,
+    TelemetryAdvisor,
 }
 
 impl SystemJobType {
@@ -52,6 +54,8 @@ impl SystemJobType {
             SystemJobType::AutoObserve => "autoobserve",
             SystemJobType::ServiceSignals => "service_signals",
             SystemJobType::SessionReplay => "session_replay",
+            SystemJobType::AiFactory => "ai_factory",
+            SystemJobType::TelemetryAdvisor => "telemetry_advisor",
         }
     }
 }

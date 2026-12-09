@@ -984,7 +984,11 @@ mod tests {
                 "checkout.slice"
             ]
         );
-        assert!(service_key_spellings(".service").contains(&".service".to_string()));
+        assert!(
+            service_key_spellings(".service")
+                .iter()
+                .any(|i| i == ".service")
+        );
         for key in ["checkout", "a.service", ".service"] {
             let spellings = service_key_spellings(key);
             assert!(!spellings.is_empty(), "{key:?}");

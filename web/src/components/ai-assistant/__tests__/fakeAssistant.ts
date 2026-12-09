@@ -83,6 +83,7 @@ export function fakeAssistant(
     canShare: "yes",
     canShareRead: "yes",
     persistence: true,
+    sharing: true,
     publicLinks: false,
     publicMaxExpiryDays: 0,
     isAdmin: true,
@@ -196,7 +197,10 @@ export function fakeRouter(extra: RouteRecordRaw[] = []) {
 
 export function fakeVuex() {
   return createStore({
-    state: { selectedOrganization: { identifier: "default", label: "default" } },
+    state: {
+      selectedOrganization: { identifier: "default", label: "default" },
+      userInfo: { email: "owner@example.com" },
+    },
   });
 }
 
@@ -204,10 +208,10 @@ export function fakeVuex() {
 export const historyStubs = {
   ODropdown: { template: '<div><slot name="trigger" /><div role="menu"><slot /></div></div>' },
   ODropdownItem: {
-    props: ["iconLeft", "variant", "shortcutId"],
+    props: ["iconLeft", "variant", "shortcutId", "disabled", "focusableUnavailable", "description"],
     emits: ["select"],
     template:
-      '<div role="menuitem" v-bind="$attrs" :data-variant="variant" @click="$emit(\'select\', $event)"><slot /></div>',
+      '<div role="menuitem" v-bind="$attrs" :data-variant="variant" :disabled="disabled || undefined" :aria-disabled="disabled || undefined" @click="!disabled && $emit(\'select\', $event)"><slot />{{ description }}</div>',
   },
   ODropdownSub: {
     props: ["textValue"],

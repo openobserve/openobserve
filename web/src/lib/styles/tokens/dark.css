@@ -465,6 +465,10 @@
   --color-checkbox-checked-fg: var(--color-button-primary-foreground);
   --color-checkbox-disabled-bg: var(--color-surface-subtle);
   --color-checkbox-disabled-border: var(--color-border-default);
+  /* A dimmed primary fill reads as enabled on the dark canvas, so a locked tick goes neutral. */
+  --color-checkbox-checked-disabled-bg: var(--color-surface-subtle);
+  --color-checkbox-checked-disabled-border: var(--color-border-strong);
+  --color-checkbox-checked-disabled-fg: var(--color-text-secondary);
 
   /* Radio (ORadio) */
   --color-radio-bg: var(--color-surface-panel);
@@ -587,6 +591,10 @@
   --color-progress-bar-danger: var(--color-error-500);
   --color-progress-bar-neutral: var(--color-grey-500);
   --color-progress-bar-track: var(--color-grey-700);
+
+  /* Drill down comparison series — one step lighter to hold contrast on dark surfaces */
+  --color-drilldown-baseline: var(--color-blue-500);
+  --color-drilldown-selection: var(--color-teal-300);
 
   /* Banner (OBanner) */
   --color-banner-default-bg: var(--color-grey-800);

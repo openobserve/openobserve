@@ -15,6 +15,7 @@
 
 import type { ChatMessage, ContentBlock, NavigationAction, ToolCall } from "@/ts/interfaces/chat";
 import { UNAUTHORIZED_MESSAGE_KEY, isAuthError } from "@/utils/authErrors";
+import { previewOrRaw } from "@/utils/assistant/resultPreview";
 import { getDashboardEventType, type AiDashboardEvent } from "@/composables/useAiDashboardEvents";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
@@ -36,6 +37,7 @@ import {
 } from "./evidence";
 import { contextUsedKeys } from "./frames";
 import { approvalToolEntity } from "./approvalAnatomy";
+import { refusalCodeOf } from "./approvalRefusal";
 import { vendorToolLabel } from "./vendorTools";
 import type {
   ApprovalKind,
@@ -117,6 +119,9 @@ const JSON_KINDS: ReadonlySet<string> = new Set(["string", "number", "boolean", 
 
 const DELETE_TOOL = /delete/i;
 
+// The server caps what it relays at 2,000 characters.
+const MAX_STEER_CHARS = 2_000;
+
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 // Until the server enforces a review step, a change made by one of these tools with no card before it is surfaced.
@@ -138,12 +143,16 @@ declare module "@/ts/interfaces/chat" {
     chartSeries?: ChartSeries;
     policy?: PolicyBlockData;
     consentNote?: ConsentNoteData;
+    steer?: SteerBlockData;
   }
 }
 
 /** The card a `confirmation_required` asked for, as the transcript keeps it; the runtime adds the session ids and the expiry. */
 export interface ApprovalBlockData {
+  /** The server's approval id: every row, `/confirm` and `confirmation_resolved` speaks it. */
   id: string;
+  /** The tool call the card holds, when the server names one; links the card to its step. */
+  callId?: string;
   kind: ApprovalKind;
   destructive: boolean;
   operation: string;
@@ -240,6 +249,14 @@ export interface ConsentNoteData {
   /** The email of whoever enabled it in this tab; a share shows "a member". */
   by: string;
   at: number;
+}
+
+/** A message the user added to the running turn, and whether a step read it. */
+export interface SteerBlockData {
+  id: string;
+  text: string;
+  /** `pending`: it reached the chat but no step read it, so the next answer may. */
+  state: "sent" | "read" | "unread" | "pending";
 }
 
 /** `live` and `replay` are the turn engine's and the record's phases; the legacy chat passes `stream`/`tailFlush`. */
@@ -768,6 +785,7 @@ function reduceTyped(state: StreamState, frame: any, ctx: ReducerCtx): StreamEff
       return typedComplete(state, data, extras);
     case "cancelled":
       interruptSteps(state);
+      settleSentSteers(state);
       state.halted = true;
       return [];
     case "permission_denied":
@@ -779,6 +797,10 @@ function reduceTyped(state: StreamState, frame: any, ctx: ReducerCtx): StreamEff
     case "follow_ups":
       typedFollowUps(state, data);
       return [];
+    case "steer":
+    case "steer_read":
+    case "steer_unread":
+      return typedSteer(state, data, live);
     case "confirmation_resolved":
       return typedResolved(state, data, ctx.phase);
     case "resource_changed":
@@ -883,7 +905,7 @@ function typedToolResult(
   };
   const callArgs = boundedArgs(data.call_args);
   if (callArgs) result.callArgs = callArgs;
-  const bounded = boundedResult(data.response);
+  const bounded = boundedResult(previewOrRaw(String(data.tool ?? ""), data.response));
   if (bounded) result.result = bounded;
   const callId = boundedId(data.call_id);
   const typed = boundedQuery(data.query, callId);
@@ -941,6 +963,7 @@ function typedError(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
   if (data.code === "persistence_failed") return [];
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   state.halted = true;
   // A replayed failure has no live turn to carry its outcome, so the block names the code (never the server text).
   if (ctx.phase === "replay") {
@@ -956,6 +979,7 @@ function typedComplete(state: StreamState, data: any, extras: StreamExtras): Str
   extras.compacted = data.compacted === true;
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   appendFooter(state, data, extras);
   return [];
 }
@@ -1125,6 +1149,54 @@ function typedFollowUps(state: StreamState, data: any): void {
   if (followUps.length) appendBlock(state, { type: "follow_ups", followUps });
 }
 
+// A repeated `steer` (a tail replay) keeps the one block; once settled it moves to where the answer then was,
+// the place a reload puts it too, and never goes back to sent.
+function typedSteer(state: StreamState, data: any, ctx: ReducerCtx): StreamEffect[] {
+  const effects: StreamEffect[] = [];
+  const blocks = lastMessageOf(state)?.contentBlocks ?? [];
+  const find = (id: unknown) =>
+    blocks.findIndex((block) => block.type === "steer" && block.steer?.id === boundedId(id));
+  if (data.type === "steer") {
+    const id = boundedId(data.steer_id);
+    if (!id || find(id) >= 0) return effects;
+    const text = String(data.text ?? "").slice(0, MAX_STEER_CHARS);
+    finalizeTextBlock(state, ctx, effects);
+    appendBlock(state, { type: "steer", steer: { id, text, state: "sent" } });
+    return effects;
+  }
+  const marks: [unknown, SteerBlockData["state"]][] =
+    data.type === "steer_read"
+      ? [[data.steer_id, "read"]]
+      : [
+          ...listOf(data.steer_ids).map((id): [unknown, "unread"] => [id, "unread"]),
+          ...listOf(data.pending_ids).map((id): [unknown, "pending"] => [id, "pending"]),
+        ];
+  for (const [id, mark] of marks) {
+    const at = find(id);
+    const block = blocks[at];
+    // A replayed `pending` still turns read once a later snapshot shows a step read it.
+    const open =
+      block?.steer?.state === "sent" || (mark === "read" && block?.steer?.state === "pending");
+    if (!block?.steer || !open) continue;
+    finalizeTextBlock(state, ctx, effects);
+    blocks.splice(at, 1);
+    blocks.push(block);
+    block.steer.state = mark;
+  }
+  return effects;
+}
+
+// A steer still `sent` when the answer ends has no known fate, so it is unread and queued; the server
+// drops the queued copy if it did reach the agent.
+function settleSentSteers(state: StreamState): void {
+  for (const block of lastMessageOf(state)?.contentBlocks ?? [])
+    if (block.type === "steer" && block.steer?.state === "sent") block.steer.state = "unread";
+}
+
+function listOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
 function typedResolved(state: StreamState, data: any, phase: StreamPhase): StreamEffect[] {
   resolveConfirmation(state, data);
   const id = boundedId(data.id);
@@ -1183,6 +1255,7 @@ function resolvedItemsOf(raw: unknown): { items?: ApprovalResultItem[] } {
         status,
         ...(typeof item.id === "string" && item.id && { id: item.id.slice(0, 200) }),
         ...(typeof item.message === "string" && { message: item.message.slice(0, MAX_LINE_CHARS) }),
+        ...(status === "failed" && refusalCodeOf(item) && { code: refusalCodeOf(item) }),
         ...(typeof item.ledger_id === "string" && { ledgerId: item.ledger_id.slice(0, 200) }),
         ...(item.undoable === true && { undoable: true }),
         ...skipped,
@@ -1258,10 +1331,12 @@ export function approvalOf(data: any): ApprovalBlockData {
         .slice(0, MAX_IMPACT)
         .map((line: string) => line.slice(0, MAX_LINE_CHARS))
     : undefined;
-  const expiresAt = epochMsOf(data?.expires_at);
-  const wireId = data?.call_id ?? data?.approval_id ?? data?.id;
+  const expiresAt = expiryMsOf(data?.expires_at);
+  const wireId = data?.id ?? data?.approval_id ?? data?.call_id;
+  const callId = typeof data?.call_id === "string" ? data.call_id.slice(0, 200) : "";
   return {
     id: typeof wireId === "string" ? wireId.slice(0, 200) : "",
+    ...(callId && { callId }),
     kind,
     destructive,
     operation: typeof data?.operation === "string" ? data.operation.slice(0, 60) : "",
@@ -1330,12 +1405,16 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
     const id = boundedId(typeof target?.id === "string" ? target.id : undefined);
     const type = typeof target?.type === "string" ? target.type.slice(0, 40).toLowerCase() : "";
     const key = typeof target?.key === "string" && target.key ? target.key.slice(0, 200) : "";
+    const sourceFolder = approvalTargetFolder(target?.source_folder);
+    const destinationFolder = approvalTargetFolder(target?.destination_folder);
     return [
       {
         ...(key && { key }),
         type: type || "object",
         name,
         ...(id && { id }),
+        ...(sourceFolder && { sourceFolder }),
+        ...(destinationFolder && { destinationFolder }),
         ...(target?.after !== undefined && { after: boundedJson(target.after) }),
         ...(target?.before !== undefined && { before: boundedJson(target.before) }),
         ...(typeof target?.before_digest === "string" &&
@@ -1343,6 +1422,14 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
       },
     ];
   });
+}
+
+function approvalTargetFolder(value: unknown): ApprovalTarget["sourceFolder"] {
+  if (!isRecord(value) || typeof value.id !== "string") return undefined;
+  const id = boundedId(value.id);
+  if (!id) return undefined;
+  const name = typeof value.name === "string" ? value.name.slice(0, 200) : "";
+  return { id, ...(name && { name }) };
 }
 
 // One notice per type and answer, none after a card; a tool result and its `resource_changed` are one change, so the larger count wins.
@@ -1403,7 +1490,9 @@ function settleGrantedWrite(state: StreamState, grant: ResolvedGrant): void {
 function heldByCard(state: StreamState, callId: string | undefined): boolean {
   if (!callId) return false;
   return state.messages.some((message) =>
-    (message.contentBlocks ?? []).some((block) => block.approval?.id === callId),
+    (message.contentBlocks ?? []).some(
+      (block) => block.approval?.callId === callId || block.approval?.id === callId,
+    ),
   );
 }
 
@@ -1475,8 +1564,8 @@ function isBulk(value: unknown): boolean {
   return typeof value === "object" && value !== null;
 }
 
-// Seconds or milliseconds on the wire; anything else is no expiry.
-function epochMsOf(value: unknown): number | null {
+/** A wire expiry in seconds or milliseconds as epoch ms; `null` for none, including 0. */
+export function expiryMsOf(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
   return value < 1e12 ? value * 1000 : value;
 }

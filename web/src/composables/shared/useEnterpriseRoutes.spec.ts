@@ -434,7 +434,24 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 37: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows = 22
     it("should have enterprise routes structure", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(27);
+      expect(routes.length).toBe(28);
+    });
+
+    it("registers the AI Factory tabs under one licence-gated parent", () => {
+      const parent = useEnterpriseRoutes().find((r: any) => r.path === "infra/ai-factory");
+      expect(parent?.meta.licenseFeature).toBe("ai_factory");
+      expect(parent?.children.map((c: any) => c.name)).toEqual([
+        "aiFactoryOverview",
+        "aiFactoryFleet",
+        "aiFactoryWorkloads",
+        "aiFactoryFacility",
+        "aiFactoryGpuFleet",
+        "aiFactoryFabric",
+        "aiFactoryComputeTrays",
+        "aiFactoryTenants",
+        "aiFactorySettings",
+      ]);
+      expect(parent?.children.every((c: any) => c.meta.licenseFeature === "ai_factory")).toBe(true);
     });
 
     // On-call and Fleet are set up before any data flows, so the empty-data gate must not block them.
@@ -485,7 +502,7 @@ describe("useEnterpriseRoutes.ts", () => {
     // Test 38: Should add all routes when both flags are true (iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows + onboarding = 23)
     it("should add all routes when both flags are true", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(28);
+      expect(routes.length).toBe(29);
     });
 
     // Test 39: Should have all IAM children when both flags are true
@@ -700,7 +717,7 @@ describe("useEnterpriseRoutes.ts", () => {
       ["onCallMine", "oncall"],
       ["incidentList", "incidents"],
       ["incidentDetail", "incidents"],
-      ["autobotInvestigate", "ai_assistant"],
+      ["autoInvestigate", "ai_assistant"],
       ["groups", "rbac"],
       ["editGroup", "rbac"],
       ["roles", "rbac"],
@@ -719,11 +736,14 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(find(useEnterpriseRoutes(), name).meta.licenseFeature).toBe(feature);
     });
 
-    it("registers the investigate page at /investigate, lazy, with its menu title", () => {
-      const route = find(useEnterpriseRoutes(), "autobotInvestigate");
+    it("sends /investigate to Home's AI tab with the SRE agent picked, keeping the org", () => {
+      const route = find(useEnterpriseRoutes(), "autoInvestigate");
       expect(route.path).toBe("investigate");
-      expect(route.component).toBeTypeOf("function");
-      expect(route.meta.titleKey).toBe("menu.autobotInvestigate");
+      expect(route.meta.titleKey).toBe("menu.autoInvestigate");
+      expect(route.redirect({ query: { org_identifier: "default" } })).toEqual({
+        name: "home",
+        query: { org_identifier: "default", tab: "ai", agent: "sre" },
+      });
     });
 
     it.each(["users", "serviceAccounts", "organizations", "ingestionTokens"])(
@@ -737,7 +757,6 @@ describe("useEnterpriseRoutes.ts", () => {
       ["workflows", { workflows_enabled: false }],
       ["onCallTeams", { oncall_enabled: false }],
       ["incidentList", {}],
-      ["autobotInvestigate", {}],
       ["roles", { rbac_enabled: true }],
       ["synthetics", { synthetics_enabled: false }],
       ["syntheticsTokens", { synthetics_enabled: false }],
@@ -817,7 +836,7 @@ describe("useEnterpriseRoutes.ts", () => {
   describe("Route Structure Validation", () => {
     // Test 50: Should have valid route structure for all basic routes
     it("should have valid route structure for all basic routes", () => {
-      const routes = useEnterpriseRoutes();
+      const routes = useEnterpriseRoutes().filter((route: any) => !route.redirect);
       routes.forEach((route: any) => {
         expect(route).toHaveProperty("path");
         expect(route).toHaveProperty("name");
@@ -1029,7 +1048,8 @@ describe("useEnterpriseRoutes.ts", () => {
       const routes = useEnterpriseRoutes();
       const allRouteNames = routes.map((route: any) => route.name);
       const allChildNames = routes[0].children.map((child: any) => child.name);
-      const allNames = [...allRouteNames, ...allChildNames];
+      // Parent routes such as the AI Factory shell have no name of their own.
+      const allNames = [...allRouteNames, ...allChildNames].filter(Boolean);
 
       const uniqueNames = [...new Set(allNames)];
       expect(uniqueNames.length).toBe(allNames.length); // No duplicates

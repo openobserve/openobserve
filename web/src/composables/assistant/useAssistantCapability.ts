@@ -37,6 +37,8 @@ export interface AssistantServerConfig {
   aiEnabled: boolean;
   rbacEnabled: boolean;
   persistence: boolean;
+  /** Deployment-wide chat sharing; off hides every share control while history keeps working. */
+  sharing: boolean;
   publicLinks: boolean;
   publicMaxExpiryDays: number;
   rcaEnabled: boolean;
@@ -340,8 +342,9 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
     canChat: chat.canChat,
     canWrite: resolveWrite(input, chat.canChat),
     canShare,
-    canShareRead: config && !config.rbacEnabled ? "yes" : "unknown",
+    canShareRead: resolveShareRead(input),
     persistence,
+    sharing: !!config?.sharing,
     publicLinks: !!config?.publicLinks,
     publicMaxExpiryDays: config?.publicMaxExpiryDays ?? 0,
     isAdmin: input.isOrgAdmin === true || ADMIN_ROLES.has(input.role),
@@ -359,8 +362,10 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
   if (input.b06?.history_search === true) capability.historySearch = true;
   if (input.b06?.history_pins === true) capability.historyPins = true;
   if (input.b06?.history_import === true) capability.historyImport = true;
+  if (input.b06?.can_read_history === true) capability.canReadHistory = true;
   if (input.b06?.turn_versions === true) capability.turnVersions = true;
   if (input.b06?.rca_chat_mode === true) capability.rcaChatMode = true;
+  if (input.b06?.live_sync === true) capability.liveSync = true;
   const level = input.b06?.data_sharing_level;
   if (level === "schema" || level === "aggregates" || level === "raw") capability.dataLevel = level;
   if (input.agents) capability.agents = input.agents;
@@ -368,7 +373,7 @@ function resolveCapability(input: CapabilityInput): AssistantCapability {
   if (toolsets.length) capability.toolsets = toolsets;
   if (gate !== "available") return capability;
   if (!persistence) capability.reasonCode = "local_only";
-  else if (canShare === "no") capability.reasonCode = "no_share";
+  else if (capability.sharing && canShare === "no") capability.reasonCode = "no_share";
   return capability;
 }
 
@@ -428,6 +433,12 @@ function resolveShare(input: CapabilityInput): Tri {
   if (input.config && !input.config.rbacEnabled) return "yes";
   if (input.isOrgAdmin !== undefined) return input.isOrgAdmin ? "yes" : "no";
   return "unknown";
+}
+
+function resolveShareRead(input: CapabilityInput): Tri {
+  const b06Read = input.b06?.can_read_shares;
+  if (typeof b06Read === "boolean") return b06Read ? "yes" : "no";
+  return input.config && !input.config.rbacEnabled ? "yes" : "unknown";
 }
 
 function resolveWrite(input: CapabilityInput, canChat: Tri): Tri {

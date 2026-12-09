@@ -120,10 +120,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- items-start (not items-center): keeps all selects
                          top-aligned when a validation error appears under one and
                          grows its cell taller. -->
-                    <div class="flex items-start justify-start max-md:flex-col max-md:gap-2">
+                    <div
+                      class="flex flex-wrap items-start justify-start gap-y-2 max-md:flex-col max-md:gap-2"
+                    >
                       <div
                         data-test="add-report-folder-select"
-                        class="o2-input me-2 pt-0 max-md:w-full!"
+                        class="o2-input me-2 min-w-62.5 pt-0 max-md:w-full! max-md:min-w-0"
                         style="width: 30%"
                       >
                         <OFormSelect
@@ -141,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </div>
                       <div
                         data-test="add-report-dashboard-select"
-                        class="o2-input me-2 pt-0 max-md:w-full!"
+                        class="o2-input me-2 min-w-62.5 pt-0 max-md:w-full! max-md:min-w-0"
                         style="width: 30%"
                       >
                         <OFormSelect
@@ -159,7 +161,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </div>
                       <div
                         data-test="add-report-tab-select"
-                        class="o2-input pt-0 max-md:w-full!"
+                        class="o2-input min-w-62.5 pt-0 max-md:w-full! max-md:min-w-0"
                         style="width: 30%"
                       >
                         <OFormSelect
@@ -637,6 +639,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { ref, computed, watch, nextTick, onBeforeMount } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useLocalTimezone } from "@/utils/zincutils";
 import { useTimezoneOptions } from "@/composables/useTimezoneOptions";
 import VariablesInput from "@/components/alerts/VariablesInput.vue";
@@ -822,6 +825,7 @@ const isEditingReport = ref(false);
 const selectedReportFolderId = ref<string>(
   (router.currentRoute.value.query.folder as string) || "default",
 );
+useActiveFolderContext("reports", () => selectedReportFolderId.value);
 
 const isFetchingReport = ref(false);
 const isFetchingFolders = ref(false);

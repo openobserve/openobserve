@@ -24,6 +24,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OSkeleton v-for="n in 5" :key="n" type="rect" class="h-9 w-full" />
     </div>
     <div
+      v-else-if="loadForbidden"
+      class="px-page-edge flex flex-col items-center gap-3 pt-3"
+      data-test="ai-toolset-form-forbidden"
+    >
+      <OEmptyState preset="no-access" />
+      <OButton variant="ghost" size="sm-action" data-test="ai-toolset-form-back" @click="close">
+        {{ t("assistant.toolsets.form.back") }}
+      </OButton>
+    </div>
+    <div
       v-else-if="isEdit && (!editId || record.isError.value)"
       class="px-page-edge flex flex-col items-start gap-3 pt-3"
       data-test="ai-toolset-form-load-error"
@@ -72,7 +82,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OFormSection>
             </OStep>
             <OStep :name="2" :title="t('aiToolset.configureStepTitle')" icon="compare-arrows">
-              <div class="flex flex-col gap-4">
+              <fieldset
+                :disabled="readOnly"
+                class="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+                data-test="ai-toolset-form-fields"
+              >
                 <p
                   v-if="needsRetype"
                   class="text-text-body text-sm"
@@ -101,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="ai-toolset-name-input"
                   />
                   <p
-                    v-if="agentName"
+                    v-if="agentName && (isEdit || aiToolsetNameRegex.test(typedName))"
                     class="text-text-secondary text-xs"
                     data-test="ai-toolset-agent-name"
                   >
@@ -177,7 +191,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :label="t('aiToolset.timeoutSeconds')"
                     data-test="ai-toolset-mcp-timeout"
                   />
-                  <AssistantToolsetSecretRows :form="form" :rows="headers" />
+                  <AssistantToolsetSecretRows
+                    :form="form"
+                    :rows="headers"
+                    :keepable="!keepRefused.headers"
+                  />
                   <fieldset
                     ref="connectionAnchor"
                     class="flex flex-col gap-3"
@@ -212,6 +230,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :will-replace-label="t('assistant.toolsets.secret.willReplace')"
                       :show-label="t('assistant.toolsets.secret.show')"
                       :hide-label="t('assistant.toolsets.secret.hide')"
+                      :keepable="!keepRefused.auth"
                       data-test="ai-toolset-client-secret"
                       @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
                     />
@@ -219,6 +238,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       name="mcp.auth.scope"
                       :label="t('aiToolset.scope')"
                       data-test="ai-toolset-scope"
+                    />
+                    <AssistantToolsetSecretRows
+                      :form="form"
+                      :rows="extraParams"
+                      field="auth.params"
+                      :legend="t('aiToolset.extraParams')"
+                      :add-label="t('aiToolset.addExtraParam')"
+                      :help="t('aiToolset.extraParamsHelp')"
+                      :keepable="!keepRefused.auth"
+                      test-id="ai-toolset-extra-param"
                     />
                   </fieldset>
                   <section
@@ -237,6 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :can-refresh="!!mcpValues.url.trim()"
                       :preset-tools="preset ? (tools.lists.value.allowed ?? []).length : undefined"
                       :preset-name="preset?.label"
+                      :toolset-name="agentName"
                       @update:lists="setToolLists"
                       @remove="tools.remove"
                       @refresh="connect"
@@ -263,6 +293,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       field="writeHeaders"
                       :legend="t('autoresolve.connection.writeCredential')"
                       :add-label="t('autoresolve.connection.addWriteHeader')"
+                      :keepable="!keepRefused.writeHeaders"
                       test-id="ai-toolset-write-header"
                     />
                   </div>
@@ -274,7 +305,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("aiToolset.skillContent") }}
                     </h3>
                     <OButton
-                      v-if="!skillContent.trim()"
+                      v-if="!readOnly && !skillContent.trim()"
                       variant="ghost-primary"
                       size="xs"
                       data-test="ai-toolset-skill-template"
@@ -287,6 +318,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     editor-id="assistant-skill-content-editor"
                     class="rounded-default border-border-default min-h-80 w-full resize-y overflow-auto border"
                     language="markdown"
+                    :read-only="readOnly"
                     :query="skillContent"
                     @update:query="setSkill"
                   />
@@ -301,7 +333,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("aiToolset.skillContentLong", { chars: skillContent.length }) }}
                   </p>
                 </template>
-              </div>
+              </fieldset>
             </OStep>
           </OStepper>
         </div>
@@ -318,10 +350,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @save="continueToForm"
         @cancel="close"
       />
+      <div
+        v-else-if="readOnly"
+        class="px-page-edge border-border-default flex shrink-0 justify-end border-t py-2"
+      >
+        <OButton
+          variant="outline"
+          size="sm-action"
+          data-test="ai-toolset-view-close-btn"
+          @click="close"
+          >{{ t("common.close") }}</OButton
+        >
+      </div>
       <OSaveBar
         v-else
         mode="create"
         class="px-page-edge shrink-0"
+        :save-disabled="unchanged"
         save-data-test="ai-toolset-save-btn"
         cancel-data-test="ai-toolset-cancel-btn"
         @cancel="close"
@@ -363,7 +408,9 @@ import {
   stripPresetName,
   type Preset,
 } from "@/components/ai_toolsets/presets";
+import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
 import { CLIENT_CREDENTIALS, sameUrl } from "@/components/ai_toolsets/toolsetAuth";
+import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
 import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
 
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -371,6 +418,7 @@ import { useAssistantLeaveGuard, type LeaveGuard } from "@/composables/assistant
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -397,6 +445,7 @@ import {
   emptyFormAuth,
   keptSecretPaths,
   makeToolsetFormSchema,
+  keepRefusedForUrl,
   reenterReason,
   refusedSecretPaths,
   toolsetDataOf,
@@ -416,8 +465,9 @@ import {
   type ToolsetDraft,
 } from "./assistantToolsetDraft";
 import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
+import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
-import { readyToDiscover, useToolsetTools } from "./useToolsetTools";
+import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
 
 const REENTER_COPY: Record<ReenterReason | "refused", I18nKey> = {
   destination: "assistant.toolsets.form.reenterDestination",
@@ -439,12 +489,14 @@ const DRAFT_FIELD_LABELS = {
 const PRESET_LOGOS: Record<string, string> = {
   datadog: "datadog",
   dynatrace: "dynatrace",
+  github: "github",
   grafana: "grafana",
+  kubernetes: "kubernetes",
 };
 
 const props = withDefaults(
   defineProps<{
-    mode?: "add" | "edit";
+    mode?: "add" | "edit" | "view";
     editId?: string;
     existing: ToolsetRow[];
     mergeSecrets: boolean;
@@ -462,10 +514,14 @@ const superCluster = !!useStore()?.state?.zoConfig?.super_cluster_enabled;
 const org = page.org.value;
 const orgName = page.orgName.value;
 // `?action=edit` without an id stays an edit that failed to load, never a create form.
-const isEdit = props.mode === "edit" || !!props.editId;
+const isEdit = props.mode !== "add" || !!props.editId;
+const readOnly = props.mode === "view";
 
 const record = useQuery(
   computed(() => ({ ...toolsetQuery(org, props.editId ?? ""), enabled: !!props.editId })),
+);
+const loadForbidden = computed(
+  () => (record.error.value as { response?: { status?: number } } | null)?.response?.status === 403,
 );
 const create = useMutation(() => createToolsetMutation(org));
 const update = useMutation(() => updateToolsetMutation(org));
@@ -514,6 +570,7 @@ const form = useOForm<ToolsetFormValues>({
 const kind = form.useStore((s) => s.values.kind);
 const headers = form.useStore((s): SecretRow[] => s.values.mcp.headers);
 const writeHeaders = form.useStore((s): SecretRow[] => s.values.mcp.writeHeaders);
+const extraParams = form.useStore((s): SecretRow[] => s.values.mcp.auth.params);
 const values = form.useStore((s) => s.values);
 const skillContent = form.useStore((s) => s.values.skill.content ?? "");
 const typedName = form.useStore((s) => s.values.name);
@@ -534,6 +591,10 @@ const skillError = computed(
 // A warning only: the whole skill goes into every turn, so a long one costs every turn.
 const skillLong = computed(() => skillContent.value.length > SKILL_LONG_CHARS);
 const mcpValues = computed(() => values.value.mcp);
+const comparable = (v: ToolsetFormValues) => JSON.stringify(toolsetFormOfDraft(toolsetDraftOf(v)));
+const loadedText = computed(() => (loaded.value ? comparable(loaded.value) : null));
+// An unchanged save would still list the tools again and restamp the toolset as verified.
+const unchanged = computed(() => isEdit && loadedText.value === comparable(values.value));
 const clientSecret = computed(() => values.value.mcp.auth.secret);
 
 const presetList = useQuery(computed(() => aiToolsetPresetsQuery(org)));
@@ -607,6 +668,10 @@ const reenter = computed<ReenterReason | "refused" | null>(
     reenterReason(values.value, loaded.value, props.mergeSecrets, writeHeadersOn.value) ??
     forced.value,
 );
+// Keep current would restore a value the server refuses while a URL it is sent to has changed.
+const keepRefused = computed(() =>
+  keepRefusedForUrl(values.value, loaded.value, props.mergeSecrets, writeHeadersOn.value),
+);
 
 watch(
   () => record.data.value,
@@ -621,10 +686,10 @@ watch(
     syncPresetParams();
     serverDraft = toolsetDraftOf(values.value);
     // After setup, which declares the draft below; the restore offer waits for no one.
-    if (!draftStarted) void nextTick().then(() => toolsetDraft.start());
+    if (!draftStarted && !readOnly) void nextTick().then(() => toolsetDraft.start());
     draftStarted = true;
-    // A saved toolset already has its credentials, so its tools load on open.
-    if (next.kind === "mcp" && next.mcp.url) {
+    // A saved toolset already has its credentials, so its tools load on open; listing needs edit rights.
+    if (!readOnly && next.kind === "mcp" && next.mcp.url) {
       await nextTick();
       void tools.discover();
     }
@@ -682,11 +747,13 @@ const toolsetDraft = useEditorDraft<ToolsetDraft>({
   redact: redactToolsetDraft,
   describeRedacted: (paths, data) =>
     draftRedactedLabels(paths, data).map((label) =>
-      label.kind === "header"
-        ? label.name
-          ? t("common.editorDraft.headerField", { name: label.name })
-          : t("common.editorDraft.headersField")
-        : t(DRAFT_FIELD_LABELS[label.kind]),
+      label.kind === "param"
+        ? t("common.editorDraft.extraParamField", { name: label.name })
+        : label.kind === "header"
+          ? label.name
+            ? t("common.editorDraft.headerField", { name: label.name })
+            : t("common.editorDraft.headersField")
+          : t(DRAFT_FIELD_LABELS[label.kind]),
     ),
   // The form lives on the settings route, so Back, Cancel, a tab or `?action` change leave it.
   leaveOnRouteUpdate: (to, from) =>
@@ -710,7 +777,7 @@ if (!isEdit) {
 
 const leaveGuard: LeaveGuard = {
   host: "settings",
-  isDirty: () => toolsetDraft.hasUnsavedChanges(),
+  isDirty: () => !readOnly && toolsetDraft.hasUnsavedChanges(),
   name: () =>
     t("assistant.toolsets.form.leaveName", {
       name: typedName.value || t("assistant.toolsets.form.newTitle"),
@@ -793,7 +860,7 @@ function continueToForm() {
   if (!tile) return;
   applyTile(tile);
   appliedTile.value = tile;
-  void router.push({ query: queryWithTile(tile) });
+  void pushToolsetForm(router, queryWithTile(tile));
 }
 
 /** The stepper header only goes back, to the type step. */
@@ -804,7 +871,7 @@ function goToStep(target: number) {
 function backToTypes() {
   pickedTile.value = filledTile.value;
   appliedTile.value = null;
-  void router.push({ query: queryWithTile(null) });
+  void pushToolsetForm(router, queryWithTile(null));
 }
 
 /** A saved toolset's name and type are locked, so its draft never changes them. */
@@ -823,7 +890,7 @@ async function applyDraft(
     pickedTile.value = tile;
     appliedTile.value = tile;
     if (tileFromQuery(router.currentRoute.value.query) !== tile)
-      void router.replace({ query: queryWithTile(tile) });
+      void replaceToolsetForm(router, queryWithTile(tile));
   }
   syncPresetParams();
   // After the form's own error sweep, which runs on the reset values.
@@ -855,13 +922,20 @@ function setSkill(value: string) {
   form.setFieldValue("skill.content", value);
 }
 
-/** Turns every kept secret into a required field and moves focus to the first one. */
-async function requireKeptSecrets(paths: string[]) {
+/** Turns every kept secret into a required field, flagged with `error`, and focuses the first. */
+async function requireKeptSecrets(paths: string[], error?: string) {
   for (const path of paths) {
     form.setFieldValue(`${path}.state` as never, "replacing" as never);
     form.setFieldValue(`${path}.value` as never, "" as never);
   }
   await nextTick();
+  for (const path of error ? paths : []) {
+    const meta = form.getFieldMeta(`${path}.value` as never);
+    if (!meta) continue;
+    // The why replaces the field's generic "required" until the user types.
+    const errorMap = { onSubmit: error };
+    form.setFieldMeta(`${path}.value` as never, { ...meta, errorMap } as never);
+  }
   const first = document.querySelector<HTMLElement>(
     '[data-test="ai-toolset-form"] [data-state="replacing"] input',
   );
@@ -870,12 +944,13 @@ async function requireKeptSecrets(paths: string[]) {
 
 async function save(values: ToolsetFormValues): Promise<void> {
   formError.value = "";
-  if (org !== page.org.value) return;
+  if (org !== page.org.value || unchanged.value) return;
   const reason = reenterReason(values, loaded.value, props.mergeSecrets, writeHeadersOn.value);
   if (reason) {
     forced.value = reason;
     await requireKeptSecrets(
       refusedSecretPaths(values, loaded.value, props.mergeSecrets, writeHeadersOn.value),
+      reason === "destination" ? t("aiToolset.reenterSecretForUrl") : undefined,
     );
     return;
   }
@@ -883,7 +958,14 @@ async function save(values: ToolsetFormValues): Promise<void> {
   const region_only = values.region_only;
   try {
     if (props.editId) {
-      const body = { description: values.description, data, region_only };
+      const stored = record.data.value as { updated_at?: unknown } | undefined;
+      // The server refuses the edit with 409 when someone else saved since this copy loaded.
+      const body: ToolsetUpdateRequest & { base_updated_at?: unknown } = {
+        description: values.description ?? "",
+        data,
+        region_only,
+        ...(stored?.updated_at !== undefined && { base_updated_at: stored.updated_at }),
+      };
       await update.mutateAsync({ id: props.editId, body });
       toast({ variant: "success", message: t("assistant.toolsets.form.updated") });
     } else {
@@ -919,9 +1001,18 @@ function savedData(values: ToolsetFormValues) {
     props.mergeSecrets,
     writeHeadersOn.value,
   );
-  const at = tools.verifiedAt(values.mcp);
+  const at = tools.verifiedAt(values.mcp) ?? keptVerifiedAt(values.mcp);
   if (at) data.tools_verified_at = at;
   return data;
+}
+
+/** The stored mark still holds while the endpoint and its credentials are the ones loaded. */
+function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
+  const stored = loaded.value?.mcp;
+  const at = (record.data.value as { data?: { tools_verified_at?: unknown } } | undefined)?.data
+    ?.tools_verified_at;
+  if (!stored || typeof at !== "number") return undefined;
+  return discoveryKey(mcp) === discoveryKey(stored) ? at : undefined;
 }
 
 /** A 403 is already toasted by the transport; a refused kept secret and a named field get their own message. */
@@ -934,7 +1025,10 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
   }
   if (res?.data?.error_code === "destination_changed") {
     forced.value = "refused";
-    await requireKeptSecrets(keptSecretPaths(values, writeHeadersOn.value));
+    await requireKeptSecrets(
+      keptSecretPaths(values, writeHeadersOn.value),
+      t("aiToolset.reenterSecretForUrl"),
+    );
     return;
   }
   const message = typeof res?.data?.message === "string" ? res.data.message.slice(0, 500) : "";

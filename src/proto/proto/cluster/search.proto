@@ -14,7 +14,6 @@ service Search {
     rpc ClusterCancelQuery(CancelQueryRequest) returns (CancelQueryResponse) {}
     rpc Search(SearchRequest) returns (SearchResponse) {}
     rpc SearchMulti(SearchRequest) returns (SearchResponse) {}
-    rpc SearchPartition(SearchPartitionRequest) returns (SearchPartitionResponse) {}
     rpc GetResult(GetResultRequest) returns (GetResultResponse) {}
     rpc DeleteResult(DeleteResultRequest) returns (DeleteResultResponse) {}
     rpc GetTable(GetTableRequest) returns (GetTableResponse) {}
@@ -56,20 +55,8 @@ message SearchRequest {
 message SearchResponse {
     string             trace_id = 1;
     bytes              response = 2;
-}
-
-message SearchPartitionRequest {
-    string             trace_id = 1;
-    string               org_id = 2;
-    string          stream_type = 3;
-    bytes               request = 5;
-    bool   skip_max_query_range = 6;
-    repeated string raw_streams = 7;
-}
-
-message SearchPartitionResponse {
-    string             trace_id = 1;
-    bytes              response = 2;
+    // set when the result was written to storage and `response` is empty
+    optional string result_path = 3;
 }
 
 message DeleteResultRequest {
@@ -99,25 +86,13 @@ message SearchQuery {
     reserved "query_type";
     bool          uses_zo_fn = 12;
     string          query_fn = 13;
-    bool            skip_wal = 14;
+    reserved 14;  // was skip_wal (never read; see feature_query_skip_wal)
+    reserved "skip_wal";
     reserved 15;  // was action_id (action scripts, removed)
     int64 histogram_interval = 16;
     optional string timezone = 17;
-    // Simplified sampling: just specify ratio (0.0-1.0), backend uses optimal defaults
-    // Backend converts this to SamplingConfig for internal node communication
-    optional double sampling_ratio = 18;
-}
-
-// Sampling configuration for query performance optimization
-message SamplingConfig {
-    // Sampling ratio (0.0 to 1.0, e.g., 0.1 = 10% sample)
-    double sampling_ratio = 1;
-    // Sampling mode: "system" (row group level) or "bernoulli" (row level)
-    string sampling_mode = 2;
-    // Temporal strategy: "random" or "stratified"
-    string temporal_strategy = 3;
-    // Number of time buckets for stratified sampling (e.g., 24 for hourly over a day)
-    optional int32 num_time_strata = 4;
+    reserved 18;  // was sampling_ratio (row-group sampling, removed)
+    reserved "sampling_ratio";
 }
 
 message QueryStatus {

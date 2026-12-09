@@ -110,63 +110,6 @@ fn is_ts_hist_udf(e: &Expr, ts_alias: &Option<String>) -> bool {
     }
 }
 
-/// Recursively extract column names from an expression
-#[allow(dead_code)]
-fn extract_columns_from_expr(expr: &Expr, columns: &mut HashSet<String>) {
-    match expr {
-        Expr::Column(col) => {
-            columns.insert(col.name.clone());
-        }
-        Expr::Alias(alias) => {
-            extract_columns_from_expr(&alias.expr, columns);
-        }
-        Expr::BinaryExpr(binary) => {
-            extract_columns_from_expr(&binary.left, columns);
-            extract_columns_from_expr(&binary.right, columns);
-        }
-        Expr::AggregateFunction(_agg) => {
-            // For aggregate functions in HAVING, we want to capture the whole expression
-            columns.insert(expr.schema_name().to_string());
-        }
-        Expr::ScalarFunction(func) => {
-            for arg in &func.args {
-                extract_columns_from_expr(arg, columns);
-            }
-        }
-        Expr::Cast(cast) => {
-            extract_columns_from_expr(&cast.expr, columns);
-        }
-        Expr::Not(e) | Expr::Negative(e) | Expr::IsNull(e) | Expr::IsNotNull(e) => {
-            extract_columns_from_expr(e, columns);
-        }
-        Expr::Between(between) => {
-            extract_columns_from_expr(&between.expr, columns);
-            extract_columns_from_expr(&between.low, columns);
-            extract_columns_from_expr(&between.high, columns);
-        }
-        Expr::Case(case) => {
-            if let Some(e) = &case.expr {
-                extract_columns_from_expr(e, columns);
-            }
-            for (when, then) in &case.when_then_expr {
-                extract_columns_from_expr(when, columns);
-                extract_columns_from_expr(then, columns);
-            }
-            if let Some(e) = &case.else_expr {
-                extract_columns_from_expr(e, columns);
-            }
-        }
-        Expr::InList(in_list) => {
-            extract_columns_from_expr(&in_list.expr, columns);
-            for e in &in_list.list {
-                extract_columns_from_expr(e, columns);
-            }
-        }
-        // For literals and other leaf expressions, do nothing
-        _ => {}
-    }
-}
-
 /// Convert DataFusion operator to string
 fn operator_to_string(op: &Operator) -> String {
     match op {
@@ -763,10 +706,8 @@ mod tests {
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: "".to_string(),
-            skip_wal: false,
             histogram_interval: 5,
             timezone: None,
-            sampling_ratio: None,
         };
         Sql::new(&query, "parse_test", StreamType::Logs, None)
             .await

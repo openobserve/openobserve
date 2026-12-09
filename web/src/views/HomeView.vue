@@ -46,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :name="tab.id"
             :data-test="`home-tab-${tab.id}`"
             :tooltip="tab.id === 'ai' ? tabLockReason(tab.id) : undefined"
+            @click="onTabClick(tab.id)"
           >
             <span class="o-tab__label truncate">{{ tab.label }}</span>
             <template v-if="tabLockReason(tab.id)">
@@ -143,14 +144,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             ]"
           />
         </div>
-        <div
-          v-else-if="aiFirstRun"
-          class="min-h-0 flex-1 overflow-y-auto pt-2.5"
-          data-test="home-ai-first-run"
-        >
-          <HomeNoDataContext />
-          <AgentHomeFirstRun class="mb-4" />
-        </div>
         <FirstDataPanel
           v-else-if="flagOn && isDataTab"
           v-slot="{ layout, statusLine }"
@@ -178,27 +171,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               data-test="home-no-access-empty-state"
             />
-            <template v-else>
-              <template v-if="activeHomeTab === 'ai'">
-                <HomeNoDataContext />
-                <AgentHomeFirstRun class="mb-4" />
+            <HomeNoDataState
+              v-else
+              :tab="activeHomeTab === 'usage' ? 'usage' : 'overview'"
+              :alternatives-only="layout === 'card'"
+            >
+              <template v-if="layout === 'status'" #status>
+                <component :is="statusLine" />
               </template>
-              <HomeNoDataState
-                :tab="activeHomeTab === 'usage' ? 'usage' : 'overview'"
-                :alternatives-only="layout === 'card'"
-              >
-                <template v-if="layout === 'status'" #status>
-                  <component :is="statusLine" />
-                </template>
-              </HomeNoDataState>
-            </template>
-          </div>
-          <div
-            v-else-if="aiHome"
-            class="-mx-2.5 -mb-2.5 min-h-0 flex-1 overflow-hidden"
-            data-test="home-ai-panel"
-          >
-            <AssistantHomeTab />
+            </HomeNoDataState>
           </div>
           <!-- Overview pads itself like the Kubernetes overview, so it cancels the body inset to run edge to edge -->
           <div
@@ -220,7 +201,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="-mx-2.5 -mb-2.5 min-h-0 flex-1 overflow-hidden"
             data-test="home-ai-panel"
           >
-            <AssistantHomeTab />
+            <HomeNoDataContext v-if="orgNoData" />
+            <AssistantHomeTab :no-data="orgNoData" />
           </div>
           <!-- Overview tab (no inner card-container — the outer section panel
                already provides the border; avoids a double-bordered card). -->
@@ -312,6 +294,8 @@ import {
   ASSISTANT_SURFACES_SELECTOR,
   HOME_TAB_QUERY_KEY,
   THREAD_QUERY_KEY,
+  askOrigin,
+  startOverOnHost,
   threadParam,
 } from "@/composables/assistant/pure";
 import type { GateCode } from "@/composables/assistant/pure";
@@ -381,6 +365,7 @@ function loadAssistant() {
 /** The assistant gate, read once the assistant chunk loads. */
 function useAssistantGate(assistant: ReturnType<typeof loadAssistant>) {
   const gate = ref<GateCode>("loading");
+  const readsHistory = ref(false);
   const scope = effectScope();
   onScopeDispose(() => scope.stop());
   void assistant.then(
@@ -389,11 +374,16 @@ function useAssistantGate(assistant: ReturnType<typeof loadAssistant>) {
       scope.run(() => {
         const capability = useAssistantCapability();
         watch(capability.gate, (value) => (gate.value = value), { immediate: true });
+        watch(
+          () => capability.value.canReadHistory === true,
+          (value) => (readsHistory.value = value),
+          { immediate: true },
+        );
       });
     },
     () => (gate.value = "unhealthy"),
   );
-  return gate;
+  return { gate, readsHistory };
 }
 
 /** Home's tab state under the signed-in user+org; `ready` holds the tabs back until it is applied once. */
@@ -467,7 +457,7 @@ export default defineComponent({
 
     const isEnterpriseOrCloud = config.isEnterprise === "true" || config.isCloud === "true";
     const assistantModule = loadAssistant();
-    const aiGate = useAssistantGate(assistantModule);
+    const { gate: aiGate, readsHistory: aiReadsHistory } = useAssistantGate(assistantModule);
     useThreadUrlSync(assistantModule);
     const requestedTab = (): string | null => {
       const value = route.query[HOME_RETURN_TAB_KEY] ?? route.query[HOME_TAB_QUERY_KEY];
@@ -504,6 +494,7 @@ export default defineComponent({
         isCloud: config.isCloud === "true",
         menu: aiState.value,
         configLoaded: configLoaded.value,
+        readsHistory: aiReadsHistory.value,
       }),
     );
     const DEFAULT_TABS = computed(() => {
@@ -590,6 +581,11 @@ export default defineComponent({
     function onTabChange(id: string | number) {
       const tab = String(id).startsWith("dash:") ? "dashboard" : String(id);
       analytics.track("home_tab_switched", { tab });
+    }
+
+    // The tabs report no change for the selected tab, so picking the AI tab again is read from the click.
+    function onTabClick(id: string) {
+      if (id === AI_HOME_TAB && threadId.value !== null) void startOverOnHost(router, route.query);
     }
 
     // The user's saved order, applied again whenever the set of tabs changes.
@@ -740,14 +736,17 @@ export default defineComponent({
       if (becameUsable && untouched && activeHomeTab.value === "overview") setAutoTab(AI_HOME_TAB);
     });
     // The tab can be hidden from setup (Open Source, a loaded AI-off config), so the refusal is also watched on its inputs.
-    watch(() => [aiGate.value, aiState.value, configLoaded.value], dropRefusedAiLink);
+    watch(
+      () => [aiGate.value, aiReadsHistory.value, aiState.value, configLoaded.value],
+      dropRefusedAiLink,
+    );
     dropRefusedAiLink();
 
     // A link to the AI tab is dropped only when it can never open here: Open Source, a refusing gate, or a loaded config that hides AI.
     function dropRefusedAiLink(): void {
       const final =
         !isEnterpriseOrCloud ||
-        gateHidesAiTab(aiGate.value) ||
+        gateHidesAiTab(aiGate.value, aiReadsHistory.value) ||
         (configLoaded.value && aiState.value === "hidden");
       if (!pendingAi || !final) return;
       pendingAi = false;
@@ -870,8 +869,9 @@ export default defineComponent({
     function onSendToAiChat(handoff: AiChatHandoff) {
       if (aiLocked.value) return;
       activeHomeTab.value = AI_HOME_TAB;
+      const origin = askOrigin(router.currentRoute.value);
       void assistantModule.then((m) =>
-        m.openAssistant({ ...m.legacyRelayArgs(handoff), container: "full" }),
+        m.openAssistant({ ...m.legacyRelayArgs(handoff, false, origin), container: "full" }),
       );
     }
 
@@ -903,21 +903,16 @@ export default defineComponent({
 
     const { lgUp } = useBreakpoint();
     // Below lg the hero draws no rail either, so the chat's own New Chat icon stands in for it.
-    const threadRail = computed(() => lgUp.value && railGate(aiGate.value));
+    const threadRail = computed(() => lgUp.value && railGate(aiGate.value, aiReadsHistory.value));
     const threadView = ref<{ focusEntry(): void } | null>(null);
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home
     const flagOn = computed(() => store.state.zoConfig?.restricted_routes_on_empty_data === true);
+    // The AI tab is not a data view: an empty org keeps the assistant home, with a note to add data.
     const isDataTab = computed(
-      () =>
-        activeHomeTab.value === "overview" ||
-        activeHomeTab.value === "usage" ||
-        (aiHome.value && threadId.value === null),
+      () => activeHomeTab.value === "overview" || activeHomeTab.value === "usage",
     );
-    // Without the takeover flag nothing else notices an empty org, so the AI tab reads the stream lists itself.
-    const aiFirstRun = computed(
-      () => !flagOn.value && aiHome.value && threadId.value === null && hasUserData.value === false,
-    );
+    const orgNoData = computed(() => hasUserData.value === false);
     const arrived = ref<FirstEventResult>();
     const openArrived = () => {
       const r = arrived.value;
@@ -957,8 +952,9 @@ export default defineComponent({
       onPinnedUnavailable,
       onCloseTab,
       onTabChange,
+      onTabClick,
       flagOn,
-      aiFirstRun,
+      orgNoData,
       isDataTab,
       arrived,
       openArrived,
@@ -971,7 +967,6 @@ export default defineComponent({
     HomeThreadContext,
     AssistantView: defineAsyncComponent(() => import("@/views/AssistantView.vue")),
     HomeChatsRail: defineAsyncComponent(() => import("@/views/home/HomeChatsRail.vue")),
-    AgentHomeFirstRun: defineAsyncComponent(() => import("@/views/home/AgentHomeFirstRun.vue")),
     AssistantHomeTab: defineAsyncComponent(() => import("@/views/home/AssistantHomeTab.vue")),
     StarterPackCatalogGate,
     StarterPackHomeSection,

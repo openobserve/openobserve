@@ -893,6 +893,25 @@ describe("CreateDestinationForm", () => {
       editWrapper.unmount();
     });
 
+    it("locks the name when editing and leaves it editable when creating", async () => {
+      const nameInput = async (w: any) => {
+        w.vm.step = 2;
+        await flushPromises();
+        return w.find('[data-test="add-destination-name-input"] input').element as HTMLInputElement;
+      };
+      const editWrapper = createWrapper({
+        destination: { name: "d1", url: "https://example.com", method: "post", headers: {} },
+      });
+      const locked = await nameInput(editWrapper);
+      expect(locked.disabled).toBe(true);
+      expect(locked.readOnly).toBe(true);
+      editWrapper.unmount();
+
+      const open = await nameInput(wrapper);
+      expect(open.disabled).toBe(false);
+      expect(open.readOnly).toBe(false);
+    });
+
     // Payload parity (Rule ④b): editing a destination that carries a `template`
     // must round-trip it unchanged — the pre-migration form sent
     // `destination.template || ""`, so a template must NOT be silently wiped to

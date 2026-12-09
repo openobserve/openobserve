@@ -166,6 +166,10 @@ pub struct PromptRequest {
     /// The agent this turn takes the chat over from; needs `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_from: Option<String>,
+    /// The title the page that opened the chat gave it, such as `Dashboard · Checkout`. Only a
+    /// new chat's first turn uses it, as the chat's title instead of the prompt's first line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// The agents a user can name on a turn; the autonomous incident agent is not one of them.
@@ -285,6 +289,27 @@ impl From<AiMessage> for PromptResponse {
             content: message.content,
         }
     }
+}
+
+/// Body of `POST /{org_id}/ai/chats/{session_id}/steer`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SteerChatRequest {
+    /// The turn running in the chat; any other turn is refused.
+    pub turn_id: String,
+    /// What the user added: 1 to 2000 characters after trimming.
+    pub text: String,
+    /// `stg_` + 27 alphanumerics, made when the user typed it; a repeat is delivered once.
+    #[serde(default)]
+    pub steer_id: Option<String>,
+}
+
+/// The running turn holds the message; its next step reads it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SteerChatResponse {
+    pub steer_id: String,
+    /// µs.
+    pub delivered_at: i64,
+    pub already_delivered: bool,
 }
 
 fn deserialize_attachments<'de, D>(deserializer: D) -> Result<Option<Vec<Attachment>>, D::Error>

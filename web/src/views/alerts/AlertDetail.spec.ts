@@ -293,7 +293,11 @@ describe("AlertDetail — route reuse", () => {
     );
     mockRouteParams.alert_id = "slow-alert";
     await flushPromises();
-    expect(alertsService.get_by_alert_id).toHaveBeenLastCalledWith(expect.anything(), "slow-alert");
+    expect(alertsService.get_by_alert_id).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "slow-alert",
+      undefined,
+    );
     vi.mocked(alertsService.get_by_alert_id).mockResolvedValueOnce({
       data: { ...makeSimpleAlert(), id: "new-alert", name: "New alert" },
     } as never);
@@ -639,6 +643,19 @@ describe("AlertDetail — History tab", () => {
       const back = wrapper.findComponent({ name: "OPageHeader" }).props("back") as any;
 
       expect(back.to.query.folder).toBe("team-a");
+    });
+
+    it("fetches the alert with the folder it was opened from", async () => {
+      // The server checks folder-scoped grants against this folder; without it they never match.
+      mockRouteQuery.folder = "team-a";
+
+      await mountView({});
+
+      expect(alertsService.get_by_alert_id).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "team-a",
+      );
     });
 
     it("falls back to the default folder when none was carried in", async () => {
@@ -1135,6 +1152,35 @@ describe("AlertDetail — Acknowledge and Mute in the header (MK-1, MK-2)", () =
     withListRow({ last_outcome: "firing" });
     wrapper = await mountView({ alert: makeAnomalyAlert() });
     expect(header().exists()).toBe(false);
+  });
+});
+
+describe("AlertDetail — runbook link in the header", () => {
+  let wrapper: VueWrapper;
+  const runbook = () => wrapper.find('[data-test="alerts-alertdetail-runbook"]');
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    wrapper?.unmount();
+  });
+
+  it("opens the alert's runbook in a new tab", async () => {
+    const url = "https://wiki.example.com/runbooks/cpu";
+    wrapper = await mountView({ alert: { ...makeSimpleAlert(), runbook_url: url } });
+    expect(runbook().attributes()).toMatchObject({
+      href: url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    expect(runbook().text()).toContain("Runbook");
+  });
+
+  it.each([
+    ["no runbook", undefined],
+    ["a link that is not a web address", "javascript:alert(1)"],
+  ])("shows nothing with %s", async (_case, url) => {
+    wrapper = await mountView({ alert: { ...makeSimpleAlert(), runbook_url: url } });
+    expect(runbook().exists()).toBe(false);
   });
 });
 

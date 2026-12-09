@@ -36,6 +36,36 @@ export class LogsFieldValuesPage {
     return `logs-search-subfield-add-${field}-`;
   }
 
+  valueCheckbox(field, key) {
+    return this.page.locator(`[data-test="field-values-panel-checkbox-${field}-${key}"] button[role="checkbox"]`);
+  }
+
+  // The values list keys rows that lack the field as "\u0000null", which the panel's test id renders as __null__.
+  missingValueCheckbox(field) {
+    return this.valueCheckbox(field, '__null__');
+  }
+
+  async expectValueCheckboxVisible(field, key, timeout = 30000) {
+    const box = key === null ? this.missingValueCheckbox(field) : this.valueCheckbox(field, key);
+    await expect(box).toBeVisible({ timeout });
+  }
+
+  /** `key` null targets the row for records that lack the field. */
+  async expectValueChecked(field, key, checked) {
+    const box = key === null ? this.missingValueCheckbox(field) : this.valueCheckbox(field, key);
+    await expect(box).toHaveAttribute('data-state', checked ? 'checked' : 'unchecked');
+  }
+
+  async toggleValue(field, key) {
+    await this.valueCheckbox(field, key).click();
+  }
+
+  async switchToExcludeMode(field) {
+    await this.page
+      .locator(`[data-test="o-field-list-expansion-${field}"] [data-test="field-values-panel-exclude-mode-btn"]`)
+      .click();
+  }
+
   async openLogs(org, stream, query = "") {
     const filter = query
       ? `&query=${encodeURIComponent(Buffer.from(query).toString("base64"))}`
@@ -49,7 +79,7 @@ export class LogsFieldValuesPage {
   async expectValueCount(field, value, count) {
     await expect(
       this.page.locator(
-        `[data-test="${this.valueRowPrefix(field)}${value}"] div[title="${count}"]`,
+        `[data-test="${this.valueRowPrefix(field)}${value}"] [data-test="field-values-panel-value-count"][title="${count}"]`,
       ),
       `the ${value} value of ${field} counts ${count} rows`,
     ).toBeVisible({ timeout: 30000 });

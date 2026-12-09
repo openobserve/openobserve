@@ -26,7 +26,7 @@
  * only the delta, so a spec added to OSS flows into ENT automatically:
  *   { "append": { "<testfolder>": ["extra.spec.js", ...] },   // add ENT-only specs to a shared shard
  *     "shards": [ {testfolder,actual_folder,browser,run_files} ], // whole ENT-only shards (Workflows, SDR…)
- *     "disabled": { "<testfolder>": [{file,reason}, ...] } }   // ENT-only specs turned off (doc only)
+ *     "disabled": { "<testfolder>": [{file,reason}, ...] } }   // specs ENT turns off, base ones too
  *
  * DISABLING A SPEC (JSON has no // comments): don't delete it — move it into a
  * shard's "disabled": [{ "file": "x.spec.js", "reason": "why" }] array. Disabled
@@ -247,10 +247,12 @@ if (overlayPath) {
     byFolder.set(copy.testfolder, copy);
   }
 
-  // disabled: enterprise-only turned-off specs, recorded against a shard for docs only.
+  // disabled: specs ENT turns off, including shared base specs, which leave the shard's run_files.
   for (const [folder, entries] of Object.entries(overlay.disabled || {})) {
     const shard = byFolder.get(folder);
     if (!shard) die(`overlay disabled targets unknown folder "${folder}"`);
+    const off = new Set(entries.map((e) => e.file));
+    shard.run_files = shard.run_files.filter((f) => !off.has(f));
     shard.disabled = [...(shard.disabled || []), ...entries];
   }
 }
@@ -403,8 +405,12 @@ if (onlyShards) {
 const matrix = emitted.map((s) => ({
   testfolder: s.testfolder,
   actual_folder: s.actual_folder,
+  // Feature area for the run summary; ENT overlay shards carry none and fall back to their folder.
+  group: s.group || s.actual_folder,
   browser: s.browser || "chrome",
   run_files: s.run_files,
+  // Starts Mailpit and the distribution-list relay; only shards that assert real mail delivery pay for the download.
+  mail_sink: s.mail_sink === true || s.mail_sink === "true" ? "true" : "false",
   quick_mode_enabled:
     s.quick_mode_enabled === true || s.quick_mode_enabled === "true" ? "true" : "false",
   // Same rule: ZO_SYNTHETICS_ENABLED registers the /synthetics routes once at start.

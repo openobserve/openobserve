@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   in the parent (AlertSettings) so the two alert-type layouts keep their chrome.
 -->
 <template>
-  <div class="flex items-center max-md:flex-wrap max-md:gap-y-2">
+  <div class="flex flex-wrap items-center gap-y-2">
     <OSelect
       :model-value="model"
       :aria-label="t('alerts.destination')"
@@ -43,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :collapsible-groups="workflowsEnabled"
       pin-selected-in-groups
       class="max-w-[18.75rem] min-w-[11.25rem] max-md:max-w-none max-md:min-w-0 max-md:flex-1 max-md:basis-[calc(100%-2rem)]"
-      data-test="alert-destinations-select"
+      :data-test="`${testPrefix}alert-destinations-select`"
       @update:model-value="onUpdate"
     >
       <template #empty>{{
@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </OSelect>
 
     <OButton
-      data-test="alert-settings-refresh-destinations-btn"
+      :data-test="`${testPrefix}alert-settings-refresh-destinations-btn`"
       class="ms-1"
       variant="ghost"
       size="icon-circle-sm"
@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OIcon name="refresh" size="sm" />
     </OButton>
     <OButton
-      data-test="create-destination-btn"
+      :data-test="`${testPrefix}create-destination-btn`"
       variant="outline"
       size="sm"
       class="ms-2 max-md:ms-0"
@@ -145,6 +145,8 @@ const props = defineProps<{
   lockedWorkflowNames?: Record<string, string>;
   error?: boolean;
   placeholder?: I18nText;
+  /** Prepended to every data-test, so two pickers on one form stay distinct. */
+  dataTestPrefix?: string;
 }>();
 
 const emit = defineEmits<{
@@ -156,6 +158,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const testPrefix = computed(() => props.dataTestPrefix ?? "");
 
 const DEST = "dest:";
 const WF = "wf:";

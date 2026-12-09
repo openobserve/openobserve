@@ -1,4 +1,8 @@
-"""The result cache reuses only buckets and rows the uncached query would return (#16539, #16641, #16644, #16651, #16650)."""
+"""Cached searches return only the buckets and rows the uncached query would (#16539, #16641, #16644, #16651, #16650).
+
+Since #17550 and #17609 histograms are cached only by the streaming aggregation cache, so they go through
+`_search_stream`; since #17631 row queries have no result cache, and their checks guard the plain search.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Any
 import pytest
 
 from support.client import OpenObserveClient
+from support.sse import read_sse_frames
 from support.wait import wait_until
 
 HOUR = 3_600_000_000
@@ -40,13 +45,39 @@ def _search(
     return body["hits"], body.get("result_cache_ratio", 0)
 
 
-def _wait_cached(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> None:
-    """Repeat a use_cache query until it is answered from the cache; the cache file is written after the response."""
+def _stream(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> list[dict[str, Any]]:
+    """The final rows of one cached `_search_stream` call that the aggregation cache served."""
+    body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1, **query}}
+    params = {"type": "logs", "search_type": "ui", "use_cache": "true"}
+    resp = client.post("_search_stream", params=params, json=body)
+    assert resp.status_code == 200, f"{sql}: {resp.status_code} {resp.text[:500]}"
+    frames = read_sse_frames(resp)
+    assert not [d for e, d in frames if e == "error"], f"error frames: {frames}"
+    assert any(d.get("streaming_aggs") for e, d in frames if e == "search_response_metadata"), (
+        f"{sql} was not served by the aggregation cache: {frames}"
+    )
+    # Each streaming-aggs hits frame holds every bucket merged so far, so the last one is the answer.
+    hits = [d.get("hits", []) for e, d in frames if e == "search_response_hits"]
+    return hits[-1] if hits else []
+
+
+def _wait_streaming_aggs(client: OpenObserveClient, stream: str, start: int, end: int) -> None:
+    """Flush the rows to files and wait until a histogram over them plans on the aggregation cache."""
+    # The planner sizes the query from the file list, and a zero-cost query under two days skips the cache.
+    flush = client.put("node/flush", prefix="")
+    assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"
+    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
+
+    def planned() -> bool:
+        body = {"sql": sql, "start_time": start, "end_time": end, "streaming_output": True}
+        resp = client.post("_search_partition", params={"type": "logs"}, json=body)
+        return resp.status_code == 200 and resp.json().get("streaming_aggs") is True
+
     wait_until(
-        lambda: _search(client, sql, start, end, True, **query)[1] > 0,
-        timeout=30,
-        interval=1,
-        msg=f"{sql} was never answered from the result cache",
+        planned,
+        timeout=90,
+        interval=2,
+        msg="precondition: histograms never planned on the aggregation cache (needs ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0)",
     )
 
 
@@ -61,6 +92,11 @@ def _expected_buckets(stamps: list[int], start: int, end: int, step: int, offset
     return [{"ts": key, "c": n} for key, n in sorted(counts.items(), reverse=True)]
 
 
+def _sorted(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Buckets newest first; a histogram without ORDER BY leaves the streamed row order open."""
+    return sorted(hits, key=lambda h: h["ts"], reverse=True)
+
+
 @pytest.mark.parametrize(
     ("histogram_tz", "request_tz"),
     [("'+05:30'", None), (None, "Asia/Kolkata")],
@@ -69,7 +105,7 @@ def _expected_buckets(stamps: list[int], start: int, end: int, step: int, offset
 def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
     client: OpenObserveClient, temp_stream_name: str, histogram_tz: str | None, request_tz: str | None
 ):
-    """#16539 / #16641: a non-UTC '1 day' histogram bypasses the result cache and keeps zone-aligned buckets, newest first."""
+    """#16539 / #16641: a cached non-UTC '1 day' histogram keeps zone-aligned buckets, newest first."""
     now = int(time.time()) * 1_000_000
     stamps = [now - 40 * HOUR + k * 30 * MINUTE for k in range(80)]
     _seed(client, temp_stream_name, stamps)
@@ -81,19 +117,16 @@ def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
 
     inner = (now - 41 * HOUR, now - 20 * HOUR)
     outer = (now - 41 * HOUR, now - 10 * MINUTE)
-    hits, _ = _search(client, sql, *inner, True, **extra)
+    hits, _ = _search(client, sql, *inner, False, **extra)
     assert hits == _expected_buckets(stamps, *inner, day, ist), f"inner window: {hits}"
-    # Once a later UTC query is served from the cache, the writer has had its chance to store the non-UTC run too.
-    utc_sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY ts DESC"
-    _search(client, utc_sql, *inner, True)
-    _wait_cached(client, utc_sql, *inner)
-    hits, ratio = _search(client, sql, *inner, True, **extra)
-    assert ratio == 0, f"a non-UTC histogram must bypass the result cache, got result_cache_ratio={ratio}"
-    assert hits == _expected_buckets(stamps, *inner, day, ist), f"repeated inner window: {hits}"
-    cached, _ = _search(client, sql, *outer, True, **extra)
+    _wait_streaming_aggs(client, temp_stream_name, *outer)
+    for run in ("first", "repeated"):
+        cached = _stream(client, sql, *inner, **extra)
+        assert _sorted(cached) == _sorted(hits), f"{run} cached inner window: {cached}"
+    cached = _stream(client, sql, *outer, **extra)
     uncached, _ = _search(client, sql, *outer, False, **extra)
     assert uncached == _expected_buckets(stamps, *outer, day, ist), f"uncached outer window: {uncached}"
-    assert cached == uncached, f"use_cache changed the buckets: cached={cached} uncached={uncached}"
+    assert _sorted(cached) == _sorted(uncached), f"the cache changed the buckets: cached={cached} uncached={uncached}"
 
 
 def test_cached_histogram_reuses_only_whole_buckets_inside_the_range(client: OpenObserveClient, temp_stream_name: str):
@@ -104,15 +137,15 @@ def test_cached_histogram_reuses_only_whole_buckets_inside_the_range(client: Ope
     sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY ts DESC"
 
     full = (top - 6 * HOUR, top - 2 * HOUR)
-    hits, _ = _search(client, sql, *full, True)
-    assert hits == _expected_buckets(stamps, *full, HOUR), hits
-    _wait_cached(client, sql, *full)
+    _wait_streaming_aggs(client, temp_stream_name, *full)
+    for run in ("first", "repeated"):
+        hits = _stream(client, sql, *full)
+        assert hits == _expected_buckets(stamps, *full, HOUR), f"{run} full range: {hits}"
 
     clipped = (top - 6 * HOUR, top - 2 * HOUR - 30 * MINUTE)
-    cached, ratio = _search(client, sql, *clipped, True)
-    assert ratio > 0, "the whole buckets of the clipped range must come from the cache"
     expected = _expected_buckets(stamps, *clipped, HOUR)
     assert expected[0]["c"] == 3, f"precondition: the last bucket holds three rows inside the range: {expected}"
+    cached = _stream(client, sql, *clipped)
     assert cached == expected, f"the last bucket counted rows past the range end: {cached}"
     assert _search(client, sql, *clipped, False)[0] == expected
 
@@ -127,7 +160,6 @@ def test_cached_ascending_limit_query_returns_the_earlier_prefix(client: OpenObs
     later = (top - 2 * HOUR, top - HOUR)
     hits, _ = _search(client, sql, *later, True)
     assert [h["_timestamp"] for h in hits] == [top - 2 * HOUR + k * MINUTE for k in range(5)], hits
-    _wait_cached(client, sql, *later)
 
     earlier = (top - 3 * HOUR, top - HOUR)
     cached, _ = _search(client, sql, *earlier, True)
@@ -142,18 +174,16 @@ def test_ranked_histogram_with_cache_equals_the_uncached_result(client: OpenObse
     per_hour = {10: 9, 9: 8, 8: 7, 7: 1, 6: 2, 5: 6, 4: 3, 3: 5, 2: 4}
     stamps = [top - h * HOUR + k * MINUTE for h, n in per_hour.items() for k in range(n)]
     _seed(client, temp_stream_name, stamps)
-    by_time = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY ts DESC"
     ranked = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY c DESC LIMIT 3"
 
     narrow = (top - 6 * HOUR, top - HOUR)
     wide = (top - 10 * HOUR, top - HOUR)
-    hits, _ = _search(client, ranked, *narrow, True)
-    assert [h["c"] for h in hits] == [6, 5, 4], hits
-    # A time-ordered query over the same window proves the cache is live and gives its writer time to finish.
-    _search(client, by_time, *narrow, True)
-    _wait_cached(client, by_time, *narrow)
-    cached, _ = _search(client, ranked, *wide, True)
+    _wait_streaming_aggs(client, temp_stream_name, *wide)
+    for run in ("first", "repeated"):
+        hits = _stream(client, ranked, *narrow)
+        assert [h["c"] for h in hits] == [6, 5, 4], f"{run} narrow top 3: {hits}"
+    cached = _stream(client, ranked, *wide)
     uncached, _ = _search(client, ranked, *wide, False)
     expected = [{"ts": _bucket_key(top - h * HOUR, HOUR), "c": n} for h, n in ((10, 9), (9, 8), (8, 7))]
     assert uncached == expected, uncached
-    assert cached == uncached, f"use_cache changed the ranked top 3: cached={cached} uncached={uncached}"
+    assert cached == uncached, f"the cache changed the ranked top 3: cached={cached} uncached={uncached}"

@@ -60,7 +60,10 @@ pub const TEST_MARKER: &str = config::meta::slack::TEST_MARKER;
 static RATE_LIMITER: LazyLock<RwLock<HashMap<String, (i64, u32)>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Longest receiver body a test-send error shows.
+const MAX_ERROR_BODY_CHARS: usize = 200;
+
+#[derive(Debug)]
 pub enum TestSendError {
     /// Per-user rate cap exceeded — mapped to HTTP 429 by the handler.
     RateLimited {
@@ -246,9 +249,6 @@ pub(crate) async fn email_reaches_a_member(
     }
     Ok(())
 }
-
-/// Longest receiver body a test-send error shows.
-const MAX_ERROR_BODY_CHARS: usize = 200;
 
 /// The dispatch error with the receiver's body cut short, and an HTML page left out.
 fn dispatch_error_text(e: &anyhow::Error) -> String {
@@ -461,10 +461,10 @@ mod tests {
                 NotificationKind::Downtime,
             )
             .expect_err("a live downtime send skips this platform");
-            assert_eq!(
+            assert!(matches!(
                 err,
                 TestSendError::PlatformSkipped(NotificationKind::Downtime)
-            );
+            ));
         }
     }
 

@@ -19,7 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex min-w-0 items-center gap-2">
       <OSeparator class="min-w-4 flex-1" />
       <OIcon :name="assistantGlyph.handoff" size="xs" class="text-text-secondary shrink-0" />
-      <OText variant="meta" as="p" class="min-w-0 break-words" data-test="assistant-handoff-label">
+      <OText
+        variant="meta"
+        wrap
+        as="p"
+        class="min-w-0 break-words"
+        data-test="assistant-handoff-label"
+      >
         {{ label }}
       </OText>
       <OButton

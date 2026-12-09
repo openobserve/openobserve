@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- `p-1.5`, the SAME padding the Logs and Traces toolbars use
          (SearchBar.vue:23 / traces SearchBar.vue:19), so the toolbars share geometry. -->
     <div
-      class="border-border-default flex shrink-0 items-center gap-2 border-b p-1.5 max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1"
+      class="border-border-default flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
       data-test="metrics-explorer-filter-bar"
     >
       <!-- Page mode toggle at the start of the toolbar — Explore (browse grid)
@@ -133,7 +133,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div class="flex shrink-0 items-center gap-2 max-md:ms-auto max-md:gap-1">
+      <!-- ms-auto keeps the actions on the end edge when a narrowed page wraps them to a second line. -->
+      <div class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1">
         <OPageHeaderStatus />
         <!-- Explore keeps Apply: a date change there re-queries the whole card grid. -->
         <DateTimePickerDashboard
@@ -428,7 +429,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the full height alongside it. -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div
-          class="border-border-default flex items-center gap-2 border-b px-3 py-2 max-md:flex-wrap max-md:gap-y-1"
+          class="border-border-default flex flex-wrap items-center gap-2 border-b px-3 py-2 max-md:gap-y-1"
         >
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
@@ -440,7 +441,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-0 flex-1 max-md:basis-full"
+            class="min-w-60 flex-1 max-md:basis-full"
           >
             <template #icon-right>
               <OToggleGroup
@@ -832,7 +833,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="min-h-0 flex-1"
       :selected-date-time="visualizeDateTime"
       :seed="visualizeSeed"
-      :hold-seed="visualizeSeedHeld"
+      :link-seed="visualizeSeedFromLink"
       @seed-consumed="onVisualizeSeedConsumed"
       @update:time-range="onVisualizeTimeRange"
       @run="onVisualizeRun"
@@ -1700,14 +1701,14 @@ export default defineComponent({
     // on the card's own query.
     // Consumed once by MetricsVisualize, then cleared.
     const visualizeSeed = ref<Record<string, any> | null>(null);
-    const visualizeSeedHeld = ref(false);
+    const visualizeSeedFromLink = ref(false);
     const visualizeMount = ref(0);
-    // An assistant link applies its query and window but never runs them.
+    // An assistant link runs its query once on arrival, with the link's own window.
     const isAssistantLink = (q: Record<string, any>) => q.type === AI_CHAT_QUERY;
-    // `type` is also the grid's filter key, so the sync must carry the marker or a reload and Back would auto-run.
+    // `type` is also the grid's filter key, so the sync must carry the marker or a reload loses the link's window handling.
     const linkMarker = (q: Record<string, any>) =>
       isAssistantLink(q) ? { type: AI_CHAT_QUERY } : {};
-    // Each link's nonce gets its own held open, even when its chart blob is the one already showing.
+    // Each link's nonce gets its own open and run, even when its chart blob is the one already showing.
     let seededLinkNonce: string | null = null;
     // The URL blob last seeded; re-encoding the panel can differ from it, which must not read as another chart.
     let seededBlob = "";
@@ -1716,13 +1717,13 @@ export default defineComponent({
       const blob = decodeMetricsConfig(q.metrics_data);
       if (!blob?.data) return;
       visualizeSeed.value = blob.data;
-      visualizeSeedHeld.value = isAssistantLink(q);
+      visualizeSeedFromLink.value = isAssistantLink(q);
       seededBlob = String(q.metrics_data);
       if (isAssistantLink(q)) seededLinkNonce = String(q.t ?? "");
     };
     const onVisualizeSeedConsumed = () => {
       visualizeSeed.value = null;
-      visualizeSeedHeld.value = false;
+      visualizeSeedFromLink.value = false;
     };
 
     // The mounted Visualize pane — the toolbar's refresh drives its runQuery in
@@ -2818,7 +2819,7 @@ export default defineComponent({
       onDetailOpenVisualize,
       onRouteQueryChange,
       visualizeSeed,
-      visualizeSeedHeld,
+      visualizeSeedFromLink,
       onVisualizeSeedConsumed,
       visualizeMount,
       visualizeRef,

@@ -30,7 +30,7 @@ use config::{
             HASH_LABEL, METADATA_LABEL, METRICS_HASH_EXCLUDED_LABELS, Metadata, NAME_LABEL,
             TYPE_LABEL, VALUE_LABEL,
         },
-        self_reporting::usage::UsageType,
+        self_reporting::{error::ErrorData, usage::UsageType},
         stream::{StreamParams, StreamPartition, StreamType},
     },
     utils::{
@@ -67,7 +67,7 @@ struct StreamLookups {
     need_original: HashMap<String, bool>,
     need_all_values: HashMap<String, bool>,
     partitions: HashMap<String, Vec<StreamPartition>>,
-    alerts: HashMap<String, Vec<Alert>>,
+    alerts: HashMap<String, Vec<std::sync::Arc<Alert>>>,
     deleting: HashMap<String, bool>,
     stream_keys: ingest::StreamKeyChecks,
 }
@@ -191,12 +191,6 @@ async fn buffer_record(
         json::Value::Number(timestamp.into()),
     );
 
-    // default to gauge if __type__ is missing
-    let raw_type = record
-        .get(TYPE_LABEL)
-        .and_then(|v| v.as_str())
-        .unwrap_or("gauge");
-
     if !lookups.pipelines.contains_key(&stream_name) {
         let stream_param = StreamParams::new(org_id, &stream_name, StreamType::Metrics);
         let pipelines = crate::ingestion::get_stream_executable_pipelines(&stream_param).await;
@@ -212,17 +206,7 @@ async fn buffer_record(
         .await;
     }
 
-    // `MetricType` parses case-insensitively, so the canonical spelling stands in for the input's
-    let Some(metric_type) = VALID_METRICS_TYPES
-        .iter()
-        .copied()
-        .find(|valid| valid.eq_ignore_ascii_case(raw_type))
-    else {
-        return Err(anyhow::anyhow!(
-            "invalid metrics type, need to be one of: {}",
-            VALID_METRICS_TYPES.join(", ")
-        ));
-    };
+    let metric_type = metric_type_of(&record)?;
 
     if !lookups.schemas.contains_key(&stream_name) {
         let mut schema = infra::schema::get(org_id, &stream_name, StreamType::Metrics).await?;
@@ -277,6 +261,36 @@ fn fail_stream<'a>(
     &mut stream_status.status
 }
 
+/// Fails the stream each pipeline failure names; returns the reports for the pipeline error list.
+fn apply_pipeline_failures(
+    failures: Vec<PipelineFailure>,
+    stream_status_map: &mut HashMap<String, StreamStatus>,
+) -> Vec<ErrorData> {
+    let mut reports = Vec::new();
+    for failure in failures {
+        match failure {
+            PipelineFailure::Batch {
+                stream_name,
+                records,
+                message,
+            } => {
+                fail_stream(stream_status_map, &stream_name, records, message);
+            }
+            PipelineFailure::DroppedOutputs {
+                stream_name,
+                records,
+                message,
+                error,
+            } => {
+                fail_stream(stream_status_map, &stream_name, records, message);
+                reports.push(*error);
+            }
+            PipelineFailure::MissingInputs { .. } => {}
+        }
+    }
+    reports
+}
+
 /// One stream's rows, each with a checked value, `__hash__` and string labels, and its first type.
 fn finish_rows(
     records: Vec<(json::Map<String, json::Value>, &'static str)>,
@@ -299,10 +313,6 @@ fn finish_rows(
             .ok_or_else(|| anyhow::anyhow!("missing timestamp"))?;
 
         record.remove(TYPE_LABEL);
-        // hashed before the labels are stringified, so a numeric label hashes as an empty value
-        let hash = super::signature_without_labels(&record, METRICS_HASH_EXCLUDED_LABELS);
-        record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-
         for (k, v) in record.iter_mut() {
             if k == NAME_LABEL
                 || k == TYPE_LABEL
@@ -316,6 +326,9 @@ fn finish_rows(
                 *v = json::Value::String(v.to_string());
             }
         }
+        // the series hash reads a non-string label as empty, so labels are stringified first
+        let hash = super::signature_without_labels(&record, METRICS_HASH_EXCLUDED_LABELS);
+        record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
         rows.push((record, timestamp));
     }
     Ok((rows, first_type))
@@ -427,6 +440,25 @@ fn family_metadata(stream_name: &str, metric_type: &str) -> HashMap<String, Stri
     )])
 }
 
+/// The record's `__type__` in its canonical spelling, `gauge` when it is missing or not a string.
+pub(super) fn metric_type_of(record: &json::Map<String, json::Value>) -> Result<&'static str> {
+    let raw_type = record
+        .get(TYPE_LABEL)
+        .and_then(|v| v.as_str())
+        .unwrap_or("gauge");
+    // `MetricType` parses case-insensitively, so the canonical spelling stands in for the input's
+    VALID_METRICS_TYPES
+        .iter()
+        .copied()
+        .find(|valid| valid.eq_ignore_ascii_case(raw_type))
+        .ok_or_else(|| {
+            anyhow!(
+                "invalid metrics type, need to be one of: {}",
+                VALID_METRICS_TYPES.join(", ")
+            )
+        })
+}
+
 pub async fn ingest(
     org_id: &str,
     stream_name: Option<&str>,
@@ -510,19 +542,13 @@ pub async fn ingest(
         org_id,
         &lookups.pipelines,
         pipeline_inputs,
+        metric_type_of,
         &lookups.user_defined_schemas,
         &mut lookups.partitions,
     )
     .await;
-    for failure in failures {
-        if let PipelineFailure::Batch {
-            stream_name,
-            records,
-            message,
-        } = failure
-        {
-            fail_stream(&mut stream_status_map, &stream_name, records, message);
-        }
+    for report in apply_pipeline_failures(failures, &mut stream_status_map) {
+        usage_reporting::publish_error(report).await;
     }
     for (stream_name, reason, records) in lookups
         .stream_keys
@@ -804,6 +830,37 @@ mod tests {
             .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
             .collect();
         assert_eq!((rows.len(), hashes.len()), (3, 3));
+    }
+
+    #[test]
+    fn test_numeric_and_boolean_labels_each_get_their_own_series_hash() {
+        let records = [json!(200), json!(500), json!(true), json!(false)]
+            .into_iter()
+            .map(|code| {
+                let json::Value::Object(row) = json!({
+                    NAME_LABEL: "http_requests",
+                    TYPE_LABEL: "counter",
+                    VALUE_LABEL: 1.0,
+                    TIMESTAMP_COL_NAME: 1_000_000,
+                    "code": code,
+                }) else {
+                    unreachable!("an object literal")
+                };
+                (row, "counter")
+            })
+            .collect();
+
+        let (rows, _) = finish_rows(records).unwrap();
+        let codes: Vec<_> = rows.iter().map(|(row, _)| row["code"].clone()).collect();
+        assert_eq!(
+            codes,
+            vec![json!("200"), json!("500"), json!("true"), json!("false")]
+        );
+        let hashes: HashSet<u64> = rows
+            .iter()
+            .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
+            .collect();
+        assert_eq!(hashes.len(), 4);
     }
 
     fn create_test_metric_record(
@@ -1585,5 +1642,37 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&json_string).unwrap();
             assert_eq!(parsed, record);
         }
+    }
+
+    #[test]
+    fn test_a_dropped_output_fails_its_stream_and_is_reported_to_the_pipeline() {
+        use config::meta::self_reporting::error::{ErrorSource, PipelineError};
+
+        let report = ErrorData {
+            _timestamp: 1,
+            stream_params: StreamParams::new("org", "src", StreamType::Metrics),
+            error_source: ErrorSource::Pipeline(PipelineError::new("pl", "pl")),
+        };
+        let failures = vec![
+            PipelineFailure::DroppedOutputs {
+                stream_name: "dst".to_string(),
+                records: 2,
+                message: "dropped".to_string(),
+                error: Box::new(report.clone()),
+            },
+            PipelineFailure::Batch {
+                stream_name: "other".to_string(),
+                records: 1,
+                message: "batch failed".to_string(),
+            },
+        ];
+        let mut stream_status_map = HashMap::new();
+
+        let reports = apply_pipeline_failures(failures, &mut stream_status_map);
+
+        assert_eq!(reports, vec![report]);
+        assert_eq!(stream_status_map["dst"].status.failed, 2);
+        assert_eq!(stream_status_map["dst"].status.error, "dropped");
+        assert_eq!(stream_status_map["other"].status.failed, 1);
     }
 }

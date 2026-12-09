@@ -23,6 +23,9 @@ import { getImageURL } from "@/utils/zincutils";
 import type { CardSubstitutions, RichCardContent } from "../types";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 
+// Upstream deprecated the jmx receiver in 0.145.0 and dropped it from the Contrib build in 0.154.0, so this card stays on 0.115.1.
+const CASSANDRA_COLLECTOR_VERSION = "0.115.1";
+
 const JMX_JAR = `wget https://github.com/open-telemetry/opentelemetry-java-contrib/releases/download/v1.32.0/opentelemetry-jmx-metrics.jar -O /opt/opentelemetry-java-contrib-jmx-metrics.jar`;
 
 const CONFIG_YAML = `receivers:
@@ -68,7 +71,7 @@ export default function cassandraCard(subs: CardSubstitutions, t: TranslateFn): 
         completeOn: "copy",
         code: { lang: "bash", raw: JMX_JAR },
       },
-      collectorInstallStep(t),
+      collectorInstallStep(t, CASSANDRA_COLLECTOR_VERSION),
       {
         id: "configure",
         titleKey: "ingestion.setupCard.configureCollectorTitle",

@@ -114,6 +114,23 @@
     </template>
 
     <template #actions>
+      <OButton
+        v-if="!unavailable && runbookUrl"
+        as="a"
+        variant="outline"
+        size="sm-action"
+        icon-left="menu-book"
+        icon-right="open-in-new"
+        :href="runbookUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        :aria-label="t('alerts.runbook')"
+        :title="t('alerts.runbook')"
+        data-test="alerts-alertdetail-runbook"
+      >
+        <!-- Icons only on a phone, so the header's actions stay on one row. -->
+        <span class="max-sm:hidden">{{ t("alerts.runbook") }}</span>
+      </OButton>
       <AlertHeaderActions
         v-if="showHeaderActions"
         :alert-id="alertId"
@@ -519,6 +536,7 @@ import {
 } from "@/utils/alerts/sloAlertRouting";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { contextRegistry } from "@/composables/contextProviders/registry";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import {
   ALERT_DETAIL_CONTEXT_KEY,
   createAlertDetailContextProvider,
@@ -543,7 +561,7 @@ const { locked: anomalyLocked, lockedReason: anomalyLockedReason } =
 
 const alertId = computed(() => String(route.params.alert_id || ""));
 const orgId = computed(() => store.state.selectedOrganization?.identifier);
-// The GET carries no folder; entries navigate here with it, else the alert's list row names it.
+// The alert GET sends this folder so folder-scoped grants match; entries navigate here with it.
 const routeFolderId = computed(() => String(route.query.folder || ""));
 const downtimesEnabled = useDowntimesEnabled();
 
@@ -601,6 +619,11 @@ const isMultiAlert = computed(() => {
 const isCompositeAlert = computed(() => alert.value?.alert_type === "composite");
 // The GET falls back to the flat anomaly config row and stamps this on it.
 const isAnomalyAlert = computed(() => alert.value?.alert_type === "anomaly_detection");
+// Only a web address is a safe link; anything stored before validation existed stays in Configuration.
+const runbookUrl = computed(() => {
+  const url = String(alert.value?.runbook_url ?? "").trim();
+  return /^https?:\/\//i.test(url) ? url : "";
+});
 
 const handleReferenceOpen = async (open: boolean) => {
   referenceDrawerOpen.value = open;
@@ -811,6 +834,7 @@ const listRow = computed<AlertListRow | null>(
 );
 
 const folderId = computed(() => routeFolderId.value || listRow.value?.folder_id || "");
+useActiveFolderContext("alerts", () => folderId.value);
 // The notice is rewritten by each run, so the summary's scheduled refresh re-reads it here.
 const noticeQuery = useQuery(() =>
   Object.assign(anomalyConfigQuery(orgId.value, alertId.value), {
@@ -989,7 +1013,11 @@ const fetchAlert = async () => {
   const recentId = request.id;
   const recentFolder = String(route.query.folder ?? "default");
   try {
-    const res = await alertsService.get_by_alert_id(request.org, request.id);
+    const res = await alertsService.get_by_alert_id(
+      request.org,
+      request.id,
+      request.folder || undefined,
+    );
     if (!isCurrentDetailRequest(request)) return;
     alert.value = res.data;
     loadFailure.value = res.data ? null : "not-found";

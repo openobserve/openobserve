@@ -34,6 +34,7 @@ describe("O2AIContextAddBtn", () => {
         stubs: {},
       },
       props: {
+        label: "Add field to chat",
         class: "",
         size: "xs",
         style: "",
@@ -59,6 +60,11 @@ describe("O2AIContextAddBtn", () => {
     expect(wrapper.find('[data-test="o2-ai-context-add-btn"]').exists()).toBe(false);
   });
 
+  it("is named by the action its caller passes, not by the assistant's own button", () => {
+    const button = wrapper.find('[data-test="o2-ai-context-add-btn"]');
+    expect(button.attributes("aria-label")).toBe("Add field to chat");
+  });
+
   it("emits sendToAiChat event when clicked", async () => {
     const button = wrapper.find('[data-test="o2-ai-context-add-btn"]');
     await button.trigger("click");
@@ -79,7 +85,7 @@ describe("O2AIContextAddBtn", () => {
 
   it("draws the assistant spark, snapped to the requested size", async () => {
     const spark = () => wrapper.get('[data-test="assistant-spark"]');
-    expect(wrapper.find("img").exists()).toBe(false);
+    expect(spark().find("img").exists()).toBe(true);
     expect(spark().attributes("data-size")).toBe("20");
     await wrapper.setProps({ imageHeight: "14", imageWidth: "14" });
     expect(spark().attributes("data-size")).toBe("16");
@@ -90,6 +96,7 @@ describe("O2AIContextAddBtn", () => {
   it("has correct button attributes", () => {
     const button = wrapper.find('[data-test="o2-ai-context-add-btn"]');
     expect(button.attributes("flat")).toBe(undefined);
-    expect(button.classes().join(" ")).not.toContain("gradient-ai");
+    expect(button.classes()).toContain("bg-gradient-ai-subtle");
+    expect(button.classes()).not.toContain("bg-gradient-ai");
   });
 });

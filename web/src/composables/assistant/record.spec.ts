@@ -21,6 +21,8 @@ import { describe, expect, it, vi } from "vitest";
 import { parseChatDetail } from "@/services/assistant";
 import type { TranslateFn } from "@/types/i18n";
 
+import { CHAT_STEERS_EXPECTED } from "./__fixtures__/projectionGoldens";
+import { STEER_FRAMES } from "./__fixtures__/steerFrames";
 import { assistantFrameSchema } from "./frames";
 import { generateNavigationFromToolResult } from "./navigationRoutes";
 import {
@@ -47,6 +49,83 @@ const turn = (text: string, frames: any[], extra: Partial<StoredTurn> = {}): Sto
 });
 
 describe("messagesFromTurns", () => {
+  it("F1: a stopped turn with steers looks the same live (o2-ai frames) and reloaded (OSS projection)", () => {
+    const golden = { expected: CHAT_STEERS_EXPECTED };
+    const fixture = (kind: string) => STEER_FRAMES[kind]!.frame;
+    const [A, B, C] = ["1", "2", "3"].map((n) => `stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ${n}`);
+    const steer = (steer_id: string, text: string) => ({ ...fixture("steer"), steer_id, text });
+    // As o2-ai streams it: shown on entering the inbox, read at the next step, settled at the stop.
+    const live = [
+      { type: "message_delta", content: "Looking at " },
+      steer(A!, "also check the 13:55 deploy"),
+      { type: "message_delta", content: "checkout." },
+      { ...fixture("steer_read"), steer_id: A },
+      { type: "message_delta", content: "The deploy changed timeouts." },
+      steer(B!, "keep it to 6 h"),
+      steer(C!, "and the 14:00 one"),
+      { ...fixture("steer_unread"), steer_ids: [C], pending_ids: [B] },
+      { type: "cancelled" },
+    ];
+    const flatten = (answer: { contentBlocks?: any[] }) => {
+      const out: unknown[] = [];
+      for (const block of answer.contentBlocks ?? []) {
+        // Only text and steers are compared; the stop marker is outside this check.
+        if (block.type === "steer") out.push(block.steer);
+        else if (block.type !== "text") continue;
+        else if (typeof out.at(-1) === "string") out[out.length - 1] += block.text ?? "";
+        else out.push(block.text ?? "");
+      }
+      return out;
+    };
+    const reloaded = flatten(messagesFromTurns(golden.expected.turns, t, "owner", "replay")[1]!);
+    expect(reloaded).toEqual([
+      "Looking at checkout.",
+      { id: A, text: "also check the 13:55 deploy", state: "read" },
+      "The deploy changed timeouts.",
+      { id: C, text: "and the 14:00 one", state: "unread" },
+      { id: B, text: "keep it to 6 h", state: "pending" },
+    ]);
+    const state: StreamState = {
+      messages: [{ role: "user", content: "why 502?" } as any],
+      activeToolCall: null,
+      textSegment: "",
+      streamingMsg: "",
+      title: undefined,
+      lastTraceId: null,
+      ownerUnavailable: false,
+      pendingConfirmation: null,
+      messageComplete: false,
+      halted: false,
+    };
+    const ctx = { isActive: true, phase: "live", t } as ReducerCtx;
+    for (const frame of live) reduce(state, frame, ctx);
+    expect(flatten(state.messages[1]!)).toEqual(reloaded);
+  });
+
+  it("E5: a reloaded turn keeps the messages added mid-answer inside it, with their read state", () => {
+    const messages = messagesFromTurns(
+      [
+        turn("why 502?", [
+          { type: "message_delta", content: "Looking." },
+          { type: "steer", steer_id: "stg_a", text: "check the deploy", sent_at: 3_000_000 },
+          { type: "steer_read", steer_id: "stg_a", read_at: 4_000_000 },
+          { type: "message_delta", content: "The deploy changed timeouts." },
+          { type: "steer", steer_id: "stg_b", text: "keep it to 6 h", sent_at: 5_000_000 },
+          { type: "steer_unread", steer_ids: ["stg_b"] },
+        ]),
+      ],
+      t,
+      "owner",
+      "replay",
+    );
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+    const steers = messages[1]!.contentBlocks!.filter((block) => block.type === "steer");
+    expect(steers.map((block) => block.steer)).toEqual([
+      { id: "stg_a", text: "check the deploy", state: "read" },
+      { id: "stg_b", text: "keep it to 6 h", state: "unread" },
+    ]);
+  });
+
   it("rebuilds user and assistant messages the way the live stream does", () => {
     const messages = messagesFromTurns(
       [
@@ -346,7 +425,7 @@ describe("mergeIncremental", () => {
 
   it("keeps committed turns, replaces a grown turn and appends new ones", () => {
     const cached = foldTurns([seqTurn("a", 1, 2), seqTurn("b", 3, 4)], t);
-    cached.messages[1].feedback = "thumbs_up";
+    cached.messages[1].feedback = { rating: "up" };
     const merged = mergeIncremental(cached, 4, [seqTurn("b2", 3, 6), seqTurn("c", 7, 8)], t);
     expect(merged.messages.map((m) => m.content)).toEqual([
       "a",
@@ -356,7 +435,7 @@ describe("mergeIncremental", () => {
       "c",
       "re c",
     ]);
-    expect(merged.messages[1].feedback).toBe("thumbs_up");
+    expect(merged.messages[1].feedback).toEqual({ rating: "up" });
     expect(merged.spans.map((s) => s.first_seq)).toEqual([1, 3, 7]);
   });
 
@@ -403,6 +482,38 @@ describe("foldTurns: replay phase", () => {
       const [, answer] = replay([{ ...unfinished, ...(status && { status }) }]);
       expect(answer.contentBlocks?.at(-1)).toEqual({ type: "error", errorType: "stream_dropped" });
     }
+  });
+
+  it("replays a refused turn that stored no prompt with the refusal it showed live", () => {
+    const frame = {
+      type: "error",
+      code: "permission_denied",
+      error_code: "unauthorized",
+      message: "The response failed (unauthorized). Please try again.",
+    };
+    const refused = { turn_id: "t2", status: "failed" as const, user: null };
+    for (const frames of [[frame], []]) {
+      const [answer] = replay([{ ...refused, error_code: "unauthorized", frames }]);
+      expect(answer.contentBlocks?.at(-1)).toEqual({
+        type: "error",
+        errorType: "permission_denied",
+      });
+    }
+  });
+
+  it("replays a refused turn's kept prompt above the same refusal", () => {
+    const frame = {
+      type: "error",
+      code: "permission_denied",
+      error_code: "unauthorized",
+      message: "The response failed (unauthorized). Please try again.",
+    };
+    const stored = { turn_id: "t2", status: "failed" as const, error_code: "unauthorized" };
+    const [unsent] = replay([{ ...stored, user: null, frames: [frame] }]);
+    const kept = replay([{ ...stored, user: { text: "show me errors" }, frames: [frame] }]);
+    expect(kept).toHaveLength(2);
+    expect(kept[0]).toMatchObject({ role: "user", content: "show me errors", turnId: "t2" });
+    expect(kept[1].contentBlocks).toEqual(unsent.contentBlocks);
   });
 
   it("never marks a turn the server still runs as dropped", () => {
@@ -612,6 +723,24 @@ describe("projectRecord turn versions", () => {
       ["assistant", "cart"],
     ]);
     expect(messages[1].versions?.map((v) => String(v.content))).toEqual(["first"]);
+  });
+
+  it("carries the reader's stored vote onto each answer version it was cast on", () => {
+    const [first, second, third] = wire.turns;
+    const voted = {
+      ...wire,
+      turns: [
+        { ...first, feedback: { rating: "down", comment: "too_slow", by: "a@b", at: 3 } },
+        { ...second, feedback: { rating: "up", by: "a@b", at: 4 } },
+        third,
+      ],
+    };
+    const turns = parseChatDetail(voted).turns ?? [];
+    const messages = projectRecord(turns, "owner", { timezone: "UTC", scrubModels: false });
+    expect(messages[1].feedback).toEqual({ rating: "up" });
+    expect(messages[1].versions?.[0].feedback).toEqual({ rating: "down", comment: "too_slow" });
+    expect(messages[3]).not.toHaveProperty("feedback");
+    expect(messages[0]).not.toHaveProperty("feedback");
   });
 
   it("keeps every attempt in an export, which lists turns as stored", () => {

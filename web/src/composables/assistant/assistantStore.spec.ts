@@ -1091,6 +1091,12 @@ describe("gates and isolation", () => {
     },
   );
 
+  it("is ready for a role that may read its chats though not chat, so one can open", () => {
+    const { store } = makeStore({}, "no_permission");
+    store.syncCapability({ ...capability("no_permission"), canReadHistory: true });
+    expect(store.state.ready).toBe(true);
+  });
+
   it("refuses a storage write for a session of another user+org", async () => {
     const { store } = makeStore();
     const sid = newSession(store);
@@ -1117,6 +1123,46 @@ describe("gates and isolation", () => {
     expect(engine.send).not.toHaveBeenCalled();
     expect(engine.retry).not.toHaveBeenCalled();
   });
+
+  it("stamps a new chat with the identity's org, not the live org the key is still catching up to", () => {
+    const { store } = makeStore({ getOrg: () => ({ identifier: "default", name: "default" }) });
+    store.setIdentity({ userOrgKey: "k-acme", org: "acme" });
+    const sid = newSession(store);
+    expect(store.state.sessions[sid]).toMatchObject({ userOrgKey: "k-acme", org: "acme" });
+  });
+
+  it("refreshes the org of a reused empty chat", () => {
+    const { store } = makeStore();
+    const sid = newSession(store);
+    store.state.sessions[sid].org = "default";
+    expect(newSession(store)).toBe(sid);
+    expect(store.state.sessions[sid].org).toBe("org1");
+  });
+
+  it("refuses to send from a chat stamped with another org under the same key", async () => {
+    const deps = inertAssistantDeps();
+    const engine = { ...deps.engine, send: vi.fn().mockResolvedValue(DONE) };
+    const { store } = makeStore({ engine });
+    const sid = newSession(store);
+    store.setDraft(sid, { text: "count errors" });
+    store.state.sessions[sid].org = "default";
+    await expect(store.send(sid)).resolves.not.toEqual(DONE);
+    expect(engine.send).not.toHaveBeenCalled();
+    store.state.sessions[sid].org = "org1";
+    await expect(store.send(sid)).resolves.toEqual(DONE);
+    expect(engine.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts away the active chat when the org changes without the navbar switch", () => {
+    const { store } = makeStore();
+    const sid = newSession(store);
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    store.setIdentity({ userOrgKey: "k2", org: "org2" });
+    expect(store.state.shell.activeSid).toBeNull();
+    expect(store.state.sessions[sid]).toBeDefined();
+    const next = newSession(store);
+    expect(store.state.sessions[next]).toMatchObject({ userOrgKey: "k2", org: "org2" });
+  });
 });
 
 describe("lifecycle seams", () => {
@@ -1132,16 +1178,18 @@ describe("lifecycle seams", () => {
     expect(rebind).toHaveBeenCalledWith("k2");
   });
 
-  it("clears the user's session keys and recall, posts signed_out and resets on sign-out", async () => {
+  it("clears the user's session keys, recall and recent @ picks, posts signed_out and resets on sign-out", async () => {
     const post = vi.fn();
     const { store } = makeStore({ hints: { ...inertAssistantDeps().hints, post } });
     const sid = newSession(store);
     store.setDraft(sid, { text: "secret" });
     await store.send(sid);
+    localStorage.setItem("o2.assistant.mentions:k1", "[]");
     store.open({ kind: "sidebar" }, { focus: "none" });
     await expect(store.onSignOut()).resolves.toBe("proceed");
     expect(Object.keys(sessionStorage).filter((k) => k.includes(":k1"))).toEqual([]);
     expect(localStorage.getItem("o2.assistant.recall:k1")).toBeNull();
+    expect(localStorage.getItem("o2.assistant.mentions:k1")).toBeNull();
     expect(localStorage.getItem("ai-chat-query-history:k1")).toBeNull();
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "signed_out" }));
     expect(store.state.sessions).toEqual({});
@@ -1383,6 +1431,27 @@ describe("floating windows (WP-32)", () => {
     expect(store.windowOf(b)?.state).toBe("open");
   });
 
+  it("opens a minimised chat picked from a window's list in that window, never in a second one", async () => {
+    const { store } = makeStore();
+    const parked = floated(store);
+    store.minimiseWindow(parked, "button");
+    const own = floated(store);
+    const spot = { ...store.windowOf(own)!.geometry, dxRem: 9 };
+    store.setWindowGeometry(own, spot);
+    await store.openInWindow(own, { sid: parked });
+    expect(store.state.shell.windows).toEqual([{ sid: parked, state: "open", geometry: spot }]);
+    expect(store.state.shell.trayOrder).toEqual([]);
+    expect(store.focusRequest.value).toMatchObject({ window: parked });
+  });
+
+  it("raises a chat picked from a window's list where another window already shows it", async () => {
+    const { store } = makeStore();
+    const [a, b] = [floated(store), floated(store)];
+    await store.openInWindow(b, { sid: a });
+    expect(openSids(store).sort()).toEqual([a, b].sort());
+    expect(store.focusRequest.value).toMatchObject({ window: a });
+  });
+
   it("pins a window and swaps a chat with content out to the tray at the same geometry", () => {
     const { store } = makeStore();
     const pinned = newSession(store);
@@ -1440,14 +1509,13 @@ describe("floating windows (WP-32)", () => {
     expect(store.frontSid()).toBe(pinned);
   });
 
-  it("hides windows in the full view without changing them", () => {
+  it("keeps windows up over the full view; only the chat the full view takes leaves its window", () => {
     const { store } = makeStore();
     const win = floated(store);
-    store.open({ kind: "full" }, { focus: "none" });
-    expect(openWindowsOf(store.state.shell)).toEqual([]);
-    expect(store.windowOf(win)?.state).toBe("open");
-    store.close("close");
+    const other = floated(store);
+    store.open({ kind: "full" }, { sid: other, focus: "none" });
     expect(openWindowsOf(store.state.shell).map((w) => w.sid)).toEqual([win]);
+    expect(store.windowOf(other)).toBeNull();
   });
 
   it("does not count a minimised chat as visible, so its end marks it unread", () => {

@@ -65,8 +65,8 @@ use o2_enterprise::enterprise::{
             spawn_headless_turn,
         },
         client::{
-            HealthResponse, POLICY_CONTEXT_KEY, QueryRequest, RCA_AGENT_TYPE, SESSION_ID_HEADER,
-            get_agent_client,
+            AiCaller, HealthResponse, POLICY_CONTEXT_KEY, QueryRequest, RCA_AGENT_TYPE,
+            SESSION_ID_HEADER, get_agent_client,
         },
         toolsets::{
             McpEntry, SkillEntry,
@@ -456,12 +456,16 @@ async fn start_turn(
     let (email, token) = crate::organization::get_sre_agent_credentials(&run.org_id)
         .await
         .map_err(|e| RcaTurnError::Credentials(format!("{e:#}")))?;
-    let auth_header = crate::auth::build_basic_auth_header(&email, &token);
+    let caller = AiCaller::system(
+        &run.org_id,
+        &email,
+        crate::auth::build_basic_auth_header(&email, &token),
+    );
     let client = get_agent_client().ok_or_else(|| {
         RcaTurnError::AgentUnavailable("the agent client is not initialized".to_string())
     })?;
     // A refused or slow health check fails the run `agent_unavailable` before admission.
-    probe_health(client.health(&auth_header)).await?;
+    probe_health(client.health(&caller)).await?;
 
     // All RCA turns of an org are SysRcaAgent's, so `per_user` caps the org's runs.
     let caps = TurnCaps {
@@ -537,7 +541,7 @@ async fn start_turn(
     let spec = TurnSpec {
         identity,
         request,
-        auth_header,
+        caller,
         forward_headers: Some(forward_headers),
         client,
         store,
@@ -551,6 +555,7 @@ async fn start_turn(
     let spec = TurnSpec {
         on_commit: Some(crate::ai_chat::toolset_calls::with_toolset_calls(
             &spec.identity,
+            &email,
             toolsets,
             spec.on_commit,
         )),
@@ -2131,17 +2136,20 @@ pub(crate) fn count_question_end(org_id: &str, result: &str, run: &RunRow) {
 
 /// Ask o2-ai to end the run's turn; a failure only leaves the turn to its deadline.
 async fn stop_turn(org_id: &str, session_id: &str) {
-    let auth = match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+    let caller = match crate::organization::get_sre_agent_credentials(org_id).await {
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         Err(e) => {
             // o2-ai still accepts the internal secret the client attaches.
             log::warn!(
                 "[RCA_TURN] no SysRcaAgent credentials to cancel {org_id}/{session_id}: {e}"
             );
-            String::new()
+            AiCaller::system(org_id, "", "")
         }
     };
-    match cancel_chat_turn(org_id, session_id, &auth).await {
+    match cancel_chat_turn(org_id, session_id, &caller).await {
         Ok(outcome) => log::info!(
             "[RCA_TURN] cancel of {org_id}/{session_id}: cancelled={}, active={}",
             outcome.cancelled,
@@ -3102,7 +3110,7 @@ mod tests {
             json!({
                 "markdown": SECOND_REPORT,
                 "verdict": verdict,
-                "timeline": [{"at": 1, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+                "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
             }),
             4_000,
         );

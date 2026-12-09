@@ -125,6 +125,7 @@ import Visibility from "~icons/material-symbols/visibility-outline";
 import VisibilityOff from "~icons/material-symbols/visibility-off-outline";
 import Warning from "~icons/material-symbols/warning-outline";
 import WarningFilled from "~icons/material-symbols/warning";
+import PrecisionManufacturing from "~icons/material-symbols/precision-manufacturing-outline";
 import Workspaces from "~icons/material-symbols/workspaces-outline";
 import WorkspacePremium from "~icons/material-symbols/workspace-premium-outline";
 import UnfoldLess from "~icons/material-symbols/unfold-less";
@@ -302,6 +303,8 @@ import AddCommentIcon from "~icons/material-symbols/add-comment-outline";
 import AutoFixHighIcon from "~icons/material-symbols/auto-fix-high";
 import RemoveCircleOutlineIcon from "~icons/material-symbols/do-not-disturb-on-outline";
 import PushPinIcon from "~icons/material-symbols/push-pin-outline";
+import PushPinFilledIcon from "~icons/material-symbols/push-pin";
+import UnpinIcon from "~icons/material-symbols/keep-off-outline";
 import SecurityIcon from "~icons/material-symbols/shield-outline";
 import SentimentVeryDissatisfiedIcon from "~icons/material-symbols/mood-bad-outline";
 import AddReactionIcon from "~icons/material-symbols/add-reaction-outline";
@@ -315,7 +318,9 @@ import TableViewIcon from "~icons/material-symbols/table-view-outline";
 import TagIcon from "~icons/material-symbols/tag";
 import TaskAltIcon from "~icons/material-symbols/task-alt";
 import TextFieldsIcon from "~icons/material-symbols/text-fields";
+import ThumbDownFilledIcon from "~icons/material-symbols/thumb-down";
 import ThumbDownOffAltIcon from "~icons/material-symbols/thumb-down-outline";
+import ThumbUpFilledIcon from "~icons/material-symbols/thumb-up";
 import ThumbUpOffAltIcon from "~icons/material-symbols/thumb-up-outline";
 import PersonPinCircleIcon from "~icons/material-symbols/person-pin-circle-outline";
 import ToggleOffIcon from "~icons/material-symbols/toggle-off-outline";
@@ -367,6 +372,7 @@ import TouchApp from "~icons/material-symbols/touch-app";
 import NetworkCheck from "~icons/material-symbols/network-check";
 import CloudDownload from "~icons/material-symbols/cloud-download";
 import CallMade from "~icons/material-symbols/call-made";
+import SubdirectoryArrowRight from "~icons/material-symbols/subdirectory-arrow-right";
 import CallReceived from "~icons/material-symbols/call-received";
 import Inbox from "~icons/material-symbols/inbox-outline";
 import StarRate from "~icons/material-symbols/star-rate-outline";
@@ -517,6 +523,7 @@ export const iconRegistry = {
   "visibility-off": VisibilityOff,
   warning: Warning,
   "warning-filled": WarningFilled,
+  "precision-manufacturing": PrecisionManufacturing,
   workspaces: Workspaces,
   "workspace-premium": WorkspacePremium,
   "unfold-less": UnfoldLess,
@@ -724,7 +731,9 @@ export const iconRegistry = {
   tag: TagIcon,
   "task-alt": TaskAltIcon,
   "text-fields": TextFieldsIcon,
+  "thumb-down-filled": ThumbDownFilledIcon,
   "thumb-down-off-alt": ThumbDownOffAltIcon,
+  "thumb-up-filled": ThumbUpFilledIcon,
   "thumb-up-off-alt": ThumbUpOffAltIcon,
   // "location-on": LocationOnIcon,
   "person-pin-circle": PersonPinCircleIcon,
@@ -750,6 +759,7 @@ export const iconRegistry = {
   "network-check": NetworkCheck,
   "cloud-download": CloudDownload,
   "call-made": CallMade,
+  "subdirectory-arrow-right": SubdirectoryArrowRight,
   "call-received": CallReceived,
   inbox: Inbox,
   "star-rate": StarRate,
@@ -797,6 +807,8 @@ export const iconRegistry = {
   "auto-fix-high": AutoFixHighIcon,
   "remove-circle-outline": RemoveCircleOutlineIcon,
   "push-pin": PushPinIcon,
+  "push-pin-filled": PushPinFilledIcon,
+  unpin: UnpinIcon,
   sensors: Sensors,
   "notifications-off": NotificationsOff,
 } as const satisfies Record<string, Component>;
