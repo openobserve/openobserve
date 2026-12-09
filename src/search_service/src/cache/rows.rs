@@ -31,7 +31,7 @@ use infra::cache::file_data::disk;
 use serde::{Deserialize, Serialize};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v1";
+const ROWS_CACHE_VERSION: &str = "rows-v2";
 
 /// A full result bucket frees 100x the incoming file, so a cell stays a thousandth of the bucket.
 const MAX_CELL_SHARE_OF_BUCKET: usize = 1000;
@@ -41,6 +41,7 @@ const MAX_CELL_SHARE_OF_BUCKET: usize = 1000;
 pub struct RowsCacheKey {
     dir: String,
     is_descending: bool,
+    has_sql_limit: bool,
 }
 
 impl RowsCacheKey {
@@ -52,6 +53,7 @@ impl RowsCacheKey {
         req: &Request,
         redaction_digest: Option<&str>,
         is_descending: bool,
+        has_sql_limit: bool,
     ) -> Option<Self> {
         let query = &req.query;
         // Startup turns the result cache off whenever the disk cache is off.
@@ -64,18 +66,24 @@ impl RowsCacheKey {
             return None;
         }
 
-        let mut body = vec![ROWS_CACHE_VERSION.to_string(), query.sql.clone()];
-        body.push(query.query_fn.clone().unwrap_or_default());
-        body.push(format!("quick_mode={}", query.quick_mode));
-        body.push(query.timezone.clone().unwrap_or_default());
-        body.extend(req.regions.iter().cloned());
-        body.extend(req.clusters.iter().cloned());
-        body.push(redaction_digest.unwrap_or_default().to_string());
-        let hash = sum64(&body.join("\n"));
+        // Serialized as one JSON value so no field's text can shift into another's.
+        let body = serde_json::json!([
+            ROWS_CACHE_VERSION,
+            query.sql,
+            query.query_fn,
+            query.quick_mode,
+            query.timezone,
+            req.regions,
+            req.clusters,
+            req.local_mode,
+            redaction_digest,
+        ]);
+        let hash = sum64(&body.to_string());
 
         Some(Self {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
+            has_sql_limit,
         })
     }
 
@@ -149,6 +157,12 @@ impl RowsCacheKey {
         entry.serve(need)
     }
 
+    /// The row count a cell search asked for `size` rows really fetched: an explicit SQL LIMIT
+    /// overrides the size, so the cell then holds every row any page could get.
+    pub fn rows_fetched(&self, size: i64) -> i64 {
+        if self.has_sql_limit { -1 } else { size }
+    }
+
     /// Caches a cell's search result, which fetched `fetch` rows, in the background so the next
     /// partition does not wait; partial results are not cached.
     pub fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
@@ -179,7 +193,7 @@ impl RowsCacheKey {
 /// One cached cell: its search result and the row count that search was asked for.
 #[derive(Serialize, Deserialize)]
 struct RowsEntry {
-    /// -1 fetched every row.
+    /// -1 when no larger size would return more rows.
     fetch: i64,
     response: Response,
 }
@@ -388,8 +402,16 @@ mod tests {
             ..Default::default()
         };
         req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
-        let key =
-            RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true).unwrap();
+        let key = RowsCacheKey::new(
+            "rows_io_org",
+            StreamType::Logs,
+            "t",
+            &req,
+            None,
+            true,
+            false,
+        )
+        .unwrap();
         let five = 5 * 60_000_000;
         let (older, newer) = ([0, five], [five, 2 * five]);
         key.write(older, 100, &entry(100, 40).response);
@@ -436,8 +458,16 @@ mod tests {
             ..Default::default()
         };
         req.query.sql = format!("SELECT * FROM t -- {}", config::ider::ksuid());
-        let key =
-            RowsCacheKey::new("rows_io_org", StreamType::Logs, "t", &req, None, true).unwrap();
+        let key = RowsCacheKey::new(
+            "rows_io_org",
+            StreamType::Logs,
+            "t",
+            &req,
+            None,
+            true,
+            false,
+        )
+        .unwrap();
         let range = [0, 5 * 60_000_000];
 
         key.write(range, 100, &entry(100, 40).response);
@@ -474,19 +504,44 @@ mod tests {
     }
 
     #[test]
+    fn a_sql_limit_cell_serves_every_page_it_can() {
+        let req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        let key = RowsCacheKey::new("o", StreamType::Logs, "t", &req, None, true, true).unwrap();
+        // SQL LIMIT 1000 returned all 1000 rows although the page asked for 100.
+        let fetch = key.rows_fetched(cell_fetch_size(30));
+        let cell = entry(fetch, 1000);
+        assert_eq!(cell.serve(1500).unwrap().hits.len(), 1000);
+    }
+
+    #[test]
     fn the_key_skips_uncacheable_requests_and_tracks_the_vrl() {
         let mut req = Request {
             use_cache: true,
             ..Default::default()
         };
         req.query.sql = "SELECT * FROM t".to_string();
-        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true);
+        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true, false);
 
         let plain = key(&req, StreamType::Logs).unwrap();
         assert!(key(&req, StreamType::EnrichmentTables).is_none());
 
         req.query.query_fn = Some(".a = 1".to_string());
         assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
+        let with_vrl = key(&req, StreamType::Logs).unwrap();
+        req.local_mode = Some(true);
+        assert_ne!(key(&req, StreamType::Logs).unwrap(), with_vrl);
+        req.local_mode = None;
+
+        let (mut regions, mut clusters) = (req.clone(), req.clone());
+        regions.regions = vec!["a".to_string()];
+        clusters.clusters = vec!["a".to_string()];
+        assert_ne!(
+            key(&regions, StreamType::Logs).unwrap(),
+            key(&clusters, StreamType::Logs).unwrap()
+        );
 
         req.query.track_total_hits = true;
         assert!(key(&req, StreamType::Logs).is_none());

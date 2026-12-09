@@ -150,6 +150,8 @@ async fn rows_cache_lookup(
         planned,
         digest.as_deref(),
         ctx.sql_order_by == OrderBy::Desc,
+        // The context parses the SQL with no request size, so a limit here is the SQL's own.
+        sql.limit > 0,
     )?;
 
     let (start, end) = sql.time_range;

@@ -262,7 +262,7 @@ impl<'a> PartitionedSearch<'a> {
         let mut cell_req = req.clone();
         cell_req.query.size = cell_fetch_size(need);
         let res = self.search_once(trace_id, &cell_req).await?;
-        key.write(part.range, cell_req.query.size, &res);
+        key.write(part.range, key.rows_fetched(cell_req.query.size), &res);
         Ok((res, None))
     }
 
