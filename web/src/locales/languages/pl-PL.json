@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Przejrzyj pakiet",
       "reviewSetUpLabel": "Przejrzyj pakiet {title}",
       "bestStart": "Najlepsze miejsce na start",
+      "setUpCard": {
+        "title": "Skonfiguruj pakiety startowe",
+        "description": "Pulpity i alerty dostosowane do Twoich danych."
+      },
       "cards": {
         "andMore": "{list} i {count} więcej",
         "panels": "{count} panel | {count} paneli",

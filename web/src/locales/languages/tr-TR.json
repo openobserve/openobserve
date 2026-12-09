@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Paketi incele",
       "reviewSetUpLabel": "{title} paketini incele",
       "bestStart": "Başlamak için en iyi yer",
+      "setUpCard": {
+        "title": "Başlangıç paketlerini kur",
+        "description": "Verileriniz için hazırlanmış gösterge panoları ve uyarılar."
+      },
       "cards": {
         "andMore": "{list} ve {count} tane daha",
         "panels": "{count} panel | {count} panel",

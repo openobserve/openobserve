@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Xem lại gói",
       "reviewSetUpLabel": "Xem lại gói {title}",
       "bestStart": "Nơi tốt nhất để bắt đầu",
+      "setUpCard": {
+        "title": "Thiết lập gói khởi đầu",
+        "description": "Bảng điều khiển và cảnh báo được xây dựng cho dữ liệu của bạn."
+      },
       "cards": {
         "andMore": "{list} và {count} mục khác",
         "panels": "{count} panel | {count} panel",

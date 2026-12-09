@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Esamina pacchetto",
       "reviewSetUpLabel": "Esamina il pacchetto {title}",
       "bestStart": "Il punto di partenza migliore",
+      "setUpCard": {
+        "title": "Configura i pacchetti iniziali",
+        "description": "Dashboard e avvisi creati per i tuoi dati."
+      },
       "cards": {
         "andMore": "{list} e altri {count}",
         "panels": "{count} pannello | {count} pannelli",

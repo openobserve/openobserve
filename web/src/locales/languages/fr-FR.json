@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Examiner le pack",
       "reviewSetUpLabel": "Examiner le pack {title}",
       "bestStart": "Meilleur point de départ",
+      "setUpCard": {
+        "title": "Configurer les packs de démarrage",
+        "description": "Des tableaux de bord et des alertes conçus pour vos données."
+      },
       "cards": {
         "andMore": "{list} et {count} de plus",
         "panels": "{count} panneau | {count} panneaux",

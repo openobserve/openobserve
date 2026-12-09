@@ -15999,6 +15999,10 @@
       "reviewSetUp": "Pakket bekijken",
       "reviewSetUpLabel": "Bekijk het pakket {title}",
       "bestStart": "Beste startpunt",
+      "setUpCard": {
+        "title": "Starterpakketten instellen",
+        "description": "Dashboards en alarmen, gemaakt voor jouw gegevens."
+      },
       "cards": {
         "andMore": "{list} en {count} meer",
         "panels": "{count} paneel | {count} panelen",

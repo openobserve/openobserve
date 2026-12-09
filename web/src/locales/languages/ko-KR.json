@@ -15999,6 +15999,10 @@
       "reviewSetUp": "팩 검토",
       "reviewSetUpLabel": "{title} 팩 검토",
       "bestStart": "시작하기 가장 좋은 곳",
+      "setUpCard": {
+        "title": "스타터 팩 설정",
+        "description": "데이터에 맞춰 만들어진 대시보드와 알림."
+      },
       "cards": {
         "andMore": "{list} 외 {count}개",
         "panels": "{count}개 패널 | {count}개 패널",

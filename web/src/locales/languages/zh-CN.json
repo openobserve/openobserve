@@ -15999,6 +15999,10 @@
       "reviewSetUp": "查看入门包",
       "reviewSetUpLabel": "查看 {title} 入门包",
       "bestStart": "推荐从这里开始",
+      "setUpCard": {
+        "title": "设置入门包",
+        "description": "为您的数据构建的仪表盘和告警。"
+      },
       "cards": {
         "andMore": "{list} 以及另外 {count} 个",
         "panels": "{count} 个面板 | {count} 个面板",
