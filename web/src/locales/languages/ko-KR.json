@@ -37947,21 +37947,16 @@
       "unreadable": "발견 사항을 표시할 수 없습니다."
     },
     "footer": {
-      "credits": "{count}개 크레딧 | {count}개 크레딧",
-      "creditsCountedHint": "크레딧은 요청이 수락되면 집계됩니다.",
       "evaluated": "{range} 평가됨",
       "evaluatedMore": "{range} 및 다른 {count}개 기간 평가됨 | {range} 및 다른 {count}개 기간 평가됨",
-      "includedCredits": "포함된 크레딧 {count}개 | 포함된 크레딧 {count}개",
       "notSaved": "저장되지 않음",
       "notSavedHint": "이 답변은 제공되었지만 기록에 저장되지 않았습니다",
       "queries": "{count}개 쿼리 | {count}개 쿼리",
-      "refunded": "0 크레딧 · 환불됨",
       "rerun": "지금 다시 실행",
       "rerunFor": "{range}에 대해 다시 실행",
       "theLastDays": "지난 {n}일 | 지난 {n}일",
       "theLastHours": "지난 {n}시간",
       "theLastMinutes": "지난 {n}분",
-      "tokens": "{tokens} 토큰 · 모델 호출 {count}회 | {tokens} 토큰 · 모델 호출 {count}회",
       "tryWider": "지난 {duration} 시도하기"
     },
     "fork": {

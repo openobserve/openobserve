@@ -71,18 +71,11 @@ export interface FooterData {
   traceId?: string;
   /** The server's id of the turn, from `turn_started`; the vote names it. */
   serverTurnId?: string;
-  usage?: FooterUsage;
   contextUsed?: string[];
   persisted?: boolean;
   durationMs?: number;
   /** C4: the chart `complete` carried; not stored by the server, so a reloaded turn has none. */
   chartSeries?: ChartSeries;
-}
-
-export interface FooterUsage {
-  credits?: number;
-  totalTokens?: number;
-  llmCalls?: number;
 }
 
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
@@ -431,22 +424,6 @@ export function boundedFindings(raw: unknown): FindingsData | null {
     unknowns: list(source.unknowns),
     nextSteps: list(source.next_steps),
   };
-}
-
-/** The usage counters of `complete` or `usage`; `credits` only when the server says so. */
-export function footerUsage(raw: unknown): FooterUsage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const source = raw as Record<string, unknown>;
-  const credits = finite(source.credits);
-  const total =
-    finite(source.total_tokens) ?? sum(finite(source.input_tokens), finite(source.output_tokens));
-  const calls = finite(source.llm_calls);
-  const out: FooterUsage = {
-    ...(credits !== null && { credits }),
-    ...(total !== null && { totalTokens: total }),
-    ...(calls !== null && { llmCalls: calls }),
-  };
-  return Object.keys(out).length ? out : undefined;
 }
 
 /** The answer's steps in order; a policy refusal renders as its notice, not as a row. */
@@ -967,10 +944,6 @@ function bounded(value: unknown): string | null {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function sum(a: number | null, b: number | null): number | null {
-  return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 }
 
 // "Found 3 log streams" → 3: a string summary still carries its count.

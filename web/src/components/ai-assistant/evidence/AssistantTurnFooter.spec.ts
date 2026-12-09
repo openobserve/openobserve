@@ -50,18 +50,10 @@ describe("AssistantTurnFooter", () => {
     expect(mountFooter(answer()).find('[data-test="assistant-turn-footer"]').exists()).toBe(false);
   });
 
-  it("states the credit on Cloud", () => {
+  it("shows no credit chip on Cloud", () => {
     const wrapper = mountFooter(answer(), {}, "pay_as_you_go");
-    expect(wrapper.get('[data-test="assistant-turn-footer-credits"]').text()).toBe("1 credit");
-  });
-
-  it("says a refund only on a stopped turn the server counted as 0", () => {
-    const wrapper = mountFooter(
-      answer({ usage: { credits: 0 } }),
-      { outcome: "stopped" },
-      "pay_as_you_go",
-    );
-    expect(wrapper.text()).toContain("0 credits · refunded");
+    expect(wrapper.find('[data-test="assistant-turn-footer"]').exists()).toBe(false);
+    expect(document.body.textContent).not.toMatch(/credit|token/i);
   });
 
   it("says an answer was not saved", () => {

@@ -37947,21 +37947,16 @@
       "unreadable": "无法显示发现。"
     },
     "footer": {
-      "credits": "{count} 积分 | {count} 积分",
-      "creditsCountedHint": "请求被接受时才会计入积分。",
       "evaluated": "已评估 {range}",
       "evaluatedMore": "已评估 {range} 及其他 {count} 个时间窗口 | 已评估 {range} 及其他 {count} 个时间窗口",
-      "includedCredits": "已包含 {count} 积分 | 已包含 {count} 积分",
       "notSaved": "未保存",
       "notSavedHint": "此回答已生成，但无法保存到历史记录",
       "queries": "{count} 条查询 | {count} 条查询",
-      "refunded": "0 积分 · 已退还",
       "rerun": "按当前时间重新运行",
       "rerunFor": "按 {range} 重新运行",
       "theLastDays": "最近 {n} 天 | 最近 {n} 天",
       "theLastHours": "最近 {n} 小时",
       "theLastMinutes": "最近 {n} 分钟",
-      "tokens": "{tokens} Token · {count} 次模型调用 | {tokens} Token · {count} 次模型调用",
       "tryWider": "试试最近 {duration}"
     },
     "fork": {
