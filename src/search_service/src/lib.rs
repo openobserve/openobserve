@@ -461,16 +461,9 @@ pub(crate) async fn plan_partitions(
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
     let Some(fields) = fields else {
         let step = time_step(trace_id, &ctx, total_secs, stream_files.max_query_range);
-        let rows = match cache {
-            PartitionCache::AggsAndRows(planned) => {
-                rows_cache_plan(trace_id, &ctx, planned, &raw_streams, step).await
-            }
-            PartitionCache::Off | PartitionCache::Aggs => None,
-        };
-        resp.partitions = match &rows {
-            Some(plan) => plan.parts.iter().map(|part| part.range).collect(),
-            None => time_partitions(&ctx, step),
-        };
+        let (partitions, rows) =
+            time_ordered_partitions(trace_id, &ctx, cache, &raw_streams, step).await;
+        resp.partitions = partitions;
         return Ok((resp, rows));
     };
 
@@ -504,16 +497,56 @@ pub(crate) async fn plan_partitions(
     Ok((resp, None))
 }
 
-/// Cuts the window on the row cache grid around the cells already cached, or `None` when the
-/// request may not be cached or the window holds no whole cell.
-async fn rows_cache_plan(
+/// Cuts a time-ordered row query on the row cache grid, around the cells already cached when the
+/// request may use the cache; a step under one cell keeps the plain cut, which caches nothing.
+async fn time_ordered_partitions(
     trace_id: &str,
+    ctx: &PartitionSqlContext,
+    cache: PartitionCache<'_>,
+    raw_streams: &search::RawStreams,
+    step: i64,
+) -> (Vec<[i64; 2]>, Option<RowsCachePlan>) {
+    let lookup = match cache {
+        PartitionCache::AggsAndRows(planned) => rows_cache_lookup(ctx, planned, raw_streams).await,
+        PartitionCache::Off | PartitionCache::Aggs => None,
+    };
+    let cached = lookup
+        .as_ref()
+        .map_or(&[][..], |(_, cached)| cached.as_slice());
+    let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
+    let Some(parts) = cell_partitions(
+        ctx.sql.time_range,
+        step,
+        ctx.sql_order_by,
+        cached,
+        cacheable_before,
+    ) else {
+        return (time_partitions(ctx, step), None);
+    };
+
+    let partitions = parts.iter().map(|part| part.range).collect();
+    let Some((key, _)) = lookup else {
+        return (partitions, None);
+    };
+    let hits = parts
+        .iter()
+        .filter(|part| part.source == partition::RowsSource::Cached)
+        .count();
+    log::info!(
+        "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",
+        parts.len()
+    );
+    (partitions, Some(RowsCachePlan { key, parts }))
+}
+
+/// The row cache key of a request and the cells it already holds in the window, or `None` when
+/// the request may not be cached.
+async fn rows_cache_lookup(
     ctx: &PartitionSqlContext,
     planned: &search::Request,
     #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
     raw_streams: &search::RawStreams,
-    step: i64,
-) -> Option<RowsCachePlan> {
+) -> Option<(RowsCacheKey, Vec<[i64; 2]>)> {
     let sql = &ctx.sql;
     let stream = sql.stream_names.first()?;
     // A `"traces"."foo"` table names its own type, which can differ from the request's.
@@ -547,24 +580,7 @@ async fn rows_cache_plan(
                 .doc_time_min;
         key.cached_ranges(start, end, retained_from).await
     };
-    let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
-    let parts = cell_partitions(
-        (start, end),
-        step,
-        ctx.sql_order_by,
-        &cached,
-        cacheable_before,
-    )?;
-
-    let hits = parts
-        .iter()
-        .filter(|part| part.source == partition::RowsSource::Cached)
-        .count();
-    log::info!(
-        "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",
-        parts.len()
-    );
-    Some(RowsCachePlan { key, parts })
+    Some((key, cached))
 }
 
 #[cfg(feature = "enterprise")]

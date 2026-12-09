@@ -27,8 +27,9 @@ use crate::partition::{
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
 const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
-/// Row cache cell sizes in minutes; every cell boundary is a multiple of the smallest.
-const CELL_MINUTES: [i64; 8] = [5, 10, 30, 60, 120, 360, 720, 1440];
+/// Every row partition boundary inside the window sits on this grid, so cached cells of any query
+/// line up with the partitions of the next one.
+const CELL_MICROS: i64 = 5 * MINUTE_MICROS;
 
 /// Where a row partition's result comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,8 +85,8 @@ pub fn time_partitions(ctx: &PartitionSqlContext, step: i64) -> Vec<[i64; 2]> {
     )
 }
 
-/// Cuts `window` on the row cache grid around the `cached` cells, in read order; `None` when the
-/// window holds no whole cell no longer than `step`.
+/// Cuts `window` on the row cache grid around the `cached` cells, in read order; `None` when
+/// `step` is under one cell or the window holds no whole cell.
 pub fn cell_partitions(
     window: (i64, i64),
     step: i64,
@@ -94,7 +95,10 @@ pub fn cell_partitions(
     cacheable_before: i64,
 ) -> Option<Vec<RowsPartition>> {
     let (start, end) = window;
-    let cell = cell_size(step, end - start)?;
+    if step < CELL_MICROS {
+        return None;
+    }
+    let cell = CELL_MICROS;
     let cells_start = start + (cell - start.rem_euclid(cell)) % cell;
     let cells_end = end.div_euclid(cell) * cell;
     if cells_start >= cells_end {
@@ -107,8 +111,7 @@ pub fn cell_partitions(
     push_uncached(&mut parts, start, cells_start);
     let mut at = cells_start;
     for &[s, e] in cached {
-        let on_grid = s % (CELL_MINUTES[0] * MINUTE_MICROS) == 0
-            && e % (CELL_MINUTES[0] * MINUTE_MICROS) == 0;
+        let on_grid = s % cell == 0 && e % cell == 0;
         if !on_grid || s < at || e > cells_end {
             continue;
         }
@@ -128,15 +131,6 @@ pub fn cell_partitions(
     let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
     split_first_partition(&mut parts, order, mini);
     Some(parts)
-}
-
-/// The largest cell no longer than `step` that fits the window four times.
-fn cell_size(step: i64, window: i64) -> Option<i64> {
-    let limit = step.min(window / 4);
-    CELL_MINUTES
-        .iter()
-        .map(|m| m * MINUTE_MICROS)
-        .rfind(|cell| *cell <= limit)
 }
 
 fn push_uncached(parts: &mut Vec<RowsPartition>, start: i64, end: i64) {
@@ -219,8 +213,8 @@ mod tests {
         assert_eq!(parts.first().unwrap().range[0], 427 * M);
         assert_eq!(parts.last().unwrap().range[1], 607 * M);
         let cells = ranges(&parts, RowsSource::Cell);
-        assert_eq!(cells.first().unwrap(), &[450 * M, 480 * M]);
-        assert_eq!(cells.last().unwrap(), &[570 * M, 600 * M]);
+        assert_eq!(cells.first().unwrap(), &[430 * M, 460 * M]);
+        assert_eq!(cells.last().unwrap(), &[580 * M, 605 * M]);
         assert!(parts.windows(2).all(|w| w[0].range[1] == w[1].range[0]));
     }
 
@@ -252,7 +246,19 @@ mod tests {
         let parts = cell_partitions((0, 600 * M), 47 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
         assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 47 * M));
         assert!(cell_partitions((0, 600 * M), 4 * M, OrderBy::Asc, &[], i64::MAX).is_none());
-        assert!(cell_partitions((0, 12 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).is_none());
+        assert!(cell_partitions((M, 4 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).is_none());
+    }
+
+    #[test]
+    fn partitions_stay_close_to_the_step() {
+        // 119 minutes is just under two hours, which must not halve the partitions.
+        let parts = cell_partitions((0, 1200 * M), 119 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.range[1] - p.range[0] >= 115 * M || p.range[1] == 1200 * M)
+        );
+        assert_eq!(parts.len(), 11);
     }
 
     #[test]
