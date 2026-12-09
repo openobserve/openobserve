@@ -786,9 +786,8 @@ const slots = computed<GridSlot[]>(() => {
         .map((field) => ({ field, row: null })),
     ].sort(byRank);
   }
-  const absent = absentSlots.value
-    .slice(0, absentShown.value)
-    .filter((slot) => slot.row === null || !hasNoData(slot.row));
+  // Fields Load more laid out stay as "No data" panels, so the grid never shrinks under the reader.
+  const absent = absentSlots.value.slice(0, absentShown.value);
   return [...presentSlots.value.slice(0, visibleCount.value), ...absent];
 });
 

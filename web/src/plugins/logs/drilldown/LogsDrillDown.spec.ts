@@ -1908,7 +1908,7 @@ describe("LogsDrillDown", () => {
       expect(wrapper!.find('[data-test="logs-drilldown-load-more"]').exists()).toBe(true);
     });
 
-    it("lays out absent fields on Load more, queries them on screen and hides the empty ones", async () => {
+    it("lays out absent fields on Load more, queries them on screen and keeps the empty ones as No data", async () => {
       vi.useFakeTimers();
       mocks.state!.value = {
         ...makeState(),
@@ -1940,7 +1940,13 @@ describe("LogsDrillDown", () => {
         categoricalRow("region", 0.4),
       ];
       await flushPromises();
-      expect(shown()).toEqual(["status", "service", "region"]);
+      expect(shown()).toEqual(["status", "service", "zone", "region"]);
+      expect(
+        wrapper!
+          .find('[data-test="logs-drilldown-card"][data-field="zone"]')
+          .find('[data-test="logs-drilldown-card-no-data"]')
+          .exists(),
+      ).toBe(true);
     });
 
     it("shows and queries an absent field once it is ticked", async () => {
