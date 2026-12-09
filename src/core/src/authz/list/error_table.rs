@@ -666,11 +666,17 @@ async fn check_row(
     if site == Site::Catalog {
         insert_catalog_verdict(&off_request).await;
     }
-    let off = read_site(&off_request).await.unwrap();
+    let off = read_site(&off_request).await;
     let on = read_site(&on_request).await;
     match expected {
-        Expected::Served => assert_eq!(on, Ok(off), "{case}"),
-        Expected::Unavailable => assert_eq!(on, Err(()), "{case}"),
+        Expected::Served => {
+            assert!(off.is_ok(), "{case}: off");
+            assert_eq!(on, off, "{case}");
+        }
+        Expected::Unavailable => {
+            assert_eq!(on, Err(()), "{case}");
+            assert_eq!(off, Err(()), "{case}: off");
+        }
     }
     let limit = match on_calls {
         OnCalls::AtMostOff => off_request.calls(),
