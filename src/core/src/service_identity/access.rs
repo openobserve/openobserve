@@ -21,7 +21,7 @@ use std::{
 use config::meta::{service_identity::WhereSummaryRecord, stream::StreamType};
 
 use crate::{
-    auth::check_permissions,
+    auth::try_check_permissions,
     authz::{
         StreamReadMemo, active_checker,
         list::{
@@ -259,8 +259,9 @@ impl ReadableStreams {
     }
 }
 
-pub async fn endpoint(org: &str, user: &str, method: &str) -> bool {
-    check_permissions(
+/// The `service_streams` endpoint permission; an OpenFGA outage is `Err`, never a deny.
+pub async fn try_endpoint(org: &str, user: &str, method: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org,
         org,
         user,

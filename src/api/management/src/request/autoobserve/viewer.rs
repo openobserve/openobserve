@@ -24,16 +24,22 @@ use o2_enterprise::enterprise::autoobserve::{
     contract::EntityRef,
     names::{dims, kinds},
 };
+use o2_openfga::authorizer::decision::Unavailable;
 use openobserve_core::{
-    auth::check_permissions,
-    authz::{StreamReadMemo, active_checker, legacy_readable_service_records},
+    auth::try_check_permissions,
+    authz::{
+        StreamReadMemo, active_checker,
+        list::{AuthzLatch, SITE_SERVICE_STREAMS},
+        readable_service_records,
+        unavailable::{AuthzUnavailable, UnavailableReason},
+    },
     autoobserve::causes::deploy::{EVIDENCE, EVIDENCE_OVERFLOW},
     background_access::rbac_enforced,
     service_identity::access,
 };
 
 use super::{PERMISSION_CHECK_CONCURRENCY, raw_readable_streams, readable_subjects};
-use crate::request::{organization::require_credential_access, security::security_allowed};
+use crate::request::{organization::require_credential_access, security::try_security_allowed};
 
 /// The read check each subject kind's own GET route makes.
 #[async_trait]
@@ -59,53 +65,81 @@ pub struct WebViewer {
 
 #[async_trait]
 impl ViewerResolver for WebViewer {
-    async fn resolve(&self, org: &str, subjects: &[EntityRef]) -> ViewerSet {
+    async fn resolve(&self, org: &str, subjects: &[EntityRef]) -> Result<ViewerSet, Unavailable> {
+        let latch = AuthzLatch::default();
         let rights = LiveRights {
             org_id: org,
             user_id: &self.user_id,
             evidence: Default::default(),
+            latch: &latch,
         };
-        resolve_with(&rights, subjects).await
+        let set = resolve_with(&rights, subjects).await;
+        match latch.failure() {
+            Some(err) => Err(to_decision(err)),
+            None => Ok(set),
+        }
     }
 }
 
-/// The caller's rights as RBAC grants them.
+/// The caller's rights as RBAC grants them; an outage is latched so the resolve fails.
 struct LiveRights<'a> {
     org_id: &'a str,
     user_id: &'a str,
     evidence: StreamReadMemo,
+    latch: &'a AuthzLatch,
+}
+
+impl LiveRights<'_> {
+    fn latched(&self, answer: Result<bool, AuthzUnavailable>) -> bool {
+        answer.unwrap_or_else(|err| {
+            self.latch.record(err);
+            false
+        })
+    }
 }
 
 #[async_trait]
 impl ReadRights for LiveRights<'_> {
     async fn streams(&self, ids: Vec<(String, String)>) -> Vec<bool> {
-        raw_readable_streams(self.org_id, self.user_id, ids).await
+        let len = ids.len();
+        raw_readable_streams(self.org_id, self.user_id, ids)
+            .await
+            .unwrap_or_else(|err| {
+                self.latch.record(err);
+                vec![false; len]
+            })
     }
 
     async fn alerts(&self, subjects: Vec<EntityRef>) -> Vec<bool> {
-        readable_subjects(self.org_id, self.user_id, subjects).await
+        readable_subjects(self.org_id, self.user_id, subjects, self.latch).await
     }
 
     /// The pipeline GET route's middleware check: `pipelines:<id>`, its own parent.
     async fn pipeline(&self, pipeline_id: &str) -> bool {
-        !rbac_enforced().await
-            || check_permissions(
-                pipeline_id,
-                self.org_id,
-                self.user_id,
-                "pipelines",
-                "GET",
-                None,
-                false,
-                false,
-                true,
-            )
-            .await
+        if !rbac_enforced().await {
+            return true;
+        }
+        let answer = try_check_permissions(
+            pipeline_id,
+            self.org_id,
+            self.user_id,
+            "pipelines",
+            "GET",
+            None,
+            false,
+            false,
+            true,
+        )
+        .await;
+        self.latched(answer)
     }
 
     /// The fleet GET routes' own check, the only fleet RBAC.
     async fn fleet(&self, fleet_id: &str) -> bool {
-        openobserve_core::fleet::fleet_allowed(self.org_id, self.user_id, fleet_id, "GET").await
+        let answer =
+            openobserve_core::fleet::try_fleet_allowed(self.org_id, self.user_id, fleet_id, "GET")
+                .await;
+        self.latched(answer)
     }
 
     /// The token list route needs Admin or Root even with RBAC off.
@@ -117,7 +151,7 @@ impl ReadRights for LiveRights<'_> {
 
     /// The service list route: its org-wide check, then only services with a stream it can read.
     async fn services(&self, names: Vec<String>) -> Vec<bool> {
-        let listed = check_permissions(
+        let answer = try_check_permissions(
             self.org_id,
             self.org_id,
             self.user_id,
@@ -129,7 +163,7 @@ impl ReadRights for LiveRights<'_> {
             false,
         )
         .await;
-        if !listed {
+        if !self.latched(answer) {
             return vec![false; names.len()];
         }
         let records = match infra::table::service_streams::list(self.org_id).await {
@@ -144,12 +178,22 @@ impl ReadRights for LiveRights<'_> {
             .filter(|r| names.contains(&r.service_name))
             .collect();
         let checker = active_checker();
-        let readable: BTreeSet<String> =
-            legacy_readable_service_records(checker.as_ref(), self.user_id, self.org_id, wanted)
-                .await
-                .into_iter()
-                .map(|r| r.service_name)
-                .collect();
+        let records = match readable_service_records(
+            checker.as_ref(),
+            SITE_SERVICE_STREAMS,
+            self.user_id,
+            self.org_id,
+            wanted,
+        )
+        .await
+        {
+            Ok(records) => records,
+            Err(err) => {
+                self.latch.record(err);
+                return vec![false; names.len()];
+            }
+        };
+        let readable: BTreeSet<String> = records.into_iter().map(|r| r.service_name).collect();
         names.iter().map(|n| readable.contains(n)).collect()
     }
 
@@ -168,7 +212,8 @@ impl ReadRights for LiveRights<'_> {
     }
 
     async fn security(&self) -> bool {
-        security_allowed(self.org_id, self.user_id, "GET").await
+        let answer = try_security_allowed(self.org_id, self.user_id, "GET").await;
+        self.latched(answer)
     }
 }
 
@@ -241,6 +286,17 @@ pub async fn resolve_with<R: ReadRights>(rights: &R, subjects: &[EntityRef]) -> 
         readable,
         security: rights.security().await,
         names_allowed: true,
+    }
+}
+
+/// The ENT resolver's outage type for a latched OpenFGA failure, reason for reason.
+pub(super) fn to_decision(err: AuthzUnavailable) -> Unavailable {
+    match err.reason {
+        UnavailableReason::NotInitialized => Unavailable::NotInitialized,
+        UnavailableReason::Timeout => Unavailable::Timeout,
+        UnavailableReason::Transport => Unavailable::Transport,
+        UnavailableReason::Server(status) => Unavailable::Server(status),
+        UnavailableReason::MissingAnswer => Unavailable::MissingAnswer,
     }
 }
 
