@@ -26,6 +26,7 @@ import type {
   RichCardCode,
   RichCardContent,
   RichCardHosting,
+  RichCardHostingCoverage,
   RichCardInput,
   RichCardMachine,
   RichCardStep,
@@ -230,8 +231,49 @@ const PG_NAMESPACE_INPUT: RichCardInput = {
 
 const bash = (lines: string): RichCardCode => ({ lang: "bash", raw: lines });
 
+/** Signals in the order the pages appear: the network ones first, then the three that need the server log. */
+const COVERAGE_SIGNALS: { id: string; labelKey: I18nKey }[] = [
+  { id: "metrics", labelKey: "ingestion.setupCard.pgCoverageMetrics" },
+  { id: "activity", labelKey: "ingestion.setupCard.pgCoverageActivity" },
+  { id: "top-queries", labelKey: "ingestion.setupCard.pgCoverageTopQueries" },
+  { id: "blocked-queries", labelKey: "ingestion.setupCard.pgCoverageBlockedQueries" },
+  { id: "table-health", labelKey: "ingestion.setupCard.pgCoverageTableHealth" },
+  { id: "deadlocks", labelKey: "ingestion.setupCard.pgCoverageDeadlocks" },
+  { id: "slow-statements", labelKey: "ingestion.setupCard.pgCoverageSlowStatements" },
+  { id: "executed-plans", labelKey: "ingestion.setupCard.pgCoverageExecutedPlans" },
+];
+const LOG_SIGNALS = new Set(["deadlocks", "slow-statements", "executed-plans"]);
+
 function hostings(t: TranslateFn): PgHosting[] {
   const tool = sharedToolIcons();
+  // Only the log-fed signals differ by hosting, and only their reason does.
+  const coverageFor = (
+    kind: "log" | "k8s" | "managed" | "azure",
+    provider?: I18nText,
+  ): RichCardHostingCoverage[] =>
+    COVERAGE_SIGNALS.map(({ id, labelKey }) => {
+      if (!LOG_SIGNALS.has(id) || kind === "log") return { id, labelKey, state: "yes" };
+      if (kind === "k8s")
+        return { id, labelKey, state: "no", whyKey: "ingestion.setupCard.pgCoverageWhyK8s" };
+      if (kind === "azure")
+        return {
+          id,
+          labelKey,
+          state: "optional",
+          whyKey: "ingestion.setupCard.pgCoverageWhyAzure",
+        };
+      return {
+        id,
+        labelKey,
+        state: "no",
+        why: t(
+          id === "executed-plans"
+            ? "ingestion.setupCard.pgCoverageWhyManagedPlans"
+            : "ingestion.setupCard.pgCoverageWhyManaged",
+          { provider },
+        ),
+      };
+    });
   const aws = getImageURL("images/ingestion/aws.svg");
   const gcp = getImageURL("images/ingestion/gcp.svg");
   const k8sLogo = getImageURL("images/common/kubernetes.svg");
@@ -278,6 +320,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         icon: getImageURL("images/common/linux.svg"),
         descriptionKey: "ingestion.setupCard.pgHostingSelfHostedDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementSelfHosted",
+        coverage: coverageFor("log"),
         machines: SELF_HOSTED_MACHINES,
       },
       ...selfConn,
@@ -312,6 +355,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         icon: tool.docker,
         descriptionKey: "ingestion.setupCard.pgHostingDockerDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementDocker",
+        coverage: coverageFor("log"),
         machines: DOCKER_MACHINES,
         defaultMachine: "docker",
       },
@@ -356,6 +400,7 @@ ${pgLogSettingsDockerFlags()}`),
         icon: k8sLogo,
         descriptionKey: "ingestion.setupCard.pgHostingKubernetesDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementKubernetes",
+        coverage: coverageFor("k8s"),
         machines: KUBERNETES_MACHINES,
         defaultMachine: "kubernetes",
       },
@@ -408,6 +453,7 @@ ${pgLogSettingsDockerFlags()}`),
         icon: aws,
         descriptionKey: "ingestion.setupCard.pgHostingRdsDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementAws",
+        coverage: coverageFor("managed", raw("RDS")),
       },
       "rdsHost",
       "mydb.abc123xyz.us-east-1.rds.amazonaws.com",
@@ -442,6 +488,7 @@ aws rds reboot-db-instance --db-instance-identifier {rdsInstance}`),
         icon: aws,
         descriptionKey: "ingestion.setupCard.pgHostingAuroraDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementAws",
+        coverage: coverageFor("managed", raw("Aurora")),
       },
       "auroraHost",
       "mydb-instance-1.abc123xyz.us-east-1.rds.amazonaws.com",
@@ -476,6 +523,7 @@ aws rds reboot-db-instance --db-instance-identifier {auroraInstance}`),
         icon: gcp,
         descriptionKey: "ingestion.setupCard.pgHostingCloudSqlDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementGcp",
+        coverage: coverageFor("managed", raw("Cloud SQL")),
       },
       "cloudSqlHost",
       "10.20.30.40",
@@ -502,6 +550,7 @@ gcloud sql instances patch {cloudSqlInstance} \\
         icon: gcp,
         descriptionKey: "ingestion.setupCard.pgHostingAlloydbDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementGcp",
+        coverage: coverageFor("managed", raw("AlloyDB")),
       },
       "alloydbHost",
       "10.20.30.40",
@@ -542,6 +591,7 @@ gcloud alloydb instances update {alloydbInstance} \\
         icon: getImageURL("images/ingestion/azure.png"),
         descriptionKey: "ingestion.setupCard.pgHostingAzureDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementAzure",
+        coverage: coverageFor("azure"),
       },
       "azureHost",
       "myserver.postgres.database.azure.com",
@@ -786,9 +836,19 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     });
     const tail = `${t("ingestion.setupCard.dbInstallerNote", { version: DBM_CONTRIB_VERSION })} ${t("ingestion.setupCard.dbInstallerManualHint")}`;
     // The role and parameters sit ABOVE this step here, so the shared installer notes' "steps below" would point the wrong way.
+    // Without a log file the installer's tail runs against nothing, so the DBM variant says which pages that costs.
+    const hostingName = h.tab.labelKey ? t(h.tab.labelKey) : (h.tab.label ?? raw(h.id));
+    const noLog = h.logPath
+      ? ""
+      : ` ${t(
+          h.id === "azure"
+            ? "ingestion.setupCard.pgInstallerNoLogCaveatAzure"
+            : "ingestion.setupCard.pgInstallerNoLogCaveat",
+          { hosting: hostingName },
+        )}`;
     const notes: Record<string, I18nText> = {
       metrics: raw(`${t("ingestion.setupCard.dbInstallerMetricsOnlyNoteAbove")} ${tail}`),
-      "metrics-dbm": raw(`${t("ingestion.setupCard.dbInstallerDbmNoteAbove")} ${tail}`),
+      "metrics-dbm": raw(`${t("ingestion.setupCard.dbInstallerDbmNoteAbove")}${noLog} ${tail}`),
     };
     return {
       ...step,

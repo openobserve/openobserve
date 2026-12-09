@@ -35,6 +35,7 @@ export class DbmSetupCardPage {
     this.card = page.locator('[data-test="data-source-setup-card"]');
     this.hostingTabs = page.locator('[data-test="setup-card-hosting-tabs"]');
     this.hostingDesc = page.locator('[data-test="setup-card-hosting-desc"]');
+    this.coverage = page.locator('[data-test="setup-card-coverage"]');
     this.modeToggle = page.locator('[data-test="ai-setup-mode-tabs"]');
     this.modeManual = page.locator('[data-test="ai-setup-mode-manual"]');
     this.modeAuto = page.locator('[data-test="ai-setup-mode-auto"]');
@@ -63,6 +64,11 @@ export class DbmSetupCardPage {
 
   hostingTab(id) {
     return this.page.locator(`[data-test="setup-card-hosting-${id}"]`);
+  }
+
+  /** One chip of the "what this hosting collects" row; its data-state is yes | no | optional. */
+  coverageChip(id) {
+    return this.page.locator(`[data-test="setup-card-coverage-${id}"]`);
   }
 
   machine(id) {

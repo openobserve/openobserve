@@ -171,6 +171,17 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await expect(card.stepCode('self-hosted', 'check')).toContainText("rolname = 'o2_monitor'");
   });
 
+  test('P0: the coverage row says which signals each hosting collects', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await expect(card.coverage).toBeVisible();
+    await expect(card.coverageChip('deadlocks')).toHaveAttribute('data-state', 'yes');
+    await card.selectHosting('rds');
+    await expect(card.coverageChip('deadlocks')).toHaveAttribute('data-state', 'no');
+    await expect(card.coverageChip('activity')).toHaveAttribute('data-state', 'yes');
+  });
+
   test('P1: the last step links to the Activity page and keeps the org', {
     tag: ['@dbm', '@ingestion', '@P1', '@all'],
   }, async ({ page }) => {

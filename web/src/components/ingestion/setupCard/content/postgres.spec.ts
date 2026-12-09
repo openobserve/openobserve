@@ -797,3 +797,94 @@ describe("Azure ships its server log through Diagnostic Settings", () => {
     expect(azure.map((s) => s.id)).not.toContain("dbm-auto-explain");
   });
 });
+
+describe("every tab says what it collects and what it cannot", () => {
+  const SIGNALS = [
+    "metrics",
+    "activity",
+    "top-queries",
+    "blocked-queries",
+    "table-health",
+    "deadlocks",
+    "slow-statements",
+    "executed-plans",
+  ];
+  const LOG_ONLY = ["deadlocks", "slow-statements", "executed-plans"];
+  const coverage = (tab: PgHostingId) => card.hostings!.find((h) => h.id === tab)!.coverage!;
+  const states = (tab: PgHostingId) =>
+    Object.fromEntries(coverage(tab).map((c) => [c.id, c.state]));
+
+  it.each(TABS)("%s lists the eight signals in page order", (tab) => {
+    expect(coverage(tab).map((c) => c.id)).toEqual(SIGNALS);
+    for (const c of coverage(tab)) expect(c.labelKey).toBeDefined();
+  });
+
+  it.each(LOG_TABS)("%s collects everything", (tab) => {
+    expect(Object.values(states(tab)).every((s) => s === "yes")).toBe(true);
+  });
+
+  it("marks the log signals unavailable where no collector can read the log, with the reason", () => {
+    for (const tab of ["kubernetes", "rds", "aurora", "cloud-sql", "alloydb"] as PgHostingId[]) {
+      const s = states(tab);
+      for (const id of SIGNALS) expect(s[id]).toBe(LOG_ONLY.includes(id) ? "no" : "yes");
+    }
+    expect(coverage("kubernetes").find((c) => c.id === "deadlocks")!.whyKey).toBe(
+      "ingestion.setupCard.pgCoverageWhyK8s",
+    );
+    const rdsPlans = coverage("rds").find((c) => c.id === "executed-plans")!;
+    expect(rdsPlans.why).toContain("RDS");
+    expect(rdsPlans.why).toContain("estimated plans");
+    expect(coverage("alloydb").find((c) => c.id === "deadlocks")!.why).toContain("AlloyDB");
+  });
+
+  it("marks the log signals optional on Azure, pointing at the pipeline section", () => {
+    const s = states("azure");
+    for (const id of SIGNALS) expect(s[id]).toBe(LOG_ONLY.includes(id) ? "optional" : "yes");
+    expect(coverage("azure").find((c) => c.id === "slow-statements")!.whyKey).toBe(
+      "ingestion.setupCard.pgCoverageWhyAzure",
+    );
+  });
+
+  it("names executed plans among what the log file provides on every hosting description", () => {
+    for (const tab of TABS) {
+      expect(gt(card.hostings!.find((h) => h.id === tab)!.descriptionKey!)).toContain(
+        "executed plans",
+      );
+    }
+  });
+
+  it("tells the installer variants apart by the pages they fill, with the no-log caveat only where it applies", () => {
+    for (const tab of TABS) {
+      const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"));
+      if (!quick) continue;
+      const note = (id: string) => String(variants(quick).find((v) => v.id === id)!.note);
+      expect(note("metrics")).toContain("Metrics only");
+      expect(note("metrics")).toContain("No Database Monitoring pages");
+      const dbm = note("metrics-dbm");
+      for (const page of ["Activity, Queries", "Blocked queries", "Table health", "executed plans"])
+        expect(dbm).toContain(page);
+      if (LOG_TABS.includes(tab)) {
+        expect(dbm).not.toContain("will not arrive from this command");
+      } else {
+        expect(dbm).toContain("will not arrive from this command");
+        expect(dbm.includes("Azure log pipeline section")).toBe(tab === "azure");
+      }
+    }
+  });
+
+  it("lists receiver → page in the configure step, naming the log receiver only where it tails one", () => {
+    for (const tab of TABS) {
+      const configure = visible(card, tab).find((s) => s.id === sid(tab, "configure"))!;
+      const desc = gt(configure.descriptionKey!);
+      for (const part of [
+        "`postgresql` (Metrics)",
+        "(Activity, Queries)",
+        "(Blocked queries)",
+        "(Table health)",
+      ])
+        expect(desc).toContain(part);
+      expect(desc.includes("filelog/pg_deadlocks")).toBe(LOG_TABS.includes(tab));
+      expect(desc.includes("not collected here")).toBe(!LOG_TABS.includes(tab));
+    }
+  });
+});

@@ -99,6 +99,22 @@ export interface RichCardSetupMode {
  * the monitored system runs (self-hosted, RDS, Cloud SQL…), which decides the
  * step list. Steps carry `hostings` to belong to a subset of tabs.
  */
+/** One signal a hosting can or cannot deliver; shown as a chip row so the user sees the coverage before choosing. */
+export interface RichCardHostingCoverage {
+  /** Stable id (also the chip's data-test suffix). */
+  id: string;
+  /** Chip label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the chip label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** `optional` = available through an extra, opt-in step on this hosting. */
+  state: "yes" | "no" | "optional";
+  /** One short clause shown as the chip's title, e.g. "needs the server log file". Omit when `whyKey` is set. */
+  why?: I18nText;
+  /** i18n key for that clause, translated by the renderer. */
+  whyKey?: I18nKey;
+}
+
 export interface RichCardHosting {
   /** Stable id (also the tab's data-test suffix and the `hosting` deep-link value). */
   id: string;
@@ -118,6 +134,8 @@ export interface RichCardHosting {
   placementHint?: I18nText;
   /** i18n key for the placement hint, translated by the renderer. */
   placementHintKey?: I18nKey;
+  /** What this hosting collects and what it cannot, in display order; omitted = no chip row. */
+  coverage?: RichCardHostingCoverage[];
   /** Machine ids this tab offers, in display order; omitted = every card machine, card order. */
   machines?: string[];
   /** Machine selected whenever this tab opens; the user can re-pick afterwards. */

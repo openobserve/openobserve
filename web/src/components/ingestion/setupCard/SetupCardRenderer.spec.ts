@@ -1327,8 +1327,26 @@ describe("SetupCardRenderer — hosting tabs", () => {
   const HOSTED: RichCardContent = {
     provider: { id: "demo-pg", name: "Demo PG", tagline: "A demo.", logo: "", tone: "#000" },
     hostings: [
-      { id: "self", label: "Self-hosted", description: "You own the server." },
-      { id: "rds", label: "Amazon RDS", icon: "/rds.png", description: "No log file to tail." },
+      {
+        id: "self",
+        label: "Self-hosted",
+        description: "You own the server.",
+        coverage: [
+          { id: "metrics", label: "Metrics", state: "yes" },
+          { id: "deadlocks", label: "Deadlocks", state: "yes" },
+        ],
+      },
+      {
+        id: "rds",
+        label: "Amazon RDS",
+        icon: "/rds.png",
+        description: "No log file to tail.",
+        coverage: [
+          { id: "metrics", label: "Metrics", state: "yes" },
+          { id: "deadlocks", label: "Deadlocks", state: "no", why: "needs the server log file" },
+          { id: "plans", label: "Executed plans", state: "optional", why: "through a pipeline" },
+        ],
+      },
     ],
     setupModes: [
       { id: "auto", label: "Automatic" },
@@ -1410,6 +1428,29 @@ describe("SetupCardRenderer — hosting tabs", () => {
     wrapper = mountCard({ ...HOSTED, hostings: undefined });
     expect(wrapper.find('[data-test="setup-card-hosting-tabs"]').exists()).toBe(false);
     expect(stepIds()).toEqual(["grant", "logging", "param-group", "quick", "verify"]);
+  });
+
+  it("shows the selected tab's coverage as chips that carry their state and reason", async () => {
+    wrapper = mountCard(HOSTED);
+    const chips = () => wrapper.findAll('[data-test^="setup-card-coverage-"]');
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(true);
+    expect(chips().map((c) => c.attributes("data-state"))).toEqual(["yes", "yes"]);
+    expect(chips()[1].text()).toBe("✓ Deadlocks");
+
+    await pickHosting("rds");
+    expect(chips().map((c) => c.attributes("data-state"))).toEqual(["yes", "no", "optional"]);
+    expect(chips()[1].text()).toBe("✗ Deadlocks");
+    expect(chips()[1].attributes("title")).toBe("needs the server log file");
+    expect(chips()[2].text()).toBe("Executed plans · optional");
+    expect(chips()[2].attributes("title")).toBe("through a pipeline");
+  });
+
+  it("renders no coverage row for a tab that declares none", () => {
+    wrapper = mountCard({
+      ...HOSTED,
+      hostings: HOSTED.hostings!.map((h) => ({ ...h, coverage: undefined })),
+    });
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(false);
   });
 
   it("opens on the first tab, shows its description, and filters steps by hosting and mode", async () => {

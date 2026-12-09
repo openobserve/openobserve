@@ -48,6 +48,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { CodeBlockCopyPayload } from "@/lib/core/Code/OCodeBlock.types";
+import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { OPEN_TOKEN_PICKER } from "@/composables/useCredentialSnippet";
 import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import type {
@@ -65,6 +66,7 @@ import {
   type RichCardCode,
   type RichCardContent,
   type RichCardHosting,
+  type RichCardHostingCoverage,
   type RichCardInput,
   type RichCardMachine,
   type RichCardSetupMode,
@@ -187,6 +189,20 @@ const hostingDescription = (hs?: RichCardHosting): I18nText =>
   hs?.descriptionKey ? t(hs.descriptionKey) : (hs?.description ?? raw(""));
 const placementHint = (hs?: RichCardHosting): I18nText =>
   hs?.placementHintKey ? t(hs.placementHintKey) : (hs?.placementHint ?? raw(""));
+const COVERAGE_VARIANT: Record<RichCardHostingCoverage["state"], BadgeVariant> = {
+  yes: "success-soft",
+  no: "default-soft",
+  optional: "primary-soft",
+};
+const coverageOf = (hs?: RichCardHosting): RichCardHostingCoverage[] => hs?.coverage ?? [];
+const coverageWhy = (c: RichCardHostingCoverage): I18nText =>
+  c.whyKey ? t(c.whyKey) : (c.why ?? raw(""));
+// The state rides in the text too, so the row reads without colour.
+const coverageText = (c: RichCardHostingCoverage): I18nText => {
+  const label = c.labelKey ? t(c.labelKey) : (c.label ?? raw(""));
+  if (c.state === "optional") return t("ingestion.setupCard.coverageOptional", { signal: label });
+  return raw(`${c.state === "yes" ? "✓" : "✗"} ${label}`);
+};
 
 // ── machine picker (optional) ────────────────────────────────────────────────
 // The picker IS the shared variant selection of `machineGroup`, so grouped steps follow it without their own toggle.
@@ -833,6 +849,23 @@ function fireConfetti() {
         >
           {{ hostingDescription(selectedHosting) }}
         </p>
+        <div
+          v-if="coverageOf(selectedHosting).length"
+          class="mt-2 flex flex-wrap gap-1.5"
+          data-test="setup-card-coverage"
+        >
+          <OTag
+            v-for="c in coverageOf(selectedHosting)"
+            :key="c.id"
+            :variant="COVERAGE_VARIANT[c.state]"
+            size="sm"
+            :title="coverageWhy(c)"
+            :data-test="`setup-card-coverage-${c.id}`"
+            :data-state="c.state"
+          >
+            {{ coverageText(c) }}
+          </OTag>
+        </div>
       </div>
 
       <!-- Machine picker — one answer drives every grouped step and gates the installer path -->
