@@ -19,6 +19,20 @@ import { escapeLabel } from "./kubernetesQueries";
 // The eBPF network flow counter: bytes one end sent the other, per reporting node.
 export const FLOW_STREAM = "obi_network_flow_bytes";
 
+// TCP connection attempts that failed, reported once by the client's node.
+export const FAILED_STREAM = "obi_stat_tcp_failed_connections";
+
+// OBI's short forms, hyphen included; `reset` is left out of the query and anything unlisted is filed under other.
+export const FAILED_REASONS = [
+  "timed-out",
+  "unknown",
+  "refused",
+  "host-unreachable",
+  "net-unreachable",
+  "other",
+] as const;
+export type FailedReason = (typeof FAILED_REASONS)[number];
+
 export const SYSTEM_NAMESPACES: ReadonlySet<string> = new Set([
   "kube-system",
   "kube-node-lease",
@@ -66,6 +80,12 @@ export interface FlowEdge<E extends { id: string } = FlowEnd> {
   response: number;
   unknown: number;
   total: number;
+  // Connection attempts over the window that failed, by reason, and how many ran each way: `failedForward` is
+  // source to target, `failedBackward` target to source, whatever the byte-based direction says.
+  failed: number;
+  failedBy: Partial<Record<FailedReason, number>>;
+  failedForward: number;
+  failedBackward: number;
 }
 
 export interface FlowFilter {
@@ -115,6 +135,14 @@ export const flowQuery = (cluster: string | null, windowS: number) =>
 // node labels are one node pair: the busiest node's count, as before.
 export const flowTotalsQuery = (cluster: string | null, windowS: number) =>
   `sum by (${ENDS}) (max by (${SHARE}) (sum by (${SHARE}, host_id) (${flowRate(cluster, windowS)})))`;
+
+// A count over the range, not a rate, because the panel says "N failed". A reset fails an open connection, not a
+// connect, so it is left out.
+export const failedQuery = (cluster: string | null, windowS: number) => {
+  const matchers = ['network_tcp_handshake_role="client"', 'reason!="reset"'];
+  if (cluster) matchers.push(`k8s_cluster="${escapeLabel(cluster)}"`);
+  return `sum by (${ENDS}, reason) (increase(${FAILED_STREAM}{${matchers.join(", ")}}[${windowS}s]))`;
+};
 
 export function endOf(metric: Record<string, string>, side: "src" | "dst"): FlowEnd {
   const cluster = metric.k8s_cluster ?? "";
@@ -295,11 +323,111 @@ export function pairEnds<E extends { id: string }>(
       response: p.response,
       unknown: p.unknown,
       total,
+      failed: 0,
+      failedBy: {},
+      failedForward: 0,
+      failedBackward: 0,
     };
   });
 }
 
-// An edge touching a namespace picked in the namespace filter is shown even with system namespaces hidden.
+interface Failures {
+  a: FlowEnd;
+  b: FlowEnd;
+  ab: number;
+  ba: number;
+  by: Partial<Record<FailedReason, number>>;
+}
+
+const reasonOf = (value: string | undefined): FailedReason =>
+  FAILED_REASONS.includes(value as FailedReason) ? (value as FailedReason) : "other";
+
+// Whole attempts per direction and per reason, as the view shows them; a reason that rounds to nothing goes.
+function roundFailures(f: Failures): Failures | null {
+  const ab = Math.round(f.ab);
+  const ba = Math.round(f.ba);
+  if (ab + ba === 0) return null;
+  const by: Failures["by"] = {};
+  for (const [reason, count] of Object.entries(f.by) as [FailedReason, number][]) {
+    if (Math.round(count) > 0) by[reason] = Math.round(count);
+  }
+  return { ...f, ab, ba, by };
+}
+
+// Failed attempts onto the bytes edge of their pair, which keeps its byte-based direction and counts the attempts
+// each way. A pair with no bytes gets an edge of its own, from the side that failed more attempts. increase() gives
+// floats, rounded here once so the filters, the ranking, the arrows and the view all see the same whole numbers.
+export function withFailures(edges: FlowEdge[], failures: Series[]): FlowEdge[] {
+  const raw = new Map<string, Failures>();
+  for (const { metric, value } of failures) {
+    if (!(value > 0)) continue;
+    const client = endOf(metric, "src");
+    const server = endOf(metric, "dst");
+    if (client.id === server.id) continue;
+    const [a, b] = client.id < server.id ? [client, server] : [server, client];
+    let f = raw.get(flowKey(a, b));
+    if (!f) {
+      f = { a, b, ab: 0, ba: 0, by: {} };
+      raw.set(flowKey(a, b), f);
+    }
+    if (client.id === a.id) f.ab += value;
+    else f.ba += value;
+    const reason = reasonOf(metric.reason);
+    f.by[reason] = (f.by[reason] ?? 0) + value;
+  }
+  const pairs = new Map<string, Failures>();
+  for (const [key, f] of raw) {
+    const rounded = roundFailures(f);
+    if (rounded) pairs.set(key, rounded);
+  }
+  const out = edges.map((e): FlowEdge => {
+    const f = pairs.get(e.id);
+    if (!f) return e;
+    pairs.delete(e.id);
+    const fromA = e.source.id === f.a.id;
+    return {
+      ...e,
+      failed: f.ab + f.ba,
+      failedBy: f.by,
+      failedForward: fromA ? f.ab : f.ba,
+      failedBackward: fromA ? f.ba : f.ab,
+    };
+  });
+  for (const [id, f] of pairs) {
+    // Equal attempts both ways name no client, so the edge stays in id order without an arrow.
+    const flip = f.ba > f.ab;
+    out.push({
+      id,
+      source: flip ? f.b : f.a,
+      target: flip ? f.a : f.b,
+      directed: f.ab !== f.ba,
+      forward: 0,
+      backward: 0,
+      request: 0,
+      response: 0,
+      unknown: 0,
+      total: 0,
+      failed: f.ab + f.ba,
+      failedBy: f.by,
+      failedForward: flip ? f.ba : f.ab,
+      failedBackward: flip ? f.ab : f.ba,
+    });
+  }
+  return out;
+}
+
+// Without the failed attempts unless `show`: a bytes edge keeps its bytes, a failure-only edge goes.
+export const dropFailures = (edges: FlowEdge[], show: boolean): FlowEdge[] =>
+  show
+    ? edges
+    : edges
+        .filter((e) => e.total > 0)
+        .map((e) =>
+          e.failed > 0 ? { ...e, failed: 0, failedBy: {}, failedForward: 0, failedBackward: 0 } : e,
+        );
+
+// An edge touching a namespace picked in the namespace filter, or one with failed attempts, is shown even with
+// system namespaces hidden.
 export function filterFlows(edges: FlowEdge[], filter: FlowFilter): FlowEdge[] {
   const selected = new Set(filter.namespaces);
   const needle = filter.search.trim().toLowerCase();
@@ -309,7 +437,13 @@ export function filterFlows(edges: FlowEdge[], filter: FlowFilter): FlowEdge[] {
   const matches = (end: FlowEnd) =>
     end.name.toLowerCase().includes(needle) || end.namespace.toLowerCase().includes(needle);
   return edges.filter((e) => {
-    if (!filter.showSystem && (system(e.source) || system(e.target)) && !picked(e)) return false;
+    if (
+      !filter.showSystem &&
+      (system(e.source) || system(e.target)) &&
+      !picked(e) &&
+      !(e.failed > 0)
+    )
+      return false;
     // Node to node bytes are mostly pod traffic between nodes, already drawn between the pods' workloads.
     if (!filter.showNodeTraffic && e.source.kind === "node" && e.target.kind === "node") {
       return false;
@@ -319,7 +453,8 @@ export function filterFlows(edges: FlowEdge[], filter: FlowFilter): FlowEdge[] {
   });
 }
 
-// Takes the busiest edges while they and their ends fit under the limits, ranked so each caller sits left of what it calls.
+// Takes the failing edges, then the busiest, while they and their ends fit under the limits, ranked so each caller
+// sits left of what it calls.
 export function buildGraph<E extends { id: string }>(
   edges: FlowEdge<E>[],
   limit = MAX_GRAPH_NODES,
@@ -328,7 +463,10 @@ export function buildGraph<E extends { id: string }>(
   // Picking ends first could keep every client of disjoint pairs and none of their servers.
   const kept = new Set<string>();
   const keptEdges: FlowEdge<E>[] = [];
-  const busiest = [...edges].sort((x, y) => y.total - x.total || x.id.localeCompare(y.id));
+  const failing = (e: FlowEdge<E>) => (e.failed > 0 ? 1 : 0);
+  const busiest = [...edges].sort(
+    (x, y) => failing(y) - failing(x) || y.total - x.total || x.id.localeCompare(y.id),
+  );
   for (const e of busiest) {
     if (keptEdges.length >= edgeLimit) break;
     const added = [e.source.id, e.target.id].filter((id) => !kept.has(id)).length;
@@ -597,9 +735,11 @@ const orderOf = (end: FlowEnd) => (end.kind === "workload" ? 0 : end.kind === "n
 // line would cross the whole map to say almost nothing. The low-traffic switch shows it.
 export const QUIET_RATE = 1;
 
-// Without the low-traffic connections unless `show`.
-export const dropQuiet = <T extends { total: number }>(edges: T[], show: boolean): T[] =>
-  show ? edges : edges.filter((e) => e.total >= QUIET_RATE);
+// Without the low-traffic connections unless `show`; a connection that failed is never quiet.
+export const dropQuiet = <T extends { total: number; failed?: number }>(
+  edges: T[],
+  show: boolean,
+): T[] => (show ? edges : edges.filter((e) => e.total >= QUIET_RATE || (e.failed ?? 0) > 0));
 
 const RATE_UNITS = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
 
