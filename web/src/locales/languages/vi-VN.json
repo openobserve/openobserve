@@ -38937,8 +38937,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
-        "recentThreads": "Cuộc trò chuyện gần đây",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Nhập câu hỏi hoặc đính kèm ảnh để hỏi",
         "askInWindow": "Hỏi trong cửa sổ nổi"
       },
@@ -39004,7 +39002,6 @@
           "2": "Những chỉ số nào đã ngừng báo cáo?",
           "1Generic": "Viết PromQL cho độ trễ p95"
         },
-        "recent": "Tiếp tục \"{title}\"",
         "regex": {
           "1": "Viết một mẫu để ẩn địa chỉ email",
           "2": "Kiểm tra mẫu này trên các hàng gần đây của `{stream}`",

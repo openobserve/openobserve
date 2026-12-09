@@ -38937,8 +38937,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
-        "recentThreads": "Ostatnie rozmowy",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Wpisz pytanie lub załącz obraz, aby zapytać",
         "askInWindow": "Zapytaj w oknie pływającym"
       },
@@ -39004,7 +39002,6 @@
           "2": "Które metryki przestały być raportowane?",
           "1Generic": "Napisz PromQL dla latencji p95"
         },
-        "recent": "Kontynuuj „{title}”",
         "regex": {
           "1": "Napisz wzorzec, który ukrywa adresy e-mail",
           "2": "Przetestuj ten wzorzec na ostatnich wierszach `{stream}`",

@@ -95,7 +95,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="state === 'ai' && !investigate"
           :class="[HOME_COLUMN_CLASS, 'pt-2']"
           @ask="(prompt) => launcher?.send(prompt)"
-          @open-chat="openChat"
         />
       </div>
     </div>
@@ -112,7 +111,6 @@ import {
   onMounted,
   ref,
 } from "vue";
-import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
 import AssistantCapabilityCards from "@/components/ai-assistant/welcome/AssistantCapabilityCards.vue";
@@ -124,8 +122,6 @@ import {
   INVESTIGATE_CARDS,
 } from "@/components/ai-assistant/welcome/welcomeContent";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
-import type { Sid } from "@/composables/assistant";
-import { homeQueryFrom } from "@/composables/assistant/pure";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -205,14 +201,5 @@ const taglineReserve = computed(() => {
 
 function focusAsk(): void {
   void nextTick(() => launcher.value?.focusAsk?.());
-}
-
-const route = useRoute();
-const router = useRouter();
-
-function openChat(sid: Sid): void {
-  void router
-    .push({ name: "assistant", params: { chatId: sid }, query: homeQueryFrom(route) })
-    .catch(() => undefined);
 }
 </script>

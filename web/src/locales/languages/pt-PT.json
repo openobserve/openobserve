@@ -38937,8 +38937,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
-        "recentThreads": "Conversas recentes",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
         "askInWindow": "Perguntar numa janela flutuante"
       },
@@ -39004,7 +39002,6 @@
           "2": "Que métricas deixaram de ser reportadas?",
           "1Generic": "Escrever PromQL para a latência p95"
         },
-        "recent": "Continuar \"{title}\"",
         "regex": {
           "1": "Escrever um padrão que oculta endereços de email",
           "2": "Testar este padrão com as linhas recentes de `{stream}`",

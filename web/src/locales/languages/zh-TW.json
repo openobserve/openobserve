@@ -38932,8 +38932,6 @@
         "fixedOff": "{agent}：{reason}",
         "ask": "提問",
         "inputName": "向 {product} 提問",
-        "recentThreads": "最近的對話",
-        "recentChatName": "{title}，{detail}",
         "askEmpty": "輸入問題或附加圖片以提問",
         "askInWindow": "在浮動視窗中提問"
       },
@@ -38999,7 +38997,6 @@
           "2": "哪些指標已停止回報？",
           "1Generic": "為 p95 延遲撰寫 PromQL"
         },
-        "recent": "繼續「{title}」",
         "regex": {
           "1": "撰寫可遮蔽電子郵件地址的模式",
           "2": "針對最近的 `{stream}` 資料列測試此模式",

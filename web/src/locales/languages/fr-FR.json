@@ -38937,8 +38937,6 @@
         "fixedOff": "{agent} : {reason}",
         "ask": "Demander",
         "inputName": "Demander à {product}",
-        "recentThreads": "Conversations récentes",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Saisissez une question ou joignez une image pour demander",
         "askInWindow": "Demander dans une fenêtre flottante"
       },
@@ -39004,7 +39002,6 @@
           "2": "Quelles métriques ne remontent plus ?",
           "1Generic": "Écrivez du PromQL pour la latence p95"
         },
-        "recent": "Continuer « {title} »",
         "regex": {
           "1": "Écrivez un motif qui masque les adresses e-mail",
           "2": "Testez ce motif sur les lignes récentes de `{stream}`",

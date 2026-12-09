@@ -38937,8 +38937,6 @@
         "fixedOff": "{agent}：{reason}",
         "ask": "提问",
         "inputName": "向 {product} 提问",
-        "recentThreads": "最近对话",
-        "recentChatName": "{title}，{detail}",
         "askEmpty": "输入问题或附上图片进行提问",
         "askInWindow": "在浮动窗口中提问"
       },
@@ -39004,7 +39002,6 @@
           "2": "哪些指标停止了上报？",
           "1Generic": "编写 PromQL 计算 p95 延迟"
         },
-        "recent": "继续 \"{title}\"",
         "regex": {
           "1": "编写一个脱敏电子邮件地址的模式",
           "2": "用最近的 `{stream}` 行测试此模式",

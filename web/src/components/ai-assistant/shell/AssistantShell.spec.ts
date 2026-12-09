@@ -374,7 +374,7 @@ describe("AssistantShell states", () => {
     expect(starters).toHaveBeenCalledTimes(2);
   });
 
-  it("puts recent chats under the full page's centred composer, and none in a side panel", async () => {
+  it("puts the first-chat block under the full page's centred composer, and none in a side panel", async () => {
     const full = setup({ placement: "full", density: "roomy" });
     await flushPromises();
     const lower = full.wrapper.get('[data-test="assistant-shell-lower"]');
