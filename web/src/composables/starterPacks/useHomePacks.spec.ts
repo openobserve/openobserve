@@ -31,8 +31,10 @@ const fake = vi.hoisted(() => ({
   flows: {} as Record<string, any>,
   saveBuiltIn: vi.fn(),
   hasUserData: null as any,
+  hasUserStream: null as any,
   isFetching: null as any,
   noResources: null as any,
+  resourcesWanted: null as null | (() => boolean),
   matcher: null as any,
 }));
 vi.mock("./useStarterPackFlow", () => ({
@@ -40,10 +42,17 @@ vi.mock("./useStarterPackFlow", () => ({
 }));
 vi.mock("./useStarterPackMatcher", () => ({ useStarterPackMatcher: () => fake.matcher }));
 vi.mock("@/composables/useOrgHasUserData", () => ({
-  useOrgHasUserData: () => ({ hasUserData: fake.hasUserData, isFetching: fake.isFetching }),
+  useOrgHasUserData: () => ({
+    hasUserData: fake.hasUserData,
+    hasUserStream: fake.hasUserStream,
+    isFetching: fake.isFetching,
+  }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
-  useOrgHasNoResources: () => ({ noResources: fake.noResources }),
+  useOrgHasNoResources: (_org: string, wanted: () => boolean) => {
+    fake.resourcesWanted = wanted;
+    return { noResources: fake.noResources };
+  },
 }));
 vi.mock("./useBrowserMatches", () => ({
   useBrowserMatches: () => ({ saveBuiltIn: fake.saveBuiltIn }),
@@ -71,6 +80,7 @@ describe("useHomePacks", () => {
     fake.flow = fakeFlow();
     fake.flows = {};
     fake.hasUserData = ref<boolean | undefined>(true);
+    fake.hasUserStream = ref<boolean | undefined>(true);
     fake.isFetching = ref(false);
     fake.noResources = ref(true);
     fake.saveBuiltIn.mockClear();
@@ -115,6 +125,39 @@ describe("useHomePacks", () => {
     ]);
   });
 
+  describe("an org whose own streams are listed before their stats arrive", () => {
+    beforeEach(() => {
+      fake.hasUserData.value = undefined;
+    });
+
+    it("offers the matched packs, as the assistant tab and Overview both read", () => {
+      const packs = home();
+      expect(packs.showSection.value).toBe(true);
+      expect(packs.offered.value.map((item) => item.pack.id)).toEqual(["kubernetes"]);
+    });
+
+    it("asks for the org's resources, which the offer waits on", () => {
+      home();
+      expect(fake.resourcesWanted?.()).toBe(true);
+      fake.hasUserStream.value = undefined;
+      expect(fake.resourcesWanted?.()).toBe(false);
+    });
+
+    it("offers nothing once the org has resources", () => {
+      fake.noResources.value = false;
+      const packs = home();
+      expect(packs.showSection.value).toBe(false);
+      expect(packs.offerShown.value).toBe(false);
+    });
+
+    it("tells a member who may set up no pack that packs fit, not that access is missing", () => {
+      fake.flow.forbidden.value = true;
+      const packs = home();
+      expect(packs.askAdmin.value).toBe(true);
+      expect(packs.noAccess.value).toBe(false);
+    });
+  });
+
   describe("a member refused every pack read", () => {
     beforeEach(() => {
       fake.flow.forbidden.value = true;
@@ -123,6 +166,7 @@ describe("useHomePacks", () => {
 
     it("is told to ask an admin while the org's data cannot be read", () => {
       fake.hasUserData.value = undefined;
+      fake.hasUserStream.value = undefined;
       const packs = home();
       expect(packs.askAdmin.value).toBe(true);
       expect(packs.noAccess.value).toBe(true);
@@ -135,6 +179,7 @@ describe("useHomePacks", () => {
       ["be empty", false],
     ])("is told nothing in an org known to %s", (_what, known) => {
       fake.hasUserData.value = known;
+      fake.hasUserStream.value = known;
       const packs = home();
       expect(packs.askAdmin.value).toBe(false);
       expect(packs.labelShown.value).toBe(false);
@@ -149,6 +194,7 @@ describe("useHomePacks", () => {
 
     it("waits for the data check to finish", () => {
       fake.hasUserData.value = undefined;
+      fake.hasUserStream.value = undefined;
       fake.isFetching.value = true;
       const packs = home();
       expect(packs.askAdmin.value).toBe(false);
@@ -158,6 +204,7 @@ describe("useHomePacks", () => {
 
     it("is told nothing while any pack is readable", () => {
       fake.hasUserData.value = undefined;
+      fake.hasUserStream.value = undefined;
       fake.flows.hosts = fakeFlow();
       const packs = home(["kubernetes", "hosts"]);
       expect(packs.askAdmin.value).toBe(false);
