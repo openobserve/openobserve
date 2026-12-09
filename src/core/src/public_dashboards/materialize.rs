@@ -138,6 +138,14 @@ pub enum Class {
     Denied,
     Structural,
     Transient,
+    /// The authorizer did not answer; the whole build fails rather than serving fresh panels.
+    Unavailable,
+}
+
+impl Class {
+    fn failed(self) -> bool {
+        matches!(self, Self::Transient | Self::Unavailable)
+    }
 }
 
 /// One panel's result, its provenance and how it ended.
@@ -179,6 +187,8 @@ pub struct Run {
     /// Every values query a variable value came from, with its streams.
     pub values_dependencies: Vec<ValuesDependency>,
     pub panels: Vec<PanelRun>,
+    /// Failed panels whose retention re-check met an authorizer outage; their prior data stays.
+    pub retention_outage: BTreeSet<String>,
 }
 
 /// The build outcomes of design 5.7.
@@ -399,8 +409,10 @@ pub fn assemble(
         .panels
         .iter()
         .any(|p| matches!(p.class, Class::Fresh | Class::Partial | Class::Truncated));
-    let transient = run.panels.iter().any(|p| p.class == Class::Transient);
-    if transient && !ran {
+    let transient = run.panels.iter().any(|p| p.class.failed());
+    let outage = !run.retention_outage.is_empty()
+        || run.panels.iter().any(|p| p.class == Class::Unavailable);
+    if outage || (transient && !ran) {
         return whole_failure(
             &live, window, &run, prior, retainable, now, eff_secs, jitter,
         );
@@ -443,7 +455,7 @@ pub fn assemble(
             }
             Class::Truncated => p.manifest.outcome = PanelOutcome::Truncated,
             Class::Fresh => p.manifest.outcome = PanelOutcome::Fresh,
-            Class::Transient => {
+            Class::Transient | Class::Unavailable => {
                 header.incomplete_count += 1;
                 let old = prior_panels.and_then(|b| b.get(&p.id));
                 let old_manifest = prior.and_then(|pr| pr.stored.manifest.panels.get(&p.id));
@@ -567,13 +579,17 @@ pub async fn build(
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(u64::from(get_config().public_dashboards.build_timeout_secs));
     let probe = AuthorizerProbe::default();
-    let run = drain_by(
+    let mut run = drain_by(
         &family,
         deadline,
         engine.run_panels(&cap, &range, &range.key(), now, &family, &flight, &probe),
     )
     .await;
-    let retainable = retainable(engine, &cap, prior.as_ref(), &run, &probe).await;
+    let (retainable, unchecked) = retainable(engine, &cap, prior.as_ref(), &run, &probe).await;
+    if !unchecked.is_empty() {
+        log::error!("public dashboard retention check for {key} met an authorizer outage");
+    }
+    run.retention_outage = unchecked;
     let build_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let jitter = rand::random_range(0.0..=0.2);
     let assembled = assemble(
@@ -791,10 +807,11 @@ fn whole_failure(
     }
     let body = prior.and_then(|p| p.body.clone()).map(|mut body| {
         for (id, old) in &mut body.panels {
-            let failed = run
-                .panels
-                .iter()
-                .find(|p| p.id == *id && p.class == Class::Transient);
+            // Prior data an outage left unchecked stays as it was, under the prior auth deadline.
+            if run.retention_outage.contains(id) {
+                continue;
+            }
+            let failed = run.panels.iter().find(|p| p.id == *id && p.class.failed());
             let kept = failed.and_then(|p| {
                 retain(
                     Some(&*old),
@@ -822,7 +839,7 @@ fn whole_failure(
         Some(b) => summarize(&mut header, &b.panels),
         None => header.built_at = None,
     }
-    let failed = run.panels.iter().filter(|p| p.class == Class::Transient);
+    let failed = run.panels.iter().filter(|p| p.class.failed());
     header.incomplete_count = u16::try_from(failed.count()).unwrap_or(u16::MAX);
     fail(&mut header, live, now, eff_secs, jitter, first_error(run));
     header.published_by = live.published_by.clone();
@@ -839,7 +856,7 @@ fn first_error(run: &Run) -> Option<String> {
     let of = |transient: bool| {
         run.panels
             .iter()
-            .filter(|p| (p.class == Class::Transient) == transient)
+            .filter(|p| p.class.failed() == transient)
             .find_map(|p| p.error.clone())
     };
     of(true).or_else(|| of(false))
@@ -906,33 +923,45 @@ fn retain(
     Some((result, manifest))
 }
 
-/// Prior panels a transient failure may fall back to, re-authorized against their own manifest.
+/// Prior panels a transient failure may fall back to, re-authorized against their own manifest,
+/// and those an authorizer outage left unchecked.
 async fn retainable(
     engine: &'static dyn Engine,
     cap: &Capture,
     prior: Option<&Prior>,
     run: &Run,
     probe: &AuthorizerProbe,
-) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut out, mut unchecked) = (BTreeSet::new(), BTreeSet::new());
     let Some(prior) = prior else {
-        return out;
+        return (out, unchecked);
     };
-    for p in run.panels.iter().filter(|p| p.class == Class::Transient) {
+    for p in run.panels.iter().filter(|p| p.class.failed()) {
         let Some(m) = prior.stored.manifest.panels.get(&p.id) else {
             continue;
         };
         if prior.stored.header.is_withheld(&p.id) {
             continue;
         }
-        if let Ok(true) = engine
+        // Each later check would wait out the same outage while the build holds its slot.
+        if !unchecked.is_empty() {
+            unchecked.insert(p.id.clone());
+            continue;
+        }
+        match engine
             .authorize(&cap.link.org_id, &cap.link.published_by, m, probe)
             .await
         {
-            out.insert(p.id.clone());
+            Ok(true) => {
+                out.insert(p.id.clone());
+            }
+            Err(err) if crate::authz::unavailable::list_unavailable(&err).is_some() => {
+                unchecked.insert(p.id.clone());
+            }
+            Ok(false) | Err(_) => {}
         }
     }
-    out
+    (out, unchecked)
 }
 
 async fn read_prior(key: &str) -> Option<Prior> {
@@ -1397,6 +1426,8 @@ pub(super) mod tests {
         /// None: the trial check fails.
         trial: Mutex<Option<bool>>,
         authz_down: AtomicBool,
+        /// Streams whose check fails with an error that is not an authorizer outage.
+        authz_broken: Mutex<BTreeSet<String>>,
         pub(in super::super) authz_delay_ms: AtomicU64,
         builds: AtomicUsize,
         pub(in super::super) authz_calls: AtomicUsize,
@@ -1519,6 +1550,7 @@ pub(super) mod tests {
                     variable: "svc".into(),
                     sources: vec![(StreamType::Logs, "vals".into())],
                 }],
+                retention_outage: BTreeSet::new(),
             }
         }
 
@@ -1546,8 +1578,16 @@ pub(super) mod tests {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             if self.authz_down.load(Ordering::SeqCst) {
-                anyhow::bail!("the authorizer is down");
+                return Err(crate::authz::unavailable::AuthzUnavailable::from(
+                    crate::authz::unavailable::UnavailableReason::Timeout,
+                )
+                .into());
             }
+            let broken = self.authz_broken.lock().unwrap();
+            if panel.sources.iter().any(|(_, s)| broken.contains(s)) {
+                anyhow::bail!("the user lookup failed");
+            }
+            drop(broken);
             let denied = self.refused_to(user);
             let mut streams = panel.sources.iter().chain(
                 panel
@@ -1589,7 +1629,7 @@ pub(super) mod tests {
             Class::Structural => {
                 PanelRun::not_available(&id, class, NotAvailableReason::Unsupported, manifest, None)
             }
-            Class::Transient => PanelRun::not_available(
+            Class::Transient | Class::Unavailable => PanelRun::not_available(
                 &id,
                 class,
                 NotAvailableReason::BuildError,
@@ -1702,6 +1742,7 @@ pub(super) mod tests {
             member: Mutex::new(Some(true)),
             trial: Mutex::new(Some(true)),
             authz_down: AtomicBool::new(false),
+            authz_broken: Mutex::new(BTreeSet::new()),
             authz_delay_ms: AtomicU64::new(0),
             builds: AtomicUsize::new(0),
             authz_calls: AtomicUsize::new(0),
@@ -2421,6 +2462,116 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn retention_stops_rechecking_panels_after_an_authorizer_outage() {
+        let link = link(json!([{ "type": "relative", "secs": 3600 }]));
+        let dash = dashboard(&[("p1", "s1"), ("p2", "s2")]);
+        let engine = fake(&link, &dash);
+        engine.authz_down.store(true, Ordering::SeqCst);
+        let (kept, unchecked) =
+            retained_from_failed_run(engine, &link, &[("p1", "s1"), ("p2", "s2")]).await;
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(unchecked, BTreeSet::from(["p1".into(), "p2".into()]));
+        assert_eq!(engine.authz_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_retention_outage_keeps_prior_panels_withholds_denials_and_backs_off() {
+        let link = link(json!([{ "type": "relative", "secs": 3600 }]));
+        let dash = dashboard(&[("p1", "s1"), ("p2", "s2")]);
+        let engine = fake(&link, &dash);
+        let flights = flights(8, 1);
+        let now = now_micros();
+        data(&read_at(engine, flights, &link, &dash, rel(3600), now).await);
+        let before = header(&link, &rel(3600)).await;
+        let classes = [("p1", Class::Denied), ("p2", Class::Transient)];
+        engine
+            .classes
+            .lock()
+            .unwrap()
+            .extend(classes.map(|(id, class)| (id.to_string(), class)));
+        engine.authz_down.store(true, Ordering::SeqCst);
+        let calls = engine.authz_calls.load(Ordering::SeqCst);
+        data(&read_at(engine, flights, &link, &dash, rel(3600), now + 6 * MIN).await);
+        settle(flights).await;
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+        assert_eq!(engine.authz_calls.load(Ordering::SeqCst), calls + 1);
+        let h = header(&link, &rel(3600)).await;
+        assert!(h.is_withheld("p1"));
+        assert_eq!((h.fail_streak, h.incomplete_count), (1, 1));
+        assert!(h.next_retry_at.is_some_and(|t| t > now + 6 * MIN), "{h:?}");
+        assert_eq!(h.auth_checked_at, before.auth_checked_at);
+        let key = store::key(&link.org_id, &link.id, &rel(3600).key());
+        let body = read_prior(&key)
+            .await
+            .and_then(|p| p.body)
+            .expect("the prior body");
+        assert!(!matches!(body.panels["p1"].state, PanelState::Ok { .. }));
+        assert!(matches!(
+            body.panels["p2"].state,
+            PanelState::Ok {
+                retained: false,
+                ..
+            }
+        ));
+        assert_eq!(body.panels["p2"].data[0]["build"], 1);
+        let resp =
+            data(&read_at(engine, flights, &link, &dash, rel(3600), now + 6 * MIN).await).clone();
+        assert!(!resp.refreshing, "the backoff holds");
+        settle(flights).await;
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn retention_rechecks_later_panels_after_a_non_outage_error() {
+        let link = link(json!([{ "type": "relative", "secs": 3600 }]));
+        let dash = dashboard(&[("p1", "s1"), ("p2", "s2")]);
+        let engine = fake(&link, &dash);
+        engine.authz_broken.lock().unwrap().insert("s1".into());
+        let (kept, unchecked) =
+            retained_from_failed_run(engine, &link, &[("p1", "s1"), ("p2", "s2")]).await;
+        assert_eq!(kept, BTreeSet::from(["p2".to_string()]));
+        assert!(unchecked.is_empty(), "{unchecked:?}");
+        assert_eq!(engine.authz_calls.load(Ordering::SeqCst), 2);
+    }
+
+    async fn retained_from_failed_run(
+        engine: &'static Fake,
+        link: &PublicDashboard,
+        panels: &[(&str, &str)],
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let cap = engine.capture(&link.id).await.unwrap().unwrap();
+        let mut stored = Stored {
+            header: Header::default(),
+            manifest: Manifest::default(),
+            body_zst: bytes::Bytes::new(),
+        };
+        let mut runs = Vec::new();
+        for (id, stream) in panels {
+            let manifest = ManifestPanel {
+                sources: vec![(StreamType::Logs, stream.to_string())],
+                ..Default::default()
+            };
+            let panels = &mut stored.manifest.panels;
+            panels.insert(id.to_string(), manifest.clone());
+            let reason = NotAvailableReason::BuildError;
+            runs.push(PanelRun::not_available(
+                id,
+                Class::Unavailable,
+                reason,
+                manifest,
+                None,
+            ));
+        }
+        let prior = Prior { stored, body: None };
+        let run = Run {
+            panels: runs,
+            ..Default::default()
+        };
+        let probe = AuthorizerProbe::default();
+        retainable(engine, &cap, Some(&prior), &run, &probe).await
+    }
+
+    #[tokio::test]
     async fn gate11_a_link_whose_every_rebuild_fails_stops_serving_at_the_age_limit() {
         for ids in [&["p1"][..], &["p1", "p2"]] {
             let panels: Vec<(&str, &str)> = ids.iter().map(|id| (*id, "s1")).collect();
@@ -2915,6 +3066,32 @@ pub(super) mod tests {
                 reason: NotAvailableReason::TooManyPanels
             }
         );
+    }
+
+    #[test]
+    fn an_authorizer_outage_on_one_panel_fails_the_whole_build_not_partial() {
+        let panel = |id: &str, class| {
+            let manifest = ManifestPanel {
+                intent: "i".into(),
+                ..Default::default()
+            };
+            PanelRun::not_available(id, class, NotAvailableReason::BuildError, manifest, None)
+        };
+        let live = || Live {
+            dashboard_updated_at: 1,
+            link_rev: 1,
+            settings_rev: 0,
+            published_by: String::new(),
+        };
+        let kind = |failed| {
+            let run = Run {
+                panels: vec![panel("p1", Class::Fresh), panel("p2", failed)],
+                ..Default::default()
+            };
+            assemble(live(), (0, 1), run, None, &BTreeSet::new(), 5, 0, 300, 0.0).kind
+        };
+        assert_eq!(kind(Class::Unavailable), BuildKind::Failed);
+        assert_eq!(kind(Class::Transient), BuildKind::Partial);
     }
 
     #[tokio::test]

@@ -177,7 +177,8 @@ impl LiveProbe<'_> {
             sql,
             Some(self.user_id),
         )
-        .await;
+        .await
+        .ok()?;
         let req = SearchRequest::new(sql, start_time, end_time)
             .with_size(size as i64)
             .with_timeout(BUDGET.as_secs().max(1) as i64);
