@@ -124,7 +124,7 @@ const useHttpStreaming = () => {
   const fetchQueryDataWithHttpStream = async (
     data: {
       queryReq: SearchRequestPayload | any;
-      type: "search" | "histogram" | "pageCount" | "values" | "promql" | "traces";
+      type: "search" | "histogram" | "pageCount" | "values" | "promql" | "traces" | "advisor";
       traceId: string;
       org_id: string;
       pageType?: string;
@@ -178,7 +178,7 @@ const useHttpStreaming = () => {
 
   const initiateStreamConnection = async (data: {
     queryReq: SearchRequestPayload | any;
-    type: "search" | "histogram" | "pageCount" | "values" | "promql" | "traces";
+    type: "search" | "histogram" | "pageCount" | "values" | "promql" | "traces" | "advisor";
     traceId: string;
     org_id: string;
     pageType?: string;
@@ -264,6 +264,9 @@ const useHttpStreaming = () => {
       if (timeout) url += `&timeout=${timeout}`;
       if (sort_by) url += `&sort_by=${encodeURIComponent(sort_by)}`;
       if (sort_order) url += `&sort_order=${sort_order}`;
+    } else if (type === "advisor") {
+      // A Telemetry Advisor live search: a GET whose path, under the org, carries its parameters.
+      url = queryReq.path;
     }
 
     url = `${store.state.API_ENDPOINT}/api/${org_id}` + url;
@@ -273,7 +276,7 @@ const useHttpStreaming = () => {
       const traceparent = `00-${traceId}-${spanId}-01`;
 
       // Make the HTTP/2 streaming request
-      const useGetMethod = type === "promql" || type === "traces";
+      const useGetMethod = type === "promql" || type === "traces" || type === "advisor";
       const fetchOptions: any = {
         method: useGetMethod ? "GET" : "POST",
         credentials: "include",

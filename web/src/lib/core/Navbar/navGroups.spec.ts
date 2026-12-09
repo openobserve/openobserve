@@ -231,6 +231,7 @@ describe("groupNavLinks", () => {
     // Tables) + ingestion. `logstreams` is the streams route name.
     expect(data?.children.map((c) => c.name)).toEqual([
       "logstreams",
+      "telemetryAdvisor",
       "pipelines",
       "functionList",
       "enrichmentTables",
@@ -253,6 +254,7 @@ describe("groupNavLinks", () => {
     expect(keysOf(entries)).not.toContain("link:workflows");
     expect(dataGroup(entries)?.children.map((c) => c.name)).toEqual([
       "logstreams",
+      "telemetryAdvisor",
       "pipelines",
       "workflows",
       "functionList",

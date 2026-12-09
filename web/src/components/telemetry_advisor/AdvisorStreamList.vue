@@ -1,0 +1,266 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
+    <OTable
+      :frame="false"
+      :data-test="`telemetry-advisor-${streamType}-table`"
+      :data="rows"
+      :columns="columns"
+      row-key="stream_name"
+      pagination="server"
+      :current-page="page"
+      :page-size="pageSize"
+      :page-size-options="PAGE_SIZES"
+      :total-count="total"
+      sorting="none"
+      :show-global-filter="false"
+      :loading="streamsQuery.isPending.value"
+      :loading-reset-key="`${unused}`"
+      :error="loadError"
+      @pagination-change="onPageChange"
+    >
+      <template #toolbar>
+        <div class="flex flex-1 items-center gap-2 max-md:contents">
+          <OToggleGroup
+            mobile-dropdown
+            :model-value="unused ? 'unused' : 'all'"
+            :data-test="`telemetry-advisor-${streamType}-filter`"
+            @update:model-value="onFilter"
+          >
+            <OToggleGroupItem value="all" size="sm">
+              {{ t("telemetryAdvisor.streams.all") }}
+            </OToggleGroupItem>
+            <OToggleGroupItem value="unused" size="sm">
+              {{ t("telemetryAdvisor.streams.unused") }}
+            </OToggleGroupItem>
+          </OToggleGroup>
+          <div class="min-w-0 flex-1 max-md:min-w-40">
+            <OSearchInput
+              v-model="search"
+              class="w-full"
+              :placeholder="
+                streamType === 'metrics'
+                  ? t('telemetryAdvisor.streams.searchMetric')
+                  : t('telemetryAdvisor.streams.search')
+              "
+              clearable
+              :data-test="`telemetry-advisor-${streamType}-search`"
+            />
+          </div>
+        </div>
+      </template>
+      <template #toolbar-trailing>
+        <OButton
+          variant="outline"
+          size="icon-sm"
+          icon-left="refresh"
+          :loading="streamsQuery.isFetching.value"
+          :data-test="`telemetry-advisor-${streamType}-refresh`"
+          @click="refresh"
+        >
+          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
+        </OButton>
+      </template>
+      <template #cell-name="{ row }">
+        <ONameLinkCell :to="streamLocation(orgId, row.stream_type, row.stream_name)">
+          {{ row.stream_name }}
+        </ONameLinkCell>
+      </template>
+      <template #cell-lastQueried="{ row }">
+        <OTag
+          v-if="row.unused"
+          variant="amber-soft"
+          :data-test="`telemetry-advisor-unused-${row.stream_name}`"
+        >
+          {{ t("telemetryAdvisor.streams.notQueried") }}
+        </OTag>
+        <span v-else-if="row.last_queried_at > 0">{{
+          formatOrgDay(row.last_queried_at / 1000)
+        }}</span>
+        <span v-else class="text-text-muted">{{ raw("—") }}</span>
+      </template>
+      <template #cell-open="{ row }">
+        <OTag v-if="row.open_findings > 0" variant="blue-soft">
+          {{
+            t("telemetryAdvisor.streams.openCount", { count: row.open_findings }, row.open_findings)
+          }}
+        </OTag>
+        <span v-else class="text-text-muted">{{ raw("—") }}</span>
+      </template>
+      <template #empty>
+        <OEmptyState
+          v-if="!streamsQuery.isPending.value"
+          size="block"
+          illustration="box"
+          :title="t('telemetryAdvisor.streams.empty')"
+          :filtered="unused || !!search"
+          @action="clearFilters"
+        />
+      </template>
+      <template #error="{ message }">
+        <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+      </template>
+      <template #footer-note>
+        <span>{{ note }}</span>
+      </template>
+    </OTable>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onScopeDispose, ref, watch } from "vue";
+import { keepPreviousData, useQuery } from "@tanstack/vue-query";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
+import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
+import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import { useOrgId } from "@/composables/query";
+import { raw, useI18nTyped } from "@/types/i18n";
+import { formatBytes, formatCount, formatOrgDay } from "@/utils/formatters";
+import {
+  serverMessage,
+  type AdvisorStreamType,
+  type StreamView,
+} from "@/services/telemetry_advisor";
+import { advisorStreamsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
+import { streamLocation } from "./advisorRoute";
+
+const PAGE_SIZES = [20, 50, 100];
+
+const props = defineProps<{ streamType: AdvisorStreamType }>();
+
+const { t } = useI18nTyped();
+const orgId = useOrgId();
+const unused = ref(false);
+const search = ref("");
+const q = ref("");
+const page = ref(1);
+const pageSize = ref(20);
+let timer: ReturnType<typeof setTimeout> | undefined;
+watch(search, (value) => {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    q.value = value.trim();
+    page.value = 1;
+  }, 300);
+});
+onScopeDispose(() => clearTimeout(timer));
+
+const summaryQuery = useQuery(() =>
+  Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),
+);
+const streamsQuery = useQuery(() =>
+  Object.assign(
+    advisorStreamsQuery(orgId.value, {
+      stream_type: props.streamType,
+      q: q.value || undefined,
+      unused: unused.value || undefined,
+      page: page.value,
+      page_size: pageSize.value,
+    }),
+    { enabled: !!orgId.value, placeholderData: keepPreviousData },
+  ),
+);
+const rows = computed(() => streamsQuery.data.value?.items ?? []);
+const total = computed(() => streamsQuery.data.value?.total ?? 0);
+const loadError = computed(() =>
+  streamsQuery.isError.value ? (serverMessage(streamsQuery.error.value) ?? "") : null,
+);
+const windowDays = computed(() => summaryQuery.data.value?.window_days ?? 30);
+
+const columns = computed<OTableColumnDef<StreamView>[]>(() => [
+  {
+    id: "name",
+    header:
+      props.streamType === "metrics"
+        ? t("telemetryAdvisor.columns.metric")
+        : t("telemetryAdvisor.columns.stream"),
+    size: 280,
+    meta: { isName: true },
+  },
+  {
+    id: "volume",
+    header: t("telemetryAdvisor.columns.volumePerDay"),
+    accessorFn: (row) => formatBytes(row.bytes_per_day),
+    size: 140,
+    meta: { align: "right" },
+  },
+  {
+    id: "rows",
+    header:
+      props.streamType === "traces"
+        ? t("telemetryAdvisor.columns.spansPerDay")
+        : t("telemetryAdvisor.columns.rowsPerDay"),
+    accessorFn: (row) => formatCount(row.rows_per_day),
+    size: 130,
+    meta: { align: "right" },
+  },
+  { id: "lastQueried", header: t("telemetryAdvisor.columns.lastQueried"), size: 140 },
+  {
+    id: "queries",
+    header: t("telemetryAdvisor.columns.queries", { days: windowDays.value }),
+    accessorFn: (row) => formatCount(row.query_count),
+    size: 130,
+    meta: { align: "right" },
+  },
+  {
+    id: "objects",
+    header: t("telemetryAdvisor.columns.savedObjects"),
+    accessorFn: (row) => formatCount(row.object_refs),
+    size: 120,
+    hideable: true,
+    meta: { align: "right" },
+  },
+  { id: "open", header: t("telemetryAdvisor.columns.recommendations"), size: 150 },
+]);
+
+const note = computed(() => {
+  if (props.streamType === "traces")
+    return t("telemetryAdvisor.streams.noteTraces", { days: windowDays.value });
+  if (props.streamType === "metrics")
+    return t("telemetryAdvisor.streams.noteMetrics", { days: windowDays.value });
+  return t("telemetryAdvisor.streams.note", { days: windowDays.value });
+});
+
+const onFilter = (value: unknown) => {
+  unused.value = value === "unused";
+  page.value = 1;
+};
+const clearFilters = () => {
+  unused.value = false;
+  search.value = "";
+};
+const onPageChange = ({ page: next, size }: OTablePaginationParams) => {
+  if (size !== pageSize.value) {
+    pageSize.value = size;
+    page.value = 1;
+    return;
+  }
+  page.value = next;
+};
+const refresh = () => {
+  void streamsQuery.refetch();
+  void summaryQuery.refetch();
+};
+</script>

@@ -1,0 +1,156 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <div
+    class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4"
+    data-test="telemetry-advisor-usage"
+  >
+    <OText variant="meta" as="p">{{
+      t("telemetryAdvisor.period.queries", { days: windowDays })
+    }}</OText>
+    <div v-if="usageQuery.isPending.value" class="flex flex-col gap-2">
+      <OSkeleton class="rounded-default h-16 w-full" />
+      <OSkeleton class="rounded-default h-32 w-full" />
+    </div>
+    <OEmptyState
+      v-else-if="usageQuery.isError.value"
+      preset="load-error"
+      :description="raw(serverMessage(usageQuery.error.value))"
+      @action="refresh"
+    />
+    <template v-else-if="usage">
+      <div
+        class="rounded-surface border-border-default bg-surface-base flex flex-col gap-2 border p-3"
+      >
+        <div class="flex items-baseline gap-2">
+          <OText variant="panel-title">{{ t("telemetryAdvisor.usage.perDay") }}</OText>
+          <OText variant="meta">
+            {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
+          </OText>
+        </div>
+        <OSparkline
+          shape="bar"
+          size="md"
+          :points="points"
+          :tone="totalQueries ? 'default' : 'neutral'"
+          :aria-label="t('telemetryAdvisor.usage.perDay')"
+          data-test="telemetry-advisor-usage-chart"
+        />
+        <OText v-if="usage.unparsed_searches" variant="meta" as="p">
+          {{
+            t(
+              "telemetryAdvisor.usage.unparsed",
+              { count: usage.unparsed_searches },
+              usage.unparsed_searches,
+            )
+          }}
+        </OText>
+      </div>
+
+      <OText variant="panel-title" as="h3">{{ t("telemetryAdvisor.usage.readBy") }}</OText>
+      <OTable
+        v-if="usage.objects.length"
+        :data="usage.objects"
+        :columns="columns"
+        row-key="object_id"
+        :fill-height="false"
+        pagination="none"
+        :show-global-filter="false"
+        data-test="telemetry-advisor-usage-objects"
+      >
+        <template #cell-kind="{ row }">
+          <OTag variant="default-soft">{{ row.object_kind }}</OTag>
+        </template>
+        <template #cell-fields="{ row }">
+          <span v-if="row.stream_only" class="text-text-secondary">{{
+            t("telemetryAdvisor.usage.anyField")
+          }}</span>
+          <span v-else-if="!row.parsed" class="text-text-secondary">{{
+            t("telemetryAdvisor.usage.notParsed")
+          }}</span>
+          <OText v-else-if="row.fields" variant="mono">{{ row.fields }}</OText>
+          <span v-else class="text-text-muted">{{ raw("—") }}</span>
+        </template>
+      </OTable>
+      <OBanner v-else variant="default" dense data-test="telemetry-advisor-usage-none">
+        {{ t("telemetryAdvisor.usage.noObjects") }}
+      </OBanner>
+      <OText
+        v-if="usage.hidden_objects"
+        variant="meta"
+        as="p"
+        data-test="telemetry-advisor-usage-hidden"
+      >
+        {{
+          t("telemetryAdvisor.usage.hidden", { count: usage.hidden_objects }, usage.hidden_objects)
+        }}
+      </OText>
+      <OText variant="meta" as="p">
+        {{ t("telemetryAdvisor.usage.blindSpots", { kinds: raw(usage.not_checked.join(", ")) }) }}
+      </OText>
+      <OText v-if="streamType === 'metrics'" variant="meta" as="p">
+        {{ t("telemetryAdvisor.usage.metricLevel") }}
+      </OText>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import { useQuery } from "@tanstack/vue-query";
+import OText from "@/lib/core/Typography/OText.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSparkline from "@/lib/data/Sparkline/OSparkline.vue";
+import { useOrgId } from "@/composables/query";
+import { raw, useI18nTyped } from "@/types/i18n";
+import {
+  serverMessage,
+  type AdvisorStreamType,
+  type ObjectRef,
+} from "@/services/telemetry_advisor";
+import { advisorUsageQuery } from "@/services/telemetry_advisor.queries";
+import { dailySeries } from "./advisorFormat";
+
+const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();
+
+const { t } = useI18nTyped();
+const orgId = useOrgId();
+const usageQuery = useQuery(() =>
+  Object.assign(advisorUsageQuery(orgId.value, props.streamType, props.stream), {
+    enabled: !!orgId.value,
+  }),
+);
+const usage = computed(() => usageQuery.data.value ?? null);
+const windowDays = computed(() => usage.value?.window_days ?? 30);
+const points = computed(() => dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()));
+const totalQueries = computed(() =>
+  (usage.value?.days ?? []).reduce((sum, d) => sum + d.queries, 0),
+);
+
+const columns = computed<OTableColumnDef<ObjectRef>[]>(() => [
+  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 140 },
+  { id: "name", header: t("telemetryAdvisor.columns.name"), accessorKey: "object_name", size: 280 },
+  { id: "fields", header: t("telemetryAdvisor.columns.fieldsNamed"), size: 360 },
+]);
+
+const refresh = () => void usageQuery.refetch();
+</script>

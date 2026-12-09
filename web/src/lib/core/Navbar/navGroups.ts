@@ -68,6 +68,8 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
     (c.alertCalibrationEnabled || featureState(c.features, "alerts") === "locked"),
   // Enterprise plus `/config` `fleet_enabled`; the route stays so management reads keep working.
   fleet: (c) => c.isEnterprise && c.fleetEnabled,
+  // `telemetry_advisor_enabled` folds in the deployment switch and the licence, so either off hides it.
+  telemetryAdvisor: (c) => c.isEnterprise && c.telemetryAdvisorEnabled,
   // `autoresolve_enabled` already folds in the licence and the deployment flag, so a locked licence hides it.
   autoresolve: (c) => c.isEnterprise && c.autoresolveEnabled,
 };
@@ -422,6 +424,14 @@ export const NAV_GROUPS: NavGroupDef[] = [
     placeAfter: "reliability",
     children: [
       { titleKey: "menu.index", icon: "window", name: "logstreams", requires: "streams" },
+      {
+        titleKey: "menu.telemetryAdvisor",
+        icon: "data-usage",
+        name: "telemetryAdvisor",
+        requires: "streams",
+        gate: "telemetryAdvisor",
+        activeOnRoutes: ["telemetryAdvisorSettings"],
+      },
       // Pipeline expands into its own tabbed sub-pages (same visibility rules).
       {
         titleKey: "function.streamPipeline",

@@ -1,0 +1,121 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import type { LocationQuery, RouteLocationRaw } from "vue-router";
+import type { AdvisorStreamType, FindingKind } from "@/services/telemetry_advisor";
+import { useListViewState } from "@/composables/useListViewState";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+
+export type AdvisorTab = "overview" | "logs" | "metrics" | "traces" | "sensitive" | "ignored";
+export type StreamSubTab =
+  "usage" | "fields" | "labels" | "values" | "index" | "sensitive" | "services";
+
+const TABS: AdvisorTab[] = ["overview", "logs", "metrics", "traces", "sensitive", "ignored"];
+export const STREAM_TYPES: AdvisorStreamType[] = ["logs", "metrics", "traces"];
+
+/** An unused log stream shows Usage and Sensitive only: its fields have nothing to advise. */
+export function subTabsOf(type: AdvisorStreamType, unused: boolean): StreamSubTab[] {
+  if (type === "metrics") return ["usage", "labels"];
+  if (type === "traces") return ["usage", "services"];
+  return unused ? ["usage", "sensitive"] : ["usage", "fields", "values", "index", "sensitive"];
+}
+
+export const resolveTab = (query: LocationQuery): AdvisorTab =>
+  TABS.includes(query.tab as AdvisorTab) ? (query.tab as AdvisorTab) : "overview";
+
+export const isStreamType = (tab: string): tab is AdvisorStreamType =>
+  STREAM_TYPES.includes(tab as AdvisorStreamType);
+
+/** The sub-tab a judgment is about, so a link lands where the evidence is. */
+export function subTabFor(kind: FindingKind, type: AdvisorStreamType): StreamSubTab {
+  switch (kind) {
+    case "unused_field":
+      return "fields";
+    case "field_count":
+      return type === "metrics" ? "labels" : "fields";
+    case "index_add":
+    case "index_remove":
+      return "index";
+    case "sensitive_field":
+      return "sensitive";
+    default:
+      return "usage";
+  }
+}
+
+export function advisorLocation(
+  org: string,
+  query: { tab?: AdvisorTab; stream?: string; sub?: StreamSubTab } = {},
+): RouteLocationRaw {
+  const clean = Object.fromEntries(Object.entries(query).filter(([, v]) => !!v));
+  return { name: "telemetryAdvisor", query: { org_identifier: org, ...clean } };
+}
+
+export const streamLocation = (
+  org: string,
+  type: AdvisorStreamType,
+  stream: string,
+  sub?: StreamSubTab,
+) => advisorLocation(org, { tab: type, stream, sub });
+
+/** Opens the streams page filtered to one stream with its settings drawer, as `?dialog=` does. */
+export function streamSettingsLocation(
+  org: string,
+  type: AdvisorStreamType,
+  stream: string,
+): RouteLocationRaw {
+  const view = useListViewState("logStreams", {
+    filterQuery: "",
+    streamType: "logs",
+    pageSize: 20,
+    currentPage: 1,
+    sortBy: "name",
+    sortOrder: "asc" as "asc" | "desc",
+  });
+  view.streamType = type;
+  view.filterQuery = stream;
+  view.currentPage = 1;
+  return { name: "logstreams", query: { org_identifier: org, dialog: stream } };
+}
+
+const DAY_MS = 86_400_000;
+
+/** The Logs page on one stream over the last 24 hours, with `where` as its filter. */
+export function logsLocation(org: string, stream: string, where = ""): RouteLocationRaw {
+  const to = Date.now() * 1000;
+  return {
+    name: "logs",
+    query: {
+      stream_type: "logs",
+      stream,
+      from: String(to - DAY_MS * 1000),
+      to: String(to),
+      sql_mode: "false",
+      query: b64EncodeUnicode(where) ?? "",
+      quick_mode: "false",
+      show_histogram: "true",
+      org_identifier: org,
+    },
+  };
+}
+
+/** A filter on one field for the Logs page; the regex is the pattern that matched it. */
+export const patternWhere = (field: string, regex: string) =>
+  `re_match("${field.replace(/"/g, '""')}", '${regex.replace(/'/g, "''")}')`;
+
+export const valueWhere = (field: string, value: string | null) => {
+  const column = `"${field.replace(/"/g, '""')}"`;
+  return value === null ? `${column} IS NULL` : `${column} = '${value.replace(/'/g, "''")}'`;
+};

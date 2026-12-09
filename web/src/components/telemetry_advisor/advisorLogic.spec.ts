@@ -1,0 +1,206 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it, vi } from "vitest";
+import type { AdvisorSummary } from "@/services/telemetry_advisor";
+
+vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
+import { historyDays, runNotices } from "./advisorStatus";
+import { dailySeries, formatShare, groupTotal, toGroups } from "./advisorFormat";
+import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
+import { patternWhere, subTabFor, subTabsOf, valueWhere } from "./advisorRoute";
+import { rotationDays } from "./advisorAnalyse";
+import { changedSettings } from "./AdvisorSettings.schema";
+
+const DAY = 86_400_000_000;
+
+const summary = (over: Partial<AdvisorSummary> = {}): AdvisorSummary => ({
+  last_run: {
+    finished_at: 1,
+    run_id: "r",
+    region: "us-west",
+    streams_total: 10,
+    streams_failed: 0,
+    duration_ms: 1,
+  },
+  window_days: 30,
+  history_from: 0,
+  history_to: 30 * DAY,
+  open_by_kind: {},
+  streams_sampled: {},
+  ...over,
+});
+
+describe("runNotices", () => {
+  it("says nothing about a clean run with full history outside a super cluster", () => {
+    expect(runNotices(summary(), false)).toEqual([]);
+  });
+
+  it("never shows a run with an error, a left draw or short history as clean", () => {
+    const run = {
+      ...summary().last_run!,
+      error: "inventory: 2 of 10 streams failed",
+      draw_left: 3,
+    };
+    const ids = runNotices(summary({ last_run: run, history_to: 8 * DAY }), true).map((n) => n.id);
+    expect(ids).toEqual(["region", "failed", "drawLeft", "shortHistory"]);
+  });
+
+  it("reports a missing run before any result", () => {
+    expect(runNotices(summary({ last_run: null }), false)).toEqual([
+      { id: "noRun", variant: "info" },
+    ]);
+  });
+
+  it("reads no history before the first chunk", () => {
+    expect(historyDays(summary({ history_from: null }))).toBeNull();
+    expect(historyDays(summary({ history_to: 12 * DAY }))).toBe(12);
+  });
+});
+
+describe("live search groups", () => {
+  it("keeps the other row, a null value and the error counts", () => {
+    const groups = toGroups([
+      { zo_sql_key: "api", zo_sql_num: 5, zo_sql_errors: 1 },
+      { zo_sql_key: null, zo_sql_num: 2 },
+      { zo_sql_key: null, zo_sql_num: 3, zo_sql_errors: 2, other: true },
+    ]);
+    expect(groups).toEqual([
+      { key: "api", count: 5, errors: 1, other: false },
+      { key: null, count: 2, errors: 0, other: false },
+      { key: null, count: 3, errors: 2, other: true },
+    ]);
+    expect(groupTotal(groups)).toBe(10);
+  });
+});
+
+describe("format", () => {
+  it("fills days without queries with zeros, oldest first", () => {
+    const now = 10 * (DAY / 1000) + 5;
+    expect(dailySeries([{ day: 9 * DAY, queries: 4 }], 3, now)).toEqual([0, 4, 0]);
+  });
+
+  it("shows a tiny share as a floor and an unknown one as a dash", () => {
+    expect(formatShare(0.0001)).toBe("<0.1%");
+    expect(formatShare(0.125)).toBe("13%");
+    expect(formatShare(0.05)).toBe("5.0%");
+    expect(formatShare(null)).toBe("—");
+  });
+});
+
+describe("routes and links", () => {
+  it("shows an unused log stream only its usage and sensitive tabs", () => {
+    expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
+    expect(subTabsOf("metrics", false)).toEqual(["usage", "labels"]);
+    expect(subTabsOf("traces", false)).toEqual(["usage", "services"]);
+  });
+
+  it("lands each judgment on the tab that holds its evidence", () => {
+    expect(subTabFor("unused_field", "logs")).toBe("fields");
+    expect(subTabFor("index_add", "logs")).toBe("index");
+    expect(subTabFor("sensitive_field", "logs")).toBe("sensitive");
+    expect(subTabFor("unused_stream", "metrics")).toBe("usage");
+  });
+
+  it("quotes fields and values in the Logs filters", () => {
+    expect(valueWhere('a"b', "it's")).toBe(`"a""b" = 'it''s'`);
+    expect(valueWhere("level", null)).toBe(`"level" IS NULL`);
+    expect(patternWhere("card", "\\d{4}'x")).toBe(`re_match("card", '\\d{4}''x')`);
+  });
+
+  it("waits one day at least, and longer as the streams grow", () => {
+    expect(rotationDays(5)).toBe(1);
+    expect(rotationDays(258)).toBe(12);
+    expect(rotationDays(1000)).toBe(49);
+  });
+});
+
+describe("configureRedaction", () => {
+  const card: OrgPattern = { id: "p1", name: "Visa", pattern: "4[0-9]{15}" };
+  const request = {
+    stream: "app",
+    field: "card",
+    patternName: "Visa",
+    patternId: "",
+    patternRegex: "4[0-9]{15}",
+    policy: "Redact" as const,
+    applyAt: "AtSearch" as const,
+  };
+
+  it("creates a pattern the org does not have, then binds it to the field", async () => {
+    let patterns: OrgPattern[] = [];
+    const api = {
+      listPatterns: vi.fn(async () => patterns),
+      createPattern: vi.fn(async () => {
+        patterns = [card];
+      }),
+      addAssociation: vi.fn(async () => {}),
+    };
+    await configureRedaction(request, api);
+    expect(api.createPattern).toHaveBeenCalledWith("Visa", "4[0-9]{15}");
+    expect(api.addAssociation).toHaveBeenCalledWith(
+      "app",
+      expect.objectContaining({
+        field: "card",
+        pattern_id: "p1",
+        policy: "Redact",
+        apply_at: "AtSearch",
+      }),
+    );
+  });
+
+  it("reuses the org's pattern with the same regex and creates nothing", async () => {
+    const api = {
+      listPatterns: vi.fn(async () => [{ ...card, name: "Cards" }]),
+      createPattern: vi.fn(async () => {}),
+      addAssociation: vi.fn(async () => {}),
+    };
+    await configureRedaction(request, api);
+    expect(api.createPattern).not.toHaveBeenCalled();
+    expect(api.addAssociation).toHaveBeenCalledWith(
+      "app",
+      expect.objectContaining({ pattern_name: "Cards" }),
+    );
+  });
+
+  it("binds an org pattern by its id without listing", async () => {
+    const api = {
+      listPatterns: vi.fn(async () => []),
+      createPattern: vi.fn(async () => {}),
+      addAssociation: vi.fn(async () => {}),
+    };
+    await configureRedaction({ ...request, patternId: "p9" }, api);
+    expect(api.listPatterns).not.toHaveBeenCalled();
+    expect(api.addAssociation).toHaveBeenCalledWith(
+      "app",
+      expect.objectContaining({ pattern_id: "p9" }),
+    );
+  });
+
+  it("never reuses a name the org gave another regex, and drops colons", () => {
+    expect(patternNameFor("a:b", "x", [{ id: "1", name: "a-b", pattern: "y" }])).toBe("a-b 2");
+    expect(patternNameFor("a", "x", [{ id: "1", name: "a", pattern: "x" }])).toBe("a");
+  });
+});
+
+describe("changedSettings", () => {
+  it("sends only what changed, as numbers", () => {
+    const base = { enabled: true, frequency_minutes: 1440, window_days: 30 };
+    expect(changedSettings(base, { ...base })).toEqual({});
+    expect(changedSettings(base, { ...base, window_days: "60" as unknown as number })).toEqual({
+      window_days: 60,
+    });
+  });
+});
