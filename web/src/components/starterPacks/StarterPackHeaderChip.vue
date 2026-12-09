@@ -37,7 +37,23 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import StarterPackListPane from "./StarterPackListPane.vue";
 
 // Async, so the header chunk does not carry the setup drawer and its code highlighter.
-const StarterPackDrawer = defineAsyncComponent(() => import("./StarterPackDrawer.vue"));
+let drawerChunk: ReturnType<typeof importDrawer> | undefined;
+const importDrawer = () => import("./StarterPackDrawer.vue");
+// One request serves the prefetch and the component, and a failed one is dropped so a retry loads again.
+const loadDrawer = () =>
+  (drawerChunk ??= importDrawer().catch((error) => {
+    drawerChunk = undefined;
+    throw error;
+  }));
+// A failed load closes the popup, so it never stays open on an empty box; Vue skips reporting for an unmounted
+// component, so the close waits until the error is reported.
+const StarterPackDrawer = defineAsyncComponent({
+  loader: loadDrawer,
+  onError: (_error, _retry, fail) => {
+    fail();
+    setTimeout(() => popup.close());
+  },
+});
 
 // The header passes its spacing class; the popup is a sibling of the chip.
 defineOptions({ inheritAttrs: false });
@@ -155,6 +171,11 @@ watch(
   },
   { immediate: true },
 );
+
+// The list shows first, so the drawer chunk is usually ready by the time a pack is picked.
+watch(popupOpen, (isOpen) => {
+  if (isOpen) loadDrawer().catch(() => {});
+});
 
 // The saved check can name streams deleted since, so an old copy is re-checked when the popup opens.
 watch(popupOpen, (isOpen) => {
