@@ -38817,7 +38817,8 @@
         "retypeNotice": "Bij deze serverversie moet u bij het opslaan elk geheim opnieuw invoeren.",
         "saveFailed": "De toolset kon niet worden opgeslagen.",
         "skillTemplate": "## Wanneer te gebruiken\n\n## Stappen\n\n## Voorbeelden\n",
-        "updated": "Toolset bijgewerkt"
+        "updated": "Toolset bijgewerkt",
+        "viewTitle": "Toolset bekijken"
       },
       "healthUnsupported": "Status, laatst gebruikt en inschakelen per toolset vereisen een nieuwere serverversie.",
       "kinds": {

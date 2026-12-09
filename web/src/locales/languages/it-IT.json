@@ -38817,7 +38817,8 @@
         "retypeNotice": "Questa versione del server richiede di inserire di nuovo ogni segreto al salvataggio.",
         "saveFailed": "Impossibile salvare il toolset.",
         "skillTemplate": "## Quando usarlo\n\n## Passaggi\n\n## Esempi\n",
-        "updated": "Toolset aggiornato"
+        "updated": "Toolset aggiornato",
+        "viewTitle": "Visualizza toolset"
       },
       "healthUnsupported": "Lo stato, l'ultimo utilizzo e l'abilitazione per singolo toolset richiedono una versione del server più recente.",
       "kinds": {

@@ -38817,7 +38817,8 @@
         "retypeNotice": "Bu sunucu sürümü, kaydettiğinizde her gizli değerin yeniden girilmesini gerektirir.",
         "saveFailed": "Araç seti kaydedilemedi.",
         "skillTemplate": "## Ne zaman kullanılır\n\n## Adımlar\n\n## Örnekler\n",
-        "updated": "Araç seti güncellendi"
+        "updated": "Araç seti güncellendi",
+        "viewTitle": "Araç setini görüntüle"
       },
       "healthUnsupported": "Durum, son kullanım ve araç seti başına etkinleştirme daha yeni bir sunucu sürümü gerektirir.",
       "kinds": {

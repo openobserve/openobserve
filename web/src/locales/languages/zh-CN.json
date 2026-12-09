@@ -38817,7 +38817,8 @@
         "retypeNotice": "此服务器版本要求在保存时重新输入所有密钥。",
         "saveFailed": "无法保存工具集。",
         "skillTemplate": "## 何时使用\n\n## 步骤\n\n## 示例\n",
-        "updated": "工具集已更新"
+        "updated": "工具集已更新",
+        "viewTitle": "查看工具集"
       },
       "healthUnsupported": "状态、上次使用时间以及单个工具集的启用功能需要较新版本的服务器。",
       "kinds": {

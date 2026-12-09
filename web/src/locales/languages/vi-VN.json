@@ -38817,7 +38817,8 @@
         "retypeNotice": "Phiên bản máy chủ này yêu cầu nhập lại mọi bí mật khi bạn lưu.",
         "saveFailed": "Không thể lưu bộ công cụ.",
         "skillTemplate": "## Khi nào sử dụng\n\n## Các bước\n\n## Ví dụ\n",
-        "updated": "Đã cập nhật bộ công cụ"
+        "updated": "Đã cập nhật bộ công cụ",
+        "viewTitle": "Xem bộ công cụ"
       },
       "healthUnsupported": "Trạng thái, lần sử dụng gần nhất và việc bật/tắt theo từng bộ công cụ cần phiên bản máy chủ mới hơn.",
       "kinds": {
