@@ -215,6 +215,10 @@ pub struct SampleDraw {
     pub draw_sampled: u64,
     pub draw_failed: u64,
     pub draw_left: u64,
+    /// `type/name` of each stream that failed in this draw, one per line; the next draw skips
+    /// them.
+    #[serde(default)]
+    pub draw_failed_streams: String,
 }
 
 /// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.
