@@ -557,11 +557,20 @@ struct UpdatedData {
 pub async fn create(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
-    Json(mut body): Json<ToolsetCreateRequest>,
+    Json(body): Json<ToolsetCreateRequest>,
 ) -> Response {
     if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
         return manage_refused();
     }
+    create_toolset(org_id, &user_email.user_id, body).await
+}
+
+/// [`create`] past its caller check.
+pub(crate) async fn create_toolset(
+    org_id: String,
+    user_id: &str,
+    mut body: ToolsetCreateRequest,
+) -> Response {
     let kind = match body.kind.parse::<ToolsetKind>() {
         Ok(kind) => kind,
         Err(e) => return MetaHttpResponse::bad_request(e),
@@ -601,7 +610,7 @@ pub async fn create(
         kind: kind.to_string(),
         description: body.description.clone(),
         data: data_str,
-        created_by: user_email.user_id.clone(),
+        created_by: user_id.to_string(),
         created_at: now,
         updated_at: now,
         region_only: body.region_only,
@@ -2022,18 +2031,16 @@ mod tests {
             "a--b",
             &"a".repeat(65),
         ] {
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(ToolsetCreateRequest {
+            let resp = create_toolset(
+                "org".to_string(),
+                "u@example.com",
+                ToolsetCreateRequest {
                     name: name.to_string(),
                     kind: "skill".to_string(),
                     description: None,
                     data: Some(json!({"content": "x"})),
                     region_only: false,
-                }),
+                },
             )
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{name}");
@@ -2087,14 +2094,7 @@ mod tests {
             ),
         ] {
             let request: ToolsetCreateRequest = serde_json::from_value(body.clone()).unwrap();
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(request),
-            )
-            .await;
+            let resp = create_toolset("org".to_string(), "u@example.com", request).await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
             let message = body_of(resp).await["message"].to_string();
             assert!(message.contains(needle), "{message}");
@@ -2287,7 +2287,7 @@ mod tests {
             let rest = &source[source.find(&format!(" async fn {name}(")).unwrap()..];
             &rest[..rest.find("\n}\n").unwrap()]
         };
-        assert!(body("create").contains("db::ai_toolsets::published_put(&saved)"));
+        assert!(body("create_toolset").contains("db::ai_toolsets::published_put(&saved)"));
         assert!(body("update").contains("db::ai_toolsets::published_put(&updated)"));
         assert!(body("delete_toolset").contains("db::ai_toolsets::published_delete(&row, "));
         for name in ["update", "delete_toolset"] {
@@ -3388,7 +3388,15 @@ mod tests {
             })
         };
         let path = || Path((org.clone(), "ts_1".to_string()));
+        let skill = ToolsetCreateRequest {
+            name: "notes".to_string(),
+            kind: "skill".to_string(),
+            description: None,
+            data: Some(json!({"content": "x"})),
+            region_only: false,
+        };
         let responses = [
+            create(Path(org.clone()), member(), Json(skill)).await,
             get(path(), member()).await,
             delete(path(), member()).await,
             patch(path(), member(), Bytes::from_static(b"{\"enabled\":false}")).await,
