@@ -405,6 +405,14 @@ pub async fn save_user_pipeline_checked(
     save_pipeline_checked(pipeline, check).await
 }
 
+/// Evaluation pipelines may share a stream with one user pipeline, so only user rows count.
+fn source_taken_by_other(pipeline: &Pipeline, same_source: &[Pipeline]) -> bool {
+    pipeline.is_user()
+        && same_source
+            .iter()
+            .any(|other| other.id != pipeline.id && other.is_user())
+}
+
 #[tracing::instrument(skip(pipeline))]
 pub async fn update_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
     update_pipeline_checked(pipeline, None).await
@@ -448,11 +456,11 @@ pub async fn update_pipeline_checked(
 
     // additional checks when the source is changed
     let source_changed = existing_pipeline.source != pipeline.source;
-    // check if the new source exists in another pipeline
+    // The lookup returns Ok(empty) when no pipeline reads the stream, so match on rows.
     if source_changed
         && pipeline::get_with_same_source_stream(&pipeline)
             .await
-            .is_ok()
+            .is_ok_and(|list| source_taken_by_other(&pipeline, &list))
     {
         return Err(PipelineError::StreamInUse);
     }
@@ -772,6 +780,28 @@ mod tests {
         pipeline.source = PipelineSource::Scheduled(DerivedStream::default());
 
         assert!(is_user_pipeline_visible(&pipeline, "test_org", None));
+    }
+
+    #[test]
+    fn source_taken_by_other_only_counts_other_user_pipelines() {
+        use super::source_taken_by_other;
+
+        let me = test_pipeline("me", PipelineKind::User);
+        assert!(!source_taken_by_other(&me, &[]));
+        assert!(!source_taken_by_other(&me, std::slice::from_ref(&me)));
+        assert!(!source_taken_by_other(
+            &me,
+            &[test_pipeline("eval", PipelineKind::Evaluation)]
+        ));
+        assert!(source_taken_by_other(
+            &me,
+            &[test_pipeline("other", PipelineKind::User)]
+        ));
+        let eval = test_pipeline("eval", PipelineKind::Evaluation);
+        assert!(!source_taken_by_other(
+            &eval,
+            &[test_pipeline("other", PipelineKind::User)]
+        ));
     }
 
     struct Unreached;
