@@ -49,20 +49,28 @@ function uniqueLabels(chart: ChartSeries): string[] {
   });
 }
 
-/** A line panel over the answer's static series; the injected data means it never runs a query. */
-export function chartPanelSchema(chart: ChartSeries): Record<string, unknown> {
+// Tooltips round to this, so counts need no decimals and small rates need enough to stay non-zero.
+export function chartDecimals(chart: ChartSeries): number {
+  const values = chart.series.flatMap((line) => line.points.map(([, y]) => y));
+  const finite = values.filter((y): y is number => typeof y === "number" && Number.isFinite(y));
+  if (finite.every(Number.isInteger)) return 0;
+  const smallest = Math.min(...finite.filter((y) => y !== 0).map(Math.abs));
+  return Math.min(6, Math.max(2, Math.ceil(-Math.log10(smallest)) + 1));
+}
+
+/** A line panel fed by injected data, so it never runs a query; the title is only its accessible name. */
+export function chartPanelSchema(chart: ChartSeries, title = ""): Record<string, unknown> {
   const labels = uniqueLabels(chart);
   return {
     version: 2,
     id: "assistant-chart",
-    title: "",
+    title,
     description: "",
     type: "line",
     queryType: "sql",
     queries: [
       {
-        // Never executed, but the renderer shows its empty state when no query text exists.
-        query: "-- injected: assistant chart",
+        query: "",
         customQuery: true,
         vrlFunctionQuery: "",
         fields: {
@@ -82,7 +90,7 @@ export function chartPanelSchema(chart: ChartSeries): Record<string, unknown> {
       legends_position: "bottom",
       unit: "default",
       unit_custom: "",
-      decimals: 2,
+      decimals: chartDecimals(chart),
       show_symbol: false,
       line_thickness: 1.5,
       connect_nulls: false,
@@ -91,6 +99,8 @@ export function chartPanelSchema(chart: ChartSeries): Record<string, unknown> {
       mark_line: [],
       drilldown: [],
       color: { mode: "palette-classic-by-series", seriesBy: "last" },
+      // Drag-to-zoom has no handler here, so the chart would snap back after every drag.
+      custom_chart_options: { toolbox: { show: false } },
     },
   };
 }

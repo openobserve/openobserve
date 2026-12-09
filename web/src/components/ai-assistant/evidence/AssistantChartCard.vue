@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-if="chart"
     role="group"
     :aria-label="groupName"
-    class="rounded-default border-border-default bg-surface-base flex min-w-0 flex-col overflow-hidden border"
+    class="rounded-surface border-border-default bg-surface-base flex min-w-0 flex-col overflow-hidden border"
     data-test="assistant-chart-card"
   >
     <PanelBar class="gap-2">
@@ -198,7 +198,9 @@ const groupName = computed<I18nText>(() =>
     : metaLine.value,
 );
 
-const panelSchema = computed(() => (props.chart ? chartPanelSchema(props.chart) : null));
+const panelSchema = computed(() =>
+  props.chart ? chartPanelSchema(props.chart, groupName.value) : null,
+);
 const injectedData = computed(() =>
   props.chart ? chartInjectedData(props.chart, props.query) : null,
 );
