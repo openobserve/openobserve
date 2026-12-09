@@ -113,4 +113,12 @@ describe("Linux and Windows cards name the service the installer creates", () =>
     expect(text).toContain("otel-collector");
     expect(text).not.toContain("openobserve-agent");
   });
+
+  it("windows reads both logs and stays silent when the service wrote nothing", () => {
+    const snippet = windowsCard(SUBS, gt).extras.fixSnippet;
+    expect(snippet).toContain("-LogName Application,System");
+    expect(snippet).toContain("-ErrorAction SilentlyContinue");
+    expect(snippet).toContain("'Service Control Manager'");
+    expect(snippet).not.toContain("FilterHashtable");
+  });
 });

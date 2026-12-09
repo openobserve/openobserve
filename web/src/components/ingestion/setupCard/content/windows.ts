@@ -83,7 +83,7 @@ export default function windowsCard(subs: CardSubstitutions, t: TranslateFn): Ri
       fixBody: t("ingestion.setupCard.windowsAgentFixBody"),
       fixLang: "powershell",
       fixSnippet: `Get-Service -Name otel-collector
-Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "otel-collector" } -MaxEvents 50`,
+Get-WinEvent -LogName Application,System -MaxEvents 500 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -in 'otel-collector','Service Control Manager' } | Select-Object -First 50 TimeCreated,ProviderName,Message`,
       troubleshooting: [
         {
           q: t("ingestion.setupCard.windowsTroubleScriptQ"),
