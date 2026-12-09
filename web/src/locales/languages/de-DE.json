@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Anomalieerkennung - {index}: \"{name}\" erfolgreich importiert",
       "anomalyImportFailed": "Anomalieerkennung - {index}: \"{name}\" Import fehlgeschlagen — {reason}",
       "nameRequired": "Alarm - {index}: Name ist erforderlich und muss eine gültige Zeichenfolge sein.",
+      "nameExists": "Alarm – {index}: \"{name}\" existiert bereits in diesem Ordner. Geben Sie einen neuen Namen ein.",
       "streamTypeInvalid": "Alarm - {index}: Stream-Typ ist erforderlich und sollte einer der folgenden sein: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alarm - {index}: Stream-Name ist erforderlich, sollte in der Stream-Liste vorhanden sein und muss eine gültige Zeichenfolge sein.",
       "destinationsArray": "Alarm – {index}: Ziele müssen ein Array sein.",

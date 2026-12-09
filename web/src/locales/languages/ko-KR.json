@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "이상 탐지 - {index}: \"{name}\"을(를) 성공적으로 가져왔습니다.",
       "anomalyImportFailed": "이상 탐지 - {index}: \"{name}\" 가져오기 실패 — {reason}",
       "nameRequired": "알림 - {index}: 이름은 필수이며 유효한 문자열이어야 합니다.",
+      "nameExists": "알림 - {index}: \"{name}\"이(가) 이 폴더에 이미 존재합니다. 새 이름을 입력하세요.",
       "streamTypeInvalid": "알림 - {index}: 스트림 유형은 필수이며 'logs', 'metrics', 'traces' 중 하나여야 합니다.",
       "streamNameInvalid": "알림 - {index}: 스트림 이름은 필수이며, 스트림 목록에 있어야 하고 유효한 문자열이어야 합니다.",
       "destinationsArray": "알림 - {index}: 대상은 배열이어야 합니다.",

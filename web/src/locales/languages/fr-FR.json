@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Détection d'anomalies - {index} : « {name} » importée avec succès",
       "anomalyImportFailed": "Détection d'anomalies - {index} : impossible d'importer « {name} » — {reason}",
       "nameRequired": "Alerte - {index} : le nom est obligatoire et doit être une chaîne valide.",
+      "nameExists": "Alerte - {index} : \"{name}\" existe déjà dans ce dossier. Saisissez un nouveau nom.",
       "streamTypeInvalid": "Alerte - {index} : le type de flux est obligatoire et doit être l'un de : 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alerte - {index} : le nom du flux est obligatoire, doit exister dans la liste des flux et doit être une chaîne valide.",
       "destinationsArray": "Alerte - {index} : Les destinations doivent être un tableau.",

@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Anomali Tespiti - {index}: \"{name}\" başarıyla içe aktarıldı",
       "anomalyImportFailed": "Anomali Tespiti - {index}: \"{name}\" içe aktarılamadı — {reason}",
       "nameRequired": "Uyarı - {index}: Ad zorunludur ve geçerli bir dize olmalıdır.",
+      "nameExists": "Uyarı - {index}: \"{name}\" bu klasörde zaten mevcut. Yeni bir ad girin.",
       "streamTypeInvalid": "Uyarı - {index}: Akış Türü zorunludur ve şunlardan biri olmalıdır: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Uyarı - {index}: Akış Adı zorunludur, akış listesinde bulunmalı ve geçerli bir dize olmalıdır.",
       "destinationsArray": "Uyarı - {index}: Hedefler bir dizi olmalıdır.",

@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Anomaliedetectie - {index}: \"{name}\" succesvol geïmporteerd",
       "anomalyImportFailed": "Anomaliedetectie - {index}: import van \"{name}\" mislukt — {reason}",
       "nameRequired": "Alarm - {index}: Naam is verplicht en moet een geldige tekenreeks zijn.",
+      "nameExists": "Alarm - {index}: \"{name}\" bestaat al in deze map. Voer een nieuwe naam in.",
       "streamTypeInvalid": "Alarm - {index}: Streamtype is verplicht en moet een van de volgende zijn: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alarm - {index}: Streamnaam is verplicht, moet in de streamlijst voorkomen en moet een geldige tekenreeks zijn.",
       "destinationsArray": "Alarm - {index}: Bestemmingen moeten een array zijn.",

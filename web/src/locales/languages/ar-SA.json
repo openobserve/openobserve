@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "كشف الشذوذ - {index}: تم استيراد \"{name}\" بنجاح",
       "anomalyImportFailed": "كشف الشذوذ - {index}: فشل استيراد \"{name}\" — {reason}",
       "nameRequired": "تنبيه - {index}: الاسم إجباري ويجب أن يكون نصًا صالحًا.",
+      "nameExists": "التنبيه - {index}: \"{name}\" موجود بالفعل في هذا المجلد. أدخل اسمًا جديدًا.",
       "streamTypeInvalid": "تنبيه - {index}: نوع التدفق إجباري ويجب أن يكون واحدًا من: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "تنبيه - {index}: اسم التدفق إجباري، يجب أن يكون موجودًا في قائمة التدفقات ويجب أن يكون نصًا صالحًا.",
       "destinationsArray": "تنبيه - {index}: يجب أن تكون الوجهات مصفوفة.",

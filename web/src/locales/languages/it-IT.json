@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Rilevamento anomalie - {index}: \"{name}\" importato correttamente",
       "anomalyImportFailed": "Rilevamento anomalie - {index}: \"{name}\" importazione non riuscita — {reason}",
       "nameRequired": "Avviso - {index}: Il nome è obbligatorio e deve essere una stringa valida.",
+      "nameExists": "Avviso - {index}: \"{name}\" esiste già in questa cartella. Inserisci un nuovo nome.",
       "streamTypeInvalid": "Avviso - {index}: il tipo di stream è obbligatorio e deve essere uno tra: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Avviso - {index}: Il nome dello stream è obbligatorio, deve esistere nell'elenco degli stream e deve essere una stringa valida.",
       "destinationsArray": "Avviso - {index}: Le destinazioni devono essere un array.",

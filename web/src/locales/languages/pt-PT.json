@@ -12746,6 +12746,7 @@
       "anomalyImportSuccess": "Deteção de Anomalias - {index}: \"{name}\" importado com sucesso",
       "anomalyImportFailed": "Deteção de Anomalias - {index}: falha na importação de \"{name}\" — {reason}",
       "nameRequired": "Alerta - {index}: Nome é obrigatório e deve ser uma string válida.",
+      "nameExists": "Alerta - {index}: \"{name}\" já existe nesta pasta. Introduza um novo nome.",
       "streamTypeInvalid": "Alerta - {index}: O Tipo de Stream é obrigatório e deve ser um dos: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alerta - {index}: Nome do stream é obrigatório, deve existir na lista de streams e deve ser uma string válida.",
       "destinationsArray": "Alerta - {index}: os destinos devem ser um array.",
