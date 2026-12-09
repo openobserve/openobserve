@@ -15,30 +15,19 @@
 
 use std::{
     sync::{
-        Arc, LazyLock as Lazy,
+        Arc,
         atomic::{AtomicI64, Ordering},
     },
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
-use aws_config::{BehaviorVersion, Region};
-use aws_credential_types::{Credentials, provider::ProvideCredentials};
-use hashbrown::HashMap;
-use infra::table::org_storage_providers::AwsRoleArn;
+use infra::{
+    cloud_auth::aws::{self, AssumedRole},
+    table::org_storage_providers::AwsRoleArn,
+};
 use object_store::aws::{AmazonS3, AmazonS3Builder, AwsCredential};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
-// The sts setup takes only 'static string as region name, and we need it to be dynamic-ish
-// thus we keep a map of those, and use them so we don't have to keep creating 'static from
-// non-statics
-static STATIC_REGION_MAP: Lazy<Mutex<HashMap<String, &'static str>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
-
-// by default the minimum aws session expiry is 1hr, so we use that. Technically we can require it
-// to have more expiry, at which point the following call will fail if the aws configured expiry <
-// required, but then users will have to go and update it etc etc, so we just use the default 1 hour
-// as of now
-const SESSION_DURATION_HR: u64 = 1;
 // we buffer and reset session by 1 min
 const EXPIRY_BUFFER_SEC: i64 = 60;
 
@@ -47,7 +36,7 @@ pub struct CredentialProvider {
     org_id: String,
     role_arn: String,
     external_id: String,
-    region: &'static str,
+    region: String,
     expiry: AtomicI64,
     cache: RwLock<Arc<AwsCredential>>,
 }
@@ -85,11 +74,11 @@ impl object_store::CredentialProvider for CredentialProvider {
                     "attempting to refresh credentials via sts for org {}",
                     self.org_id
                 );
-                let (expiry, credentials) = get_sts_credentials(
-                    &self.org_id,
-                    self.region,
-                    &self.external_id,
+                let session = aws::assume_role(
+                    &self.region,
                     &self.role_arn,
+                    Some(&self.external_id),
+                    &session_name(&self.org_id),
                 )
                 .await
                 .map_err(|e| {
@@ -102,12 +91,8 @@ impl object_store::CredentialProvider for CredentialProvider {
                         source: Box::new(std::io::Error::other(e)),
                     }
                 })?;
-                *lock = Arc::new(AwsCredential {
-                    key_id: credentials.access_key_id().to_string(),
-                    secret_key: credentials.secret_access_key().to_string(),
-                    token: credentials.session_token().map(|v| v.to_string()),
-                });
-                self.expiry.store(expiry, Ordering::Relaxed);
+                *lock = Arc::new(session_credential(&session));
+                self.expiry.store(session.expiry, Ordering::Relaxed);
                 log::info!(
                     "successfully updated credentials via sts for org {}",
                     self.org_id
@@ -134,41 +119,6 @@ impl object_store::CredentialProvider for CredentialProvider {
     }
 }
 
-// function to do assume role with sts and get temporary credentials and expiry
-async fn get_sts_credentials(
-    org_id: &str,
-    region: &'static str,
-    external_id: &str,
-    role_arn: &str,
-) -> Result<(i64, Credentials), anyhow::Error> {
-    let cfg = aws_config::load_defaults(BehaviorVersion::latest()).await;
-
-    // FOR SOME REASON, the region must be 'static string. hence we take region as static string,
-    // and have to do the mess with STATIC_REGION_MAP etc.
-    let provider = aws_config::sts::AssumeRoleProvider::builder(role_arn)
-        .session_name(format!("openobserve-cloud-{org_id}"))
-        .session_length(std::time::Duration::from_hours(SESSION_DURATION_HR))
-        .configure(&cfg)
-        .external_id(external_id)
-        .region(Region::from_static(region))
-        .build()
-        .await;
-
-    let creds = provider.provide_credentials().await?;
-
-    // Not entirely sure why this returns systemtime instead of a timestamp,
-    // but we have to convert it nonetheless. if it is present, we convert it to
-    // TS using the epoch. If not present, we default to now+1hr as we requested for 1hr
-    let expiry = if let Some(time) = creds.expiry()
-        && let Ok(v) = time.duration_since(UNIX_EPOCH)
-    {
-        v.as_secs() as i64
-    } else {
-        chrono::Utc::now().timestamp() + (60 * 60)
-    };
-    Ok((expiry, creds))
-}
-
 pub async fn get_aws_from_role(org_id: &str, config: AwsRoleArn) -> object_store::Result<AmazonS3> {
     let opts = object_store::ClientOptions::default()
         .with_connect_timeout(std::time::Duration::from_secs(30))
@@ -183,42 +133,25 @@ pub async fn get_aws_from_role(org_id: &str, config: AwsRoleArn) -> object_store
         backoff: object_store::BackoffConfig::default(),
     };
 
-    // because we must provide the region as 'static string, and we will get region always as
-    // non-static we have to make it static. So we need to leak it via box. However, to make
-    // sure we don't keep leaking memory here STATIC_REGION_MAP is used, where at first use, we
-    // leak and store the 'static pointer in map, and for rest of the uses, we just use the same
-    // 'static pointer because the section is very short and not on hot path, we don't expect a
-    // lot of contention
-    let mut wlock = STATIC_REGION_MAP.lock().await;
-    let region = if let Some(v) = wlock.get(&config.region) {
-        *v
-    } else {
-        let r: &'static str = Box::leak(Box::new(config.region.clone()));
-        wlock.insert(config.region.clone(), r);
-        r
-    };
-    drop(wlock);
-
-    let (exp, creds) = get_sts_credentials(org_id, region, &config.external_id, &config.role_arn)
-        .await
-        .map_err(|e| object_store::Error::Generic {
-            store: "aws_from_role",
-            source: Box::new(std::io::Error::other(e)),
-        })?;
-
-    let creds = AwsCredential {
-        key_id: creds.access_key_id().to_string(),
-        secret_key: creds.secret_access_key().to_string(),
-        token: creds.session_token().map(|v| v.to_string()),
-    };
+    let session = aws::assume_role(
+        &config.region,
+        &config.role_arn,
+        Some(&config.external_id),
+        &session_name(org_id),
+    )
+    .await
+    .map_err(|e| object_store::Error::Generic {
+        store: "aws_from_role",
+        source: Box::new(std::io::Error::other(e)),
+    })?;
 
     let credential_provider = CredentialProvider {
         org_id: org_id.to_string(),
         role_arn: config.role_arn,
         external_id: config.external_id,
-        region,
-        expiry: AtomicI64::new(exp),
-        cache: RwLock::new(Arc::new(creds)),
+        region: config.region.clone(),
+        expiry: AtomicI64::new(session.expiry),
+        cache: RwLock::new(Arc::new(session_credential(&session))),
     };
 
     let builder = AmazonS3Builder::new()
@@ -229,4 +162,77 @@ pub async fn get_aws_from_role(org_id: &str, config: AwsRoleArn) -> object_store
         .with_retry(retry_config);
 
     builder.build()
+}
+
+fn session_name(org_id: &str) -> String {
+    format!("openobserve-cloud-{org_id}")
+}
+
+fn session_credential(session: &AssumedRole) -> AwsCredential {
+    AwsCredential {
+        key_id: session.access_key_id.clone(),
+        secret_key: session.secret_access_key.to_string(),
+        token: Some(session.session_token.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use infra::cloud_auth::fake_sts::{self, FakeSts};
+    use object_store::CredentialProvider as _;
+
+    use super::*;
+
+    const ROLE: &str = "arn:aws:iam::210987654321:role/byob";
+
+    #[tokio::test]
+    async fn byob_assumes_its_role_through_the_shared_helper_with_its_external_id() {
+        let sts = FakeSts::start().await;
+        sts.trust(ROLE, Some("customer-typed-id"));
+        // The node identity is the default chain, so the fake stands in through the env it reads.
+        unsafe {
+            std::env::set_var("AWS_ACCESS_KEY_ID", "AKIANODE");
+            std::env::set_var("AWS_SECRET_ACCESS_KEY", "node-secret");
+            std::env::set_var("AWS_ENDPOINT_URL", &sts.url);
+            std::env::set_var("AWS_EC2_METADATA_DISABLED", "true");
+        }
+        let config = AwsRoleArn {
+            bucket_name: "bucket".into(),
+            region: "eu-west-1".into(),
+            role_arn: ROLE.into(),
+            external_id: "customer-typed-id".into(),
+        };
+        get_aws_from_role("acme", config).await.unwrap();
+
+        let provider = CredentialProvider {
+            org_id: "acme".into(),
+            role_arn: ROLE.into(),
+            external_id: "customer-typed-id".into(),
+            region: "eu-west-1".into(),
+            expiry: AtomicI64::new(0),
+            cache: RwLock::new(Arc::new(AwsCredential {
+                key_id: "stale".into(),
+                secret_key: "stale".into(),
+                token: None,
+            })),
+        };
+        let refreshed = provider.get_credential().await.unwrap();
+        assert_eq!(refreshed.key_id, fake_sts::SESSION_KEY_ID);
+        assert_eq!(refreshed.token.as_deref(), Some(fake_sts::SESSION_TOKEN));
+        assert_eq!(
+            provider.expiry.load(Ordering::Relaxed),
+            fake_sts::SESSION_EXPIRY
+        );
+
+        let sent = sts.requests();
+        assert_eq!(sent.len(), 2);
+        for request in sent {
+            assert!(request.authorization.contains("Credential=AKIANODE/"));
+            assert_eq!(request.form["Action"], "AssumeRole");
+            assert_eq!(request.form["RoleArn"], ROLE);
+            assert_eq!(request.form["ExternalId"], "customer-typed-id");
+            assert_eq!(request.form["RoleSessionName"], "openobserve-cloud-acme");
+            assert_eq!(request.form["DurationSeconds"], "3600");
+        }
+    }
 }

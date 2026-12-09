@@ -45,6 +45,8 @@ const props = withDefaults(
     now?: number;
     /** date-fns pattern for a shorter "absolute" display; the full datetime then shows on hover. */
     format?: string;
+    /** Builds the hover text from the full datetime, e.g. to add who made the change. */
+    tooltipText?: (absolute: string) => I18nText;
   }>(),
   { unit: "auto", mode: "relative", emptyLabel: raw("—"), relativeCutoffDays: 30 },
 );
@@ -178,7 +180,7 @@ const showAbsoluteTooltip = computed(
   <template v-else>
     <span class="whitespace-nowrap tabular-nums">{{ display }}</span>
     <OTooltip v-if="showAbsoluteTooltip">
-      <template #content>{{ absolute }}</template>
+      <template #content>{{ tooltipText ? tooltipText(absolute ?? "") : absolute }}</template>
     </OTooltip>
   </template>
 </template>

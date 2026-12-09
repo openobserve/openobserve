@@ -576,7 +576,15 @@ describe("useManagementRoutes", () => {
 
     it("should have exactly 27 children routes when enterprise is enabled", () => {
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(28); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise (incl. passwordPolicy, announcements + editor, telephonySettings, aiMemory)
+      expect(routes[0].children).toHaveLength(29); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 16 enterprise (incl. passwordPolicy, announcements + editor, secrets, telephonySettings, aiMemory)
+    });
+
+    it("should have the secrets route only when enterprise", () => {
+      const names = useManagementRoutes()[0].children.map((child: any) => child.name);
+      expect(names).toContain("secrets");
+      config.isEnterprise = "false";
+      const ossNames = useManagementRoutes()[0].children.map((child: any) => child.name);
+      expect(ossNames).not.toContain("secrets");
     });
 
     it("should have the announcement banner list and editor routes when enterprise", () => {
@@ -680,7 +688,7 @@ describe("useManagementRoutes", () => {
 
     it("should have exactly 30 children routes when both enterprise and cloud are enabled", () => {
       const routes = useManagementRoutes();
-      expect(routes[0].children).toHaveLength(31); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 15 enterprise (incl. passwordPolicy, announcements + editor, telephonySettings, aiMemory) + 3 cloud
+      expect(routes[0].children).toHaveLength(32); // 8 base (incl. the old assistant-settings redirect, alert_sources, llm_providers, gen_ai_agent_mapping redirects) + syntheticsLocations + modelPricing (+ editor, gaps) + slack + 16 enterprise (incl. passwordPolicy, announcements + editor, secrets, telephonySettings, aiMemory) + 3 cloud
     });
 
     it("should have all enterprise routes when both are enabled", () => {

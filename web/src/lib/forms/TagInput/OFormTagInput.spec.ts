@@ -1,15 +1,20 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { h } from "vue";
+import { z } from "zod";
 import i18n from "@/locales";
 import OForm from "../Form/OForm.vue";
 import OFormTagInput from "./OFormTagInput.vue";
 
-const mountField = (props: Record<string, unknown>, value: string[] = []) =>
+const mountField = (
+  props: Record<string, unknown>,
+  value: string[] = [],
+  formProps: Record<string, unknown> = {},
+) =>
   mount(OForm, {
-    props: { defaultValues: { roles: value } },
+    props: { defaultValues: { roles: value }, ...formProps },
     slots: { default: () => h(OFormTagInput, { name: "roles", ...props }) },
     global: { plugins: [i18n] },
   });
@@ -44,5 +49,19 @@ describe("OFormTagInput", () => {
     wrapper = mountField({ placeholder: "Add a tag" });
     expect(wrapper.find("[data-test='form-tag-input-label']").exists()).toBe(false);
     expect(wrapper.find("[data-test='tag-input-label']").exists()).toBe(false);
+  });
+
+  it("draws the error border with the schema error after submit", async () => {
+    wrapper = mountField({ label: "Hosts" }, [], {
+      schema: z.object({ roles: z.array(z.string()).min(1, "Add a host") }),
+    });
+    const box = wrapper.find("[data-test='tag-input-wrapper']");
+    expect(box.classes()).not.toContain("border-input-border-error");
+    await (
+      wrapper.vm as unknown as { form: { handleSubmit: () => Promise<unknown> } }
+    ).form.handleSubmit();
+    await flushPromises();
+    expect(wrapper.text()).toContain("Add a host");
+    expect(box.classes()).toContain("border-input-border-error");
   });
 });

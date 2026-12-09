@@ -69,7 +69,7 @@ pub async fn insert<C: ConnectionTrait>(conn: &C, row: Model) -> Result<(), DbEr
 }
 
 /// Writes the mutable fields of the row with this `(org_id, id)`; false when there is none.
-/// Name, provider, creator and creation time are immutable and never written.
+/// Name, provider, external id, creator and creation time are immutable and never written.
 pub async fn update<C: ConnectionTrait>(conn: &C, row: Model) -> Result<bool, DbErr> {
     let active = ActiveModel {
         id: NotSet,
@@ -79,6 +79,7 @@ pub async fn update<C: ConnectionTrait>(conn: &C, row: Model) -> Result<bool, Db
         auth_mode: Set(row.auth_mode),
         config: Set(row.config),
         ciphertext: Set(row.ciphertext),
+        external_id: NotSet,
         created_by: NotSet,
         updated_by: Set(row.updated_by),
         created_at: NotSet,
@@ -150,6 +151,7 @@ mod tests {
             auth_mode: AUTH_STATIC.to_string(),
             config: r#"{"region":"us-east-1"}"#.to_string(),
             ciphertext: format!("sealed-{id}").into(),
+            external_id: String::new(),
             created_by: "a@example.com".to_string(),
             updated_by: "a@example.com".to_string(),
             created_at: 1,
@@ -191,7 +193,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_are_unique_per_org_and_provider_is_immutable() {
+    async fn names_are_unique_per_org_and_provider_and_external_id_are_immutable() {
         let db = db().await;
         insert(&db, row("o1", "b1", "prod")).await.unwrap();
         let taken = insert(&db, row("o1", "b9", "prod")).await.unwrap_err();
@@ -200,11 +202,16 @@ mod tests {
         let mut edited = row("o1", "b1", "renamed");
         edited.provider = "gcp".to_string();
         edited.config = "{}".to_string();
+        edited.external_id = "changed".to_string();
         assert!(update(&db, edited).await.unwrap());
         let stored = get(&db, "o1", "b1").await.unwrap().unwrap();
         assert_eq!(
-            (stored.name.as_str(), stored.provider.as_str()),
-            ("prod", "aws")
+            (
+                stored.name.as_str(),
+                stored.provider.as_str(),
+                stored.external_id.as_str()
+            ),
+            ("prod", "aws", "")
         );
         assert_eq!(stored.config, "{}");
     }

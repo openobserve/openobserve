@@ -57,6 +57,7 @@ const props = withDefaults(defineProps<DrawerProps>(), {
   width: undefined,
   seamless: false,
   primaryButtonDataTest: "o-drawer-primary-btn",
+  neutralButtonDataTest: "o-drawer-neutral-btn",
   primaryButtonVariant: "primary",
   secondaryButtonVariant: "outline",
   neutralButtonVariant: "ghost",
@@ -720,7 +721,7 @@ watch(shown, (open) => {
             <div>
               <OButton
                 v-if="neutralButtonLabel"
-                data-test="o-drawer-neutral-btn"
+                :data-test="neutralButtonDataTest"
                 :variant="neutralButtonVariant"
                 size="sm-action"
                 :disabled="neutralEffectivelyDisabled"

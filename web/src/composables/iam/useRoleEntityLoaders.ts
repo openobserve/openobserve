@@ -17,6 +17,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import type { Resource, Entity } from "@/ts/interfaces";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { aiToolsetsQuery } from "@/services/ai_toolsets.queries";
+import { secretsListQuery } from "@/services/secrets.queries";
 import { templatesQuery } from "@/services/alert_templates.queries";
 import pipelineService from "@/services/pipelines";
 import alertService from "@/services/alerts";
@@ -160,6 +161,7 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
       logs_unredacted: getLogsUnredactedStreams,
       logs_cache: getLogsCacheStreams,
       ai_toolsets: getAiToolsets,
+      secrets: getSecrets,
     };
 
     // The loaders push, so two overlapping opens of one row would list every entity twice.
@@ -441,6 +443,16 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     const { toolsets } = await queryClient.fetchQuery(aiToolsetsQuery(org));
     const list = toolsets.map((ts: { id: string; name: string }) => ({ id: ts.id, name: ts.name }));
     updateResourceEntities("ai_toolsets", ["id"], list, false, "name");
+    return true;
+  };
+  // The grant object is `secrets:<id>`; the name is only the label.
+  const getSecrets = async () => {
+    const org = store.state.selectedOrganization.identifier;
+    const list = (await queryClient.fetchQuery(secretsListQuery(org))).map((s) => ({
+      id: s.id,
+      name: s.name,
+    }));
+    updateResourceEntities("secrets", ["id"], list, false, "name");
     return true;
   };
   const _getGroups = async () => {
@@ -850,6 +862,7 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     getWorkflows,
     getFleets,
     getAiToolsets,
+    getSecrets,
     _getGroups,
     _getRoles,
     getFunctions,

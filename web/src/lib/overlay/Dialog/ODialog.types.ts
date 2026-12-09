@@ -86,6 +86,8 @@ export interface DialogProps {
   primaryButtonDataTest?: string;
   /** Label for the secondary action button (right of neutral, left of primary). Omit to hide. */
   secondaryButtonLabel?: I18nText;
+  /** data-test for the secondary button. @default "o-dialog-secondary-btn" */
+  secondaryButtonDataTest?: string;
   /** Label for the neutral action button (left side). Omit to hide. */
   neutralButtonLabel?: I18nText;
 

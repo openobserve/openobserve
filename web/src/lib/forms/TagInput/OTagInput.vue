@@ -18,8 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div data-test="tag-input-container" class="h-full w-full" v-bind="wrapperAttrs">
     <div
       data-test="tag-input-wrapper"
-      class="group border-card-glass-border rounded-default bg-card-glass-bg focus-within:border-theme-accent relative flex h-full min-h-14 w-full max-w-full flex-col overflow-hidden border px-1.25 py-0 transition-colors duration-300"
-      :class="disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'"
+      class="group rounded-default bg-card-glass-bg relative flex h-full min-h-14 w-full max-w-full flex-col overflow-hidden border px-1.25 py-0 transition-colors duration-300"
+      :class="[
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text',
+        error
+          ? 'border-input-border-error'
+          : 'border-card-glass-border focus-within:border-theme-accent',
+      ]"
     >
       <label
         v-if="label"
@@ -104,6 +109,8 @@ interface Props {
   /** Case-insensitive substring — tags containing it get a highlight ring (search-match affordance). */
   highlightQuery?: string;
   disabled?: boolean;
+  /** Draws the error border; the message is rendered by the caller. */
+  error?: boolean;
 }
 
 // No `placeholder` default: `t()` in `withDefaults` would freeze the locale at
@@ -142,23 +149,16 @@ const addTag = () => {
 };
 
 const handleInput = () => {
-  // Check if the input contains a comma
-  if (inputValue.value.includes(",")) {
-    // Split by comma and process each value
-    const values = inputValue.value.split(",");
-
-    // Process all complete values (all but the last one)
-    for (let i = 0; i < values.length - 1; i++) {
-      const trimmedValue = values[i].trim();
-      if (trimmedValue && !props.modelValue.includes(trimmedValue)) {
-        const newTags = [...props.modelValue, trimmedValue];
-        emit("update:modelValue", newTags);
-      }
-    }
-
-    // Keep the last value (after the last comma) in the input
-    inputValue.value = values[values.length - 1];
+  if (!inputValue.value.includes(",")) return;
+  const values = inputValue.value.split(",");
+  // One emit for the whole paste: the parent's modelValue does not update between emits.
+  const next = [...props.modelValue];
+  for (const value of values.slice(0, -1)) {
+    const trimmed = value.trim();
+    if (trimmed && !next.includes(trimmed)) next.push(trimmed);
   }
+  if (next.length !== props.modelValue.length) emit("update:modelValue", next);
+  inputValue.value = values[values.length - 1];
 };
 
 const removeTag = (index: number) => {
