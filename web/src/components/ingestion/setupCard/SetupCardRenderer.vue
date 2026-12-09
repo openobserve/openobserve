@@ -1143,7 +1143,10 @@ function fireConfetti() {
                   @copy="(payload: CodeBlockCopyPayload) => onStepCopy(step, i, payload)"
                   @token-click="openTokenPicker?.()"
                 >
-                  <template v-if="displayCode(step)?.downloadEnv && tokenState === 'ready'" #actions>
+                  <template
+                    v-if="displayCode(step)?.downloadEnv && tokenState === 'ready'"
+                    #actions
+                  >
                     <OButton
                       data-test="ai-code-env-btn"
                       variant="ghost"
