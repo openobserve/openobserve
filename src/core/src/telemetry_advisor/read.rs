@@ -355,9 +355,6 @@ pub enum ReadError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
-    /// The deployment's sampling budget is spent for now.
-    #[error("{0}")]
-    Busy(String),
     #[cfg(feature = "enterprise")]
     #[error(transparent)]
     Authz(#[from] crate::authz::list::AuthzUnavailable),

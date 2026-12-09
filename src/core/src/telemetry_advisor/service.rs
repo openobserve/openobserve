@@ -39,9 +39,7 @@ use infra::{
         entity::advisor_ignores::Model as Ignore,
     },
 };
-use o2_enterprise::enterprise::telemetry_advisor::{
-    RunContext, SampleBounds, analyse_stream, last_sample_at, sample_budget_has_room,
-};
+use o2_enterprise::enterprise::telemetry_advisor::{RunContext, analyse_stream, last_sample_at};
 use serde_json::Value;
 
 use super::{
@@ -256,7 +254,7 @@ pub async fn value_fields_of(
 }
 
 /// Read access is enough: a sample changes nothing on the stream, and its cost is bounded by the
-/// hourly refusal and the deployment's read budget.
+/// hourly refusal and the node's sampling concurrency.
 pub async fn analyse(
     org: &str,
     user: &str,
@@ -289,11 +287,6 @@ pub async fn analyse(
             "this stream was sampled less than an hour ago (at {at}); analyse again an hour after that"
         )));
     }
-    if !sample_budget_has_room(&SampleBounds::from_config()) {
-        return Err(ReadError::Busy(
-            "the sampling budget for this hour is spent; try again later".to_string(),
-        ));
-    }
     let key = (org.to_string(), stream_type, stream.to_string());
     let started = ANALYSING
         .lock()
@@ -313,13 +306,10 @@ pub async fn analyse(
         let (org, stream_type, stream) = &key;
         let stream_key = (*stream_type, stream.clone());
         match analyse_stream(org, &context, stream_key, &port).await {
-            Ok(Some(result)) if result.sample.files_sampled == 0 => log::info!(
+            Ok(result) if result.sample.files_sampled == 0 => log::info!(
                 "[telemetry_advisor] org={org} analyse of {stream_type}/{stream}: no files in the last 7 days"
             ),
-            Ok(Some(_)) => {}
-            Ok(None) => log::warn!(
-                "[telemetry_advisor] org={org} analyse of {stream_type}/{stream} did not fit the read budget"
-            ),
+            Ok(_) => {}
             Err(e) => log::error!(
                 "[telemetry_advisor] org={org} analyse of {stream_type}/{stream} failed: {e}"
             ),

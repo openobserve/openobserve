@@ -470,7 +470,7 @@ pub async fn list_advisor_value_fields(
     tag = "Telemetry Advisor",
     operation_id = "AnalyseTelemetryAdvisorStream",
     summary = "Sample one stream now",
-    description = "Starts the same sample the scheduled run takes, for one logs or metrics stream: 28 files of the last 7 days, their footers and 1,000 rows of each. It computes no query history. Refused within an hour of the stream's last sample, while it is already running, or while the deployment's hourly read budget is spent. Needs read access to the stream, not update access.",
+    description = "Starts the same sample the scheduled run takes, for one logs or metrics stream: 28 files of the last 7 days, their footers and 1,000 rows of each. It computes no query history. Refused within an hour of the stream's last sample or while it is already running; it waits for one of the node's sampling slots. Needs read access to the stream, not update access.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -483,7 +483,6 @@ pub async fn list_advisor_value_fields(
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
         (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 409, description = "Sampled less than an hour ago, or being sampled now", content_type = "application/json", body = Object),
-        (status = 429, description = "The deployment's hourly read budget is spent", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false})),
@@ -682,7 +681,6 @@ fn read_error(error: ReadError) -> Response {
         ReadError::Invalid(_) => 400,
         ReadError::NotFound(_) => 404,
         ReadError::Conflict(_) => 409,
-        ReadError::Busy(_) => 429,
         ReadError::Other(_) => 500,
     };
     if status >= 500 {

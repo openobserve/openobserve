@@ -344,6 +344,11 @@ pub fn stored_row<B: Serialize>(
     row
 }
 
+/// The Advisor lane's workers and the streams one node samples at once: a quarter of the CPUs.
+pub fn advisor_concurrency(cpu_num: usize) -> usize {
+    (cpu_num / 4).max(2)
+}
+
 pub fn is_advisor_stream(stream_name: &str) -> bool {
     STREAMS.contains(&stream_name)
 }
@@ -469,6 +474,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn advisor_concurrency_is_a_quarter_of_the_cpus_and_at_least_two() {
+        assert_eq!(advisor_concurrency(18), 4);
+        assert_eq!(advisor_concurrency(4), 2);
+        assert_eq!(advisor_concurrency(1), 2);
+        assert_eq!(advisor_concurrency(64), 16);
     }
 
     #[test]
