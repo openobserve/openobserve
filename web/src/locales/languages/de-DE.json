@@ -38909,8 +38909,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Fragen",
         "inputName": "{product} fragen",
-        "recentThreads": "Letzte Chats",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen",
         "askInWindow": "In einem schwebenden Fenster fragen"
       },
@@ -38976,7 +38974,6 @@
           "2": "Welche Metriken melden keine Werte mehr?",
           "1Generic": "Schreibe PromQL für die p95-Latenz"
         },
-        "recent": "\"{title}\" fortsetzen",
         "regex": {
           "1": "Schreibe ein Muster, das E-Mail-Adressen maskiert",
           "2": "Teste dieses Muster an aktuellen Zeilen aus `{stream}`",

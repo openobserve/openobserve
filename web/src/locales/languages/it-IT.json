@@ -38909,8 +38909,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Chiedi",
         "inputName": "Chiedi a {product}",
-        "recentThreads": "Chat recenti",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere",
         "askInWindow": "Chiedi in una finestra flottante"
       },
@@ -38976,7 +38974,6 @@
           "2": "Quali metriche hanno smesso di riportare dati?",
           "1Generic": "Scrivi PromQL per la latenza p95"
         },
-        "recent": "Continua \"{title}\"",
         "regex": {
           "1": "Scrivi un pattern che oscura gli indirizzi email",
           "2": "Verifica questo pattern sulle righe recenti di `{stream}`",

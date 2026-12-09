@@ -38909,8 +38909,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Vraag",
         "inputName": "Vraag {product}",
-        "recentThreads": "Recente chats",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen",
         "askInWindow": "Vragen in een zwevend venster"
       },
@@ -38976,7 +38974,6 @@
           "2": "Welke metrieken rapporteren niet meer?",
           "1Generic": "Schrijf PromQL voor p95-latentie"
         },
-        "recent": "Ga verder met \"{title}\"",
         "regex": {
           "1": "Schrijf een patroon dat e-mailadressen maskeert",
           "2": "Test dit patroon op recente rijen uit `{stream}`",

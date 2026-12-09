@@ -38909,8 +38909,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
-        "recentThreads": "Son sohbetler",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
         "askInWindow": "Yüzen pencerede sor"
       },
@@ -38976,7 +38974,6 @@
           "2": "Hangi metrikler raporlamayı durdurdu?",
           "1Generic": "p95 gecikmesi için PromQL yaz"
         },
-        "recent": "\"{title}\" konuşmasını sürdür",
         "regex": {
           "1": "E-posta adreslerini gizleyen bir desen yaz",
           "2": "Bu deseni son `{stream}` satırları üzerinde test et",

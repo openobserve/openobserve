@@ -38909,8 +38909,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "질문하기",
         "inputName": "{product}에 질문하기",
-        "recentThreads": "최근 채팅",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요",
         "askInWindow": "플로팅 창에서 질문하기"
       },
@@ -38976,7 +38974,6 @@
           "2": "어떤 메트릭이 보고를 중단했나요?",
           "1Generic": "p95 지연 시간에 대한 PromQL을 작성해 주세요"
         },
-        "recent": "\"{title}\" 계속하기",
         "regex": {
           "1": "이메일 주소를 마스킹하는 패턴을 작성해 주세요",
           "2": "최근 `{stream}` 행에 대해 이 패턴을 테스트해 주세요",

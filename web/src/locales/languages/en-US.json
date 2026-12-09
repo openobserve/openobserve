@@ -38911,8 +38911,6 @@
         "fixedOff": "{agent}: {reason}",
         "ask": "Ask",
         "inputName": "Ask {product}",
-        "recentThreads": "Recent chats",
-        "recentChatName": "{title}, {detail}",
         "askEmpty": "Type a question or attach an image to ask",
         "askInWindow": "Ask in a floating window"
       },
@@ -38978,7 +38976,6 @@
           "2": "Which metrics stopped reporting?",
           "1Generic": "Write PromQL for p95 latency"
         },
-        "recent": "Continue \"{title}\"",
         "regex": {
           "1": "Write a pattern that redacts email addresses",
           "2": "Test this pattern against recent `{stream}` rows",
