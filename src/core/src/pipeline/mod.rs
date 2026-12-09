@@ -788,7 +788,7 @@ mod tests {
 
         let me = test_pipeline("me", PipelineKind::User);
         assert!(!source_taken_by_other(&me, &[]));
-        assert!(!source_taken_by_other(&me, &[me.clone()]));
+        assert!(!source_taken_by_other(&me, std::slice::from_ref(&me)));
         assert!(!source_taken_by_other(
             &me,
             &[test_pipeline("eval", PipelineKind::Evaluation)]
