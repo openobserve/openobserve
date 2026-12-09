@@ -37894,21 +37894,16 @@
       "unreadable": "Não foi possível mostrar as constatações."
     },
     "footer": {
-      "credits": "{count} crédito | {count} créditos",
-      "creditsCountedHint": "Os créditos são contabilizados quando um pedido é aceite.",
       "evaluated": "Avaliado {range}",
       "evaluatedMore": "Avaliado {range} e {count} outra janela | Avaliado {range} e {count} outras janelas",
-      "includedCredits": "{count} crédito incluído | {count} créditos incluídos",
       "notSaved": "não guardado",
       "notSavedHint": "Esta resposta foi dada, mas não foi possível guardá-la no histórico",
       "queries": "{count} consulta | {count} consultas",
-      "refunded": "0 créditos · reembolsados",
       "rerun": "Executar novamente agora",
       "rerunFor": "Executar novamente para {range}",
       "theLastDays": "o último {n} dia | os últimos {n} dias",
       "theLastHours": "as últimas {n} h",
       "theLastMinutes": "os últimos {n} min",
-      "tokens": "{tokens} tokens · {count} chamada ao modelo | {tokens} tokens · {count} chamadas ao modelo",
       "tryWider": "Experimente os últimos {duration}"
     },
     "fork": {

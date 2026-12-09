@@ -37894,21 +37894,16 @@
       "unreadable": "Erkenntnisse konnten nicht angezeigt werden."
     },
     "footer": {
-      "credits": "{count} Credit | {count} Credits",
-      "creditsCountedHint": "Credits werden gezählt, sobald eine Anfrage angenommen wird.",
       "evaluated": "Ausgewertet {range}",
       "evaluatedMore": "Ausgewertet {range} und {count} weiteres Zeitfenster | Ausgewertet {range} und {count} weitere Zeitfenster",
-      "includedCredits": "{count} enthaltener Credit | {count} enthaltene Credits",
       "notSaved": "nicht gespeichert",
       "notSavedHint": "Diese Antwort wurde gegeben, konnte aber nicht im Verlauf gespeichert werden",
       "queries": "{count} Abfrage | {count} Abfragen",
-      "refunded": "0 Credits · erstattet",
       "rerun": "Jetzt erneut ausführen",
       "rerunFor": "Für {range} erneut ausführen",
       "theLastDays": "der letzte {n} Tag | die letzten {n} Tage",
       "theLastHours": "die letzten {n} h",
       "theLastMinutes": "die letzten {n} min",
-      "tokens": "{tokens} Tokens · {count} Modellaufruf | {tokens} Tokens · {count} Modellaufrufe",
       "tryWider": "Die letzten {duration} versuchen"
     },
     "fork": {

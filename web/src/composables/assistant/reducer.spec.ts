@@ -1550,10 +1550,8 @@ describe("reduce: typed phases (live)", () => {
       live(),
     );
     expect(state.lastTraceId).toBe("tr1");
-    expect(state.extras).toMatchObject({
-      compacted: true,
-      usage: { input_tokens: 5, output_tokens: 2 },
-    });
+    expect(state.extras).toMatchObject({ compacted: true });
+    expect(state.extras).not.toHaveProperty("usage");
   });
 
   it("records the step and lifecycle frames without touching the transcript", () => {
@@ -1578,8 +1576,8 @@ describe("reduce: typed phases (live)", () => {
     expect(state.extras).toMatchObject({
       serverTurnId: "srv-1",
       traceId: "tr-0",
-      usage: { input_tokens: 9 },
     });
+    expect(state.extras).not.toHaveProperty("usage");
   });
 
   it("fails a denied tool step by policy, data level apart (B-02, A-01)", () => {
@@ -1805,7 +1803,6 @@ describe("reduce: evidence on the typed phases", () => {
     expect(blocksOf(state)[0].query).toMatchObject({ language: "promql", from: 1, to: 2 });
     expect(blocksOf(state)[2].footer).toEqual({
       traceId: "tr-1",
-      usage: { totalTokens: 10, llmCalls: 2 },
       contextUsed: ["stream"],
       persisted: false,
     });

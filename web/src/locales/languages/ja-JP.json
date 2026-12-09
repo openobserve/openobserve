@@ -37894,21 +37894,16 @@
       "unreadable": "調査結果を表示できませんでした。"
     },
     "footer": {
-      "credits": "{count} クレジット | {count} クレジット",
-      "creditsCountedHint": "クレジットはリクエストが受け付けられた時点で計上されます。",
       "evaluated": "評価済み: {range}",
       "evaluatedMore": "評価済み: {range} と他の {count} ウィンドウ | 評価済み: {range} と他の {count} ウィンドウ",
-      "includedCredits": "{count} クレジット込み | {count} クレジット込み",
       "notSaved": "未保存",
       "notSavedHint": "この回答は生成されましたが、履歴に保存できませんでした",
       "queries": "{count} クエリ | {count} クエリ",
-      "refunded": "0 クレジット · 返金済み",
       "rerun": "現時点で再実行",
       "rerunFor": "{range} で再実行",
       "theLastDays": "過去 {n} 日 | 過去 {n} 日",
       "theLastHours": "過去 {n} 時間",
       "theLastMinutes": "過去 {n} 分",
-      "tokens": "{tokens} トークン · {count} モデル呼び出し | {tokens} トークン · {count} モデル呼び出し",
       "tryWider": "過去 {duration} を試す"
     },
     "fork": {

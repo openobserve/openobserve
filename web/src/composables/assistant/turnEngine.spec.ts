@@ -538,7 +538,7 @@ describe("turnEngine: send", () => {
     h.end();
     await expect(run).resolves.toEqual({ state: "done", saved: "server" });
     const s = h.session();
-    expect(s.turnMeta).toMatchObject({ traceId: "tr-9", usage: { tokensIn: 10, tokensOut: 3 } });
+    expect(s.turnMeta).toMatchObject({ traceId: "tr-9" });
     expect(s.messages[1].contentBlocks?.[0]).toMatchObject({ call_id: "c1", stepState: "done" });
     expect(h.save).toHaveBeenCalledWith(h.current.sid);
     expect(vi.mocked(trackAssistant).mock.calls.map(([name]) => name)).toEqual([
@@ -551,7 +551,7 @@ describe("turnEngine: send", () => {
     expect(tracked("ai_turn_ended")[0][1]).toMatchObject({
       outcome: "done",
       tool_calls: 1,
-      tokens_in: 10,
+      tokens_in: null,
     });
   });
 

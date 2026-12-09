@@ -37894,21 +37894,16 @@
       "unreadable": "Không thể hiển thị phát hiện."
     },
     "footer": {
-      "credits": "{count} tín dụng | {count} tín dụng",
-      "creditsCountedHint": "Tín dụng được tính khi yêu cầu được chấp nhận.",
       "evaluated": "Đã đánh giá {range}",
       "evaluatedMore": "Đã đánh giá {range} và {count} cửa sổ khác | Đã đánh giá {range} và {count} cửa sổ khác",
-      "includedCredits": "{count} tín dụng được bao gồm | {count} tín dụng được bao gồm",
       "notSaved": "chưa lưu",
       "notSavedHint": "Câu trả lời này đã được đưa ra nhưng không thể lưu vào lịch sử",
       "queries": "{count} truy vấn | {count} truy vấn",
-      "refunded": "0 tín dụng · đã hoàn lại",
       "rerun": "Chạy lại ngay bây giờ",
       "rerunFor": "Chạy lại cho {range}",
       "theLastDays": "{n} ngày qua | {n} ngày qua",
       "theLastHours": "{n} giờ qua",
       "theLastMinutes": "{n} phút qua",
-      "tokens": "{tokens} token · {count} lần gọi mô hình | {tokens} token · {count} lần gọi mô hình",
       "tryWider": "Thử {duration} gần nhất"
     },
     "fork": {

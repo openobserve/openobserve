@@ -37894,21 +37894,16 @@
       "unreadable": "Bulgular gösterilemedi."
     },
     "footer": {
-      "credits": "{count} kredi | {count} kredi",
-      "creditsCountedHint": "Krediler, bir istek kabul edildiğinde sayılır.",
       "evaluated": "{range} değerlendirildi",
       "evaluatedMore": "{range} ve {count} diğer pencere değerlendirildi | {range} ve {count} diğer pencere değerlendirildi",
-      "includedCredits": "{count} kredi dahil | {count} kredi dahil",
       "notSaved": "kaydedilmedi",
       "notSavedHint": "Bu yanıt verildi ancak geçmişe kaydedilemedi",
       "queries": "{count} sorgu | {count} sorgu",
-      "refunded": "0 kredi · iade edildi",
       "rerun": "Şu an için yeniden çalıştır",
       "rerunFor": "{range} için yeniden çalıştır",
       "theLastDays": "son {n} gün | son {n} gün",
       "theLastHours": "son {n} sa",
       "theLastMinutes": "son {n} dk",
-      "tokens": "{tokens} token · {count} model çağrısı | {tokens} token · {count} model çağrısı",
       "tryWider": "Son {duration} aralığını deneyin"
     },
     "fork": {

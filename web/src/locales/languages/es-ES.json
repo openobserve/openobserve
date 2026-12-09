@@ -37894,21 +37894,16 @@
       "unreadable": "No se pudieron mostrar los hallazgos."
     },
     "footer": {
-      "credits": "{count} crédito | {count} créditos",
-      "creditsCountedHint": "Los créditos se cuentan cuando se acepta una solicitud.",
       "evaluated": "Evaluado {range}",
       "evaluatedMore": "Evaluado {range} y {count} ventana más | Evaluado {range} y {count} ventanas más",
-      "includedCredits": "{count} crédito incluido | {count} créditos incluidos",
       "notSaved": "no guardado",
       "notSavedHint": "Esta respuesta se dio, pero no se pudo guardar en el historial",
       "queries": "{count} consulta | {count} consultas",
-      "refunded": "0 créditos · reembolsados",
       "rerun": "Volver a ejecutar para ahora",
       "rerunFor": "Volver a ejecutar para {range}",
       "theLastDays": "el último {n} día | los últimos {n} días",
       "theLastHours": "las últimas {n} h",
       "theLastMinutes": "los últimos {n} min",
-      "tokens": "{tokens} tokens · {count} llamada al modelo | {tokens} tokens · {count} llamadas al modelo",
       "tryWider": "Prueba con los últimos {duration}"
     },
     "fork": {
