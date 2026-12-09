@@ -162,9 +162,9 @@ export const setIngestionSplunkTokenMutation = (org: string) =>
     },
   });
 
-export const rotateIngestionTokenMutation = (org: string) =>
+export const restoreIngestionTokenMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (name: string) => organizations.rotate_org_ingestion_token(org, name),
+    mutationFn: (name: string) => organizations.restore_org_ingestion_token(org, name),
     meta: {
       invalidates: [organizationKeys.ingestionTokens(org)],
       awaitInvalidation: true,

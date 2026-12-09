@@ -160,7 +160,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #cell-status="{ row }">
-            <OTag type="featureStatus" :value="row.enabled ? 'enabled' : 'disabled'" />
+            <span
+              v-if="row.deleted_at"
+              class="inline-flex items-center gap-1"
+              :data-test="`ingestion-token-${row.name}-deleted`"
+            >
+              <OTag variant="error-soft" size="sm" :label="t('ingestion.deletedTokenTag')" />
+              <OIcon name="info-outline" size="sm" class="text-text-secondary cursor-help" />
+              <OTooltip :content="t('ingestion.deletedTokenHint', { date: removalDate(row) })" />
+            </span>
+            <OTag v-else type="featureStatus" :value="row.enabled ? 'enabled' : 'disabled'" />
           </template>
 
           <template #cell-created_by="{ row }">
@@ -291,7 +300,7 @@ import { useQuery } from "@tanstack/vue-query";
 import {
   createIngestionTokenMutation,
   deleteIngestionTokenMutation,
-  rotateIngestionTokenMutation,
+  restoreIngestionTokenMutation,
   setIngestionSplunkTokenMutation,
   setIngestionTokenEnabledMutation,
 } from "@/services/organizations.queries";
@@ -314,6 +323,7 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormCheckbox from "@/lib/forms/Checkbox/OFormCheckbox.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import OCodeCell from "@/lib/core/Table/cells/OCodeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import {
@@ -336,6 +346,9 @@ import { forbiddenState } from "@/utils/featureGate";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 
+/** Days a deleted token can be restored; the server's `RESTORE_DAYS`. */
+const RESTORE_DAYS = 30;
+
 interface Token {
   name: string;
   token: string;
@@ -345,6 +358,7 @@ interface Token {
   created_by: string;
   created_at: number;
   splunk_token?: string | null;
+  deleted_at?: number | null;
 }
 
 export default defineComponent({
@@ -486,10 +500,9 @@ export default defineComponent({
       },
     ];
 
-    // The server refuses both on `default` and system tokens, and Rotate on any `_o2_` row:
-    // a user-made one never authenticates, so deleting it is the only fix.
-    const canDelete = (row: Token) => row.name !== "default" && !isSystemIngestionToken(row);
-    const canRotate = (row: Token) => canDelete(row) && !isReservedIngestionTokenName(row.name);
+    // The server refuses Delete on `default` and system tokens; a deleted token offers only Restore.
+    const canDelete = (row: Token) =>
+      !row.deleted_at && row.name !== "default" && !isSystemIngestionToken(row);
 
     const rowActions: OTableRowAction<Token>[] = [
       {
@@ -499,7 +512,7 @@ export default defineComponent({
         icon: (row) => (row.splunk_token ? "link-off" : "link"),
         tone: (row) => (row.splunk_token ? "destructive" : undefined),
         onSelect: (row) => setSplunkToken(row.name, !row.splunk_token),
-        visible: (row) => !isReservedIngestionTokenName(row.name),
+        visible: (row) => !row.deleted_at && !isReservedIngestionTokenName(row.name),
         disabled: () => loading.value,
         dataTest: (row) => `ingestion-token-${row.name}-splunk`,
       },
@@ -509,17 +522,18 @@ export default defineComponent({
         icon: (row) => (row.enabled ? "pause" : "play-arrow"),
         tone: (row) => (row.enabled ? "destructive" : "success"),
         onSelect: (row) => toggleEnabled(row.name, !row.enabled),
+        visible: (row) => !row.deleted_at,
         disabled: () => loading.value,
         dataTest: (row) => `ingestion-token-${row.name}-toggle`,
       },
       {
-        id: "rotate",
-        label: t("ingestion.rotateToken"),
-        icon: "refresh",
-        onSelect: (row) => rotateToken(row.name),
-        visible: canRotate,
+        id: "restore",
+        label: t("ingestion.restoreToken"),
+        icon: "undo",
+        onSelect: (row) => restoreToken(row.name),
+        visible: (row) => !!row.deleted_at,
         disabled: () => loading.value,
-        dataTest: (row) => `ingestion-token-${row.name}-rotate`,
+        dataTest: (row) => `ingestion-token-${row.name}-restore`,
       },
       {
         id: "delete",
@@ -567,8 +581,8 @@ export default defineComponent({
     const setIngestionSplunkToken = useMutation(() =>
       setIngestionSplunkTokenMutation(orgIdForWrites.value),
     );
-    const rotateIngestionToken = useMutation(() =>
-      rotateIngestionTokenMutation(orgIdForWrites.value),
+    const restoreIngestionToken = useMutation(() =>
+      restoreIngestionTokenMutation(orgIdForWrites.value),
     );
     const deleteIngestionToken = useMutation(() =>
       deleteIngestionTokenMutation(orgIdForWrites.value),
@@ -672,38 +686,36 @@ export default defineComponent({
       }
     };
 
-    const rotateToken = async (name: string) => {
-      const confirmed = await confirm({
-        title: t("ingestion.rotateTokenTitle"),
-        messageKeypath: "ingestion.rotateTokenMessage",
-        messageName: name,
-        confirmLabel: t("ingestion.rotateToken"),
-        cancelLabel: t("common.cancel"),
-      });
-      if (!confirmed) return;
+    const restoreToken = async (name: string) => {
       loading.value = true;
       try {
-        const res = await rotateIngestionToken.mutateAsync(name);
-        analytics.track("ingestion_token_rotated");
-        revealedToken.value = { name, token: res.data.data.token };
-        showRevealedDialog.value = true;
+        await restoreIngestionToken.mutateAsync(name);
+        analytics.track("ingestion_token_restored");
         await fetchTokens();
         store.dispatch("setOrgTokens", pickableIngestionTokens(tokens.value));
         toast({
           variant: "success",
-          message: t("ingestion.tokenRotatedSuccess"),
+          message: t("ingestion.tokenRestoredSuccess"),
           timeout: 3000,
         });
       } catch (e: any) {
         toast({
           variant: "error",
-          message: e.response?.data?.message || t("ingestion.tokenRotateError"),
+          message: e.response?.data?.message || t("ingestion.tokenRestoreError"),
           timeout: 5000,
         });
       } finally {
         loading.value = false;
       }
     };
+
+    // The server removes a deleted token for good 30 days after `deleted_at` (µs).
+    const removalDate = (row: Token) =>
+      timestampToTimezoneDate(
+        (row.deleted_at ?? 0) + RESTORE_DAYS * 86_400_000_000,
+        store.state.timezone || "UTC",
+        "MMM d, yyyy",
+      );
 
     const deleteToken = async (name: string) => {
       const confirmed = await confirm({
@@ -796,7 +808,8 @@ export default defineComponent({
       createTokenDefaults,
       toggleEnabled,
       setSplunkToken,
-      rotateToken,
+      restoreToken,
+      removalDate,
       deleteToken,
       hecUrl,
       copyToken,

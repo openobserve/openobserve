@@ -230,7 +230,7 @@ pub async fn enable_disable_ingestion_token(
     tag = "Organizations",
     operation_id = "DeleteOrgIngestionToken",
     summary = "Delete an org-level ingestion token",
-    description = "Deletes the specified named ingestion token. Its value and its Splunk HEC token stop working at once, and the name can be used again. The default token and the tokens OpenObserve features write with cannot be deleted. Requires Admin or Root role.",
+    description = "Deletes the specified named ingestion token. Its value and its Splunk HEC token stop working at once. It can be restored for 30 days, and its name stays taken until it is removed for good. The default token and the tokens OpenObserve features write with cannot be deleted. Requires Admin or Root role.",
     security(
         ("Authorization"= [])
     ),
@@ -262,22 +262,22 @@ pub async fn delete_ingestion_token(
     }
 
     match ingestion_tokens::delete_token(&org_id, &name).await {
-        Ok(()) => MetaHttpResponse::ok("Token deleted successfully"),
+        Ok(()) => MetaHttpResponse::ok("Token deleted. It can be restored for 30 days."),
         Err(e) => token_patch_error(e),
     }
 }
 
-/// Replace an org-level ingestion token's value.
+/// Restore a deleted org-level ingestion token.
 ///
-/// POST /{org_id}/ingestion-tokens/{name}/rotate
+/// POST /{org_id}/ingestion-tokens/{name}/restore
 #[utoipa::path(
     post,
-    path = "/{org_id}/ingestion-tokens/{name}/rotate",
+    path = "/{org_id}/ingestion-tokens/{name}/restore",
     context_path = "/api",
     tag = "Organizations",
-    operation_id = "RotateOrgIngestionToken",
-    summary = "Rotate an org-level ingestion token",
-    description = "Replaces the value of the specified named ingestion token and returns the new value. The name, description, enabled state and Splunk HEC token are kept. The default token, the tokens OpenObserve features write with, and a user-made `_o2_` token, which cannot authenticate, cannot be rotated. Requires Admin or Root role.",
+    operation_id = "RestoreOrgIngestionToken",
+    summary = "Restore a deleted org-level ingestion token",
+    description = "Restores a token deleted in the last 30 days. It is enabled again with its old value and Splunk HEC token, so clients using it work again with no change. Requires Admin or Root role.",
     security(
         ("Authorization"= [])
     ),
@@ -286,7 +286,7 @@ pub async fn delete_ingestion_token(
         ("name" = String, Path, description = "Token name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(OrgIngestionTokenResponse)),
+        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Bad Request", content_type = "application/json", body = ()),
         (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
         (status = 404, description = "Not Found", content_type = "application/json", body = ()),
@@ -296,7 +296,7 @@ pub async fn delete_ingestion_token(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn rotate_ingestion_token(
+pub async fn restore_ingestion_token(
     Headers(user_email): Headers<UserEmail>,
     Path((org_id, name)): Path<(String, String)>,
 ) -> Response {
@@ -308,8 +308,8 @@ pub async fn rotate_ingestion_token(
         return resp;
     }
 
-    match ingestion_tokens::rotate_token(&org_id, &name).await {
-        Ok(token) => MetaHttpResponse::json(OrgIngestionTokenResponse { data: token }),
+    match ingestion_tokens::restore_token(&org_id, &name).await {
+        Ok(()) => MetaHttpResponse::ok("Token restored"),
         Err(e) => token_patch_error(e),
     }
 }
@@ -399,9 +399,9 @@ mod tests {
         read(delete_ingestion_token(user(ROOT), path).await).await
     }
 
-    async fn rotate(org: &str, name: &str) -> (StatusCode, String) {
+    async fn restore(org: &str, name: &str) -> (StatusCode, String) {
         let path = Path((org.to_string(), name.to_string()));
-        read(rotate_ingestion_token(user(ROOT), path).await).await
+        read(restore_ingestion_token(user(ROOT), path).await).await
     }
 
     #[tokio::test]
@@ -417,57 +417,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_deleted_token_leaves_the_list_and_frees_its_name() {
+    async fn a_deleted_token_stays_listed_and_reserved_until_restored() {
         let org = new_org("demo-org-delete").await;
-        assert_eq!(create(&org, "ci-collector").await.0, StatusCode::OK);
-        let (status, body) = delete(&org, "ci-collector").await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+        let made = ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, true)
+            .await
+            .unwrap();
+        assert_eq!(delete(&org, "ci-collector").await.0, StatusCode::OK);
+        assert!(
+            find_enabled_token(&org, &made.token)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let listed = ingestion_tokens::list_tokens(&org).await.unwrap();
-        assert!(listed.iter().all(|t| t.name != "ci-collector"));
-        for (status, body) in [
-            delete(&org, "ci-collector").await,
-            rotate(&org, "ci-collector").await,
-        ] {
-            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        }
+        assert!(
+            listed
+                .iter()
+                .any(|t| t.name == "ci-collector" && t.deleted_at.is_some())
+        );
         let (status, body) = create(&org, "ci-collector").await;
+        assert!(
+            status == StatusCode::BAD_REQUEST && body.contains("Restore"),
+            "{body}"
+        );
+        let enable = ingestion_tokens::set_enabled_token(&org, "ci-collector", true).await;
+        assert!(enable.is_err_and(|e| e.to_string().contains("Restore")));
+        // A repeat announces the disable again, in case the first announcement was lost.
+        assert_eq!(delete(&org, "ci-collector").await.0, StatusCode::OK);
+
+        let (status, body) = restore(&org, "ci-collector").await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let row = find_enabled_token(&org, &made.token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.splunk_token, Some(made.splunk_token));
+        assert_eq!(
+            restore(&org, "ci-collector").await.0,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]
-    async fn a_deleted_token_and_its_splunk_token_leave_the_local_caches() {
-        let org = new_org("demo-org-evict").await;
-        let token = ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, true)
+    async fn the_purge_removes_only_a_token_deleted_before_the_cutoff() {
+        let org = new_org("demo-org-purge").await;
+        for name in ["gone", "restored"] {
+            ingestion_tokens::create_token(&org, name, "", ROOT, true)
+                .await
+                .unwrap();
+            assert_eq!(delete(&org, name).await.0, StatusCode::OK);
+        }
+        assert_eq!(restore(&org, "restored").await.0, StatusCode::OK);
+        let gone = get_by_name(&org, "gone").await.unwrap().unwrap();
+        let key = db::org_ingestion_tokens::cache_key(&org, &gone.token);
+        ORG_INGESTION_TOKENS.insert(key.clone(), gone.name);
+        let guid = gone.splunk_token.flatten().unwrap();
+        let deleted_at = gone.deleted_at.flatten().unwrap();
+
+        let listed = infra::table::org_ingestion_tokens::list_deleted_before(deleted_at + 1)
             .await
             .unwrap();
-        let key = db::org_ingestion_tokens::cache_key(&org, &token.token);
-        ORG_INGESTION_TOKENS.insert(key.clone(), token.name);
-        let guid = token.splunk_token.unwrap();
-        assert!(SPLUNK_HEC_TOKENS.contains_key(&guid));
-        assert_eq!(delete(&org, "ci-collector").await.0, StatusCode::OK);
+        assert!(listed.contains(&(org.clone(), "gone".to_string())));
+        assert!(!listed.contains(&(org.clone(), "restored".to_string())));
+        let purge = |name, cutoff| db::org_ingestion_tokens::purge_by_name(&org, name, cutoff);
+        assert!(!purge("gone", deleted_at).await.unwrap());
+        assert!(!purge("restored", i64::MAX).await.unwrap());
+        assert!(purge("gone", deleted_at + 1).await.unwrap());
+        assert!(get_by_name(&org, "gone").await.unwrap().is_none());
         assert!(!ORG_INGESTION_TOKENS.contains_key(&key));
         assert!(!SPLUNK_HEC_TOKENS.contains_key(&guid));
+        assert!(get_by_name(&org, "restored").await.unwrap().is_some());
     }
 
     #[tokio::test]
-    async fn rotating_replaces_the_value_and_keeps_the_splunk_token() {
-        let org = new_org("demo-org-rotate").await;
-        let before = ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, true)
-            .await
-            .unwrap();
-        let (status, body) = rotate(&org, "ci-collector").await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let rotated: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let new = rotated["data"]["token"].as_str().unwrap();
-        assert!(new.starts_with("o2oi_") && new != before.token, "{body}");
-        let old = find_enabled_token(&org, &before.token).await.unwrap();
-        assert!(old.is_none());
-        let row = find_enabled_token(&org, new).await.unwrap().unwrap();
-        assert_eq!(row.splunk_token, Some(before.splunk_token));
-    }
-
-    #[tokio::test]
-    async fn default_and_system_writer_tokens_cannot_be_deleted_or_rotated() {
+    async fn default_and_system_writer_tokens_cannot_be_deleted() {
         let org = new_org("demo-org-protected").await;
         ingestion_tokens::create_default_token(&org, WRITER_TOKEN_CREATOR)
             .await
@@ -481,23 +504,24 @@ mod tests {
                 .unwrap();
         }
         for name in ["default", "_o2_alert_calibration"] {
-            let before = get_by_name(&org, name).await.unwrap().map(|r| r.token);
-            for (status, body) in [delete(&org, name).await, rotate(&org, name).await] {
-                assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
-            }
-            let after = get_by_name(&org, name).await.unwrap().map(|r| r.token);
-            assert_eq!(after, before, "{name} changed");
+            let (status, body) = delete(&org, name).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+            let row = get_by_name(&org, name).await.unwrap().unwrap();
+            assert!(
+                row.enabled && row.deleted_at.flatten().is_none(),
+                "{name} changed"
+            );
         }
         // A user-made row under a writer's name never authenticates and keeps that feature from
-        // writing, so a new value is useless and only a delete helps.
-        let (status, body) = rotate(&org, "_o2_autoresolve").await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        // writing, so it can be deleted like any other token.
         let (status, body) = delete(&org, "_o2_autoresolve").await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let row = get_by_name(&org, "_o2_autoresolve").await.unwrap().unwrap();
+        assert!(row.deleted_at.flatten().is_some());
     }
 
     #[tokio::test]
-    async fn an_editor_cannot_delete_or_rotate_a_token() {
+    async fn an_editor_cannot_delete_or_restore_a_token() {
         let org = new_org("demo-org-editor").await;
         join(&org, EDITOR, UserRole::Editor);
         ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, false)
@@ -506,7 +530,7 @@ mod tests {
         let path = || Path((org.clone(), "ci-collector".to_string()));
         for (status, body) in [
             read(delete_ingestion_token(user(EDITOR), path()).await).await,
-            read(rotate_ingestion_token(user(EDITOR), path()).await).await,
+            read(restore_ingestion_token(user(EDITOR), path()).await).await,
         ] {
             assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         }

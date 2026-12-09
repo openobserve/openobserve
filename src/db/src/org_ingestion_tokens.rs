@@ -267,11 +267,15 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Delete one named token and evict it from the caches cluster-wide.
-pub async fn delete_by_name(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
-    let existing = org_ingestion_tokens::get_by_name_rw(org_id, name)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
+/// Permanently delete one token still deleted before `cutoff`, here and in the other regions;
+/// false when none is, e.g. one restored since it was listed.
+pub async fn purge_by_name(org_id: &str, name: &str, cutoff: i64) -> Result<bool, anyhow::Error> {
+    let Some(existing) = org_ingestion_tokens::get_by_name_rw(org_id, name).await? else {
+        return Ok(false);
+    };
+    if !existing.deleted_at.flatten().is_some_and(|at| at < cutoff) {
+        return Ok(false);
+    }
 
     // Evict cluster-wide while the row still exists, so a failed event leaves it for the retry.
     let key = event_key(org_id, &existing.token);
@@ -280,8 +284,10 @@ pub async fn delete_by_name(org_id: &str, name: &str) -> Result<(), anyhow::Erro
     super_cluster::org_ingestion_token_delete(&key).await?;
 
     let mut tokens = vec![(existing.token.clone(), existing.splunk_token.flatten())];
+    let removed = org_ingestion_tokens::purge_by_name(org_id, name, cutoff).await?;
+    let found = removed.is_some();
     // A rotation after the read leaves the row on a value no event has named yet.
-    if let Some((token, splunk_token)) = org_ingestion_tokens::delete_by_name(org_id, name).await?
+    if let Some((token, splunk_token)) = removed
         && token != existing.token
     {
         #[cfg(feature = "enterprise")]
@@ -295,7 +301,44 @@ pub async fn delete_by_name(org_id: &str, name: &str) -> Result<(), anyhow::Erro
     for (token, _) in &tokens {
         delete_from_db_coordinator(&event_key(org_id, token), false, true, None).await?;
     }
+    Ok(found)
+}
+
+/// Mark a token deleted and announce it as a disable; a repeat announces again, since other
+/// nodes' caches have no expiry and a lost announcement leaves the token usable there.
+pub async fn soft_delete(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
+    org_ingestion_tokens::soft_delete(org_id, name).await?;
+    let committed = committed_row(org_id, name).await?;
+    let key = event_key(org_id, &committed.token);
+    delete_from_db_coordinator(&key, false, true, None).await?;
+    #[cfg(feature = "enterprise")]
+    super_cluster::org_ingestion_token_put(&key, &committed).await?;
     Ok(())
+}
+
+/// Clear a token's deleted mark and announce it as an enable.
+pub async fn restore(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
+    org_ingestion_tokens::restore(org_id, name).await?;
+    let committed = committed_row(org_id, name).await?;
+    let key = event_key(org_id, &committed.token);
+    put_into_db_coordinator(&key, Bytes::new(), true, None).await?;
+    #[cfg(feature = "enterprise")]
+    super_cluster::org_ingestion_token_put(&key, &committed).await?;
+    Ok(())
+}
+
+/// Permanently delete the tokens deleted before `cutoff`; returns how many went. Safe on several
+/// nodes at once: a token already gone, or restored since the listing, is skipped.
+pub async fn purge_deleted(cutoff: i64) -> Result<usize, anyhow::Error> {
+    let mut purged = 0;
+    for (org_id, name) in org_ingestion_tokens::list_deleted_before(cutoff).await? {
+        match purge_by_name(&org_id, &name, cutoff).await {
+            Ok(true) => purged += 1,
+            Ok(false) => {}
+            Err(e) => log::error!("[INGESTION_TOKENS] could not purge {org_id}/{name}: {e}"),
+        }
+    }
+    Ok(purged)
 }
 
 /// Find an enabled token by org_id and token value.
@@ -554,6 +597,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             splunk_token: Some(guid.map(str::to_string)),
+            deleted_at: Some(None),
         }
     }
 

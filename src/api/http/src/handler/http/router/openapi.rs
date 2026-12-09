@@ -1185,7 +1185,7 @@ struct SlackSyntheticsRumPaths;
     openobserve_api_management::request::organization::ingestion_tokens::delete_ingestion_token,
     openobserve_api_management::request::organization::ingestion_tokens::enable_disable_ingestion_token,
     openobserve_api_management::request::organization::ingestion_tokens::list_ingestion_tokens,
-    openobserve_api_management::request::organization::ingestion_tokens::rotate_ingestion_token,
+    openobserve_api_management::request::organization::ingestion_tokens::restore_ingestion_token,
     openobserve_api_management::request::organization::org::block_org,
     openobserve_api_management::request::organization::org::cluster_info,
     openobserve_api_management::request::organization::org::list_org_cleanup_tasks,

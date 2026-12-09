@@ -292,7 +292,7 @@ describe("IngestionTokens — analytics", () => {
 const OTableRowsStub = {
   name: "OTable",
   props: ["data", "rowActions"],
-  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><slot name="cell-splunk_token" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
+  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><slot name="cell-splunk_token" :row="row" /><slot name="cell-status" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
 };
 
 function mountRows(rows: Record<string, unknown>[], table: unknown = OTableRowsStub) {
@@ -464,35 +464,40 @@ describe("IngestionTokens — system tokens", () => {
     wrapper.unmount();
   });
 
-  it("offers Rotate on a user token, Delete also on a user-made _o2_ row, neither on default or a system token", async () => {
+  it("offers Delete on user tokens and a user-made _o2_ row, and only Restore on a deleted one", async () => {
     const DEFAULT = { ...USER, name: "default", created_by: "system" };
-    const wrapper = mountRows([USER, DEFAULT, SYSTEM, LEGACY]);
+    const DELETED = { ...USER, name: "old-collector", enabled: false, deleted_at: 1 };
+    const wrapper = mountRows([USER, DEFAULT, SYSTEM, LEGACY, DELETED]);
     await flushPromises();
     for (const row of [USER, DEFAULT, SYSTEM, LEGACY]) {
-      expect(hasButton(wrapper, row.name, "rotate")).toBe(row === USER);
       expect(hasButton(wrapper, row.name, "delete")).toBe(row === USER || row === LEGACY);
+      expect(hasButton(wrapper, row.name, "restore")).toBe(false);
     }
+    expect(
+      ["restore", "delete", "toggle", "splunk"].map((kind) =>
+        hasButton(wrapper, DELETED.name, kind),
+      ),
+    ).toEqual([true, false, false, false]);
+    expect(
+      rowOf(wrapper, DELETED.name)
+        .find(`[data-test="ingestion-token-${DELETED.name}-deleted"]`)
+        .exists(),
+    ).toBe(true);
     wrapper.unmount();
   });
 
-  it("rotates after the confirmation and reveals only the new value", async () => {
-    vi.mocked(organizationsService.rotate_org_ingestion_token).mockResolvedValue({
-      data: { data: { ...USER, token: "o2oi_new", splunk_token: "7b3d9f2c-4a11-4e55" } },
+  it("restores a deleted token through the restore route", async () => {
+    vi.mocked(organizationsService.restore_org_ingestion_token).mockResolvedValue({
+      data: {},
     } as any);
-    const wrapper = mountRows([USER]);
+    const wrapper = mountRows([{ ...USER, enabled: false, deleted_at: 1 }]);
     await flushPromises();
-    const pending = (wrapper.vm as any).rotateToken(USER.name);
-    await flushPromises();
-    expect(organizationsService.rotate_org_ingestion_token).not.toHaveBeenCalled();
-    useConfirmDialog().handleConfirm();
-    await pending;
-    expect(organizationsService.rotate_org_ingestion_token).toHaveBeenCalledWith(
+    await (wrapper.vm as any).restoreToken(USER.name);
+    expect(organizationsService.restore_org_ingestion_token).toHaveBeenCalledWith(
       store.state.selectedOrganization.identifier,
       USER.name,
     );
-    expect((wrapper.vm as any).revealedToken).toEqual({ name: USER.name, token: "o2oi_new" });
-    expect((wrapper.vm as any).showRevealedDialog).toBe(true);
-    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_rotated");
+    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_restored");
     wrapper.unmount();
   });
 
