@@ -141,16 +141,6 @@ Access Key: [BASIC_PASSCODE]`;
     googleworkspace: "https://short.openobserve.ai/security/google-workspace",
   };
 
-  const devopsContent = `HTTP Endpoint: ${endpoint.value.url}/api/${store.state.selectedOrganization.identifier}/[STREAM_NAME]/_json
-Access Key: [BASIC_PASSCODE]`;
-
-  const devopsDocURLs = {
-    jenkins: "https://short.openobserve.ai/devops/jenkins",
-    ansible: "https://short.openobserve.ai/devops/ansible",
-    terraform: "https://short.openobserve.ai/devops/terraform",
-    githubactions: "https://short.openobserve.ai/devops/github-actions",
-  };
-
   const networkingContent = `HTTP Endpoint: ${endpoint.value.url}/api/${store.state.selectedOrganization.identifier}/[STREAM_NAME]/_json
 Access Key: [BASIC_PASSCODE]`;
 
@@ -220,8 +210,6 @@ OPENOBSERVE_AUTH_TOKEN=Basic [BASIC_PASSCODE]`;
     databaseDocURLs,
     securityContent,
     securityDocURLs,
-    devopsContent,
-    devopsDocURLs,
     networkingContent,
     networkingDocURLs,
     serverContent,
