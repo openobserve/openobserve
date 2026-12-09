@@ -20,6 +20,8 @@
     regions that start together can both claim it, so do not use it as a lock.
   - A job gated only on `LOCAL_NODE.is_scheduler()` runs in every region. If it must run in one
     region, it must read the election claim.
+- Search plans on leaders and followers never run with `target_partitions = 1` (the floor is 2),
+  so do not design for it or flag it in review.
 
 ## Build & workflow
 
