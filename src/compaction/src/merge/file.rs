@@ -190,7 +190,7 @@ pub async fn merge_files(
         id: trace_id.to_string(),
         storage_type: config::meta::search::StorageType::Memory,
         work_group: None,
-        target_partitions: 2,
+        target_partitions: config::DATAFUSION_MIN_PARTITIONS,
     };
 
     let input_sort_order = mode.input_sort_order(&files);

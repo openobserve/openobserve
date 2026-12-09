@@ -54,35 +54,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </OTooltip>
         <!-- Add button — routes to anomaly creation on anomaly tab, alert creation otherwise -->
-        <OButton
-          v-else
-          data-test="alert-list-add-alert-btn"
-          variant="primary"
-          size="sm"
-          :disabled="!templates.length"
-          :aria-label="
-            hasNewDraft ? t('common.editorDraft.newDot', { label: t('alerts.add') }) : undefined
-          "
-          @click="
-            activeTab === 'anomalyDetection'
-              ? router.push({
-                  name: 'addAnomalyDetection',
-                  query: {
-                    org_identifier: store.state.selectedOrganization.identifier,
-                    folder: activeFolderId,
-                    tab: activeTab,
-                  },
-                })
-              : showAddUpdateFn({})
-          "
-          >{{ t(`alerts.add`) }}
-          <EditorDraftDot
-            v-if="hasNewDraft"
-            :saved-at="newDraftSavedAt"
-            corner
-            data-test="alert-list-add-alert-draft-dot"
+        <span v-else class="inline-flex">
+          <OButton
+            data-test="alert-list-add-alert-btn"
+            variant="primary"
+            size="sm"
+            :disabled="!templates.length"
+            :focusable-unavailable="newAlertNeedsTemplate"
+            :aria-label="
+              hasNewDraft ? t('common.editorDraft.newDot', { label: t('alerts.add') }) : undefined
+            "
+            @click="
+              activeTab === 'anomalyDetection'
+                ? router.push({
+                    name: 'addAnomalyDetection',
+                    query: {
+                      org_identifier: store.state.selectedOrganization.identifier,
+                      folder: activeFolderId,
+                      tab: activeTab,
+                    },
+                  })
+                : showAddUpdateFn({})
+            "
+            >{{ t(`alerts.add`) }}
+            <!-- Its bubble would cover the reason's; the button's name still says draft. -->
+            <EditorDraftDot
+              v-if="hasNewDraft"
+              :saved-at="newDraftSavedAt"
+              corner
+              :tooltip="!newAlertNeedsTemplate"
+              data-test="alert-list-add-alert-draft-dot"
+            />
+            <template #unavailable-reason>{{ t("alerts.noTemplatesMsg") }}</template>
+          </OButton>
+          <OTooltip
+            v-if="newAlertNeedsTemplate"
+            side="bottom"
+            :content="t('alerts.noTemplatesMsg')"
           />
-        </OButton>
+        </span>
       </template>
 
       <template #actions-overflow>
@@ -258,6 +268,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                     </OInput>
                   </div>
+                  <OSelect
+                    v-if="availableTags.length"
+                    v-model="tagFilter"
+                    multiple
+                    searchable
+                    :options="availableTags"
+                    :placeholder="t('alerts.tagFilter')"
+                    data-test="alert-list-tag-filter"
+                    class="min-w-0 md:w-52"
+                  />
                   <OStatStrip
                     :items="summaryStats"
                     :loading="loading"
@@ -270,6 +290,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="max-md:order-last"
                     data-test="alert-list-summary"
                     @update:selected-keys="onStateFiltersUpdate"
+                    @pointerover="showDashReason"
+                    @focusin="showDashReason"
+                    @pointerleave="dashTip = null"
+                    @focusout="dashTip = null"
+                  />
+                  <OTooltip
+                    :anchor="dashTip?.el ?? null"
+                    :open="!!dashTip"
+                    :content="dashTip?.reason"
+                    side="bottom"
+                    data-test="alert-list-summary-dash-reason"
                   />
                 </div>
               </template>
@@ -1011,6 +1042,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                 </OEmptyState>
                 <OEmptyState
+                  v-else-if="emptyFolderElsewhere"
+                  size="block"
+                  preset="no-alerts"
+                  variant="neutral"
+                  :title="t('alerts.noAlertsThisFolder')"
+                  :description="
+                    t(
+                      stateFilters.length
+                        ? 'alerts.noAlertsThisFolderDescription'
+                        : 'alerts.noAlertsThisFolderAddDescription',
+                    )
+                  "
+                >
+                  <template #actions>
+                    <OButton
+                      v-if="stateFilters.length"
+                      variant="outline"
+                      size="md"
+                      icon-left="format-list-bulleted"
+                      data-test="alert-list-empty-show-all"
+                      @click="stateFilters = []"
+                    >
+                      {{ t("alerts.showAllAlerts") }}
+                    </OButton>
+                    <OButton
+                      variant="outline"
+                      size="md"
+                      icon-left="search"
+                      data-test="alert-list-empty-search-all-folders"
+                      @click="searchAcrossFolders = true"
+                    >
+                      {{ t("alerts.searchAllFoldersAction") }}
+                    </OButton>
+                    <OButton
+                      v-if="!stateFilters.length"
+                      variant="outline"
+                      size="md"
+                      icon-left="add"
+                      data-test="alert-list-empty-new-alert"
+                      @click="showAddUpdateFn({})"
+                    >
+                      {{ t("emptyState.noAlerts.action") }}
+                    </OButton>
+                  </template>
+                </OEmptyState>
+                <OEmptyState
                   v-else-if="noTemplatesEmpty"
                   size="hero"
                   preset="no-alert-templates"
@@ -1051,6 +1128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       ((filterQuery = ''),
                       (searchQuery = ''),
                       (stateFilters = []),
+                      (tagFilter = []),
                       (levelFilter = null))
                   "
                 >
@@ -1407,7 +1485,10 @@ import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import useStreams from "@/composables/useStreams";
 
-import { convertUnixToDateFormat as convertUnixToFormat } from "@/utils/date";
+import {
+  convertUnixToDateFormat as convertUnixToFormat,
+  formatTimestampInTimezoneOrLocal,
+} from "@/utils/date";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import {
   isErrorOutcome,
@@ -1504,7 +1585,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
-import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -1563,6 +1644,11 @@ function parseQueryChoice<T extends string>(value: unknown, choices: readonly T[
     ? (value as T)
     : null;
 }
+
+// Natural and case-insensitive, so alert_2 sorts before alert_10.
+const alertNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const compareAlertNames = (a: any, b: any): number =>
+  alertNameCollator.compare(String(a?.name ?? ""), String(b?.name ?? ""));
 
 export default defineComponent({
   name: "AlertList",
@@ -1993,7 +2079,13 @@ export default defineComponent({
     // Never present the outcome as live state: it is the result of the LAST
     // evaluation, so it is always qualified with when that ran.
     const runOutcomeTooltip = (row: any) => {
-      const at = row?.last_outcome_at ? convertUnixToDateFormat(row.last_outcome_at) : null;
+      const at = row?.last_outcome_at
+        ? formatTimestampInTimezoneOrLocal(
+            row.last_outcome_at,
+            "YYYY-MM-DD HH:mm:ss",
+            store.state.timezone,
+          )
+        : null;
       // Pass every label: outcomeLabel's own defaults are English.
       const label = outcomeLabel(
         row?.last_outcome,
@@ -2098,6 +2190,23 @@ export default defineComponent({
     // empty (no data at all) every tile shows a muted "—"; once there IS data,
     // real counts show — including a legitimate "0". The `max` gives each state
     // tile a proportion bar (its share of the total).
+    // The shared strip gives a tile no reason of its own, so a "—" value says why through this page's tooltip.
+    const LIVE_TILES = ["firing", "acknowledged", "error", "notify-failed"];
+    const dashTip = ref<{ el: HTMLElement; reason: I18nText } | null>(null);
+    const showDashReason = (event: Event) => {
+      const tile = (event.target as Element | null)?.closest?.("[data-test^='alert-summary-']");
+      const value = tile?.querySelector<HTMLElement>('[data-test="o-stat-card-value"]');
+      if (!tile || !value || value.textContent?.trim() !== "—") {
+        dashTip.value = null;
+        return;
+      }
+      const key = String(tile.getAttribute("data-test")).replace("alert-summary-", "");
+      const unknown = listLoadFailed.value || (statusUnavailable.value && LIVE_TILES.includes(key));
+      dashTip.value = {
+        el: value,
+        reason: t(unknown ? "alerts.statusUnavailableTitle" : "alerts.tileNoAlerts"),
+      };
+    };
     const summaryStats = computed<StatItem[]>(() => {
       const c = stateCounts.value;
       const hasData = c.total > 0;
@@ -2205,6 +2314,8 @@ export default defineComponent({
     const levelFilter = ref<AlertLevelFilter | null>(
       parseQueryChoice(urlQuery.level, ALERT_LEVEL_FILTERS),
     );
+    // Several selected tags AND, matching the server's `?tags=` filter.
+    const tagFilter = ref<string[]>([]);
     const matchesStateFilter = (r: any, f: AlertStateKey): boolean => {
       if (f === "firing") return isFiringListRow(r);
       if (f === "error") return showRunOutcome(r) && isErrorOutcome(r.last_outcome);
@@ -2241,20 +2352,45 @@ export default defineComponent({
               leftFilterIds.value.has(String(r.alert_id)),
           )
         : rows;
-      return level ? byState.filter((r: any) => r.level === level) : byState;
+      const byLevel = level ? byState.filter((r: any) => r.level === level) : byState;
+      const tags = tagFilter.value;
+      const byTags = tags.length
+        ? byLevel.filter((r: any) => tags.every((tag) => (r.tags || []).includes(tag)))
+        : byLevel;
+      // The server lists names in byte order; unsorted rows follow the Name column's order instead.
+      return [...byTags].sort(compareAlertNames);
+    });
+    // Selected tags stay offered so a search or tab that hides them never hides an active filter.
+    const availableTags = computed<string[]>(() => {
+      const set = new Set<string>(tagFilter.value);
+      (filteredResults.value || []).forEach((r: any) =>
+        (r.tags || []).forEach((tag: string) => set.add(tag)),
+      );
+      return Array.from(set).sort();
     });
     // Only the state tiles emptied the table: the scope still holds alerts, so the copy names the tile, not a search.
     const stateFilterEmptied = computed(
       () =>
         stateFilters.value.length > 0 &&
-        !(filterQuery.value || searchQuery.value || levelFilter.value) &&
+        !(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) &&
         displayedAlerts.value.length === 0 &&
         (filteredResults.value?.length ?? 0) > 0,
+    );
+    // An empty folder, where the org has other folders, may only mean its alerts live elsewhere.
+    const emptyFolderElsewhere = computed(
+      () =>
+        activeTab.value === "all" &&
+        !(filterQuery.value || searchQuery.value || levelFilter.value) &&
+        !searchAcrossFolders.value &&
+        !listLoadFailed.value &&
+        (filteredResults.value?.length ?? 0) === 0 &&
+        (store.state.organizationData.foldersByType?.alerts?.length ?? 0) > 1,
     );
     // A tile over a folder with no alerts at all still reads as first run.
     const listFiltered = computed(
       () =>
-        !!(filterQuery.value || searchQuery.value || levelFilter.value) || stateFilterEmptied.value,
+        !!(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) ||
+        stateFilterEmptied.value,
     );
     // The live tiles read "—" while run state is unknown, so a table they emptied is a failure, not "nothing firing".
     const statusErrorEmpty = computed(
@@ -2425,6 +2561,7 @@ export default defineComponent({
           accessorKey: "name",
           header: t("alerts.name"),
           sortable: true,
+          sortingFn: compareAlertNames,
           hideable: true,
           size: 280,
           minSize: 320,
@@ -2620,6 +2757,11 @@ export default defineComponent({
     const allAlerts: Ref<any[]> = ref([]);
     // Template onboarding is a first run: a folder holding alerts that a tile or search emptied keeps its own state.
     const noTemplatesEmpty = computed(() => !templates.value.length && !allAlerts.value.length);
+    const { locked: pageLicenseLocked } = useFeatureLock();
+    // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
+    const newAlertNeedsTemplate = computed(
+      () => !templates.value.length && !pageLicenseLocked.value && !anomalyTabLicenseLocked.value,
+    );
 
     // Watched rather than called from `getAlertsFn`: a folder revisit is served
     // from `allAlertsListByFolderId` by `getAlertsByFolderId`, which never
@@ -2670,6 +2812,7 @@ export default defineComponent({
         }
         searchQuery.value = "";
         filterQuery.value = "";
+        tagFilter.value = [];
         dropListLink();
       },
     );
@@ -3116,7 +3259,7 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string) => {
+    const getAlertById = async (id: string, folderId: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
@@ -3127,7 +3270,7 @@ export default defineComponent({
         // WorkflowLinkAlertsDialog deliberately still goes straight to the
         // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
-        const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id));
+        const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();
         return data;
       } catch (error) {
@@ -3494,7 +3637,7 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId);
+          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
           if (!(await divertSloAlert(alert))) {
             showAddUpdateFn({ row: alert });
           }
@@ -3588,8 +3731,10 @@ export default defineComponent({
 
     const getTemplates = (force = false) => {
       const options = templatesQuery(store.state.selectedOrganization.identifier);
-      // The mount read stays cache-first; only the form's refresh button forces a server read.
-      const ready = force
+      // Cache-first, except a cached empty list: it disables New alert, and a template made in
+      // another tab never expires it. The form's refresh button always forces a server read.
+      const reread = force || queryClient.getQueryData(options.queryKey)?.length === 0;
+      const ready = reread
         ? queryClient.invalidateQueries({
             queryKey: options.queryKey,
             exact: true,
@@ -3642,7 +3787,9 @@ export default defineComponent({
       if (isSloRow(row)) return;
       toBeClonedID.value = row.alert_id;
       toBeCloneAlertName.value = row.name;
-      folderIdToBeCloned.value = rowFolderId(row);
+      // The dialog's folder picker rewrites folderIdToBeCloned with the destination while the source loads.
+      const sourceFolderId = rowFolderId(row);
+      folderIdToBeCloned.value = sourceFolderId;
       toBeClonedIsAnomaly.value = row.type === "anomaly";
       toBeClonedIsComposite.value = row.alert_type === "Composite";
       // Pre-fill from the original alert's row — composite rows carry no
@@ -3678,7 +3825,7 @@ export default defineComponent({
       // Anomaly and composite rows use the /clone endpoint — no need to pre-fetch full data
       if (needsSource) {
         try {
-          const source = await getAlertById(row.alert_id);
+          const source = await getAlertById(row.alert_id, sourceFolderId);
           // getAlertById hands back the cached detail, and submitForm renames the copy and drops its id.
           if (request === cloneSourceRequest)
             toBeClonedAlert.value = structuredClone(toRaw(source));
@@ -3694,6 +3841,7 @@ export default defineComponent({
       stateFilters.value = [];
       levelFilter.value = null;
       filterQuery.value = "";
+      tagFilter.value = [];
       searchAcrossFolders.value = false;
       searchQuery.value = "";
       await getAlertsFn(store, folderId, "", true, "", true);
@@ -4077,7 +4225,7 @@ export default defineComponent({
           }
           toast({
             variant: "error",
-            message: err?.data?.message || t("alerts.messages.deleteAlertFailed"),
+            message: err?.response?.data?.message || t("alerts.messages.deleteAlertFailed"),
           });
         });
       analytics.track("Button Click", {
@@ -4300,7 +4448,7 @@ export default defineComponent({
       alertsToExport.value.map((alert) =>
         alert.alert_type === "anomaly_detection"
           ? { ...alert, alert_destinations: [] }
-          : { ...alert, destinations: [], recovery_destinations: [] },
+          : { ...alert, destinations: [], recovery_destinations: [], warning_destinations: [] },
       ),
     );
     const exportLoading = ref(false);
@@ -4446,6 +4594,7 @@ export default defineComponent({
       if (searchQuery.value) searchQuery.value = "";
       if (filterQuery.value) filterQuery.value = "";
       if (searchAcrossFolders.value) searchAcrossFolders.value = false;
+      if (tagFilter.value.length) tagFilter.value = [];
       if (allSelectedAlerts.value) allSelectedAlerts.value = false;
       if (selectedAlerts.value) selectedAlerts.value = [];
       activeFolderId.value = newVal;
@@ -4640,7 +4789,16 @@ export default defineComponent({
     );
     // The table keeps its page across data changes (a refresh, a toggle), so a new filter, search, tab or sort starts at page 1 here.
     watch(
-      [stateFilters, activeTab, searchQuery, filterQuery, searchAcrossFolders, sortBy, sortOrder],
+      [
+        stateFilters,
+        activeTab,
+        searchQuery,
+        filterQuery,
+        searchAcrossFolders,
+        tagFilter,
+        sortBy,
+        sortOrder,
+      ],
       () => {
         leftFilterIds.value.clear();
         currentPage.value = 1;
@@ -4660,7 +4818,13 @@ export default defineComponent({
       },
       { flush: "post" },
     );
+    // Bulk actions read the selection from the unfiltered scope, so rows a tag hides must not stay selected.
+    watch(tagFilter, () => {
+      selectedAlerts.value = [];
+      allSelectedAlerts.value = false;
+    });
     watch(activeTab, async (newVal) => {
+      if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed
       //this is done because we need to trigger again the filterQuery watch
       if (filterQuery.value) {
@@ -5019,7 +5183,14 @@ export default defineComponent({
           if (isInputFocused()) return;
           // Mirror the Add button so the URL updates (action=add / route push),
           // otherwise "go back"/discard can't return to the list.
-          if (!templates.value.length) return;
+          if (!templates.value.length) {
+            // The editor and import screens replace the list, so `n` there has no button to explain.
+            const listShown = !showAddAlertDialog.value && !showImportAlertDialog.value;
+            if (newAlertNeedsTemplate.value && listShown) {
+              toast({ variant: "warning", message: t("alerts.noTemplatesMsg") });
+            }
+            return;
+          }
           if (activeTab.value === "anomalyDetection") {
             router.push({
               name: "addAnomalyDetection",
@@ -5084,17 +5255,23 @@ export default defineComponent({
       goToSlo,
       stateCounts,
       summaryStats,
+      dashTip,
+      showDashReason,
       stateFilters,
       stateFilterEmptied,
+      emptyFolderElsewhere,
       listFiltered,
       statusErrorEmpty,
       noTemplatesEmpty,
+      newAlertNeedsTemplate,
       noFiringCopy,
       statusUnavailable,
       listLoadFailed,
       levelFilter,
       levelFilterLabel,
       clearLevelFilter,
+      tagFilter,
+      availableTags,
       displayedAlerts,
       leftFilterIds,
       onStatSelect,

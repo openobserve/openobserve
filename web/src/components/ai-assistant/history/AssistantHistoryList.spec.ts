@@ -32,6 +32,7 @@ import AssistantHistoryList, {
   INVESTIGATION_AUTO_PAGES,
   VIRTUAL_FROM,
 } from "./AssistantHistoryList.vue";
+import AssistantHistoryRow from "./AssistantHistoryRow.vue";
 import { SEARCH_DEBOUNCE_MS } from "./useChatSearch";
 
 const { fake, exporter, listOrgRcaRuns } = vi.hoisted(() => ({
@@ -94,17 +95,29 @@ async function setup(
     seed = SEED,
     canChat = "yes" as const,
     persistence = false,
+    sharing = true,
     historySearch = false,
     patchHistory = (history: any) => history,
+    stubs = historyStubs as Record<string, unknown>,
+    stubRows = false,
   } = {},
 ) {
-  fake.current = fakeAssistant("available", { persistence, canChat, historySearch }, {}, 80, true);
+  fake.current = fakeAssistant(
+    "available",
+    { persistence, sharing, canChat, historySearch },
+    {},
+    80,
+    true,
+  );
   for (const row of seed) fake.current.db.rows.set(row.id, structuredClone(row));
   fake.current.history = patchHistory(fake.current.history);
   const router = fakeRouter();
   const wrapper = mount(AssistantHistoryList, {
     props: { mode: "panel", currentSid: null, container: "sidebar", ...props },
-    global: { plugins: [router, fakeVuex()], stubs: historyStubs },
+    global: {
+      plugins: [router, fakeVuex()],
+      stubs: { ...stubs, AssistantHistoryRow: stubRows },
+    },
     attachTo: document.body,
   });
   await flushPromises();
@@ -255,6 +268,20 @@ describe("AssistantHistoryList", () => {
     expect(String(history.announcement.value?.text)).toBe("Chat deleted");
   });
 
+  it("hands focus back to the row's menu when the delete dialog closes without deleting", async () => {
+    const { wrapper } = await setup();
+    const item = wrapper.findAll('[data-test="assistant-history-item"]')[1];
+    await item.trigger("pointerenter");
+    await item.get('[data-test="assistant-history-row-delete"]').trigger("click");
+    wrapper.findComponent(AssistantHistoryConfirm).vm.$emit("update:open", false);
+    await flushPromises();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(wrapper.find('[data-test="assistant-history-delete-dialog"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(
+      item.get('[data-test="assistant-history-row-menu"]').element,
+    );
+  });
+
   it("asks to type the word before clearing 25 chats or more", async () => {
     const many = Array.from({ length: 25 }, (_, i) => record(i + 1, NOW - i * 60_000));
     const { wrapper, db } = await setup({}, { seed: many });
@@ -290,8 +317,22 @@ describe("AssistantHistoryList", () => {
     const empty = wrapper.get('[data-test="assistant-history-filter-empty"]');
     expect(empty.text()).toContain("No chats match these filters");
     expect(wrapper.find('[data-test="assistant-history-no-match"]').exists()).toBe(false);
+    expect(empty.get("button").text()).toBe("Clear filters");
     await empty.get("button").trigger("click");
     expect(history.filter.value.kind).toBe("all");
+  });
+
+  it("puts the filter menu's check mark at the item's end, away from its label", async () => {
+    const stubs = {
+      ...historyStubs,
+      ODropdownItem: {
+        ...historyStubs.ODropdownItem,
+        template: '<div role="menuitem" v-bind="$attrs"><slot /><slot name="icon-right" /></div>',
+      },
+    };
+    const { wrapper } = await setup({}, { persistence: true, stubs });
+    const checked = wrapper.get('[data-test="assistant-history-view-menu-checked"]');
+    expect(checked.classes()).toContain("ms-auto");
   });
 
   it("takes a window's width from its geometry, not its measured 382 px, and still measures elsewhere", async () => {
@@ -336,6 +377,16 @@ describe("AssistantHistoryList", () => {
     );
     expect(history.filter.value.kind).toBe("all");
     expect(rowButtons(wrapper)).toHaveLength(SEED.length);
+  });
+
+  it("hides Shared links and reads no links when the deployment turns sharing off", async () => {
+    vi.mocked(aiChatShare.listMine).mockClear();
+    const { wrapper } = await setup({}, { persistence: true, sharing: false });
+    await wrapper.get('[data-test="assistant-history-list-menu"]').trigger("click");
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="assistant-history-shared-links"]')).toBeNull();
+    expect(aiChatShare.listMine).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   it("offers Auto-runs and Shared only where the server keeps them", async () => {
@@ -449,19 +500,19 @@ describe("AssistantHistoryList", () => {
     const many = Array.from({ length: VIRTUAL_FROM + 10 }, (_, i) =>
       record(i + 1, NOW - i * 60_000),
     );
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBe("");
     expect(list.attributes("role")).toBe("list");
-    expect(wrapper.findAll('[data-test="assistant-history-row"]').length).toBeLessThan(many.length);
+    expect(wrapper.findAllComponents(AssistantHistoryRow).length).toBeLessThan(many.length);
   });
 
   it("keeps the rows a plain list at the threshold", async () => {
     const many = Array.from({ length: VIRTUAL_FROM }, (_, i) => record(i + 1, NOW - i * 60_000));
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBeUndefined();
-    expect(wrapper.findAll('[data-test="assistant-history-row"]')).toHaveLength(VIRTUAL_FROM);
+    expect(wrapper.findAllComponents(AssistantHistoryRow)).toHaveLength(VIRTUAL_FROM);
   });
 
   it("renders read-only for a role that can list but not chat", async () => {
@@ -479,6 +530,30 @@ describe("AssistantHistoryList", () => {
     await flushPromises();
     expect(wrapper.emitted("opened")?.[0]).toEqual([SEED[0].sessionId]);
     expect(store.state.shell.activeSid).toBe(SEED[0].sessionId);
+  });
+
+  it("switches a window to a minimised chat picked from its list, leaving one window", async () => {
+    const { wrapper, store, history } = await setup({ container: "window" });
+    const picked = await history.open({ sid: SEED[0].sessionId });
+    store.floatChat(picked, { focus: "none" });
+    store.minimiseWindow(picked, "button");
+    const own = store.createSession({
+      origin: { entryKind: "thread_new", objectKind: "none", container: "window" },
+      detached: true,
+    });
+    store.floatChat(own, { focus: "none" });
+    await wrapper.setProps({ windowSid: own, currentSid: own });
+    await wrapper
+      .get(
+        `[data-test="assistant-history-item"][data-sid="${picked}"] [data-test="assistant-history-row"]`,
+      )
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("opened")?.[0]).toEqual([picked]);
+    expect(store.state.shell.windows).toEqual([
+      expect.objectContaining({ sid: picked, state: "open" }),
+    ]);
+    expect(store.state.shell.trayOrder).toEqual([]);
   });
 
   it("is a region named Chats in a panel, with no New of its own, and Escape asks to close", async () => {

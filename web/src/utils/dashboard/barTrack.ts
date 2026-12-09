@@ -93,3 +93,16 @@ export const mergeBarTrackMax = (
   if (!maxes.length) return;
   pinBarTrackAxis(target?.xAxis, Math.max(...maxes));
 };
+
+/** Pins each trellis cell's value axis to its own track max, so an independent cell keeps its own scale. */
+export const pinBarTrackAxesPerCell = (
+  axes: BarTrackAxis[],
+  series: Array<{ data?: unknown; xAxisIndex?: number }> | undefined,
+  configMax: unknown,
+): void => {
+  axes.forEach((axis, index) => {
+    const own = (series ?? []).filter((s) => (s?.xAxisIndex ?? 0) === index);
+    const max = barTrackMax(configMax, seriesDataMax(own));
+    if (max !== undefined) pinBarTrackAxis(axis, max);
+  });
+};

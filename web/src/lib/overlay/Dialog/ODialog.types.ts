@@ -61,6 +61,9 @@ export interface DialogProps {
    */
   maxHeight?: number;
 
+  /** A multi-step form's current step; a new step centres the panel again, like a fresh open. */
+  step?: string | number;
+
   // ── Header subtitle ────────────────────────────────────────────────────
 
   /**
@@ -109,6 +112,12 @@ export interface DialogProps {
 
   /** The footer button focused on open when the body has no field; `secondary` keeps Enter off a destructive primary. @default "primary" */
   initialFocus?: DialogInitialFocus;
+
+  /**
+   * Opened from a drawer or dialog that already dims the page: the overlay still blocks
+   * clicks and Escape but adds no second dim. @default false
+   */
+  nested?: boolean;
 }
 
 export interface DialogEmits {

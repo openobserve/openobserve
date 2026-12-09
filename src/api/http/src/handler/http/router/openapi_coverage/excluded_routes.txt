@@ -32,6 +32,17 @@ HEAD /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
+GET /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
+PUT /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/findings | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
+DELETE /api/{org_id}/advisor/ignores/{ignore_id} | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/summary | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/billings/new_user_attribution | browser-only marketing beacon
 GET /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 POST /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
@@ -57,6 +68,8 @@ GET /config/dex_refresh | browser-only SSO token refresh
 GET /config/logout | browser-only logout redirect
 GET /config/redirect | browser-only SSO redirect
 GET /config/reload | internal node config reload
+POST /config/sso_code/resend | browser-only SSO sign-in code resend
+POST /config/sso_code/verify | browser-only SSO sign-in code check
 GET /debug/profile/cpu | internal debug profiling
 GET /debug/profile/memory | internal debug profiling
 GET /debug/profile/stats | internal debug profiling
@@ -82,6 +95,12 @@ GET /node/refresh_nodes_list | internal node management
 GET /node/refresh_user_sessions | internal node management
 GET /node/reload | internal node management
 GET /node/status | internal node management
+GET /oauth/authorize | MCP OAuth agent protocol, browser redirect to the consent page
+POST /oauth/consent | browser-only form post of the MCP OAuth consent page
+POST /oauth/register | MCP OAuth agent protocol client registration
+POST /oauth/requests | backend of the browser-only MCP OAuth consent page
+POST /oauth/revoke | MCP OAuth agent protocol token revocation
+POST /oauth/token | MCP OAuth agent protocol token exchange
 GET /proxy/{org_id}/{*target_url} | internal proxy used by the browser UI
 GET /schedulez | internal scheduler probe for orchestration
 ANY /services/collector | HEC agent protocol

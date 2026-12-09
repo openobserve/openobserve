@@ -47,7 +47,7 @@ const TAB_HANDOFF_KEY = "o2.assistant.fullTabHandoff";
 const TAB_HANDOFF_MS = 60_000;
 
 /** Routes that draw a thread at Full density on their own page; `/assistant` redirects to the one mounted. */
-const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autobotInvestigate"]);
+const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autoInvestigate"]);
 
 /** The route a Full density thread opens on: Home, unless a page that hosts its own is mounted. */
 export const threadHost = /* @__PURE__ */ shallowRef<string>("home");
@@ -69,7 +69,30 @@ export interface FullTabHandoff {
 
 interface RouteLike {
   name?: unknown;
+  path?: string;
   query?: LocationQuery | Record<string, unknown>;
+}
+
+/** Where an Ask was clicked: the page's path and the navigation count at the click. */
+export interface AskOrigin {
+  page: string;
+  navigation: number;
+}
+
+let navigations = 0;
+
+/** Counts moves to another page or thread; query-only updates on the same page are no move. */
+export function noteNavigation(to: RouteLike, from: RouteLike): void {
+  if (to.path !== from.path || threadParam(to.query) !== threadParam(from.query)) navigations += 1;
+}
+
+export function navigationCount(): number {
+  return navigations;
+}
+
+/** Read at the click: an Ask whose page was left since, even to come back, is refused. */
+export function askOrigin(route: RouteLike): AskOrigin {
+  return { page: route.path ?? "", navigation: navigations };
 }
 
 /** The thread id `?thread=` names: a string (possibly empty), or null when Home shows its briefing. */
@@ -168,17 +191,19 @@ export function homeAskLocation(
   query: LocationQuery,
   host: string = threadHost.value,
 ): RouteLocationRaw {
-  return { name: host, query: { ...withoutThread(query), focus: "ask" } };
+  const tab = host === "home" ? { [HOME_TAB_QUERY_KEY]: AI_HOME_TAB } : {};
+  return { name: host, query: { ...withoutThread(query), ...tab, focus: "ask" } };
 }
 
-/** Leaves a chat's draft for the Full page tab about to open; storage is shared across tabs. */
-export function leaveFullTabHandoff(handoff: FullTabHandoff): void {
+/** Leaves a chat's draft for the Full page tab about to open; false when storage could not hold it. */
+export function leaveFullTabHandoff(handoff: FullTabHandoff): boolean {
   try {
     localStorage.setItem(TAB_HANDOFF_KEY, JSON.stringify(handoff));
+    return true;
   } catch {
     // Photos can outgrow storage; the rest of the draft still goes.
-    if (!handoff.images?.length) return;
-    leaveFullTabHandoff({ ...handoff, images: undefined });
+    if (!handoff.images?.length) return false;
+    return leaveFullTabHandoff({ ...handoff, images: undefined });
   }
 }
 
@@ -186,6 +211,12 @@ export function leaveFullTabHandoff(handoff: FullTabHandoff): void {
 export function fullTabPending(userOrgKey: string, sid: string, now = Date.now()): boolean {
   const handoff = readFullTabHandoff(now);
   return !!handoff?.pending && handoff.userOrgKey === userOrgKey && handoff.target === sid;
+}
+
+/** True while a hand-off aimed at no chat waits for a new chat in this tab; nothing is taken. */
+export function newChatHandoffWaiting(userOrgKey: string, now = Date.now()): boolean {
+  const handoff = readFullTabHandoff(now);
+  return handoff?.userOrgKey === userOrgKey && handoff.target === null;
 }
 
 /** Takes the hand-off meant for this chat once; `blank` lets a new chat take one aimed at no chat. */

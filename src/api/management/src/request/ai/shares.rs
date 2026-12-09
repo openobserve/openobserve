@@ -74,6 +74,7 @@ use crate::{
 };
 
 const NOT_FOUND: &str = "Shared chat not found";
+const SHARING_NOT_ENABLED: &str = "Chat sharing is not enabled";
 const MIN_EXPIRY_SECS: i64 = 60;
 const MAX_EXPIRY_SECS: i64 = 365 * DAY_SECS;
 const DAY_SECS: i64 = 24 * 60 * 60;
@@ -597,10 +598,11 @@ pub async fn create(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     let req: CreateShareRequest = match read_body(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -694,7 +696,7 @@ pub async fn list_for_chat(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -748,7 +750,7 @@ pub async fn list_mine(
     Query(params): Query<ListSharesParams>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -812,10 +814,11 @@ pub async fn update(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     let req: UpdateShareRequest = match read_body(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -892,7 +895,7 @@ pub async fn revoke(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -955,7 +958,7 @@ pub async fn get_shared(
     Query(params): Query<SharedChatParams>,
     in_req: axum::extract::Request,
 ) -> Response {
-    if let Err(resp) = guard(&in_req) {
+    if let Err(resp) = share_guard(&in_req) {
         return resp;
     }
     let served = match resolve(&token, Some(&org_id), false).await {
@@ -968,7 +971,7 @@ pub async fn get_shared(
     }
     let viewer = user_email(&in_req);
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: viewer.as_deref(),
@@ -1004,10 +1007,11 @@ pub async fn fork(
     Path((org_id, token)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     // The route grants reading the share; continuing it is a chat of the caller's own.
     if !check_permissions(
         &org_id,
@@ -1041,7 +1045,7 @@ pub async fn fork(
         return resp;
     }
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: Some(&user_email),
@@ -1262,6 +1266,15 @@ fn fork_seed(owner_name: Option<String>, title: &str, as_of: i64, turns: Vec<Val
     })
 }
 
+/// The chat's owner and the root user get nothing hidden: the owner saw every step.
+fn sees_every_stream(viewer: Option<&str>, owner_email: &str, is_root: bool) -> bool {
+    is_root || viewer == Some(owner_email)
+}
+
+fn is_root_user(viewer: Option<&str>) -> bool {
+    viewer.is_some_and(db::user::is_root_user)
+}
+
 /// `{call_id: {reason, stream}}` of steps on streams `viewer` cannot read, one check per stream.
 async fn hidden_steps(
     org_id: &str,
@@ -1373,6 +1386,15 @@ pub(super) fn guard(in_req: &axum::extract::Request) -> Result<String, Response>
     };
     if !o2_enterprise::enterprise::ai::chat::is_enabled() {
         return Err(history_not_enabled());
+    }
+    Ok(email)
+}
+
+/// [`guard`], and chat sharing on; `ZO_AI_CHAT_SHARING_ENABLED` is the kill switch of every share.
+fn share_guard(in_req: &axum::extract::Request) -> Result<String, Response> {
+    let email = guard(in_req)?;
+    if !config::get_config().ai_chat_sharing.enabled {
+        return Err(sharing_not_enabled());
     }
     Ok(email)
 }
@@ -1551,7 +1573,12 @@ async fn shared_turns(
     for turn in turns.iter_mut() {
         projection::attach_card_outcomes(turn, cards, at);
     }
-    let hidden = hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await;
+    let hidden = if sees_every_stream(reader.viewer, &chat.user_email, is_root_user(reader.viewer))
+    {
+        serde_json::Map::new()
+    } else {
+        hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await
+    };
     let view = projection::ReaderView {
         hidden: Some(&hidden),
         hide_attachments: share.hide_attachments,
@@ -1718,7 +1745,8 @@ async fn share_views(
 }
 
 fn public_links_enabled() -> bool {
-    config::get_config().public_ai_chat.enabled
+    let cfg = config::get_config();
+    cfg.ai_chat_sharing.enabled && cfg.public_ai_chat.enabled
 }
 
 /// The longest expiry a public link may have, in seconds.
@@ -1772,6 +1800,12 @@ fn is_json(headers: &HeaderMap) -> bool {
 
 fn not_found() -> Response {
     error::not_found(NOT_FOUND)
+}
+
+fn sharing_not_enabled() -> Response {
+    AiErrorEnvelope::new(AiErrorCode::NotEnabled, SHARING_NOT_ENABLED)
+        .with("reason", "sharing_disabled")
+        .into_response()
 }
 
 fn unavailable() -> Response {
@@ -2645,6 +2679,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_share_endpoint_refuses_while_sharing_is_off() {
+        let src = include_str!("shares.rs");
+        for entry in [
+            "pub async fn create(",
+            "pub async fn list_for_chat(",
+            "pub async fn list_mine(",
+            "pub async fn update(",
+            "pub async fn revoke(",
+            "pub async fn get_shared(",
+            "pub async fn fork(",
+        ] {
+            let start = src.find(entry).expect(entry);
+            let body = src[start..].split("\n}\n").next().unwrap();
+            assert!(
+                body.contains("share_guard(&in_req)"),
+                "{entry} skips the sharing switch"
+            );
+        }
+        let start = src.find("pub async fn get_public(").unwrap();
+        let body = src[start..].split("\n}\n").next().unwrap();
+        assert!(body.contains("!public_links_enabled()"));
+        if !config::get_config().ai_chat_sharing.enabled {
+            assert!(!public_links_enabled());
+        }
+        let resp = sharing_not_enabled();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "not_enabled");
+        assert_eq!(body["reason"], "sharing_disabled");
+        assert_eq!(body["message"], SHARING_NOT_ENABLED);
+    }
+
+    #[tokio::test]
     async fn the_not_found_answer_is_one_body() {
         let a = axum::body::to_bytes(not_found().into_body(), 1024)
             .await
@@ -3069,6 +3137,35 @@ mod tests {
         .await;
         assert_eq!(calls.get(), MAX_STREAM_CHECKS);
         assert_eq!(hidden.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_steps_on_a_stream_the_reader_cannot_read_are_hidden() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "GetDashboard", "call_id": "d1"},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "ok", "context": {"stream_name": "default"}},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "no", "context": {"stream_name": "payments"}},
+        ]})];
+        let can_read = |place: Option<(String, String)>| async move {
+            place.is_some_and(|(_, stream)| stream == "default")
+        };
+        let hidden = hidden_steps_with(&turns, true, can_read).await;
+        assert_eq!(
+            Value::Object(hidden),
+            json!({
+                "d1": {"reason": "stream_forbidden", "stream": ""},
+                "no": {"reason": "stream_forbidden", "stream": "payments"},
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_owner_and_root_skip_the_stream_check() {
+        assert!(sees_every_stream(Some("o@x.io"), "o@x.io", false));
+        assert!(sees_every_stream(Some("root@x.io"), "o@x.io", true));
+        assert!(!sees_every_stream(Some("u@x.io"), "o@x.io", false));
+        assert!(!sees_every_stream(None, "o@x.io", false));
+        assert!(!is_root_user(None));
     }
 
     #[test]

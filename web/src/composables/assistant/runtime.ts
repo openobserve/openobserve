@@ -83,12 +83,13 @@ import type {
   OpenAssistantResult,
 } from "./assistantStore.types";
 import { createTurnConsent } from "./consent";
+import { chipsLeftBehind } from "./context/legacyPayloadToChips";
 import { serialize } from "./context/serialize";
 import { createHintChannel, type AssistantHintChannel } from "./hints";
-import { isFullThreadRoute, isHomeAskShown } from "./fullThreadRoute";
+import { isFullThreadRoute, isHomeAskShown, navigationCount, threadParam } from "./fullThreadRoute";
 import { createIndexedDbHistory } from "./historyDb";
 import { assistantClientId } from "./historyElsewhere";
-import { serverCardOf } from "./historyRecords";
+import { serverCardOf, type CardHold, type CardRef } from "./historyRecords";
 import { createLifecycle, type AssistantLifecycleRuntime } from "./lifecycle";
 import { apiProtocol, createLiveSync, domLifecycle, type LiveSync } from "./liveSync";
 import { forgetHistoryKeys, historyKeysOf, markKeptOnSignOut, readClearOnSignOut } from "./prefs";
@@ -272,6 +273,7 @@ function buildRuntime(): AssistantRuntime {
       turnLock: (sid) => lifecycle.turnLock(sid),
     });
     flushDraftsOnLeave(store);
+    dropChipsOnLeave(context, store);
     // A deleted session, or one of the org the user just left, keeps no Run rows or searches.
     watch(
       () => {
@@ -283,6 +285,8 @@ function buildRuntime(): AssistantRuntime {
       (sids) => pruneQueryRuns(new Set(sids)),
     );
     const capability = createAssistantCapability(capabilityDeps(context));
+    // Live sync reads the history, so the list learns of it only after both exist.
+    const liveSyncRef = shallowRef<LiveSync | null>(null);
     const history = createAssistantHistory({
       ...historyDeps(
         context,
@@ -291,6 +295,7 @@ function buildRuntime(): AssistantRuntime {
         deps,
       ),
       approvals: () => approvals,
+      polls: (org) => liveSyncRef.value?.polls(org) ?? false,
     });
     deps.history = history;
     const hosts = createHostRegistry();
@@ -322,6 +327,7 @@ function buildRuntime(): AssistantRuntime {
       refreshUsage(hint.org);
     });
     const liveSync = createLiveSync(liveSyncDeps(context, capability, hints, history));
+    liveSyncRef.value = liveSync;
     const runs = createRuns(
       runsDeps(
         context,
@@ -354,6 +360,8 @@ function buildRuntime(): AssistantRuntime {
         return isFullThreadRoute(current) ? "assistant" : String(current?.name ?? "");
       },
       routeQuery: () => context.value?.router?.currentRoute.value.query ?? {},
+      routePath: () => context.value?.router?.currentRoute.value.path,
+      navigation: navigationCount,
       pushRoute: (to) => void context.value?.router?.push(to).catch(() => undefined),
       lgUp: () => lgUp.value,
       currentOrg: () => context.value?.getOrg()?.identifier ?? null,
@@ -417,10 +425,11 @@ async function readCard(
   org: string,
   sid: string,
   turnId: string,
-  id: string,
+  card: CardRef,
   kind: ApprovalBlockData["kind"],
+  hold?: CardHold,
 ) {
-  return serverCardOf(await assistantService.getChat(org, sid), turnId, id, kind);
+  return serverCardOf(await assistantService.getChat(org, sid), turnId, card, kind, hold);
 }
 
 // The runtime outlives every container, so the list follows the active read on its own observer.
@@ -445,7 +454,10 @@ function watchActiveChats(
     lapse = undefined;
     const ms = assistantService.activeListValidFor(org);
     if (live.polls(org) || ms === undefined) return;
-    lapse = setTimeout(() => void observer.refetch(), Math.min(ms, 2 ** 31 - 1));
+    lapse = setTimeout(
+      () => void observer.refetch({ cancelRefetch: false }),
+      Math.min(ms, 2 ** 31 - 1),
+    );
   };
   const report = (result: QueryObserverResult<ChatsPage, Error>) => {
     if ((result.isFetched || result.isError) && result.data) onChats(result.data.chats);
@@ -490,7 +502,11 @@ function liveSyncDeps(
     protocol: () => apiProtocol(baseUrl()),
     visible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
     onLifecycle: domLifecycle,
-    read: (org) => queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+    read: (org) =>
+      queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     // The active list has its own coalesced read; this one refreshes the history pages only.
     readHistory: (org) =>
       void queryClient.invalidateQueries({
@@ -525,7 +541,10 @@ function runsDeps(
     serverMode: () => capability().capability.value.persistence,
     watchActive: (org, onChats) => watchActiveChats(org, onChats, liveSync),
     invalidateActive: (org) =>
-      void queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+      void queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     reveal: (invoker) =>
       getAssistantRuntime().openAssistant({
         entryKind: "header_button",
@@ -591,6 +610,11 @@ function historyDeps(
       if (typeof document === "undefined") return () => undefined;
       document.addEventListener("visibilitychange", cb);
       return () => document.removeEventListener("visibilitychange", cb);
+    },
+    onFocus(cb) {
+      if (typeof window === "undefined") return () => undefined;
+      window.addEventListener("focus", cb);
+      return () => window.removeEventListener("focus", cb);
     },
     toast: (options) => void toast(options),
     userHash: () => (deps.hints as AssistantHintChannel).userHash(),
@@ -762,6 +786,33 @@ function flushDraftsOnLeave(store: AssistantStoreInternal): void {
   const flush = () => store.drafts.flush();
   window.addEventListener("pagehide", flush);
   window.addEventListener("beforeunload", flush);
+}
+
+// An Ask's chip belongs to the page it came from; one staged after the user left goes at once too.
+function dropChipsOnLeave(
+  context: ShallowRef<AssistantRuntimeContext | null>,
+  store: AssistantStoreInternal,
+): void {
+  watch(
+    () => {
+      const route = context.value?.router?.currentRoute.value;
+      if (!route) return [];
+      // The full view is no page: only the chat it shows, carried there from its page, keeps its chips.
+      const full = isFullThreadRoute(route);
+      const shown = full ? threadParam(route.query) || store.state.shell.activeSid : null;
+      return Object.values(store.state.sessions).flatMap((session) =>
+        session.sid === shown
+          ? []
+          : chipsLeftBehind(session.composer.chips, full ? null : route.path).map(
+              (id) => [session.sid, id] as const,
+            ),
+      );
+    },
+    (left) => {
+      for (const [sid, id] of left) store.removeChip(sid, id);
+    },
+    { immediate: true },
+  );
 }
 
 // The user+org key is async (SHA-256), so a slower stale computation must not win over a newer one.

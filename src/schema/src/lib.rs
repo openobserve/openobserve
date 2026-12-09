@@ -267,6 +267,18 @@ fn validate_stream_settings(
         ));
     }
 
+    let default_days = get_config().compact.data_retention.for_type(stream_type);
+    if config::meta::telemetry_advisor::retention_too_short(
+        stream_name,
+        settings.data_retention,
+        default_days,
+    ) {
+        return Err(StreamSettingsError::BadRequest(format!(
+            "data_retention of {stream_name} must be at least {} days, the longest Telemetry Advisor window plus a margin",
+            config::meta::telemetry_advisor::RETENTION_DAYS
+        )));
+    }
+
     #[cfg(feature = "enterprise")]
     if org_id == META_ORG_ID && stream_name == USAGE_STREAM && settings.data_retention < 32 {
         settings.data_retention = 0;
@@ -1088,6 +1100,22 @@ mod tests {
     use arrow_schema::DataType;
     use config::meta::stream::StreamPartition;
 
+    #[test]
+    fn advisor_streams_refuse_a_retention_below_the_seeded_floor() {
+        use config::meta::telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS};
+        let validate = |stream: &str, days: i64| {
+            let mut settings = StreamSettings {
+                data_retention: days,
+                ..Default::default()
+            };
+            validate_stream_settings("acme", stream, StreamType::Logs, &mut settings)
+        };
+        let refused = validate(FACTS_STREAM, RETENTION_DAYS - 1).unwrap_err();
+        assert!(matches!(refused, StreamSettingsError::BadRequest(_)));
+        assert!(validate(FACTS_STREAM, RETENTION_DAYS).is_ok());
+        assert!(validate("default", 1).is_ok());
+    }
+
     use super::*;
 
     /// The predicate that lets a caller keep reporting success for the rest of a
@@ -1287,15 +1315,15 @@ mod tests {
             .iter()
             .map(|f| f.name().to_string())
             .collect();
-        assert!(names.contains(&TIMESTAMP_COL_NAME.to_string()));
-        assert!(!names.contains(&O2_INGEST_TS_COL_NAME.to_string()));
+        assert!(names.iter().any(|i: &String| i == TIMESTAMP_COL_NAME));
+        assert!(!names.iter().any(|i: &String| i == O2_INGEST_TS_COL_NAME));
         assert!(names.contains(&get_config().common.column_all));
-        assert!(names.contains(&ID_COL_NAME.to_string()));
-        assert!(names.contains(&ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(names.contains(&ALL_VALUES_COL_NAME.to_string()));
-        assert!(names.contains(&"field0".to_string()));
-        assert!(names.contains(&"field1".to_string()));
-        assert!(!names.contains(&"field2".to_string()));
+        assert!(names.iter().any(|i: &String| i == ID_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == ORIGINAL_DATA_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == ALL_VALUES_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == "field0"));
+        assert!(names.iter().any(|i: &String| i == "field1"));
+        assert!(!names.iter().any(|i: &String| i == "field2"));
     }
 
     #[test]

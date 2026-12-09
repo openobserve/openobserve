@@ -527,93 +527,6 @@ impl Resolve for AlwaysBlockedResolver {
     }
 }
 
-#[derive(Clone)]
-pub struct SecretBackendNetwork {
-    private: Arc<[Cidr]>,
-    cluster: Arc<[Cidr]>,
-}
-
-impl SecretBackendNetwork {
-    pub fn from_cidrs(private: &str, cluster: &str) -> Option<Self> {
-        let parse = |spec: &str| {
-            split_list(spec)
-                .map(Cidr::parse)
-                .collect::<Option<Vec<_>>>()
-                .map(Arc::from)
-        };
-        Some(Self {
-            private: parse(private)?,
-            cluster: parse(cluster)?,
-        })
-    }
-
-    fn allows_address(&self, ip: IpAddr) -> bool {
-        let embedded = unwrap_embedded_ipv4(&ip);
-        if is_always_blocked_ip(&ip)
-            || self
-                .cluster
-                .iter()
-                .any(|net| net.contains(&ip) || net.contains(&embedded))
-        {
-            return false;
-        }
-        let private = match embedded {
-            IpAddr::V4(ip) => ip.is_private(),
-            IpAddr::V6(ip) => ip.is_unique_local(),
-        };
-        if private {
-            return self.private.iter().any(|net| net.contains(&embedded));
-        }
-        if let IpAddr::V6(v6) = embedded {
-            // Permit native global unicast only. Locally translated IPv6 and Teredo hide the
-            // destination.
-            let [first, second, ..] = v6.segments();
-            if first & 0xe000 != 0x2000 || (first, second) == (0x2001, 0) {
-                return false;
-            }
-        }
-        !SsrfGuard::is_private_ip_inner(&ip, false)
-    }
-
-    fn checked_addrs(&self, addrs: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, SsrfRefusal> {
-        if addrs.is_empty() || addrs.iter().any(|addr| !self.allows_address(addr.ip())) {
-            return Err(SsrfRefusal("backend address refused".to_owned()));
-        }
-        Ok(addrs)
-    }
-
-    pub async fn resolve_host(
-        &self,
-        host: &str,
-    ) -> Result<Vec<SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
-        if is_always_blocked_host(host.trim_end_matches('.')) {
-            return Err(SsrfRefusal("backend address refused".to_owned()).into());
-        }
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        let addrs = if let Ok(ip) = host.parse::<IpAddr>() {
-            vec![SocketAddr::new(ip, 0)]
-        } else {
-            // An endpoint origin is absolute; a DNS search suffix could select another service.
-            let absolute = format!("{}.", host.trim_end_matches('.'));
-            tokio::net::lookup_host((absolute.as_str(), 0))
-                .await
-                .map_err(|_| std::io::Error::from(std::io::ErrorKind::HostUnreachable))?
-                .collect()
-        };
-        Ok(self.checked_addrs(addrs)?)
-    }
-}
-
-impl Resolve for SecretBackendNetwork {
-    fn resolve(&self, name: Name) -> Resolving {
-        let network = self.clone();
-        Box::pin(async move {
-            let addrs = network.resolve_host(name.as_str()).await?;
-            Ok(Box::new(addrs.into_iter()) as Addrs)
-        })
-    }
-}
-
 /// Build a reqwest client that is hardened against SSRF on redirect chains
 /// and on DNS resolution. Use this anywhere the URL is derived from user input
 /// and the response is read back; it ignores the operator allowlist.
@@ -688,6 +601,52 @@ pub fn is_always_blocked_host(host: &str) -> bool {
 
 /// The subset of [`SsrfGuard::is_private_ip_inner`] that no policy relaxes: link-local and
 /// metadata (via [`needs_explicit_cidr`]) plus loopback, unspecified, multicast and `0.0.0.0/8`.
+/// A publicly routable unicast address; unlike `SsrfGuard` it ignores `ZO_SKIP_SSRF_CHECKS` and the
+/// allowlists, and refuses translation prefixes (NAT64, 6to4) that can reach a private IPv4 host.
+pub fn is_global_unicast(ip: &IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let bits = u32::from(v4);
+            let refused: [(u32, u8); 16] = [
+                (0x0000_0000, 8),
+                (0x0a00_0000, 8),
+                (0x6440_0000, 10),
+                (0x7f00_0000, 8),
+                (0xa9fe_0000, 16),
+                (0xac10_0000, 12),
+                (0xc000_0000, 24),
+                (0xc000_0200, 24),
+                (0xc058_6300, 24),
+                (0xc0a8_0000, 16),
+                (0xc612_0000, 15),
+                (0xc633_6400, 24),
+                (0xcb00_7100, 24),
+                (0xe000_0000, 4),
+                (0xf000_0000, 4),
+                (0xffff_ffff, 32),
+            ];
+            !refused
+                .iter()
+                .any(|&(net, prefix)| prefix_eq(u128::from(bits), u128::from(net), prefix, 32))
+        }
+        IpAddr::V6(v6) => {
+            let bits = u128::from(v6);
+            let refused: [(u128, u8); 4] = [
+                (0x2001_0000 << 96, 23),
+                (0x2001_0db8 << 96, 32),
+                (0x2002 << 112, 16),
+                (0x3fff << 112, 20),
+            ];
+            // Global unicast is 2000::/3; that range alone excludes NAT64 (64:ff9b::/96) and
+            // multicast.
+            prefix_eq(bits, 0x2 << 124, 3, 128)
+                && !refused
+                    .iter()
+                    .any(|&(net, prefix)| prefix_eq(bits, net, prefix, 128))
+        }
+    }
+}
+
 fn is_always_blocked_ip(ip: &IpAddr) -> bool {
     if needs_explicit_cidr(ip) {
         return true;
@@ -972,48 +931,6 @@ mod tests {
 
     fn none() -> SsrfAllowlist {
         SsrfAllowlist::default()
-    }
-
-    #[test]
-    fn backend_network_filters_the_whole_dns_answer_and_excludes_cluster_routes() {
-        let network =
-            SecretBackendNetwork::from_cidrs("10.0.0.0/8,fd12::/16", "10.96.0.0/12").unwrap();
-        let socket = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 443);
-        for denied in [
-            "10.96.2.1",
-            "::ffff:10.96.2.1",
-            "64:ff9b::a60:201",
-            "2002:a60:201::",
-            "172.16.0.1",
-            "fd20::1",
-            "127.0.0.1",
-            "fd00:ec2::254",
-            "169.254.169.254",
-            "64:ff9b::a9fe:a9fe",
-            "2002:7f00:1::",
-            "64:ff9b:1::1",
-            "2001:0::1",
-        ] {
-            assert!(
-                network
-                    .checked_addrs(vec![socket("8.8.8.8"), socket(denied)])
-                    .is_err()
-            );
-        }
-        let allowed = [
-            "8.8.8.8",
-            "2606:4700::1111",
-            "10.12.0.5",
-            "fd12::5",
-            "::ffff:10.12.0.5",
-            "64:ff9b::a0c:5",
-            "2002:a0c:5::",
-        ]
-        .map(socket)
-        .to_vec();
-        assert_eq!(network.checked_addrs(allowed.clone()).unwrap(), allowed);
-        assert!(network.checked_addrs(Vec::new()).is_err());
-        assert!(SecretBackendNetwork::from_cidrs("10.0.0.0/8", "malformed").is_none());
     }
 
     #[tokio::test]

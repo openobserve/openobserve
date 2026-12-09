@@ -42,6 +42,7 @@ use openobserve_core::{
         AuthExtractor, SESSION_AUTH_MARKER, get_hash, get_user_details,
         is_license_path_without_org, org_from_path, routed_path, try_get_hash,
     },
+    session::NATIVE_SESSION_PREFIX,
     users,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -60,6 +61,7 @@ use crate::common::{
 
 pub const PKCE_STATE_ORG: &str = "o2_pkce_state";
 pub const ACCESS_TOKEN: &str = "access_token";
+const MCP_OAUTH_REQUIRED: &str = "Connect this app with OAuth: sign in through your browser instead of using a password or token.";
 pub const REFRESH_TOKEN: &str = "refresh_token";
 pub const ID_TOKEN_HEADER: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
 /// Extracted request data that can be safely passed across await points
@@ -109,6 +111,8 @@ pub enum AuthError {
     },
     /// The credential could not be checked because a store it needs is down; the client may retry.
     Unavailable(String),
+    /// A valid MCP OAuth token for an org whose admin turned MCP off.
+    McpDisabled,
 }
 
 impl std::fmt::Display for AuthError {
@@ -123,6 +127,7 @@ impl std::fmt::Display for AuthError {
                 write!(f, "Locked: {}", lockout_message(*retry_after_secs))
             }
             AuthError::Unavailable(msg) => write!(f, "Unavailable: {}", msg),
+            AuthError::McpDisabled => write!(f, "Forbidden: mcp_disabled"),
         }
     }
 }
@@ -167,6 +172,14 @@ impl IntoResponse for AuthError {
                 .body(Body::from(lockout_message(retry_after_secs)))
                 .unwrap(),
             AuthError::Unavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg).into_response(),
+            AuthError::McpDisabled => (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({
+                    "error": "mcp_disabled",
+                    "error_description": "MCP access is turned off for this organization.",
+                })),
+            )
+                .into_response(),
         }
     }
 }
@@ -187,6 +200,8 @@ pub struct AuthValidationResult {
     /// Name of the org ingestion token the request authenticated with.
     pub token_name: Option<String>,
     pub delegation: Option<super::delegation::DelegatedCaller>,
+    /// Set only for an MCP OAuth access token that passed the grant check.
+    pub mcp: Option<openobserve_core::mcp_oauth::McpCaller>,
 }
 
 /// What a password comparison decided, once the lockout policy has had its say.
@@ -254,65 +269,109 @@ pub async fn validator(
         )
         .await
     } {
-        Ok(res) => {
-            if res.is_valid {
-                // Check and create organization if needed
-                check_and_create_org(user_id, &req_data.method, path, req_data.route.as_deref())
-                    .await?;
-
-                #[cfg(feature = "enterprise")]
-                let path = path.to_owned();
-
-                #[cfg(feature = "enterprise")]
-                if let Some(role) = &res.user_role
-                    && role.eq(&UserRole::Viewer)
-                    && req_data.method.eq(&Method::PUT)
-                    && path.ends_with(&format!("users/{}", res.user_email))
-                {
-                    // Viewer should be able to update its own details
-                    return Ok(AuthValidationResult {
-                        user_email: res.user_email,
-                        user_role: res.user_role,
-                        is_internal_user: res.is_internal_user,
-                        token_name: None,
-                        delegation: None,
-                    });
-                }
-
-                if auth_info.bypass_check
-                    || check_permissions(
-                        &res.user_email,
-                        auth_info.clone(),
-                        res.user_role.clone().unwrap_or(get_default_user_role()),
-                        !res.is_internal_user,
-                    )
-                    .await
-                {
-                    let token_name = password
-                        .trim()
-                        .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
-                        .then_some(res.user_name);
-                    Ok(AuthValidationResult {
-                        user_email: res.user_email,
-                        user_role: res.user_role,
-                        is_internal_user: res.is_internal_user,
-                        token_name,
-                        delegation: None,
-                    })
-                } else {
-                    Err(AuthError::RoleRefused {
-                        user_email: res.user_email,
-                        message: "Unauthorized Access".to_string(),
-                    })
-                }
-            } else {
-                Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
-            }
-        }
+        Ok(res) => authorize_validated(req_data, user_id, password, auth_info, path, res).await,
         Err(err) => {
             log::debug!("Token Validation Error: {err:#?}");
             Err(err)
         }
+    }
+}
+
+/// A native session is a password sign-in the server remembers, so it runs every check the
+/// password ran except the password itself.
+pub async fn validate_native_session(
+    user_id: &str,
+    path: &str,
+) -> Result<TokenValidationResponse, AuthError> {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let path_columns = request_path_columns(path);
+    let Some(user) = lookup_request_user(user_id, path, &path_columns).await else {
+        return Ok(TokenValidationResponse::default());
+    };
+    #[cfg(feature = "enterprise")]
+    if blocked_external(&user).await {
+        return Ok(TokenValidationResponse::default());
+    }
+    if user.role.is_service_account() || user.is_external || native_login_refused(user_id, &user) {
+        return Ok(TokenValidationResponse::default());
+    }
+    user_route_response(user, user_id, path)
+}
+
+async fn native_session_validator(
+    req_data: &RequestData,
+    user_id: &str,
+    auth_info: &AuthExtractor,
+    path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    let uri_path = req_data.uri.path();
+    let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
+    let res = validate_native_session(user_id, path).await?;
+    authorize_validated(req_data, user_id, "", auth_info, path, res).await
+}
+
+/// The org and permission checks every credential faces once it has proven who the caller is.
+async fn authorize_validated(
+    req_data: &RequestData,
+    user_id: &str,
+    password: &str,
+    auth_info: &AuthExtractor,
+    path: &str,
+    res: TokenValidationResponse,
+) -> Result<AuthValidationResult, AuthError> {
+    if res.is_valid {
+        // Check and create organization if needed
+        check_and_create_org(user_id, &req_data.method, path, req_data.route.as_deref()).await?;
+
+        #[cfg(feature = "enterprise")]
+        let path = path.to_owned();
+
+        #[cfg(feature = "enterprise")]
+        if let Some(role) = &res.user_role
+            && role.eq(&UserRole::Viewer)
+            && req_data.method.eq(&Method::PUT)
+            && path.ends_with(&format!("users/{}", res.user_email))
+        {
+            // Viewer should be able to update its own details
+            return Ok(AuthValidationResult {
+                user_email: res.user_email,
+                user_role: res.user_role,
+                is_internal_user: res.is_internal_user,
+                token_name: None,
+                mcp: None,
+                delegation: None,
+            });
+        }
+
+        if auth_info.bypass_check
+            || check_permissions(
+                &res.user_email,
+                auth_info.clone(),
+                res.user_role.clone().unwrap_or(get_default_user_role()),
+                !res.is_internal_user,
+            )
+            .await
+        {
+            let token_name = password
+                .trim()
+                .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
+                .then_some(res.user_name);
+            Ok(AuthValidationResult {
+                user_email: res.user_email,
+                user_role: res.user_role,
+                is_internal_user: res.is_internal_user,
+                token_name,
+                mcp: None,
+                delegation: None,
+            })
+        } else {
+            Err(AuthError::RoleRefused {
+                user_email: res.user_email,
+                message: "Unauthorized Access".to_string(),
+            })
+        }
+    } else {
+        Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
     }
 }
 
@@ -556,12 +615,7 @@ pub async fn validate_credentials(
     }
     // Strip leading slash if present
     let path = path.strip_prefix('/').unwrap_or(path);
-    let mut path_columns = path.split('/').collect::<Vec<&str>>();
-    if let Some(v) = path_columns.last()
-        && v.is_empty()
-    {
-        path_columns.pop();
-    }
+    let path_columns = request_path_columns(path);
 
     if user_password.starts_with(LEASE_TOKEN_PREFIX) {
         if is_lease_route(method, &path_columns)
@@ -730,82 +784,17 @@ pub async fn validate_credentials(
         }
     }
 
-    let mut user = if is_top_level_org_route(&path_columns) {
-        let db_user = db::user::get_db_user(user_id).await;
-        match db_user {
-            Ok(user) => {
-                let all_users = user.get_all_users();
-                if all_users.is_empty() {
-                    None
-                } else {
-                    // For organizations endpoint, specifically look for user in _meta org
-                    // since permission check at line 966 expects the user to be in _meta
-                    all_users
-                        .iter()
-                        .find(|u| u.org == config::META_ORG_ID)
-                        .cloned()
-                        .or_else(|| all_users.first().cloned())
-                }
-            }
-            Err(e) => {
-                log::debug!("Error getting user in validate_credentials: {e}");
-                None
-            }
-        }
-    } else {
-        match path.find('/') {
-            Some(_) => {
-                let org_id = org_from_path(&path_columns);
-
-                if is_root_user(user_id) {
-                    users::get_user(Some(DEFAULT_ORG), user_id).await
-                } else {
-                    users::get_user(Some(org_id), user_id).await
-                }
-            }
-            None => users::get_user(None, user_id).await,
-        }
+    let Some(user) = lookup_request_user(user_id, path, &path_columns).await else {
+        return Ok(TokenValidationResponse {
+            is_valid: false,
+            user_email: "".to_string(),
+            is_internal_user: false,
+            user_role: None,
+            user_name: "".to_string(),
+            family_name: "".to_string(),
+            given_name: "".to_string(),
+        });
     };
-
-    if user.is_none() {
-        // for license, we do not provide org in path, but
-        // want to be able to access it in all orgs, as long as user has
-        // logged in. So here we check if the user id is part of atleast one
-        // org, and if so, allow the call. If the user is not part of the current org
-        // rest of api calls will get blocked anyways, but without this,
-        // native users get stuck in logout loop if they go to any page calling license
-        // api call
-        if is_org_agnostic_path(path)
-            && let Ok(v) = db::user::get_user_record(user_id).await
-        {
-            // we set the record manually with minimal permission,
-            // so the password check later can be done correctly
-            user = Some(User {
-                email: v.email,
-                first_name: v.first_name,
-                last_name: v.last_name,
-                password: v.password,
-                salt: v.salt,
-                token: "".into(),
-                rum_token: None,
-                role: UserRole::User,
-                org: "".into(),
-                is_external: v.user_type == UserType::External,
-                password_ext: v.password_ext,
-            });
-        } else {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
-    }
-    let user = user.unwrap();
 
     // System-wide blocklist — deny external SSO identities before any token/password branch, so it
     // also covers external service-account static tokens and ingestion. Native/internal untouched.
@@ -877,31 +866,16 @@ pub async fn validate_credentials(
 
     // Enforce native login restrictions only for password-based authentication
     // (Token authentication has already been checked above)
-    #[cfg(feature = "enterprise")]
-    {
-        if !get_dex_config().native_login_enabled && !user.is_external {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
-
-        if get_dex_config().root_only_login && !is_root_user(user_id) {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
+    if native_login_refused(user_id, &user) {
+        return Ok(TokenValidationResponse {
+            is_valid: false,
+            user_email: "".to_string(),
+            is_internal_user: false,
+            user_role: None,
+            user_name: "".to_string(),
+            family_name: "".to_string(),
+            given_name: "".to_string(),
+        });
     }
     let password_check: PasswordCheck =
         enforce_lockout_and_compare_password(&user.email, !user.is_external, || {
@@ -925,6 +899,105 @@ pub async fn validate_credentials(
             given_name: "".to_string(),
         });
     }
+    user_route_response(user, user_id, path)
+}
+
+fn request_path_columns(path: &str) -> Vec<&str> {
+    let mut path_columns = path.split('/').collect::<Vec<&str>>();
+    if let Some(v) = path_columns.last()
+        && v.is_empty()
+    {
+        path_columns.pop();
+    }
+    path_columns
+}
+
+/// The account a path-scoped credential acts as: its membership in the path's org.
+async fn lookup_request_user(user_id: &str, path: &str, path_columns: &[&str]) -> Option<User> {
+    let mut user = if is_top_level_org_route(path_columns) {
+        let db_user = db::user::get_db_user(user_id).await;
+        match db_user {
+            Ok(user) => {
+                let all_users = user.get_all_users();
+                if all_users.is_empty() {
+                    None
+                } else {
+                    // For organizations endpoint, specifically look for user in _meta org
+                    // since permission check at line 966 expects the user to be in _meta
+                    all_users
+                        .iter()
+                        .find(|u| u.org == config::META_ORG_ID)
+                        .cloned()
+                        .or_else(|| all_users.first().cloned())
+                }
+            }
+            Err(e) => {
+                log::debug!("Error getting user in validate_credentials: {e}");
+                None
+            }
+        }
+    } else {
+        match path.find('/') {
+            Some(_) => {
+                let org_id = org_from_path(path_columns);
+
+                if is_root_user(user_id) {
+                    users::get_user(Some(DEFAULT_ORG), user_id).await
+                } else {
+                    users::get_user(Some(org_id), user_id).await
+                }
+            }
+            None => users::get_user(None, user_id).await,
+        }
+    };
+
+    if user.is_none() {
+        // The license API has no org in its path: a user in any org may call it, else native users
+        // loop on logout from any page that reads the license.
+        if is_org_agnostic_path(path)
+            && let Ok(v) = db::user::get_user_record(user_id).await
+        {
+            // we set the record manually with minimal permission,
+            // so the password check later can be done correctly
+            user = Some(User {
+                email: v.email,
+                first_name: v.first_name,
+                last_name: v.last_name,
+                password: v.password,
+                salt: v.salt,
+                token: "".into(),
+                rum_token: None,
+                role: UserRole::User,
+                org: "".into(),
+                is_external: v.user_type == UserType::External,
+                password_ext: v.password_ext,
+            });
+        } else {
+            return None;
+        }
+    }
+    user
+}
+
+fn native_login_refused(user_id: &str, user: &User) -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        let dex = get_dex_config();
+        (!dex.native_login_enabled && !user.is_external)
+            || (dex.root_only_login && !is_root_user(user_id))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (user_id, user);
+        false
+    }
+}
+
+fn user_route_response(
+    user: User,
+    user_id: &str,
+    path: &str,
+) -> Result<TokenValidationResponse, AuthError> {
     if !path.contains("/user")
         || (path.contains("/user")
             && (user.role.eq(&UserRole::Admin)
@@ -1227,6 +1300,28 @@ async fn validate_user_from_db(
     }
 }
 
+/// The stable `users.id` of the account whose stored row the sign-in credential matches, read on
+/// the writer without the lockout bookkeeping; a recreated account has a new id.
+pub async fn credential_holder(
+    user_id: &str,
+    credential: &str,
+    link: Option<(&str, i64)>,
+) -> Option<String> {
+    let (id, record) = db::user::get_latest_user_record(user_id).await.ok()?;
+    let matches = match link {
+        None => password_matches(credential, &record.password, &record.salt),
+        Some((request_time, expires_in)) => record
+            .password_ext
+            .as_deref()
+            .filter(|ext| !ext.is_empty())
+            .is_some_and(|ext| {
+                password_ext_credential(ext, request_time, expires_in, &config::get_ext_auth_salt())
+                    == credential
+            }),
+    };
+    matches.then_some(id)
+}
+
 pub async fn validate_user(
     user_id: &str,
     user_password: &str,
@@ -1295,6 +1390,7 @@ pub async fn validator_aws(req_data: &RequestData) -> Result<AuthValidationResul
                                 user_role: res.user_role,
                                 is_internal_user: res.is_internal_user,
                                 token_name: None,
+                                mcp: None,
                                 delegation: None,
                             })
                         } else {
@@ -1348,6 +1444,7 @@ pub async fn validator_gcp(req_data: &RequestData) -> Result<AuthValidationResul
                             user_role: res.user_role,
                             is_internal_user: res.is_internal_user,
                             token_name: None,
+                            mcp: None,
                             delegation: None,
                         })
                     } else {
@@ -1431,6 +1528,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         user_role: Some(user.role),
                         is_internal_user: !user.is_external,
                         token_name: None,
+                        mcp: None,
                         delegation: None,
                     })
                 } else {
@@ -1439,6 +1537,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         user_role: None,
                         is_internal_user: false,
                         token_name: None,
+                        mcp: None,
                         delegation: None,
                     })
                 }
@@ -1482,7 +1581,13 @@ async fn oo_validator_internal(
         None => (false, auth_info.auth.clone()),
     };
 
-    if let Some(info) = auth_str.strip_prefix("Basic ").map(str::trim) {
+    if let Some(email) = auth_str.strip_prefix(NATIVE_SESSION_PREFIX) {
+        // Only a session row may say "this browser signed in as": from a client it is a forgery.
+        if !is_from_session {
+            return Err(AuthError::Unauthorized("Unauthorized Access".to_string()));
+        }
+        native_session_validator(req_data, email, auth_info, path_prefix).await
+    } else if let Some(info) = auth_str.strip_prefix("Basic ").map(str::trim) {
         let decoded = match base64::decode(info) {
             Ok(val) => val,
             Err(_) => return Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
@@ -1492,7 +1597,7 @@ async fn oo_validator_internal(
             Some(value) => value,
             None => return Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
         };
-        validator(
+        let result = validator(
             req_data,
             &username,
             &password,
@@ -1500,12 +1605,25 @@ async fn oo_validator_internal(
             path_prefix,
             is_from_session,
         )
-        .await
+        .await?;
+        let uri_path = req_data.uri.path();
+        let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
+        let oauth_on = openobserve_core::mcp_oauth::o2_oauth_on();
+        let (allow_basic, sso_on) = openobserve_core::mcp_oauth::basic_auth_settings();
+        if refuses_password(path, oauth_on, allow_basic, sso_on, &result) {
+            log::debug!("[MCP_OAUTH] a person's password or token is refused on /mcp");
+            return Err(AuthError::Unauthorized(MCP_OAUTH_REQUIRED.to_string()));
+        }
+        unless_switched_off(mcp_switched_off(path, oauth_on, &result).await, result)
     } else if let Some(token) = auth_str
         .strip_prefix("Bearer ")
         .map(str::trim)
         .filter(|token| token.starts_with(config::utils::delegation::TOKEN_PREFIX))
     {
+        // The family decides the check; the MCP one never meets the legacy Slack-off answer.
+        if super::delegation::is_mcp_family(token) {
+            return super::delegation::validate_mcp(req_data, auth_info, token, path_prefix).await;
+        }
         let result = super::delegation::validate_delegated(
             token,
             req_data.uri.path(),
@@ -1519,7 +1637,11 @@ async fn oo_validator_internal(
         // token_validator unwraps a "Bearer" prefix, so it must not see the session marker.
         let mut unwrapped_auth_info = auth_info.clone();
         unwrapped_auth_info.auth = auth_str;
-        super::token::token_validator(req_data, &unwrapped_auth_info).await
+        let result = super::token::token_validator(req_data, &unwrapped_auth_info).await?;
+        let uri_path = req_data.uri.path();
+        let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
+        let oauth_on = openobserve_core::mcp_oauth::o2_oauth_on();
+        unless_switched_off(bearer_switched_off(path, oauth_on, &result).await, result)
     } else if let Ok(auth_tokens) = config::utils::json::from_str::<AuthTokensExt>(&auth_info.auth)
     {
         log::debug!("Auth ext token found");
@@ -1552,6 +1674,74 @@ async fn oo_validator_internal(
     } else {
         // Missing or unrecognized auth - return WWW-Authenticate header
         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
+    }
+}
+
+/// With MCP OAuth on, a person's password or token on `/{org}/mcp` needs
+/// `O2_MCP_ALLOW_BASIC_AUTH` and SSO off; service accounts and the SRE agent always pass.
+fn refuses_password(
+    path: &str,
+    oauth_on: bool,
+    allow_basic: bool,
+    sso_on: bool,
+    result: &AuthValidationResult,
+) -> bool {
+    oauth_on
+        && openobserve_core::auth::is_mcp_endpoint(path)
+        && !(allow_basic && !sso_on)
+        && !result
+            .user_role
+            .as_ref()
+            .is_some_and(UserRole::is_service_account)
+}
+
+/// The org's MCP switch stops every Basic caller as it stops OAuth connections; the SRE agent
+/// follows the AI settings instead.
+async fn mcp_switched_off(
+    path: &str,
+    oauth_on: bool,
+    result: &AuthValidationResult,
+) -> anyhow::Result<bool> {
+    if !oauth_on
+        || !openobserve_core::auth::is_mcp_endpoint(path)
+        || result.user_role == Some(UserRole::SreAgent)
+    {
+        return Ok(false);
+    }
+    let columns: Vec<&str> = path.split('/').collect();
+    let org = openobserve_core::auth::org_from_path(&columns);
+    Ok(!openobserve_core::mcp_oauth::mcp_switch_on(org).await?)
+}
+
+/// A Dex bearer meets the switch only as a service account, which can exchange its token for
+/// one; a person's SSO token is exempt.
+async fn bearer_switched_off(
+    path: &str,
+    oauth_on: bool,
+    result: &AuthValidationResult,
+) -> anyhow::Result<bool> {
+    let service_account = result
+        .user_role
+        .as_ref()
+        .is_some_and(UserRole::is_service_account);
+    if !service_account {
+        return Ok(false);
+    }
+    mcp_switched_off(path, oauth_on, result).await
+}
+
+/// `result`, unless the org's MCP switch stopped it; a switch that cannot be read is a 503.
+fn unless_switched_off(
+    off: anyhow::Result<bool>,
+    result: AuthValidationResult,
+) -> Result<AuthValidationResult, AuthError> {
+    match off {
+        Ok(false) => Ok(result),
+        Ok(true) => Err(AuthError::McpDisabled),
+        Err(e) => {
+            log::error!("[MCP_OAUTH] the org's MCP switch could not be read: {e}");
+            Err(AuthError::Unavailable("Service Unavailable".to_string()))
+        }
     }
 }
 
@@ -1645,7 +1835,7 @@ mod tests {
 
     use super::*;
     use crate::common::{
-        infra::config::{ORG_USERS, USER_SESSIONS, USER_SESSIONS_EXPIRY, USERS},
+        infra::config::{ORG_USERS, USERS},
         meta::user::UserRequest,
     };
 
@@ -1729,7 +1919,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
             completed_at: None,
             lease_token_sha256: Some(token_sha256(&token)),
             lease_issuer: Some(LeaseIssuer::Dispatcher.as_str().into()),
-            env_incarnation: None,
         };
         let lease = lease_from_row(&row, &token, "org", 99).unwrap();
         assert_eq!(lease.org, row.org_id);
@@ -2741,10 +2930,11 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         // The same marker backed by a real assume_service_account session still authenticates.
         let session_id = "session-forged-marker-test";
-        USER_SESSIONS.insert(session_id.to_string(), format!("Basic {credentials}"));
-        USER_SESSIONS_EXPIRY.insert(
-            session_id.to_string(),
+        db::session::cache_session(
+            session_id,
+            &format!("Basic {credentials}"),
             Utc::now().timestamp_micros() + 3_600_000_000,
+            Utc::now().timestamp_micros(),
         );
         let genuine = AuthExtractor {
             auth: format!("{SESSION_AUTH_MARKER}{session_id}::Basic {credentials}"),
@@ -3090,7 +3280,8 @@ CN5lTowpVXP2OIiiNTGa75Fj
         #[cfg(feature = "enterprise")]
         {
             failures.extend(routed_org_failures(&auth_ext_for_kv_member().await, "auth_ext").await);
-            failures.extend(routed_org_failures(&dex_bearer_for(member).await, "Bearer").await);
+            let sso_member = sso_member_of_kv().await;
+            failures.extend(routed_org_failures(&dex_bearer_for(sso_member).await, "Bearer").await);
         }
         assert!(failures.is_empty(), "{failures:#?}");
     }
@@ -3169,7 +3360,36 @@ CN5lTowpVXP2OIiiNTGa75Fj
         )
     }
 
-    // Serves the fixed test key below as the Dex JWKS, so a bearer token minted here verifies.
+    // A native member is refused on every Dex path, so the Bearer case needs an SSO-created one.
+    #[cfg(feature = "enterprise")]
+    async fn sso_member_of_kv() -> &'static str {
+        let email = "kv-sso-member@example.com";
+        infra::table::users::add(infra::table::users::UserRecord {
+            email: email.to_string(),
+            first_name: "Sso".to_string(),
+            last_name: "Member".to_string(),
+            password: String::new(),
+            salt: String::new(),
+            is_root: false,
+            password_ext: Some(String::new()),
+            user_type: UserType::External,
+            created_at: 0,
+            updated_at: 0,
+            must_reset_password: false,
+            password_reset_reason: None,
+            flagged_at: None,
+            password_updated_at: None,
+        })
+        .await
+        .unwrap();
+        db::org_users::add_with_flags("kv", email, UserRole::Admin, "kv-sso-tok", None, true)
+            .await
+            .unwrap();
+        email
+    }
+
+    // Serves the fixed test key below as the Dex JWKS, so a bearer token minted here verifies, and
+    // binds its Dex subject first: a request passes only on a live binding.
     #[cfg(feature = "enterprise")]
     async fn dex_bearer_for(email: &str) -> AuthExtractor {
         use jsonwebtoken::{EncodingKey, Header, encode};
@@ -3185,14 +3405,47 @@ CN5lTowpVXP2OIiiNTGa75Fj
                 content: TEST_DEX_JWKS.to_string(),
                 fetched_at: Utc::now(),
                 max_age: std::time::Duration::from_secs(3600),
+                ..Default::default()
             },
         );
+        let mut proto = vec![0x0a, email.len() as u8];
+        proto.extend(email.bytes());
+        proto.extend([0x12, 5]);
+        proto.extend(b"local");
+        let sub =
+            ::base64::Engine::encode(&::base64::engine::general_purpose::URL_SAFE_NO_PAD, proto);
+        let subject = crate::auth::sso_identity::binding_subject(&sub).unwrap();
+        let (identity, subject_kind) =
+            crate::auth::sso_binding::identity_for(&subject, None, email);
         let now = Utc::now().timestamp();
+        let binding = db::sso_binding::Binding {
+            identity,
+            email: email.to_string(),
+            state: db::sso_binding::BindingState::Bound,
+            subject_kind,
+            bind_method: db::sso_binding::BindMethod::Sighting,
+            remap_from: None,
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            retired_at: None,
+            account_id: infra::table::users::get_id_by_email(email).await.unwrap(),
+            created_at: now,
+            updated_at: now,
+        };
+        db::sso_binding::commit(&binding, None, db::sso_binding::EmailGuard::Latest)
+            .await
+            .unwrap();
+        db::sso_binding::cache().await.unwrap();
         let mut header = Header::new(jsonwebtoken::Algorithm::RS256);
         header.kid = Some("test-key".to_string());
         let claims = serde_json::json!({
             "aud": dex.client_id,
             "email": email,
+            "sub": sub,
             "iat": now,
             "exp": now + 3600,
         });
@@ -3743,6 +3996,409 @@ CN5lTowpVXP2OIiiNTGa75Fj
         assert!(!is_org_agnostic_path("acme/license/refresh"));
     }
 
+    /// A member of `org` with a live grant, and the MCP token `/oauth/token` would sign for it.
+    #[cfg(feature = "enterprise")]
+    async fn mcp_token(org: &str, keys: &config::utils::delegation::Keys, access: u8) -> String {
+        use config::utils::{
+            delegation::{MCP_FAM, McpClaims, sign_mcp},
+            time::now_micros,
+        };
+        use infra::mcp_oauth::grant::{AppClass, Grant};
+        use openobserve_core::mcp_oauth::{
+            access_scope,
+            keys::{o2_issuer, region},
+            resource,
+        };
+
+        let _ = get_orm_client_rw().await;
+        let _ = infra_db::create_table().await;
+        let _ = infra_table::create_user_tables().await;
+        let _ = organization::check_and_create_org_without_ofga(org).await;
+        let id = config::ider::uuid();
+        let email = format!("mcp-{}@example.com", id.to_lowercase());
+        let record: infra_table::users::UserRecord = config::utils::json::from_value(
+            serde_json::json!({"email": email, "first_name": "Ada", "last_name": "", "password": "",
+                "salt": "", "is_root": false, "user_type": "Internal", "created_at": 1, "updated_at": 1}),
+        )
+        .unwrap();
+        infra_table::users::add_new(record, Some(id.clone()))
+            .await
+            .unwrap();
+        infra_table::org_users::add(org, &email, UserRole::Editor, "", None)
+            .await
+            .unwrap();
+        let now = now_micros();
+        let client = "https://app.example.com/c.json".to_string();
+        let stored = Grant {
+            seq: 0,
+            client_id: client.clone(),
+            app_class: AppClass::Local,
+            client_name: "App".to_string(),
+            client_domain: "app.example.com".to_string(),
+            redirect_host: "localhost".to_string(),
+            redirect_hash: "h".to_string(),
+            access,
+            region: region(),
+            remote_machine: false,
+            remote_machine_at: 0,
+            created_at: now,
+            consented_at: now,
+            last_used_at: now,
+            revoked_at: 0,
+            signed_in_at: now,
+        };
+        let grant_id = infra::mcp_oauth::grant::grant_id(&client);
+        let key = infra::mcp_oauth::grant::grant_key(org, &id, &grant_id).unwrap();
+        assert!(
+            infra::mcp_oauth::grant::create(&key, &stored)
+                .await
+                .unwrap()
+        );
+        let claims = McpClaims {
+            v: 1,
+            fam: MCP_FAM.to_string(),
+            sub: id,
+            org: org.to_string(),
+            aud: resource(&o2_issuer().unwrap(), org),
+            region: region(),
+            grant: grant_id,
+            grant_at: now,
+            client,
+            scope: access_scope(access).to_string(),
+            iat: now / 1_000_000,
+            exp: now / 1_000_000 + 3600,
+            jti: "j".to_string(),
+        };
+        sign_mcp(keys, &claims)
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn mcp_request(uri: &str, method: Method, marker: Option<&str>, token: &str) -> RequestData {
+        let mut headers = HeaderMap::new();
+        if let Some(marker) = marker {
+            headers.insert("x-o2-mcp", marker.parse().unwrap());
+        }
+        let bearer = format!("Bearer {token}");
+        headers.insert("authorization", bearer.parse().unwrap());
+        RequestData {
+            route: None,
+            uri: uri.parse::<Uri>().unwrap(),
+            method,
+            headers,
+        }
+    }
+
+    /// The extractor's header-only rule is pinned in `core::auth`; this is the validator's half.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn mcp_endpoint_credentials() {
+        use infra::mcp_oauth::policy::Switch;
+
+        use super::super::delegation::{is_mcp_family, validate_mcp, validate_mcp_with};
+
+        let keys = config::utils::delegation::Keys {
+            current: vec![7u8; 32],
+            previous: None,
+        };
+        let token = mcp_token(
+            "mcp_endpoint",
+            &keys,
+            openobserve_core::mcp_oauth::ACCESS_ROLE,
+        )
+        .await;
+        let as_role = |role| AuthValidationResult {
+            user_email: String::new(),
+            user_role: Some(role),
+            is_internal_user: true,
+            token_name: None,
+            delegation: None,
+            mcp: None,
+        };
+        let (mcp, rest, person) = ("mcp_endpoint/mcp", "mcp_endpoint/streams", UserRole::Admin);
+        for (path, on, (allow, sso), role, refused) in [
+            (mcp, true, (false, false), person.clone(), true),
+            (mcp, true, (true, false), person.clone(), false),
+            (mcp, true, (true, true), person.clone(), true),
+            (mcp, true, (false, true), UserRole::ServiceAccount, false),
+            (mcp, true, (false, true), UserRole::SreAgent, false),
+            (mcp, false, (false, true), person.clone(), false),
+            (rest, true, (false, true), person.clone(), false),
+        ] {
+            let caller = as_role(role.clone());
+            assert_eq!(
+                refuses_password(path, on, allow, sso, &caller),
+                refused,
+                "{path} {on} allow={allow} sso={sso} {role:?}"
+            );
+        }
+        let org = "mcp_endpoint";
+        let now = config::utils::time::now_micros();
+        infra::mcp_oauth::policy::put_switch(org, Switch::Mcp, false, now)
+            .await
+            .unwrap();
+        // A Dex bearer meets the switch as a service account; a person's SSO token never does.
+        for (path, on, role, bearer, stopped) in [
+            (mcp, true, UserRole::ServiceAccount, false, true),
+            (mcp, true, UserRole::Admin, false, true),
+            (mcp, true, UserRole::SreAgent, false, false),
+            (mcp, false, UserRole::ServiceAccount, false, false),
+            (rest, true, UserRole::ServiceAccount, false, false),
+            (mcp, true, UserRole::ServiceAccount, true, true),
+            (mcp, true, UserRole::Admin, true, false),
+            (mcp, true, UserRole::SreAgent, true, false),
+            (rest, true, UserRole::ServiceAccount, true, false),
+        ] {
+            let caller = as_role(role.clone());
+            let off = if bearer {
+                bearer_switched_off(path, on, &caller).await
+            } else {
+                mcp_switched_off(path, on, &caller).await
+            };
+            let case = format!("{path} {on} {role:?} bearer={bearer}");
+            assert_eq!(off.unwrap(), stopped, "switch off: {case}");
+        }
+        infra::mcp_oauth::policy::put_switch(org, Switch::Mcp, true, now + 1)
+            .await
+            .unwrap();
+        for role in [UserRole::ServiceAccount, UserRole::Admin] {
+            let caller = as_role(role.clone());
+            let on = mcp_switched_off(mcp, true, &caller).await;
+            assert!(!on.unwrap(), "switch back on: {role:?}");
+        }
+        assert!(is_mcp_family(&token));
+        for legacy in ["o2dt.e30.bWFj", "o2dt.x", "o2dt."] {
+            assert!(
+                !is_mcp_family(legacy),
+                "{legacy} must reach validate_delegated"
+            );
+        }
+        let auth = AuthExtractor::bypass(format!("Bearer {token}"), String::new());
+        let endpoint = mcp_request("/mcp_endpoint/mcp", Method::POST, None, &token);
+        let allow = |_, _, _, _| async { true };
+        let caller = validate_mcp_with(&keys, &endpoint, &auth, &token, "", allow)
+            .await
+            .unwrap();
+        assert_eq!(caller.mcp.map(|c| c.org).as_deref(), Some("mcp_endpoint"));
+        // POST `/mcp` asks the question the grant check already passed; another one is asked.
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let count = |_, _, _, _| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { true }
+        };
+        let post = AuthExtractor {
+            auth: format!("Bearer {token}"),
+            ..openobserve_core::mcp_oauth::mcp_question(org, None).unwrap()
+        };
+        let put = AuthExtractor {
+            method: "PUT".to_string(),
+            ..post.clone()
+        };
+        for (route, asks) in [(post, 0), (put, 1)] {
+            asked.store(0, std::sync::atomic::Ordering::SeqCst);
+            let result = validate_mcp_with(&keys, &endpoint, &route, &token, "", count).await;
+            assert!(result.is_ok(), "{}", route.method);
+            assert_eq!(
+                asked.load(std::sync::atomic::Ordering::SeqCst),
+                asks,
+                "{}",
+                route.method
+            );
+        }
+        // Off, as tests run: the same token is a 401 on every route.
+        for uri in ["/mcp_endpoint/mcp", "/mcp_endpoint/streams"] {
+            let request = mcp_request(uri, Method::GET, None, &token);
+            let refused = validate_mcp(&request, &auth, &token, "").await;
+            assert!(matches!(refused, Err(AuthError::Unauthorized(_))), "{uri}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn mcp_token_on_rest_routes() {
+        use config::utils::mcp_marker::{ToolMethod, register_tools, sign};
+        use infra::mcp_oauth::policy::Switch;
+
+        use super::super::delegation::validate_mcp_with;
+
+        config::cache_stored_grpc_token("instance");
+        let tool = |method: &str, read_only| ToolMethod {
+            method: method.to_string(),
+            read_only,
+        };
+        register_tools(std::collections::HashMap::from([
+            ("StreamList".to_string(), tool("GET", true)),
+            ("CreateStream".to_string(), tool("POST", false)),
+        ]));
+        let keys = config::utils::delegation::Keys {
+            current: vec![7u8; 32],
+            previous: None,
+        };
+        let org = "mcp_rest";
+        let token = mcp_token(org, &keys, openobserve_core::mcp_oauth::ACCESS_ROLE).await;
+        // Not a bypass route, so every accepted call goes through the stand-in route RBAC.
+        let auth = AuthExtractor {
+            bypass_check: false,
+            ..AuthExtractor::bypass(format!("Bearer {token}"), String::new())
+        };
+        let asked = std::sync::Mutex::new(Vec::new());
+        let rbac = |allow: bool| {
+            let asked = &asked;
+            move |_email: String, _auth, role: UserRole, _external| {
+                asked.lock().unwrap().push(role);
+                async move { allow }
+            }
+        };
+        let now = Utc::now().timestamp();
+        let path = "mcp_rest/streams";
+        let bearer = format!("Bearer {token}");
+        let marker = |tool: &str, method: &str, path: &str, at: i64| {
+            sign(org, tool, method, path, &bearer, at)
+        };
+        for (case, method, marker, prefix, accepted) in [
+            (
+                "read tool",
+                Method::GET,
+                Some(marker("StreamList", "GET", path, now)),
+                "",
+                true,
+            ),
+            ("no marker", Method::GET, None, "", false),
+            (
+                "stale",
+                Method::GET,
+                Some(marker("StreamList", "GET", path, now - 31)),
+                "",
+                false,
+            ),
+            (
+                "other org",
+                Method::GET,
+                Some(sign("other", "StreamList", "GET", path, &bearer, now)),
+                "",
+                false,
+            ),
+            (
+                "other token",
+                Method::GET,
+                Some(sign(org, "StreamList", "GET", path, "Bearer o2dt.x", now)),
+                "",
+                false,
+            ),
+            (
+                "other path",
+                Method::GET,
+                Some(marker("StreamList", "GET", "mcp_rest/kv", now)),
+                "",
+                false,
+            ),
+            (
+                "not a tool",
+                Method::GET,
+                Some(marker("StreamSchema", "GET", path, now)),
+                "",
+                false,
+            ),
+            (
+                "write tool",
+                Method::POST,
+                Some(marker("CreateStream", "POST", path, now)),
+                "",
+                true,
+            ),
+            (
+                "method",
+                Method::POST,
+                Some(marker("StreamList", "POST", path, now)),
+                "",
+                false,
+            ),
+            (
+                "proxy",
+                Method::GET,
+                Some(marker("StreamList", "GET", path, now)),
+                "/proxy/",
+                false,
+            ),
+        ] {
+            let request = mcp_request(&format!("/{path}"), method, marker.as_deref(), &token);
+            let got = validate_mcp_with(&keys, &request, &auth, &token, prefix, rbac(true)).await;
+            match got {
+                Ok(result) => assert!(accepted && result.mcp.is_some(), "{case} must be refused"),
+                Err(AuthError::Unauthorized(body)) => {
+                    assert!(!accepted, "{case} must pass");
+                    assert_eq!(body, "Unauthorized Access", "{case}");
+                }
+                Err(other) => panic!("{case}: {other}"),
+            }
+        }
+        // The member is an editor: the route's RBAC sees that role and can still refuse.
+        let read = marker("StreamList", "GET", path, Utc::now().timestamp());
+        let request = mcp_request(&format!("/{path}"), Method::GET, Some(&read), &token);
+        let denied = validate_mcp_with(&keys, &request, &auth, &token, "", rbac(false)).await;
+        assert!(
+            matches!(denied, Err(AuthError::RoleRefused { .. })),
+            "route RBAC denied"
+        );
+        // The loopback runs the whole grant check, so a revoke after its `/mcp` call refuses it.
+        let gone = config::utils::time::now_micros();
+        infra::mcp_oauth::grant::delete_org_grants(org, gone)
+            .await
+            .unwrap();
+        let revoked = validate_mcp_with(&keys, &request, &auth, &token, "", rbac(true)).await;
+        assert!(
+            matches!(revoked, Err(AuthError::Unauthorized(_))),
+            "revoked loopback"
+        );
+        let endpoint = mcp_request(&format!("/{org}/mcp"), Method::POST, None, &token);
+        let checked = validate_mcp_with(&keys, &endpoint, &auth, &token, "", rbac(true)).await;
+        assert!(matches!(checked, Err(AuthError::Unauthorized(_))), "/mcp");
+        assert_eq!(*asked.lock().unwrap(), vec![UserRole::Editor; 3]);
+        // So do "Make read-only" and the switch turned off after the `/mcp` call.
+        let live = mcp_token(org, &keys, openobserve_core::mcp_oauth::ACCESS_ROLE).await;
+        let at = Utc::now().timestamp();
+        let claims = config::utils::delegation::verify_mcp(&keys, &live, at).unwrap();
+        let key = infra::mcp_oauth::grant::grant_key(org, &claims.sub, &claims.grant).unwrap();
+        let (mut narrowed, revision) = infra::mcp_oauth::grant::get(&key).await.unwrap().unwrap();
+        narrowed.access = openobserve_core::mcp_oauth::ACCESS_READ;
+        assert!(
+            infra::mcp_oauth::grant::update(&key, &narrowed, revision)
+                .await
+                .unwrap()
+        );
+        let read_only = mcp_token(org, &keys, openobserve_core::mcp_oauth::ACCESS_READ).await;
+        let loopback = |token: &str, tool: &str, method: Method| {
+            let marker = sign(
+                org,
+                tool,
+                method.as_str(),
+                path,
+                &format!("Bearer {token}"),
+                at,
+            );
+            mcp_request(&format!("/{path}"), method, Some(&marker), token)
+        };
+        for (case, token) in [
+            ("grant made read-only", &live),
+            ("read-only token", &read_only),
+        ] {
+            for (tool, method, accepted) in [
+                ("StreamList", Method::GET, true),
+                ("CreateStream", Method::POST, false),
+            ] {
+                let request = loopback(token, tool, method);
+                let got = validate_mcp_with(&keys, &request, &auth, token, "", rbac(true)).await;
+                assert_eq!(got.is_ok(), accepted, "{case}, {tool}");
+            }
+        }
+        let off_at = config::utils::time::now_micros();
+        infra::mcp_oauth::policy::put_switch(org, Switch::Mcp, false, off_at)
+            .await
+            .unwrap();
+        let request = loopback(&live, "StreamList", Method::GET);
+        let off = validate_mcp_with(&keys, &request, &auth, &live, "", rbac(true)).await;
+        assert!(matches!(off, Err(AuthError::McpDisabled)), "switch off");
+    }
+
     #[tokio::test]
     async fn an_o2dt_bearer_token_goes_to_the_delegated_validator() {
         let req_data = RequestData {
@@ -3789,6 +4445,108 @@ CN5lTowpVXP2OIiiNTGa75Fj
                     "{file}: another auth error sits between the role check and RoleRefused: {}",
                     &before[guard..]
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_session_validator_table() {
+        let org_id = "default";
+        let member = "native-member@example.com";
+        let sa_email = "native-sa@example.com";
+        let _ = get_orm_client_rw().await;
+        let _ = infra_db::create_table().await;
+        let _ = infra_table::create_user_tables().await;
+        let _ = organization::check_and_create_org_without_ofga(org_id).await;
+        let salt = "native-salt";
+        db::user::add(&DBUser {
+            email: member.to_string(),
+            password: get_hash("Complexpass#123", salt),
+            salt: salt.to_string(),
+            first_name: "native".to_string(),
+            last_name: String::new(),
+            is_external: false,
+            organizations: vec![config::meta::user::UserOrg {
+                role: UserRole::Editor,
+                name: org_id.to_string(),
+                org_name: org_id.to_string(),
+                token: "native-member-token".to_string(),
+                rum_token: None,
+            }],
+            password_ext: None,
+        })
+        .await
+        .unwrap();
+        users::create_service_account_if_not_exists(sa_email)
+            .await
+            .unwrap();
+        db::org_users::add(org_id, sa_email, UserRole::ServiceAccount, "sa-token", None)
+            .await
+            .unwrap();
+        let _ = db::user::cache().await;
+        let _ = db::org_users::cache().await;
+
+        let live = Utc::now().timestamp_micros() + 3_600_000_000;
+        for (id, email) in [
+            ("ns-member", member),
+            ("ns-sa", sa_email),
+            ("ns-ghost", "native-ghost@example.com"),
+        ] {
+            db::session::cache_session(
+                id,
+                &format!("Native {email}"),
+                live,
+                Utc::now().timestamp_micros(),
+            );
+        }
+        let req_data = RequestData {
+            route: None,
+            uri: "/default/streams".parse().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let marked = |id: &str, email: &str| format!("{SESSION_AUTH_MARKER}{id}::Native {email}");
+        let cases = [
+            (
+                "live session of a member",
+                marked("ns-member", member),
+                true,
+            ),
+            ("no live row", marked("ns-gone", member), false),
+            (
+                "row names another user",
+                marked("ns-member", sa_email),
+                false,
+            ),
+            (
+                "client-sent native claim",
+                format!("Native {member}"),
+                false,
+            ),
+            (
+                "not a member of the org",
+                marked("ns-ghost", "native-ghost@example.com"),
+                false,
+            ),
+            ("service account", marked("ns-sa", sa_email), false),
+        ];
+        for (name, auth, allowed) in cases {
+            let auth_info = AuthExtractor {
+                auth,
+                method: "GET".to_string(),
+                o2_type: String::new(),
+                org_id: org_id.to_string(),
+                bypass_check: true,
+                parent_id: String::new(),
+                use_all_org: false,
+                use_self_context: false,
+                use_self_parent: false,
+                feature: None,
+            };
+            let result = oo_validator(&req_data, &auth_info).await;
+            assert_eq!(result.is_ok(), allowed, "{name}");
+            if let Ok(result) = result {
+                assert_eq!(result.user_email, member, "{name}");
             }
         }
     }

@@ -125,7 +125,7 @@ pub struct ClearAgentRegistryResponse {
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "GenAI Settings", "operation": "list"}))
     )
 )]
@@ -304,7 +304,7 @@ pub async fn strip_harness_text(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "GenAI Settings", "operation": "list"}))
     )
 )]

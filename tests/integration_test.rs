@@ -1400,7 +1400,7 @@ mod tests {
 
     async fn seed_ai_rows(org: &str, now: i64) {
         use infra::table::entity::{
-            credential_values, gen_ai_agents, org_ai_toolsets, providers, scorers,
+            gen_ai_agents, llm_secrets, org_ai_toolsets, providers, scorers,
         };
         use sea_orm::Set;
 
@@ -1433,7 +1433,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        insert_active(credential_values::ActiveModel {
+        insert_active(llm_secrets::ActiveModel {
             id: Set(id()),
             secret_ref: Set(id()),
             org_id: Set(org.to_string()),
@@ -2117,7 +2117,7 @@ mod tests {
             "scorers",
             "online_eval_jobs",
             "providers",
-            "credential_values",
+            "llm_secrets",
             "gen_ai_agents",
             "oncall_teams",
             "oncall_schedules",
@@ -2418,9 +2418,9 @@ mod tests {
 
     async fn drop_llm_and_oncall_rows(org: &str) {
         use infra::table::{
-            ai_chat_sessions, ai_chat_shares, ai_chat_turns, cipher, credential_values,
-            gen_ai_agents, llm_eval, oncall_teams, online_eval_jobs, org_ai_toolsets, providers,
-            ratelimit, score_configs, scorers,
+            ai_chat_sessions, ai_chat_shares, ai_chat_turns, cipher, gen_ai_agents, llm_eval,
+            llm_secrets, oncall_teams, online_eval_jobs, org_ai_toolsets, providers, ratelimit,
+            score_configs, scorers,
         };
 
         #[cfg(feature = "enterprise")]
@@ -2432,7 +2432,7 @@ mod tests {
         scorers::delete_all_by_org(org).await.unwrap();
         online_eval_jobs::delete_all_by_org(org).await.unwrap();
         providers::delete_all_by_org(org).await.unwrap();
-        credential_values::delete_by_org(org).await.unwrap();
+        llm_secrets::delete_by_org(org).await.unwrap();
         org_ai_toolsets::delete_by_org(org).await.unwrap();
         gen_ai_agents::delete_by_org(org).await.unwrap();
         db::model_pricing::delete_by_org(org).await.unwrap();
@@ -2493,13 +2493,15 @@ mod tests {
 
         let conn = infra::db::get_orm_client_rw().await;
         let twin = format!("{org}Twin");
-        let fallback = format!("{org}Fallback");
+        // Another org binds only a system row of the `_meta` org, so the fallback needs a system
+        // name.
+        let fallback = format!("{}{org}_fallback", infra::table::templates::RESERVED_PREFIX);
         let mut ids = Vec::new();
         for (owner, name) in [
-            (config::DEFAULT_ORG, twin.as_str()),
+            (config::META_ORG_ID, twin.as_str()),
             (org, twin.as_str()),
             (kept, twin.as_str()),
-            (config::DEFAULT_ORG, fallback.as_str()),
+            (config::META_ORG_ID, fallback.as_str()),
         ] {
             let id = config::ider::ksuid();
             templates::ActiveModel {
@@ -2559,16 +2561,13 @@ mod tests {
         let ids_of = |rows: Vec<(String, String)>| -> Vec<String> {
             rows.into_iter().map(|(id, _)| id).collect()
         };
-        let defaults = ids_of(
-            infra::table::templates::list_ids_by_org(config::DEFAULT_ORG)
+        let shared = ids_of(
+            infra::table::templates::list_ids_by_org(config::META_ORG_ID)
                 .await
                 .unwrap(),
         );
-        assert!(defaults.contains(&ids[0]), "the default twin was deleted");
-        assert!(
-            defaults.contains(&ids[3]),
-            "the default fallback was deleted"
-        );
+        assert!(shared.contains(&ids[0]), "the _meta twin was deleted");
+        assert!(shared.contains(&ids[3]), "the _meta fallback was deleted");
         assert!(
             infra::table::templates::list_ids_by_org(org)
                 .await
@@ -2600,9 +2599,9 @@ mod tests {
                 .unwrap()
         );
         for (owner, id) in [
-            (config::DEFAULT_ORG, &ids[0]),
+            (config::META_ORG_ID, &ids[0]),
             (kept, &ids[2]),
-            (config::DEFAULT_ORG, &ids[3]),
+            (config::META_ORG_ID, &ids[3]),
         ] {
             assert!(
                 infra::table::templates::delete_by_id(owner, id)

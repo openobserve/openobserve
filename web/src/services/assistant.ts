@@ -37,6 +37,7 @@ export interface AssistantCapabilitiesResponse {
   redaction_applied?: boolean;
   can_chat?: boolean;
   can_write?: boolean;
+  can_use_tools?: boolean;
   can_share?: boolean;
   can_read_shares?: boolean;
   persistence?: boolean;
@@ -123,6 +124,8 @@ export interface ConfirmResponse {
   resolved?: { outcome?: string; detail?: string; code?: string } | null;
   /** Whether the grant a chat or always approve asked for was stored; absent for any other decision. */
   grant?: { stored?: boolean; reason?: unknown } | null;
+  /** An approved write's follow-up turn: `query` goes as the chat's next message, done or failed alike. */
+  resume?: { approval_id: string; query: string };
 }
 
 /** The restored object, when the server's action ledger can undo an entry. */
@@ -130,6 +133,23 @@ export interface UndoResponse {
   /** The undo's own ledger row, not the object: that is `target.id`. */
   id?: string;
   target?: { id?: string | null };
+}
+
+/** `POST /api/{org}/ai/feedback`; the server keeps the vote with its chat only when `turn_id` names a stored turn. */
+export interface AnswerFeedbackBody {
+  rating: "up" | "down";
+  feedback_type: "thumbs_up" | "thumbs_down";
+  /** The reason picked for a down vote; a stored vote reads it back. */
+  comment?: string;
+  turn_id: string;
+  session_id: string;
+  trace_id?: string;
+}
+
+/** `stored` is false when the vote reached the AI service but not the chat's record; `unavailable` is a storage error. */
+export interface AnswerFeedbackResponse {
+  stored?: boolean;
+  stored_reason?: "history_disabled" | "not_a_vote" | "no_session" | "unknown_turn" | "unavailable";
 }
 
 /** One row of `GET /api/{org}/ai/chats`; the marker, pin and agent fields are absent on today's server. */
@@ -432,6 +452,13 @@ const storedTurnSchema = z.object({
   version_of: z.string().max(128).nullable().optional().catch(undefined),
   agent_type: z.string().max(64).nullable().optional().catch(undefined),
   handoff_from: z.string().max(64).nullable().optional().catch(undefined),
+  feedback: z
+    .object({
+      rating: z.enum(["up", "down"]),
+      comment: z.string().max(4000).nullable().optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 /** One page of the list, keeping only rows that parse. */
@@ -828,6 +855,18 @@ const assistant = {
       {},
       { ...ASSISTANT_REQUEST, timeout: UNDO_TIMEOUT_MS },
     );
+    return res.data ?? {};
+  },
+
+  /** A thumbs vote on one answer; the session header routes it to the replica that owns the chat. */
+  answerFeedback: async (
+    org: string,
+    body: AnswerFeedbackBody,
+  ): Promise<AnswerFeedbackResponse> => {
+    const res = await http().post<AnswerFeedbackResponse>(`/api/${enc(org)}/ai/feedback`, body, {
+      ...ASSISTANT_REQUEST,
+      headers: { "x-o2-assistant-session-id": body.session_id },
+    });
     return res.data ?? {};
   },
 

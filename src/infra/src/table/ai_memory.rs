@@ -2103,7 +2103,6 @@ pub(crate) async fn add_member_for_test<C: ConnectionTrait>(conn: &C, org: &str,
             created_at: Set(0),
             updated_at: Set(0),
             deleted_at: Set(None),
-            org_incarnation: Set(config::ider::ksuid()),
             #[cfg(feature = "cloud")]
             trial_ends_at: Set(0),
         }
@@ -3272,7 +3271,10 @@ mod tests {
                     .map(|r| r.origin_region)
                     .collect();
                 assert_eq!(kept.len(), 2, "{kept:?}");
-                assert!(kept.contains(&"us-1".to_string()) && kept.contains(&"eu-1".to_string()));
+                assert!(
+                    kept.iter().any(|i: &String| i == "us-1")
+                        && kept.iter().any(|i: &String| i == "eu-1")
+                );
             }
             let lost = history(&eu, &dek, &key)
                 .await

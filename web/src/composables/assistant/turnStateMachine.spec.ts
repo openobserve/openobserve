@@ -25,6 +25,7 @@ import {
   STALL_MS,
   errorTitle,
   outcomeOf,
+  outcomeRecordOf,
   stepDoneLabel,
   stepLabel,
   toolWords,
@@ -33,7 +34,7 @@ import {
   type TurnEffect,
   type TurnReducerCtx,
 } from "./turnStateMachine";
-import { isTerminal, type TurnEvent, type TurnState } from "./turnStates";
+import { isTerminal, type TurnEvent, type TurnState, type TurnTerminal } from "./turnStates";
 
 // en-US through the real message syntax: `{name}` params and `a | b` plurals by count.
 const t = ((key: string, named?: Record<string, unknown>, plural?: number) => {
@@ -515,7 +516,7 @@ describe("turnReducer: every transition", () => {
     expect(run(S.approval, { type: "approval_expired", callId: "c9" }).turn).toMatchObject({
       error: { code: "approval_expired", action: "ask_again" },
     });
-    expect(run(S.writing, { type: "cancelled" }).turn).toMatchObject({
+    expect(run(S.writing, { type: "cancelled", by: "server" } as TurnEvent).turn).toMatchObject({
       error: { code: "cancelled_elsewhere", action: "none" },
     });
     expect(run(S.consent, { type: "consent_cancel" }).turn).toMatchObject({
@@ -572,22 +573,18 @@ describe("turnReducer: every transition", () => {
     );
   });
 
-  it("names the waiting approvals when they hold the member's run limit", () => {
+  it("titles a member's run limit by its cap", () => {
     const limited = {
       code: "run_limit_member" as const,
       phase: "pre_admission" as const,
       retryable: false,
       action: "show_running" as const,
-      limit: 3,
+      limit: 10,
     };
-    expect(errorTitle({ ...limited, waitingApprovals: 2 })).toEqual({
-      key: "assistant.error.run_limit_member.titleWaiting",
-      params: { n: 2 },
+    expect(errorTitle(limited)).toEqual({
+      key: "assistant.error.run_limit_member.title",
+      params: { n: 10 },
     });
-    expect(errorTitle(limited).key).toBe("assistant.error.run_limit_member.title");
-    expect(t("assistant.error.run_limit_member.titleWaiting", { n: 2 })).toBe(
-      "Approvals waiting for you: 2. Approve or deny one to continue.",
-    );
   });
 
   it("drops the no-change claim from the title once an approved change ran (D7 §3.2)", () => {
@@ -785,6 +782,20 @@ describe("turnStatusText", () => {
     });
   });
 
+  it("says o2_delete only asks to delete, while a named delete is deleting", () => {
+    const request: TurnState = {
+      state: "running_tool",
+      tool: "o2_delete",
+      target: "checkout",
+      callId: "d",
+    };
+    expect(turnStatusText(request, meta(), t, 1_000)?.line).toBe("Asking to delete checkout");
+    expect(stepLabel("o2_DeleteDashboard", "checkout")).toEqual({
+      key: "assistant.step.delete",
+      params: { resource: "checkout" },
+    });
+  });
+
   it("says only the stall after 30 s without a frame, amber, state unchanged (HT-01 AC 3, A2)", () => {
     const quiet = meta({ startedAt: 0, lastFrameAt: 0 });
     expect(turnStatusText(S.tool, quiet, t, STALL_MS - 1)?.tone).toBe("neutral");
@@ -869,11 +880,32 @@ describe("turnReducer: WP-23 lifecycle frames", () => {
     expect(run(S.thinking, frame).turn).toMatchObject({ state: "running_tool", callId: "c3" });
   });
 
-  it("ends a cancelled{by:signed_out} turn as signed_out, any other cancel as elsewhere", () => {
+  it("ends a cancelled{by:signed_out} turn as signed_out, a server cancel as elsewhere", () => {
     const signedOut = run(S.writing, { type: "cancelled", by: "signed_out" } as TurnEvent);
     expect(signedOut.turn).toMatchObject({ state: "failed", error: { code: "signed_out" } });
     const server = run(S.writing, { type: "cancelled", by: "server", turn_id: "t1" } as TurnEvent);
     expect(server.turn).toMatchObject({ error: { code: "cancelled_elsewhere" } });
+  });
+
+  it("reads a user's Stop in another tab or login as a stop, never a failure (#3955)", () => {
+    const next = run(S.tool, { type: "cancelled", by: "user" } as TurnEvent, {
+      steps: 1,
+      partial: false,
+    });
+    expect(next.turn).toEqual({ state: "stopped", steps: 1, partial: false, elsewhere: true });
+    expect(outcomeOf(next.turn as TurnTerminal)).toBe("stopped");
+    expect(next.effects).toContainEqual({
+      kind: "announce",
+      key: "assistant.turn.stoppedElsewhere",
+    });
+    expect(kinds(next.effects)).not.toContain("track_stop");
+    expect(outcomeRecordOf(next.turn as TurnTerminal, { at: 5, turnId: "t1" })).toEqual({
+      kind: "stopped",
+      steps: 1,
+      at: 5,
+      elsewhere: true,
+      turnId: "t1",
+    });
   });
 
   it("reads complete{empty:true} as empty_response even with the notice text, and trusts empty:false", () => {

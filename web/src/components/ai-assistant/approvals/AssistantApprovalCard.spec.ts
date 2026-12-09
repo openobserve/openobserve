@@ -17,8 +17,10 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
 
-import { runEscapeLadder } from "@/composables/assistant";
+import i18n from "@/locales";
+import { runEscapeLadder, useAssistantStore } from "@/composables/assistant";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { approvalOf } from "@/composables/assistant/reducer";
 import { resetAssistantShortcutsForTests } from "@/composables/assistant/shortcuts";
@@ -108,7 +110,7 @@ async function keyClick(target: { element: Element }): Promise<void> {
 }
 
 async function openDetails(wrapper: ReturnType<typeof mountCard>): Promise<void> {
-  await wrapper.get('[data-test="assistant-approval-details"] button').trigger("click");
+  await wrapper.get('[data-test="assistant-approval-details"]').trigger("click");
   await flushPromises();
 }
 
@@ -122,21 +124,23 @@ describe("AssistantApprovalCard", () => {
   });
   afterEach(() => (document.body.innerHTML = ""));
 
-  it("is a named group: the strip and timer, the effect, ⋯ · Deny · the verb primary, then Details", async () => {
+  it("is a named group: the strip and timer, the effect, ⋯ · Deny · the verb primary, with Details left", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE, { expiresAt: Date.now() + 222_000 }));
     await flushPromises();
     const group = wrapper.get('[data-test="assistant-approval-card"]');
     expect(group.attributes("role")).toBe("group");
-    expect(group.attributes("aria-label")).toBe("Needs you: delete 1 alert");
-    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe("Delete 1 alert");
+    expect(group.attributes("aria-label")).toBe("Needs you: delete alert checkout-latency-old");
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Delete alert checkout-latency-old",
+    );
     const timer = wrapper.get('[data-test="assistant-approval-countdown"]');
     expect(timer.text()).toBe("Expires in 3:42");
     expect(timer.attributes("aria-label")).toBe("Expires in 3:42");
     expect(buttons(wrapper)).toEqual([
+      "assistant-approval-details",
       "assistant-approval-more",
       "assistant-approval-deny",
       "assistant-approval-approve",
-      undefined,
     ]);
     expect(menuItems(wrapper)).toEqual(["assistant-approval-reply"]);
     expect(wrapper.text()).not.toContain("Reply declines");
@@ -155,12 +159,47 @@ describe("AssistantApprovalCard", () => {
     expect(group.classes()).not.toContain("border-s-2");
     expect(group.classes()).not.toContain("border-assistant-signal-attention");
     const approve = wrapper.get('[data-test="assistant-approval-approve"]');
-    expect(approve.attributes("data-o2-variant")).toBe("destructive");
-    expect(approve.text()).toBe("Delete 1 alert");
+    expect(approve.attributes("data-o2-variant")).toBe("outline-destructive");
     const pause = mountCard(cardOf(PAUSE));
     expect(
       pause.get('[data-test="assistant-approval-approve"]').attributes("data-o2-variant"),
     ).toBe("primary");
+  });
+
+  it("names the action on Approve, at Deny's size, with a delete's own icon", () => {
+    const wrapper = mountCard(cardOf(DELETE_ONE));
+    const approve = wrapper.get('[data-test="assistant-approval-approve"]');
+    const deny = wrapper.get('[data-test="assistant-approval-deny"]');
+    expect(approve.text()).toBe("Delete alert");
+    expect(approve.findComponent(OIcon).props("name")).toBe("delete-outline");
+    const shape = (el: typeof approve) => el.classes().filter((c) => /^(h|rounded)-/.test(c));
+    expect(shape(approve)).toEqual(shape(deny));
+    const create = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool: "o2_CreateAlert",
+        kind: "create",
+        targets: [{ type: "alert", name: "x" }],
+        after: { name: "x" },
+      }),
+    );
+    const primary = create.get('[data-test="assistant-approval-approve"]');
+    expect(primary.text()).toBe("Create alert");
+    expect(primary.findComponent(OIcon).exists()).toBe(false);
+  });
+
+  it("names a destructive change's action, not its whole heading", () => {
+    const wrapper = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool: "o2_UpdateStream",
+        kind: "update",
+        destructive: true,
+        targets: [{ type: "stream", name: "app_logs" }],
+        after: { retention_days: 1 },
+      }),
+    );
+    expect(wrapper.get('[data-test="assistant-approval-approve"]').text()).toBe("Update stream");
   });
 
   it("shows a dashboard create as named field rows, a long value cut short until expanded", async () => {
@@ -194,13 +233,39 @@ describe("AssistantApprovalCard", () => {
     expect(wrapper.get('[data-test="assistant-approval-args"]').text()).toContain("tabId");
   });
 
+  it.each([
+    ["CreateDashboard", "create", "Folder · Releases"],
+    ["MoveDashboard", "update", "Move from Production to Releases"],
+  ])("shows the verified folder scope for %s before approval", (tool, kind, text) => {
+    const wrapper = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool,
+        kind,
+        targets: [
+          {
+            id: "dashboard-1",
+            type: "dashboard",
+            name: "Checkout health",
+            source_folder: { id: "prod", name: "Production" },
+            destination_folder: { id: "rel", name: "Releases" },
+          },
+        ],
+      }),
+    );
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toContain(
+      "Checkout health",
+    );
+    expect(wrapper.get('[data-test="assistant-approval-dashboard-folders"]').text()).toBe(text);
+  });
+
   it("takes focus to the heading within one frame from the page, and says it is waiting", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();
     expect(document.activeElement).toBe(
       wrapper.get('[data-test="assistant-approval-heading"]').element,
     );
-    expect(wrapper.emitted("announce")?.[0][0]).toContain("Delete 1 alert");
+    expect(wrapper.emitted("announce")?.[0][0]).toContain("Delete alert checkout-latency-old");
   });
 
   it("never takes focus from the composer textbox; the line says how to reach the card", async () => {
@@ -215,7 +280,7 @@ describe("AssistantApprovalCard", () => {
     await flushPromises();
     expect(document.activeElement).toBe(textbox);
     expect(wrapper.emitted("announce")?.[0]?.[0]).toBe(
-      "Waiting for your approval: Delete 1 alert. Press Control I to review it.",
+      "Waiting for your approval: Delete alert checkout-latency-old. Press Control I to review it.",
     );
   });
 
@@ -261,7 +326,20 @@ describe("AssistantApprovalCard", () => {
   });
 
   it.each([
-    ["delete", DELETE_ONE, "Delete 1 alert"],
+    ["delete of one", DELETE_ONE, "Delete alert checkout-latency-old"],
+    [
+      "delete of several",
+      {
+        ...DELETE_ONE,
+        args: {
+          items: [
+            { resource_type: "alert", name: "a", id: "1" },
+            { resource_type: "alert", name: "b", id: "2" },
+          ],
+        },
+      },
+      "Delete 2 alerts",
+    ],
     [
       "update",
       {
@@ -431,6 +509,43 @@ describe("AssistantApprovalCard", () => {
       "Couldn't load the name of alert 2Yx9aler…",
     );
     expect(wrapper.text()).not.toContain("2Yx9alertcart");
+  });
+
+  it("names an untyped change by its tool's resource and its title argument", async () => {
+    const update = {
+      type: "confirmation_required",
+      kind: "update",
+      tool: "o2_UpdateDashboard",
+      args: {
+        folder: "dashboards",
+        dashboard_id: "7Kq2dashcheckout",
+        request_body: { title: "Checkout health" },
+      },
+    };
+    const named = mountCard(cardOf(update));
+    await flushPromises();
+    expect(named.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard Checkout health",
+    );
+    expect(named.text()).not.toContain("Couldn't load the name");
+    const untitled = mountCard(
+      cardOf({ ...update, args: { folder: "dashboards", dashboard_id: "7Kq2dashcheckout" } }),
+    );
+    await flushPromises();
+    expect(untitled.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard",
+    );
+    expect(untitled.get('[data-test="assistant-approval-meta"]').text()).toBe(
+      "Couldn't load the name of dashboard 7Kq2dash…",
+    );
+  });
+
+  it("says object only for a tool whose resource is truly unknown", async () => {
+    const wrapper = mountCard(
+      cardOf({ type: "confirmation_required", kind: "update", tool: "o2_Frobnicate", args: {} }),
+    );
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe("Update object");
   });
 
   it("names the org, not its id, only when the user can be in another org", async () => {
@@ -617,13 +732,13 @@ describe("AssistantApprovalCard", () => {
     expect(approve().attributes("aria-busy")).toBeUndefined();
   });
 
-  it("puts Details after the buttons in the DOM", async () => {
+  it("puts Details before Deny and the primary in the action row", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();
     const details = wrapper.get('[data-test="assistant-approval-details"]').element;
     const approve = wrapper.get('[data-test="assistant-approval-approve"]').element;
     expect(
-      approve.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING,
+      details.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -714,7 +829,7 @@ describe("AssistantApprovalCard", () => {
     expect(menu.attributes("data-side")).toBe("top");
     expect(menu.attributes("data-align")).toBe("end");
     const footer = card.get('[data-test="assistant-approval-footer"]').element;
-    expect(footer.firstElementChild?.classList.contains("flex-1")).toBe(true);
+    expect(footer.children[1]?.classList.contains("flex-1")).toBe(true);
   });
 
   it("the footer holds only Deny and the verb primary as buttons", () => {
@@ -737,11 +852,195 @@ describe("AssistantApprovalCard", () => {
     ).toBe("primary");
   });
 
+  describe("plain-words summary", () => {
+    const summaryRows = (wrapper: ReturnType<typeof mountCard>) =>
+      wrapper
+        .get('[data-test="assistant-approval-summary"]')
+        .findAll("dt")
+        .map((dt) => `${dt.text()}: ${dt.element.nextElementSibling?.textContent?.trim()}`);
+
+    it("says what a delete removes and that it is gone for good, in the error tone, above the buttons", async () => {
+      const wrapper = mountCard(cardOf(DELETE_ONE), { orgName: "Production" });
+      await flushPromises();
+      expect(summaryRows(wrapper)).toEqual([
+        "What: Alert checkout-latency-old",
+        "After: Gone for everyone in Production; cannot be undone",
+      ]);
+      const after = wrapper.get('[data-test="assistant-approval-summary-after"]');
+      expect(after.classes()).toContain("text-status-error-text");
+      const summary = wrapper.get('[data-test="assistant-approval-summary"]').element;
+      const footer = wrapper.get('[data-test="assistant-approval-footer"]').element;
+      expect(
+        summary.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("never repeats the After row's lines as Details bullets", async () => {
+      const wrapper = mountCard(cardOf(DELETE_ONE));
+      await openDetails(wrapper);
+      expect(wrapper.find('[data-test="assistant-approval-impact"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-approval-args"]').text()).toContain("2Yx9alert");
+    });
+
+    it("sums up a batch by its first items, following the ticked ones", async () => {
+      const items = ["a", "b", "c", "d"].map((name, i) => ({
+        resource_type: "alert",
+        name,
+        id: String(i + 1),
+      }));
+      const wrapper = mountCard(cardOf({ ...DELETE_ONE, args: { items } }));
+      await flushPromises();
+      const what = () => wrapper.get('[data-test="assistant-approval-summary-what"]').text();
+      expect(what()).toBe("Alerts a, b and 2 more");
+      await press(wrapper.get('[data-test="assistant-plan-item-1"] button'));
+      expect(what()).toBe("Alerts b, c and 1 more");
+    });
+
+    it("puts a reversible change's impact in a plain After row, which leaves nothing for Details", async () => {
+      const wrapper = mountCard(
+        cardOf({
+          type: "confirmation_required",
+          tool: "o2_UpdateAlert",
+          kind: "update",
+          targets: [{ type: "alert", id: "2Yx9alert", name: "checkout-latency" }],
+          before: { threshold: "1s" },
+          after: { threshold: "2s" },
+          impact: ["Pages 3 on-call users"],
+        }),
+      );
+      await flushPromises();
+      expect(summaryRows(wrapper)).toEqual([
+        "What: Alert checkout-latency",
+        "After: Pages 3 on-call users",
+      ]);
+      const after = wrapper.get('[data-test="assistant-approval-summary-after"]');
+      expect(after.classes()).not.toContain("text-status-error-text");
+      expect(wrapper.find('[data-test="assistant-approval-details"]').exists()).toBe(false);
+    });
+
+    it("says the state now only when the card carries it", async () => {
+      const pause = (before?: unknown) =>
+        mountCard(
+          cardOf({
+            ...PAUSE,
+            targets: [{ type: "alert", id: "2Yx9alertcart", name: "cart-5xx" }],
+            ...(before !== undefined && { before }),
+          }),
+        );
+      const known = pause({ enabled: true });
+      await flushPromises();
+      expect(summaryRows(known)).toEqual(["What: Alert cart-5xx", "Now: Enabled"]);
+      const unknown = pause();
+      await flushPromises();
+      expect(summaryRows(unknown)).toEqual(["What: Alert cart-5xx"]);
+    });
+
+    it("has no rows for a request it cannot describe, which keeps its impact under Details", async () => {
+      const wrapper = mountCard(
+        cardOf({
+          type: "confirmation_required",
+          tool: "shell",
+          args: { permission_id: "p1", detail: "kubectl get pods" },
+          impact: ["Reads the prod cluster"],
+        }),
+      );
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-approval-summary"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-approval-impact"]').text()).toBe(
+        "Reads the prod cluster",
+      );
+    });
+  });
+
+  describe("Details", () => {
+    // The key lives on the assistant store only; the app's vuex store never holds one.
+    const store = () => createStore({ state: {} });
+    const mountFor = (card: ApprovalCardView, vuex = store()) =>
+      mount(AssistantApprovalCard, {
+        props: { card, org: "default" },
+        attachTo: document.body,
+        global: { plugins: [fakeRouter(routes), vuex], stubs: dropdownStubs },
+      });
+    const isOpen = (wrapper: ReturnType<typeof mountFor>) =>
+      wrapper.get('[data-test="assistant-approval-details"]').attributes("aria-expanded");
+
+    beforeEach(() => {
+      useAssistantStore().state.userOrgKey = "u1:default";
+    });
+    afterEach(() => {
+      useAssistantStore().state.userOrgKey = null;
+      localStorage.clear();
+    });
+
+    it("starts closed, and once opened stays open on the next approval, until closed again", async () => {
+      const vuex = store();
+      const first = mountFor(cardOf(DELETE_ONE), vuex);
+      await flushPromises();
+      expect(isOpen(first)).toBe("false");
+      await openDetails(first);
+      first.unmount();
+      const next = mountFor(cardOf(DELETE_ONE, { id: "t1:2" }), vuex);
+      await flushPromises();
+      expect(isOpen(next)).toBe("true");
+      expect(next.find('[data-test="assistant-approval-args"]').exists()).toBe(true);
+      await openDetails(next);
+      next.unmount();
+      const last = mountFor(cardOf(DELETE_ONE, { id: "t1:3" }), vuex);
+      await flushPromises();
+      expect(isOpen(last)).toBe("false");
+    });
+
+    it.each([
+      [
+        "a request it cannot describe",
+        { type: "confirmation_required", tool: "shell", args: { detail: "kubectl get pods" } },
+      ],
+      [
+        "items it cannot express",
+        {
+          ...DELETE_ONE,
+          args: { items: [{ resource_type: "stream", name: "app", id: "s1", params: { x: 1 } }] },
+        },
+      ],
+    ])(
+      "opens on its own for %s, and remembers nothing until the reader acts",
+      async (_c, frame) => {
+        const wrapper = mountFor(cardOf(frame));
+        await flushPromises();
+        expect(isOpen(wrapper)).toBe("true");
+        expect(localStorage.length).toBe(0);
+      },
+    );
+
+    it("stays closed on a command, which its face already shows in full", async () => {
+      const wrapper = mountFor(
+        cardOf({ type: "confirmation_required", tool: "acme", args: { command: "ls" } }),
+      );
+      await flushPromises();
+      expect(isOpen(wrapper)).toBe("false");
+    });
+  });
+
   it("keeps the raw arguments behind Details", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();
     const details = wrapper.get('[data-test="assistant-approval-details"]');
     expect(details.text()).toContain("Details");
+  });
+
+  it("renders the Details toggle in the action row and shows the content when expanded", async () => {
+    const wrapper = mountCard(cardOf(DELETE_ONE));
+    await flushPromises();
+    const footer = wrapper.get('[data-test="assistant-approval-footer"]');
+    const toggle = footer.get('[data-test="assistant-approval-details"]');
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find('[data-test="assistant-approval-details-content"]').exists()).toBe(false);
+    await openDetails(wrapper);
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    const content = wrapper.get('[data-test="assistant-approval-details-content"]');
+    expect(toggle.attributes("aria-controls")).toBe(content.attributes("id"));
+    expect(footer.element.contains(content.element)).toBe(false);
+    expect(content.text()).not.toBe("");
   });
 
   describe("timing (`30` §7.3)", () => {
@@ -926,8 +1225,8 @@ describe("AssistantApprovalCard", () => {
       expect(buttons(wrapper)).toEqual([
         "assistant-question-option-payments",
         "assistant-question-option-platform",
-        "assistant-approval-extend",
         "assistant-question-other",
+        "assistant-approval-extend",
       ]);
     });
 
@@ -941,16 +1240,40 @@ describe("AssistantApprovalCard", () => {
         wrapper
           .get('[data-test="assistant-question-option-payments"]')
           .attributes("data-o2-variant"),
-      ).toBe("row");
+      ).toBe("outline");
       expect(wrapper.get('[data-test="assistant-question-option-payments"]').classes()).toContain(
         "w-full",
       );
       expect(
         wrapper.get('[data-test="assistant-question-other"]').attributes("data-o2-variant"),
-      ).toBe("dashed");
+      ).toBe("ghost-muted");
       expect(wrapper.get('[data-test="assistant-approval-strip-label"]').text()).toBe(
         "Needs your answer",
       );
+    });
+
+    it("mutes the timer until the last minute, then uses the attention colour", async () => {
+      const calm = mountCard(question({ expiresAt: Date.now() + 120_000 }));
+      await flushPromises();
+      const timer = calm.get('[data-test="assistant-approval-countdown"]');
+      expect(timer.classes()).toContain("text-text-secondary");
+      expect(timer.classes()).not.toContain("text-assistant-signal-attention");
+      const soon = mountCard(question({ expiresAt: Date.now() + 30_000 }));
+      await flushPromises();
+      const urgent = soon.get('[data-test="assistant-approval-countdown"]');
+      expect(urgent.classes()).toContain("text-assistant-signal-attention");
+      expect(urgent.classes()).not.toContain("text-text-secondary");
+    });
+
+    it("names the org as a labelled meta line, and only when the reader has several", async () => {
+      const many = mountCard(question(), { orgName: "default", multiOrg: true });
+      await flushPromises();
+      const meta = many.get('[data-test="assistant-approval-meta"]').text();
+      expect(meta).toBe(i18n.global.t("assistant.question.inOrg", { org: "default" }));
+      expect(meta).not.toBe("in default");
+      const one = mountCard(question(), { orgName: "default" });
+      await flushPromises();
+      expect(one.find('[data-test="assistant-approval-meta"]').exists()).toBe(false);
     });
 
     it("sends a choice at once, and Other answer goes to the composer", async () => {

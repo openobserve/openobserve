@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="[
             'h-auto! min-h-8 min-w-0 flex-1 justify-start! px-0! py-1.5 ps-3! pe-2! text-start max-md:min-h-11 pointer-coarse:min-h-11',
             'hover:bg-transparent! active:bg-transparent!',
-            actions.length && (canPin ? RESERVE_CLASS.pin : RESERVE_CLASS.menu),
+            actions.length && !showTime && (canPin ? RESERVE_CLASS.pin : RESERVE_CLASS.menu),
           ]"
           data-test="assistant-history-row"
           :aria-disabled="org ? 'true' : undefined"
@@ -160,13 +160,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 aria-hidden="true"
                 data-test="assistant-history-row-pinned"
               />
+              <OText
+                v-if="showTime"
+                variant="meta"
+                as="time"
+                nowrap
+                :datetime="timeIso"
+                :class="[
+                  'shrink-0 text-end tabular-nums',
+                  actions.length && (canPin ? TIME_SLOT_CLASS.pin : TIME_SLOT_CLASS.menu),
+                  actions.length && TRAIL_HIDE_CLASS,
+                ]"
+                data-test="assistant-history-row-time"
+                ><span class="sr-only">, </span>{{ timeText }}</OText
+              >
             </template>
           </span>
         </OButton>
       </template>
       <template v-for="action in actions" :key="action.id">
         <OContextMenuSeparator v-if="isDestructive(action.id) && actions.length > 1" />
+        <!-- A context menu has no submenu, so each download format is an item of its own -->
+        <template v-if="action.id === 'download'">
+          <OContextMenuItem
+            v-for="format in DOWNLOAD_FORMATS"
+            :key="format"
+            :data-test="`assistant-history-row-download-${format}`"
+            @select="download(format)"
+          >
+            {{ t("assistant.history.downloadAs", { format: downloadFormatLabel(format, t) }) }}
+          </OContextMenuItem>
+        </template>
         <OContextMenuItem
+          v-else
           :variant="isDestructive(action.id) ? 'destructive' : 'default'"
           :disabled="!!action.reason"
           :focusable-unavailable="!!action.reason"
@@ -226,7 +252,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
         <template v-for="action in actions" :key="action.id">
           <ODropdownSeparator v-if="isDestructive(action.id) && actions.length > 1" />
+          <ODropdownSub
+            v-if="action.id === 'download'"
+            :text-value="action.label"
+            :data-test="`assistant-history-row-${action.id}`"
+          >
+            <template #icon-left><OIcon :name="action.icon" size="sm" /></template>
+            <template #trigger>{{ action.label }}</template>
+            <ODropdownItem
+              v-for="format in DOWNLOAD_FORMATS"
+              :key="format"
+              :data-test="`assistant-history-row-download-${format}`"
+              @select="download(format)"
+            >
+              {{ downloadFormatLabel(format, t) }}
+            </ODropdownItem>
+          </ODropdownSub>
           <ODropdownItem
+            v-else
             :icon-left="action.icon"
             :variant="isDestructive(action.id) ? 'destructive' : 'default'"
             :disabled="!!action.reason"
@@ -248,6 +291,7 @@ import type { HistoryPending, HistoryRow, Sid } from "@/composables/assistant";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import type { I18nText } from "@/types/i18n";
 
+import type { ChatActionId } from "./chatActions";
 import type { ChatStatus } from "./chatStatus";
 
 export interface AssistantHistoryRowProps {
@@ -285,7 +329,7 @@ export interface AssistantHistoryRowProps {
   shareReason?: I18nText | null;
 }
 
-type RowAction = "stop" | "rename" | "pin" | "share" | "export" | "delete" | "deleteDraft";
+type RowAction = "stop" | ChatActionId | "deleteDraft";
 
 const MAX_TITLE = 200;
 const COUNTER_FROM = 180;
@@ -300,6 +344,8 @@ const RESERVE_CLASS = {
   pin: "md:pointer-fine:group-hover/row:pe-14! md:pointer-fine:group-focus-within/row:pe-14! md:pointer-fine:group-data-[current]/row:pe-14! md:pointer-fine:group-data-[menu-open]/row:pe-14!",
   menu: "md:pointer-fine:group-hover/row:pe-8! md:pointer-fine:group-focus-within/row:pe-8! md:pointer-fine:group-data-[current]/row:pe-8! md:pointer-fine:group-data-[menu-open]/row:pe-8!",
 };
+// The time holds the width the overlaid controls need, so the title never moves when they replace it.
+const TIME_SLOT_CLASS = { pin: "md:pointer-fine:min-w-12", menu: "md:pointer-fine:min-w-6" };
 // The status light and draft tag give way to the actions, which sit over the row's end.
 const TRAIL_HIDE_CLASS =
   "group-hover/row:invisible group-focus-within/row:invisible group-data-[current]/row:invisible group-data-[menu-open]/row:invisible max-md:visible! pointer-coarse:visible!";
@@ -324,8 +370,17 @@ import OContextMenuSeparator from "@/lib/overlay/ContextMenu/OContextMenuSeparat
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
+import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { formatOrgListTime } from "@/utils/formatters";
 
+import {
+  chatMenuActions,
+  chatPinLabel,
+  DOWNLOAD_FORMATS,
+  downloadFormatLabel,
+  type DownloadFormat,
+} from "./chatActions";
 import { chatStatusOf, chatStatusWord, editableTitle } from "./chatStatus";
 
 // The Threads board's lights; a draft is at rest, and a streaming chat has its own glowing dot.
@@ -356,7 +411,7 @@ const emit = defineEmits<{
   pin: [sid: Sid, pinned: boolean];
   stop: [sid: Sid];
   share: [sid: Sid];
-  export: [sid: Sid];
+  download: [sid: Sid, format: DownloadFormat];
   delete: [sid: Sid];
   "delete-draft": [sid: Sid];
 }>();
@@ -382,13 +437,19 @@ let cancelled = false;
 const status = computed(() =>
   props.status === undefined ? chatStatusOf(props.row) : props.status,
 );
-// A title stored with a trailing ellipsis was cut by an older writer; the row truncates on its own.
-const shownTitle = computed(() => editableTitle(String(props.row.title)));
+// As stored: a title the server cut keeps its ellipsis, which only a rename drops.
+const shownTitle = computed(() => String(props.row.title));
 const visibility = computed(() => props.row.share?.visibility ?? props.sharedAs);
 const streaming = computed(() => status.value === "answering" && !props.pending);
 const signal = computed<AssistantSignal | null>(() =>
   status.value ? (STATUS_SIGNALS[status.value] ?? null) : null,
 );
+const timeAt = computed(() => props.row.lastTurnEndedAt || props.row.updatedAt);
+const showTime = computed(() => !props.pending && timeAt.value > 0);
+const timeText = computed(() =>
+  formatOrgListTime(timeAt.value, { timeZone: props.timezone, now: props.now }),
+);
+const timeIso = computed(() => (timeAt.value > 0 ? new Date(timeAt.value).toISOString() : ""));
 const pendingText = computed(() =>
   props.pending ? t(`assistant.history.pending.${props.pending}`) : undefined,
 );
@@ -411,46 +472,28 @@ const actions = computed<RowMenuAction[]>(() => {
     ];
   }
   const browserOnly = props.serverMode && props.row.local;
-  const list: RowMenuAction[] = [];
-  if (status.value === "answering")
-    list.push({ id: "stop", label: t("assistant.history.stop"), icon: assistantGlyph.stopped });
-  if (!props.readonly && !browserOnly) {
-    list.push({ id: "rename", label: t("assistant.history.rename"), icon: assistantGlyph.edit });
-    list.push({
-      id: "pin",
-      label: pinLabel.value,
-      icon: props.row.pinned ? assistantGlyph.unpin : assistantGlyph.pin,
-    });
-    if (props.shareable || props.shareReason)
-      list.push({
-        id: "share",
-        label: t("assistant.share.share"),
-        icon: assistantGlyph.share,
-        ...(!props.shareable && props.shareReason && { reason: props.shareReason }),
-      });
-  }
-  list.push({
-    id: "export",
-    label: t("assistant.history.exportMarkdown"),
-    icon: assistantGlyph.download,
-  });
-  if (!props.readonly)
-    list.push({
-      id: "delete",
-      label: t("assistant.history.deleteChat"),
-      icon: assistantGlyph.remove,
-    });
-  return list;
+  const stop: RowMenuAction[] =
+    status.value === "answering"
+      ? [{ id: "stop", label: t("assistant.history.stop"), icon: assistantGlyph.stopped }]
+      : [];
+  // The open chat's own menu builds from the same list, so both offer the same actions.
+  const shared = chatMenuActions(
+    {
+      editable: !props.readonly && !browserOnly,
+      deletable: !props.readonly,
+      pinned: props.row.pinned,
+      localPins: !props.serverPins,
+      shareable: props.shareable,
+      shareReason: props.shareReason,
+    },
+    t,
+  );
+  return [...stop, ...shared];
 });
 
 const canPin = computed(() => actions.value.some((action) => action.id === "pin"));
 
-const pinLabel = computed(() => {
-  const local = !props.serverPins;
-  if (props.row.pinned)
-    return local ? t("assistant.history.unpinLocal") : t("assistant.history.unpin");
-  return local ? t("assistant.history.pinLocal") : t("assistant.history.pin");
-});
+const pinLabel = computed(() => chatPinLabel(props.row.pinned, !props.serverPins, t));
 
 // Focus that landed on the stand-in kebab moves to the real trigger that replaces it.
 async function arm(event?: Event): Promise<void> {
@@ -485,9 +528,12 @@ function run(action: RowAction): void {
   else if (action === "pin") emit("pin", props.row.sid, !props.row.pinned);
   else if (action === "stop") emit("stop", props.row.sid);
   else if (action === "share") emit("share", props.row.sid);
-  else if (action === "export") emit("export", props.row.sid);
   else if (action === "delete") emit("delete", props.row.sid);
-  else emit("delete-draft", props.row.sid);
+  else if (action === "deleteDraft") emit("delete-draft", props.row.sid);
+}
+
+function download(format: DownloadFormat): void {
+  emit("download", props.row.sid, format);
 }
 
 function isDestructive(action: RowAction): boolean {
@@ -540,5 +586,11 @@ function focus(): void {
   (button.value?.$el as HTMLElement | undefined)?.focus();
 }
 
-defineExpose({ focus, startRename });
+async function focusMenu(): Promise<void> {
+  armed.value = true;
+  await nextTick();
+  (kebab.value?.$el as HTMLElement | undefined)?.focus();
+}
+
+defineExpose({ focus, focusMenu, startRename });
 </script>

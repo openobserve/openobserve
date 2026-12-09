@@ -43,10 +43,11 @@ use {
                 OwnerCancel, PersistSettings, TurnCaps, TurnEnd, TurnIdentity, TurnSpec, spawn_turn,
             },
             client::{
-                CLIENT_ID_HEADER, DEFAULT_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, ImageAttachment,
-                QueryRequest, RCA_AGENT_TYPE, SESSION_OWNER_UNAVAILABLE, SRE_CHAT_AGENT_TYPE,
-                TurnPolicy, get_agent_client, is_agent_unreachable, is_session_owner_unavailable,
-                upstream_error_code, upstream_error_status, upstream_retry_after,
+                AiCaller, CLIENT_ID_HEADER, DEFAULT_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE,
+                ImageAttachment, QueryRequest, RCA_AGENT_TYPE, SESSION_OWNER_UNAVAILABLE,
+                SRE_CHAT_AGENT_TYPE, TurnPolicy, get_agent_client, is_agent_unreachable,
+                is_session_owner_unavailable, upstream_error_code, upstream_error_status,
+                upstream_retry_after,
             },
             toolsets::push::{
                 load_agent_tools, load_turn_memory, report_unavailable, unregistered,
@@ -225,6 +226,8 @@ const SSE_HEAD_BYTES: usize = 1 << 10;
 /// Bytes a persisted turn may queue for a slow browser before the browser is dropped.
 #[cfg(feature = "enterprise")]
 const BROWSER_MAX_PENDING_BYTES: usize = 8 << 20;
+/// A prompt body's cap: a full-length query and history, four 3 MiB images and the chips fit.
+const PROMPT_BODY_MAX_BYTES: usize = 32 << 20;
 
 /// Where a turn stands on its credit as its frames go by.
 #[cfg(feature = "enterprise")]
@@ -715,7 +718,7 @@ struct StreamTurn {
     /// Without toolsets and memory: they load once the turn can be stopped.
     query: QueryRequest,
     tools: TurnTools,
-    auth: String,
+    caller: AiCaller,
     /// The browser login that sent the turn, so signing it out stops the turn.
     auth_session_id: Option<String>,
     /// The tab that sent the turn.
@@ -724,11 +727,12 @@ struct StreamTurn {
     handoff_from: Option<String>,
     /// The caller named `agent_type`, so a different one is a hand-off.
     agent_chosen: bool,
+    /// The door's title, which a new chat takes instead of its prompt's first line.
+    title: Option<String>,
     forward_headers: Option<std::collections::HashMap<String, String>>,
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
     audit: TurnAudit,
-    toolset_principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 /// What a turn's toolsets and memory are loaded for; an OAuth toolset can wait on its token.
@@ -738,13 +742,12 @@ struct TurnTools {
     memory_owner: Option<String>,
     delegated: bool,
     persisted: bool,
-    principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 #[cfg(feature = "enterprise")]
 impl TurnTools {
     async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id, &self.principal).await;
+        let mut tools = load_agent_tools(org_id).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
@@ -1154,36 +1157,6 @@ fn agent_context(
     context
 }
 
-/// A delegated session never gets an export capability, even when its human holds manage.
-#[cfg(feature = "enterprise")]
-async fn toolset_principal(
-    org_id: &str,
-    user_id: &str,
-    caller: Option<&DelegatedCaller>,
-) -> infra::secret_store::toolset::AgentPrincipal {
-    use infra::secret_store::toolset::AgentPrincipal;
-    if let Some(caller) = caller {
-        return AgentPrincipal::Delegated {
-            user_id: user_id.to_string(),
-            link_id: caller.link_id.clone(),
-        };
-    }
-    // No org role leaves an empty role, which every strict check denies.
-    let role = match openobserve_core::alerts::destinations::SavePrincipal::for_user(
-        org_id, user_id,
-    )
-    .await
-    {
-        Ok(p) if p.role == config::meta::user::UserRole::Root => "root".to_string(),
-        Ok(p) => p.role.to_string(),
-        Err(_) => String::new(),
-    };
-    AgentPrincipal::User {
-        user_id: user_id.to_string(),
-        role,
-    }
-}
-
 #[cfg(feature = "enterprise")]
 fn confirm_timeout(requested: Option<u32>) -> Option<u32> {
     requested
@@ -1556,7 +1529,19 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
             envelope = envelope.with(key, value.clone());
         }
     }
+    if let Some(resume) = resume_offer(&upstream) {
+        envelope = envelope.with("resume", resume);
+    }
     envelope.into_response()
+}
+
+/// The unspent follow-up turn a 409 for an approved card offers, as its two string fields.
+#[cfg(any(feature = "enterprise", test))]
+fn resume_offer(upstream: &Value) -> Option<Value> {
+    let resume = upstream.get("resume")?;
+    let approval_id = resume.get("approval_id")?.as_str()?;
+    let query = resume.get("query")?.as_str()?;
+    Some(serde_json::json!({"approval_id": approval_id, "query": query}))
 }
 
 /// Cross-site forms cannot send JSON without a CORS preflight, so every state change requires it.
@@ -1575,6 +1560,67 @@ fn require_json(headers: &axum::http::HeaderMap) -> Result<(), Response> {
     )
     .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
     .into_response())
+}
+
+/// Whether the asked query is longer than the AI service takes; it would fail mid-stream.
+fn query_too_long(prompt: &PromptRequest) -> bool {
+    use o2_enterprise::enterprise::ai::agent::meta::Role as MessageRole;
+    prompt
+        .messages
+        .iter()
+        .rfind(|m| m.role == MessageRole::User)
+        .is_some_and(|m| {
+            m.content.chars().count()
+                > openobserve_core::ai_chat::handoff::AI_SERVICE_MAX_QUERY_CHARS
+        })
+}
+
+fn prompt_too_large() -> Response {
+    AiErrorEnvelope::new(AiErrorCode::InvalidRequest, "The message is too long")
+        .status(StatusCode::PAYLOAD_TOO_LARGE)
+        .with("reason", "prompt_too_large")
+        .into_response()
+}
+
+/// A feedback body the AI service would refuse; caught here it is a 400, not a delivery failure.
+fn feedback_problem(body: &serde_json::Value) -> Option<&'static str> {
+    use serde_json::Value;
+    let Value::Object(fields) = body else {
+        return Some("Feedback must be a JSON object");
+    };
+    let text = |v: &Value| v.is_string() || v.is_null();
+    let typed = |name: &str, ok: &dyn Fn(&Value) -> bool| fields.get(name).is_none_or(ok);
+    let texts = [
+        "feedback_type",
+        "rating",
+        "comment",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+    ];
+    if !texts.iter().all(|name| typed(name, &text)) {
+        return Some("feedback_type, rating, comment and ids must be strings");
+    }
+    if !typed("value", &|v: &Value| v.is_number() || v.is_null()) {
+        return Some("value must be a number");
+    }
+    if !typed("query_index", &|v: &Value| v.is_i64()) {
+        return Some("query_index must be an integer");
+    }
+    None
+}
+
+/// A body over [`PROMPT_BODY_MAX_BYTES`] is too large, not malformed.
+fn unreadable_prompt_body(e: axum::Error) -> Response {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
+    while let Some(err) = source {
+        if err.is::<http_body_util::LengthLimitError>() {
+            return prompt_too_large();
+        }
+        source = err.source();
+    }
+    error::invalid_request(format!("Failed to read request body: {e}"))
 }
 
 #[cfg(feature = "cloud")]
@@ -1717,6 +1763,15 @@ fn upstream_failure(
         (_, Some(AiErrorCode::TurnBusy)) => AiErrorEnvelope::new(
             AiErrorCode::TurnBusy,
             "A response is still running in this conversation",
+        ),
+        (_, Some(AiErrorCode::CallerInvalid)) => AiErrorEnvelope::new(
+            AiErrorCode::CallerInvalid,
+            "The assistant couldn't confirm who sent this request. An admin can find the reason in its logs.",
+        ),
+        // The single-use resume was claimed already, so sending it again can only be refused again.
+        (_, Some(AiErrorCode::ResumeRefused)) => AiErrorEnvelope::new(
+            AiErrorCode::ResumeRefused,
+            "This approval result was already sent to the assistant",
         ),
         (Some(StatusCode::TOO_MANY_REQUESTS), _) => AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
@@ -2064,10 +2119,14 @@ async fn prepare_confirm(
     };
     let stored = stored_approval(org_id, session_id, caller, &forward).await;
     if let Some(row) = &stored {
-        if row.status != ai_approvals::STATUS_PENDING {
+        // Only o2-ai knows whether an approved card's resume is unspent; without the record it
+        // never adopts the card, so the decided write cannot run twice.
+        if is_decided(row) && row.status != ai_approvals::STATUS_APPROVED {
             return Err(already_decided(row));
         }
-        if let Ok(card) = serde_json::from_str::<Value>(&row.card) {
+        if !is_decided(row)
+            && let Ok(card) = serde_json::from_str::<Value>(&row.card)
+        {
             forward["approval_record"] = card;
         }
     }
@@ -2151,6 +2210,12 @@ fn set_version_history(
         _ if context.contains_key(FORK_SEED_CONTEXT_KEY) => {}
         _ => *history = None,
     }
+}
+
+/// Whether OpenObserve's record says the card was already decided.
+#[cfg(feature = "enterprise")]
+fn is_decided(row: &ai_approvals::Model) -> bool {
+    row.status != ai_approvals::STATUS_PENDING
 }
 
 /// The 409 o2-ai would give for a card decided on any replica, from OpenObserve's record.
@@ -2336,7 +2401,7 @@ async fn cancel_turn(
     org_id: String,
     session_id: String,
     turn_id: Option<String>,
-    auth: String,
+    ai_caller: AiCaller,
     caller: String,
     persisted: bool,
 ) -> Response {
@@ -2375,7 +2440,7 @@ async fn cancel_turn(
         StopTarget::Elsewhere => None,
         StopTarget::Nothing => return cancel_body(false, false, turn_id, None),
     };
-    let (accepted, refusal) = upstream_cancel(&org_id, &session_id, auth).await;
+    let (accepted, refusal) = upstream_cancel(&org_id, &session_id, ai_caller).await;
     if accepted == Some(true)
         && persisted
         && let Some(target) = target.clone()
@@ -2422,7 +2487,7 @@ async fn cancel_turn(
 async fn upstream_cancel(
     org_id: &str,
     session_id: &str,
-    auth: String,
+    caller: AiCaller,
 ) -> (Option<bool>, Option<reqwest::Response>) {
     let Some(client) = get_agent_client() else {
         return (None, None);
@@ -2430,7 +2495,7 @@ async fn upstream_cancel(
     let (org, sid) = (org_id.to_string(), session_id.to_string());
     // The caller's own credential only, so o2-ai checks that it started the streaming turn.
     let task =
-        tokio::spawn(async move { client.cancel_session_as_caller(&sid, &org, &auth).await });
+        tokio::spawn(async move { client.cancel_session_as_caller(&sid, &org, &caller).await });
     let resp = match tokio::time::timeout(UPSTREAM_CANCEL_WAIT, task).await {
         Ok(Ok(Ok(resp))) => resp,
         Ok(Ok(Err(e))) => {
@@ -2896,10 +2961,10 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
     };
 
     // Parse JSON body
-    let body_bytes = match axum::body::to_bytes(body, usize::MAX).await {
+    let body_bytes = match axum::body::to_bytes(body, PROMPT_BODY_MAX_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
-            let response = error::invalid_request(format!("Failed to read request body: {e}"));
+            let response = unreadable_prompt_body(e);
             #[cfg(feature = "enterprise")]
             audit(None, 0).report_status(response.status()).await;
             return response;
@@ -2917,6 +2982,14 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
             return response;
         }
     };
+    if query_too_long(&prompt_body) {
+        let response = prompt_too_large();
+        #[cfg(feature = "enterprise")]
+        audit(None, body_bytes.len())
+            .report_status(response.status())
+            .await;
+        return response;
+    }
 
     #[cfg(feature = "enterprise")]
     {
@@ -3105,6 +3178,9 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
             return error::invalid_request(format!("Invalid JSON body: {}", e));
         }
     };
+    if let Some(problem) = feedback_problem(&feedback_body) {
+        return error::invalid_request(problem);
+    }
     // The header wins; a body that names its chat is routed and stored the same way.
     if !forward_headers.contains_key(X_O2_ASSISTANT_SESSION_ID.as_str())
         && let Some(val) = feedback_body.get("session_id").and_then(Value::as_str)
@@ -3146,8 +3222,10 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
             None => Err(NOT_STORED_NO_SESSION),
         };
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3156,7 +3234,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         };
 
         match client
-            .post_feedback(feedback_body, &auth_str, headers_to_forward.as_ref())
+            .post_feedback(feedback_body, &caller, headers_to_forward.as_ref())
             .await
         {
             Ok(response) => {
@@ -3279,8 +3357,10 @@ pub async fn confirm_action(
             return refusal;
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let ai_caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(ai_caller) => ai_caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         let caller = parts
             .headers
@@ -3308,7 +3388,7 @@ pub async fn confirm_action(
         // The client routes the confirm to the replica holding the paused turn.
         let sent = tokio::time::timeout(
             CONFIRM_RELAY_TIMEOUT,
-            client.confirm_action(&session_id, forward_bytes, &auth_str),
+            client.confirm_action(&session_id, forward_bytes, &ai_caller),
         )
         .await;
         match sent {
@@ -3317,10 +3397,14 @@ pub async fn confirm_action(
                 let response_body = resp.text().await.unwrap_or_else(|_| "{}".to_string());
                 if !status.is_success() {
                     log::warn!("Agent confirm endpoint returned {status}");
-                    if status == StatusCode::CONFLICT && conflict_decided(&response_body) {
+                    let decided =
+                        status == StatusCode::CONFLICT && conflict_decided(&response_body);
+                    if decided {
                         record_known_decision(&org_id, &response_body).await;
-                    } else {
-                        release_claim(&org_id, deciding.as_deref()).await;
+                    }
+                    release_claim(&org_id, deciding.as_deref()).await;
+                    if let Some(row) = stored.as_ref().filter(|row| !decided && is_decided(row)) {
+                        return already_decided(row);
                     }
                     return confirm_refusal(status.as_u16(), &response_body);
                 }
@@ -3332,13 +3416,9 @@ pub async fn confirm_action(
                     stored: stored.as_ref(),
                 };
                 let answer = relay_confirm_answer(&answered, &response_body).await;
-                // A chat-wide claim must not block the chat's next card once this one is decided.
-                if deciding
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(SESSION_CLAIM_PREFIX))
-                {
-                    release_claim(&org_id, deciding.as_deref()).await;
-                }
+                // o2-ai now refuses the decided card, so a retry after a lost answer can reach it
+                // for its resume.
+                release_claim(&org_id, deciding.as_deref()).await;
                 answer
             }
             Ok(Err(e)) if is_timeout(&e) => confirm_timed_out(),
@@ -3429,14 +3509,12 @@ pub async fn cancel(
             Ok(persisted) => persisted,
             Err(resp) => return resp,
         };
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
-        let caller = parts
-            .headers
-            .get("user_id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
-        cancel_turn(org_id, session_id, turn_id, auth_str, caller, persisted).await
+        let ai_caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(ai_caller) => ai_caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
+        let caller = ai_caller.user_id().to_string();
+        cancel_turn(org_id, session_id, turn_id, ai_caller, caller, persisted).await
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -3495,6 +3573,9 @@ pub async fn steer(
         if !get_o2_config().ai.enabled {
             return not_enabled_error();
         }
+        if let Err(refusal) = super::settings::refuse_if_off(&org_id).await {
+            return refusal;
+        }
         if !is_valid_session_id(&session_id) {
             return error::invalid_request("Invalid session id");
         }
@@ -3519,9 +3600,12 @@ pub async fn steer(
             // o2-ai refuses it if another turn started before the relay reached it.
             turn_id: Some(turn_id),
         };
-        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
         let result = client
-            .steer_session(&session_id, &org_id, &auth, &relay)
+            .steer_session(&session_id, &org_id, &caller, &relay)
             .await;
         steer_response(relay.steer_id, result)
     }
@@ -3598,9 +3682,10 @@ async fn chat_turn(
             return ai_authorization_error_response(error);
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let caller = match openobserve_core::auth::ai_caller(org_id_str, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         // Get global agent client singleton
         let client = match get_agent_client() {
@@ -3661,13 +3746,7 @@ async fn chat_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            org_id_str,
-            user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
-        let mut tools = load_agent_tools(org_id_str, &principal).await;
+        let mut tools = load_agent_tools(org_id_str).await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
@@ -3763,7 +3842,7 @@ async fn chat_turn(
         };
 
         return match client
-            .query_with_headers(agent_type, query_req, &auth_str, headers_to_forward)
+            .query_with_headers(agent_type, query_req, &caller, headers_to_forward)
             .await
         {
             Ok(response) => {
@@ -3925,11 +4004,9 @@ async fn stream_turn(
     );
 
     // Parse JSON body
-    let body_bytes = match axum::body::to_bytes(body, usize::MAX).await {
+    let body_bytes = match axum::body::to_bytes(body, PROMPT_BODY_MAX_BYTES).await {
         Ok(bytes) => bytes,
-        Err(e) => {
-            return error::invalid_request(format!("Failed to read request body: {}", e));
-        }
+        Err(e) => return unreadable_prompt_body(e),
     };
 
     let prompt_body: PromptRequest = match serde_json::from_slice(&body_bytes) {
@@ -3938,6 +4015,9 @@ async fn stream_turn(
             return error::invalid_request(format!("Invalid JSON body: {}", e));
         }
     };
+    if query_too_long(&prompt_body) {
+        return prompt_too_large();
+    }
 
     #[cfg(feature = "enterprise")]
     {
@@ -4034,8 +4114,15 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let caller = match openobserve_core::auth::ai_caller(&org_id_str, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => {
+                audit
+                    .report(StatusCode::FORBIDDEN, Some(refusal.message()))
+                    .await;
+                return error::caller_refused(refusal);
+            }
+        };
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 
         // Transform PromptRequest -> QueryRequest
@@ -4084,12 +4171,6 @@ async fn stream_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            &org_id_str,
-            &user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
         // Memory is writable only on a turn that is stored, as `persists_turn` decides below.
         let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
         let tools = TurnTools {
@@ -4097,7 +4178,6 @@ async fn stream_turn(
             memory_owner: memory_owner(&user_id, agent_type).await,
             delegated,
             persisted,
-            principal: principal.clone(),
         };
         let session = forward_headers
             .get(X_O2_ASSISTANT_SESSION_ID.as_str())
@@ -4135,11 +4215,12 @@ async fn stream_turn(
             agent_type,
             query: query_req,
             tools,
-            auth: auth_str,
+            caller,
             auth_session_id: super::chats::login_key(&parts.headers),
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
             agent_chosen: prompt_body.agent.is_some(),
+            title: prompt_body.title,
             forward_headers: if forward_headers.is_empty() {
                 None
             } else {
@@ -4148,7 +4229,6 @@ async fn stream_turn(
             client,
             span: otel_chat_span,
             audit,
-            toolset_principal: principal,
         };
         // With persistence on, a background task owns the turn; a closed tab drops only its feed.
         if persists_turn(
@@ -4186,16 +4266,16 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         agent_type,
         query: mut query_req,
         tools,
-        auth,
+        caller,
         auth_session_id,
         client_id,
         handoff_from,
         agent_chosen,
+        title,
         forward_headers,
         client,
         span,
         mut audit,
-        toolset_principal,
     } = turn;
     let session_id = forward_headers
         .as_ref()
@@ -4235,6 +4315,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             client_id: client_id.as_deref(),
             handoff_from: handoff_from.as_deref(),
             agent_chosen,
+            title: title.as_deref(),
         },
         agent_type,
         &query_req.query,
@@ -4308,14 +4389,15 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         Some((session_id.clone(), turn_id.clone())),
     );
     meter.handoff = (agent_chosen && row.agent_type != agent_type).then_some(agent_type);
-    let (stop_org, stop_session, stop_auth) = (org_id.clone(), session_id.clone(), auth.clone());
+    let (stop_org, stop_session, stop_caller) =
+        (org_id.clone(), session_id.clone(), caller.clone());
     let (stop_turn, stop_user) = (Some(turn_id.clone()), user_id.clone());
     let stop = move || {
         tokio::spawn(cancel_turn(
             stop_org,
             stop_session,
             stop_turn,
-            stop_auth,
+            stop_caller,
             stop_user,
             o2_enterprise::enterprise::ai::chat::is_enabled(),
         ));
@@ -4356,10 +4438,9 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     );
     let rx = spawn_turn(
         TurnSpec {
-            toolset_principal: Some(toolset_principal),
             identity,
             request: query_req,
-            auth_header: auth,
+            caller,
             forward_headers,
             client,
             store,
@@ -4465,7 +4546,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         agent_type,
         mut query,
         tools,
-        auth,
+        caller,
         auth_session_id,
         forward_headers,
         client,
@@ -4512,7 +4593,6 @@ async fn direct_turn(turn: StreamTurn) -> Response {
             &org_id,
             session_id.map(String::as_str),
             &charge_key,
-            &user_id,
             &principal,
             auth_session_id.as_deref(),
         )
@@ -4539,7 +4619,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
-        .query_stream_with_headers(agent_type, query, &auth, forward_headers.as_ref())
+        .query_stream_with_headers(agent_type, query, &caller, forward_headers.as_ref())
         .await
     {
         Ok(response) => response,
@@ -4621,7 +4701,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
                 next = agent_stream.next() => Some(next),
             };
             let Some(next) = next else {
-                cancel_signed_out_upstream(&client, &org_id, session.as_deref(), &auth);
+                cancel_signed_out_upstream(&client, &org_id, session.as_deref(), &caller);
                 for chunk in meter.interrupt(signed_out_error().to_sse_frame()).await {
                     yield Ok::<Bytes, std::io::Error>(chunk);
                 }
@@ -4676,7 +4756,6 @@ async fn register_ephemeral_turn(
     org_id: &str,
     session_id: Option<&str>,
     turn_key: &str,
-    user_email: &str,
     principal: &str,
     auth_session_id: Option<&str>,
 ) -> Result<o2_enterprise::enterprise::ai::chat::registry::Registration, Response> {
@@ -4696,7 +4775,7 @@ async fn register_ephemeral_turn(
         client_id: None,
     };
     let caps = registry::TurnCaps::from_config();
-    openobserve_core::ai_chat::admission::register_turn(turn, user_email, principal, owner, caps)
+    openobserve_core::ai_chat::admission::register_turn(turn, principal, owner, caps)
         .await
         .map_err(super::chats::turn_limit_response)
 }
@@ -4779,16 +4858,16 @@ fn cancel_signed_out_upstream(
     client: &Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     org_id: &str,
     session_id: Option<&str>,
-    auth: &str,
+    caller: &AiCaller,
 ) {
     use o2_enterprise::enterprise::ai::client::CancelBy;
     let Some(session_id) = session_id else {
         return;
     };
     let (client, org_id) = (client.clone(), org_id.to_string());
-    let (session_id, auth) = (session_id.to_string(), auth.to_string());
+    let (session_id, caller) = (session_id.to_string(), caller.clone());
     tokio::spawn(async move {
-        let asked = client.cancel_session(&session_id, &org_id, &auth, CancelBy::SignedOut);
+        let asked = client.cancel_session(&session_id, &org_id, &caller, CancelBy::SignedOut);
         match tokio::time::timeout(UPSTREAM_CANCEL_WAIT, asked).await {
             Ok(Ok(resp)) if resp.status().is_success() => {}
             Ok(Ok(resp)) => log::warn!(
@@ -5117,10 +5196,7 @@ mod tests {
             body.get("error_code").is_none(),
             "never the turn limit's error_code"
         );
-        let turn_limit = body_of(super::super::chats::turn_limit_response(
-            refusal("node").into(),
-        ))
-        .await;
+        let turn_limit = body_of(super::super::chats::turn_limit_response(refusal("node"))).await;
         assert_eq!(turn_limit["code"], "turn_limit");
         assert_ne!(turn_limit["code"], body["code"]);
     }
@@ -5148,6 +5224,17 @@ mod tests {
         assert_eq!(busy["code"], "turn_busy");
         assert_eq!(busy["retryable"], false);
         assert_eq!(busy["action"], "none");
+        let spent =
+            upstream_failure(false, false, Some(409), None, Some("resume_refused")).into_response();
+        assert_eq!(spent.status(), StatusCode::CONFLICT);
+        let spent = body_of(spent).await;
+        assert_eq!(spent["code"], "resume_refused");
+        assert_eq!(
+            spent["message"],
+            "This approval result was already sent to the assistant"
+        );
+        assert_eq!(spent["retryable"], false);
+        assert_eq!(spent["action"], "none");
         let crashed = upstream_failure(false, false, Some(500), None, None).into_response();
         assert_eq!(crashed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let crashed = body_of(crashed).await;
@@ -5631,9 +5718,9 @@ mod tests {
                 consent_required_error(serde_json::json!({"feature": "ai_credits"})).into_response()
             }
             "authorization_unavailable" => authorization_unavailable_error().into_response(),
-            "turn_limit" => chats::turn_limit_response(refusal("node").into()),
-            "run_limit_member" => chats::turn_limit_response(refusal("user").into()),
-            "run_limit_org" => chats::turn_limit_response(refusal("org").into()),
+            "turn_limit" => chats::turn_limit_response(refusal("node")),
+            "run_limit_member" => chats::turn_limit_response(refusal("user")),
+            "run_limit_org" => chats::turn_limit_response(refusal("org")),
             "agent_unreachable" => agent_unreachable_error(),
             "rate_limited" => {
                 upstream_failure(false, false, Some(429), Some(30), None).into_response()
@@ -6038,6 +6125,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_resolved_refusal_keeps_its_unspent_resume() {
+        let resolved = r#"{"code":"approval_resolved","id":"apr_1","approved":true,"resume":{"approval_id":"apr_1","query":"[o2-approval-result apr_1]","extra":{"x":1}}}"#;
+        let body = body_of(confirm_refusal(409, resolved)).await;
+        assert_eq!(
+            body["resume"],
+            serde_json::json!({"approval_id": "apr_1", "query": "[o2-approval-result apr_1]"})
+        );
+        let odd = r#"{"code":"approval_resolved","resume":{"approval_id":7}}"#;
+        assert!(
+            body_of(confirm_refusal(409, odd))
+                .await
+                .get("resume")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn a_moved_session_is_its_own_retryable_refusal() {
         let detail = r#"{"detail":{"code":"session_owner_unavailable","message":"x"}}"#;
         let moved = confirm_refusal(409, detail);
@@ -6316,7 +6420,7 @@ mod tests {
             .query_stream(
                 DEFAULT_AGENT_TYPE,
                 QueryRequest::new("q".to_string(), serde_json::json!({})),
-                "Bearer o2dt.x.y",
+                &AiCaller::user("default", "u@example.com", "Bearer o2dt.x.y"),
             )
             .await
             .unwrap_err();
@@ -6357,9 +6461,18 @@ mod tests {
                 r#"{"code":"internal_secret_required"}"#,
                 "internal_secret_required",
             ),
+            (
+                401,
+                r#"{"detail":{"code":"caller_invalid","message":"did not verify"}}"#,
+                "caller_invalid",
+            ),
         ] {
             let (got, json) = upstream_refusal(&o2ai_refusing(status, body).await).await;
             assert_eq!(json["error_code"], code, "{json}");
+            // A refused signature is a setup fault, never the caller's role.
+            if code == "caller_invalid" {
+                assert_eq!(json["code"], code, "{json}");
+            }
             let want = if code == "session_owner_unavailable" {
                 StatusCode::CONFLICT
             } else {
@@ -7299,20 +7412,20 @@ mod tests {
         if caps.per_user == 0 {
             return;
         }
-        let user = format!("eph-{}", config::ider::ksuid());
+        let user = format!("eph-{}", config::ider::uuid());
         let mut held = Vec::new();
         for n in 0..caps.per_user {
             let turn_key = format!("t{n}");
-            let turn = register_ephemeral_turn("eph-org", None, &turn_key, &user, &user, None);
+            let turn = register_ephemeral_turn("eph-org", None, &turn_key, &user, None);
             held.push(turn.await.unwrap());
         }
-        let over = register_ephemeral_turn("eph-org", None, "t-over", &user, &user, None).await;
+        let over = register_ephemeral_turn("eph-org", None, "t-over", &user, None).await;
         let Err(refusal) = over else {
             panic!("a turn over the per-user cap was admitted");
         };
         assert_eq!(refusal.status(), StatusCode::TOO_MANY_REQUESTS);
         drop(held);
-        let again = register_ephemeral_turn("eph-org", None, "t-again", &user, &user, None).await;
+        let again = register_ephemeral_turn("eph-org", None, "t-again", &user, None).await;
         assert!(again.is_ok());
     }
 
@@ -7326,8 +7439,8 @@ mod tests {
             return;
         }
         let (email, owner) = (
-            format!("mix-{}@x", config::ider::ksuid()),
-            config::ider::ksuid(),
+            format!("mix-{}@x", config::ider::uuid()),
+            config::ider::uuid(),
         );
         let mut held = Vec::new();
         for n in 0..caps.per_user {
@@ -7342,14 +7455,10 @@ mod tests {
                 auth_session_id: None,
                 client_id: None,
             };
-            held.push(
-                register_turn(turn, &email, &owner, no_login, caps)
-                    .await
-                    .unwrap(),
-            );
+            held.push(register_turn(turn, &owner, no_login, caps).await.unwrap());
         }
         let principal = turn_principal(Ok(owner.clone()), &email).unwrap();
-        let over = register_ephemeral_turn("mix-org", None, "eph", &email, &principal, None).await;
+        let over = register_ephemeral_turn("mix-org", None, "eph", &principal, None).await;
         let Err(refusal) = over else {
             panic!("an ephemeral turn past the member's saved turns was admitted");
         };
@@ -7385,13 +7494,12 @@ mod tests {
     #[tokio::test]
     async fn a_signed_out_login_starts_no_ephemeral_turn() {
         use o2_enterprise::enterprise::ai::chat::registry;
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         registry::cancel_for_auth_session(&login);
         let session = uuid::Uuid::now_v7().to_string();
-        let turn =
-            register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", "a@x", Some(&login))
-                .await
-                .unwrap();
+        let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
+            .await
+            .unwrap();
         let refusal = refuse_if_signed_out(turn)
             .err()
             .expect("a signed-out turn was dispatched");
@@ -7404,13 +7512,12 @@ mod tests {
         use std::time::Duration;
 
         use o2_enterprise::enterprise::ai::chat::{CancelReason, registry};
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         let session = uuid::Uuid::now_v7().to_string();
-        let turn =
-            register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", "a@x", Some(&login))
-                .await
-                .and_then(refuse_if_signed_out)
-                .unwrap();
+        let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
+            .await
+            .and_then(refuse_if_signed_out)
+            .unwrap();
         let mut signal = turn.signal();
         let wait = Duration::from_millis(50);
         assert!(
@@ -7446,10 +7553,9 @@ mod tests {
             Ok(StopTarget::Elsewhere)
         ));
         let session = uuid::Uuid::now_v7().to_string();
-        let _turn =
-            register_ephemeral_turn("eph-org", Some(&session), "t1", "alice", "alice", None)
-                .await
-                .unwrap();
+        let _turn = register_ephemeral_turn("eph-org", Some(&session), "t1", "alice", None)
+            .await
+            .unwrap();
         let running = o2_enterprise::enterprise::ai::chat::registry::turns("eph-org", &session);
         let running: Vec<(&str, &str)> = running
             .iter()
@@ -7460,5 +7566,45 @@ mod tests {
             Ok(StopTarget::Turn(turn)) if turn == "t1"
         ));
         assert!(direct_stop_target(None, &running, "mallory").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_prompt_longer_than_the_ai_service_takes_is_413() {
+        use openobserve_core::ai_chat::handoff::AI_SERVICE_MAX_QUERY_CHARS;
+        let prompt = |chars: usize| -> PromptRequest {
+            serde_json::from_value(serde_json::json!({
+                "messages": [{"role": "user", "content": "x".repeat(chars)}]
+            }))
+            .unwrap()
+        };
+        assert!(!query_too_long(&prompt(AI_SERVICE_MAX_QUERY_CHARS)));
+        assert!(query_too_long(&prompt(AI_SERVICE_MAX_QUERY_CHARS + 1)));
+        assert_eq!(prompt_too_large().status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let over = Body::from(vec![b' '; PROMPT_BODY_MAX_BYTES + 1]);
+        let err = axum::body::to_bytes(over, PROMPT_BODY_MAX_BYTES)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            unreadable_prompt_body(err).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
+    #[test]
+    fn feedback_with_wrong_field_types_is_refused_before_the_ai_service() {
+        let ok = serde_json::json!({"feedback_type": "thumbs_up", "value": 1, "comment": null,
+            "query_index": -1, "turn_id": "t-1"});
+        assert_eq!(feedback_problem(&ok), None);
+        assert_eq!(feedback_problem(&serde_json::json!({"rating": "up"})), None);
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!({"feedback_type": 5}),
+            serde_json::json!({"feedback_type": "thumbs_up", "value": "high"}),
+            serde_json::json!({"feedback_type": "thumbs_up", "comment": {"a": 1}}),
+            serde_json::json!({"feedback_type": "thumbs_up", "query_index": 1.5}),
+        ] {
+            assert!(feedback_problem(&bad).is_some(), "{bad}");
+        }
     }
 }

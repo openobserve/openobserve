@@ -247,14 +247,15 @@ pub struct Query {
     /// Base64-encoded VRL program applied to the result hits.
     #[serde(default)]
     pub query_fn: Option<String>,
-    /// Not read by the search path; skipping the WAL is controlled by `feature_query_skip_wal`.
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set with `streaming_id` by the streaming search endpoints; other callers leave both unset.
     #[serde(default)]
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -283,9 +284,9 @@ impl Default for Query {
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -298,17 +299,7 @@ impl Request {
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {
             RequestEncoding::Base64 => {
-                let decoded = base64::decode_url(&self.query.sql)?;
-                self.query.sql =
-                    match crate::utils::query_select_utils::replace_o2_custom_patterns(&decoded) {
-                        Ok(sql) => sql,
-                        Err(e) => {
-                            log::error!(
-                                "Error replacing o2 custom patterns , returning original sql: {e}"
-                            );
-                            decoded
-                        }
-                    };
+                self.query.sql = base64::decode_url(&self.query.sql)?;
             }
             RequestEncoding::Empty => {}
         }
@@ -1045,7 +1036,6 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
             track_total_hits: query.track_total_hits,
             uses_zo_fn: query.uses_zo_fn,
             query_fn: query.query_fn.unwrap_or_default(),
-            skip_wal: query.skip_wal,
             histogram_interval: query.histogram_interval,
             timezone: query.timezone,
         })
@@ -1108,6 +1098,9 @@ pub enum SearchEventType {
     Insights,
     #[serde(rename = "public_dashboard")]
     PublicDashboard,
+    /// Set only by the Telemetry Advisor's server side; readers of query history leave it out.
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl<'de> Deserialize<'de> for SearchEventType {
@@ -1153,6 +1146,7 @@ impl std::fmt::Display for SearchEventType {
             Self::Download => write!(f, "download"),
             Self::Insights => write!(f, "insights"),
             Self::PublicDashboard => write!(f, "public_dashboard"),
+            Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
         }
     }
 }
@@ -1173,8 +1167,9 @@ impl std::str::FromStr for SearchEventType {
             "download" => Ok(Self::Download),
             "insights" => Ok(Self::Insights),
             "public_dashboard" | "publicdashboard" => Ok(Self::PublicDashboard),
+            "telemetry_advisor" | "telemetryadvisor" => Ok(Self::TelemetryAdvisor),
             _ => Err(format!(
-                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`"
+                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`, `telemetry_advisor`"
             )),
         }
     }
@@ -1185,7 +1180,11 @@ impl SearchEventType {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::Alerts | Self::Reports | Self::DerivedStream | Self::SearchJob
+            Self::Alerts
+                | Self::Reports
+                | Self::DerivedStream
+                | Self::SearchJob
+                | Self::TelemetryAdvisor
         )
     }
 }
@@ -1382,8 +1381,6 @@ pub struct MultiStreamRequest {
     pub start_time: i64,
     pub end_time: i64,
     #[serde(default)]
-    pub sort_by: Option<String>,
-    #[serde(default)]
     pub quick_mode: bool,
     #[serde(default)]
     pub track_total_hits: bool,
@@ -1391,8 +1388,6 @@ pub struct MultiStreamRequest {
     pub uses_zo_fn: bool,
     #[serde(default)]
     pub query_fn: Option<String>,
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set to false to skip the inverted index for every query.
     #[serde(default = "default_use_index")]
     #[schema(default = true)]
@@ -1407,8 +1402,6 @@ pub struct MultiStreamRequest {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_event_context: Option<SearchEventContext>,
-    #[serde(default)]
-    pub index_type: String, // parquet(default) or fst
     #[serde(default)]
     pub per_query_response: bool,
 }
@@ -1458,16 +1451,9 @@ impl MultiStreamRequest {
                     .as_ref()
                     .and_then(|v| base64::decode_url(v).ok())
             };
-            let sql = if let Ok(sql) =
-                crate::utils::query_select_utils::replace_o2_custom_patterns(&query.sql)
-            {
-                sql
-            } else {
-                query.sql.clone()
-            };
             res.push(Request {
                 query: Query {
-                    sql,
+                    sql: query.sql.clone(),
                     from: self.from,
                     size: self.size,
                     start_time: query.start_time.unwrap_or(self.start_time),
@@ -1476,7 +1462,6 @@ impl MultiStreamRequest {
                     track_total_hits: self.track_total_hits,
                     uses_zo_fn: self.uses_zo_fn,
                     query_fn,
-                    skip_wal: self.skip_wal,
                     ..Default::default()
                 },
                 regions: self.regions.clone(),
@@ -1929,18 +1914,6 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        suggestions: Option<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        trace_id: Option<String>,
-        /// The application error code; `code` is the HTTP status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error_code: Option<u16>,
-    },
-    PatternExtractionResult {
-        patterns: json::Value,
     },
     Done,
     Cancelled,
@@ -1967,16 +1940,12 @@ impl Iterator for StreamResponseChunks {
 }
 
 impl StreamResponses {
-    /// An `error` event with no hint, suggestions or trace id.
+    /// Construct a stream `error` event.
     pub fn error(code: u16, message: String, error_detail: Option<String>) -> Self {
         StreamResponses::Error {
             code,
             message,
             error_detail,
-            hint: None,
-            suggestions: None,
-            trace_id: None,
-            error_code: None,
         }
     }
 
@@ -2143,17 +2112,6 @@ impl StreamResponses {
                     single_chunk: Some(Ok(bytes)),
                 }
             }
-            StreamResponses::PatternExtractionResult { patterns } => {
-                let data = serde_json::to_string(patterns).unwrap_or_else(|_| {
-                    log::error!("Failed to serialize pattern extraction result: {patterns:?}");
-                    String::new()
-                });
-                let bytes = format_event("pattern_extraction_result", &data);
-                StreamResponseChunks {
-                    chunks_iter: None,
-                    single_chunk: Some(Ok(bytes)),
-                }
-            }
             StreamResponses::Done => {
                 let bytes = BytesImpl::from("data: [[DONE]]\n\n");
                 StreamResponseChunks {
@@ -2286,7 +2244,6 @@ mod tests {
         assert!(!query.track_total_hits);
         assert!(!query.uses_zo_fn);
         assert!(query.query_fn.is_none());
-        assert!(!query.skip_wal);
         assert!(!query.streaming_output);
         assert!(query.streaming_id.is_none());
         assert_eq!(query.histogram_interval, 0);
@@ -2741,7 +2698,6 @@ mod tests {
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("test_fn".to_string()),
-            skip_wal: true,
             histogram_interval: 3600,
             ..Default::default()
         };
@@ -2756,7 +2712,6 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert!(cluster_query.uses_zo_fn);
         assert_eq!(cluster_query.query_fn, "test_fn");
-        assert!(cluster_query.skip_wal);
         assert_eq!(cluster_query.histogram_interval, 3600);
     }
 
@@ -2992,18 +2947,15 @@ mod tests {
             size: 25,
             start_time: 50,
             end_time: 250,
-            sort_by: Some("timestamp".to_string()),
             quick_mode: true,
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("global_fn".to_string()),
-            skip_wal: true,
             use_index: false,
             regions: vec!["region1".to_string()],
             clusters: vec!["cluster1".to_string()],
             search_type: Some(SearchEventType::UI),
             search_event_context: Some(SearchEventContext::default()),
-            index_type: "parquet".to_string(),
             per_query_response: true,
         };
 
@@ -3021,7 +2973,6 @@ mod tests {
         assert!(first_req.query.quick_mode);
         assert!(first_req.query.track_total_hits);
         assert!(first_req.query.uses_zo_fn);
-        assert!(first_req.query.skip_wal);
         assert_eq!(first_req.encoding, RequestEncoding::Base64);
         assert_eq!(first_req.timeout, 30);
         assert_eq!(first_req.regions, vec!["region1".to_string()]);
@@ -3484,6 +3435,19 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_advisor_search_type_is_background_and_named_on_the_wire() {
+        let t = SearchEventType::TelemetryAdvisor;
+        assert!(t.is_background());
+        assert_eq!(t.to_string(), "telemetry_advisor");
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#""telemetry_advisor""#);
+        assert_eq!("telemetry_advisor".parse::<SearchEventType>().unwrap(), t);
+        assert_eq!(
+            serde_json::from_str::<SearchEventType>(r#""telemetry_advisor""#).unwrap(),
+            t
+        );
+    }
+
+    #[test]
     fn test_values_event_context_serde_defaults() {
         let json = r#"{"field":"myfield","no_count":false}"#;
         let ctx: ValuesEventContext = serde_json::from_str(json).unwrap();
@@ -3772,11 +3736,15 @@ mod tests {
     }
 
     #[test]
-    fn test_request_ignores_removed_sampling_fields() {
+    fn test_requests_ignore_removed_fields() {
         // Old clients and queued search-job payloads may still carry these.
-        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
+        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"skip_wal":true,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
         let req: Request = serde_json::from_str(body).unwrap();
         assert_eq!(req.query.sql, "SELECT * FROM t");
+
+        let body = r#"{"sql":["SELECT * FROM t"],"start_time":0,"end_time":1,"skip_wal":true,"sort_by":"_timestamp","index_type":"fst"}"#;
+        let req: MultiStreamRequest = serde_json::from_str(body).unwrap();
+        assert_eq!(req.sql.len(), 1);
     }
 
     #[test]

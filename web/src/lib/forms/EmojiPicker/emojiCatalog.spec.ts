@@ -150,6 +150,7 @@ describe("emojiCatalog", () => {
       NightingaleConfig: "nightingale",
       VMagentConfig: "vmagent",
       GpuConfig: "nvidia",
+      VmwareConfig: "vmware",
       KubernetesConfig: "kubernetes",
       LinuxConfig: "linux",
       MacOSConfig: "macos",

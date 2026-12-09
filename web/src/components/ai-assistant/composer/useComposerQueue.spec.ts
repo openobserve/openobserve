@@ -205,6 +205,29 @@ describe("useComposerQueue: Enter while answering queues messages", () => {
     expect(queuedOf("s1")).toEqual([]);
   });
 
+  it("moves each queued message's tokens to where they stand in the joined text", async () => {
+    const { queue, store } = harness();
+    const token = (label: string, tokenAt: number): ContextChip => ({
+      ...ROW,
+      id: `mention-${label}`,
+      label: raw(label),
+      provenance: "mention",
+      tokenAt,
+    });
+    Object.assign(composer(store), { text: "  why @checkout", chips: [token("checkout", 6)] });
+    queue().enqueue();
+    Object.assign(composer(store), { text: "and @payments now", chips: [token("payments", 4)] });
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    const sent = store.sentComposer[0]!;
+    expect(sent.text).toBe("why @checkout\n\nand @payments now");
+    expect(sent.chips.map((chip) => [chip.label, chip.tokenAt])).toEqual([
+      ["checkout", 4],
+      ["payments", 19],
+    ]);
+  });
+
   it("Remove deletes only that message", () => {
     const { queue, store } = harness();
     for (const text of ["one", "two", "three"]) {
@@ -342,8 +365,24 @@ describe("useComposerQueue: Enter while answering queues messages", () => {
     await flushPromises();
     await flushPromises();
     expect(store.resend).toHaveBeenCalledTimes(1);
-    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true }]);
+    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true, heldBy: "refused" }]);
     expect(composer(store).text).toBe("typed later");
+  });
+
+  it("Q3: an answer the server refused holds the queue as refused, a stopped one as stopped", async () => {
+    const refused = harness();
+    type(refused.store, "next");
+    refused.queue().enqueue();
+    refused.store.state.sessions.s1!.turn = REFUSED as TurnState;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true, heldBy: "refused" }]);
+    resetComposerQueueForTests();
+    const stopped = harness();
+    type(stopped.store, "next");
+    stopped.queue().enqueue();
+    stopped.store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")[0]?.heldBy).toBeUndefined();
   });
 
   it("Q3: a composer that would refuse Send holds the queued message instead of sending it", async () => {

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  RUST_TOOLCHAIN: nightly-2026-10-24
+  RUST_TOOLCHAIN: nightly-2026-12-01
 jobs:
   build:
     name: Build binary
@@ -227,7 +227,7 @@ jobs:
           mv "${workdir}/openapi.json" openapi.json
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::325553860333:role/github-actions-s3-uploader
           role-session-name: GithubActionsSession
@@ -287,61 +287,3 @@ jobs:
           body: ${{ steps.generate-body.outputs.body }}
           files: openapi.json
           fail_on_unmatched_files: false
-
-      - name: Send release notification to Strapi
-        uses: actions/github-script@v9
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            // Get release info from workflow dispatch inputs
-            const tag = context.ref.replace("refs/tags/", "");
-            const { data: release } = await github.rest.repos.getReleaseByTag({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag: tag
-            });      
-            function cleanChangelog(changelog) {
-                    if (!changelog) return '';
-                    const lines = changelog.split(/\r?\n/);
-                    const result = [];
-                    for (const line of lines) {
-                      if (line.toLowerCase().includes('new contributors')) break;
-                      if (line.toLowerCase().includes('full changelog')) continue;
-                      if (line.toLowerCase().includes('download binaries from')) continue;
-                      const cleanedLine = line.replace(/by\s+@[\w-]+.*$/i, '').replace(/@\w+/g, '').replace(/\bhttps?:\/\/\S+/gi, '').trim();
-                      if (cleanedLine.length > 0) result.push(cleanedLine);
-                    }
-                    return result.join('\n');
-                  }
-
-            const cleanedBody = cleanChangelog(release.body);
-            const payload = {
-              version: release.tag_name,
-              release_name: release.name,
-              release_url: release.html_url,
-              changelog: cleanedBody || 'No release notes provided',
-              type: 'PUBLIC',
-              date: release.published_at
-            };
-            try {
-              const response = await fetch(`${process.env.STRAPI_WEBHOOK_URL}/api/github-releases?status=published`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${process.env.STRAPI_API_TOKEN}`,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({data: payload})
-              });
-
-              if (!response.ok) {
-                throw new Error(`Webhook request failed: ${response.status} ${response.statusText}`);
-              }
-
-              console.log('Response status:', response.status);
-            } catch (error) {
-              console.error('Failed to send webhook notification:', error);
-              core.setFailed(error.message);
-            }
-        env:
-          STRAPI_WEBHOOK_URL: ${{ secrets.STRAPI_WEBHOOK_URL }}
-          STRAPI_API_TOKEN: ${{ secrets.STRAPI_API_TOKEN }}

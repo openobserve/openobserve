@@ -17,7 +17,6 @@
 //! new epoch.
 
 use infra::table::{
-    ai_approvals,
     ai_chat_sessions::{self, Model, STATUS_ACTIVE},
     ai_chat_turns::{self, Admission, TURN_FAILED},
 };
@@ -25,7 +24,7 @@ use o2_enterprise::enterprise::{
     ai::{
         chat::{
             lease::{self, LeaseError, TurnLease},
-            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal, WaitingApproval},
+            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal},
         },
         client::{AUTORESOLVE_AGENT_TYPE, QueryRequest, RCA_AGENT_TYPE},
     },
@@ -54,7 +53,7 @@ pub enum AdmitError {
     /// Another turn holds the chat's lease.
     Busy,
     /// An active-turn cap is reached.
-    TurnLimit(TurnLimited),
+    TurnLimit(TurnRefusal),
     /// This turn id already ran.
     AlreadySubmitted,
     /// The session index or the lease backend failed.
@@ -97,22 +96,6 @@ fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), Ad
     Ok(())
 }
 
-/// A cap's refusal and how many of the member's other chats wait on their own approval card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TurnLimited {
-    pub refusal: TurnRefusal,
-    pub waiting_approvals: usize,
-}
-
-impl From<TurnRefusal> for TurnLimited {
-    fn from(refusal: TurnRefusal) -> Self {
-        Self {
-            refusal,
-            waiting_approvals: 0,
-        }
-    }
-}
-
 /// Where a turn came from, past its user; the default is a turn with no browser behind it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TurnOrigin<'a> {
@@ -124,6 +107,8 @@ pub struct TurnOrigin<'a> {
     pub handoff_from: Option<&'a str>,
     /// The caller named the agent, so a different one is a hand-off.
     pub agent_chosen: bool,
+    /// The title the door that opened the chat gave it, such as a dashboard panel's.
+    pub title: Option<&'a str>,
 }
 
 /// Everything a persisted turn needs once admitted.
@@ -155,6 +140,8 @@ struct NewTurn<'a> {
     agent_type: &'a str,
     handoff_from: Option<&'a str>,
     agent_chosen: bool,
+    /// The door's title; a new chat takes it instead of its prompt's first line.
+    title: Option<&'a str>,
     prompt: &'a str,
     trace_id: &'a str,
 }
@@ -168,30 +155,33 @@ pub fn normalize_uuid(value: &str) -> Option<String> {
     is_uuid(value).then(|| value.to_ascii_lowercase())
 }
 
-/// A new chat's provisional title: the first line of its first prompt, bounded at a word break.
-/// No ellipsis is stored; the UI truncates only what does not fit.
+/// A new chat's provisional title: the first line of its first prompt, cut at a word break and
+/// ended with "…" when longer than [`PROMPT_TITLE_CHARS`], so a cut title never reads as whole.
 pub fn prompt_title(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
     if line.chars().count() <= PROMPT_TITLE_CHARS {
         return Some(line.to_string());
     }
-    let cut: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
+    let cut: String = line.chars().take(PROMPT_TITLE_CHARS - 1).collect();
     let title = match cut.rfind(char::is_whitespace) {
         Some(at) if at > 0 => cut[..at].trim_end(),
         _ => cut.as_str(),
     };
-    Some(title.to_string())
+    Some(format!("{title}…"))
 }
 
 /// A new session's first title: an RCA run's whole rendered prompt or an AutoResolve run's whole
-/// goal, else the bounded first prompt line.
-fn initial_title(agent_type: &str, user_email: &str, prompt: &str) -> Option<String> {
-    let rca_run =
-        agent_type == RCA_AGENT_TYPE && crate::organization::is_system_service_account(user_email);
-    if !rca_run && agent_type != AUTORESOLVE_AGENT_TYPE {
-        return prompt_title(prompt);
+/// goal, else the door's title or the first prompt line, bounded alike.
+fn initial_title(turn: &NewTurn<'_>) -> Option<String> {
+    let rca_run = turn.agent_type == RCA_AGENT_TYPE
+        && crate::organization::is_system_service_account(turn.user_email);
+    if !rca_run && turn.agent_type != AUTORESOLVE_AGENT_TYPE {
+        return turn
+            .title
+            .and_then(prompt_title)
+            .or_else(|| prompt_title(turn.prompt));
     }
-    let prompt = prompt.trim();
+    let prompt = turn.prompt.trim();
     (!prompt.is_empty()).then(|| prompt.to_string())
 }
 
@@ -233,34 +223,20 @@ pub async fn admit_turn(
     .await
 }
 
-/// Takes a turn's slot under the caps, its cards undecided past their turns counted as running.
+/// Takes a turn's slot under the caps; only running turns count, so a chat left on an undecided
+/// card holds none.
 pub async fn register_turn(
     turn: TurnKey<'_>,
-    user_email: &str,
     user_id: &str,
     owner: TurnOwner<'_>,
     caps: TurnCaps,
-) -> Result<Registration, TurnLimited> {
+) -> Result<Registration, TurnRefusal> {
     let TurnKey {
         org_id,
         session_id,
         turn_id,
     } = turn;
-    let now = config::utils::time::now_micros();
-    // Cards are only an addition to the running turns, so an unreadable table costs no admission.
-    let cards = ai_approvals::list_waiting(org_id, now)
-        .await
-        .unwrap_or_else(|e| {
-            log::warn!("[AI-CHAT] cannot read the waiting approvals of {org_id}: {e}");
-            Vec::new()
-        });
-    let waiting = waiting_chats(&cards, user_email);
-    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting)
-        .await
-        .map_err(|refusal| TurnLimited {
-            refusal,
-            waiting_approvals: waiting_mine(&waiting, refusal.scope, session_id),
-        })
+    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps).await
 }
 
 /// Whether the cluster runs only v2 nodes, which a chat's first hand-off and `agents[]` wait for.
@@ -322,7 +298,7 @@ pub async fn admit_signed_in_turn(
         turn_id: &turn_id,
     };
     let budget = turn_budget_key(&owner, agent_type);
-    let registration = match register_turn(turn, user_email, &budget, turn_owner, caps).await {
+    let registration = match register_turn(turn, &budget, turn_owner, caps).await {
         Ok(registration) => registration,
         Err(refusal) => {
             lease.release().await;
@@ -332,7 +308,7 @@ pub async fn admit_signed_in_turn(
             log::warn!(
                 "[AI-CHAT] [trace_id:{trace_id}] {org_id}/{session_id} refused: {} \
                  active-turn limit reached",
-                refusal.refusal.scope
+                refusal.scope
             );
             return Err(AdmitError::TurnLimit(refusal));
         }
@@ -346,6 +322,7 @@ pub async fn admit_signed_in_turn(
         agent_type,
         handoff_from: origin.handoff_from,
         agent_chosen: origin.agent_chosen,
+        title: origin.title,
         prompt,
         trace_id,
     };
@@ -464,7 +441,7 @@ async fn admit_under_lease(turn: &NewTurn<'_>) -> Result<Model, AdmitError> {
         log::warn!("[AI-CHAT] cannot index the prompt of {session_id}: {e}");
     }
     if row.title_source.is_empty()
-        && let Some(title) = initial_title(turn.agent_type, turn.user_email, turn.prompt)
+        && let Some(title) = initial_title(turn)
         && let Err(e) = ai_chat_sessions::set_prompt_title(org_id, session_id, &title, now).await
     {
         // Cosmetic: the generated title replaces it shortly anyway.
@@ -495,32 +472,6 @@ async fn record_turn_agent(turn: &NewTurn<'_>, row: &Model) {
     {
         log::warn!("[AI-CHAT] cannot record the agent of turn {turn_id}: {e}");
     }
-}
-
-fn waiting_chats<'a>(
-    cards: &'a [ai_approvals::Model],
-    user_email: &str,
-) -> Vec<WaitingApproval<'a>> {
-    cards
-        .iter()
-        .map(|card| WaitingApproval {
-            session_id: &card.session_id,
-            mine: card.user_email == user_email,
-        })
-        .collect()
-}
-
-/// How many of the member's other chats wait on their own card; only a member-cap refusal says.
-fn waiting_mine(waiting: &[WaitingApproval<'_>], scope: &str, session_id: &str) -> usize {
-    if scope != "user" {
-        return 0;
-    }
-    waiting
-        .iter()
-        .filter(|w| w.mine && w.session_id != session_id)
-        .map(|w| w.session_id)
-        .collect::<std::collections::HashSet<_>>()
-        .len()
 }
 
 /// A node at this build's own version is as new as this one, so unversioned dev builds pass.
@@ -613,35 +564,23 @@ mod tests {
     }
 
     #[test]
-    fn a_member_refusal_counts_their_other_chats_waiting_on_a_card() {
-        let card = |session_id, mine| WaitingApproval { session_id, mine };
-        let waiting = [
-            card("s1", true),
-            card("s1", true),
-            card("s2", true),
-            card("s3", false),
-            card("now", true),
-        ];
-        assert_eq!(waiting_mine(&waiting, "user", "now"), 2);
-        assert_eq!(waiting_mine(&waiting, "org", "now"), 0);
-        assert_eq!(waiting_mine(&[], "user", "now"), 0);
-    }
-
-    #[test]
     fn prompt_titles_take_the_first_line_and_are_bounded() {
         assert_eq!(
             prompt_title("\n  why is p99 up?\nmore"),
             Some("why is p99 up?".into())
         );
         assert_eq!(prompt_title("   \n"), None);
+        // #31: a cut title ends with "…", so it never reads as the whole question.
         let long = "x".repeat(200);
         let title = prompt_title(&long).unwrap();
         assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS);
-        assert!(!title.ends_with('…'));
+        assert!(title.ends_with('…'));
         let words = "word ".repeat(40);
         let title = prompt_title(&words).unwrap();
         assert!(title.chars().count() <= PROMPT_TITLE_CHARS);
-        assert!(title.ends_with("word"));
+        assert!(title.ends_with("word…"), "{title}");
+        let whole = "w".repeat(PROMPT_TITLE_CHARS);
+        assert_eq!(prompt_title(&whole).as_deref(), Some(whole.as_str()));
     }
 
     /// A turn id is a hyphenated UUID in either case; anything else is refused.
@@ -673,6 +612,7 @@ mod tests {
             agent_type,
             handoff_from: None,
             agent_chosen: false,
+            title: None,
             prompt,
             trace_id: "trace",
         };
@@ -702,6 +642,7 @@ mod tests {
             agent_type: agent,
             handoff_from,
             agent_chosen,
+            title: None,
             prompt: "why?",
             trace_id: "trace",
         };
@@ -760,6 +701,43 @@ mod tests {
         );
     }
 
+    /// #15: a door's title names a new chat instead of its prompt; a later turn's never renames it.
+    #[tokio::test]
+    async fn a_door_s_title_names_a_new_chat_instead_of_its_prompt() {
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let org_id = format!(
+            "adm_{}",
+            infra::table::rca_runs::new_run_id().to_lowercase()
+        );
+        let session_id = config::ider::ksuid();
+        let first = NewTurn {
+            org_id: &org_id,
+            session_id: &session_id,
+            turn_id: "t-1",
+            owner: "owner-1",
+            user_email: "dana@acme.io",
+            agent_type: "o2-ai",
+            handoff_from: None,
+            agent_chosen: false,
+            title: Some("  Dashboard · Checkout  "),
+            prompt: "Explain the dashboard panel in the attached Panel block.",
+            trace_id: "trace",
+        };
+        admit_under_lease(&first).await.unwrap();
+        let later = NewTurn {
+            turn_id: "t-2",
+            title: Some("Dashboard · Payments"),
+            ..first
+        };
+        admit_under_lease(&later).await.unwrap();
+        let row = ai_chat_sessions::get(&org_id, &session_id)
+            .await
+            .unwrap()
+            .expect("the session row exists");
+        assert_eq!(row.title, "Dashboard · Checkout");
+        assert_eq!(row.title_source, ai_chat_sessions::TITLE_FROM_PROMPT);
+    }
+
     #[test]
     fn the_gate_waits_for_every_node_at_the_first_v2_release() {
         assert!(at_v2("0.94.0", "x"));
@@ -772,33 +750,6 @@ mod tests {
             "the same build as this one"
         );
         assert!(!at_v2("dev-build", "other"));
-    }
-
-    #[test]
-    fn a_waiting_card_is_the_member_s_only_when_it_is_theirs() {
-        let card = |session_id: &str, user_email: &str| ai_approvals::Model {
-            id: session_id.to_string(),
-            org_id: "o".to_string(),
-            session_id: session_id.to_string(),
-            user_email: user_email.to_string(),
-            tool: None,
-            status: ai_approvals::STATUS_PENDING.to_string(),
-            scope: None,
-            card: "{}".to_string(),
-            resolved: None,
-            expires_at: 1,
-            created_at: 0,
-            decided_at: None,
-        };
-        let cards = [card("s1", "dana@acme.io"), card("s2", "ari@acme.io")];
-        let waiting = waiting_chats(&cards, "dana@acme.io");
-        assert_eq!(
-            waiting
-                .iter()
-                .map(|w| (w.session_id, w.mine))
-                .collect::<Vec<_>>(),
-            [("s1", true), ("s2", false)]
-        );
     }
 
     /// An RCA run's session title is its whole rendered prompt, trimmed; any chat's is the bounded

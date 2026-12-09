@@ -80,15 +80,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-visualize-toggle"
               :aria-label="t('search.visualize')"
               focusable-unavailable
-              :disabled="isVisualizeDisabled || !!visualizeReason"
+              :disabled="!!visualizeReason"
               :tooltip="
-                isVisualizeDisabled
-                  ? t('search.enableSqlModeOrSelectSingleStream')
-                  : visualizeReason
-                    ? visualizeReason
-                    : toolbarToggleIconOnly
-                      ? t('search.visualize')
-                      : undefined
+                visualizeReason ?? (toolbarToggleIconOnly ? t('search.visualize') : undefined)
               "
               value="visualize"
               size="toolbar"
@@ -137,11 +131,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
               size="toolbar"
-              :disabled="patternsUnavailableForStreamType"
+              :disabled="isNonLogsStream"
               :tooltip="
-                patternsUnavailableForStreamType
+                isNonLogsStream
                   ? t('search.patternsLogsOnly')
-                  : patternsAccess.allowed && toolbarToggleIconOnly
+                  : toolbarToggleIconOnly
                     ? t('search.showPatternsLabel')
                     : undefined
               "
@@ -206,14 +200,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="logs-search-bar-sql-mode-pinned-btn"
             size="sm-toolbar"
             variant="outline"
-            @click="!isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)"
+            @click="setSqlMode(!searchObj.meta.sqlMode)"
           >
             <OSwitch
               :model-value="searchObj.meta.sqlMode"
               :aria-label="t('search.sqlModeLabel')"
               :disabled="isSqlModeDisabled"
               :size="toolbarToggleIconOnly ? 'sm' : 'md'"
-              @click.stop="!isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)"
+              @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
             <OIcon name="code" :size="toolbarToggleIconOnly ? 'xs' : 'sm'" class="shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
@@ -334,9 +328,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- SQL Mode — toggles the same flag used for SQL auto-detection -->
             <ODropdownItem
               data-test="logs-search-bar-menu-sql-mode-toggle-btn"
-              @select.prevent="
-                !isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)
-              "
+              @select.prevent="setSqlMode(!searchObj.meta.sqlMode)"
             >
               <template #icon-left>
                 <span
@@ -353,9 +345,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :disabled="isSqlModeDisabled"
                     size="md"
                     data-test="logs-search-bar-sql-mode-toggle"
-                    @click.stop="
-                      !isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)
-                    "
+                    @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
                   />
                   <OButton
                     data-test="logs-search-bar-menu-pin-sql-mode-btn"
@@ -1344,6 +1334,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   "
                 />
               </OButton>
+              <CorrelationPlaceNote
+                v-if="relatedNote"
+                class="absolute! top-1.5 z-51 max-w-3/5!"
+                :style="{ right: relatedNoteRight }"
+                :scope="relatedNote.scope"
+                :semantic-groups="relatedNote.groups"
+              />
               <div
                 v-if="showFilterBuilder"
                 class="h-full overflow-y-auto py-0.75 ps-1.5"
@@ -1455,13 +1452,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
               <!-- Query editor placeholder overlay — shown when editor is empty and unfocused -->
               <div
-                v-if="
-                  searchObj.data.editorValue == '' &&
-                  searchObj.meta.queryEditorPlaceholderFlag &&
-                  !searchObj.meta.nlpMode &&
-                  !showFilterBuilder &&
-                  !recentFocusOpen
-                "
+                v-if="showEditorPlaceholder"
+                data-test="logs-search-bar-query-placeholder"
                 class="query-editor-placeholder-overlay pointer-events-none absolute top-0 right-0 bottom-0 left-0 z-1 flex items-start [padding:0.1875rem_0.5rem_0_2.15rem] select-none"
               >
                 <span class="query-editor-placeholder-typewriter">{{ editorPlaceholder }}</span>
@@ -1889,6 +1881,8 @@ const EDITOR_POINTER_FOCUS_MS = 1000;
 
 import AutoRefreshInterval from "@/components/AutoRefreshInterval.vue";
 import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
+import CorrelationPlaceNote from "@/plugins/correlation/CorrelationPlaceNote.vue";
+import { relatedLogsNote, relatedNoteFor } from "@/plugins/correlation/correlationHeader";
 import { useFilterBuilderPreference } from "@/components/filterBar/useFilterBuilderPreference";
 import { useFilterBarGrowth } from "@/components/filterBar/useFilterBarGrowth";
 import { toFilterFields } from "@/utils/query/filterBar";
@@ -1904,6 +1898,7 @@ import {
   useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
+  b64DecodeUnicodeSafe,
   buildDateTimeObject,
 } from "@/utils/zincutils";
 
@@ -1949,6 +1944,7 @@ import useSearchBar from "@/composables/useLogs/useSearchBar";
 import usePatterns, { patternsState } from "@/composables/useLogs/usePatterns";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { writeLogsUrl } from "@/composables/useLogs/useLogsUrl";
+import { LOGS_ONLY_VIEWS } from "@/composables/useLogs/logsViewToggle";
 import {
   clearColumnsFromUrl,
   clearPermalink,
@@ -2025,6 +2021,7 @@ export default defineComponent({
     OPageHeaderStatus,
     CreateAlertAction,
     SqlFilterBuilder,
+    CorrelationPlaceNote,
     OSeparator,
     OSplitter,
     OButtonGroup,
@@ -2072,6 +2069,7 @@ export default defineComponent({
     "showSearchHistory",
     "extractPatterns",
     "buildModeToggle",
+    "cancelDrillDown",
   ],
   methods: {
     searchData() {
@@ -2190,13 +2188,18 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
   },
   setup(props, { emit }) {
     const router = useRouter();
     const { t } = useI18nTyped();
     const store = useStore();
-    // The patterns API only reads logs streams, so a traces or metrics stream of the same name must not reach it.
-    const patternsUnavailableForStreamType = computed(
+    // The patterns API and result_schema read the stream as logs, so on a traces or metrics stream
+    // Patterns and Timechart would fail or read a logs stream of the same name.
+    const isNonLogsStream = computed(
       () => !!searchObj.data.stream.streamType && searchObj.data.stream.streamType !== "logs",
     );
 
@@ -2314,15 +2317,25 @@ export default defineComponent({
     const shareReason = computed(() => persistReasonText(activeSurface.value, "share-link"));
     const scheduleJobReason = computed(() => persistReasonText("logs", "search-job"));
     const scheduleJobNote = computed(() => unrunQueryNote("logs", "search-job"));
-    const visualizeReason = computed(() =>
-      searchObj.meta.logsVisualizeToggle === "visualize"
+    // Neither SQL mode nor a run makes Timechart work on a non-logs stream, so that reason goes first.
+    const visualizeReason = computed(() => {
+      if (isNonLogsStream.value) return t("search.timechartLogsOnly");
+      if (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) {
+        return t("search.enableSqlModeOrSelectSingleStream");
+      }
+      return searchObj.meta.logsVisualizeToggle === "visualize"
         ? null
-        : persistReasonText("logs", "visualize"),
+        : persistReasonText("logs", "visualize");
+    });
+    const isPageSearchInFlight = () =>
+      searchObj.loading === true || searchObj.loadingHistogram === true;
+    const isDrillDownAnalyzing = computed(
+      () => searchObj.meta.logsVisualizeToggle === "drilldown" && props.drillDownAnalyzing,
     );
     const isGridInFlight = computed(
       () =>
-        searchObj.meta.logsVisualizeToggle !== "patterns" &&
-        (searchObj.loading === true || searchObj.loadingHistogram === true),
+        (searchObj.meta.logsVisualizeToggle !== "patterns" && isPageSearchInFlight()) ||
+        isDrillDownAnalyzing.value,
     );
     // Drill down is fed by the logs search, so its charts go stale the same way the grid does.
     const isLogsRunToggle = computed(() =>
@@ -2402,6 +2415,20 @@ export default defineComponent({
       const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
       return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
     });
+    // It describes the search it came with; any other query, stream or time range is the user's own.
+    const relatedNote = computed(() => {
+      if (searchObj.meta.sqlMode || searchObj.meta.logsVisualizeToggle !== "logs") return null;
+      const { datetime } = searchObj.data;
+      const absolute = datetime.type === "absolute";
+      return relatedNoteFor(relatedLogsNote.value, {
+        org: store.state.selectedOrganization.identifier,
+        query: String(searchObj.data.query ?? "").trim(),
+        stream: searchObj.data.stream.selectedStream.join(","),
+        from: absolute ? Number(datetime.startTime) : NaN,
+        to: absolute ? Number(datetime.endTime) : NaN,
+      });
+    });
+    const relatedNoteRight = computed(() => `calc(${filterBuilderToggleRight.value} + 2.375rem)`);
     // The query editor loads async, so a click that beats it opens AI mode through the flag the editor reads.
     const openAiFromBuilder = () => {
       const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
@@ -2790,6 +2817,16 @@ export default defineComponent({
     // is not part of the left-section budget.
     const showPinnedHistogram = computed(() => pinnedVisibility.value.histogram);
     const showPinnedSqlMode = computed(() => pinnedVisibility.value.sqlMode);
+    const isSqlModeDisabled = computed(
+      () =>
+        searchObj.meta.logsVisualizeToggle === "visualize" &&
+        searchObj.data.stream.selectedStream.length > 1,
+    );
+    // Every SQL mode switch (toolbar, menu, Drill down's turn-off button) goes through here.
+    const setSqlMode = (on: boolean) => {
+      if (isSqlModeDisabled.value) return;
+      searchObj.meta.sqlMode = on;
+    };
     const showPinnedQuickMode = computed(() => pinnedVisibility.value.quickMode);
     const showPinnedFunctionEditor = computed(() => isPinned("functionEditor"));
     const showPinnedSavedViews = computed(() => pinnedVisibility.value.savedViews);
@@ -2805,9 +2842,7 @@ export default defineComponent({
               value: "visualize",
               icon: "timeline",
               label: t("search.visualize"),
-              disabled:
-                (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) ||
-                !!visualizeReason.value,
+              disabled: !!visualizeReason.value,
             },
           ]
         : []),
@@ -2824,7 +2859,7 @@ export default defineComponent({
               value: "patterns",
               icon: "layers",
               label: t("search.showPatternsLabel"),
-              disabled: patternsUnavailableForStreamType.value,
+              disabled: isNonLogsStream.value,
             },
           ]
         : []),
@@ -4222,10 +4257,14 @@ export default defineComponent({
             toast(
               shortenedToHours > 0
                 ? {
-                    message: t("logs.searchBar.viewAppliedRangeShortened", {
-                      name: item.view_name,
-                      hours: shortenedToHours,
-                    }),
+                    message: t(
+                      "logs.searchBar.viewAppliedRangeShortened",
+                      {
+                        name: item.view_name,
+                        hours: shortenedToHours,
+                      },
+                      shortenedToHours,
+                    ),
                     variant: "warning",
                   }
                 : {
@@ -4828,7 +4867,15 @@ export default defineComponent({
     };
 
     const cancelRun = () => {
-      autoRun.engine.cancelGeneration(null, { cause: "user" });
+      // Drill down's own queries run outside the search engine, so they are cancelled by the page.
+      if (isDrillDownAnalyzing.value) {
+        // A user cancel stops auto-refresh from replaying a tick it missed, as the engine's own cancel does.
+        autoRun.engine.dropMissedTick();
+        emit("cancelDrillDown");
+        if (isPageSearchInFlight()) autoRun.engine.cancelGeneration(null, { cause: "user" });
+      } else {
+        autoRun.engine.cancelGeneration(null, { cause: "user" });
+      }
       toast({
         variant: "info",
         message: t("toastMessages.useLogs.runningQueryCancelledSuccessfully"),
@@ -4894,17 +4941,11 @@ export default defineComponent({
       return !sameSignature(autoRun.readSignature(), baseline);
     };
 
-    watch(patternsUnavailableForStreamType, (unavailable) => {
-      if (unavailable && searchObj.meta.logsVisualizeToggle === "patterns") {
-        onLogsVisualizeToggleUpdate("logs");
-      }
-    });
-
     const onLogsVisualizeToggleUpdate = async (value: any) => {
       // OToggleGroup is controlled (`:model-value`), so refusing to advance
       // here is what keeps the locked Patterns view from becoming active —
       // clicking it opens the upgrade dialog instead of switching.
-      if (value === "patterns" && patternsUnavailableForStreamType.value) return;
+      if (value === "patterns" && isNonLogsStream.value) return;
       if (value === "patterns" && !patternsAccess.value.allowed) {
         openUpgradeDialog();
         return;
@@ -4912,15 +4953,6 @@ export default defineComponent({
 
       let tabRunPending: "tab" | "patterns" | null = null;
       if (value === "visualize" && blockWithReason(visualizeReason.value)) return;
-      // prevent action if visualize is disabled (SQL mode disabled with multiple streams)
-      if (
-        value === "visualize" &&
-        !searchObj.meta.sqlMode &&
-        searchObj.data.stream.selectedStream.length > 1
-      ) {
-        showErrorNotification(t("search.enableSqlOrSelectStream"));
-        return;
-      }
 
       // confirm with user on toggle from visualize to logs (or drill down, which reads the logs results)
       if (
@@ -5104,6 +5136,16 @@ export default defineComponent({
       cancelVisualizeQuery();
     };
 
+    // Watches the pair, on mount too: a saved view can set Timechart while the open stream is
+    // already metrics or traces. Sits below every binding the handler reads, since it runs in setup.
+    watch(
+      () => isNonLogsStream.value && LOGS_ONLY_VIEWS.includes(searchObj.meta.logsVisualizeToggle),
+      (stranded) => {
+        if (stranded) onLogsVisualizeToggleUpdate("logs");
+      },
+      { immediate: true },
+    );
+
     const disable = ref(false);
 
     watch(variablesAndPanelsDataLoadingState, () => {
@@ -5218,9 +5260,12 @@ export default defineComponent({
     const buildLogsAlertPrefill = () => {
       const held = isFilterHeld(searchObj, store.state.zoConfig);
       const payload = buildSearch(true, true, held ? "" : undefined);
+      // An org that encodes SQL gets it base64 here; the adapter reads SQL text.
+      const sql = payload?.query?.sql ?? "";
+      const resolvedSql = payload?.encoding === "base64" ? b64DecodeUnicodeSafe(sql) : sql;
 
       return buildPrefillFromLogs(
-        logsAlertSnapshot(searchObj, payload?.query?.sql ?? "", store.state.timezone, held),
+        logsAlertSnapshot(searchObj, resolvedSql, store.state.timezone, held),
       );
     };
 
@@ -5364,13 +5409,21 @@ export default defineComponent({
     const _fieldValues = computed(() => props.fieldValues ?? {});
     const _sqlMode = computed(() => searchObj.meta.sqlMode);
     const _noStream = computed(() => !searchObj.data.stream.selectedStream.length);
+    const showEditorPlaceholder = computed(
+      () =>
+        searchObj.data.editorValue == "" &&
+        searchObj.meta.queryEditorPlaceholderFlag &&
+        !searchObj.meta.nlpMode &&
+        !showFilterBuilder.value &&
+        !recentFocusOpen.value,
+    );
     const { placeholder: editorPlaceholder } = useQueryPlaceholder(
       _streamFields,
       _fieldValues,
       _sqlMode,
       _noStream,
       t,
-      { freeText: true },
+      { freeText: true, enabled: showEditorPlaceholder },
     );
     // [END] query editor placeholder overlay
 
@@ -5473,6 +5526,8 @@ export default defineComponent({
       aiAccess,
       aiButtonShown,
       aiButtonRight,
+      relatedNote,
+      relatedNoteRight,
       openAiFromBuilder,
       filterBuilderToggleRight,
       filterBuilderFields,
@@ -5535,7 +5590,7 @@ export default defineComponent({
       loadSavedView,
       config,
       patternsAccess,
-      patternsUnavailableForStreamType,
+      isNonLogsStream,
       scheduledSearchAccess,
       openUpgradeDialog,
       handleRegionsSelection,
@@ -5635,6 +5690,8 @@ export default defineComponent({
       pinSyntaxGuideIconOnly,
       showPinnedHistogram,
       showPinnedSqlMode,
+      isSqlModeDisabled,
+      setSqlMode,
       showPinnedQuickMode,
       showPinnedFunctionEditor,
       showPinnedSavedViews,
@@ -5644,21 +5701,13 @@ export default defineComponent({
       toggleLiveMode,
       aiQueryPlaceholder,
       editorPlaceholder,
+      showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,
       cancelPatterns,
     };
   },
   computed: {
-    isVisualizeDisabled() {
-      return !this.searchObj.meta.sqlMode && this.searchObj.data.stream.selectedStream.length > 1;
-    },
-    isSqlModeDisabled() {
-      return (
-        this.searchObj.meta.logsVisualizeToggle === "visualize" &&
-        this.searchObj.data.stream.selectedStream.length > 1
-      );
-    },
     addSearchTerm() {
       return this.searchObj.data.stream.addToFilter;
     },

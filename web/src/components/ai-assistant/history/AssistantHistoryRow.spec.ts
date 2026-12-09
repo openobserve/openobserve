@@ -18,9 +18,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { nextTick } from "vue";
 
 import type { HistoryRow } from "@/composables/assistant";
+import { raw } from "@/types/i18n";
 
 import { historyRow, historyStubs } from "../__tests__/fakeAssistant";
 import AssistantHistoryRow, { type AssistantHistoryRowProps } from "./AssistantHistoryRow.vue";
+import { CHAT_ACTION_ORDER } from "./chatActions";
 
 function setup(row: Partial<HistoryRow> = {}, props: Partial<AssistantHistoryRowProps> = {}) {
   return mount(AssistantHistoryRow, {
@@ -62,12 +64,12 @@ afterEach(() => {
 });
 
 describe("AssistantHistoryRow", () => {
-  it("is a list item with one row button named by its title alone, and a separate menu", () => {
+  it("is a list item with one row button named by its title and time, and a separate menu", () => {
     const wrapper = setup();
     expect(wrapper.element.tagName).toBe("LI");
     const button = wrapper.get('[data-test="assistant-history-row"]');
     expect(button.attributes("aria-label")).toBeUndefined();
-    expect(button.text()).toBe("Checkout 5xx spike");
+    expect(button.get('[data-test="o-truncated-text"]').text()).toBe("Checkout 5xx spike");
     expect(button.attributes("tabindex")).toBe("0");
     expect(button.find('[data-test="assistant-history-row-menu"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-history-row-menu"]').attributes("aria-label")).toBe(
@@ -82,10 +84,9 @@ describe("AssistantHistoryRow", () => {
     );
   });
 
-  it("shows no time on a row, and keeps pin and menu hidden until hover or focus, always on touch", () => {
+  it("keeps pin and menu hidden until hover or focus, always on touch", () => {
     for (const compact of [false, true]) {
       const wrapper = setup({}, { compact });
-      expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
       const actions = wrapper.get('[data-test="assistant-history-row-actions"]').classes();
       expect(actions).toEqual(
         expect.arrayContaining([
@@ -102,6 +103,73 @@ describe("AssistantHistoryRow", () => {
       );
       document.body.innerHTML = "";
     }
+  });
+
+  describe("last-activity time", () => {
+    const NOW = Date.UTC(2026, 10, 28, 15, 0);
+    const time = (row: Partial<HistoryRow>, props: Partial<AssistantHistoryRowProps> = {}) =>
+      setup(row, { now: NOW, ...props }).get('[data-test="assistant-history-row-time"]');
+
+    it("shows the clock today, a weekday this week, a date this year and a dated year before", () => {
+      expect(time({ updatedAt: Date.UTC(2026, 10, 28, 9, 5) }).text()).toContain("09:05");
+      expect(time({ updatedAt: Date.UTC(2026, 10, 25, 9, 5) }).text()).toContain("Wed");
+      expect(time({ updatedAt: Date.UTC(2026, 10, 10, 9, 5) }).text()).toContain("Nov 10");
+      expect(time({ updatedAt: Date.UTC(2025, 10, 28, 9, 5) }).text()).toContain("Nov 28, 2025");
+    });
+
+    it("prefers the last turn's end over the record's update time", () => {
+      const el = time({
+        updatedAt: Date.UTC(2026, 10, 28, 14, 0),
+        lastTurnEndedAt: Date.UTC(2026, 10, 28, 9, 5),
+      });
+      expect(el.text()).toContain("09:05");
+      expect(el.attributes("datetime")).toBe("2026-11-28T09:05:00.000Z");
+    });
+
+    it("sits right-aligned and muted at the end of the row, after the title", () => {
+      const wrapper = setup({}, { now: NOW });
+      const el = wrapper.get('[data-test="assistant-history-row-time"]');
+      expect(el.classes()).toEqual(expect.arrayContaining(["shrink-0", "text-end"]));
+      expect(el.classes().join(" ")).toContain("text-typography-meta");
+      expect(el.element.parentElement?.lastElementChild).toBe(el.element);
+    });
+
+    it("lets the title truncate before the time", () => {
+      const wrapper = setup({}, { now: NOW });
+      const title = wrapper.get('[data-test="o-truncated-text"]');
+      expect(title.classes()).toContain("min-w-12");
+      expect(title.element.parentElement?.className).toContain("flex-1");
+      expect(wrapper.get('[data-test="assistant-history-row-time"]').classes()).toContain(
+        "shrink-0",
+      );
+    });
+
+    it("hands its slot to the actions on hover, focus and the open chat, but not on touch", () => {
+      for (const current of [false, true]) {
+        const classes = time({}, { current }).classes();
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            "group-hover/row:invisible",
+            "group-focus-within/row:invisible",
+            "group-data-[current]/row:invisible",
+            "max-md:visible!",
+            "pointer-coarse:visible!",
+          ]),
+        );
+        document.body.innerHTML = "";
+      }
+    });
+
+    it("holds the width of the controls, so the title keeps its width on hover", () => {
+      expect(time({}).classes()).toContain("md:pointer-fine:min-w-12");
+      const button = setup({}, { now: NOW }).get('[data-test="assistant-history-row"]');
+      expect(button.classes().join(" ")).not.toContain("group-hover/row:pe-14!");
+    });
+
+    it("shows no time while a change is pending", () => {
+      const wrapper = setup({}, { now: NOW, pending: "delete" });
+      expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    });
   });
 
   it("names a truncated title with the title alone, never a raw date", () => {
@@ -164,8 +232,8 @@ describe("AssistantHistoryRow", () => {
     );
   });
 
-  it("ends the title before the row's controls when they show, so it never runs under them", () => {
-    const row = setup({}, { current: true });
+  it("ends the title before the row's controls when they show and no time holds the slot", () => {
+    const row = setup({}, { current: true, pending: "pin" });
     const classes = row.get('[data-test="assistant-history-row"]').classes().join(" ");
     expect(classes).toContain("md:pointer-fine:group-data-[current]/row:pe-14!");
     expect(classes).toContain("md:pointer-fine:group-hover/row:pe-14!");
@@ -236,7 +304,9 @@ describe("AssistantHistoryRow", () => {
       "assistant-history-row-rename",
       "assistant-history-row-pin",
       "assistant-history-row-share",
-      "assistant-history-row-export",
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
       "assistant-history-row-delete",
     ]);
     document.body.innerHTML = "";
@@ -247,11 +317,17 @@ describe("AssistantHistoryRow", () => {
     );
     document.body.innerHTML = "";
     expect(menuIds(await armed({ local: true }))).toEqual([
-      "assistant-history-row-export",
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
       "assistant-history-row-delete",
     ]);
     document.body.innerHTML = "";
-    expect(menuIds(await armed({}, { readonly: true }))).toEqual(["assistant-history-row-export"]);
+    expect(menuIds(await armed({}, { readonly: true }))).toEqual([
+      "assistant-history-row-download",
+      "assistant-history-row-download-markdown",
+      "assistant-history-row-download-json",
+    ]);
   });
 
   it("keeps Share in the menu, unavailable with its reason, when the role cannot share", async () => {
@@ -261,10 +337,60 @@ describe("AssistantHistoryRow", () => {
     expect(item?.textContent).toContain("Only admins can share chats");
   });
 
-  it("exports the row's chat as Markdown from its menu", async () => {
+  it("offers the chat's own menu actions, in its order, with Download › Markdown / JSON (#36)", async () => {
     const wrapper = await armed();
-    await wrapper.get('[data-test="assistant-history-row-export"]').trigger("click");
-    expect(wrapper.emitted("export")).toEqual([[historyRow().sid]]);
+    const shared = menuIds(wrapper)
+      .map((id) => id?.replace("assistant-history-row-", ""))
+      .filter((id) => !id?.startsWith("download-"));
+    expect(shared).toEqual(CHAT_ACTION_ORDER);
+    expect(wrapper.get('[data-test="assistant-history-row-download"]').text()).toContain(
+      "Download",
+    );
+    await wrapper.get('[data-test="assistant-history-row-download-markdown"]').trigger("click");
+    await wrapper.get('[data-test="assistant-history-row-download-json"]').trigger("click");
+    expect(wrapper.emitted("download")).toEqual([
+      [historyRow().sid, "markdown"],
+      [historyRow().sid, "json"],
+    ]);
+    expect(wrapper.get('[data-test="assistant-history-row-download-markdown"]').text()).toBe(
+      "Markdown",
+    );
+  });
+
+  it("names the context menu's Download items as the row menu does (#36)", async () => {
+    const wrapper = mount(AssistantHistoryRow, {
+      props: {
+        row: historyRow(),
+        current: false,
+        mode: "popover",
+        pending: null,
+        tabbable: true,
+        serverMode: true,
+        serverPins: true,
+        timezone: "UTC",
+      },
+      global: {
+        stubs: {
+          ...historyStubs,
+          OContextMenu: {
+            template:
+              '<div><slot name="trigger" /><div data-test="context-menu"><slot /></div></div>',
+          },
+          OContextMenuItem: {
+            emits: ["select"],
+            template: '<div role="menuitem" @click="$emit(\'select\')"><slot /></div>',
+          },
+        },
+      },
+      attachTo: document.body,
+    });
+    const menu = wrapper.get('[data-test="context-menu"]');
+    await menu.get('[data-test="assistant-history-row-download-markdown"]').trigger("click");
+    await menu.get('[data-test="assistant-history-row-download-json"]').trigger("click");
+    expect(wrapper.emitted("download")).toEqual([
+      [historyRow().sid, "markdown"],
+      [historyRow().sid, "json"],
+    ]);
   });
 
   it("names the browser pin when the server does not keep pins", async () => {
@@ -290,6 +416,18 @@ describe("AssistantHistoryRow", () => {
     await blank.setValue("   ");
     await blank.trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("rename")).toHaveLength(1);
+  });
+
+  it("shows a cut title's ellipsis and starts a rename from the title without it", async () => {
+    const wrapper = await armed({ title: raw("Why are there so many 5xx errors in the…") });
+    expect(
+      wrapper.get('[data-test="assistant-history-row"] [data-test="o-truncated-text"]').text(),
+    ).toBe("Why are there so many 5xx errors in the…");
+    await rename(wrapper);
+    const input = wrapper.get('[data-test="assistant-history-rename"] input');
+    expect((input.element as HTMLInputElement).value).toBe(
+      "Why are there so many 5xx errors in the",
+    );
   });
 
   it("does not pull focus back to the row when the rename field blurs", async () => {

@@ -579,7 +579,7 @@ pub async fn test(Json(req): Json<PatternTestRequest>) -> Response {
     context_path = "/api",
     operation_id = "ListBuiltInRegexPatterns",
     summary = "Get built-in regex patterns from GitHub",
-    description = "Fetches curated regex patterns from the pyWhat project on GitHub. Supports search and tag filtering. Uses frontend caching only.",
+    description = "Fetches curated regex patterns from the pyWhat project on GitHub. Supports search and tag filtering. Each node caches the library for an hour.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("search" = Option<String>, Query, description = "Search query to filter patterns by name, description, or tags"),
@@ -607,22 +607,19 @@ pub async fn get_built_in_patterns(
     Path(_org_id): Path<String>,
     Query(query): Query<BuiltInPatternsQuery>,
 ) -> Response {
-    use openobserve_builtins::github::{GitHubDataService, adapters::PyWhatAdapter};
+    use openobserve_builtins::github::{GITHUB_SERVICE, adapters::PyWhatAdapter};
 
-    // Create GitHub service
-    let github_service = GitHubDataService::new();
     let config = config::get_config();
     let source_url = &config.common.regex_patterns_source_url;
 
-    // Fetch patterns without backend caching
+    // The shared service holds the per-node cache; a new one per request re-downloads.
     let mut patterns =
-        match PyWhatAdapter::fetch_built_in_patterns(&github_service, source_url).await {
+        match PyWhatAdapter::fetch_built_in_patterns(&GITHUB_SERVICE, source_url).await {
             Ok(patterns) => patterns,
             Err(e) => {
-                log::error!("Failed to fetch built-in patterns: {}", e);
+                log::error!("Failed to fetch built-in patterns: {e}");
                 return MetaHttpResponse::internal_error(format!(
-                    "Failed to fetch built-in patterns: {}",
-                    e
+                    "Failed to fetch built-in patterns: {e}"
                 ));
             }
         };

@@ -48,7 +48,7 @@ describe("buildPanelPrompt", () => {
   it("pins the wording: type and range in the text, everything the author wrote in the Panel block", () => {
     const build = buildPanelPrompt(input());
     expect(build.text).toBe(
-      `Explain the dashboard panel in the attached Panel block (line). Time range ${RANGE_TEXT}. The block holds its title, its dashboard, 1 query and 1 applied variable. What does it show, what changed in this window, and what is the likely cause?`,
+      `Explain the dashboard panel in the attached Panel block (line). Time range ${RANGE_TEXT}. The block holds its title, its dashboard, 1 query and 1 applied variable. Run its queries over this window and over the previous window of the same length, then compare the two. What changed, and what is the likely cause?`,
     );
     expect(build.chips[0].data).toEqual({
       title: "5xx by service",
@@ -69,7 +69,14 @@ describe("buildPanelPrompt", () => {
     expect(buildPanelPrompt(input({ variables: [] })).text).not.toContain("variable");
   });
 
-  it("chips the panel as a serialised door chip and titles the thread by dashboard", () => {
+  it("asks what a panel without a query shows instead of asking to run its queries", () => {
+    const build = buildPanelPrompt(input({ queries: [{ language: "SQL", text: "  " }] }));
+    expect(build.text).not.toContain("Run its queries");
+    expect(build.text.endsWith("What does it show?")).toBe(true);
+    expectPromptRules(build);
+  });
+
+  it("chips the panel as a serialised door chip and titles the thread by panel and dashboard", () => {
     const build = buildPanelPrompt(input());
     expect(build.chips[0]).toMatchObject({
       kind: "panel",
@@ -79,7 +86,16 @@ describe("buildPanelPrompt", () => {
       provenance: "door",
       ref: { type: "panel", id: "p1" },
     });
-    expect(build.title).toBe("Dashboard · Checkout");
+    expect(build.title).toBe("5xx by service · Checkout");
+  });
+
+  it("#17506-15: gives two panels of one dashboard different titles, the dashboard alone only for an untitled panel", () => {
+    const other = buildPanelPrompt(input({ panelId: "p2", panelTitle: "Latency p95" }));
+    expect(other.title).toBe("Latency p95 · Checkout");
+    expect(buildPanelPrompt(input({ panelTitle: "  " })).title).toBe("Dashboard · Checkout");
+    expect(buildPanelPrompt(input({ dashboardTitle: undefined })).title).toBe(
+      "Panel · 5xx by service",
+    );
   });
 
   it("keeps a URL-set variable and every other planted string out of the text (S1)", () => {

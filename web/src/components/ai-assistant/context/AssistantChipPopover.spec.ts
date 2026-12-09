@@ -55,6 +55,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("AssistantChipPopover: placement (#39)", () => {
+  it("keeps the popover inside the assistant's panel, never past its edge", async () => {
+    const panel = document.createElement("div");
+    panel.setAttribute("data-assistant-root", "");
+    document.body.append(panel);
+    const anchor = document.createElement("span");
+    panel.append(anchor);
+    const wrapper = mount(AssistantChipPopover, {
+      props: { chip: ROW, open: true, anchor },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const popover = wrapper.findComponent({ name: "OPopover" });
+    expect(popover.props("collisionBoundary")).toBe(panel);
+    expect(popover.props("contentClass")).toContain("max-w-(--reka-popper-available-width)");
+  });
+});
+
 describe("AssistantChipPopover: withheld at the data level", () => {
   it("names the org's data level and where admins change it", async () => {
     const { popover } = await open({
@@ -63,6 +81,17 @@ describe("AssistantChipPopover: withheld at the data level", () => {
     expect(popover()?.querySelector('[data-test="assistant-chip-withheld"]')?.textContent).toBe(
       "Not sent at this data level (Schema and aggregates).",
     );
+  });
+
+  it("says it through one small info glyph, not a line of its own", async () => {
+    const { popover } = await open({
+      chip: { ...ROW, sent: "not_read", withheldAt: "aggregates" },
+    });
+    const withheld = popover()!.querySelector<HTMLElement>(
+      '[data-test="assistant-chip-withheld"]',
+    )!;
+    expect(withheld.closest("header")).not.toBeNull();
+    expect(withheld.getAttribute("tabindex")).toBe("0");
   });
 
   it("says nothing of it on a chip that is sent", async () => {
@@ -178,7 +207,7 @@ describe("AssistantChipPopover", () => {
     expect(wrapper.emitted("trim")).toEqual([[true]]);
   });
 
-  it("removes the chip, or all rows of a multi-row chip with a per-row remove (CT-03 AC 7)", async () => {
+  it("removes the chip with one Remove, and each row with its own (CT-03 AC 7)", async () => {
     const { wrapper, popover } = await open({
       chip: {
         ...ROW,
@@ -189,7 +218,7 @@ describe("AssistantChipPopover", () => {
     expect(popover()!.querySelectorAll('[data-test="assistant-chip-remove-row"]')).toHaveLength(2);
     expect(
       popover()!.querySelector('[data-test="assistant-chip-remove"]')?.textContent?.trim(),
-    ).toBe("Remove all");
+    ).toBe("Remove");
     popover()!.querySelectorAll<HTMLElement>('[data-test="assistant-chip-remove-row"]')[1].click();
     popover()!.querySelector<HTMLElement>('[data-test="assistant-chip-remove"]')!.click();
     expect(wrapper.emitted("remove-row")).toEqual([[1]]);

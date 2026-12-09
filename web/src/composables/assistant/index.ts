@@ -57,7 +57,6 @@ export { LOCAL_CAP } from "./historyDb";
 export { useChatExport } from "./useChatExport";
 export { handoffSummary, type HandoffSummary } from "./handoffSummary";
 export {
-  HOLD_MS,
   assistantFocusCard,
   assistantGoToAnswer,
   historyTargetAbove,
@@ -112,9 +111,11 @@ export {
   MAIN_MIN_REM,
   MAX_IMAGES,
   MAX_CHIP_BYTES,
+  MAX_PROMPT_CHARS,
   NAV_RAIL_REM,
   SIDEBAR_MIN_REM,
   UNDO_WINDOW_MS,
+  headerLightOf,
   isRunning,
   openWindowsOf,
   sessionView,
@@ -145,6 +146,8 @@ export {
 export type { DropTarget, PageArea, ResizeEdge, WindowRect } from "./windows";
 export {
   readRecall,
+  readRecentMentions,
+  pushRecentMention,
   readHints,
   readSidebar,
   markHintSeen,
@@ -152,6 +155,8 @@ export {
   writeHome,
   readVoiceOptIn,
   writeVoiceOptIn,
+  readApprovalDetailsOpen,
+  writeApprovalDetailsOpen,
   watchPrefs,
   isLauncherDismissed,
   launcherDismissalVersion,
@@ -209,11 +214,13 @@ export {
   approvalHeading,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetRoute,
   entityKeyOf,
   assistantApprovals,
   useAssistantApprovals,
 } from "./useAssistantApprovals";
-export { isMeteredCredit, orgDisplayName } from "./consent";
+export { isMeteredCredit } from "./consent";
+export { orgDisplayName } from "./chatHelpers";
 export {
   assistantKeydownAt,
   noteAssistantKeydown,

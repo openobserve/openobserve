@@ -448,6 +448,7 @@ const hasCellActionsContent = computed(() => {
       column: props.cell.column.columnDef,
       value: rawValue.value,
       active: true,
+      close: closeCellActions,
     }),
   );
 });
@@ -491,21 +492,17 @@ function placeCellActionsNow() {
   const cellRect = cellEl.value?.getBoundingClientRect();
   if (!bar || !cellRect) return;
   cellActionsBeside.value = focusToolbarOn.value && openedByKeyboard;
-  if (cellActionsBeside.value) {
-    cellActionsY.value = cellRect.top + cellRect.height / 2;
-    // A wide cell holds the bar at its own end, so the next cell's value stays readable.
-    const inside = cellRect.width >= bar.width * 2;
-    const x =
-      !inside && cellRect.right + bar.width <= window.innerWidth
-        ? cellRect.right
-        : cellRect.right - bar.width;
-    cellActionsX.value = Math.min(Math.max(x, 0), Math.max(window.innerWidth - bar.width, 0));
-    return;
-  }
+  if (cellActionsBeside.value) return placeCellActionsBeside(bar, cellRect);
   // The sticky header, not the window edge, is the ceiling: flip below rather than cover it.
   const headerBottom =
     cellEl.value?.closest("table")?.querySelector("thead")?.getBoundingClientRect().bottom ?? 0;
-  cellActionsBelow.value = cellRect.top - bar.height < Math.max(headerBottom, 0);
+  const noRoomAbove = cellRect.top - bar.height < Math.max(headerBottom, 0);
+  if (noRoomAbove && cellActionsCtx?.inRow.value) {
+    cellActionsBeside.value = true;
+    cellActionsBelow.value = false;
+    return placeCellActionsBeside(bar, cellRect);
+  }
+  cellActionsBelow.value = noRoomAbove;
   cellActionsY.value = cellActionsBelow.value ? cellRect.bottom : cellRect.top;
   const half = bar.width / 2;
   cellActionsX.value = Math.min(
@@ -517,6 +514,23 @@ function placeCellActionsNow() {
     Math.max(cellActionsPointerX.value - (cellActionsX.value - half), 10),
     Math.max(bar.width - 10, 10),
   );
+}
+
+function placeCellActionsBeside(bar: DOMRect, cellRect: DOMRect) {
+  cellActionsY.value = cellRect.top + cellRect.height / 2;
+  // A wide cell holds the bar at its own end, so the next cell's value stays readable.
+  const inside = cellRect.width >= bar.width * 2;
+  const x =
+    !inside && cellRect.right + bar.width <= window.innerWidth
+      ? cellRect.right
+      : cellRect.right - bar.width;
+  cellActionsX.value = Math.min(Math.max(x, 0), Math.max(window.innerWidth - bar.width, 0));
+}
+
+// The slot's `close`: an action that takes the user elsewhere drops the toolbar, like Escape does.
+function closeCellActions() {
+  if (focusToolbarOn.value && focusWithin(document.activeElement)) focusCell(false);
+  cellActionsCtx?.setActiveCell(null);
 }
 
 onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true));
@@ -874,6 +888,7 @@ function leaveTable(event: KeyboardEvent): void {
         :value="rawValue"
         :active="false"
         :menu="true"
+        :close="closeCellActions"
       />
     </div>
 
@@ -910,6 +925,7 @@ function leaveTable(event: KeyboardEvent): void {
               :column="cell.column.columnDef"
               :value="rawValue"
               :active="isCellActionActive"
+              :close="closeCellActions"
             />
           </div>
           <!-- The bar sits clear of the hovered row, so this arrow is the only thing

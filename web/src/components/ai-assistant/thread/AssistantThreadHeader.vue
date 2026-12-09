@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="toolbar"
         role="heading"
-        :aria-level="1"
+        :aria-level="titleLevel"
         :aria-labelledby="headingTitleId"
         class="min-w-0 flex-1"
         data-test="assistant-thread-heading"
@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions || hasExtra"
+        v-if="!toolbar || chatActions || hasExtra || !actionsOnly"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -160,8 +160,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-state="mark.signal"
                   data-test="assistant-title-mark"
                 >
-                  <AssistantStatusDot :state="mark.signal" />
-                  <span>{{ mark.count }}</span>
+                  <AssistantStatusDot
+                    :state="mark.signal"
+                    :count="mark.signal === 'attention' ? mark.count : undefined"
+                  />
+                  <span v-if="mark.signal !== 'attention'">{{ mark.count }}</span>
                 </span>
                 <OSpinner v-if="renamePending" size="xs" />
               </OButton>
@@ -169,87 +172,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantTitleMenu
               :sid="sid"
               :new-chat="newInMenu && !readonly && !windowsFull"
-              :actions-only="toolbar || (placement === 'full' && chatActions)"
+              :actions-only="actionsOnly"
               @new="askNew"
               @open="openChat"
               @all="openChats"
             >
-              <template v-if="chatActions || foldedLayout || hasExtra" #default>
-                <template v-if="chatActions">
-                  <div
-                    class="flex min-w-0 flex-col gap-1 px-3 py-1.5"
-                    data-test="assistant-title-menu-header"
-                  >
-                    <OText as="span" variant="meta">{{ t("assistant.thread.thisChat") }}</OText>
-                    <OTag
-                      v-if="(narrow || toolbar) && saveTag"
-                      type="assistantSave"
-                      :value="saveTag"
-                      size="xs"
-                      class="self-start"
-                    />
-                  </div>
-                  <slot name="menu-share" />
-                  <ODropdownItem
-                    :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
-                    data-test="assistant-thread-menu-pin"
-                    @select="togglePin"
-                  >
-                    {{ pinned ? t("assistant.thread.unpin") : t("assistant.thread.pin") }}
-                  </ODropdownItem>
-                  <ODropdownSub :text-value="t('assistant.thread.download')">
-                    <template #icon-left
-                      ><OIcon :name="assistantGlyph.download" size="sm"
-                    /></template>
-                    <template #trigger>{{ t("assistant.thread.download") }}</template>
-                    <ODropdownItem
-                      data-test="assistant-thread-menu-download-markdown"
-                      @select="download('markdown')"
-                    >
-                      {{ t("assistant.thread.downloadMarkdown") }}
-                    </ODropdownItem>
-                    <ODropdownItem
-                      data-test="assistant-thread-menu-download-json"
-                      @select="download('json')"
-                    >
-                      {{ t("assistant.thread.downloadJson") }}
-                    </ODropdownItem>
-                  </ODropdownSub>
-                  <ODropdownItem
-                    :icon-left="assistantGlyph.codingAgent"
-                    :disabled="running"
-                    :description="running ? t('assistant.thread.copyForAgentBusy') : null"
-                    data-test="assistant-thread-menu-copy-for-agent"
-                    @select="handoffOpen = true"
-                  >
-                    {{ t("assistant.thread.copyForAgent") }}
-                  </ODropdownItem>
-                </template>
-                <slot v-if="foldedLayout && layoutDirect" name="menu-layout" />
-                <ODropdownSub v-else-if="foldedLayout" :text-value="t('assistant.shell.openAs')">
-                  <template #icon-left
-                    ><OIcon :name="assistantGlyph.fullPage" size="sm"
-                  /></template>
-                  <template #trigger>
-                    <span data-test="assistant-title-menu-layout">{{
-                      t("assistant.shell.openAs")
-                    }}</span>
+              <template v-if="!moreSplit && (chatActions || foldedLayout || hasExtra)" #default>
+                <AssistantThreadMenuItems v-bind="menuItems" v-on="menuItemEvents">
+                  <template #menu-share><slot name="menu-share" /></template>
+                  <template #menu-layout><slot name="menu-layout" /></template>
+                  <template #menu-extra="{ afterClose }">
+                    <slot name="menu-extra" :after-close="afterClose" />
                   </template>
-                  <slot name="menu-layout" />
-                </ODropdownSub>
-                <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
-                <slot name="menu-extra" :after-close="afterMenuClose" />
-                <template v-if="chatActions">
-                  <ODropdownSeparator />
-                  <ODropdownItem
-                    variant="destructive"
-                    :icon-left="assistantGlyph.remove"
-                    data-test="assistant-thread-menu-delete"
-                    @select="deleteOpen = true"
-                  >
-                    {{ t("assistant.thread.delete") }}
-                  </ODropdownItem>
-                </template>
+                </AssistantThreadMenuItems>
               </template>
             </AssistantTitleMenu>
           </ODropdown>
@@ -275,6 +210,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="assistant-thread-new"
           @click="askNew"
         />
+        <ODropdown
+          v-if="moreSplit && (chatActions || foldedLayout || hasExtra)"
+          v-model:open="moreOpen"
+          side="bottom"
+          align="end"
+          privacy="mask"
+          :content-class="menuWidth"
+          @close-auto-focus="runAfterClose"
+        >
+          <template #trigger>
+            <AssistantIconButton
+              ref="moreButton"
+              :label="t('assistant.thread.toolbar.more')"
+              :icon="assistantGlyph.more"
+              :disabled="renamePending"
+              aria-haspopup="menu"
+              data-test="assistant-thread-more"
+            />
+          </template>
+          <AssistantThreadMenuItems v-bind="menuItems" v-on="menuItemEvents">
+            <template #menu-share><slot name="menu-share" /></template>
+            <template #menu-layout><slot name="menu-layout" /></template>
+            <template #menu-extra="{ afterClose }">
+              <slot name="menu-extra" :after-close="afterClose" />
+            </template>
+          </AssistantThreadMenuItems>
+        </ODropdown>
         <slot name="container-actions" :narrow="narrow" />
       </div>
     </template>
@@ -285,7 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :org="org"
       :sid="sid"
       :turn-id="lastTurnId"
-      @update:open="(open) => (handoffOpen = open)"
+      @update:open="setHandoffOpen"
     />
     <AssistantHistoryConfirm
       v-if="sid"
@@ -361,6 +323,11 @@ import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatus
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantHistoryConfirm from "@/components/ai-assistant/history/AssistantHistoryConfirm.vue";
+import {
+  chatMenuActions,
+  type ChatActionId,
+  type DownloadFormat,
+} from "@/components/ai-assistant/history/chatActions";
 import { trayState } from "@/components/ai-assistant/shell/threadsBar";
 import {
   historyTargetAbove,
@@ -378,13 +345,10 @@ import {
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OText from "@/lib/core/Typography/OText.vue";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
-import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { footerOf } from "@/composables/assistant/pure";
@@ -393,6 +357,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import AssistantHandoffDialog from "./AssistantHandoffDialog.vue";
 import AssistantTitleEdit from "./AssistantTitleEdit.vue";
+import AssistantThreadMenuItems from "./AssistantThreadMenuItems.vue";
 import AssistantTitleMenu from "./AssistantTitleMenu.vue";
 
 const props = defineProps<AssistantThreadHeaderProps>();
@@ -414,12 +379,16 @@ const runs = useAssistantRuns();
 const capability = useAssistantCapability();
 const exporter = useChatExport();
 const host = inject(assistantThreadHostKey, null);
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const titleLevel = computed(() => (pageHeadingOwned?.value ? 2 : 1));
 const vuex = useStore();
 const root = ref<HTMLElement | null>(null);
 const heading = ref<ComponentPublicInstance | null>(null);
+const moreButton = ref<ComponentPublicInstance | null>(null);
 const titleEdit = ref<InstanceType<typeof AssistantTitleEdit> | null>(null);
 const backButton = ref<InstanceType<typeof AssistantIconButton> | null>(null);
 const menuOpen = ref(false);
+const moreOpen = ref(false);
 const deleteOpen = ref(false);
 const handoffOpen = ref(false);
 const widthRem = ref(Number.POSITIVE_INFINITY);
@@ -481,8 +450,12 @@ const newReady = computed(
 const newBlockedReason = computed<I18nText>(() =>
   windowsFull.value ? t("assistant.thread.windowsFull") : t("assistant.thread.alreadyNew"),
 );
-const { mdUp } = useBreakpoint();
+const { mdUp, lgUp } = useBreakpoint();
 const phoneFull = computed(() => props.placement === "full" && !mdUp.value);
+// The full view's rail lists the chats only from lg up; below it this menu is the way to them.
+const actionsOnly = computed(
+  () => lgUp.value && (props.toolbar || (props.placement === "full" && chatActions.value)),
+);
 // The Full page on a phone keeps the bar's room for the title; a window offers New chat in both places.
 const newInMenu = computed(
   () => !props.toolbar && (props.placement === "window" || phoneFull.value),
@@ -505,6 +478,40 @@ const foldedLayout = computed(
     !!slots["menu-layout"],
 );
 const hasExtra = computed(() => !!slots["menu-extra"]);
+// Side, window and sheet keep the title menu for switching chats; the chat's actions get their own More.
+const moreSplit = computed(() => !props.toolbar && props.placement !== "full");
+// The chat list's row menu builds from the same list; the share item is the container's own slot.
+const menuActions = computed(() =>
+  chatActions.value
+    ? chatMenuActions(
+        {
+          editable: true,
+          deletable: true,
+          pinned: pinned.value,
+          localPins: !history.serverPins.value,
+          shareable: !!slots["menu-share"],
+        },
+        t,
+      )
+    : [],
+);
+const menuItems = computed(() => ({
+  chatActions: chatActions.value,
+  actions: menuActions.value,
+  running: running.value,
+  saveTag: saveTag.value,
+  saveTagShown: narrow.value || !!props.toolbar,
+  foldedLayout: foldedLayout.value,
+  layoutDirect: props.layoutDirect,
+  hasExtra: hasExtra.value,
+  afterClose: afterMenuClose,
+}));
+const menuItemEvents = {
+  copyForAgent: () => afterMenuClose(() => (handoffOpen.value = true)),
+  action: (id: ChatActionId) => runAction(id),
+  download: (format: DownloadFormat) => download(format),
+  remove: () => (deleteOpen.value = true),
+};
 const menuWidth = computed(() => {
   if (narrow.value) return "w-70 max-w-[calc(100vw-1rem)]";
   return props.placement === "window" ? "w-75" : "w-80";
@@ -529,9 +536,17 @@ const mark = computed(() => {
 const titleName = computed(() => {
   const title = raw(String(titleText.value));
   const count = mark.value?.count ?? 0;
-  if (!mark.value) return t("assistant.thread.titleName", { title });
-  return mark.value.signal === "attention"
-    ? t("assistant.thread.titleNameNeeds", { title, count }, count)
+  const chatsOnly = moreSplit.value;
+  if (!mark.value)
+    return chatsOnly
+      ? t("assistant.thread.titleChats", { title })
+      : t("assistant.thread.titleName", { title });
+  if (mark.value.signal === "attention")
+    return chatsOnly
+      ? t("assistant.thread.titleChatsNeeds", { title, count }, count)
+      : t("assistant.thread.titleNameNeeds", { title, count }, count);
+  return chatsOnly
+    ? t("assistant.thread.titleChatsAnswering", { title, count }, count)
     : t("assistant.thread.titleNameAnswering", { title, count }, count);
 });
 const titleTooltip = computed<I18nText>(() => {
@@ -605,8 +620,20 @@ function togglePin(): void {
   if (props.sid) void history.pin(props.sid, !pinned.value);
 }
 
-function download(format: "markdown" | "json"): void {
+// Rename waits for the menu to close, or its focus return would pull focus out of the title field.
+function runAction(id: ChatActionId): void {
+  if (id === "rename") afterMenuClose(startRename);
+  else if (id === "pin") togglePin();
+}
+
+function download(format: DownloadFormat): void {
   if (props.sid && !downloading.value) void exporter.exportChat(props.sid, format);
+}
+
+// The dialog opens after the menu has let go of focus, so on closing it focus goes back to the menu's button.
+function setHandoffOpen(open: boolean): void {
+  handoffOpen.value = open;
+  if (!open) void nextTick(focusActions);
 }
 
 // The full view's rail is the list there; All chats moves focus to it instead of opening a second one.
@@ -615,12 +642,19 @@ function openChats(): void {
     runHistoryTarget();
     return;
   }
+  // The list unmounts the title menu before the menu reports its close, which would reopen it on return.
+  menuOpen.value = false;
   host?.chats?.set(true);
 }
 
 function closeChats(): void {
   host?.chats?.set(false);
   void nextTick(focusChats);
+}
+
+/** Where a surface opened from the chat's actions returns focus: More when it holds them, else the title. */
+function focusActions(): void {
+  ((moreButton.value ?? heading.value)?.$el as HTMLElement | undefined)?.focus();
 }
 
 /** All chats opens from the title menu, so focus goes back to its trigger. */
@@ -651,6 +685,11 @@ function askNew(): void {
   history.announceText(t("assistant.thread.newAnnounce"));
   trackAssistant("ai_thread_action", { action: "new", had_running: !!previous });
   if (answeringSid) keepsAnswering(answeringSid, title);
+}
+
+// The `assistantNewChat` chord obeys the same guards as the New button.
+function newFromChord(): void {
+  if (newShown.value && newReady.value) askNew();
 }
 
 function keepsAnswering(sid: Sid, title: string): void {
@@ -696,6 +735,7 @@ onMounted(() => {
     el: () => root.value,
     priority: HEADER_PRIORITY,
     run: toggleHistory,
+    newChat: newFromChord,
   });
   measure();
   const bar = barEl();
@@ -708,5 +748,13 @@ onBeforeUnmount(() => {
   sizes?.disconnect();
 });
 
-defineExpose({ toggleHistory, startRename, askNew, focusChats, focusBack, openChats });
+defineExpose({
+  toggleHistory,
+  startRename,
+  askNew,
+  focusChats,
+  focusActions,
+  focusBack,
+  openChats,
+});
 </script>

@@ -24,7 +24,8 @@ import incidents from "@/services/incidents";
 import { queryClient } from "@/composables/query/queryClient";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { incidentUnfold } from "@/utils/incidents/incidentUnfold";
+import { incidentTime, incidentUnfold } from "@/utils/incidents/incidentUnfold";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { IncidentAlertSummary } from "@/utils/incidents/incidentUnfold";
 import type { IncidentAlertListRow } from "@/utils/incidents/incidentAlertPanel";
 import IncidentAlertPanel from "./IncidentAlertPanel.vue";
@@ -527,5 +528,43 @@ describe("IncidentAlertPanel", () => {
     expect(Number(url.searchParams.get("from"))).toBe(FIRST - 15 * MIN);
     expect(Number(url.searchParams.get("to"))).toBe(FIRST);
     expect(b64DecodeUnicode(url.searchParams.get("query")!)).toBe('SELECT * FROM "vpc_flow"');
+  });
+
+  it("links a logs alert to Drill down comparing its lookback with the five before it", async () => {
+    const metrics = await mountPanel();
+    expect(metrics.find('[data-test="incident-alert-panel-what-changed"]').exists()).toBe(false);
+    metrics.unmount();
+    queryClient.clear();
+
+    const logsRow = row({
+      stream_type: "logs",
+      stream_name: "vpc_flow",
+      condition: { type: "sql", sql: 'SELECT * FROM "vpc_flow"' },
+      trigger_condition: { period: 15, frequency: 15, operator: ">=", threshold: 1 },
+    });
+    getDetail.mockResolvedValue({
+      data: { ...definition, ...logsRow, query_condition: logsRow.condition },
+    });
+    const logs = await mountPanel({
+      row: logsRow,
+      summary: summary({ count: 1, times: ["15:35"] }),
+    });
+    const link = logs.get('[data-test="incident-alert-panel-what-changed"]');
+    expect(link.text()).toContain("What changed");
+    const url = new URL(link.attributes("href")!, "http://x");
+    expect(url.pathname).toBe("/logs");
+    expect(url.searchParams.get("logs_visualize_toggle")).toBe("drilldown");
+    expect(url.searchParams.get("stream")).toBe("vpc_flow");
+    expect(url.searchParams.get("stream_type")).toBe("logs");
+    expect(Number(url.searchParams.get("from"))).toBe(FIRST - 6 * 15 * MIN);
+    expect(Number(url.searchParams.get("to"))).toBe(FIRST);
+    expect(url.searchParams.get("drilldown_sel")).toBe(`${FIRST - 15 * MIN}-${FIRST}`);
+    expect(url.searchParams.get("quick_mode")).toBe("false");
+    expect(url.searchParams.has("query")).toBe(false);
+    expect(url.searchParams.has("sql_mode")).toBe(false);
+    const when = (us: number) => incidentTime("UTC", us);
+    expect(link.findComponent(OTooltip).props("content")).toBe(
+      `Alert window ${when(FIRST - 15 * MIN)} to ${when(FIRST)} compared with ${when(FIRST - 6 * 15 * MIN)} to ${when(FIRST - 15 * MIN)}`,
+    );
   });
 });

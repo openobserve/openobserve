@@ -33,6 +33,7 @@ import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import linuxCard from "./content/linux";
 import postgresCard from "./content/postgres";
+import vmwareCard from "./content/vmware";
 import kubernetesCard from "./content/kubernetes";
 import otlpTracesCard from "./content/otlpTraces";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -1520,5 +1521,43 @@ describe("SetupCardRenderer — steps host", () => {
       "See which workloads talk to each other: eBPF network flows",
       "Check Your Data",
     ]);
+  });
+});
+
+describe("SetupCardRenderer — requireAll gating (VMware install step)", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(() => {
+    if (wrapper) wrapper.unmount();
+  });
+
+  const VMWARE_SUBS = { ...SUBS, token: "acme-ingest-token-0001" };
+  const step = () => wrapper.find('[data-test="ai-step-installer"]');
+  const type = (id: string, v: string) =>
+    wrapper.find(`[data-test="ai-input-${id}"]`).find("input").setValue(v);
+  const warning = () => wrapper.find('[data-test="ai-variant-require-installer"]');
+
+  it("blocks the command until both the vCenter address and the username are filled", async () => {
+    wrapper = mount(SetupCardRenderer, {
+      props: { content: vmwareCard(VMWARE_SUBS, gt), subs: VMWARE_SUBS },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+    const blocked = () => !step().findComponent(OCodeBlock).exists() && warning().exists();
+
+    expect(blocked()).toBe(true);
+    expect(warning().text()).toContain("vCenter address and the username");
+
+    await type("vcenter", "https://vc.example.com");
+    expect(blocked()).toBe(true);
+
+    await type("vcenter", "");
+    await type("username", "ro@vsphere.local");
+    expect(blocked()).toBe(true);
+
+    await type("vcenter", "https://vc.example.com");
+    expect(warning().exists()).toBe(false);
+    const code = step().findComponent(OCodeBlock).props("code");
+    expect(code).toContain("--vcenter 'https://vc.example.com' --username 'ro@vsphere.local'");
   });
 });

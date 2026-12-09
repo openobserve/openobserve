@@ -136,6 +136,11 @@ export interface ComposerState {
   replyApprovalId?: string;
   /** The draft set aside while Reply mode holds the box; it comes back when Reply ends. */
   replyStash?: string;
+  /** Edit and resend holds the box: the 1-based user message it edits, and the draft set aside until it ends. */
+  editing?: {
+    from: number;
+    draft: Pick<ComposerSnapshot, "text" | "chips" | "images" | "homeStarter" | "queuedParts">;
+  };
   /** One send per id, so an IME Enter cannot send twice. */
   sendId: string;
   /** The text came from a Home starter; cleared when it is replaced or emptied (PO A26). */
@@ -346,9 +351,14 @@ export type OpenAssistantResult =
   | { ok: true; sid: Sid; container: Container; staged: number; sent: boolean; queued: boolean }
   | {
       ok: false;
-      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened. */
+      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened; `page_left`: an Ask's page was left. */
       reason:
-        GateCode | "turn_running_no_autosend" | "approval_pending" | "org_changed" | "home_ask";
+        | GateCode
+        | "turn_running_no_autosend"
+        | "approval_pending"
+        | "org_changed"
+        | "home_ask"
+        | "page_left";
     };
 
 export type ApprovalKind =
@@ -369,6 +379,8 @@ export interface ApprovalTarget {
   type: string;
   id?: string;
   name: string;
+  sourceFolder?: { id: string; name?: string };
+  destinationFolder?: { id: string; name?: string };
   /** In-app route. */
   link?: string;
   /** A multi-target card's own change for this target, redacted and bounded. */
@@ -381,6 +393,8 @@ export interface ApprovalTarget {
 export interface PendingApproval {
   /** `call_id` or batch id from the server; the key for resolve and withdraw. */
   id: string;
+  /** The tool call the card stands for, when it differs from `id`; the stored row may be keyed by it. */
+  callId?: string;
   /** Originating session; `/confirm` is always posted here (constraint 6). */
   sessionId: string;
   turnId: string;
@@ -431,7 +445,7 @@ export interface ApprovalResultItem {
   type: string;
   name: string;
   status: "done" | "failed" | "skipped";
-  /** An HTTP status for a failed item; an `ApprovalSkipCode` for a skipped one. */
+  /** An HTTP status or approval refusal for a failed item; an `ApprovalSkipCode` for a skipped one. */
   code?: string;
   message?: string;
   link?: string;
@@ -484,6 +498,7 @@ export interface ApprovalOutcome {
   by?: string;
   /** Why a decision came to nothing, in the server's words from `detail`. */
   reason?: string;
+  skipCode?: ApprovalSkipCode;
   /** The server refused or failed to store the grant an approve asked for. */
   grant?: { stored: false; reason?: string };
 }
@@ -548,6 +563,8 @@ export interface HistoryRow {
   pendingApproval: boolean;
   /** How the server says the last turn ended; survives a reload, unlike the tab's session. */
   lastTurnEnd?: "done" | "stopped" | "failed" | null;
+  /** Ms the last turn ended, when the list payload says; the row's time falls back to `updatedAt`. */
+  lastTurnEndedAt?: number | null;
   share: ShareSummary | null;
   local: boolean;
   ephemeral: boolean;
@@ -597,6 +614,8 @@ export interface AssistantCapability {
   canShare: Tri;
   canShareRead: Tri;
   persistence: boolean;
+  /** Deployment-wide chat sharing (`ai_chat_sharing_enabled`); independent of history. */
+  sharing: boolean;
   publicLinks: boolean;
   publicMaxExpiryDays: number;
   retentionDays?: number;
@@ -676,7 +695,11 @@ export type AssistantErrorCode =
   | "agent_disabled"
   | "agent_not_permitted"
   | "agent_unreachable"
-  | "handoff_failed";
+  | "handoff_failed"
+  | "prompt_too_large"
+  | "resume_refused"
+  | "service_account"
+  | "caller_invalid";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -706,8 +729,6 @@ export interface AssistantError {
   /** A run-limit 429's own cap and count; the copy never assumes 3. */
   limit?: number;
   active?: number;
-  /** The member's own approval cards that hold run-limit slots while undecided. */
-  waitingApprovals?: number;
   action: AssistantErrorAction;
   httpStatus?: number;
   /** Raw server text, shown in Details only. */
@@ -830,7 +851,18 @@ export type AssistantHint =
       expiresAt?: number;
       at: number;
     }
-  | { v: 1; type: "approval_resolved"; sid: string; callId?: string; approved: boolean; at: number }
+  | {
+      v: 1;
+      type: "approval_resolved";
+      sid: string;
+      callId?: string;
+      approved: boolean;
+      /** How an approve ended; absent from decision-only hints. */
+      outcome?: "approved" | "partial" | "failed" | "skipped";
+      items?: { key: string; status: ApprovalResultItem["status"] }[];
+      detail?: string;
+      at: number;
+    }
   /** Stop from a tab waiting on another tab's card: the holder declines it and stops the turn. */
   | { v: 1; type: "approval_stop"; sid: string; at: number }
   | { v: 1; type: "signed_out"; at: number }
@@ -1088,6 +1120,8 @@ export interface SendRequest {
   agent?: AgentId;
   /** Stored on the turn as `handoff_from`. */
   handoffFrom?: AgentId;
+  /** A door's title, which names a new chat on the server instead of its first prompt. */
+  title?: string;
 }
 
 /** One B-09 attachment (`00` §6.3). */

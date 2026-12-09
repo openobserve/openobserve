@@ -56,6 +56,8 @@ message SearchRequest {
 message SearchResponse {
     string             trace_id = 1;
     bytes              response = 2;
+    // set when the result was written to storage and `response` is empty
+    optional string result_path = 3;
 }
 
 message SearchPartitionRequest {
@@ -99,7 +101,8 @@ message SearchQuery {
     reserved "query_type";
     bool          uses_zo_fn = 12;
     string          query_fn = 13;
-    bool            skip_wal = 14;
+    reserved 14;  // was skip_wal (never read; see feature_query_skip_wal)
+    reserved "skip_wal";
     reserved 15;  // was action_id (action scripts, removed)
     int64 histogram_interval = 16;
     optional string timezone = 17;

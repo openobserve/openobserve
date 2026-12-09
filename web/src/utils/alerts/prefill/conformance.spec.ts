@@ -100,8 +100,8 @@ const ADAPTERS: AdapterCase[] = [
       buildPrefillFromLogs({
         streamNames: ["k8s_logs"],
         streamType: "logs",
-        sqlMode: true,
-        rawQuery: 'SELECT * FROM "k8s_logs" WHERE code = 200',
+        sqlMode: false,
+        rawQuery: "code = 200",
         resolvedSql: 'SELECT * FROM "k8s_logs" WHERE code = 200',
         datetime: { type: "relative", relativeTimePeriod: "15m" },
       }),

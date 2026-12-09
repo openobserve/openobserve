@@ -56,6 +56,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod llm_evaluations;
 pub mod logs;
+pub mod mcp_oauth;
 pub mod metrics;
 #[cfg(feature = "enterprise")]
 pub mod ofga;
@@ -86,7 +87,9 @@ pub mod service;
 pub mod service_identity;
 pub mod session;
 pub mod short_url;
+pub mod sign_in_methods;
 pub mod slo;
+pub mod sso_mail;
 #[cfg(test)]
 mod ssrf_test_support;
 pub mod status_pages;
@@ -94,6 +97,7 @@ pub mod stream;
 pub mod stream_utils;
 pub mod synthetics;
 pub mod system_settings;
+pub mod telemetry_advisor;
 pub mod traces;
 #[cfg(feature = "cloud")]
 pub mod trial_quota;

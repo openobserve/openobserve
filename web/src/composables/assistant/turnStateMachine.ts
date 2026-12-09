@@ -386,6 +386,7 @@ export function outcomeRecordOf(
       kind: "stopped",
       steps: terminal.steps,
       at: ids.at,
+      ...(terminal.elsewhere && { elsewhere: true }),
       ...(ids.cancelUnconfirmed && { cancelUnconfirmed: true }),
       ...(ids.turnId && { turnId: ids.turnId }),
     };
@@ -476,10 +477,6 @@ export function errorTitle(
   if (copy.t && error.handoffFrom)
     params.fromAgent = agentName(agentIdOf(error.handoffFrom) ?? DEFAULT_AGENT, copy.t);
   if (error.limit !== undefined) params.n = error.limit;
-  if (error.code === "run_limit_member" && error.waitingApprovals) {
-    params.n = error.waitingApprovals;
-    return { key: "assistant.error.run_limit_member.titleWaiting", params };
-  }
   // A `retry_after` countdown is on the button, so the title gives no estimate of its own.
   if (error.code === "rate_limited" && error.retryAfterMs)
     return { key: "assistant.error.rate_limited.titleTimed", params };
@@ -630,16 +627,21 @@ function onFrame(turn: TurnState, frame: AssistantFrame, ctx: TurnReducerCtx): S
     case "complete":
       return onComplete(frame, ctx);
     case "cancelled":
-      // B-02 names who stopped it: a sign-out elsewhere reads as that, anything else as another tab or the server.
-      return end(
-        failure(frame.by === "signed_out" ? "signed_out" : "cancelled_elsewhere", "post_admission"),
-        ctx,
-      );
+      return onCancelledElsewhere(frame.by, ctx);
     default:
       return QUIET_FRAMES.has(frame.type) && turn.state === "connecting"
         ? step({ state: "responding.thinking" })
         : same(turn);
   }
+}
+
+// B-02 names who stopped it: only the user's Stop in another tab or login is a stop. A rebuilt terminal
+// frame names no one, and also ends a deleted chat's turn, so it stays a failure.
+function onCancelledElsewhere(by: string | undefined, ctx: TurnReducerCtx): Step {
+  if (by === "signed_out") return end(failure("signed_out", "post_admission"), ctx);
+  if (by !== "user") return end(failure("cancelled_elsewhere", "post_admission"), ctx);
+  const steps = ctx.steps ?? 0;
+  return end({ state: "stopped", steps, partial: ctx.partial ?? false, elsewhere: true }, ctx);
 }
 
 function onFrameAfterComplete(turn: TurnState, frame: AssistantFrame): Step {
@@ -772,6 +774,7 @@ function endedEffect(terminal: TurnTerminal): TurnEffect {
 
 function terminalAnnouncement(terminal: TurnTerminal, ctx: TurnReducerCtx): TurnEffect {
   if (terminal.state === "stopped") {
+    if (terminal.elsewhere) return { kind: "announce", key: "assistant.turn.stoppedElsewhere" };
     if (terminal.steps === 0 || !terminal.partial)
       return { kind: "announce", key: "assistant.turn.stopped" };
     const params = { n: terminal.steps };
@@ -882,8 +885,10 @@ export function elapsedText(ms: number, t: TranslateFn): I18nText {
   return t("assistant.turn.elapsedMinutes", { m: Math.floor(total / 60), s: total % 60 });
 }
 
-function mutationVerb(tool: string): "create" | "update" | "delete" | null {
+function mutationVerb(tool: string): "create" | "update" | "delete" | "deleteRequest" | null {
   const name = tool.replace(/^o2_/, "");
+  // `o2_delete` only queues the target for approval at turn end; named deletes run it.
+  if (/^delete$/i.test(name)) return "deleteRequest";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";

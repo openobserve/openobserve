@@ -134,6 +134,20 @@ describe("AssistantWalkthroughPane", () => {
     await flushPromises();
   };
 
+  it("lists the text that led into a step just above that step", () => {
+    const [first, ...rest] = blocks;
+    const { wrapper } = mountPane([
+      { type: "text", text: "Let me list **streams**." },
+      first,
+      ...rest,
+    ]);
+    const lead = wrapper.get(`[data-test="assistant-walkthrough-step-${first.call_id}"]`);
+    expect(lead.get('[data-test="assistant-walkthrough-narration"]').text()).toBe(
+      "Let me list streams.",
+    );
+    expect(wrapper.findAll('[data-test="assistant-walkthrough-narration"]')).toHaveLength(1);
+  });
+
   it("numbers every step in the order the trail has, with the running one last", () => {
     const { wrapper } = mountPane(blocks);
     const rows = wrapper.findAll('[data-test^="assistant-walkthrough-step-"]');
@@ -317,6 +331,18 @@ describe("AssistantWalkthroughPane", () => {
     expect(card).not.toContain("hunter22");
     const row = wrapper.get('[data-test="assistant-walkthrough-step-c6"]');
     expect(row.html()).not.toContain("abc123def456");
+  });
+
+  it("titles a failed step by the server's sentence and keeps the raw body in its card", async () => {
+    const body = '{"code":10002,"message":"Service unavailable","trace_id":"4bf92f3577b34da6"}';
+    const { wrapper } = mountPane([{ ...failedQuery, resultMessage: `Error 503: ${body}` }]);
+    const row = wrapper.get('[data-test="assistant-walkthrough-step-c5"]');
+    expect(row.text()).toContain("Query failed · Service unavailable");
+    expect(row.text()).not.toContain("trace_id");
+    await open(wrapper, "c5");
+    expect(wrapper.get('[data-test="assistant-walkthrough-card-c5"]').text()).toContain(
+      `Error 503: ${body}`,
+    );
   });
 
   it("reaches Show all from an empty page of a longer list", async () => {
@@ -516,6 +542,33 @@ describe("AssistantWalkthroughPane", () => {
       .findAll("[data-step-header]")
       .map((el) => el.attributes("data-step-header"));
     expect(headers).toEqual(["l1", "l2", "l3"]);
+  });
+
+  it("names the zone once in its header and leaves a step's window out when it is the same", () => {
+    const other = {
+      ...blocks[1],
+      call_id: "c9",
+      callArgs: { ...blocks[1].callArgs, start_time: (FROM - 3_600_000) * 1000 },
+    } as ContentBlock;
+    const { wrapper } = mountPane([blocks[1], other]);
+    expect(wrapper.get('[data-test="assistant-walkthrough-window"]').text()).toBe(
+      "Evaluated 07:00–08:15 UTC",
+    );
+    const details = wrapper
+      .findAll('[data-test="assistant-walkthrough-detail"]')
+      .map((detail) => detail.text());
+    expect(details).toEqual(["08:00–08:15 · 4 rows", "4 rows"]);
+    const single = mountPane([blocks[1]]).wrapper;
+    expect(single.get('[data-test="assistant-walkthrough-detail"]').text()).toBe("4 rows");
+    expect(single.text().match(/UTC/g)).toHaveLength(1);
+  });
+
+  it("says an answer that ran no step has none, instead of an empty pane", () => {
+    const { wrapper } = mountPane([]);
+    expect(wrapper.get('[data-test="assistant-walkthrough-empty"]').text()).toBe(
+      "No steps for this answer",
+    );
+    expect(wrapper.find("ol").exists()).toBe(false);
   });
 
   it("shows one or two records as labels and values, name first, sizes in units", async () => {

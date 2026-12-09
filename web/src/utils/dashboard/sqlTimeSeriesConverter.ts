@@ -22,6 +22,11 @@ import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
 import { stackTotalRows } from "./stackTotals";
+import {
+  histogramKeyToChartDate,
+  histogramReferenceMs,
+  histogramTimeZone,
+} from "./histogramTimeZone";
 
 type TimeAxisValue = Date | number;
 
@@ -98,6 +103,13 @@ export const applyAutoSQLTimeSeries = (
       // if yes then return to convert into other timezone
       // if no then create new datetime object and get in milliseconds using getTime method
       const timeStringCache: any = {};
+      const bucketZone = field
+        ? histogramTimeZone(
+            field.alias,
+            metadata?.queries?.[0]?.query,
+            panelSchema.queries[0].query,
+          )
+        : null;
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
         if (field) {
@@ -107,11 +119,14 @@ export const applyAutoSQLTimeSeries = (
             if (timeStringCache[xKey]) {
               x = timeStringCache[xKey];
             } else {
+              const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
               // need to consider time range gap
-              x = toZonedTime(
-                new Date(options.xAxis[0].data[index] + "Z").getTime() +
-                  (metadata?.queries[0]?.timeRangeGap.seconds ?? 0),
+              x = histogramKeyToChartDate(
+                options.xAxis[0].data[index],
+                bucketZone,
                 store.state.timezone,
+                gap,
+                histogramReferenceMs(metadata?.queries?.[0]),
               );
               timeStringCache[xKey] = x;
             }
@@ -189,7 +204,7 @@ export const applyAutoSQLTimeSeries = (
         options.xAxis[0].max = toZonedTime(queryEndMs + timeGap, store.state.timezone);
       }
 
-      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
       options.tooltip.formatter = function (name: any) {
         // show tooltip for hovered panel only for other we only need axis so just return empty string
 
@@ -345,15 +360,23 @@ export const applyCustomSQLTimeSeries = (
     const isTimeStampData = isTimeStamp(sample, null);
 
     if (isTimeSeriesData || isTimeStampData) {
+      const bucketZone = histogramTimeZone(
+        panelSchema.queries[0].fields?.x?.[0]?.alias,
+        metadata?.queries?.[0]?.query,
+        panelSchema.queries[0].query,
+      );
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
         if (isTimeSeriesData) {
+          const gap = metadata?.queries[0]?.timeRangeGap.seconds ?? 0;
           seriesObj.data = seriesObj?.data?.map((it: any, index: any) => [
             // need to consider time range gap
-            toZonedTime(
-              new Date(options.xAxis[0].data[index] + "Z").getTime() +
-                (metadata?.queries[0]?.timeRangeGap.seconds ?? 0),
+            histogramKeyToChartDate(
+              options.xAxis[0].data[index],
+              bucketZone,
               store.state.timezone,
+              gap,
+              histogramReferenceMs(metadata?.queries?.[0]),
             ),
             it ?? null,
           ]);
@@ -422,7 +445,7 @@ export const applyCustomSQLTimeSeries = (
         options.xAxis[0].max = toZonedTime(queryEndMs + timeGap, store.state.timezone);
       }
 
-      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
       options.tooltip.formatter = function (name: any) {
         try {
           // if (

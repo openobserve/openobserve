@@ -221,9 +221,13 @@ const subStream = (text?: string, variant?: RichCardStepVariant): string | undef
 };
 
 const inputValue = (id: string) => inputValues.value[id]?.trim() ?? "";
-const missingRequired = (variant?: RichCardStepVariant) =>
-  !!variant?.requireOneOf &&
-  variant.requireOneOf.ids.every((id) => !inputValue(id).replace(/[\s,]/g, ""));
+const blank = (id: string) => !inputValue(id).replace(/[\s,]/g, "");
+const unmetRequirement = (variant?: RichCardStepVariant) => {
+  if (variant?.requireOneOf?.ids.every(blank)) return variant.requireOneOf;
+  if (variant?.requireAll?.ids.some(blank)) return variant.requireAll;
+  return undefined;
+};
+const missingRequired = (variant?: RichCardStepVariant) => !!unmetRequirement(variant);
 // Helm list items end at an unescaped `,` or `}`; escaping stops a value from closing the list.
 const helmList = (v: string) =>
   v
@@ -853,7 +857,7 @@ function fireConfetti() {
                 :data-test="`ai-variant-require-${step.id}`"
               >
                 <OIcon name="warning-amber" size="sm" />
-                <span>{{ t(activeVariant(step)!.requireOneOf!.messageKey) }}</span>
+                <span>{{ t(unmetRequirement(activeVariant(step))!.messageKey) }}</span>
               </p>
 
               <!-- Page-supplied controls that CHOOSE this step's code (a client

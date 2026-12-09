@@ -31,8 +31,9 @@ import AssistantShareSettings from "./AssistantShareSettings.vue";
 import { resetAttachmentChecks } from "./chatAttachments";
 import { isShareDenied, resetShareDenials } from "./useQuickShare";
 
-const { fake, api, copy, toast } = vi.hoisted(() => ({
+const { fake, api, copy, toast, policy } = vi.hoisted(() => ({
   fake: { current: null as any },
+  policy: { get: vi.fn() },
   api: {
     create: vi.fn(),
     listForChat: vi.fn(),
@@ -54,6 +55,10 @@ vi.mock("@/composables/assistant", async (importOriginal) => {
   };
 });
 vi.mock("@/services/ai_chat_share", () => ({ default: api }));
+vi.mock("@/services/assistant_settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/assistant_settings")>()),
+  default: policy,
+}));
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: copy }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
 vi.mock("@/services/assistantAnalytics", () => ({ trackAssistant: vi.fn() }));
@@ -129,6 +134,7 @@ beforeEach(() => {
   api.update.mockResolvedValue({ data: share() });
   api.revoke.mockResolvedValue({ data: { revoked: true } });
   copy.mockResolvedValue(true);
+  policy.get.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -248,6 +254,11 @@ describe("AssistantShareControl quick popover", () => {
     expect(body.closest<HTMLElement>("[data-o-popover-content]")?.style.zIndex).toBe("7000");
   });
 
+  it("keeps a gap between the popover and the window's edge on a desktop too", async () => {
+    const { wrapper } = await quick();
+    expect(wrapper.findComponent({ name: "OPopover" }).props("collisionPadding")).toBe(8);
+  });
+
   it("offers the scope, one help line and the primary, and creates only on the primary", async () => {
     await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
     expect(q("title")?.textContent?.trim()).toBe("Share chat");
@@ -289,6 +300,42 @@ describe("AssistantShareControl quick popover", () => {
     });
   });
 
+  it("offers no public link when an admin's org policy turned public sharing off", async () => {
+    policy.get.mockResolvedValue({
+      enabled: true,
+      permission_tier: "act_with_approval",
+      org_sharing: true,
+      public_sharing: false,
+      data_sharing_level: "raw",
+    });
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    await flushPromises();
+    expect(policy.get).toHaveBeenCalledWith("default");
+    expect(q("org")).not.toBeNull();
+    expect(q("public")).toBeNull();
+  });
+
+  it("keeps the public option for a member, who cannot read the org policy", async () => {
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    await flushPromises();
+    expect(q("public")).not.toBeNull();
+  });
+
+  it("names the org's sharing policy when the server refuses for it, with no Retry", async () => {
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    const message = "Sharing chats this way is turned off for this organization";
+    api.create.mockRejectedValue({
+      response: { status: 403, data: { code: "permission_denied", message, error: message } },
+    });
+    q("create")?.click();
+    await flushPromises();
+    expect(toast).toHaveBeenCalledWith({
+      variant: "error",
+      message: "Your organization has turned off this kind of link.",
+    });
+    expect(isShareDenied("default")).toBe(false);
+  });
+
   it("keeps Retry for a failure the server calls retryable", async () => {
     await quick();
     api.create.mockRejectedValue({ response: { status: 500, data: {} } });
@@ -305,7 +352,9 @@ describe("AssistantShareControl quick popover", () => {
   it("shows the link with Copied and hands the rest to Change settings", async () => {
     const { wrapper } = await quick([share()]);
     expect(q("title")?.textContent?.trim()).toBe("Shared with your organization");
-    expect(q("link")?.textContent).toContain("/ai/shared/tok");
+    expect((q("link-field") as HTMLInputElement).value).toContain("/ai/shared/tok");
+    expect((q("link-field") as HTMLInputElement).readOnly).toBe(true);
+    expect(q("title")?.parentElement).toBe(q("settings")?.parentElement);
     q("copy")?.click();
     await flushPromises();
     expect(q("copy")?.textContent?.trim()).toBe("Copied");
@@ -338,6 +387,12 @@ describe("AssistantShareControl drawer", () => {
 describe("AssistantShareControl", () => {
   it("never reads the chat's links when the role cannot read shares", async () => {
     await setup({ canShareRead: "no" }, { serverBacked: true });
+    expect(api.listForChat).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing and reads no links when the deployment turns sharing off", async () => {
+    await setup({ sharing: false }, { serverBacked: true });
+    expect(document.querySelector('[data-test="assistant-share-settings"]')).toBeNull();
     expect(api.listForChat).not.toHaveBeenCalled();
   });
 

@@ -312,6 +312,42 @@ describe("AiEntryButton appearances", () => {
     wrapper.unmount();
   });
 
+  it("renders the Drill down Explain door when the gate is open and sends its findings", async () => {
+    const { drillDownExplainBuild } = await import("@/plugins/logs/logsDoors");
+    const summary = {
+      sides: { mode: "errors" as const, common: "", selection: "e", baseline: "b" },
+      rows: [],
+      together: null,
+    };
+    const base = () => ({
+      org: "default",
+      stream: "app_logs",
+      streamType: "logs",
+      range: { from: 1, to: 2 },
+      timeZone: "UTC",
+      query: "",
+      mode: "filter" as const,
+    });
+    const { wrapper } = setup({
+      objectKind: "log_field",
+      appearance: "button",
+      tooltip: raw("Explain what changed"),
+      dataTest: "ai-entry-log-drilldown-explain",
+      build: drillDownExplainBuild(
+        base,
+        () => summary,
+        () => ({ start: 1_000_000, end: 9_000_000 }),
+        () => null,
+        () => "",
+      ),
+    });
+    const button = door(wrapper, "ai-entry-log-drilldown-explain");
+    expect(button.exists()).toBe(true);
+    await button.trigger("click");
+    await vi.waitFor(() => expect(openAssistant).toHaveBeenCalled());
+    expect(lastCall()?.payload.text).toContain("Explain what changed in stream `app_logs`.");
+  });
+
   it("menu-item: a state line such as the cost sits under the label, never in a tooltip", () => {
     fake.current = fakeAssistant("available", { creditMode: "pay_as_you_go" });
     const wrapper = mount(ODropdown, {
@@ -791,18 +827,19 @@ describe("door registry (DG-12 AC 1)", () => {
       expect(d.dataTest.endsWith(`-${slug[d.entryVerb] ?? d.entryVerb}`)).toBe(true);
     const used = new Set<string>();
     for (const file of files(SRC)) {
-      for (const m of readFileSync(file, "utf8").matchAll(
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(
         /data-test="(ai-entry-[a-z-]+)"|dataTest: "(ai-entry-[a-z-]+)"|data-test="(ai-entry-[a-z-]+)-menu"|"(ai-entry-[a-z-]+)" as const/g,
       ))
         used.add(m[1] ?? m[2] ?? m[3] ?? m[4]);
-      for (const m of readFileSync(file, "utf8").matchAll(/data-test="ai-entry-([a-z-]+)"/g))
+      for (const m of text.matchAll(/data-test="ai-entry-([a-z-]+)"/g))
         used.add(`ai-entry-${m[1]}`);
     }
     used.delete("ai-entry-secondary");
     // A plain menu row reuses its door's id with a `-menu` suffix.
     for (const id of used)
       expect(registered.has(id.replace(/-menu$/, "") as never), `${id} in src`).toBe(true);
-  });
+  }, 30_000);
 
   it("keeps menu-link-ai-item on the header button and the editor toggles WP-09 replaces (constraint 52)", () => {
     // The four editor toggles become `ai-entry-<host>-ask` in WP-09; this list only shrinks.

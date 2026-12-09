@@ -115,7 +115,7 @@ jobs:
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly-2026-10-24
+          toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
 
       # Own cache: the unit-tests cache holds coverage-instrumented builds that clippy cannot reuse.
@@ -141,6 +141,19 @@ jobs:
 
       - name: Check code formatting
         run: cargo fmt --all -- --check
+
+      - name: TLS provider guard
+        run: |
+          set -euo pipefail
+          if git grep -nE 'ring::default_provider|crypto::ring::' -- src; then
+            echo "::error::code selects the ring TLS provider; use aws-lc-rs"
+            exit 1
+          fi
+          tree=$(cargo tree -e features -i sqlx-core)
+          if grep -n '_tls-rustls-ring' <<<"$tree"; then
+            echo "::error::sqlx enables a ring TLS feature; use tls-rustls-aws-lc-rs"
+            exit 1
+          fi
 
       - name: Run clippy
         run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
@@ -179,10 +192,10 @@ jobs:
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly-2026-10-24
+          toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
 
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -248,10 +261,10 @@ jobs:
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly-2026-10-24
+          toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
 
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:

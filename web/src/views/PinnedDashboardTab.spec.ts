@@ -141,6 +141,14 @@ describe("PinnedDashboardTab", () => {
     expect(getDashboard).toHaveBeenCalledTimes(1);
   });
 
+  it("offers the point menu on the pinned dashboard's panels, as on the dashboard page", async () => {
+    await mountTab();
+
+    const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
+    expect(charts.exists()).toBe(true);
+    expect(charts.props("allowPointExplore")).toBe(true);
+  });
+
   it("shows Refresh as a labelled primary button", async () => {
     await mountTab();
 

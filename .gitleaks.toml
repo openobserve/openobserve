@@ -8,7 +8,12 @@ paths = [
   '''^web/src/utils/assistant/prompts/redact\.spec\.ts$''',
   '''^web/src/utils/assistant/prompts/__fixtures__/redactCases\.ts$''',
   '''^src/config/src/utils/redact/tests\.rs$''',
+  '''^src/common/src/utils/jwt_test_keys\.rs$''',
 ]
+
+[[allowlists]]
+description = "Regexes that describe secret formats, so they spell out key armor and prefixes"
+paths = ['''^src/core/src/telemetry_advisor/sensitive_patterns\.json$''']
 
 [[allowlists]]
 description = "Translation-state content hash that matches generic-api-key"
@@ -20,6 +25,14 @@ regexes = [
   '''"trainingTokens":\s*"05fa018d3b26f4e8"''',
   '''"credentialPlaceholder":\s*"cd3927180cda59b6"''',
   '''"accessKey":\s*"8663b0d42ef0c511"''',
+  '''"linkedIncident":\s*"7202aec7ac9b324d"''',
+  '''"linkedIncidentTip":\s*"ef3a0002362d3ab7"''',
+  '''"linkedIncidentUnavailable":\s*"43d790db36766a7f"''',
+  '''"authNativeHelp":\s*"2b6987a4ce2057f5"''',
+  '''"ssoNoPasswordNote":\s*"8173f0c1cb36ed4a"''',
+  '''"vmwareTroubleAuthQ":\s*"47af1683393265ed"''',
+  '''"troubleAuthA":\s*"052e034159ab718d"''',
+  '''"secretNote":\s*"7209a8175d0432fe"''',
 ]
 
 [[allowlists]]
@@ -28,3 +41,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^src/api/management/src/request/ai/chat\.rs$''']
 regexes = ['''let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";''']
+
+[[allowlists]]
+description = "Fake base64 ingestion tokens in device-source setup card specs"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^web/src/components/ingestion/(networking|setupCard/content)/(?i:gnmi|redfish|snmp)\.spec\.ts$''']
+regexes = ['''token: "(dGVzdEB0b2tlbg==|ZGV2QGFjbWUuaW86c2VjcmV0)"''']

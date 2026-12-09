@@ -253,7 +253,40 @@ describe("AiMemoryEditor", () => {
   describe("compact (chat popover)", () => {
     const user = { target: { scope: "user" }, title: "My notes", compact: true };
 
-    it("hides the revision and counter while empty, keeps Save as an enabled outline button", async () => {
+    it("keeps Save off until the notes or the switch differ from what is saved (#37)", async () => {
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ scope: "user", content: "old", agent_memory_writes_effective: "on" }),
+      } as any);
+      const w = await mountEditor(user);
+      const save = () => w.find('[data-test="ai-memory-save"]');
+      expect(save().attributes("disabled")).toBeDefined();
+      await text(w).setValue("new");
+      await flushPromises();
+      expect(save().attributes("disabled")).toBeUndefined();
+      await text(w).setValue("old");
+      await flushPromises();
+      expect(save().attributes("disabled")).toBeDefined();
+      w.findComponent({ name: "OSwitch" }).vm.$emit("update:modelValue", false);
+      await flushPromises();
+      expect(save().attributes("disabled")).toBeUndefined();
+    });
+
+    it("says nothing of the last save while the notes are empty (#37)", async () => {
+      const at = Date.now() * 1000;
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ content: "", rev: 9, updated_at: at }),
+      } as any);
+      const cleared = await mountEditor({ readonly: true, compact: true });
+      expect(cleared.find('[data-test="ai-memory-view"]').text()).toBe("Notes are empty.");
+      expect(cleared.find('[data-test="ai-memory-saved-at"]').exists()).toBe(false);
+      vi.mocked(aiMemory.get).mockResolvedValue({
+        data: memory({ content: "kept", rev: 9, updated_at: at }),
+      } as any);
+      const kept = await mountEditor({ readonly: true, compact: true });
+      expect(kept.find('[data-test="ai-memory-saved-at"]').exists()).toBe(true);
+    });
+
+    it("hides the revision and counter while empty, enables Save only once the note changes", async () => {
       vi.mocked(aiMemory.get).mockResolvedValue({
         data: memory({ scope: "user", content: "", rev: 0 }),
       } as any);
@@ -261,7 +294,7 @@ describe("AiMemoryEditor", () => {
       expect(w.find('[data-test="ai-memory-rev"]').exists()).toBe(false);
       expect(w.find('[data-test="ai-memory-saved-at"]').exists()).toBe(false);
       expect(w.find('[data-test="ai-memory-size"]').exists()).toBe(false);
-      expect(w.find('[data-test="ai-memory-save"]').exists()).toBe(true);
+      expect(w.find('[data-test="ai-memory-save"]').attributes("disabled")).toBeDefined();
       expect(w.find('[data-test="ai-memory-description"]').text()).toBe(
         "Only you see these. The AI reads them in every chat you start.",
       );

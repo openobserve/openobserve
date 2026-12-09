@@ -54,7 +54,7 @@ export interface Effects {
 export type SessionWork = (session: AssistantSession) => Effects;
 
 /** Where a turn's prompt came from; a Retry keeps it, so a retried Regenerate stays a new version. */
-export type TurnSource = "composer" | "regenerate" | "edit";
+export type TurnSource = "composer" | "regenerate" | "edit" | "internal";
 
 /** What the engine knows about the turn an effect belongs to. */
 export interface EffectScope {
@@ -216,11 +216,7 @@ export function createEffectsRunner(deps: EffectsDeps): EffectsRunner {
     )
       deps
         .store()
-        .setTitle(
-          sid,
-          raw(withoutEllipsis(effect.title).slice(0, GENERATED_TITLE_MAX)),
-          "generated",
-        );
+        .setTitle(sid, raw(effect.title.trim().slice(0, GENERATED_TITLE_MAX)), "generated");
   };
 
   const runner: EffectsRunner = {
@@ -314,6 +310,8 @@ function restoreDraft(store: AssistantStoreInternal, sid: Sid, scope: EffectScop
   }
   if (scope.userIndex >= 0 && session.messages.length > scope.userIndex)
     session.messages.splice(scope.userIndex);
+  // An approval resume is a control marker the user never typed, so it never reaches the composer.
+  if (scope.source === "internal") return;
   // An edit never overwrites the user's draft; Retry still resends the edit's own snapshot.
   if (scope.source === "edit" && !composerEmpty(session)) return;
   if (scope.snapshot) store.restoreDraft(sid, scope.snapshot);
@@ -344,11 +342,6 @@ function sentProps(scope: EffectScope): AiEventProps["ai_turn_sent"] {
 
 function stopProps(scope: EffectScope, partial: boolean): AiEventProps["ai_stop"] {
   return { surface: scope.surface, server_cancel_ms: scope.cancelMs, partial_kept: partial };
-}
-
-// A generated title is the whole name; an ellipsis from the model would read as text cut short.
-function withoutEllipsis(title: string): string {
-  return title.trim().replace(/\s*(…|\.\.\.)$/u, "");
 }
 
 function endedProps(

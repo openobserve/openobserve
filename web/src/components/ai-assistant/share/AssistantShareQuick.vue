@@ -17,34 +17,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex min-w-0 flex-col gap-2" data-test="assistant-share-quick">
     <template v-if="share">
-      <OText
-        as="h3"
-        variant="label"
-        class="text-text-heading"
-        data-test="assistant-share-quick-title"
-      >
-        {{
-          t(
-            share.visibility === "public"
-              ? "assistant.share.sharedPublic"
-              : "assistant.share.sharedOrg",
-          )
-        }}
-      </OText>
-      <OCard variant="outlined" class="min-w-0" data-test="assistant-share-quick-link">
-        <div class="flex min-w-0 items-center gap-2 px-2 py-1">
-          <span class="text-text-body min-w-0 flex-1 truncate font-mono text-xs">{{ link }}</span>
-          <OButton
-            variant="ghost"
-            size="xs"
-            class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
-            data-test="assistant-share-quick-copy"
-            @click="copy"
-          >
-            {{ copied ? t("common.copied") : t("assistant.share.copyLink") }}
-          </OButton>
-        </div>
-      </OCard>
+      <div class="flex min-w-0 items-center justify-between gap-2">
+        <OText
+          as="h3"
+          variant="label"
+          class="text-text-heading min-w-0 truncate"
+          data-test="assistant-share-quick-title"
+        >
+          {{
+            t(
+              share.visibility === "public"
+                ? "assistant.share.sharedPublic"
+                : "assistant.share.sharedOrg",
+            )
+          }}
+        </OText>
+        <OButton
+          variant="ghost"
+          size="xs"
+          class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+          data-test="assistant-share-quick-settings"
+          @click="emit('settings')"
+        >
+          {{ t("assistant.share.changeSettings") }}
+        </OButton>
+      </div>
+      <div class="flex min-w-0 items-center gap-2">
+        <OInput
+          :model-value="link"
+          readonly
+          size="sm"
+          :aria-label="t('assistant.share.link')"
+          class="min-w-0 flex-1 [&_input]:text-ellipsis"
+          data-test="assistant-share-quick-link"
+          @focus="selectLink"
+        />
+        <OButton
+          variant="primary"
+          size="sm"
+          class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+          data-test="assistant-share-quick-copy"
+          @click="copy"
+        >
+          {{ copied ? t("common.copied") : t("assistant.share.copyLink") }}
+        </OButton>
+      </div>
       <OText v-if="outOfDate" as="p" variant="meta" data-test="assistant-share-quick-changed">
         {{ t("assistant.share.changedSince") }} ·
         <OButton
@@ -58,17 +75,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("assistant.share.updateSnapshot") }}
         </OButton>
       </OText>
-      <div class="flex justify-end">
-        <OButton
-          variant="ghost"
-          size="xs"
-          class="max-md:min-h-11 pointer-coarse:min-h-11"
-          data-test="assistant-share-quick-settings"
-          @click="emit('settings')"
-        >
-          {{ t("assistant.share.changeSettings") }}
-        </OButton>
-      </div>
     </template>
     <template v-else>
       <OText
@@ -133,9 +139,9 @@ import { computed, onBeforeUnmount, ref } from "vue";
 
 import { useAssistantStore } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OCard from "@/lib/core/Card/OCard.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import OInput from "@/lib/forms/Input/OInput.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import type { ShareView, ShareVisibility } from "@/services/ai_chat_share";
@@ -153,7 +159,7 @@ import {
   switchVisibility,
   type ShareForm,
 } from "./chatShare";
-import { shareCreateRefusal } from "./shareRefusal";
+import { orgPolicyRefused, shareCreateRefusal } from "./shareRefusal";
 import { denyShare } from "./useQuickShare";
 
 const COPIED_MS = 2_000;
@@ -208,6 +214,10 @@ function onScope(value: unknown): void {
   switchVisibility(form.value, value as ShareVisibility, maxPublicSecs.value);
 }
 
+function selectLink(event: FocusEvent): void {
+  (event.target as HTMLInputElement | null)?.select?.();
+}
+
 function flashCopied(): void {
   copied.value = true;
   if (copiedTimer) clearTimeout(copiedTimer);
@@ -234,7 +244,7 @@ async function create(): Promise<void> {
     if (done) flashCopied();
     emit("created", share, done);
   } catch (err) {
-    if (statusOfError(err) === 403) {
+    if (statusOfError(err) === 403 && !orgPolicyRefused(err)) {
       denyShare(props.org);
       toast({ variant: "error", message: t("assistant.share.forbidden") });
       return;

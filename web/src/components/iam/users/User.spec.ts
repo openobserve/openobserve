@@ -27,6 +27,7 @@ import { getRoles } from "@/services/iam";
 import analytics from "@/services/product_analytics";
 import { queryClient } from "@/composables/query/queryClient";
 import { userKeys } from "@/services/users.querykeys";
+import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 
 // Create i18n instance with comprehensive translations for CI/CD compatibility
 const i18n = createI18n({
@@ -58,6 +59,9 @@ vi.mock("@/services/iam", async (importOriginal) => {
   return automockService(await importOriginal());
 });
 vi.mock("@/services/product_analytics");
+// The router lazy-loads these on its first navigation; a cold import took 3-5s in CI and timed tests out.
+vi.mock("@/layouts/MainLayout.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("@/views/HomeView.vue", () => ({ default: { template: "<div />" } }));
 
 // Mock aws-exports config
 vi.mock("@/aws-exports", () => ({
@@ -1143,19 +1147,32 @@ describe("User Component", () => {
   });
 
   describe("addMember", () => {
-    it("should handle successful user creation", async () => {
+    const added = { email: "new@example.com", organization: "test" };
+    it.each([
+      [{ code: 200 }, added, "User added successfully.", "success"],
+      [
+        { code: 200, existing_sso_account: true },
+        added,
+        enLocale.iam.user.userAddedExistingSso,
+        "warning",
+      ],
+      [
+        { code: 200 },
+        { ...added, first_name: "Priya", signs_in_with_sso: true },
+        enLocale.iam.user.userAddedSso.replace("{name}", "Priya"),
+        "success",
+      ],
+    ])("should handle successful user creation %o %o", async (res, data, message, variant) => {
       const pushSpy = vi.spyOn(router, "push").mockImplementation(() => Promise.resolve());
       const replaceSpy = vi.spyOn(router, "replace").mockImplementation(() => Promise.resolve());
+      dismissAll();
 
-      await wrapper.vm.addMember(
-        { code: 200 },
-        { email: "new@example.com", organization: "test" },
-        "created",
-      );
+      await wrapper.vm.addMember(res, data, "created");
 
       expect(wrapper.vm.showAddUserDialog).toBe(false);
       expect(pushSpy).toHaveBeenCalled();
       expect(replaceSpy).toHaveBeenCalled();
+      expect(toastRecords.map((r) => [r.message, r.variant])).toContainEqual([message, variant]);
     });
 
     it("should handle successful user update", async () => {
@@ -1390,6 +1407,40 @@ describe("User Component", () => {
       });
 
       expect(mockOrganizationsService.update_member_role).toHaveBeenCalled();
+    });
+  });
+
+  describe("Sign-in methods row action", () => {
+    const saved = {
+      zoConfig: store.state.zoConfig,
+      organizations: store.state.organizations,
+      selectedOrganization: store.state.selectedOrganization,
+    };
+    const savedZoConfig = saved.zoConfig;
+    afterEach(() => {
+      Object.assign(store.state, saved);
+    });
+
+    it("lets self-hosted root open a Native user's failed sign-ins in _meta, never on root's row", async () => {
+      store.state.zoConfig = { ...savedZoConfig, sso_enabled: true, meta_org: "_meta" };
+      store.state.organizations = [{ id: 1, identifier: "_meta", name: "_meta" }];
+      wrapper.vm.currentUserRole = "root";
+      const action = wrapper.vm.rowActions.find((a: any) => a.id === "signInMethods");
+      const lena = { email: "lena@acme.io", rawEmail: "lena@acme.io", role: "Admin" };
+      expect(action.visible(lena)).toBe(true);
+      expect(action.visible({ ...lena, role: "Root" })).toBe(false);
+      expect(action.visible({ ...lena, status: "pending" })).toBe(false);
+      const pushSpy = vi.spyOn(router, "push").mockImplementation(() => Promise.resolve());
+      action.onSelect(lena);
+      expect(pushSpy).toHaveBeenCalledWith({
+        name: "domainManagement",
+        query: { view: "refused", q: "lena@acme.io", org_identifier: "_meta" },
+      });
+      expect(store.state.selectedOrganization.identifier, "the page needs _meta selected").toBe(
+        "_meta",
+      );
+      wrapper.vm.currentUserRole = "admin";
+      expect(action.visible(lena), "only root speaks for every domain").toBe(false);
     });
   });
 

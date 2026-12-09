@@ -97,7 +97,6 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
       kind: z.enum(["mcp", "skill"]),
       description: z.string(),
       region_only: z.boolean(),
-      automation_allowed: z.boolean(),
       mcp: z.object({
         url: z.string(),
         timeout_seconds: z.coerce.number().int(whole).positive(whole),
@@ -127,6 +126,13 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
         issue(["name"], t("assistant.toolsets.form.nameClash", { agent: agentNameOf(val.name) }));
       if (val.kind === "mcp" && !val.mcp.url.trim())
         issue(["mcp", "url"], t("aiToolset.mcpUrlRequired"));
+      // A preset's URL holds placeholders until its fields are filled, and those fields say so.
+      else if (
+        val.kind === "mcp" &&
+        Object.values(val.mcp.preset_params).every((v) => v.trim()) &&
+        !isHttpUrl(val.mcp.url)
+      )
+        issue(["mcp", "url"], t("aiToolset.mcpUrlInvalid"));
       if (val.kind === "skill" && !val.skill.content.trim())
         issue(["skill", "content"], t("aiToolset.skillContentRequired"));
       if (val.kind !== "mcp") return;
@@ -148,6 +154,15 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
 };
 
 type Issue = (path: (string | number)[], message: string) => void;
+
+function isHttpUrl(url: string): boolean {
+  try {
+    const { protocol, host } = new URL(url.trim());
+    return (protocol === "http:" || protocol === "https:") && !!host;
+  } catch {
+    return false;
+  }
+}
 
 function refineAuth(
   mcp: { auth: ToolsetFormAuth; headers: SecretRow[] },
@@ -220,7 +235,6 @@ export const toolsetFormDefaults = (): ToolsetFormValues => ({
   kind: "mcp",
   description: "",
   region_only: false,
-  automation_allowed: false,
   mcp: {
     url: "",
     timeout_seconds: 30,
@@ -266,7 +280,6 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
   if (record.kind === "mcp" || record.kind === "skill") values.kind = record.kind;
   values.description = typeof record.description === "string" ? record.description : "";
   values.region_only = record.region_only === true;
-  values.automation_allowed = record.automation_allowed === true;
   const num = (v: unknown, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : null);

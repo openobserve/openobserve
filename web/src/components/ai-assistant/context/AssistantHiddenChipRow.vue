@@ -22,12 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       alt=""
       class="rounded-default border-border-default size-5 shrink-0 border object-cover"
     />
-    <OIcon
-      v-else
-      :name="chip.withheldAt ? assistantGlyph.withheld : chipGlyph[chip.kind]"
-      size="xs"
-      class="text-text-secondary shrink-0"
-    />
+    <OIcon v-else :name="chipGlyph[chip.kind]" size="xs" class="text-text-secondary shrink-0" />
     <OTruncatedText class="min-w-0 flex-1 text-sm">{{ label }}</OTruncatedText>
     <AssistantIconButton
       :label="t('assistant.context.remove', { label: chip.label })"
