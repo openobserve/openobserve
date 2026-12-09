@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @click="emit('run-sql', replaceSqlIdentifier(query, fix.field, fix.suggestion))"
           />
           <EmptyStateActionCard
-            v-else-if="fix?.kind === 'lastHour'"
+            v-else-if="fix?.kind === 'outOfMemory' && fix.lastHour"
             icon="schedule"
             :label="t('traces.sqlMode.errors.useLastHour')"
             :sublabel="t('traces.sqlMode.errors.useLastHourDesc')"
@@ -122,10 +122,10 @@ const copy = computed<{ title: I18nText; description: I18nText } | null>(() => {
       description: t("traces.sqlMode.errors.fieldNotFoundDesc"),
     };
   }
-  if (current?.kind === "lastHour") {
+  if (current?.kind === "outOfMemory") {
     return {
       title: t("traces.sqlMode.errors.outOfMemoryTitle"),
-      description: t("traces.sqlMode.errors.outOfMemoryDesc"),
+      description: t("traces.sqlMode.errors.outOfMemoryAdvice"),
     };
   }
   if (current?.kind === "strMatch") {

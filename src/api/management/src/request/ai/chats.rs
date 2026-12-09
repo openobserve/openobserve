@@ -52,7 +52,7 @@ use o2_enterprise::enterprise::{
             batcher::DurableEvent,
             registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed, TurnRefusal},
         },
-        client::{AUTORESOLVE_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
+        client::{AUTORESOLVE_AGENT_TYPE, AiCaller, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
     },
     common::config::get_config as get_o2_config,
 };
@@ -1125,10 +1125,12 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
                    `pending_approval` (and `pending_approval_id`) when its newest turn, started \
                    in the last 24 hours, stored a request for confirmation that the caller has \
                    not yet answered through `/confirm`; the latter is a hint, so re-read the \
-                   conversation before acting on it. `q` matches the title and the prompts typed \
-                   in the chat, case-insensitively (a chat stored before history search \
-                   matches by title only); `agent_type` (repeatable) keeps only \
-                   those agent types and `agent_type=!type` leaves one out; `pinned=true` keeps \
+                   conversation before acting on it. `q` matches the title, the prompts and \
+                   steering messages typed in the chat and the start of each answer, \
+                   case-insensitively (a chat stored before history search matches by title \
+                   only, and an answer that ended before answer search is not matched); \
+                   `agent_type` (repeatable) keeps only those agent types and \
+                   `agent_type=!type` leaves one out; `pinned=true` keeps \
                    the pinned chats. `state=active` keeps the chats in progress: a turn runs, an \
                    approval waits, or the newest turn of the last day ended and the caller has \
                    not seen it; a page may then hold fewer chats than `limit`, or none, and \
@@ -1145,7 +1147,7 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
         ("org_id" = String, Path, description = "Organization name"),
         ("limit" = Option<u64>, Query, description = "Page size (default 50, max 200)"),
         ("cursor" = Option<String>, Query, description = "`next_cursor` of the previous page"),
-        ("q" = Option<String>, Query, description = "Text in the title or the typed prompts (max 200 characters)"),
+        ("q" = Option<String>, Query, description = "Text in the title, the typed prompts or the answers (max 200 characters)"),
         ("agent_type" = Option<Vec<String>>, Query, description = "Agent types to keep; `!type` leaves one out (repeatable)"),
         ("pinned" = Option<bool>, Query, description = "Only pinned chats"),
         ("state" = Option<String>, Query, description = "`active`: only the chats in progress"),
@@ -1549,7 +1551,9 @@ pub async fn delete(
     forget_content(&org_id, std::slice::from_ref(&session_id)).await;
     let (parts, _) = in_req.into_parts();
     let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-    tokio::spawn(purge_replicas(org_id, vec![session_id], auth));
+    // The chat's owner was checked above, so the assistant service drops its copy unchecked.
+    let caller = AiCaller::system(&org_id, &user_email, auth);
+    tokio::spawn(purge_replicas(org_id, vec![session_id], caller));
     MetaHttpResponse::json(serde_json::json!({"deleted": true}))
 }
 
@@ -1591,7 +1595,8 @@ pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Reque
     if !session_ids.is_empty() {
         let (parts, _) = in_req.into_parts();
         let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        tokio::spawn(purge_replicas(org_id, session_ids, auth));
+        let caller = AiCaller::system(&org_id, &user_email, auth);
+        tokio::spawn(purge_replicas(org_id, session_ids, caller));
     }
     MetaHttpResponse::json(serde_json::json!({ "deleted": deleted }))
 }
@@ -1989,6 +1994,7 @@ async fn import_one(
     let session_id = uuid::Uuid::now_v7().to_string();
     let title = imported_title(&chat.title, &prepared);
     let search_text = imported_search_text(&prepared);
+    let turn_texts = imported_turn_texts(&prepared);
     let new = NewImport {
         org_id,
         session_id: &session_id,
@@ -1998,6 +2004,7 @@ async fn import_one(
         title: &title,
         pinned: chat.pinned,
         search_text: &search_text,
+        turn_texts: &turn_texts,
         client_id: &chat.client_id,
     };
     let now = config::utils::time::now_micros();
@@ -2153,6 +2160,16 @@ fn imported_search_text(turns: &Value) -> String {
         .join("\n")
 }
 
+/// Each imported turn's steers and answer, as search reads a finished turn's.
+fn imported_turn_texts(turns: &Value) -> Vec<String> {
+    turns
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|turn| openobserve_core::ai_chat::projection::search_text(std::slice::from_ref(turn)))
+        .collect()
+}
+
 /// `home` when the chat's first turn was asked from the Home launcher (its stored
 /// `user.entry_kind`).
 fn chat_origin(turns: &[Value]) -> Option<String> {
@@ -2183,7 +2200,7 @@ fn decode_cursor(cursor: &str) -> Option<ListCursor> {
 }
 
 /// Best effort; copies not confirmed gone are retried by the retention sweep until they are.
-async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) {
+async fn purge_replicas(org_id: String, session_ids: Vec<String>, caller: AiCaller) {
     use futures::StreamExt;
 
     let Some(client) = get_agent_client() else {
@@ -2191,10 +2208,10 @@ async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) 
     };
     futures::stream::iter(session_ids)
         .for_each_concurrent(4, |session_id| {
-            let (client, org_id, auth) = (client.clone(), org_id.clone(), auth.clone());
+            let (client, org_id, caller) = (client.clone(), org_id.clone(), caller.clone());
             async move {
                 match client
-                    .delete_session_everywhere(&session_id, &org_id, &auth)
+                    .delete_session_everywhere(&session_id, &org_id, &caller)
                     .await
                 {
                     Ok(()) => {
@@ -5666,6 +5683,24 @@ mod tests {
         assert_eq!(
             imported_agent_type("editor"),
             o2_enterprise::enterprise::ai::client::DEFAULT_AGENT_TYPE
+        );
+    }
+
+    #[test]
+    fn imported_turns_are_searched_by_their_steers_and_answers() {
+        let mut chat = import_chat(vec![
+            serde_json::json!({"user": {"text": "why?"}, "frames": [
+                {"type": "steer", "text": "only checkout"},
+                {"type": "message_delta", "content": "The pool "},
+                {"type": "message_delta", "content": "ran dry"},
+                {"type": "complete"}
+            ]}),
+            serde_json::json!({"user": {"text": "and now?"}, "frames": []}),
+        ]);
+        let turns = prepare_import(&mut chat).unwrap();
+        assert_eq!(
+            imported_turn_texts(&turns),
+            ["only checkout\nThe pool ran dry", ""]
         );
     }
 

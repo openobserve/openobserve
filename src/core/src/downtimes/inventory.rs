@@ -98,7 +98,7 @@ async fn cached_alerts(org: &str) -> Vec<(Folder, Alert)> {
         .await
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
-        .map(|(_, value)| value.clone())
+        .map(|(_, (folder, alert))| (folder.clone(), Alert::clone(alert)))
         .collect()
 }
 

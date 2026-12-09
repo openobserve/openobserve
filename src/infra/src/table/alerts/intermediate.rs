@@ -590,6 +590,8 @@ impl From<MetaSearchEventType> for QuerySearchEventType {
             MetaSearchEventType::Download => Self::Download,
             MetaSearchEventType::Insights => Self::Insights,
             MetaSearchEventType::PublicDashboard => Self::PublicDashboard,
+            // Kept out of alert storage: an alert saved as the Advisor would leave query history.
+            MetaSearchEventType::TelemetryAdvisor => Self::Other,
         }
     }
 }
@@ -1297,6 +1299,14 @@ mod tests {
         assert!(matches!(
             MetaSearchEventType::from(QuerySearchEventType::PublicDashboard),
             MetaSearchEventType::PublicDashboard
+        ));
+    }
+
+    #[test]
+    fn test_telemetry_advisor_is_stored_as_other() {
+        assert!(matches!(
+            QuerySearchEventType::from(MetaSearchEventType::TelemetryAdvisor),
+            QuerySearchEventType::Other
         ));
     }
 

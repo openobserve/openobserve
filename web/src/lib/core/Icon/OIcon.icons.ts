@@ -318,7 +318,9 @@ import TableViewIcon from "~icons/material-symbols/table-view-outline";
 import TagIcon from "~icons/material-symbols/tag";
 import TaskAltIcon from "~icons/material-symbols/task-alt";
 import TextFieldsIcon from "~icons/material-symbols/text-fields";
+import ThumbDownFilledIcon from "~icons/material-symbols/thumb-down";
 import ThumbDownOffAltIcon from "~icons/material-symbols/thumb-down-outline";
+import ThumbUpFilledIcon from "~icons/material-symbols/thumb-up";
 import ThumbUpOffAltIcon from "~icons/material-symbols/thumb-up-outline";
 import PersonPinCircleIcon from "~icons/material-symbols/person-pin-circle-outline";
 import ToggleOffIcon from "~icons/material-symbols/toggle-off-outline";
@@ -731,7 +733,9 @@ export const iconRegistry = {
   tag: TagIcon,
   "task-alt": TaskAltIcon,
   "text-fields": TextFieldsIcon,
+  "thumb-down-filled": ThumbDownFilledIcon,
   "thumb-down-off-alt": ThumbDownOffAltIcon,
+  "thumb-up-filled": ThumbUpFilledIcon,
   "thumb-up-off-alt": ThumbUpOffAltIcon,
   // "location-on": LocationOnIcon,
   "person-pin-circle": PersonPinCircleIcon,

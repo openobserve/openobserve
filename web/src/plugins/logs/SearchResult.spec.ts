@@ -55,12 +55,14 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       "virtualScroll",
       "rowClass",
       "getRowStatusColor",
+      "cellActionsInRow",
     ],
+    emits: ["toolbar-closed"],
     template:
       '<div data-test="otable-stub">' +
       '<div v-if="$slots[\'loading-banner\']" data-test="otable-stub-has-loading-banner-slot" />' +
       '<div v-for="(r, i) in (data || [])" :key="i" data-test="otable-stub-row" :class="rowClass ? rowClass(r) : \'\'" :data-row-status-color="getRowStatusColor ? getRowStatusColor(r) : \'\'">' +
-      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" /></div>' +
+      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" :close="() => $emit(\'toolbar-closed\')" /></div>' +
       "</div>" +
       "</div>",
   },
@@ -80,6 +82,38 @@ vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
   addDoorToChat,
   currentUserOrgKey: () => "u|org-a",
 }));
+
+// Spy on what reaches the clipboard while keeping the real helper.
+const clipboardSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/clipboard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/clipboard")>();
+  return {
+    ...actual,
+    copyToClipboard: (...args: Parameters<typeof actual.copyToClipboard>) => {
+      clipboardSpy(...args);
+      return actual.copyToClipboard(...args);
+    },
+  };
+});
+const findRelatedTelemetry = vi.hoisted(() => vi.fn());
+const toastSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>();
+  return {
+    ...actual,
+    toast: (...args: Parameters<typeof actual.toast>) => {
+      toastSpy(...args);
+      return actual.toast(...args);
+    },
+  };
+});
+vi.mock("@/composables/useServiceCorrelation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useServiceCorrelation")>();
+  return {
+    ...actual,
+    useServiceCorrelation: () => ({ ...actual.useServiceCorrelation(), findRelatedTelemetry }),
+  };
+});
 
 vi.mock("@/components/common/LoadingProgress.vue", () => ({
   default: {
@@ -520,6 +554,26 @@ describe("SearchResult Component", () => {
       await wrapper.vm.copyLogToClipboard(mockLog, false);
 
       expect(typeof wrapper.vm.copyLogToClipboard).toBe("function");
+    });
+
+    it("copies a text cell value without surrounding quotes", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard("slackb.com");
+
+      expect(clipboardSpy).toHaveBeenCalledWith("slackb.com", expect.anything(), expect.anything());
+    });
+
+    it("still copies an object as JSON", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard({ env: "prod" });
+
+      expect(clipboardSpy).toHaveBeenCalledWith(
+        '{"env":"prod"}',
+        expect.anything(),
+        expect.anything(),
+      );
     });
   });
 
@@ -1737,12 +1791,90 @@ describe("SearchResult Component", () => {
     });
   });
 
-  describe("correlation under a license lock", () => {
+  describe("correlation from a log row", () => {
     it("starts no correlation lookup while the license locks correlation", async () => {
       store.state.zoConfig = { ...store.state.zoConfig, features: { correlation: "locked" } };
       await wrapper.vm.openCorrelationFromLog({ _timestamp: 1, service: "checkout" });
       expect(wrapper.vm.correlationLoading).toBe(false);
       expect(wrapper.vm.correlationContext).toBeNull();
+    });
+
+    it("checks metric data only for the streams the Metrics tab names, over its window", async () => {
+      const related = (metrics: object[]) => ({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics, traces: [], profiles: [] },
+        },
+      });
+      findRelatedTelemetry.mockResolvedValueOnce(related([{ stream_name: "cpu", filters: {} }]));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      expect(findRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+
+      const { timeRange, checkMetricData } = wrapper.vm.correlationDashboardProps;
+      const answer = [{ stream_name: "cpu", filters: {}, has_data: true }];
+      findRelatedTelemetry.mockResolvedValueOnce(related(answer));
+      const { signal } = new AbortController();
+      await expect(checkMetricData(timeRange, ["cpu"], signal)).resolves.toEqual(answer);
+      expect(findRelatedTelemetry.mock.lastCall!.slice(3)).toEqual([
+        "app",
+        { start: timeRange.startTime, end: timeRange.endTime },
+        expect.objectContaining({ orByName: true, checkData: true, checkStreams: ["cpu"], signal }),
+      ]);
+    });
+
+    it("runs the latest lookup while an older one is in flight, and ignores the older answer", async () => {
+      const related = (service: string) => ({
+        correlationData: {
+          service_name: service,
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      let answerOld = (_: unknown) => {};
+      findRelatedTelemetry
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(related("payments"));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      const old = wrapper.vm.openCorrelationFromLog({
+        _timestamp: 1_000_000_000,
+        service: "checkout",
+      });
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "payments" });
+      const [oldSignal, newSignal] = findRelatedTelemetry.mock.calls.map((call) => call[5].signal);
+      expect([oldSignal?.aborted, newSignal?.aborted]).toEqual([true, false]);
+      answerOld(related("checkout"));
+      await old;
+      expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+      expect(wrapper.vm.correlationDashboardProps.serviceName).toBe("payments");
+      expect(wrapper.vm.correlationLoading).toBe(false);
+    });
+
+    it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      findRelatedTelemetry.mockResolvedValueOnce({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          ambiguous_locations: places,
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      const everyPlace = wrapper.vm.correlationDashboardProps;
+
+      findRelatedTelemetry.mockResolvedValueOnce(null);
+      await everyPlace.placeScope.choose(places[0]);
+      expect(wrapper.vm.correlationDashboardProps).toBe(everyPlace);
+      const [notice] = toastSpy.mock.lastCall!;
+      expect({ ...notice, message: String(notice.message) }).toEqual({
+        variant: "warning",
+        message: "Nothing related found in c1.",
+      });
     });
   });
 });
@@ -1896,8 +2028,9 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
   const slotted = { template: '<div><slot name="trigger" /><slot /></div>' };
   const doorStub = { props: ["dataTest"], template: '<i :data-test="dataTest" />' };
   const sparkleStub = {
+    props: ["label"],
     emits: ["sendToAiChat"],
-    template: "<button @click=\"$emit('sendToAiChat')\" />",
+    template: '<button :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
   };
   const row = { _timestamp: 1, message: "a" };
 
@@ -1953,6 +2086,9 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
     await flushPromises();
     const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
     expect(cell.findAll('[data-test="logs-search-result-ai-btn"]')).toHaveLength(1);
+    expect(cell.get('[data-test="logs-search-result-ai-btn"]').attributes("aria-label")).toBe(
+      "Add log row to chat",
+    );
     await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
     expect(addDoorToChat).toHaveBeenCalledWith(
       expect.objectContaining({ objectKind: "log_row", boundOrg: "test-org" }),
@@ -1961,6 +2097,18 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
     );
     expect(wrapper.find('[data-test="ai-entry-log-row-explain"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="ai-entry-log-field-explain"]').exists()).toBe(false);
+  });
+
+  it("closes the cell toolbar once its sparkle added the row, and keeps it on the row it acts on", async () => {
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    const table = wrapper.findComponent({ name: "OTable" });
+    // The stub's props are untyped, so the bare attribute arrives as "" rather than true.
+    expect(table.props("cellActionsInRow")).toBe("");
+    const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
+    await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
+    expect(addDoorToChat).toHaveBeenCalledTimes(1);
+    expect(table.emitted("toolbar-closed")).toHaveLength(1);
   });
 
   it("right-click offers add value and add row, and no explain items", async () => {

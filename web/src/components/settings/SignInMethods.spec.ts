@@ -171,6 +171,24 @@ describe("SignInMethods", () => {
     wrapper.unmount();
   });
 
+  it("says a search matched nobody, not that nobody signs in yet, and clears it", async () => {
+    mockRoute.query = { q: "zz" };
+    const wrapper = await mountTab(listing([]));
+    mockRoute.query = {};
+    const empty = wrapper.find('[data-test="settings-sign-in-methods-nobody"]');
+    const noun = t("emptyState.filtered.fallbackNoun");
+    expect(empty.text()).toContain(t("emptyState.filtered.title", { noun }));
+    expect(empty.text()).not.toContain(
+      t("settings.signInMethods.nobodyTitle", { domain: "acme.io" }),
+    );
+    await wrapper.findComponent({ name: "OEmptyState" }).vm.$emit("action", "clear-filters");
+    await settle();
+    expect(wrapper.text()).toContain(
+      t("settings.signInMethods.nobodyTitle", { domain: "acme.io" }),
+    );
+    wrapper.unmount();
+  });
+
   it("asks the parent to open Linked domains when no domain is verified", async () => {
     const wrapper = await mountTab({ ...listing([]), domains: [] });
     await wrapper.findComponent({ name: "OEmptyState" }).vm.$emit("action", "go-to-linked");

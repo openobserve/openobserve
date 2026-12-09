@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { PlaceScope } from "@/plugins/correlation/correlationHeader";
 import type { I18nText, TranslateFn } from "@/types/i18n";
 
 import { ref, computed, watch, onUnmounted } from "vue";
@@ -38,6 +39,8 @@ export interface CorrelatedLogsProps {
   additionalDimensions?: Record<string, string>;
   matchedSetId?: string;
   chipDimensions?: Record<string, string>;
+  /** The semantic group each chipDimensions field belongs to in this answer (`chipDimensionGroups`). */
+  chipGroups?: Record<string, string>;
   sourceEvent?: {
     timestamp?: number | string;
     severity?: string;
@@ -60,6 +63,8 @@ export interface CorrelatedLogsProps {
   hideSearchTermActions?: boolean;
   hideDimensionFilters?: boolean;
   hideResetFiltersButton?: boolean;
+  indentHeader?: boolean;
+  placeScope?: PlaceScope | null;
 }
 
 export interface LogEntry {

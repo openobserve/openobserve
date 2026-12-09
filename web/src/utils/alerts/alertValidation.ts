@@ -8,7 +8,7 @@ import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import CronExpressionParser from "cron-parser";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
+import { conditionListValues, isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
 import type { I18nText } from "@/types/i18n";
 
 /**
@@ -26,6 +26,51 @@ export type Translator = (key: string, named?: Record<string, unknown>) => I18nT
  *  stays callable (it is exercised by validateAlerts.spec.ts, which asserts
  *  validity rather than message text on that path). */
 const echoKeyTranslator: Translator = (key) => key as unknown as I18nText;
+
+// Every spelling the backend `Operator` enum deserializes (names and serde aliases).
+const V2_CONDITION_OPERATORS = new Set([
+  "=",
+  "!=",
+  "<>",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "contains",
+  "Contains",
+  "str_match",
+  "not_contains",
+  "NotContains",
+  "Not Contains",
+  "is_null",
+  "IsNull",
+  "Is Null",
+  "is_not_null",
+  "IsNotNull",
+  "Is Not Null",
+  "is_empty",
+  "IsEmpty",
+  "is_not_empty",
+  "IsNotEmpty",
+  "in",
+  "IN",
+  "not_in",
+  "NOT IN",
+  "starts_with",
+  "Starts With",
+  "ends_with",
+  "Ends With",
+  "re_match",
+  "regex",
+  "re_not_match",
+  "not_regex",
+]);
+
+const V2_LOGICAL_OPERATORS = ["AND", "OR"];
+
+// Backend limits in src/config/src/meta/alerts/condition_ops.rs.
+const MAX_IN_LIST_VALUES = 1000;
+const MAX_REGEX_PATTERN_LEN = 1024;
 
 interface QueryCondition {
   conditions?: {
@@ -50,6 +95,10 @@ interface QueryCondition {
       value: string;
       ignore_case?: boolean;
     }>;
+    filterType?: string;
+    logicalOperator?: string;
+    version?: number;
+    conditions?: any;
   };
   sql?: string | null;
   promql?: string | null;
@@ -161,8 +210,15 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
       case "custom":
         // Handle both condition formats
         if (alert.query_condition.conditions) {
+          const v2Group =
+            alert.query_condition.conditions.version === 2
+              ? alert.query_condition.conditions.conditions
+              : alert.query_condition.conditions;
+          if (alert.query_condition.conditions.version === 2 || v2Group.filterType === "group") {
+            validateV2Group(v2Group, "", result.errors, t);
+          }
           // Format 1: Using groupId and items
-          if (alert.query_condition.conditions.items) {
+          else if (alert.query_condition.conditions.items) {
             if (!Array.isArray(alert.query_condition.conditions.items)) {
               result.errors.push(t("alerts.validation.conditionItemsArray"));
             } else {
@@ -349,8 +405,9 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
     }
 
     // Validate threshold
-    if (typeof trigger.threshold !== "number" || trigger.threshold < 1) {
-      result.errors.push(t("alerts.validation.thresholdPositiveNumber"));
+    // Any i64 is valid on the backend (SLO alerts store 0).
+    if (typeof trigger.threshold !== "number" || !Number.isInteger(trigger.threshold)) {
+      result.errors.push(t("alerts.validation.thresholdInteger"));
     }
 
     // Validate silence
@@ -402,6 +459,78 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
 
   result.isValid = result.errors.length === 0;
   return result;
+}
+
+const isV2Group = (node: any): boolean =>
+  !!node &&
+  node.filterType === "group" &&
+  V2_LOGICAL_OPERATORS.includes(node.logicalOperator) &&
+  Array.isArray(node.conditions);
+
+/** Mirrors the backend `ConditionGroup` / `ConditionItem` deserializer; `path` is the 1-based position. */
+function validateV2Group(group: any, path: string, errors: string[], t: Translator): void {
+  if (!isV2Group(group)) {
+    errors.push(
+      path
+        ? t("alerts.validation.invalidConditionGroup", { index: path })
+        : t("alerts.validation.invalidConditionsFormat"),
+    );
+    return;
+  }
+  group.conditions.forEach((item: any, i: number) => {
+    const index = path ? `${path}.${i + 1}` : `${i + 1}`;
+    if (item?.filterType === "group") {
+      validateV2Group(item, index, errors, t);
+      return;
+    }
+    if (item?.filterType !== "condition") {
+      errors.push(t("alerts.validation.invalidConditionGroup", { index }));
+      return;
+    }
+    if (
+      typeof item.column !== "string" ||
+      !item.column.trim() ||
+      !item.operator ||
+      (item.value === undefined && !isUnaryOperator(item.operator))
+    ) {
+      errors.push(t("alerts.validation.conditionIncomplete", { index }));
+    }
+    if (item.operator && !V2_CONDITION_OPERATORS.has(item.operator)) {
+      errors.push(
+        t("alerts.validation.invalidOperatorInCondition", { operator: item.operator, index }),
+      );
+    }
+    if (!V2_LOGICAL_OPERATORS.includes(item.logicalOperator)) {
+      errors.push(t("alerts.validation.conditionLogicalOperator", { index }));
+    }
+    if (item.ignore_case != null && typeof item.ignore_case !== "boolean") {
+      errors.push(t("alerts.validation.ignoreCaseBoolean", { index }));
+    }
+    if (item.case_insensitive != null && typeof item.case_insensitive !== "boolean") {
+      errors.push(t("alerts.validation.caseInsensitiveBoolean", { index }));
+    }
+    if (!extendedValueAccepted(item.operator, item.value)) {
+      errors.push(t("alerts.validation.invalidConditionValue", { operator: item.operator, index }));
+    }
+  });
+}
+
+const isScalar = (v: unknown): boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+
+/** The backend's save-time value shape checks (condition_ops.rs validate_condition_value); regex syntax is left to the server. */
+function extendedValueAccepted(operator: unknown, value: unknown): boolean {
+  if (operator === "in" || operator === "IN" || operator === "not_in" || operator === "NOT IN") {
+    const items = conditionListValues(value);
+    return items.length >= 1 && items.length <= MAX_IN_LIST_VALUES && items.every(isScalar);
+  }
+  if (["starts_with", "Starts With", "ends_with", "Ends With"].includes(operator as string)) {
+    return isScalar(value);
+  }
+  if (["re_match", "regex", "re_not_match", "not_regex"].includes(operator as string)) {
+    return typeof value === "string" && [...value].length <= MAX_REGEX_PATTERN_LEN;
+  }
+  return true;
 }
 
 export interface ValidationContext {
@@ -505,8 +634,7 @@ export const validateInputs = (
   }
 
   if (
-    isNaN(Number(input.trigger_condition.threshold)) ||
-    Number(input.trigger_condition.threshold) < 1 ||
+    !Number.isInteger(Number(input.trigger_condition.threshold)) ||
     !input.trigger_condition.operator
   ) {
     notify &&
@@ -564,10 +692,31 @@ export const validateInputs = (
   return true;
 };
 
+// Blur path: the editor debounces its value, so wait it out before validating.
 export const validateSqlQuery = async (
   formData: AlertFormData,
   context: ValidationContext,
 ): Promise<void> => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  runSqlQueryValidation(formData, context);
+};
+
+// buildQueryPayload marks the request base64 when the org encodes SQL, so the
+// search decodes it; SQL put in afterwards must be encoded the same way.
+const requestSql = (query: any, sql: string): string => {
+  if (query?.encoding !== "base64") return sql;
+  const encoded = b64EncodeUnicode(sql);
+  // Plain SQL under a base64 flag is a 400, so a text that cannot be encoded goes unflagged.
+  if (encoded === null) delete query.encoding;
+  return encoded ?? sql;
+};
+
+// Sets validateSqlQueryPromise synchronously so a save that calls this awaits
+// the check of the SQL it is about to send, not an older one.
+export const runSqlQueryValidation = (
+  formData: AlertFormData,
+  context: ValidationContext,
+): Promise<unknown> => {
   const {
     store,
     t,
@@ -581,19 +730,23 @@ export const validateSqlQuery = async (
   const clearRanges = () => {
     if (sqlErrorRanges) sqlErrorRanges.value = [];
   };
-
-  // Delaying the validation by 300ms, as editor has debounce of 300ms. Else old value will be used for validation
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  const track = (promise: Promise<unknown>) => {
+    validateSqlQueryPromise.value = promise;
+    // Save awaits this later; until then a rejection would be reported as unhandled.
+    promise.catch(() => {});
+    return promise;
+  };
 
   // Skip validation if SQL query is empty or only whitespace
   if (!formData.query_condition.sql || formData.query_condition.sql.trim() === "") {
     sqlQueryErrorMsg.value = "";
     clearRanges();
-    return;
+    return track(Promise.resolve(""));
   }
 
+  // getParser has already put the reason in sqlQueryErrorMsg.
   if (!getParser(formData.query_condition.sql)) {
-    return;
+    return track(Promise.reject("sql_error"));
   }
 
   const query = buildQueryPayload(
@@ -609,61 +762,61 @@ export const validateSqlQuery = async (
   // We get 15 minutes time range for the query, so reducing it by 13 minutes to get 2 minute data
   query.query.start_time = query.query.start_time + 780000000;
 
-  query.query.sql = formData.query_condition.sql;
+  query.query.sql = requestSql(query, formData.query_condition.sql);
 
   if (formData.query_condition.vrl_function)
     query.query.query_fn = b64EncodeUnicode(formData.query_condition.vrl_function);
 
-  validateSqlQueryPromise.value = new Promise((resolve, reject) => {
-    searchService
-      .search({
-        org_identifier: store.state.selectedOrganization.identifier,
-        query,
-        page_type: formData.stream_type,
-        validate: true,
-      })
-      .then((res: any) => {
-        sqlQueryErrorMsg.value = "";
-        clearRanges();
+  return track(
+    new Promise((resolve, reject) => {
+      searchService
+        .search({
+          org_identifier: store.state.selectedOrganization.identifier,
+          query,
+          page_type: formData.stream_type,
+          validate: true,
+        })
+        .then((res: any) => {
+          sqlQueryErrorMsg.value = "";
+          clearRanges();
 
-        if (res.data?.function_error) {
-          vrlFunctionError.value = res.data.function_error;
-          toast({
-            variant: "error",
-            message: t("alerts.validation.invalidVrlFunction"),
-          });
-          reject("function_error");
-        } else vrlFunctionError.value = "";
+          if (res.data?.function_error) {
+            vrlFunctionError.value = res.data.function_error;
+            toast({
+              variant: "error",
+              message: t("alerts.validation.invalidVrlFunction"),
+            });
+            reject("function_error");
+          } else vrlFunctionError.value = "";
 
-        resolve("");
-      })
-      .catch((err: any) => {
-        sqlQueryErrorMsg.value = err.response?.data?.message
-          ? err.response?.data?.message
-          : t("alerts.validation.invalidSqlQuery");
+          resolve("");
+        })
+        .catch((err: any) => {
+          sqlQueryErrorMsg.value = err.response?.data?.message
+            ? err.response?.data?.message
+            : t("alerts.validation.invalidSqlQuery");
 
-        // Error message is displayed inline below the editor
-        // No need for toast notification as it's redundant
+          // Error message is displayed inline below the editor
+          // No need for toast notification as it's redundant
 
-        // Locate the offending token in the SQL and squiggle it in the editor.
-        if (sqlErrorRanges) {
-          rangesFromServerError({
-            code: err.response?.data?.code,
-            message: err.response?.data?.message,
-            errorDetail: err.response?.data?.error_detail,
-            sqlMode: true,
-            query: formData.query_condition.sql,
-            streamName: formData.stream_name,
-          }).then((ranges) => {
-            sqlErrorRanges.value = ranges;
-          });
-        }
+          // Locate the offending token in the SQL and squiggle it in the editor.
+          if (sqlErrorRanges) {
+            rangesFromServerError({
+              code: err.response?.data?.code,
+              message: err.response?.data?.message,
+              errorDetail: err.response?.data?.error_detail,
+              sqlMode: true,
+              query: formData.query_condition.sql,
+              streamName: formData.stream_name,
+            }).then((ranges) => {
+              sqlErrorRanges.value = ranges;
+            });
+          }
 
-        reject("sql_error");
-      });
-  });
-  // Save awaits this later; until then a rejection would be reported as unhandled.
-  validateSqlQueryPromise.value.catch(() => {});
+          reject("sql_error");
+        });
+    }),
+  );
 };
 
 export const saveAlertJson = async (
@@ -731,7 +884,7 @@ export const saveAlertJson = async (
 
       delete query.aggs;
       query.query.start_time = query.query.start_time + 780000000;
-      query.query.sql = jsonPayload.query_condition.sql;
+      query.query.sql = requestSql(query, jsonPayload.query_condition.sql);
 
       if (jsonPayload.query_condition.vrl_function) {
         query.query.query_fn = b64EncodeUnicode(jsonPayload.query_condition.vrl_function);

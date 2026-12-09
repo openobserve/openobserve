@@ -389,6 +389,185 @@ describe("useAssistantApprovals", () => {
     });
   });
 
+  it("shows the actual dashboard deleted in a second tab when only one target was approved", async () => {
+    const frame: ConfirmationRequiredFrame = {
+      ...DELETE,
+      kind: "delete",
+      targets: [
+        { key: "turn-1:1:0", type: "dashboard", name: "Keep", id: "dash-keep" },
+        { key: "turn-1:1:1", type: "dashboard", name: "Old", id: "dash-old" },
+      ],
+    };
+    const sender = setup(frame);
+    sender.env.confirm.mockResolvedValueOnce({
+      items: [{ type: "dashboard", id: "dash-old", name: "Old", status: "done" }],
+    });
+    const result = await sender.approvals.decide(
+      sender.sid,
+      { approved: true, scope: "once", items: ["turn-1:1:1"] },
+      sender.block.id,
+    );
+    expect(result.status).toBe("done");
+    const hint = sender.posted.mock.calls[0][1];
+    expect(hint).toMatchObject({
+      outcome: "approved",
+      items: [{ key: "turn-1:1:1", status: "done" }],
+    });
+    expect(Object.keys(hint.items[0]).sort()).toEqual(["key", "status"]);
+    const receiver = setup(frame);
+    receiver.handlers.get("approval_resolved")?.({ ...hint, sid: receiver.sid });
+    const record = approvalOutcomeOf(receiver.session, receiver.block.id);
+    expect(record.outcome?.state).toBe("done");
+    expect(record.result?.items).toEqual([
+      { type: "dashboard", id: "dash-old", name: "Old", status: "done" },
+    ]);
+  });
+
+  it("enriches a decision-only browser hint with the live delete result", () => {
+    const { sid, session, handlers, block, approvals } = setup();
+    const hint = {
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      at: now,
+    } as const;
+    handlers.get("approval_resolved")?.(hint);
+    approvals.onResolved(sid, {
+      type: "confirmation_resolved",
+      id: block.id,
+      approved: true,
+      outcome: "partial",
+      detail: "Delete failed",
+      items: [
+        { type: "alert", id: "a1", name: "First", status: "done" },
+        { type: "alert", id: "a2", name: "Second", status: "failed", message: "Not found" },
+      ],
+    });
+    handlers.get("approval_resolved")?.(hint);
+    const record = approvalOutcomeOf(session, block.id);
+    expect(record.outcome?.state).toBe("partial");
+    expect(record.result?.items[1]).toMatchObject({ name: "Second", message: "Not found" });
+  });
+
+  it.each(["failed", "skipped"] as const)(
+    "keeps a late live %s execution after a decision-only hint",
+    (outcome) => {
+      const { sid, session, handlers, block, approvals } = setup();
+      handlers.get("approval_resolved")?.({
+        v: 1,
+        type: "approval_resolved",
+        sid,
+        callId: block.id,
+        approved: true,
+        at: now,
+      });
+      approvals.onResolved(sid, {
+        type: "confirmation_resolved",
+        id: block.id,
+        approved: true,
+        outcome,
+        items: [
+          {
+            type: "alert",
+            id: "2Yx9alert",
+            name: "checkout-latency-old",
+            status: outcome,
+            code: outcome === "skipped" ? "recheck_failed" : "404",
+          },
+        ],
+      });
+      const record = approvalOutcomeOf(session, block.id);
+      expect(record.outcome?.state).toBe(outcome);
+      expect(record.result?.items[0].status).toBe(outcome);
+    },
+  );
+
+  it("reconciles a failed execution from a separate sign-in without posting a decision", async () => {
+    const { sid, approvals, session, block, env } = setup(DELETE, false, () => ({
+      active_turn: false,
+      approvals: [
+        {
+          id: DELETE.id!,
+          status: "approved",
+          resolved: {
+            outcome: "failed",
+            items: [
+              {
+                type: "alert",
+                id: "2Yx9alert",
+                name: "checkout-latency-old",
+                status: "failed",
+                code: "404",
+              },
+            ],
+          },
+        },
+      ],
+    }));
+    await approvals.reconcile(sid);
+    const record = approvalOutcomeOf(session, block.id);
+    expect(record.outcome?.state).toBe("failed");
+    expect(record.result?.items[0].status).toBe("failed");
+    expect(env.confirm).not.toHaveBeenCalled();
+  });
+
+  it("omits target keys when a result id matches multiple targets", async () => {
+    const { sid, env, approvals, posted, block } = setup({
+      ...DELETE,
+      kind: "delete",
+      targets: [
+        { key: "first", type: "panel", name: "First", id: "shared-id" },
+        { key: "second", type: "panel", name: "Second", id: "shared-id" },
+      ],
+    });
+    env.confirm.mockResolvedValueOnce({
+      items: [{ type: "panel", id: "shared-id", name: "First", status: "done" }],
+    });
+    await approvals.decide(sid, { approved: true, scope: "once", items: ["first"] }, block.id);
+    expect(posted.mock.calls[0][1]).toMatchObject({ approved: true, outcome: "approved" });
+    expect(posted.mock.calls[0][1]).not.toHaveProperty("items");
+  });
+
+  it("reads a newly created alert's ID from history when a browser hint has only the result status", async () => {
+    const frame: ConfirmationRequiredFrame = {
+      ...DELETE,
+      tool: "CreateAlert",
+      kind: "create",
+      targets: [{ type: "alert", name: "New alert" }],
+    };
+    const sender = setup(frame);
+    sender.env.confirm.mockResolvedValueOnce({
+      items: [{ type: "alert", id: "created-alert-id", name: "New alert", status: "done" }],
+    });
+    await sender.approvals.decide(sender.sid, { approved: true, scope: "once" }, sender.block.id);
+    const hint = sender.posted.mock.calls[0][1];
+    expect(hint.outcome).toBe("approved");
+    expect(JSON.stringify(hint)).not.toContain("created-alert-id");
+    const receiver = setup(frame, false, () => ({
+      active_turn: false,
+      approvals: [
+        {
+          id: frame.id!,
+          status: "approved",
+          resolved: {
+            outcome: "approved",
+            items: [{ type: "alert", id: "created-alert-id", name: "New alert", status: "done" }],
+          },
+        },
+      ],
+    }));
+    receiver.handlers.get("approval_resolved")?.({ ...hint, sid: receiver.sid });
+    await vi.waitFor(() =>
+      expect(approvalOutcomeOf(receiver.session, receiver.block.id).result?.items[0]?.id).toBe(
+        "created-alert-id",
+      ),
+    );
+    expect(receiver.outcome()?.state).toBe("done");
+    expect(receiver.env.confirm).not.toHaveBeenCalled();
+  });
+
   it("tells the other tabs an approve failed, with the server's reason", async () => {
     const { sid, env, approvals, session, posted, block } = setup();
     env.confirm.mockResolvedValueOnce({
@@ -414,6 +593,19 @@ describe("useAssistantApprovals", () => {
       outcome: "failed",
       detail: "Alert not found",
       at: now,
+    });
+  });
+
+  it("shares the server's failure when it has no per-target rows", async () => {
+    const { sid, approvals, env, posted, block } = setup();
+    env.confirm.mockResolvedValueOnce({
+      resolved: { outcome: "failed", detail: "Server refused the approval" },
+    });
+    await approvals.decide(sid, { approved: true, scope: "once" }, block.id);
+    expect(posted.mock.calls[0][1]).toMatchObject({
+      approved: true,
+      outcome: "failed",
+      detail: "Server refused the approval",
     });
   });
 
@@ -704,6 +896,37 @@ describe("useAssistantApprovals", () => {
     env.confirm.mockRejectedValueOnce({ response: { status: 409, data: { code: "conflict" } } });
     await approvals.decide(sid, { approved: true, scope: "once" }, held(sid));
     expect(outcome()?.state).toBe("delivery_failed");
+  });
+
+  it("reads the stored outcome of an already settled approval with no resume", async () => {
+    const { sid, approvals, env, outcome, session, resend } = setup(DELETE, false, () => ({
+      active_turn: false,
+      pending_approval: false,
+      approvals: [
+        {
+          id: DELETE.id!,
+          status: "approved",
+          resolved: {
+            outcome: "failed",
+            items: [{ type: "alert", name: "checkout-latency-old", status: "failed" }],
+          },
+        },
+      ],
+    }));
+    env.confirm.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { code: "already_submitted", reason: "approval_resolved", approved: true },
+      },
+    });
+    await approvals.decide(sid, { approved: true, scope: "once" }, held(sid));
+    expect(outcome()?.state).toBe("deciding");
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    expect(outcome()?.state).toBe("failed");
+    expect(approvalOutcomeOf(session, DELETE.id!).result?.items[0].status).toBe("failed");
+    await approvals.sendAgain(sid, DELETE.id!);
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(resend).not.toHaveBeenCalled();
   });
 
   it("extends out of view from the background budget and reports what came of it", async () => {
@@ -1234,9 +1457,17 @@ describe("useAssistantApprovals", () => {
 
   it("names the heading by kind and entity, never by a tool-name prefix", () => {
     expect(approvalEntity(approvalOf(DELETE))).toBe("alert");
-    expect(approvalHeading(t, approvalOf(DELETE), 1)).toContain(
-      "assistant.approval.heading.delete",
-    );
+    expect(approvalHeading(t, approvalOf(DELETE), 1)).toContain("assistant.approval.named");
+    const two = {
+      ...DELETE,
+      args: {
+        items: [
+          { resource_type: "alert", name: "a", id: "a1" },
+          { resource_type: "alert", name: "b", id: "b1" },
+        ],
+      },
+    };
+    expect(approvalHeading(t, approvalOf(two), 2)).toContain("assistant.approval.heading.delete");
     expect(approvalHeading(t, approvalOf({ ...PERMISSION, tool: "DeleteStream" }), 1)).toContain(
       "assistant.approval.heading.permission",
     );

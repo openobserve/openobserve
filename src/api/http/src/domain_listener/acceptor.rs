@@ -43,7 +43,6 @@ use tokio_rustls::{
     LazyConfigAcceptor, StartHandshake,
     rustls::{
         ServerConfig,
-        crypto::ring,
         server::{Acceptor, ClientHello, NoServerSessionStorage, ResolvesServerCert},
         sign::CertifiedKey,
     },
@@ -750,13 +749,16 @@ impl ResolvesServerCert for ByHostname {
     }
 }
 
-/// The ring provider explicitly; resumption is off so a released hostname cannot resume.
+/// The aws-lc-rs provider for the configured key-exchange mode; resumption is off so a released
+/// hostname cannot resume.
 fn tls_config(resolver: Arc<dyn ResolvesServerCert>, alpn: Vec<Vec<u8>>) -> Arc<ServerConfig> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("the ring provider supports the default protocol versions")
-        .with_no_client_auth()
-        .with_cert_resolver(resolver);
+    let post_quantum = config::get_config().common.tls_post_quantum_enabled;
+    let mut config =
+        ServerConfig::builder_with_provider(openobserve_tls::crypto_provider(post_quantum))
+            .with_safe_default_protocol_versions()
+            .expect("the aws-lc-rs provider supports the default protocol versions")
+            .with_no_client_auth()
+            .with_cert_resolver(resolver);
     config.alpn_protocols = alpn;
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;

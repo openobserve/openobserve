@@ -201,6 +201,10 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
             )?;
     }
 
+    openobserve_tls::install_default_provider(
+        config::get_config().common.tls_post_quantum_enabled,
+    )?;
+
     if app.subcommand().is_none() {
         return Ok(false);
     }

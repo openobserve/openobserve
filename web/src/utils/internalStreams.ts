@@ -42,6 +42,39 @@ const USER_SOURCED_NAMES: ReadonlySet<string> = new Set(USER_SOURCED_STREAM_NAME
 // the service graph derives traces_service_graph_* metrics from any traces, sample ones included
 const DERIVED_STREAM_PREFIX = "traces_service_graph_";
 
+const META_ORG = "_meta";
+
+/** Mirrors INTERNAL_STREAM_NAMES in usage.rs: every stream name O2 writes itself. */
+const INTERNAL_STREAM_NAMES: ReadonlySet<string> = new Set([
+  "usage",
+  "audit",
+  "stats",
+  "triggers",
+  "errors",
+  "data_retention_usage",
+  "cloud_events",
+  "_agent_signals",
+  "_redaction_evidence",
+  "_evaluator",
+  "_llm_scores",
+  "_llm_experiment",
+  "_anomalies",
+]);
+
+/** The other names is_system_stream in usage.rs marks internal in every org, and those only in `_meta`. */
+const SYSTEM_STREAM_NAMES: ReadonlySet<string> = new Set([
+  "_rumdata",
+  "_rumlog",
+  "_sessionreplay",
+  "synthetics_results",
+  "synthetics_step_results",
+  "slo_slices",
+]);
+const META_SYSTEM_STREAM_NAMES: ReadonlySet<string> = new Set([
+  "self_profiles",
+  "auto_investigate_decisions",
+]);
+
 export function isUserDataStreamType(streamType: string): streamType is UserDataStreamType {
   return (USER_DATA_STREAM_TYPES as readonly string[]).includes(streamType);
 }
@@ -56,6 +89,24 @@ export function isUserDataStream(
     (stream?.is_internal !== true || USER_SOURCED_NAMES.has(stream?.name ?? "")) &&
     !(stream?.name ?? "").startsWith(DERIVED_STREAM_PREFIX)
   );
+}
+
+/** Mirrors is_system_stream in usage.rs, for rows that carry a name but no is_internal flag. */
+export function isSystemStreamName(org: string, name: string): boolean {
+  if (name.startsWith("_o2_")) return true;
+  if (INTERNAL_STREAM_NAMES.has(name))
+    return name.startsWith("_") || name === "triggers" || name === "usage" || org === META_ORG;
+  if (SYSTEM_STREAM_NAMES.has(name)) return true;
+  return org === META_ORG && META_SYSTEM_STREAM_NAMES.has(name);
+}
+
+/** isUserDataStream for a stream known only by org, name and type, such as a resources search hit. */
+export function isUserDataStreamName(org: string, name: string, streamType: string): boolean {
+  return isUserDataStream({
+    name,
+    stream_type: streamType,
+    is_internal: isSystemStreamName(org, name),
+  });
 }
 
 /** The rows of a stream list that hold user data. */

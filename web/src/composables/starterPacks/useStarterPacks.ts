@@ -67,12 +67,13 @@ import { alertItem, dashboardItems, locateStream, type MatchItem } from "./packM
 import {
   matchAlerts,
   readBindingSources,
+  readCurrentColumns,
   readOrgStreams,
   readSchemaColumns,
 } from "./packMatchData";
 import { MAX_STREAM_COPIES } from "./streamCandidates";
 import { UNSAFE_NAME_ALL } from "./useEmailMeDestination";
-import { isRunning, useInstallRecords } from "./useInstallRecords";
+import { isLiveRun, markRunStartedHere, useInstallRecords } from "./useInstallRecords";
 import { catalogVersion } from "./usePackCatalog";
 import { StreamRewriteError } from "./streamRewriter";
 import { useRewriteChecks } from "./useRewriteChecks";
@@ -217,7 +218,7 @@ export function useStarterPacks(org: string) {
     };
   };
 
-  const readDashboardSchemas = async (doc: Record<string, any>) => {
+  const readDashboardSchemas = async (doc: Record<string, any>, installing: boolean) => {
     const wanted = dashboardStreams(doc);
     const schemas = new Map<string, Set<string>>();
     if (!wanted.length) return schemas;
@@ -233,7 +234,11 @@ export function useStarterPacks(org: string) {
       wanted
         .filter((name) => typeOf.has(name))
         .map(async (name) => {
-          const columns = await readSchemaColumns(org, typeOf.get(name)!, name, true);
+          const type = typeOf.get(name)!;
+          // An install saves the fit, so a field that arrived since the preview must count.
+          const columns = installing
+            ? await readSchemaColumns(org, type, name, true)
+            : await readCurrentColumns(org, type, name);
           if (columns.length) schemas.set(name, new Set(columns));
         }),
     );
@@ -243,20 +248,21 @@ export function useStarterPacks(org: string) {
   const fitLoadedDashboard = async (
     loaded: Record<string, any>,
     adaptation: PackAdaptation = NO_ADAPTATION,
+    installing = false,
   ): Promise<DashboardFit> => {
     if (!adaptation.repairs.length && !adaptation.bindings.length) {
-      return fitDashboard(loaded, await readDashboardSchemas(loaded));
+      return fitDashboard(loaded, await readDashboardSchemas(loaded, installing));
     }
     // A panel the fit drops anyway must not fail the whole dashboard, so planning waits for the fit.
     const unplanned = { ...rewriteChecks, sql: async () => {} };
     const doc = await adaptDashboard(loaded, adaptation, unplanned);
-    const fit = fitDashboard(doc, await readDashboardSchemas(doc));
+    const fit = fitDashboard(doc, await readDashboardSchemas(doc, installing));
     await planKeptPanels(fit.doc, rewriteChecks);
     return fit;
   };
 
   const fitPackDashboard = async (dashboard: PackDashboard, adaptation?: PackAdaptation) =>
-    fitLoadedDashboard(await dashboard.load(), adaptation);
+    fitLoadedDashboard(await dashboard.load(), adaptation, true);
 
   const dashboardAdapter = (
     pack: StarterPack,
@@ -816,7 +822,7 @@ export function useStarterPacks(org: string) {
       ({ status }) => status === "installing" || status === "incomplete",
     );
     // A live run blocks everyone, its starter's other tabs too; a stopped one is anyone's to finish.
-    const live = unfinished.find((row) => isRunning(row, Date.now() * 1000));
+    const live = unfinished.find((row) => isLiveRun(row, Date.now() * 1000));
     if (live) throw new StarterPackBusyError(live.installedBy ?? "");
     const interrupted = resumeOf
       ? unfinished.find(({ installId }) => installId === resumeOf)
@@ -867,6 +873,7 @@ export function useStarterPacks(org: string) {
     // Claimed before the planning reads, so a refused write answers at once; stamped right before
     // the write, so the order the race check reads is the order of the writes.
     record.installedAt = Date.now() * 1000;
+    markRunStartedHere(record.runId!);
     await writeRun(record);
     let planned = record.items.some((item) => item.status !== "pending" || item.attempted);
     const run = async () => {

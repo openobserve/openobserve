@@ -18,12 +18,11 @@ use axum::{
     http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use config::meta::search::StreamResponses;
 use db::alerts::{destinations::DestinationError, templates::TemplateError};
 use infra::errors;
 
 use crate::{
-    alerts::{alert::AlertError, destinations::SecretRefusal},
+    alerts::alert::AlertError,
     common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse},
     dashboards::{DashboardError, reports::ReportError},
     pipeline::db::PipelineError,
@@ -35,9 +34,6 @@ use crate::{
 };
 
 pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>) -> Response {
-    if let Some(refused) = store_refusal_response(err) {
-        return refused;
-    }
     // the status code mapping lives on `infra::errors::Error` so that other
     // consumers (e.g. audit logging) stay consistent with the HTTP responses
     let status =
@@ -62,35 +58,10 @@ pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>)
     }
 }
 
-/// The stream `error` event for `code`, plus the hint, suggestions and trace id a one-shot body
-/// built from `suggest_from` carries.
-pub fn error_code_event(
-    code: &errors::ErrorCodes,
-    suggest_from: &errors::ErrorCodes,
-    status: u16,
-    trace_id: &str,
-) -> StreamResponses {
-    let mut guidance =
-        MetaHttpResponse::error_code_with_trace_id(suggest_from, Some(trace_id.to_string()));
-    crate::error_suggest::enrich(&mut guidance, suggest_from);
-    // UI clients render message and detail, so those stay; agents read the hint and suggestions
-    StreamResponses::Error {
-        code: status,
-        message: code.get_message(),
-        error_detail: Some(code.get_error_detail()),
-        hint: guidance.hint,
-        suggestions: guidance.suggestions,
-        trace_id: guidance.trace_id,
-        error_code: Some(code.get_code()),
-    }
-}
-
 impl From<AlertError> for Response {
     fn from(value: AlertError) -> Self {
         match &value {
-            AlertError::InfraError(err) => {
-                store_refusal_response(err).unwrap_or_else(|| MetaHttpResponse::internal_error(err))
-            }
+            AlertError::InfraError(err) => MetaHttpResponse::internal_error(err),
             AlertError::CreateDefaultFolderError => MetaHttpResponse::internal_error(value),
             AlertError::AlertNameMissing
             | AlertError::AlertNameOfgaUnsupported
@@ -148,6 +119,11 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::EditConflict => {
+                let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
+                body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
+                (StatusCode::CONFLICT, Json(body)).into_response()
+            }
             AlertError::CompositeGraphLockUnavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(MetaHttpResponse::error(StatusCode::SERVICE_UNAVAILABLE, value)),
@@ -188,9 +164,7 @@ impl From<AlertError> for Response {
 pub fn destination_error_response(value: DestinationError) -> Response {
     match &value {
         DestinationError::InUse(_) => MetaHttpResponse::conflict(value),
-        DestinationError::InfraError(err) => {
-            store_refusal_response(err).unwrap_or_else(|| MetaHttpResponse::internal_error(err))
-        }
+        DestinationError::InfraError(err) => MetaHttpResponse::internal_error(err),
         DestinationError::NotFound => MetaHttpResponse::not_found(value),
         DestinationError::SlackAppNeedsEnterprise => MetaHttpResponse::forbidden(value),
         DestinationError::SlackApp(refusal) => {
@@ -205,8 +179,9 @@ pub fn destination_error_response(value: DestinationError) -> Response {
 
 pub fn template_error_response(value: TemplateError) -> Response {
     match value {
-        TemplateError::InfraError(err) => store_refusal_response(&err)
-            .unwrap_or_else(|| MetaHttpResponse::internal_error(TemplateError::InfraError(err))),
+        TemplateError::InfraError(err) => {
+            MetaHttpResponse::internal_error(TemplateError::InfraError(err))
+        }
         TemplateError::NotFound => MetaHttpResponse::not_found(TemplateError::NotFound),
         TemplateError::DeleteWithDestination(destination) => {
             MetaHttpResponse::conflict(TemplateError::DeleteWithDestination(destination))
@@ -224,8 +199,7 @@ pub fn template_error_response(value: TemplateError) -> Response {
 impl From<DashboardError> for Response {
     fn from(value: DashboardError) -> Self {
         match value {
-            DashboardError::InfraError(err) => store_refusal_response(&err)
-                .unwrap_or_else(|| MetaHttpResponse::internal_error(err)),
+            DashboardError::InfraError(err) => MetaHttpResponse::internal_error(err),
             DashboardError::DashboardNotFound => MetaHttpResponse::not_found("Dashboard not found"),
             DashboardError::UpdateMissingHash => MetaHttpResponse::bad_request(
                 "Request to update existing dashboard with missing or invalid hash value",
@@ -239,6 +213,9 @@ impl From<DashboardError> for Response {
             DashboardError::MoveMissingFolderParam => MetaHttpResponse::bad_request(
                 "Please specify from & to folder from dashboard movement",
             ),
+            DashboardError::MoveSourceFolderChanged => {
+                MetaHttpResponse::conflict(DashboardError::MoveSourceFolderChanged)
+            }
             DashboardError::MoveDestinationFolderNotFound
             | DashboardError::CreateFolderNotFound => {
                 MetaHttpResponse::not_found("Folder not found")
@@ -309,8 +286,7 @@ impl From<ReportError> for Response {
 impl From<PipelineError> for Response {
     fn from(value: PipelineError) -> Self {
         match value {
-            PipelineError::InfraError(err) => store_refusal_response(&err)
-                .unwrap_or_else(|| MetaHttpResponse::internal_error(err)),
+            PipelineError::InfraError(err) => MetaHttpResponse::internal_error(err),
             PipelineError::NotFound(_) => MetaHttpResponse::not_found(value),
             PipelineError::Modified(_) | PipelineError::RunInProgress(_) => {
                 MetaHttpResponse::conflict(value)
@@ -378,59 +354,9 @@ impl From<RatelimitError> for Response {
     }
 }
 
-/// A store refusal answers with its own status and code, never as a server error.
-pub fn secret_refusal_response(refusal: &SecretRefusal) -> Response {
-    let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-    (status, Json(refusal.body())).into_response()
-}
-
-/// Store codes ride in `SecretStore`, or as a `SecretRefusal` inside `OtherError`.
-pub fn store_refusal_response(err: &errors::Error) -> Option<Response> {
-    match err {
-        errors::Error::SecretStore(code) => Some(secret_refusal_response(&(*code).into())),
-        errors::Error::OtherError(e) => e.downcast_ref().map(secret_refusal_response),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use config::meta::secret_store::SecretErrorCode;
-
     use super::*;
-
-    #[test]
-    fn a_store_code_keeps_its_status_wherever_it_is_mapped() {
-        let code = || errors::Error::SecretStore(SecretErrorCode::PinMismatch);
-        let wrapped = || {
-            errors::Error::OtherError(SecretRefusal::from(SecretErrorCode::SecretUseDenied).into())
-        };
-        assert_eq!(
-            destination_error_response(DestinationError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            Response::from(AlertError::InfraError(wrapped())).status(),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            template_error_response(TemplateError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            Response::from(PipelineError::InfraError(code())).status(),
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            map_error_to_http_response(&code(), None).status(),
-            StatusCode::CONFLICT
-        );
-        let other = errors::Error::Message("db down".into());
-        assert_eq!(
-            destination_error_response(DestinationError::InfraError(other)).status(),
-            StatusCode::INTERNAL_SERVER_ERROR
-        );
-    }
 
     #[test]
     fn test_error_code_response_sets_numeric_code_header() {
@@ -454,33 +380,5 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
-    }
-
-    #[test]
-    fn a_stream_error_keeps_its_text_and_suggests_from_the_full_schema() {
-        let engine = errors::ErrorCodes::SearchFieldNotFound(
-            "No field named satus. Valid fields are _timestamp.".to_string(),
-        );
-        let full = errors::ErrorCodes::SearchFieldNotFound(
-            "No field named satus. Valid fields are _timestamp, status.".to_string(),
-        );
-        let StreamResponses::Error {
-            code,
-            message,
-            error_detail,
-            suggestions,
-            trace_id,
-            error_code,
-            ..
-        } = error_code_event(&engine, &full, 400, "t1")
-        else {
-            panic!("not an error event");
-        };
-        assert_eq!(code, 400);
-        assert_eq!(message, engine.get_message());
-        assert_eq!(error_detail, Some(engine.get_error_detail()));
-        assert_eq!(suggestions, Some(vec!["status".to_string()]));
-        assert_eq!(trace_id.as_deref(), Some("t1"));
-        assert_eq!(error_code, Some(engine.get_code()));
     }
 }

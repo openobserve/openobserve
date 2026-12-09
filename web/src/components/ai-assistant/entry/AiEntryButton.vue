@@ -225,6 +225,12 @@ export const AI_ENTRY_DOORS: readonly DoorRegistration[] = [
     objectKind: "log_field",
   },
   {
+    dataTest: "ai-entry-log-drilldown-explain",
+    entryKind: "object_verb",
+    entryVerb: "explain",
+    objectKind: "log_field",
+  },
+  {
     dataTest: "ai-entry-log-record-explain",
     entryKind: "object_verb",
     entryVerb: "explain",
@@ -620,7 +626,9 @@ const glyph = computed<IconName>(() => {
 
 const glyphClass = computed(() => (locked.value ? "text-text-secondary" : "text-ai-accent"));
 // The assistant's own door shows its full-colour spark; a locked or task door keeps a one-colour glyph.
-const sparkGlyph = computed(() => glyph.value === assistantGlyph.assistant && !locked.value);
+const sparkGlyph = computed(
+  () => props.verb !== "explain" && glyph.value === assistantGlyph.assistant && !locked.value,
+);
 
 const tooltipLines = computed(() => {
   if (locked.value)
@@ -909,8 +917,7 @@ function onGateOpen(open: boolean): void {
 }
 
 function onGateAction(cta: GateCta): void {
-  if (cta === "close" || cta === "see_plans" || cta === "learn_more" || cta === "open_settings")
-    onGateOpen(false);
+  if (cta === "close" || cta === "see_plans" || cta === "learn_more") onGateOpen(false);
 }
 
 // Same rule as the store's dedupe: one id, or one object by ref.

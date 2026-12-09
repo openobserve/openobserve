@@ -27,6 +27,7 @@ import {
   fullTabPending,
   isHomeAskShown,
   leaveFullTabHandoff,
+  newChatHandoffWaiting,
   pushFromThread,
   takeFullTabHandoff,
   threadHost,
@@ -117,17 +118,17 @@ describe("homeQueryFrom", () => {
 
 describe("a page that hosts its own thread", () => {
   it("keeps the chat, New chat and its own keys on that page while it is mounted", () => {
-    const route = { name: "autobotInvestigate", query: { org_identifier: "acme", thread: "x" } };
-    threadHost.value = "autobotInvestigate";
+    const route = { name: "autoInvestigate", query: { org_identifier: "acme", thread: "x" } };
+    threadHost.value = "autoInvestigate";
     try {
       expect(isFullThreadRoute(route)).toBe(true);
       expect(homeQueryFrom(route)).toEqual({ org_identifier: "acme" });
       expect(fullThreadLocation("y", { org_identifier: "acme" })).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", thread: "y" },
       });
       expect(homeAskLocation(route.query)).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", focus: "ask" },
       });
     } finally {
@@ -210,5 +211,16 @@ describe("full page tab hand-off", () => {
     expect(fullTabPending("k1", "s1", 2_000)).toBe(false);
     leaveFullTabHandoff({ ...handoff("s1"), pending: true });
     expect(fullTabPending("k1", "s1", 1_000 + 61_000)).toBe(false);
+  });
+
+  it("says a draft waits for a new chat only for this user and org, without taking it (#33)", () => {
+    leaveFullTabHandoff(handoff("s1"));
+    expect(newChatHandoffWaiting("k1", 2_000)).toBe(false);
+    leaveFullTabHandoff(handoff(null));
+    expect(newChatHandoffWaiting("k2", 2_000)).toBe(false);
+    expect(newChatHandoffWaiting("k1", 2_000)).toBe(true);
+    expect(newChatHandoffWaiting("k1", 1_000 + 61_000)).toBe(false);
+    expect(takeFullTabHandoff("k1", "s9", true, 2_000)?.text).toBe("why 5xx?");
+    expect(newChatHandoffWaiting("k1", 2_000)).toBe(false);
   });
 });

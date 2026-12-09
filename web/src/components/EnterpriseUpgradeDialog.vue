@@ -198,6 +198,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :core-features="coreFeatures"
           :enterprise-features="enterpriseFeatures"
           :is-dark="isDark"
+          @open="openFeature"
         />
       </div>
     </div>
@@ -215,6 +216,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import EnterpriseOfferFeatureGrid from "@/components/EnterpriseOfferFeatureGrid.vue";
 import { useEnterpriseOfferContent } from "@/composables/useEnterpriseOfferContent";
 import { FREE_LIMIT_GB } from "@/utils/featureGate";
+import { buildIngestionUsageChart } from "@/utils/ingestionUsageChart";
 
 const ChartRenderer = defineAsyncComponent(
   () => import("@/components/dashboards/panels/ChartRenderer.vue"),
@@ -259,6 +261,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
+      openFeature,
       navigateToLicense,
       handlePrimaryButtonClick,
     } = useEnterpriseOfferContent({ onBeforeNavigateAway: onDialogHide });
@@ -291,244 +294,18 @@ export default defineComponent({
       return licenseData.value?.license?.limits?.Ingestion?.value || 100;
     });
 
-    // Generate usage chart data for ChartRenderer
-    const generateUsageDashboard = async () => {
-      try {
-        // Get ingestion history from store
-        const ingestionHistory = store.state.zoConfig?.ingestion_history || [];
-
-        // Don't generate chart if there's no ingestion history data
-        if (!ingestionHistory || ingestionHistory.length === 0) {
-          chartData.value = null;
-          return;
-        }
-
-        const dates: string[] = [];
-        let values: number[] = [];
-        let dataUnit = "GB"; // Default unit
-        let unitDivisor = 1024; // Default: MB to GB
-
-        // Use actual ingestion history data
-        // Data format: [{ ts: "2026-02-27T00:00:00", value: 202.90125079791258 }]
-        // Values are in MB, determine best unit based on data range
-        if (ingestionHistory.length > 0) {
-          // Sort by timestamp to ensure chronological order
-          const sortedHistory = [...ingestionHistory].sort(
-            (a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime(),
-          );
-
-          // Find max value to determine appropriate unit
-          const maxValueMB = Math.max(...sortedHistory.map((item: any) => item.value));
-
-          // Determine best unit based on max value
-          if (maxValueMB >= 1024 * 1024) {
-            // Use TB if max value is >= 1 TB
-            dataUnit = "TB";
-            unitDivisor = 1024 * 1024;
-          } else if (maxValueMB >= 1024) {
-            // Use GB if max value is >= 1 GB
-            dataUnit = "GB";
-            unitDivisor = 1024;
-          } else {
-            // Use MB for smaller values
-            dataUnit = "MB";
-            unitDivisor = 1;
-          }
-
-          sortedHistory.forEach((item: any) => {
-            const date = new Date(item.ts);
-            const day = date.getDate();
-            dates.push(`${day}`);
-            // Convert MB to appropriate unit
-            values.push(item.value / unitDivisor);
-          });
-        }
-
-        // Calculate Y-axis max and interval based on ingestion limit
-        const thresholdGB = ingestionLimitGB.value;
-        const maxDataValue = values.length > 0 ? Math.max(...values) : 0;
-
-        // Convert threshold to the same unit as data
-        let thresholdInDataUnit = 0;
-        if (thresholdGB && thresholdGB > 0) {
-          if (dataUnit === "TB") {
-            thresholdInDataUnit = thresholdGB / 1024; // GB to TB
-          } else if (dataUnit === "GB") {
-            thresholdInDataUnit = thresholdGB; // Already in GB
-          } else {
-            thresholdInDataUnit = thresholdGB * 1024; // GB to MB
-          }
-        }
-
-        // Determine Y-axis max: use the greater of (threshold * 1.2) or (maxData * 1.2)
-        let yAxisMax;
-        if (thresholdInDataUnit > 0) {
-          yAxisMax = Math.max(thresholdInDataUnit * 1.2, maxDataValue * 1.2);
-        } else {
-          yAxisMax = maxDataValue * 1.2;
-        }
-
-        // Calculate nice interval for Y-axis (aim for 4-5 grid lines)
-        const calculateInterval = (max: number) => {
-          const targetIntervals = 4;
-          const rawInterval = max / targetIntervals;
-
-          // Round to nice numbers (1, 2, 5, 10, 20, 50, 100, etc.)
-          const magnitude = Math.pow(10, Math.floor(Math.log10(rawInterval)));
-          const normalized = rawInterval / magnitude;
-
-          let niceInterval;
-          if (normalized <= 1) niceInterval = 1 * magnitude;
-          else if (normalized <= 2) niceInterval = 2 * magnitude;
-          else if (normalized <= 5) niceInterval = 5 * magnitude;
-          else niceInterval = 10 * magnitude;
-
-          return niceInterval;
-        };
-
-        const yAxisInterval = yAxisMax > 0 ? calculateInterval(yAxisMax) : undefined;
-
-        // Create mark line for threshold if limit exists
-        const markLine: any =
-          thresholdGB && thresholdGB > 0
-            ? {
-                silent: true,
-                symbol: "none",
-                label: {
-                  show: false,
-                },
-                lineStyle: {
-                  color: "#FF0000",
-                  width: 2,
-                  type: "solid",
-                },
-                data: [
-                  {
-                    yAxis: thresholdInDataUnit,
-                  },
-                ],
-              }
-            : undefined;
-
-        // Simple echarts configuration for bar chart
-        // ChartRenderer expects data in format: { options: { ... } }
-        chartData.value = {
-          options: {
-            backgroundColor: "transparent",
-            grid: {
-              left: "10%",
-              right: "5%",
-              top: "10%",
-              bottom: "15%",
-              containLabel: true,
-            },
-            xAxis: {
-              type: "category",
-              data: dates,
-              axisLine: {
-                show: true,
-                lineStyle: { color: "rgba(255, 255, 255, 0.3)" },
-              },
-              axisTick: {
-                show: true,
-                lineStyle: { color: "rgba(255, 255, 255, 0.3)" },
-              },
-              axisLabel: {
-                show: true,
-                color: "rgba(255, 255, 255, 0.8)",
-                fontSize: 10,
-                interval: Math.floor(dates.length / 6), // Show ~6 labels based on actual data length
-              },
-            },
-            yAxis: {
-              type: "value",
-              min: 0,
-              max: yAxisMax,
-              interval: yAxisInterval,
-              axisLine: {
-                show: true,
-                lineStyle: { color: "rgba(255, 255, 255, 0.3)" },
-              },
-              axisTick: {
-                show: true,
-                lineStyle: { color: "rgba(255, 255, 255, 0.3)" },
-              },
-              axisLabel: {
-                show: true,
-                color: "rgba(255, 255, 255, 0.8)",
-                fontSize: 10,
-                formatter: (value: number) => {
-                  return value.toFixed(0) + dataUnit;
-                },
-              },
-              splitLine: {
-                show: true,
-                lineStyle: {
-                  color: "rgba(255, 255, 255, 0.1)",
-                  type: "dashed",
-                },
-              },
-            },
-            series: [
-              {
-                type: "bar",
-                data: values.map((value) => {
-                  // Color bars red if they exceed threshold, otherwise green
-                  const exceeds = thresholdInDataUnit > 0 && value > thresholdInDataUnit;
-                  return {
-                    value: value,
-                    itemStyle: {
-                      color: exceeds ? "#FF6B6B" : "#22c55e", // Red if exceeds, green if within limit
-                    },
-                  };
-                }),
-                barWidth: "60%",
-                markLine: markLine,
-              },
-            ],
-            tooltip: {
-              show: true,
-              trigger: "axis",
-              backgroundColor: "rgba(0, 0, 0, 0.8)",
-              borderColor: "rgba(255, 255, 255, 0.2)",
-              borderWidth: 1,
-              textStyle: {
-                color: "#fff",
-                fontSize: 12,
-              },
-              formatter: (params: any) => {
-                const dayNum = params[0].name;
-                const value = params[0].value;
-                const formattedValue = value.toFixed(2) + " " + dataUnit;
-
-                // Get the actual date from ingestion history for this day
-                const ingestionHistory = store.state.zoConfig?.ingestion_history || [];
-                const matchingEntry = ingestionHistory.find((item: any) => {
-                  const date = new Date(item.ts);
-                  return date.getDate() === parseInt(dayNum);
-                });
-
-                // The <br/> stays in code — each line is a whole translated
-                // sentence, so the markup never has to live in a message.
-                const usageLine = t("about.usageChartUsage", { value: formattedValue });
-                if (matchingEntry) {
-                  const fullDate = new Date(matchingEntry.ts);
-                  const monthName = fullDate.toLocaleString("default", { month: "short" });
-                  const dateLine = t("about.usageChartDate", { month: monthName, day: dayNum });
-                  return `${dateLine}<br/>${usageLine}`;
-                }
-
-                return `${t("about.usageChartDay", { day: dayNum })}<br/>${usageLine}`;
-              },
-            },
-            animation: true,
-          },
-        };
-
-        dashboardRenderKey.value++;
-      } catch (error) {
-        console.error("Failed to generate chart data:", error);
-      }
+    const generateUsageDashboard = () => {
+      chartData.value = buildIngestionUsageChart(
+        store.state.zoConfig?.ingestion_history,
+        ingestionLimitGB.value,
+        t,
+        {
+          line: "rgba(255, 255, 255, 0.3)",
+          label: "rgba(255, 255, 255, 0.8)",
+          split: "rgba(255, 255, 255, 0.1)",
+        },
+      );
+      dashboardRenderKey.value++;
     };
 
     // Watch for dialog opening to fetch license data, then redraw the usage chart
@@ -547,6 +324,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
+      openFeature,
       navigateToLicense,
       handlePrimaryButtonClick,
       getProgressColor,

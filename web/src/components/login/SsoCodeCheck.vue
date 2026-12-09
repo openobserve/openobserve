@@ -27,7 +27,7 @@ import { useSsoCode } from "./useSsoCode";
 // Every refused SSO sign-in gets the same words, whatever the reason, and a first sign-up its
 // own set; only the masked email differs, and no sign-in method is named.
 const props = defineProps<{
-  /** `admin` while this instance cannot email codes. */
+  /** `admin` while this instance cannot email codes; a first sign-up is told to retry instead. */
   mode: "code" | "admin";
   hint: string;
   /** A first sign-up confirms its email instead of adding a way to sign in. */
@@ -47,6 +47,8 @@ const words = computed(() =>
         footnote: "login.ssoSignUpCode.footnote",
         successTitle: "login.ssoSignUpCode.successTitle",
         successBody: "login.ssoSignUpCode.successBody",
+        adminTitle: "login.ssoSignUpCode.pausedTitle",
+        adminBody: "login.ssoSignUpCode.pausedBody",
       } as const)
     : ({
         title: "login.ssoCode.title",
@@ -54,6 +56,8 @@ const words = computed(() =>
         footnote: "login.ssoCode.footnote",
         successTitle: "login.ssoCode.successTitle",
         successBody: "login.ssoCode.successBody",
+        adminTitle: "login.ssoCode.askAdminTitle",
+        adminBody: "login.ssoCode.askAdminBody",
       } as const),
 );
 </script>
@@ -61,9 +65,9 @@ const words = computed(() =>
 <template>
   <section v-if="props.mode === 'admin'" class="flex flex-col gap-4" data-test="sso-ask-admin">
     <h1 class="text-text-heading text-center text-xl font-semibold">
-      {{ t("login.ssoCode.askAdminTitle") }}
+      {{ t(words.adminTitle) }}
     </h1>
-    <i18n-t keypath="login.ssoCode.askAdminBody" tag="p" class="text-text-body text-sm">
+    <i18n-t :keypath="words.adminBody" tag="p" class="text-text-body text-sm">
       <template #email
         ><b class="text-text-heading">{{ hint }}</b></template
       >
@@ -122,6 +126,16 @@ const words = computed(() =>
             code.phase === "verifying" ? t("login.ssoCode.verifying") : t("login.ssoCode.verify")
           }}
         </OButton>
+      </template>
+      <template #restart>
+        <button
+          type="button"
+          class="text-accent cursor-pointer hover:underline"
+          data-test="sso-code-back"
+          @click="emit('back')"
+        >
+          {{ t("login.ssoCode.backToLogin") }}
+        </button>
       </template>
     </SsoCodeFields>
     <p class="text-text-secondary pt-2 text-center text-xs" data-test="sso-code-footnote">

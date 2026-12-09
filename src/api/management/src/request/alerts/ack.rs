@@ -60,7 +60,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, request::secur
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Acknowledge an alert's current firing", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Acknowledge an alert's current firing", "category": "alerts"}))
     )
 )]
 pub async fn ack_alert(
@@ -121,7 +121,7 @@ pub async fn ack_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Remove the acknowledgement of an alert's firing", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Remove the acknowledgement of an alert's firing", "category": "alerts"}))
     )
 )]
 pub async fn unack_alert(
@@ -172,7 +172,7 @@ pub async fn unack_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn ack_incident(
@@ -219,7 +219,7 @@ pub async fn ack_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn unack_incident(
@@ -267,7 +267,7 @@ pub async fn unack_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "List an alert's acknowledgements in force", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List an alert's acknowledgements in force", "category": "alerts"}))
     )
 )]
 pub async fn list_alert_acks(
@@ -509,7 +509,7 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &id.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         let stranger = Headers(UserEmail {
             user_id: format!("{}@example.com", config::ider::ksuid()),

@@ -374,7 +374,7 @@ impl ExecutablePipeline {
         if let Some(refusal) = pipeline.cross_org_refusal() {
             return Err((None, anyhow!("Init error: {refusal}")));
         }
-        let node_map = pipeline
+        let node_map: HashMap<String, ExecutableNode> = pipeline
             .nodes
             .iter()
             .map(|node| {
@@ -394,6 +394,17 @@ impl ExecutablePipeline {
                 )
             })
             .collect();
+        // every batch enters here, and get_source_stream_params reads this node as the source
+        let source_node_id = pipeline.nodes.first().map(|node| node.get_node_id());
+        let Some(source_node_id) = source_node_id.filter(|id| {
+            node_map.get(id).is_some_and(|node| {
+                matches!(node.node_data, NodeData::Stream(_) | NodeData::Query(_))
+            })
+        }) else {
+            let error = "Init error: the first node must be the source, a StreamNode or QueryNode"
+                .to_string();
+            return Err((Some(error.clone()), anyhow!(error)));
+        };
 
         let function_map = pipeline.register_functions().await.map_err(|e| {
             (
@@ -407,7 +418,14 @@ impl ExecutablePipeline {
                 e,
             )
         })?;
-        let source_node_id = sorted_nodes[0].to_owned();
+        let unreachable = pipeline.unreachable_nodes();
+        if !unreachable.is_empty() {
+            log::warn!(
+                "[Pipeline] {}/{}: nodes {unreachable:?} are not reachable from the source node {source_node_id} and get no records",
+                pipeline.org,
+                pipeline.id
+            );
+        }
 
         Ok(Self {
             id: pipeline.id.to_string(),
@@ -1199,7 +1217,7 @@ impl ExecutablePipeline {
                 "DerivedStream",
                 derived_stream.stream_type,
             ),
-            _ => unreachable!(), // SourceNode can only be of type Stream of Query
+            _ => unreachable!(), // compile admits only a Stream or Query source node
         }
     }
 }
@@ -2433,11 +2451,11 @@ async fn process_condition_node(
         let passes = match condition_params {
             config::meta::pipeline::components::ConditionParams::V1 { conditions } => {
                 // v1: Use tree-based ConditionList evaluation
-                conditions.evaluate(record.as_object().unwrap()).await
+                conditions.evaluate(record.as_object().unwrap())
             }
             config::meta::pipeline::components::ConditionParams::V2 { conditions } => {
                 // v2: Use linear ConditionGroup evaluation
-                conditions.evaluate(record.as_object().unwrap()).await
+                conditions.evaluate(record.as_object().unwrap())
             }
         };
         *busy += eval_timer.elapsed();
@@ -2551,10 +2569,10 @@ async fn process_branch_node(
         for case in &branch_params.cases {
             let passes = match &case.conditions {
                 Some(config::meta::pipeline::components::ConditionParams::V1 { conditions }) => {
-                    conditions.evaluate(record.as_object().unwrap()).await
+                    conditions.evaluate(record.as_object().unwrap())
                 }
                 Some(config::meta::pipeline::components::ConditionParams::V2 { conditions }) => {
-                    conditions.evaluate(record.as_object().unwrap()).await
+                    conditions.evaluate(record.as_object().unwrap())
                 }
                 // a rule-less draft arm matches nothing, or it would starve every arm below it
                 None => false,
@@ -3045,19 +3063,6 @@ async fn process_destination_node(
             return Ok(0);
         }
         Module::Pipeline { endpoint } => {
-            // Headers go out raw here; resolving would skip the use, pin and transport checks.
-            if endpoint.uses_store_refs() {
-                return drain_destination_node_with_error(
-                    &metadata,
-                    &mut channels,
-                    node,
-                    format!(
-                        "secret_error:ref_not_allowed_in_field: destination {} uses store references, which workflows cannot send",
-                        destination.destination_id
-                    ),
-                )
-                .await;
-            }
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
@@ -3440,7 +3445,7 @@ mod tests {
     };
 
     use config::{
-        meta::pipeline::components::{Edge, Node},
+        meta::pipeline::components::{Edge, Node, PipelineSource},
         utils::json,
     };
 
@@ -4628,6 +4633,147 @@ mod tests {
         assert_eq!(executable.source_node_id, "dest-1");
     }
 
+    // --- pipeline entry node, on stored rows that never went through validate() ---
+
+    fn legacy_stream_node(id: &str, stream_name: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Stream(StreamParams::new("org-1", stream_name, StreamType::Logs)),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_condition_node(id: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Condition(pass_all_condition()),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_pipeline(nodes: Vec<Node>, edges: &[(&str, &str)]) -> Pipeline {
+        Pipeline {
+            id: "legacy-pl".to_string(),
+            version: 1,
+            enabled: true,
+            org: "org-1".to_string(),
+            name: "legacy".to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(StreamParams::new("org-1", "src", StreamType::Logs)),
+            kind: PipelineKind::User,
+            nodes,
+            edges: edges
+                .iter()
+                .map(|(source, target)| Edge::new(source.to_string(), target.to_string()))
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_enters_a_legacy_pipeline_at_its_first_node() {
+        let shapes = [
+            // two roots: the source S and the unconnected U
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_stream_node("U", "orphan"),
+                ],
+                &[("S", "D")],
+            ),
+            // the condition X feeding S is the only root
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_condition_node("X"),
+                ],
+                &[("S", "D"), ("X", "S")],
+            ),
+        ];
+        for pipeline in shapes {
+            for _ in 0..32 {
+                let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+                assert_eq!(executable.source_node_id, "S", "{:?}", pipeline.edges);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_refuses_a_pipeline_whose_first_node_is_not_a_source() {
+        let query = Node::new(
+            "Q".to_string(),
+            NodeData::Query(config::meta::pipeline::components::DerivedStream {
+                org_id: "org-1".to_string(),
+                stream_type: StreamType::Logs,
+                ..Default::default()
+            }),
+            0.0,
+            0.0,
+            "input".to_string(),
+        );
+        let cases = [
+            (legacy_pipeline(vec![], &[]), false),
+            (
+                legacy_pipeline(
+                    vec![legacy_condition_node("X"), legacy_stream_node("D", "dst")],
+                    &[("X", "D")],
+                ),
+                false,
+            ),
+            (
+                legacy_pipeline(vec![query, legacy_stream_node("D", "dst")], &[("Q", "D")]),
+                true,
+            ),
+        ];
+        for (pipeline, compiles) in cases {
+            match ExecutablePipeline::compile(&pipeline).await {
+                Ok(executable) => {
+                    assert!(compiles, "{:?} compiled", pipeline.nodes);
+                    assert_eq!(executable.source_node_id, pipeline.nodes[0].id);
+                }
+                Err((report, e)) => {
+                    let error = e.to_string();
+                    assert!(!compiles, "{:?}: {error}", pipeline.nodes);
+                    assert!(error.starts_with("Init error"), "{error}");
+                    assert_eq!(report.as_deref(), Some(error.as_str()));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_legacy_pipeline_writes_only_along_its_sources_path() {
+        // X feeds S and Y, so X is the only root and neither X nor Y is reachable from S
+        let pipeline = legacy_pipeline(
+            vec![
+                legacy_stream_node("S", "src"),
+                legacy_stream_node("D", "dst"),
+                legacy_stream_node("X", "upstream"),
+                legacy_stream_node("Y", "orphan"),
+            ],
+            &[("S", "D"), ("X", "S"), ("X", "Y")],
+        );
+        let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+        let records = vec![json::json!({"n": 1}), json::json!({"n": 2})];
+
+        let results = executable
+            .process_batch("org-1", records.clone(), Some("src".to_string()))
+            .await
+            .unwrap();
+
+        let written: Vec<(&StreamParams, Vec<Value>)> = results
+            .iter()
+            .map(|(stream, rows)| (stream, rows.iter().map(|(_, row)| row.clone()).collect()))
+            .collect();
+        let dst = StreamParams::new("org-1", "dst", StreamType::Logs);
+        assert_eq!(written, vec![(&dst, records)]);
+    }
+
     fn branch_metadata() -> ProcessMetadata {
         ProcessMetadata {
             pipeline_id: "pipeline-1".to_string(),
@@ -5525,72 +5671,6 @@ mod tests {
                     messages.is_empty(),
                     "an allowlisted destination must be sent, got {messages:?}"
                 );
-            },
-        );
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn test_a_destination_with_a_store_reference_is_refused_not_sent() {
-        crate::ssrf_test_support::isolated(
-            concat!(
-                module_path!(),
-                "::test_a_destination_with_a_store_reference_is_refused_not_sent"
-            ),
-            &[
-                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
-                ("O2_SECRET_STORE_REFS_ENABLED", "true"),
-            ],
-            || async {
-                let base = crate::ssrf_test_support::secret_server().await;
-                let name = "store-ref";
-                common::infra::config::DESTINATIONS.insert(
-                    format!("org-1/{name}"),
-                    config::meta::destinations::Destination {
-                        id: None,
-                        org_id: "org-1".to_string(),
-                        name: name.to_string(),
-                        module: config::meta::destinations::Module::Pipeline {
-                            endpoint: config::meta::destinations::Endpoint {
-                                url: format!("{base}/ok"),
-                                headers: Some(
-                                    [("Authorization".into(), "{{secrets.TOKEN}}".into())].into(),
-                                ),
-                                ..Default::default()
-                            },
-                        },
-                    },
-                );
-                let workflow = destination_workflow(name);
-                let executable = ExecutablePipeline::new_from_workflow(&workflow)
-                    .await
-                    .expect("workflow must build");
-
-                let result = executable
-                    .process_workflow(
-                        "org-1",
-                        vec![json::json!({"severity": "high"})],
-                        None,
-                        WorkflowRunOptions {
-                            suppress_destinations: false,
-                            ..Default::default()
-                        },
-                    )
-                    .await
-                    .expect("run must complete");
-
-                let messages: Vec<String> = result
-                    .errors
-                    .get("d1")
-                    .map(|e| e.errors.iter().map(|(m, _)| m.clone()).collect())
-                    .unwrap_or_default();
-                assert!(
-                    messages
-                        .iter()
-                        .any(|m| m.starts_with("secret_error:ref_not_allowed_in_field")),
-                    "a store reference must refuse the send, got {messages:?}"
-                );
-                assert!(!result.outputs.contains_key("d1"));
             },
         );
     }

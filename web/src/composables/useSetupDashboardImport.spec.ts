@@ -28,6 +28,10 @@ import {
   importSetupDashboard,
   NVIDIA_GPU_DASHBOARD,
   SETUP_DASHBOARD_BY_SLUG,
+  SNMP_DEVICES_DASHBOARD,
+  GNMI_DEVICES_DASHBOARD,
+  REDFISH_SERVERS_DASHBOARD,
+  VMWARE_VSPHERE_DASHBOARD,
   type SetupDashboardRef,
 } from "./useSetupDashboardImport";
 
@@ -53,6 +57,34 @@ describe("importSetupDashboard", () => {
     expect(SETUP_DASHBOARD_BY_SLUG.nvidiaDcgm).toBe(NVIDIA_GPU_DASHBOARD);
     const doc = await NVIDIA_GPU_DASHBOARD.load();
     expect(doc.title).toBe(NVIDIA_GPU_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the snmp card to the bundled SNMP devices dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.snmp).toBe(SNMP_DEVICES_DASHBOARD);
+    const doc = await SNMP_DEVICES_DASHBOARD.load();
+    expect(doc.title).toBe(SNMP_DEVICES_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the gnmi card to the bundled gNMI devices dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.gnmi).toBe(GNMI_DEVICES_DASHBOARD);
+    const doc = await GNMI_DEVICES_DASHBOARD.load();
+    expect(doc.title).toBe(GNMI_DEVICES_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the redfish card to the bundled Redfish servers dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.redfish).toBe(REDFISH_SERVERS_DASHBOARD);
+    const doc = await REDFISH_SERVERS_DASHBOARD.load();
+    expect(doc.title).toBe(REDFISH_SERVERS_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the vmware card to the bundled VMware vSphere dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.vmware).toBe(VMWARE_VSPHERE_DASHBOARD);
+    const doc = await VMWARE_VSPHERE_DASHBOARD.load();
+    expect(doc.title).toBe(VMWARE_VSPHERE_DASHBOARD.title);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

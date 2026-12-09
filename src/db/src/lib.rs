@@ -45,6 +45,7 @@ pub mod keys;
 pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod license;
+pub mod mcp_policy;
 pub mod metas;
 pub mod metrics;
 pub mod model_pricing;
@@ -60,7 +61,6 @@ pub mod pipeline_errors;
 pub mod prompt_settings;
 #[cfg(feature = "enterprise")]
 pub mod re_pattern;
-pub mod resources;
 pub mod saved_view;
 pub mod scheduler;
 pub mod schema;

@@ -148,12 +148,6 @@ const CLAIM_MARKER =
 
 const CLAIM_ID_SEPARATOR = /[ \t]*,[ \t]*\^?/;
 
-// An inline code span is matched first so its `[^a-z]` is kept; only a bare marker is removed.
-const PROSE_CLAIM_MARKER =
-  /(`+)[^`\n]*?\1|[ \t]*\[\^[A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15}\]/g;
-
-const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
-
 const UNRESOLVED_CLAIM = /^\d+$/;
 
 // The model's footnote list: `[^id]: label` lines, and the `: label` lines o2-ai leaves once it removed a marker it could not map.
@@ -181,7 +175,8 @@ export const CLASSES = {
   // One step above the text-sm body at most, so a heading never outweighs the conclusion line.
   h2: "text-base font-semibold text-text-heading leading-6 mt-4 mb-1.5 first:mt-0",
   h3: "text-sm font-semibold text-text-heading leading-6 mt-3 mb-1 first:mt-0",
-  code: "rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs",
+  // One step darker than the subtle fill, which is about 1.1:1 on the white answer and reads as no pill.
+  code: "rounded-default bg-surface-subtle-hover text-code-text px-1 py-px font-mono text-xs",
   strong: "font-semibold text-text-heading",
   link: "text-text-link font-medium no-underline underline-offset-2 hover:underline",
   host: "text-text-secondary ms-1 text-xs",
@@ -653,28 +648,6 @@ export function plainResult(blockId: string, text: string): ParseResult {
 /** Plain text with its `[^id]` claim markers removed, for places that show model text without chips. */
 export function stripClaimMarkers(text: string): string {
   return text.replace(CLAIM_MARKER, "");
-}
-
-/** Markdown with claim markers removed outside code, where `[^a-z]` is a character class. */
-export function stripProseClaimMarkers(text: string): string {
-  let fence = "";
-  return text
-    .split("\n")
-    .map((line) => {
-      const marks = CODE_FENCE.exec(line)?.[1] ?? "";
-      if (fence) {
-        const closes =
-          marks[0] === fence[0] && marks.length >= fence.length && !line.trim().slice(marks.length);
-        if (closes) fence = "";
-        return line;
-      }
-      if (marks) {
-        fence = marks;
-        return line;
-      }
-      return line.replace(PROSE_CLAIM_MARKER, (match, ticks?: string) => (ticks ? match : ""));
-    })
-    .join("\n");
 }
 
 /** A text part; runs longer than MAX_RUN_CHARS are split into segments the message joins with `<wbr>`. */

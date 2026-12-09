@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use config::{
     meta::autoresolve::{
-        CorrectionKind, PersonVerdict, PlanInput, RunState, StepState, Verdict, capitalized,
-        named_mcp,
+        CorrectionKind, PersonVerdict, PlanInput, PlanReplan, RunState, StepState, Verdict,
+        capitalized, named_mcp,
     },
     utils::time::now_micros,
 };
@@ -655,7 +655,11 @@ pub(crate) async fn decline_with(
     let current = locked_unchanged(&txn, &run).await?;
     same_plan(&current, fingerprint)?;
     let from = [RunState::WaitingApproval];
-    if !transition_with(&txn, org, run_id, &from, to, RunPatch::default()).await? {
+    let patch = RunPatch {
+        declined_by: Some(email.trim().to_string()),
+        ..Default::default()
+    };
+    if !transition_with(&txn, org, run_id, &from, to, patch).await? {
         return Err(ApproveError::NotWaiting);
     }
     move_steps(&txn, &current, StepState::Proposed, StepState::NotRun).await?;
@@ -683,6 +687,10 @@ pub(crate) async fn replan_with(
         })?;
     authorize_decision(seams, &run, email).await?;
     let mut patch = replan_patch(from, now);
+    let replan = input.kind.is_none().then(|| PlanReplan {
+        by: email.trim().to_string(),
+        at_us: now,
+    });
     let correction = match input.kind {
         Some(kind) => {
             let note = clean_correction(&input.note).ok_or(ApproveError::NoteRequired)?;
@@ -717,25 +725,35 @@ pub(crate) async fn replan_with(
     if let Some(correction) = correction {
         autoresolve_corrections::insert_with(&txn, correction).await?;
     }
-    relaunch_planning(seams, txn, &current, from, patch, note.as_deref()).await
+    relaunch_planning(seams, txn, &current, from, patch, replan, note.as_deref()).await
 }
 
 /// Moves the locked run back to investigating with `patch`, supersedes its proposed steps,
-/// commits, and starts the planning turn that reads `note`.
+/// commits, and starts the planning turn that reads `note`; `replan` is stamped on the plan left.
 pub(crate) async fn relaunch_planning(
     seams: &Seams<'_>,
     txn: DatabaseTransaction,
     run: &RunRow,
     from: RunState,
     mut patch: RunPatch,
+    replan: Option<PlanReplan>,
     note: Option<&str>,
 ) -> Result<(), ApproveError> {
     let (org, run_id, to) = (run.org.as_str(), run.id.as_str(), RunState::Investigating);
-    patch.plan_history = history_keeping_attempt(run);
+    // One read dates a plan the history never recorded (a hold rebuilds without an entry) and
+    // finds the steps to supersede.
+    let steps = autoresolve_steps::list_for_run_with(&txn, org, run_id).await?;
+    let planned_at = steps
+        .iter()
+        .filter(|s| s.revision == run.revision && s.option_id.is_some())
+        .map(|s| s.created_at_us)
+        .min()
+        .unwrap_or(run.updated_at_us);
+    patch.plan_history = history_keeping_attempt(run, replan, planned_at);
     if !transition_with(&txn, org, run_id, &[from], to, patch).await? {
         return Err(ApproveError::NotWaiting);
     }
-    move_steps(&txn, run, StepState::Proposed, StepState::Superseded).await?;
+    move_listed_steps(&txn, run, steps, StepState::Proposed, StepState::Superseded).await?;
     txn.commit().await?;
     after_transition(org, run_id, to).await;
 
@@ -894,8 +912,19 @@ async fn move_steps<C: ConnectionTrait>(
     from: StepState,
     to: StepState,
 ) -> Result<u64, ApproveError> {
-    let ids: Vec<String> = autoresolve_steps::list_for_run_with(conn, &run.org, &run.id)
-        .await?
+    let steps = autoresolve_steps::list_for_run_with(conn, &run.org, &run.id).await?;
+    move_listed_steps(conn, run, steps, from, to).await
+}
+
+/// [move_steps] over rows the caller already read.
+async fn move_listed_steps<C: ConnectionTrait>(
+    conn: &C,
+    run: &RunRow,
+    steps: Vec<StepRow>,
+    from: StepState,
+    to: StepState,
+) -> Result<u64, ApproveError> {
+    let ids: Vec<String> = steps
         .into_iter()
         .filter(|s| s.revision == run.revision && s.state == from.as_str())
         .map(|s| s.id)
@@ -1012,6 +1041,7 @@ fn same_email(a: &str, b: &str) -> bool {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use config::meta::autoresolve::PlanRevision;
     use infra::table::entity::autoresolve_steps::Entity as Steps;
     use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
     use sea_orm::EntityTrait;
@@ -1559,5 +1589,157 @@ mod tests {
                 "{case}: the agent's verdict is kept beside the person's"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn decline_records_who_declined() {
+        let db = waiting_run().await;
+        let turns = RecordingTurns::default();
+        let seams = Seams {
+            db: &db,
+            turns: &turns,
+            connections: &BOTH,
+            facts: &FACTS,
+        };
+        let row = || async {
+            let run = autoresolve_runs::get_with(&db, ORG, RUN).await;
+            run.unwrap().unwrap()
+        };
+        let stale = decline_with(&seams, ORG, RUN, ADA, Some("plan-fp-0")).await;
+        assert!(matches!(stale, Err(ApproveError::PlanChanged)), "{stale:?}");
+        let stranger = decline_with(&seams, ORG, RUN, "eve@example.com", Some(PLAN_FP)).await;
+        assert!(matches!(stranger, Err(ApproveError::NoPermission { .. })));
+        let refused = row().await;
+        assert_eq!(
+            (
+                refused.state.as_str(),
+                refused.declined_by,
+                refused.ended_at_us
+            ),
+            ("waiting_approval", None, None)
+        );
+
+        decline_with(&seams, ORG, RUN, ADA, Some(PLAN_FP))
+            .await
+            .unwrap();
+        let declined = row().await;
+        assert_eq!(declined.state, "declined");
+        assert_eq!(declined.declined_by.as_deref(), Some(ADA));
+        assert_eq!(declined.ended_at_us, Some(declined.updated_at_us));
+    }
+
+    /// Puts one history entry for revision 1 on the run, as an accepted plan would.
+    async fn with_history(db: &DatabaseConnection) {
+        let history = serde_json::json!([{
+            "revision": 1,
+            "planned_at_us": 10,
+            "options": [{"title": "restart", "recommended": false}],
+        }]);
+        let patch = RunPatch {
+            plan_history: Some(history.to_string()),
+            updated_at_us: 3,
+            ..Default::default()
+        };
+        let waiting = [RunState::WaitingApproval];
+        let moved =
+            autoresolve_runs::set_state_with(db, ORG, RUN, &waiting, waiting[0], patch).await;
+        assert!(moved.unwrap());
+    }
+
+    #[tokio::test]
+    async fn replan_stamps_who_asked_only_without_a_correction() {
+        let kinds = [None, Some(CorrectionKind::WrongFix)];
+        for kind in kinds {
+            let db = run_in(RunState::WaitingApproval, Some("f1")).await;
+            with_history(&db).await;
+            let turns = RecordingTurns::default();
+            let seams = Seams {
+                db: &db,
+                turns: &turns,
+                connections: &BOTH,
+                facts: &FACTS,
+            };
+            let input = ReplanInput {
+                note: "use the canary".into(),
+                kind,
+                remember: false,
+                option_id: Some("B".into()),
+            };
+            replan_with(&seams, ORG, RUN, ADA, input).await.unwrap();
+            let run = autoresolve_runs::get_with(&db, ORG, RUN)
+                .await
+                .unwrap()
+                .unwrap();
+            let history: Vec<PlanRevision> =
+                serde_json::from_str(run.plan_history.as_deref().unwrap()).unwrap();
+            let corrections = autoresolve_corrections::for_run_with(&db, ORG, RUN)
+                .await
+                .unwrap();
+            match kind {
+                None => {
+                    let want = PlanReplan {
+                        by: ADA.into(),
+                        at_us: run.updated_at_us,
+                    };
+                    assert_eq!(history[0].replan, Some(want));
+                    assert!(corrections.is_empty());
+                }
+                Some(_) => {
+                    assert_eq!(history[0].replan, None);
+                    let by: Vec<&str> = corrections.iter().map(|c| c.created_by.as_str()).collect();
+                    assert_eq!(by, [ADA]);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_replan_of_a_held_or_unrecorded_plan_stamps_its_own_revision() {
+        let db = run_in(RunState::WaitingApproval, None).await;
+        let turns = RecordingTurns::default();
+        let seams = Seams {
+            db: &db,
+            turns: &turns,
+            connections: &BOTH,
+            facts: &FACTS,
+        };
+        // Revision 2 is a hold's rebuild: its steps exist, its history entry does not.
+        with_history(&db).await;
+        let held = RunPatch {
+            revision: Some(2),
+            updated_at_us: 90,
+            ..Default::default()
+        };
+        let waiting = [RunState::WaitingApproval];
+        autoresolve_runs::set_state_with(&db, ORG, RUN, &waiting, waiting[0], held)
+            .await
+            .unwrap();
+        let step = autoresolve_steps::NewStep {
+            revision: 2,
+            created_at_us: 77,
+            ..new_step(RUN, "h1", "A", 1, "c1", "github")
+        };
+        autoresolve_steps::insert_many(&db, vec![step])
+            .await
+            .unwrap();
+
+        replan_with(&seams, ORG, RUN, ADA, ReplanInput::default())
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, RUN)
+            .await
+            .unwrap()
+            .unwrap();
+        let history: Vec<PlanRevision> =
+            serde_json::from_str(run.plan_history.as_deref().unwrap()).unwrap();
+        let stamped: Vec<(i32, i64, Option<PlanReplan>)> = history
+            .into_iter()
+            .map(|r| (r.revision, r.planned_at_us, r.replan))
+            .collect();
+        let asked = PlanReplan {
+            by: ADA.into(),
+            at_us: run.updated_at_us,
+        };
+        assert_eq!(stamped, [(1, 10, None), (2, 77, Some(asked))]);
     }
 }

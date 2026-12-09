@@ -14,9 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { StreamInfo, FieldAlias } from "@/services/service_streams";
-import type { TranslateFn } from "@/types/i18n";
+import type { I18nKey, TranslateFn } from "@/types/i18n";
+import { correlatedStreamsTitle } from "@/plugins/correlation/correlationHeader";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import {
+  applyDimensionEditsToFilters,
   buildFieldToGroupIdMap,
   buildStreamFilterCondition,
   mergeSubjectOverrides,
@@ -24,7 +26,8 @@ import {
 
 export interface MetricsCorrelationConfig {
   serviceName: string;
-  matchedDimensions: Record<string, string>;
+  /** Values the user changed, keyed by raw field or semantic id; the only filters beyond the server's. */
+  userEdits?: Record<string, string>;
   metricStreams: StreamInfo[];
   logStreams?: StreamInfo[];
   traceStreams?: StreamInfo[];
@@ -49,17 +52,18 @@ function shownName(config: MetricsCorrelationConfig): string {
 /** The WHERE conditions a correlated metric chart applies; the existence check reuses them. */
 export function metricWhereConditions(
   stream: StreamInfo,
-  config: Pick<MetricsCorrelationConfig, "matchedDimensions" | "semanticGroups" | "metricSchemas">,
+  config: Pick<MetricsCorrelationConfig, "userEdits" | "semanticGroups" | "metricSchemas">,
 ): string {
   // A subject dimension maps to the first alias of its group present in this stream's schema.
   const subjectOverrides: Record<string, string> = {};
+  const userEdits = config.userEdits ?? {};
   const semanticGroups = config.semanticGroups ?? [];
   const streamSchema: Set<string> = new Set(
     (
       config.metricSchemas?.[stream.stream_name]?.schema as Array<{ name: string }> | undefined
     )?.map((c) => c.name) ?? [],
   );
-  for (const [semanticId, value] of Object.entries(config.matchedDimensions)) {
+  for (const [semanticId, value] of Object.entries(userEdits)) {
     if (!value || value === SELECT_ALL_VALUE) continue;
     const group = semanticGroups.find((g) => g.id === semanticId);
     if (!group) continue;
@@ -72,7 +76,7 @@ export function metricWhereConditions(
   // An override replaces the stream's own alias of the same group; ANDing both aliases matches nothing.
   const fieldToGroupId = buildFieldToGroupIdMap(semanticGroups);
   const effectiveFilters = mergeSubjectOverrides(
-    stream.filters ?? {},
+    applyDimensionEditsToFilters(stream.filters ?? {}, userEdits, fieldToGroupId),
     subjectOverrides,
     fieldToGroupId,
   );
@@ -92,6 +96,11 @@ export function metricWhereConditions(
  * Creates a time-series dashboard showing correlated metrics
  */
 export function useMetricsCorrelationDashboard(t: TranslateFn) {
+  const descriptionFor = (key: I18nKey, config: MetricsCorrelationConfig) => {
+    const service = shownName(config);
+    return service ? t(key, { service }) : "";
+  };
+
   /**
    * Generate dashboard JSON for metrics correlation
    */
@@ -110,10 +119,8 @@ export function useMetricsCorrelationDashboard(t: TranslateFn) {
     const dashboard = {
       version: 5,
       dashboardId: ``,
-      title: t("correlation.correlatedStreamsFor", { service: shownName(config) }),
-      description: t("correlation.metricsDashboardDescription", {
-        service: shownName(config),
-      }),
+      title: correlatedStreamsTitle(t, shownName(config)),
+      description: descriptionFor("correlation.metricsDashboardDescription", config),
       role: "",
       owner: "",
       created: new Date().toISOString(),
@@ -377,7 +384,7 @@ ORDER BY x_axis_1`;
       id: "logs_table_panel",
       type: "table",
       title: t("correlation.logsPanelTitle", { stream: streamName }),
-      description: t("correlation.logsPanelDescription", { service: shownName(config) }),
+      description: descriptionFor("correlation.logsPanelDescription", config),
       config: {
         wrap_table_cells: false,
         table_dynamic_columns: true,
@@ -444,8 +451,8 @@ ORDER BY x_axis_1`;
     const dashboard = {
       version: 5,
       dashboardId: ``,
-      title: t("correlation.correlatedStreamsFor", { service: shownName(config) }),
-      description: t("correlation.logsDashboardDescription", { service: shownName(config) }),
+      title: correlatedStreamsTitle(t, shownName(config)),
+      description: descriptionFor("correlation.logsDashboardDescription", config),
       role: "",
       owner: "",
       created: new Date().toISOString(),

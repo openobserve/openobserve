@@ -254,7 +254,12 @@ import type {
   AlertPrefillWarning,
   AlertPrefillWarningLevel,
 } from "@/ts/interfaces/alertPrefill";
-import { isPrefillBlocked, needsThreshold } from "@/utils/alerts/alertPrefill";
+import {
+  isPrefillBlocked,
+  needsThreshold,
+  prefillWarningText,
+  withStream,
+} from "@/utils/alerts/alertPrefill";
 import { typedThreshold } from "@/components/autoobserve/insight/targets/thresholds";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
 import { formatSqlForDisplay } from "@/utils/query/formatSql";
@@ -395,8 +400,7 @@ watch(
 const bannerVariant = (level: AlertPrefillWarningLevel) =>
   level === "blocking" ? "error" : level === "info" ? "info" : "warning";
 
-const warningText = (warning: AlertPrefillWarning) =>
-  t(`alerts.prefill.warnings.${warning.key}`, warning.params ?? {});
+const warningText = (warning: AlertPrefillWarning) => prefillWarningText(warning, t);
 
 const onCancel = () => {
   emit("cancel");
@@ -407,8 +411,7 @@ const onConfirm = () => {
   if (!props.prefill || isBlocked.value) return;
 
   emit("confirm", {
-    ...props.prefill,
-    streamName: selectedStream.value || props.prefill.streamName,
+    ...withStream(props.prefill, selectedStream.value || props.prefill.streamName),
     thresholdShape: thresholdShape.value,
   });
   emit("update:open", false);

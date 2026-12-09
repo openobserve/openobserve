@@ -246,7 +246,7 @@ pub async fn handle_otlp_request(
     let mut stream_pipeline_inputs: PipelineInputs<()> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let mut partial_success = ExportMetricsPartialSuccess::default();
@@ -604,6 +604,7 @@ pub async fn handle_otlp_request(
         org_id,
         &stream_executable_pipelines,
         stream_pipeline_inputs,
+        |_| Ok(()),
         &user_defined_schema_map,
         &mut stream_partitioning_map,
     )
@@ -614,6 +615,9 @@ pub async fn handle_otlp_request(
                 partial_success.error_message = message;
             }
             PipelineFailure::Batch {
+                records, message, ..
+            }
+            | PipelineFailure::DroppedOutputs {
                 records, message, ..
             } => {
                 partial_success.rejected_data_points += records as i64;

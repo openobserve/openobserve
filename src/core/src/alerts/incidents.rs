@@ -30,13 +30,14 @@ use config::{
             incidents::{
                 AlertEdge, AlertKind, AlertNode, CompositeAlertSummary, CorrelationReason,
                 EdgeType, Incident, IncidentAlert, IncidentCorrelationOutcome, IncidentEvent,
-                IncidentTopology, IncidentWithAlerts,
+                IncidentTopology, IncidentWithAlerts, RelatedCase,
             },
         },
         correlation::{FieldAlias, ServiceIdentityConfig},
     },
     utils::json::{Map, Value},
 };
+use infra::table::alert_incidents::CaseLink;
 
 /// What `extract_service_name` returns when it finds no service.
 ///
@@ -46,6 +47,31 @@ use config::{
 const UNKNOWN_SERVICE: &str = "unknown";
 /// The `incident_event` of the first notification after a manual reopen.
 const FIRED_AFTER_REOPEN_EVENT: &str = "alert_fired_after_reopen";
+/// The notification event of a security case's digest of entities that joined it.
+const NEW_ENTITIES_EVENT: &str = "new_entities_joined";
+/// The `Reopened` reason of a resolved case its detection's firing reopened.
+const FIRED_AGAIN_REASON: &str = "Its detection fired again";
+/// The title of an incident escalated from a case that has none.
+const ESCALATED_CASE_TITLE: &str = "Escalated security case";
+/// The announcement steps of an escalated incident, each recorded once it succeeded.
+const ESCALATION_OPENED_STEP: &str = "opened";
+const ESCALATION_PUBLISHED_STEP: &str = "published";
+const ESCALATION_PAGED_STEP: &str = "paged";
+const ESCALATION_ANALYSED_STEP: &str = "analysed";
+/// Followed by the destination's name, so each destination is recorded on its own.
+const ESCALATION_NOTIFIED_STEP: &str = "notified:";
+/// What an escalation answers while a step of its incident's announcement is still unrecorded.
+const ESCALATION_UNANNOUNCED: &str =
+    "The incident was created but its notifications didn't go out. Retry to finish.";
+const CASE_NOT_FOUND: &str = "Security case not found";
+/// The user that automatic runs act and are metered as.
+#[cfg(feature = "enterprise")]
+pub(crate) const SYSTEM_USER_EMAIL: &str = config::meta::alerts::incidents::SYSTEM_USER_EMAIL;
+const HOUR_MICROS: i64 = 3_600_000_000;
+/// The least time one digest send may run: a case's destinations go one after another, retried.
+const DIGEST_SEND_FLOOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// How much longer a node's claim on a case digest holds than its send may run.
+const DIGEST_CLAIM_MARGIN_MICROS: i64 = 5 * 60 * 1_000_000;
 /// Window behind the alert in which a service-graph edge counts as a dependency.
 const INCIDENT_EDGE_RANGE_SECS: i64 = 3600;
 /// How many of an alert's latest firings a Firing run after a window looks through for open pages.
@@ -166,6 +192,8 @@ pub struct CorrelationSubject<'a> {
     pub case_title: Option<String>,
     /// Case window (µs): join a recent open case with exactly these values, never an ops incident.
     pub siem_case_window: Option<i64>,
+    /// Security case only: the detection's own case span, reopen and digest options.
+    pub case_options: Option<o2_enterprise::enterprise::security::cases::CaseOptions>,
     /// A SIEM detection: the incident it opens or joins is marked a security case.
     pub security_case: bool,
     /// A SIEM backfill firing whose evidence all predates its run's own window.
@@ -174,6 +202,8 @@ pub struct CorrelationSubject<'a> {
     pub case_activity: Option<infra::table::alert_incidents::CaseActivity>,
     /// Security case only: the entity a case growing to several detections is retitled on.
     pub case_entity: Option<o2_enterprise::enterprise::security::cases::Entity>,
+    /// Security case only: the entity a rolled-up case lists, written in the firing's join.
+    pub listed_entity: Option<o2_enterprise::enterprise::security::cases::Entity>,
     /// A fixed id for a new incident, so two attempts at one finding cannot both open one.
     pub incident_id: Option<String>,
     /// Awaited before each correlation step; the finding path stops there off its turn.
@@ -185,6 +215,35 @@ pub struct CorrelationSubject<'a> {
 }
 
 impl CorrelationSubject<'_> {
+    /// The same firing filed under its detection's case, which lists its entity instead.
+    fn rolled_up(&self) -> Option<Self> {
+        let entity = self.case_entity.clone()?;
+        let detection = self.detection.clone()?;
+        let case_title =
+            o2_enterprise::enterprise::security::cases::case_title(&detection.rule, None);
+        Some(Self {
+            case_title: Some(case_title),
+            case_entity: None,
+            listed_entity: Some(entity),
+            detection: Some(CaseDetection {
+                promoted: false,
+                ..detection
+            }),
+            ..self.clone()
+        })
+    }
+
+    /// Whether `e` refiles this firing under its detection's case: without the turn its entity
+    /// case is gone, or was resolved under its join, and correlating again could open it.
+    fn refiles_after(&self, e: &anyhow::Error) -> bool {
+        self.lost_its_turn() && (e.is::<NoCaseTurn>() || resolved_before_join(e))
+    }
+
+    /// An entity firing without its detection's turn, which opens no entity case.
+    fn lost_its_turn(&self) -> bool {
+        self.case_entity.is_some() && self.detection.as_ref().is_some_and(|d| d.turn_lost)
+    }
+
     /// A finding's: its firing lands in one incident only, placed under its alert's row locks.
     fn places_once(&self) -> bool {
         self.incident_id.is_some()
@@ -263,6 +322,151 @@ pub struct CaseDetection {
     pub rule: String,
     /// Sigma level, e.g. `high`.
     pub level: String,
+    /// The firing goes to its entity's own case on an Automatic detection, so a new one links
+    /// the detection's case.
+    pub promoted: bool,
+    /// Without its detection's turn the firing may join its entity's open case but opens none,
+    /// and reads its detection's case from the primary.
+    pub turn_lost: bool,
+    /// When `promoted`: the evaluations that earned the entity its case.
+    pub counted: Option<config::meta::alerts::incidents::PromotionCount>,
+}
+
+/// An entity firing without its detection's turn found no open case to join.
+#[derive(Debug)]
+struct NoCaseTurn;
+
+impl std::fmt::Display for NoCaseTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no detection turn to open an entity case")
+    }
+}
+
+impl std::error::Error for NoCaseTurn {}
+
+/// What a security firing's case lookup found.
+#[derive(Debug, Default)]
+struct CaseLookup {
+    /// The open case the firing joins.
+    open: Option<infra::table::entity::alert_incidents::Model>,
+    /// The firing reopened `open`, so it joins as the first firing after a reopen.
+    reopened: bool,
+    /// Without a case to join: the case the new one carries on.
+    link: Option<CaseLink>,
+}
+
+/// A security firing's evidence span, its case window, and whether a backfill run found it.
+#[derive(Debug, Clone, Copy)]
+struct CaseFiring {
+    span: (i64, i64),
+    window: i64,
+    backfill: bool,
+}
+
+/// How a security firing groups, with the detection's turn it holds to open a case.
+struct GroupingDecision {
+    grouping: o2_enterprise::enterprise::security::cases::CaseGrouping,
+    /// An Automatic detection's entity earned or holds its own case.
+    promoted: bool,
+    turn: Option<CaseTurn>,
+    /// Set when the firing needed the turn: whether it lost it.
+    turn_lost: Option<bool>,
+    /// The entity's evaluations when `promoted`, as its new case records them.
+    counted: Option<config::meta::alerts::incidents::PromotionCount>,
+}
+
+impl GroupingDecision {
+    /// `grouping`, taking the detection's turn first when `needs_turn`.
+    async fn taking(
+        grouping: o2_enterprise::enterprise::security::cases::CaseGrouping,
+        promoted: bool,
+        needs_turn: bool,
+        org_id: &str,
+        key: &str,
+    ) -> Self {
+        let turn = if needs_turn {
+            Self::take(org_id, key).await
+        } else {
+            None
+        };
+        Self {
+            grouping,
+            promoted,
+            turn_lost: needs_turn.then_some(turn.is_none()),
+            turn,
+            counted: None,
+        }
+    }
+
+    async fn take(org_id: &str, key: &str) -> Option<CaseTurn> {
+        let turn = CaseTurn::take(org_id, key).await;
+        if turn.is_none() {
+            log::warn!("[incidents] {org_id}/{key} lost its case turn, filing under its roll-up");
+        }
+        turn
+    }
+}
+
+/// A firing's rows, level, observed value and run time, as its notification renders them.
+type FiringNotice<'a> = (
+    &'a [Map<String, Value>],
+    Option<config::meta::alerts::level::AlertLevel>,
+    Option<f64>,
+    i64,
+);
+
+/// A region-wide turn on one key: a detection opening its next entity case, or a case escalating.
+/// Two regions running detections after an election race may pass the overflow cap.
+#[must_use = "release the turn once the case is open"]
+struct CaseTurn {
+    inner: CaseTurnLock,
+}
+
+impl CaseTurn {
+    /// Waits for the key's turn: a process lock alone in local mode, else the cluster's; `None`
+    /// when the lock failed.
+    async fn take(org_id: &str, turn_key: &str) -> Option<Self> {
+        let mut hasher = DefaultHasher::new();
+        turn_key.hash(&mut hasher);
+        let key = format!("/alerts/incidents/case_turn/{org_id}/{:x}", hasher.finish());
+        let inner = if config::get_config().common.local_mode {
+            match infra::local_lock::lock(&key).await {
+                Ok(holder) => Ok(CaseTurnLock::Local(holder.lock_owned().await)),
+                Err(e) => Err(e.to_string()),
+            }
+        } else {
+            infra::dist_lock::lock(&key, 0)
+                .await
+                .map(CaseTurnLock::Cluster)
+                .map_err(|e| e.to_string())
+        };
+        match inner {
+            Ok(inner) => Some(Self { inner }),
+            Err(e) => {
+                log::error!("[incidents] no case turn for {org_id}/{turn_key}: {e}");
+                None
+            }
+        }
+    }
+
+    async fn release(self) {
+        match &self.inner {
+            CaseTurnLock::Local(guard) => {
+                let _ = **guard;
+            }
+            CaseTurnLock::Cluster(locker) => {
+                if let Err(e) = infra::dist_lock::unlock(locker).await {
+                    log::error!("[incidents] could not release a case turn: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// The lock behind a [CaseTurn].
+enum CaseTurnLock {
+    Local(tokio::sync::OwnedMutexGuard<bool>),
+    Cluster(Option<infra::dist_lock::Locker>),
 }
 
 /// One event an analyst opens a security case from.
@@ -284,6 +488,53 @@ pub struct EventCaseOpening {
     /// Replaces the entity derived from the fields; the first one titles the case.
     pub entities: Vec<o2_enterprise::enterprise::security::cases::Entity>,
     pub note: Option<String>,
+}
+
+/// Where a security case was escalated to, and whether escalating opened that incident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalation {
+    pub incident_id: String,
+    pub created: bool,
+}
+
+/// Why a security case was not escalated; each refusal carries the message the caller shows.
+#[derive(Debug)]
+pub enum EscalationError {
+    NotFound(&'static str),
+    Conflict(&'static str),
+    /// Linked, but an announcement step failed; a retry runs the steps still unrecorded.
+    Unannounced(&'static str),
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Error> for EscalationError {
+    fn from(e: anyhow::Error) -> Self {
+        Self::Failed(e)
+    }
+}
+
+impl From<infra::errors::Error> for EscalationError {
+    fn from(e: infra::errors::Error) -> Self {
+        Self::Failed(e.into())
+    }
+}
+
+/// What a case is escalated to; the title and severity default to the case's own.
+#[derive(Debug, Clone, Copy)]
+pub enum EscalateTo<'a> {
+    Incident(&'a str),
+    New {
+        title: Option<&'a str>,
+        severity: Option<config::meta::alerts::incidents::IncidentSeverity>,
+    },
+}
+
+/// The title and severity an escalated case's incident opens and pages with.
+#[cfg(feature = "enterprise")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EscalatedOpening {
+    title: String,
+    severity: config::meta::alerts::incidents::IncidentSeverity,
 }
 
 /// An alert's incident correlation, and why its incident notification missed a destination.
@@ -466,7 +717,8 @@ impl FindingPager for OncallPager {
     }
 }
 
-/// How an external alert's new incident reaches on-call, behind a seam so routing can be tested.
+/// How an external alert's or an escalated case's new incident reaches on-call, behind a seam so
+/// routing can be tested.
 #[cfg(feature = "enterprise")]
 #[async_trait::async_trait]
 pub(crate) trait ExternalPager: Send + Sync {
@@ -960,6 +1212,20 @@ async fn send_incident_notifications(
     triggered_at: i64,
     dest_names: &[String],
 ) -> Option<String> {
+    let firing = (notify_rows, level, actual_value, triggered_at);
+    send_incident_summary(alert, firing, incident_id, event, None, dest_names).await
+}
+
+/// [send_incident_notifications], with `summary` in place of the incident title when set.
+#[cfg(feature = "enterprise")]
+async fn send_incident_summary(
+    alert: &Alert,
+    (notify_rows, level, actual_value, triggered_at): FiringNotice<'_>,
+    incident_id: &str,
+    event: &str,
+    summary: Option<&str>,
+    dest_names: &[String],
+) -> Option<String> {
     if dest_names.is_empty() {
         return None;
     }
@@ -1016,7 +1282,7 @@ async fn send_incident_notifications(
             alert_template: None,
         });
     }
-    send_incident_notifications_inner(&alert.org_id, incident_id, event, sends).await
+    send_incident_notice(&alert.org_id, incident_id, event, summary, sends).await
 }
 
 /// Render the incident into each send's context and deliver it through each destination's template.
@@ -1027,63 +1293,28 @@ async fn send_incident_notifications_inner(
     event: &str,
     sends: Vec<IncidentSend<'_>>,
 ) -> Option<String> {
-    if sends.iter().all(|send| send.dest_names.is_empty()) {
+    send_incident_notice(org_id, incident_id, event, None, sends).await
+}
+
+/// [send_incident_notifications_inner], with `summary` in place of the incident title when set.
+#[cfg(feature = "enterprise")]
+async fn send_incident_notice(
+    org_id: &str,
+    incident_id: &str,
+    event: &str,
+    summary: Option<&str>,
+    sends: Vec<IncidentSend<'_>>,
+) -> Option<String> {
+    let sent = deliver_incident_notice(org_id, incident_id, event, summary, sends).await;
+    if sent.is_empty() {
         return None;
     }
-
-    // Load incident to get severity, title and service_name.
-    let (severity, title, service_name) =
-        match infra::table::alert_incidents::get(org_id, incident_id).await {
-            Ok(Some(model)) => {
-                let gv: std::collections::HashMap<String, String> =
-                    serde_json::from_value(model.group_values).unwrap_or_default();
-                let svc = gv
-                    .get("service_name")
-                    .or_else(|| gv.get("service"))
-                    .cloned()
-                    .unwrap_or_default();
-                let title_str = model.title.unwrap_or_default();
-                (model.severity, title_str, svc)
-            }
-            _ => ("P3".to_string(), String::new(), String::new()),
-        };
-
-    let cfg = config::get_config();
-    let incident_url = incident_page_url(
-        &cfg.common.web_url,
-        &cfg.common.base_uri,
-        org_id,
-        incident_id,
-    );
-    let subject = format!("[{event}] {title}");
-    let notice = IncidentNotice {
-        org_id,
-        incident_id,
-        event,
-        title: &title,
-        severity: &severity,
-        service_name: &service_name,
-        incident_url: &incident_url,
-    };
-
     let mut success_parts: Vec<String> = Vec::new();
     let mut err_parts: Vec<String> = Vec::new();
-
-    for mut send in sends {
-        apply_incident_to_context(&mut send.ctx, &notice);
-        let explicit: Vec<_> = send.alert_template.into_iter().cloned().collect();
-        for dest_name in &send.dest_names {
-            match notify_incident_destination(org_id, dest_name, &explicit, &subject, &mut send.ctx)
-                .await
-            {
-                Ok(sent) => success_parts.push(format!("{dest_name}: {}", sent.response)),
-                Err(e) => {
-                    log::error!(
-                        "[incidents] Failed to notify {dest_name} for incident {org_id}/{incident_id}: {e}"
-                    );
-                    err_parts.push(format!("{dest_name}: {e}"));
-                }
-            }
+    for (dest_name, outcome) in sent {
+        match outcome {
+            Ok(sent) => success_parts.push(format!("{dest_name}: {}", sent.response)),
+            Err(e) => err_parts.push(format!("{dest_name}: {e}")),
         }
     }
 
@@ -1100,6 +1331,103 @@ async fn send_incident_notifications_inner(
         );
         Some(error)
     }
+}
+
+/// Each destination's outcome of [send_incident_notice]; none when no send has a destination.
+#[cfg(feature = "enterprise")]
+async fn deliver_incident_notice(
+    org_id: &str,
+    incident_id: &str,
+    event: &str,
+    summary: Option<&str>,
+    sends: Vec<IncidentSend<'_>>,
+) -> Vec<(
+    String,
+    Result<
+        crate::alerts::notifications::notify::SendOutcome,
+        crate::alerts::notifications::notify::NotifyError,
+    >,
+)> {
+    if sends.iter().all(|send| send.dest_names.is_empty()) {
+        return Vec::new();
+    }
+    let shown = match infra::table::alert_incidents::get(org_id, incident_id).await {
+        Ok(Some(model)) => incident_notice_shown(&model),
+        _ => ("P3".to_string(), String::new(), String::new()),
+    };
+    deliver_notice_of(org_id, incident_id, event, summary, shown, sends).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn deliver_notice_of(
+    org_id: &str,
+    incident_id: &str,
+    event: &str,
+    summary: Option<&str>,
+    (severity, title, service_name): (String, String, String),
+    sends: Vec<IncidentSend<'_>>,
+) -> Vec<(
+    String,
+    Result<
+        crate::alerts::notifications::notify::SendOutcome,
+        crate::alerts::notifications::notify::NotifyError,
+    >,
+)> {
+    let cfg = config::get_config();
+    let incident_url = incident_page_url(
+        &cfg.common.web_url,
+        &cfg.common.base_uri,
+        org_id,
+        incident_id,
+    );
+    let subject = format!("[{event}] {}", summary.unwrap_or(&title));
+    let notice = IncidentNotice {
+        org_id,
+        incident_id,
+        event,
+        title: &title,
+        severity: &severity,
+        service_name: &service_name,
+        incident_url: &incident_url,
+    };
+
+    let mut sent = Vec::new();
+    for mut send in sends {
+        apply_incident_to_context(&mut send.ctx, &notice);
+        if let Some(summary) = summary {
+            send.ctx
+                .context_attributes
+                .push(("incident_summary".to_string(), summary.to_string()));
+        }
+        let explicit: Vec<_> = send.alert_template.into_iter().cloned().collect();
+        for dest_name in &send.dest_names {
+            let outcome =
+                notify_incident_destination(org_id, dest_name, &explicit, &subject, &mut send.ctx)
+                    .await;
+            if let Err(e) = &outcome {
+                log::error!(
+                    "[incidents] Failed to notify {dest_name} for incident {org_id}/{incident_id}: {e}"
+                );
+            }
+            sent.push((dest_name.clone(), outcome));
+        }
+    }
+    sent
+}
+
+#[cfg(feature = "enterprise")]
+fn incident_notice_shown(
+    model: &infra::table::entity::alert_incidents::Model,
+) -> (String, String, String) {
+    let gv: HashMap<String, String> =
+        serde_json::from_value(model.group_values.clone()).unwrap_or_default();
+    let service = gv
+        .get("service_name")
+        .or_else(|| gv.get("service"))
+        .cloned()
+        .unwrap_or_default();
+    let title = model.title.clone().unwrap_or_default();
+    (model.severity.clone(), title, service)
 }
 
 /// Retries a temporary failure in place: later firings join as repeats and never re-send it.
@@ -1367,19 +1695,25 @@ pub async fn correlate_alert_to_incident(
             && history_before.is_some_and(|cutoff| {
                 detection::predates(std::slice::from_ref(result_row), cutoff)
             });
-        return correlate_rows(
-            alert,
-            result_row,
-            notify_rows,
-            siem.then(|| cases::keyed_entity(result_row, role, &group_by))
-                .flatten(),
-            triggered_at,
-            eval_level,
-            actual_value,
-            downtime,
-            historical,
-            &scan,
-        )
+        let entity = siem
+            .then(|| cases::keyed_entity(result_row, role, &group_by))
+            .flatten();
+        let named: Vec<&cases::Entity> = entity.iter().collect();
+        record_entity_evaluations(alert, &named, triggered_at).await;
+        return retry_resolved_join(siem, || {
+            correlate_rows(
+                alert,
+                result_row,
+                notify_rows,
+                entity.clone(),
+                triggered_at,
+                eval_level,
+                actual_value,
+                downtime,
+                historical,
+                &scan,
+            )
+        })
         .await;
     }
     let group_window = db::organization::read_org_setting(&alert.org_id, |s| s.security_cases)
@@ -1394,26 +1728,58 @@ pub async fn correlate_alert_to_incident(
         .group_window_micros();
     // One case per entity and window, so old and current evidence never share a case.
     let mut merged: Option<CorrelatedIncident> = None;
-    for part in cases::case_partitions(notify_rows, role, &group_by, group_window, history_before) {
+    let parts = cases::case_partitions(notify_rows, role, &group_by, group_window, history_before);
+    let named: Vec<&cases::Entity> = parts.iter().filter_map(|p| p.entity.as_ref()).collect();
+    record_entity_evaluations(alert, &named, triggered_at).await;
+    for part in &parts {
         let Some(first_row) = part.rows.first() else {
             continue;
         };
-        let correlated = correlate_rows(
-            alert,
-            first_row,
-            &part.rows,
-            part.entity,
-            triggered_at,
-            eval_level,
-            actual_value,
-            downtime,
-            part.historical,
-            &scan,
-        )
+        let correlated = retry_resolved_join(siem, || {
+            correlate_rows(
+                alert,
+                first_row,
+                &part.rows,
+                part.entity.clone(),
+                triggered_at,
+                eval_level,
+                actual_value,
+                downtime,
+                part.historical,
+                &scan,
+            )
+        })
         .await?;
         merged = merge_correlations(merged, correlated);
     }
     Ok(merged)
+}
+
+/// Runs `correlate` again, once, when a sweep or a person resolved the security case it chose
+/// before its firing joined; the second run sees the case resolved, so it recurs or opens one.
+async fn retry_resolved_join<T, F>(
+    siem: bool,
+    mut correlate: impl FnMut() -> F,
+) -> Result<T, anyhow::Error>
+where
+    F: std::future::Future<Output = Result<T, anyhow::Error>>,
+{
+    match correlate().await {
+        Err(e) if siem && resolved_before_join(&e) => {
+            log::info!("[incidents] the case was resolved before the firing joined, again: {e}");
+            correlate().await
+        }
+        done => done,
+    }
+}
+
+/// Whether correlation failed because the incident it chose was resolved before the firing joined.
+fn resolved_before_join(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause
+            .downcast_ref::<infra::errors::Error>()
+            .is_some_and(infra::table::alert_incidents::is_resolved_before_join)
+    })
 }
 
 /// The first partition's incident, with every partition's notification outcome.
@@ -1532,6 +1898,139 @@ async fn siem_case_risk(
     }
 }
 
+/// Records this evaluation of each entity an Automatic detection's firing names, once per firing
+/// and before any of its cases is decided, so each decision counts it.
+async fn record_entity_evaluations(
+    alert: &Alert,
+    entities: &[&o2_enterprise::enterprise::security::cases::Entity],
+    evaluated_at: i64,
+) {
+    use o2_enterprise::enterprise::security::cases;
+
+    let attrs = alert.context_attributes.as_ref();
+    if entities.is_empty() || cases::CaseOptions::of_attributes(attrs).grouping.is_some() {
+        return;
+    }
+    let org_id = alert.org_id.as_str();
+    let key = cases::detection_key(attrs, &alert.get_unique_key());
+    let mut named: Vec<(&str, &str)> = entities
+        .iter()
+        .map(|e| (e.kind(), e.value.as_str()))
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+    let recorded =
+        infra::table::security_entity_evaluations::record(org_id, &key, &named, evaluated_at);
+    if let Err(e) = recorded.await {
+        log::error!("[incidents] could not record {org_id}/{key} firing on its entities: {e}");
+    }
+}
+
+/// How a firing on `entity` groups. An Automatic one decides under its detection's turn, so a
+/// firing ahead of it that opened the entity's case is seen and no second case opens.
+async fn decide_case_grouping(
+    alert: &Alert,
+    key: &str,
+    entity: Option<&o2_enterprise::enterprise::security::cases::Entity>,
+    settings: &o2_enterprise::enterprise::security::cases::CaseSettings,
+    evaluated_at: i64,
+) -> GroupingDecision {
+    use o2_enterprise::enterprise::security::cases::{self, CaseGrouping};
+
+    let (org_id, attrs) = (alert.org_id.as_str(), alert.context_attributes.as_ref());
+    let capped = settings.overflow_cases_per_hour > 0;
+    let automatic = cases::CaseOptions::of_attributes(attrs).grouping.is_none();
+    let Some(entity) = entity.filter(|_| automatic) else {
+        let grouping = cases::case_grouping(attrs, entity, settings, None);
+        let opens = entity.is_some() && grouping == CaseGrouping::Entity;
+        return GroupingDecision::taking(grouping, false, opens && capped, org_id, key).await;
+    };
+    let mut turn = None;
+    if settings.promote_after_evaluations > 0 {
+        let Some(taken) = GroupingDecision::take(org_id, key).await else {
+            // Only an open case of its own may take the firing; else its detection's case does.
+            return GroupingDecision {
+                grouping: CaseGrouping::Entity,
+                promoted: true,
+                turn: None,
+                turn_lost: Some(true),
+                counted: None,
+            };
+        };
+        turn = Some(taken);
+    }
+    let history = entity_history(org_id, key, entity, evaluated_at).await;
+    let grouping = cases::case_grouping(attrs, Some(entity), settings, history.as_ref());
+    let mut decision = match turn {
+        Some(turn) if grouping == CaseGrouping::Entity => GroupingDecision {
+            grouping,
+            promoted: true,
+            turn: Some(turn),
+            turn_lost: Some(false),
+            counted: None,
+        },
+        Some(turn) => {
+            turn.release().await;
+            GroupingDecision::taking(grouping, false, false, org_id, key).await
+        }
+        None => {
+            let promoted = grouping == CaseGrouping::Entity;
+            GroupingDecision::taking(grouping, promoted, promoted && capped, org_id, key).await
+        }
+    };
+    decision.counted = history.filter(|_| decision.promoted).map(|h| {
+        config::meta::alerts::incidents::PromotionCount {
+            evaluations: h.evaluations,
+            span_secs: h.last_fired_at.saturating_sub(h.first_fired_at) / 1_000_000,
+        }
+    });
+    decision
+}
+
+/// `entity`'s evaluations by detection `key` this week, this one included, and whether it has an
+/// open case of its own, read on the primary; `None` when unreadable, so nothing promotes.
+async fn entity_history(
+    org_id: &str,
+    key: &str,
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+    evaluated_at: i64,
+) -> Option<o2_enterprise::enterprise::security::cases::EntityHistory> {
+    use o2_enterprise::enterprise::security::cases;
+
+    // The primary: a replica may lack this evaluation or the case the firing ahead opened.
+    let client = infra::db::get_orm_client_rw().await;
+    let since = evaluated_at.saturating_sub(cases::PROMOTION_WINDOW_DAYS * 24 * HOUR_MICROS);
+    let named = [(entity.kind(), entity.value.as_str())];
+    let seen = infra::table::security_entity_evaluations::evaluations_with(
+        client,
+        org_id,
+        key,
+        &named,
+        (since, evaluated_at),
+    )
+    .await
+    .inspect_err(|e| log::warn!("[incidents] {org_id}/{key} history unreadable, no promotion: {e}"))
+    .ok()?;
+    let open = infra::table::alert_incidents::find_correlation_candidates_with(
+        client,
+        org_id,
+        infra::table::alert_incidents::CaseFilter::OnlyCases,
+    )
+    .await
+    .inspect_err(|e| log::warn!("[incidents] {org_id} open cases unreadable, no promotion: {e}"))
+    .ok()?;
+    let own = entity.detection_group_values(key);
+    let found = seen.into_values().next();
+    Some(cases::EntityHistory {
+        evaluations: found.map_or(0, |f| f.count),
+        first_fired_at: found.map_or(evaluated_at, |f| f.first),
+        last_fired_at: found.map_or(evaluated_at, |f| f.last),
+        open_case: open
+            .iter()
+            .any(|case| cases::match_key(&case.group_values) == own),
+    })
+}
+
 /// `entity` is the security case's grouping entity; the overflow partition passes `None`.
 #[allow(clippy::too_many_arguments)]
 async fn correlate_rows(
@@ -1589,6 +2088,7 @@ async fn correlate_rows(
     let mut group_values = parallel_result.final_group_values;
     let mut key_type = parallel_result.final_key_type;
     let mut correlation_reason = parallel_result.correlation_reason;
+    let rolled_reason = correlation_reason.clone();
     let siem =
         o2_enterprise::enterprise::security::detection::is_siem(alert.context_attributes.as_ref());
     let mut siem_case_window = None;
@@ -1599,6 +2099,10 @@ async fn correlate_rows(
     let mut listed_entity = None;
     let mut entity_guard = None;
     let mut detection = None;
+    let mut case_options = None;
+    let mut overflow_limit = None;
+    let mut detection_turn = None;
+    let mut keeps_roll_ups = false;
     // B-29: a P1 alert must open a P1 incident, not the eval_level default.
     // `alert.priority` is the operator's stated urgency, so when it's set it
     // wins over the Critical/Warning->P2/P3 fallback in `create_new_incident`
@@ -1660,24 +2164,46 @@ async fn correlate_rows(
                 (first_event_at, last_event_at),
                 window,
                 urgent,
+                &cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key()),
             )
             .await?;
         }
-        // Low-priority noise rolls up per detection, so only risky firings get an entity's case.
-        let rolls_up = entity_case.is_none() && settings.rolls_up(severity);
+        let attrs = alert.context_attributes.as_ref();
+        let key = cases::detection_key(attrs, &alert.get_unique_key());
+        let options = cases::CaseOptions::of_attributes(attrs);
+        // Another detection's open case on the entity takes the firing, so nothing is decided.
+        let decided = entity.as_ref().filter(|_| entity_case.is_none());
+        let decision = decide_case_grouping(alert, &key, decided, &settings, triggered_at).await;
+        let grouping = decision.grouping;
+        let turn_lost = decision.turn_lost;
+        detection_turn = decision.turn;
+        let firing = CaseFiring {
+            span: (first_event_at, last_event_at),
+            window: settings.group_window_micros().unwrap_or_default(),
+            backfill: historical,
+        };
+        let overflowed = match turn_lost {
+            Some(lost) => {
+                let lost = lost.then_some((firing, &options));
+                overflows_to_roll_up(&alert.org_id, &settings, &key, entity.as_ref(), lost).await
+            }
+            None => false,
+        };
+        // Another detection's open case on the entity still takes it whatever this one groups by.
+        let rolls_up =
+            entity_case.is_none() && (grouping == cases::CaseGrouping::Detection || overflowed);
+        overflow_limit =
+            (overflowed && turn_lost == Some(false)).then_some(settings.overflow_cases_per_hour);
         let (entity, rolled) = if rolls_up {
             (None, entity)
         } else {
             (entity, None)
         };
         listed_entity = rolled;
-        let rule_title = alert
-            .context_attributes
-            .as_ref()
-            .and_then(|attrs| attrs.get("sigma_title"))
-            .filter(|t| !t.trim().is_empty())
-            .cloned()
-            .unwrap_or_else(|| alert.name.clone());
+        case_options = Some(options);
+        keeps_roll_ups = options.grouping.is_none();
+        let promoted = decision.promoted && !rolls_up;
+        let rule_title = detection_rule_title(alert);
         case_title = Some(cases::case_title(&rule_title, entity.as_ref()));
         detection = Some(CaseDetection {
             key: cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key()),
@@ -1688,6 +2214,10 @@ async fn correlate_rows(
                 .and_then(|attrs| attrs.get("sigma_level"))
                 .map(|l| l.trim().to_ascii_lowercase())
                 .unwrap_or_default(),
+            promoted,
+            // A rolled-up firing has no case entity, so the marker only picks the primary read.
+            turn_lost: turn_lost == Some(true),
+            counted: decision.counted.filter(|_| promoted),
         });
         // Ops dimensions never reach a security case: it groups only on its detection and entity.
         group_values = entity
@@ -1750,7 +2280,7 @@ async fn correlate_rows(
     }
 
     // Build the correlation subject for the internal alert path.
-    let subject = CorrelationSubject {
+    let mut subject = CorrelationSubject {
         id: alert.get_unique_key(),
         name: alert.name.clone(),
         org_id: alert.org_id.to_string(),
@@ -1769,10 +2299,12 @@ async fn correlate_rows(
         ),
         case_title,
         siem_case_window,
+        case_options,
         security_case: siem,
         historical: siem && historical,
         case_activity,
         case_entity,
+        listed_entity,
         incident_id: None,
         fence: None,
         entity_case,
@@ -1780,31 +2312,34 @@ async fn correlate_rows(
     };
 
     let _entity_guard = entity_guard;
-    let _case_guard = match subject.siem_case_window {
-        Some(_) => Some(siem_case_lock(&alert.org_id, &group_values).lock().await),
-        None => None,
-    };
-    let correlation = find_or_create_incident(
+    let correlation = file_firing(
         &alert.org_id,
         &group_values,
         key_type,
-        &subject,
+        &mut subject,
         triggered_at,
-        &correlation_reason,
+        (&correlation_reason, &rolled_reason),
         &service_name,
         eval_level,
         downtime.map(|d| d.id.as_str()),
     )
-    .await?;
-    let outcome = correlation.outcome;
-    if let Some(entity) = listed_entity.as_ref() {
-        list_case_entity(&alert.org_id, outcome.incident_id(), entity).await;
+    .await;
+    if let Some(turn) = detection_turn {
+        turn.release().await;
     }
-    if let (Some(entity), Some(window), Some(activity)) = (
-        subject.case_entity.as_ref(),
-        subject.siem_case_window,
-        subject.case_activity,
-    ) {
+    let correlation = correlation?;
+    let outcome = correlation.outcome;
+    if let Some(limit) = overflow_limit {
+        record_overflow(&alert.org_id, outcome.incident_id(), alert, limit).await;
+    }
+    // An Automatic detection's earlier firings on a promoted entity stay in its detection's case.
+    if !keeps_roll_ups
+        && let (Some(entity), Some(window), Some(activity)) = (
+            subject.case_entity.as_ref(),
+            subject.siem_case_window,
+            subject.case_activity,
+        )
+    {
         absorb_roll_ups(
             &alert.org_id,
             outcome.incident_id(),
@@ -2035,10 +2570,12 @@ pub async fn open_manual_incident(
         labels: None,
         case_title: None,
         siem_case_window: None,
+        case_options: None,
         security_case: false,
         historical: false,
         case_activity: None,
         case_entity: None,
+        listed_entity: None,
         incident_id: None,
         fence: None,
         entity_case: None,
@@ -2208,10 +2745,12 @@ async fn correlate_external_event_with(
         labels: config::meta::alerts::incidents::firing_labels_json(&labels),
         case_title: None,
         siem_case_window: None,
+        case_options: None,
         security_case: false,
         historical: false,
         case_activity: None,
         case_entity: None,
+        listed_entity: None,
         incident_id: None,
         fence: None,
         entity_case: None,
@@ -2508,16 +3047,25 @@ fn siem_entity_lock(
     &SIEM_ENTITY_LOCKS[(hasher.finish() % SIEM_ENTITY_LOCKS.len() as u64) as usize]
 }
 
-/// The open security case with exactly `group_values` active within `window` of `span`.
+/// The open security case with exactly `group_values` this firing joins, else what a new one links.
+/// A promoted firing reads the primary, where its decision saw the entity's case or none.
 async fn find_open_siem_case(
     org_id: &str,
     group_values: &HashMap<String, String>,
-    span: (i64, i64),
-    window: i64,
-) -> Result<Option<infra::table::entity::alert_incidents::Model>, anyhow::Error> {
-    let client = infra::db::get_orm_client_ro().await;
+    firing: CaseFiring,
+    options: &o2_enterprise::enterprise::security::cases::CaseOptions,
+    detection: Option<&CaseDetection>,
+) -> Result<CaseLookup, anyhow::Error> {
+    use o2_enterprise::enterprise::security::cases;
+
+    let client = if detection.is_some_and(|d| d.promoted) {
+        infra::db::get_orm_client_rw().await
+    } else {
+        infra::db::get_orm_client_ro().await
+    };
     let mut open = Vec::new();
-    for candidate in infra::table::alert_incidents::find_correlation_candidates(
+    for candidate in infra::table::alert_incidents::find_correlation_candidates_with(
+        client,
         org_id,
         infra::table::alert_incidents::CaseFilter::OnlyCases,
     )
@@ -2535,12 +3083,26 @@ async fn find_open_siem_case(
             open.push(incident);
         }
     }
-    Ok(o2_enterprise::enterprise::security::cases::pick_open_case(
-        open,
-        group_values,
-        span,
-        window,
-    ))
+    if let Some(found) = pick_or_continue(open, group_values, firing.span, firing.window, options) {
+        return Ok(found);
+    }
+    // Without the turn a resolved case is neither reopened nor recurred; the firing refiles.
+    if detection.is_some_and(|d| d.turn_lost) {
+        return Ok(CaseLookup::default());
+    }
+    let mut resolved = Vec::new();
+    let since = recurrence_since();
+    for candidate in
+        infra::table::alert_incidents::resolved_case_candidates_with(client, org_id, since).await?
+    {
+        if &cases::match_key(&candidate.group_values) == group_values
+            && let Some(incident) =
+                infra::table::alert_incidents::get_with(client, org_id, &candidate.id).await?
+        {
+            resolved.push(incident);
+        }
+    }
+    recur_or_reopen(org_id, resolved, group_values, firing, options).await
 }
 
 /// Another detection's open case on `entity` this firing joins, per `cases::pick_entity_case`.
@@ -2550,6 +3112,7 @@ async fn find_entity_case(
     span: (i64, i64),
     window: i64,
     urgent: bool,
+    detection_key: &str,
 ) -> Result<Option<String>, anyhow::Error> {
     use o2_enterprise::enterprise::security::cases;
 
@@ -2570,7 +3133,63 @@ async fn find_entity_case(
             open.push(incident);
         }
     }
+    let others: Vec<String> = open
+        .iter()
+        .filter(|case| cases::joins_another_detection(&case.group_values, detection_key))
+        .map(|case| case.id.clone())
+        .collect();
+    let promoted: std::collections::HashSet<String> =
+        infra::table::incident_events::timelines_with(client, org_id, &others)
+            .await?
+            .into_iter()
+            .filter(|(_, events)| {
+                events.iter().any(|e| {
+                    matches!(
+                        e.event_type,
+                        config::meta::alerts::incidents::IncidentEventType::PromotedFrom { .. }
+                    )
+                })
+            })
+            .map(|(id, _)| id)
+            .collect();
+    open.retain(|case| !promoted.contains(&case.id));
     Ok(cases::pick_entity_case(open, entity, span, window, urgent).map(|c| c.id))
+}
+
+/// The latest open case of detection `key` that names no entity, whichever of the detection's
+/// alerts opened it; `alert_id` is the firing's own, which the alert cache may not hold yet.
+async fn open_detection_case(
+    org_id: &str,
+    key: &str,
+    alert_id: &str,
+) -> Result<Option<String>, anyhow::Error> {
+    use o2_enterprise::enterprise::security::cases;
+
+    let mut alerts = crate::db::alerts::alert::cached_alert_ids(org_id, |id, alert| {
+        id != alert_id && cases::detection_key(alert.context_attributes.as_ref(), id) == key
+    })
+    .await;
+    alerts.push(alert_id.to_string());
+    // The primary, as the promotion was decided there: a replica may not show the case yet.
+    let client = infra::db::get_orm_client_rw().await;
+    let mut open = Vec::new();
+    for id in &alerts {
+        open.extend(
+            infra::table::alert_incidents::find_open_incidents_by_alert_id_with(
+                client,
+                org_id,
+                id,
+                infra::table::alert_incidents::CaseFilter::OnlyCases,
+            )
+            .await?,
+        );
+    }
+    Ok(open
+        .into_iter()
+        .filter(|case| case.status != "resolved")
+        .filter(|case| cases::match_key(&case.group_values).is_empty())
+        .max_by_key(|case| case.last_alert_at)
+        .map(|case| case.id))
 }
 
 /// Pulls `entity` out of open roll-ups into its P1/P2 case, so one entity is one case.
@@ -2720,11 +3339,17 @@ async fn absorb_roll_up(
                         .and_then(|a| a.get("sigma_level"))
                         .map(|l| l.trim().to_ascii_lowercase())
                         .unwrap_or_default(),
+                    promoted: false,
+                    turn_lost: false,
+                    counted: None,
                 },
                 None => CaseDetection {
                     key: link.alert_id.clone(),
                     rule: link.alert_name.clone(),
                     level: String::new(),
+                    promoted: false,
+                    turn_lost: false,
+                    counted: None,
                 },
             };
         if cases::joins_another_detection(&case.group_values, &detection.key) {
@@ -2743,41 +3368,523 @@ async fn absorb_roll_up(
     Ok(())
 }
 
-/// Records an entity a rolled-up case absorbed, so analysts and suppressions can name it.
-async fn list_case_entity(
-    org_id: &str,
-    incident_id: &str,
-    entity: &o2_enterprise::enterprise::security::cases::Entity,
-) {
-    if let Err(e) =
-        infra::table::alert_incidents::update_group_values(org_id, incident_id, |dims| {
+/// An entity a rolled-up case absorbs, so analysts and suppressions can name it; with `notes`,
+/// also its note for the next digest, both written in the firing's join.
+fn case_listing<'a>(
+    entity: &'a o2_enterprise::enterprise::security::cases::Entity,
+    notes: Option<o2_enterprise::enterprise::security::cases::CaseOptions>,
+) -> infra::table::alert_incidents::CaseListing<'a> {
+    let joined = config::meta::alerts::incidents::JoinedEntity {
+        kind: entity.kind().to_string(),
+        value: entity.value.clone(),
+    };
+    infra::table::alert_incidents::CaseListing {
+        note: Box::new(
+            move |case: &infra::table::entity::alert_incidents::Model, events: &[IncidentEvent]| {
+                notes?
+                    .notifies_new_entities(case.severity.parse().ok())
+                    .then_some(())?;
+                joined_event(events, &case_entities(&case.group_values), joined)
+            },
+        ),
+        list: Box::new(move |dims: &mut Value| {
             o2_enterprise::enterprise::security::cases::list_entity(dims, entity)
-        })
-        .await
-    {
-        log::error!("[incidents] could not list an entity on case {org_id}/{incident_id}: {e}");
+        }),
     }
 }
 
-/// The open case a detection naming no entity fired into, active within `window` of `span`.
+/// The open case a detection naming no entity fired into and joins, else what a new one links.
 async fn find_open_detection_case(
     org_id: &str,
     alert_id: &str,
-    span: (i64, i64),
-    window: i64,
-) -> Result<Option<infra::table::entity::alert_incidents::Model>, anyhow::Error> {
-    let open = infra::table::alert_incidents::find_open_incidents_by_alert_id(
+    firing: CaseFiring,
+    options: &o2_enterprise::enterprise::security::cases::CaseOptions,
+    detection: Option<&CaseDetection>,
+) -> Result<CaseLookup, anyhow::Error> {
+    // A firing that lost the turn may refile into the case its holder just opened on the primary.
+    let client = if detection.is_some_and(|d| d.turn_lost) {
+        infra::db::get_orm_client_rw().await
+    } else {
+        infra::db::get_orm_client_ro().await
+    };
+    let open = infra::table::alert_incidents::find_open_incidents_by_alert_id_with(
+        client,
         org_id,
         alert_id,
         infra::table::alert_incidents::CaseFilter::OnlyCases,
     )
     .await?;
-    Ok(o2_enterprise::enterprise::security::cases::pick_open_case(
+    let keyless = HashMap::new();
+    if let Some(found) = pick_or_continue(open, &keyless, firing.span, firing.window, options) {
+        return Ok(found);
+    }
+    let resolved = infra::table::alert_incidents::resolved_cases_with_alert_with(
+        client,
+        org_id,
+        alert_id,
+        recurrence_since(),
+    )
+    .await?;
+    recur_or_reopen(org_id, resolved, &keyless, firing, options).await
+}
+
+/// The oldest resolve a firing still recurs from.
+fn recurrence_since() -> i64 {
+    config::utils::time::now_micros().saturating_sub(
+        o2_enterprise::enterprise::security::cases::RECURRENCE_WINDOW_DAYS * 24 * HOUR_MICROS,
+    )
+}
+
+/// With a case on `group_values` open: the one the firing joins, else the one whose span ran out.
+fn pick_or_continue(
+    open: Vec<infra::table::entity::alert_incidents::Model>,
+    group_values: &HashMap<String, String>,
+    span: (i64, i64),
+    window: i64,
+    options: &o2_enterprise::enterprise::security::cases::CaseOptions,
+) -> Option<CaseLookup> {
+    use o2_enterprise::enterprise::security::cases;
+
+    let open: Vec<_> = open
+        .into_iter()
+        .filter(|case| case.status != "resolved")
+        .filter(|case| &cases::match_key(&case.group_values) == group_values)
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let case_span = options.span_micros();
+    let outgrown = open
+        .iter()
+        .filter(|case| span.1 > case.first_alert_at.saturating_add(case_span))
+        .max_by_key(|case| case.last_alert_at)
+        .map(|case| CaseLink::Continues(case.id.clone()));
+    let joined = cases::pick_open_case(open, group_values, span, window, case_span);
+    Some(CaseLookup {
+        link: outgrown.filter(|_| joined.is_none()),
+        open: joined,
+        reopened: false,
+    })
+}
+
+/// With no case open: reopens the latest recently resolved one when the detection asks, else
+/// links the new case to it.
+async fn recur_or_reopen(
+    org_id: &str,
+    mut resolved: Vec<infra::table::entity::alert_incidents::Model>,
+    group_values: &HashMap<String, String>,
+    firing: CaseFiring,
+    options: &o2_enterprise::enterprise::security::cases::CaseOptions,
+) -> Result<CaseLookup, anyhow::Error> {
+    // A backfill, by its run or by evidence predating the case's window, reopens and links
+    // none.
+    resolved.retain(|case| {
+        !firing.backfill && firing.span.1 >= case.first_alert_at.saturating_sub(firing.window)
+    });
+    let now = config::utils::time::now_micros();
+    let Some(last) =
+        o2_enterprise::enterprise::security::cases::pick_resolved_case(resolved, group_values, now)
+    else {
+        return Ok(CaseLookup::default());
+    };
+    if !options.reopen {
+        return Ok(CaseLookup {
+            link: Some(CaseLink::Recurs(last.id)),
+            ..Default::default()
+        });
+    }
+    let Some(reopened) = infra::table::alert_incidents::reopen_resolved(org_id, &last.id).await?
+    else {
+        // Another firing reopened it first, so this one joins it as a repeat.
+        let open = infra::table::alert_incidents::get_rw(org_id, &last.id)
+            .await?
+            .filter(|case| case.status != "resolved");
+        return Ok(CaseLookup {
+            open,
+            ..Default::default()
+        });
+    };
+    let event = IncidentEvent::reopened(SYSTEM_USER_EMAIL, FIRED_AGAIN_REASON);
+    if let Err(e) = crate::incidents::append_event(org_id, &reopened.id, event).await {
+        log::error!(
+            "[incidents] could not record the reopen of case {org_id}/{}: {e}",
+            reopened.id
+        );
+    }
+    publish_status(org_id, &reopened.id, "open").await;
+    Ok(CaseLookup {
+        open: Some(reopened),
+        reopened: true,
+        link: None,
+    })
+}
+
+/// Whether `entity`'s firing files under its detection's roll-up: the detection already opened
+/// its hourly cap of entity cases, or lost its turn, and `entity` has no open case of its own.
+async fn overflows_to_roll_up(
+    org_id: &str,
+    settings: &o2_enterprise::enterprise::security::cases::CaseSettings,
+    detection_key: &str,
+    entity: Option<&o2_enterprise::enterprise::security::cases::Entity>,
+    lost_turn: Option<(
+        CaseFiring,
+        &o2_enterprise::enterprise::security::cases::CaseOptions,
+    )>,
+) -> bool {
+    use o2_enterprise::enterprise::security::cases;
+
+    let Some(entity) = entity else {
+        return false;
+    };
+    // Uncounted without the turn, so a new entity takes the roll-up: fewer cases, never more.
+    if lost_turn.is_none()
+        && (settings.overflow_cases_per_hour == 0
+            || !hit_hourly_cap(org_id, settings, detection_key).await)
+    {
+        return false;
+    }
+    let own = entity.detection_group_values(detection_key);
+    // The primary, as the turn's holder decides: a replica may lack the case just opened.
+    let open = match infra::table::alert_incidents::find_correlation_candidates_with(
+        infra::db::get_orm_client_rw().await,
+        org_id,
+        infra::table::alert_incidents::CaseFilter::OnlyCases,
+    )
+    .await
+    {
+        Ok(open) => open,
+        Err(e) => {
+            log::error!("[incidents] could not read the open cases of {org_id}: {e}");
+            return lost_turn.is_some();
+        }
+    };
+    let mine: Vec<String> = open
+        .into_iter()
+        .filter(|case| cases::match_key(&case.group_values) == own)
+        .map(|case| case.id)
+        .collect();
+    match lost_turn {
+        None => mine.is_empty(),
+        // Without the turn only a case that takes the firing keeps it; past its span the firing
+        // would open an uncounted continuation.
+        Some((firing, options)) => !open_case_takes(org_id, &mine, &own, firing, options).await,
+    }
+}
+
+/// Whether one of the open cases `ids` takes the firing, by the rule a join picks its case with.
+async fn open_case_takes(
+    org_id: &str,
+    ids: &[String],
+    group_values: &HashMap<String, String>,
+    firing: CaseFiring,
+    options: &o2_enterprise::enterprise::security::cases::CaseOptions,
+) -> bool {
+    let client = infra::db::get_orm_client_rw().await;
+    let mut open = Vec::new();
+    for id in ids {
+        match infra::table::alert_incidents::get_with(client, org_id, id).await {
+            Ok(Some(case)) if case.status != "resolved" => open.push(case),
+            Ok(_) => {}
+            Err(e) => {
+                log::error!("[incidents] could not read case {org_id}/{id}: {e}");
+                return false;
+            }
+        }
+    }
+    let case_span = options.span_micros();
+    o2_enterprise::enterprise::security::cases::pick_open_case(
         open,
-        &HashMap::new(),
-        span,
-        window,
-    ))
+        group_values,
+        firing.span,
+        firing.window,
+        case_span,
+    )
+    .is_some()
+}
+
+/// Whether the detection opened its hourly cap of entity cases; `false` when they can't be counted.
+async fn hit_hourly_cap(
+    org_id: &str,
+    settings: &o2_enterprise::enterprise::security::cases::CaseSettings,
+    detection_key: &str,
+) -> bool {
+    use o2_enterprise::enterprise::security::cases;
+
+    let since = config::utils::time::now_micros().saturating_sub(HOUR_MICROS);
+    match infra::table::alert_incidents::case_keys_opened_since(org_id, since).await {
+        Ok(keys) => settings.overflows(
+            keys.iter()
+                .filter(|dims| {
+                    cases::match_key(dims)
+                        .get(cases::DETECTION_KEY)
+                        .is_some_and(|key| key == detection_key)
+                })
+                .count(),
+        ),
+        Err(e) => {
+            log::error!("[incidents] could not count the cases {org_id} opened this hour: {e}");
+            false
+        }
+    }
+}
+
+/// Notes on the roll-up, at most once an hour, that its detection's entity cases hit the cap.
+async fn record_overflow(org_id: &str, case_id: &str, alert: &Alert, limit: u32) {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let since = config::utils::time::now_micros().saturating_sub(HOUR_MICROS);
+    let noted = infra::table::incident_events::append_if(org_id, case_id, |events| {
+        let recent = events.iter().any(|e| {
+            e.timestamp >= since && matches!(e.event_type, IncidentEventType::Overflow { .. })
+        });
+        (!recent).then(|| IncidentEvent::overflow(alert.get_unique_key(), &alert.name, limit))
+    })
+    .await;
+    if let Err(e) = noted {
+        log::error!("[incidents] could not note the overflow on case {org_id}/{case_id}: {e}");
+    }
+}
+
+/// The entities a case lists, its key entity first.
+fn case_entities(group_values: &Value) -> Vec<config::meta::alerts::incidents::JoinedEntity> {
+    o2_enterprise::enterprise::security::cases::case_entities(group_values)
+        .into_iter()
+        .map(
+            |(kind, value)| config::meta::alerts::incidents::JoinedEntity {
+                kind: kind.to_string(),
+                value,
+            },
+        )
+        .collect()
+}
+
+/// The event noting `entity` joined, unless the case lists it or a past event noted it; the
+/// list stops at its cap, the notes do not.
+fn joined_event(
+    events: &[IncidentEvent],
+    shown: &[config::meta::alerts::incidents::JoinedEntity],
+    entity: config::meta::alerts::incidents::JoinedEntity,
+) -> Option<IncidentEvent> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let noted = events.iter().any(|e| {
+        matches!(&e.event_type, IncidentEventType::EntitiesJoined { entities } if entities.contains(&entity))
+    });
+    (!noted && !shown.contains(&entity)).then(|| IncidentEvent::entities_joined(vec![entity]))
+}
+
+/// The noted entities no sent digest named, once no digest went out within the hour and no
+/// other node's claim is live; empty otherwise.
+fn due_digest(
+    events: &[IncidentEvent],
+    now: i64,
+) -> Vec<config::meta::alerts::incidents::JoinedEntity> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let since = now.saturating_sub(HOUR_MICROS);
+    let mut named = std::collections::HashSet::new();
+    for event in events {
+        match &event.event_type {
+            IncidentEventType::EntitiesDigest { .. } if event.timestamp >= since => {
+                return Vec::new();
+            }
+            IncidentEventType::EntitiesDigestClaimed { until } if *until > now => {
+                return Vec::new();
+            }
+            IncidentEventType::EntitiesDigest { entities } => named.extend(entities),
+            _ => {}
+        }
+    }
+    let mut pending = Vec::new();
+    for event in events {
+        match &event.event_type {
+            IncidentEventType::EntitiesJoined { entities } => {
+                for entity in entities {
+                    if !named.contains(entity) && !pending.contains(entity) {
+                        pending.push(entity.clone());
+                    }
+                }
+            }
+            // Whoever resolved the case saw its entities, so what was pending then is dropped.
+            IncidentEventType::Resolved { .. } => pending.clear(),
+            _ => {}
+        }
+    }
+    pending
+}
+
+/// Claims a due digest under the timeline's row lock: its claim time and the entities to send.
+fn claim_digest(
+    events: &mut Vec<IncidentEvent>,
+    now: i64,
+    claim_micros: i64,
+) -> Option<(i64, Vec<config::meta::alerts::incidents::JoinedEntity>)> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    let pending = due_digest(events, now);
+    if pending.is_empty() {
+        return None;
+    }
+    events.retain(|e| {
+        !matches!(
+            e.event_type,
+            IncidentEventType::EntitiesDigestClaimed { .. }
+        )
+    });
+    events.push(IncidentEvent {
+        timestamp: now,
+        event_type: IncidentEventType::EntitiesDigestClaimed {
+            until: now.saturating_add(claim_micros),
+        },
+    });
+    Some((now, pending))
+}
+
+/// Swaps the claim made at `claimed_at` for the record of the digest it sent.
+fn settle_digest(
+    events: &mut Vec<IncidentEvent>,
+    claimed_at: i64,
+    sent: Vec<config::meta::alerts::incidents::JoinedEntity>,
+) -> Option<()> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    events.retain(|e| {
+        !(e.timestamp == claimed_at
+            && matches!(
+                e.event_type,
+                IncidentEventType::EntitiesDigestClaimed { .. }
+            ))
+    });
+    events.push(IncidentEvent::entities_digest(sent));
+    Some(())
+}
+
+/// How long one digest send may run, at least one request at the notification timeout
+/// (`ZO_ALERT_NOTIFICATION_TIMEOUT`), and how long its claim holds, past the send.
+fn digest_send_window(request_timeout_secs: u64) -> (std::time::Duration, i64) {
+    let send = DIGEST_SEND_FLOOR.max(std::time::Duration::from_secs(request_timeout_secs));
+    let send_micros = i64::try_from(send.as_micros()).unwrap_or(i64::MAX);
+    (send, send_micros.saturating_add(DIGEST_CLAIM_MARGIN_MICROS))
+}
+
+/// What is left of the send window of a digest claimed at `claimed_at`; `None` once it ran out,
+/// so a send ends before its claim lapses however long the claim took to commit.
+fn digest_send_left(
+    claimed_at: i64,
+    send_limit: std::time::Duration,
+    now: i64,
+) -> Option<std::time::Duration> {
+    let limit = i64::try_from(send_limit.as_micros()).unwrap_or(i64::MAX);
+    let left = claimed_at.saturating_add(limit).saturating_sub(now);
+    u64::try_from(left)
+        .ok()
+        .filter(|left| *left > 0)
+        .map(std::time::Duration::from_micros)
+}
+
+/// Sends one open case's due digest through its destinations; only a send that succeeded is
+/// recorded, so a failed or dead one goes out once its claim lapses.
+async fn send_case_digest(org_id: &str, case_id: &str) {
+    use infra::table::incident_events;
+
+    let case = match infra::table::alert_incidents::get(org_id, case_id).await {
+        Ok(Some(case)) if case.status != "resolved" => case,
+        Ok(_) => return,
+        Err(e) => {
+            log::error!("[incidents] could not read case {org_id}/{case_id} to digest: {e}");
+            return;
+        }
+    };
+    let alert = match infra::table::alert_incidents::opening_alert(case_id).await {
+        Ok(Some((alert_id, _))) => {
+            crate::db::alerts::alert::get_alert_from_cache(org_id, &alert_id)
+                .await
+                .map(|(_, alert)| alert)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            log::error!("[incidents] could not read the detection of case {org_id}/{case_id}: {e}");
+            None
+        }
+    };
+    let Some(alert) = alert else {
+        return;
+    };
+    let options = o2_enterprise::enterprise::security::cases::CaseOptions::of_attributes(
+        alert.context_attributes.as_ref(),
+    );
+    if !options.notifies_new_entities(case.severity.parse().ok()) {
+        return;
+    }
+    let destinations =
+        collect_incident_destinations(org_id, case_id, &alert.destinations, None).await;
+    if destinations.is_empty() {
+        return;
+    }
+    let (send_limit, claim_micros) =
+        digest_send_window(config::get_config().limit.alert_notification_timeout);
+    // Stamped under the timeline's row lock, so waiting for the lock never eats into the claim.
+    let claimed = incident_events::edit(org_id, case_id, |events| {
+        claim_digest(events, config::utils::time::now_micros(), claim_micros)
+    });
+    let (claimed_at, entities) = match claimed.await {
+        Ok(Some(claimed)) => claimed,
+        Ok(None) => return,
+        Err(e) => {
+            log::error!("[incidents] could not claim the digest of case {org_id}/{case_id}: {e}");
+            return;
+        }
+    };
+    // Resolved since the read: a person saw its entities, so none goes out.
+    if !matches!(
+        infra::table::alert_incidents::get(org_id, case_id).await,
+        Ok(Some(case)) if case.status != "resolved"
+    ) {
+        return;
+    }
+    let summary = config::meta::alerts::incidents::entities_joined_text(
+        &entities,
+        &detection_rule_title(&alert),
+    );
+    let firing: FiringNotice<'_> = (&[], None, None, claimed_at);
+    let send = send_incident_summary(
+        &alert,
+        firing,
+        case_id,
+        NEW_ENTITIES_EVENT,
+        Some(&summary),
+        &destinations,
+    );
+    // Cut off before the claim lapses, so no other node's send overlaps this one.
+    let Some(left) = digest_send_left(claimed_at, send_limit, config::utils::time::now_micros())
+    else {
+        return;
+    };
+    let sent = tokio::time::timeout(left, send)
+        .await
+        .unwrap_or_else(|_| Some(format!("no answer within {}s", send_limit.as_secs())));
+    if let Some(e) = sent {
+        log::warn!("[incidents] digest of case {org_id}/{case_id} not sent, retried later: {e}");
+        return;
+    }
+    let settled = incident_events::edit(org_id, case_id, |events| {
+        settle_digest(events, claimed_at, entities)
+    })
+    .await;
+    if let Err(e) = settled {
+        log::error!("[incidents] digest of case {org_id}/{case_id} sent but not recorded: {e}");
+    }
+}
+
+/// The detection's rule name a security case and its notices show.
+pub(super) fn detection_rule_title(alert: &Alert) -> String {
+    alert
+        .context_attributes
+        .as_ref()
+        .and_then(|attrs| attrs.get("sigma_title"))
+        .filter(|t| !t.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| alert.name.clone())
 }
 
 /// Links a firing; a security case's span widens to the firing's evidence, not its run time.
@@ -2789,14 +3896,20 @@ async fn link_firing(
 ) -> Result<infra::table::alert_incidents::Linked, infra::errors::Error> {
     let alert = subject.first_alert(correlation_reason);
     match subject.case_activity {
-        Some(activity) => infra::table::alert_incidents::add_firing_to_case(
-            incident_id,
-            &alert,
-            triggered_at,
-            activity,
-        )
-        .await
-        .map(|new_alert_type| infra::table::alert_incidents::Linked::Joined { new_alert_type }),
+        Some(activity) => {
+            let listing = subject
+                .listed_entity
+                .as_ref()
+                .map(|entity| case_listing(entity, subject.case_options));
+            infra::table::alert_incidents::add_firing_to_case(
+                incident_id,
+                &alert,
+                triggered_at,
+                activity,
+                listing,
+            )
+            .await
+        }
         None => {
             infra::table::alert_incidents::add_labelled_alert_to_incident(
                 incident_id,
@@ -3309,6 +4422,7 @@ async fn create_new_incident(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    links: Vec<CaseLink>,
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
     let severity = opening_severity(subject, eval_level);
     let title = opening_title(org_id, subject, group_values, triggered_at).await;
@@ -3317,20 +4431,36 @@ async fn create_new_incident(
     let incident = if subject.security_case {
         let dims = serde_json::to_value(group_values)?;
         let key = key_type.to_string();
-        infra::table::alert_incidents::create_security_case(
-            org_id,
-            &severity,
-            dims,
-            &key,
-            subject
-                .case_activity
-                .unwrap_or(infra::table::alert_incidents::CaseActivity {
+        let alert = subject.first_alert(correlation_reason);
+        // A new case's notice names its first entity, so its listing notes none for the digest.
+        let listing = subject
+            .case_activity
+            .and(subject.listed_entity.as_ref())
+            .map(|entity| case_listing(entity, None));
+        let case = infra::table::alert_incidents::NewCase {
+            severity: &severity,
+            group_values: dims,
+            key_type: &key,
+            activity: subject.case_activity.unwrap_or(
+                infra::table::alert_incidents::CaseActivity {
                     first_event_at: triggered_at,
                     last_event_at: triggered_at,
                     historical: subject.historical,
-                }),
-            Some(title.clone()),
-            muted_by.map(str::to_string),
+                },
+            ),
+            title: Some(title.clone()),
+            muted_by_downtime_id: muted_by.map(str::to_string),
+        };
+        infra::table::alert_incidents::open_security_case(
+            org_id,
+            case,
+            infra::table::alert_incidents::CaseOpening {
+                alert: &alert,
+                fired_at: triggered_at,
+                activity: subject.case_activity,
+                listing,
+                links,
+            },
         )
         .await?
     } else {
@@ -3374,9 +4504,6 @@ async fn create_new_incident(
         }
     };
 
-    if subject.security_case {
-        link_firing(&incident.id, subject, triggered_at, correlation_reason).await?;
-    }
     let opened = Opened {
         incident_id: &incident.id,
         key_type,
@@ -3389,6 +4516,7 @@ async fn create_new_incident(
         muted_by,
         replicate: true,
         notify: true,
+        recorded: subject.security_case,
     };
     announce_opened(org_id, subject, opened).await?;
 
@@ -3468,6 +4596,7 @@ async fn announce_opened(
         muted_by,
         replicate,
         notify,
+        recorded,
     } = opened;
     if let Err(e) = infra::table::incident_events::init(org_id, incident_id).await {
         log::error!("[Incidents] Failed to init events for incident {org_id}/{incident_id}: {e}");
@@ -3477,7 +4606,8 @@ async fn announce_opened(
         trigger_created_workflows(org_id, incident_id, None).await;
     }
 
-    for at in earlier_firings.iter().copied().chain([triggered_at]) {
+    let opening = (!recorded).then_some(triggered_at);
+    for at in earlier_firings.iter().copied().chain(opening) {
         let recorded = infra::table::incident_events::record_alert(
             org_id,
             incident_id,
@@ -3538,14 +4668,17 @@ async fn announce_opened(
         );
     }
 
-    spawn_topology_enrichment(
-        org_id,
-        incident_id,
-        service_name,
-        &subject.id,
-        &subject.name,
-        triggered_at,
-    );
+    // A case has no services; its graph is read from its links instead.
+    if !subject.security_case {
+        spawn_topology_enrichment(
+            org_id,
+            incident_id,
+            service_name,
+            &subject.id,
+            &subject.name,
+            triggered_at,
+        );
+    }
     Ok(())
 }
 
@@ -3623,8 +4756,12 @@ async fn join_alert_id_incident(
         )
         .await?;
         return Ok(match linked {
-            Linked::Joined { new_alert_type } => AlertIdJoin::Joined {
+            Linked::Joined {
                 new_alert_type,
+                event,
+            } => AlertIdJoin::Joined {
+                new_alert_type,
+                event,
                 reopened,
             },
             Linked::Separated => AlertIdJoin::Separated,
@@ -3639,6 +4776,7 @@ async fn join_alert_id_incident(
         infra::table::alert_incidents::Joining::Joined { new_alert_type } => {
             Ok(AlertIdJoin::Joined {
                 new_alert_type,
+                event: infra::table::alert_incidents::FiringEvent::Caller,
                 reopened: unmute_for_firing(org_id, incident, muted_by, &subject.id).await,
             })
         }
@@ -3872,6 +5010,8 @@ struct Opened<'a> {
     replicate: bool,
     /// False for an incident that opens resolved, which starts no workflow.
     notify: bool,
+    /// True when `triggered_at`'s Alert event committed with the incident row, as a case's does.
+    recorded: bool,
 }
 
 /// What joining the open incident an alert id matched did.
@@ -3880,6 +5020,7 @@ enum AlertIdJoin {
     /// firing cleared a downtime mute.
     Joined {
         new_alert_type: bool,
+        event: infra::table::alert_incidents::FiringEvent,
         reopened: bool,
     },
     /// A finding's firing another write already placed, in this incident.
@@ -4275,10 +5416,12 @@ async fn correlate_finding(
         labels: None,
         case_title: None,
         siem_case_window: None,
+        case_options: None,
         security_case: false,
         historical: false,
         case_activity: None,
         case_entity: None,
+        listed_entity: None,
         incident_id: None,
         fence: Some(turn.fence.clone()),
         entity_case: None,
@@ -4320,6 +5463,7 @@ async fn correlate_finding(
         UNKNOWN_SERVICE,
         None,
         None,
+        Vec::new(),
     )
     .await
 }
@@ -4554,15 +5698,16 @@ async fn join_cohort(
         AlertIdJoin::HeldBy(holder) => holder,
         // A finding is placed once under its locks, a path the separation guard never refuses.
         AlertIdJoin::Separated => anyhow::bail!("finding {} refused as separated", f.subject_id),
-        AlertIdJoin::Joined { .. } => {
-            if let Err(e) = infra::table::incident_events::record_alert(
-                &f.org_id,
-                &incident.id,
-                &f.subject_id,
-                &f.title,
-                f.triggered_at,
-            )
-            .await
+        AlertIdJoin::Joined { event, .. } => {
+            if event == infra::table::alert_incidents::FiringEvent::Caller
+                && let Err(e) = infra::table::incident_events::record_alert(
+                    &f.org_id,
+                    &incident.id,
+                    &f.subject_id,
+                    &f.title,
+                    f.triggered_at,
+                )
+                .await
             {
                 log::error!(
                     "[Incidents] Failed to record alert event for incident {}/{}: {e}",
@@ -4668,6 +5813,77 @@ fn reopen_can_send(
         && incident.status != "acknowledged"
 }
 
+/// [find_or_create_incident] under the case lock. A firing without its detection's turn whose
+/// checked entity case is gone or resolved at the join refiles under the detection's case.
+#[allow(clippy::too_many_arguments)]
+async fn file_firing(
+    org_id: &str,
+    group_values: &HashMap<String, String>,
+    key_type: config::meta::alerts::incidents::KeyType,
+    subject: &mut CorrelationSubject<'_>,
+    triggered_at: i64,
+    (correlation_reason, rolled_reason): (&str, &str),
+    service_name: &str,
+    eval_level: Option<config::meta::alerts::level::AlertLevel>,
+    muted_by: Option<&str>,
+) -> Result<Correlation, anyhow::Error> {
+    let correlation = {
+        let _case_guard = match subject.siem_case_window {
+            Some(_) => Some(siem_case_lock(org_id, group_values).lock().await),
+            None => None,
+        };
+        find_or_create_incident(
+            org_id,
+            group_values,
+            key_type,
+            subject,
+            triggered_at,
+            correlation_reason,
+            service_name,
+            eval_level,
+            muted_by,
+        )
+        .await
+    };
+    let refiled = match &correlation {
+        Err(e) if subject.refiles_after(e) => subject.rolled_up(),
+        _ => None,
+    };
+    let Some(rolled) = refiled else {
+        return correlation;
+    };
+    log::info!(
+        "[incidents] {org_id}/{} lost its detection turn and its entity case, filing under the roll-up",
+        subject.id
+    );
+    *subject = rolled;
+    let rolled_values = HashMap::new();
+    let _case_guard = siem_case_lock(org_id, &rolled_values).lock().await;
+    let subject = &*subject;
+    // A refused refile retries here, never in the caller, whose new decision could open the case.
+    retry_resolved_join(true, || {
+        find_or_create_incident(
+            org_id,
+            &rolled_values,
+            config::meta::alerts::incidents::KeyType::AlertId,
+            subject,
+            triggered_at,
+            rolled_reason,
+            service_name,
+            eval_level,
+            muted_by,
+        )
+    })
+    .await
+    .map_err(|e| {
+        if resolved_before_join(&e) {
+            anyhow::anyhow!("the detection's case was resolved twice before the refile: {e:#}")
+        } else {
+            e
+        }
+    })
+}
+
 /// Find an existing open incident or create a new one
 #[allow(clippy::too_many_arguments)]
 async fn find_or_create_incident(
@@ -4682,6 +5898,7 @@ async fn find_or_create_incident(
     muted_by: Option<&str>,
 ) -> Result<Correlation, anyhow::Error> {
     use config::meta::alerts::incidents::KeyType;
+    use infra::table::alert_incidents::FiringEvent;
 
     // STEP 1: AlertId exact match, or a security case for the same entity within its window
     if key_type == KeyType::AlertId {
@@ -4692,9 +5909,20 @@ async fn find_or_create_incident(
         .map_or((triggered_at, triggered_at), |a| {
             (a.first_event_at, a.last_event_at)
         });
+    let options = subject.case_options.unwrap_or_default();
+    let backfill = subject.case_activity.is_some_and(|a| a.historical);
+    let mut case = CaseLookup::default();
     let exact = match (key_type, subject.siem_case_window) {
         (KeyType::AlertId, Some(window)) => {
-            find_open_detection_case(org_id, &subject.id, span, window).await?
+            let firing = CaseFiring {
+                span,
+                window,
+                backfill,
+            };
+            let detection = subject.detection.as_ref();
+            case =
+                find_open_detection_case(org_id, &subject.id, firing, &options, detection).await?;
+            case.open.take()
         }
         (KeyType::AlertId, None) => {
             // An alert switched between SIEM and ops must not keep firing into the other kind.
@@ -4706,7 +5934,16 @@ async fn find_or_create_incident(
             )
             .await?
         }
-        (_, Some(window)) => find_open_siem_case(org_id, group_values, span, window).await?,
+        (_, Some(window)) => {
+            let firing = CaseFiring {
+                span,
+                window,
+                backfill,
+            };
+            let detection = subject.detection.as_ref();
+            case = find_open_siem_case(org_id, group_values, firing, &options, detection).await?;
+            case.open.take()
+        }
         _ => None,
     };
     let exact = match (exact, subject.entity_case.as_deref()) {
@@ -4728,8 +5965,9 @@ async fn find_or_create_incident(
         {
             AlertIdJoin::Joined {
                 new_alert_type,
+                event,
                 reopened,
-            } => Some((incident, new_alert_type, reopened)),
+            } => Some((incident, new_alert_type, event, reopened)),
             AlertIdJoin::HeldBy(incident_id) => {
                 return Ok(Correlation::existing(
                     IncidentCorrelationOutcome::ExistingAlertRepeated {
@@ -4743,7 +5981,7 @@ async fn find_or_create_incident(
         None => None,
     };
     {
-        if let Some((incident, is_new_alert_type, reopened)) = joined {
+        if let Some((incident, is_new_alert_type, event, reopened)) = joined {
             let alert_id = subject.id.clone();
             if is_new_alert_type && let Some(entity) = subject.case_entity.as_ref() {
                 retitle_growing_case(org_id, &incident, entity).await;
@@ -4757,15 +5995,23 @@ async fn find_or_create_incident(
                 });
 
             // The write decides under its row lock, so two firings cannot both take the reopen.
-            let after_reopen = match infra::table::incident_events::record_alert(
-                org_id,
-                &incident.id,
-                &alert_id,
-                &subject.name,
-                triggered_at,
-            )
-            .await
-            {
+            let recorded = match event {
+                FiringEvent::Caller => {
+                    infra::table::incident_events::record_alert(
+                        org_id,
+                        &incident.id,
+                        &alert_id,
+                        &subject.name,
+                        triggered_at,
+                    )
+                    .await
+                }
+                FiringEvent::Counted => Ok(None),
+                FiringEvent::Written {
+                    after_manual_reopen,
+                } => Ok(Some(after_manual_reopen)),
+            };
+            let after_reopen = match recorded {
                 Ok(waited) => waited == Some(true) && reopen_can_send(&incident, muted_by),
                 Err(e) => {
                     log::error!(
@@ -4776,8 +6022,10 @@ async fn find_or_create_incident(
                 }
             };
 
+            // An entity of a case firing already announced starts no second workflow.
             if muted_by.is_none()
                 && !reopened
+                && event != FiringEvent::Counted
                 && let Err(e) = crate::incidents::send_incident_event_trigger(
                     org_id,
                     &incident.id,
@@ -4791,14 +6039,16 @@ async fn find_or_create_incident(
                 );
             }
 
-            spawn_topology_enrichment(
-                org_id,
-                &incident.id,
-                service_name,
-                &alert_id,
-                &subject.name,
-                triggered_at,
-            );
+            if !incident.security_case {
+                spawn_topology_enrichment(
+                    org_id,
+                    &incident.id,
+                    service_name,
+                    &alert_id,
+                    &subject.name,
+                    triggered_at,
+                );
+            }
             if reopened {
                 // Recomputed from the un-muting firing, so "opened" carries the right level.
                 return Ok(Correlation::existing(
@@ -4847,7 +6097,7 @@ async fn find_or_create_incident(
             return Ok(Correlation::existing(IncidentCorrelationOutcome::repeated(
                 incident.id,
                 service_name.to_string(),
-                after_reopen,
+                after_reopen || case.reopened,
             )));
         }
     }
@@ -4876,6 +6126,21 @@ async fn find_or_create_incident(
         }
     }
 
+    if subject.lost_its_turn() {
+        return Err(NoCaseTurn.into());
+    }
+    // A new case is written together with its continuation, recurrence and promotion links.
+    let mut links: Vec<CaseLink> = case.link.into_iter().collect();
+    if let Some(detection) = subject.detection.as_ref().filter(|d| d.promoted)
+        && let Some(entity) = subject.case_entity.as_ref()
+        && let Some(id) = open_detection_case(org_id, &detection.key, &subject.id).await?
+    {
+        let entity = config::meta::alerts::incidents::JoinedEntity {
+            kind: entity.kind().to_string(),
+            value: entity.value.clone(),
+        };
+        links.push(CaseLink::Promoted(id, entity, detection.counted));
+    }
     open_incident(
         org_id,
         group_values,
@@ -4886,6 +6151,7 @@ async fn find_or_create_incident(
         service_name,
         eval_level,
         muted_by,
+        links,
     )
     .await
 }
@@ -4930,6 +6196,7 @@ async fn join_ops_incident(
     .await?;
     let Linked::Joined {
         new_alert_type: is_new_alert_type,
+        ..
     } = linked
     else {
         return open_incident(
@@ -4942,6 +6209,7 @@ async fn join_ops_incident(
             service_name,
             eval_level,
             muted_by,
+            Vec::new(),
         )
         .await;
     };
@@ -5114,6 +6382,7 @@ async fn open_incident(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    links: Vec<CaseLink>,
 ) -> Result<Correlation, anyhow::Error> {
     let outcome = create_new_incident(
         org_id,
@@ -5125,6 +6394,7 @@ async fn open_incident(
         service_name,
         eval_level,
         muted_by,
+        links,
     )
     .await?;
     let created = matches!(
@@ -5221,10 +6491,12 @@ pub async fn after_member_removed(
         labels: firing.labels.clone(),
         case_title: None,
         siem_case_window: None,
+        case_options: None,
         security_case: false,
         historical: false,
         case_activity: None,
         case_entity: None,
+        listed_entity: None,
         incident_id: None,
         fence: None,
         entity_case: None,
@@ -5293,6 +6565,7 @@ pub async fn after_member_removed(
         muted_by,
         replicate: false,
         notify: firing_now,
+        recorded: false,
     };
     if let Err(e) = announce_opened(org_id, &subject, opened).await {
         log::error!("[incidents] Moved alert's incident {moved_to} not fully announced: {e:#}");
@@ -5518,7 +6791,7 @@ async fn unmute_after_join(
 ) -> (bool, bool) {
     use o2_enterprise::enterprise::alerts::incident_membership as membership;
 
-    let infra::table::alert_incidents::Linked::Joined { new_alert_type } = *linked else {
+    let infra::table::alert_incidents::Linked::Joined { new_alert_type, .. } = *linked else {
         return (false, false);
     };
     let remembered = new_alert_type
@@ -5530,7 +6803,8 @@ async fn unmute_after_join(
     )
 }
 
-/// The detail view: the incident, its RCA runs and the alert definitions `user_id` may read.
+/// The detail view: the incident, its RCA runs, its related cases and the alert definitions
+/// `user_id` may read.
 pub async fn get_incident_with_alerts(
     org_id: &str,
     incident_id: &str,
@@ -5557,7 +6831,8 @@ pub async fn get_incident_with_alerts(
     Ok(found)
 }
 
-/// [get_incident_with_alerts] without the RCA runs, for callers that never read them.
+/// [get_incident_with_alerts] without the RCA runs and related cases, for callers that never
+/// read them.
 pub async fn get_incident_with_triggers(
     org_id: &str,
     incident_id: &str,
@@ -5612,10 +6887,11 @@ where
     (readable_alerts, readable_composites)
 }
 
+/// `detail` adds the RCA runs and, for a security case, its related cases.
 async fn incident_with_alerts<F>(
     org_id: &str,
     incident_id: &str,
-    with_rca_runs: bool,
+    detail: bool,
     can_read: impl Fn(String, String) -> F,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error>
 where
@@ -5632,7 +6908,7 @@ where
     let incident_org_id = incident.org_id.clone();
 
     // Without the runs the detail still carries the run summary.
-    let rca = if with_rca_runs {
+    let rca = if detail {
         match super::rca_runs::rca_detail(org_id, &incident).await {
             Ok(rca) => Some(rca),
             Err(e) => {
@@ -5643,6 +6919,13 @@ where
     } else {
         None
     };
+
+    let related = if detail && incident.security_case {
+        Some(open_related_cases(org_id, incident_id, &incident.group_values).await?)
+    } else {
+        None
+    };
+    let (related_cases, related_more) = related.unzip();
 
     // Convert to config types
     let security_case = incident.security_case;
@@ -5800,13 +7083,81 @@ where
         }
     }
     let (alerts, composite_alerts) = readable_definitions(alerts, composite_alerts, can_read).await;
+    let older_case = if detail && security_case {
+        explain_case(&mut incident_data, &incident_alerts).await?
+    } else {
+        None
+    };
 
     Ok(Some(IncidentWithAlerts {
         incident: incident_data,
         triggers,
         alerts,
         composite_alerts,
+        related_cases,
+        related_more,
+        older_case,
     }))
+}
+
+/// Fills one security case's reasons, as the list reads them, and returns its older case.
+async fn explain_case(
+    incident: &mut Incident,
+    firings: &[infra::table::entity::alert_incident_alerts::Model],
+) -> Result<Option<config::meta::alerts::incidents::OlderCase>, anyhow::Error> {
+    use super::case_reasons::{self, CaseRow, LiveAlerts};
+
+    let mut alert_ids: Vec<&str> = firings.iter().map(|f| f.alert_id.as_str()).collect();
+    alert_ids.sort_unstable();
+    alert_ids.dedup();
+    let row = CaseRow {
+        id: &incident.id,
+        title: incident.title.as_deref(),
+        group_values: &incident.group_values,
+        alert_ids,
+    };
+    let live = LiveAlerts::of(&incident.org_id).await;
+    let older = case_reasons::older_case(&incident.org_id, &row, &live).await?;
+    let found = case_reasons::explain(&incident.org_id, std::slice::from_ref(&row), &live).await?;
+    if let Some(found) = found.into_values().next() {
+        incident.origin = found.origin;
+        incident.detection_gone = found.detection_gone;
+    }
+    Ok(older)
+}
+
+/// The other open security cases naming one of the case's entities; a failed read fails the
+/// detail, as its node read does, rather than showing no related cases.
+async fn open_related_cases(
+    org_id: &str,
+    case_id: &str,
+    group_values: &Value,
+) -> Result<(Vec<RelatedCase>, usize), anyhow::Error> {
+    use o2_enterprise::enterprise::security::cases::case_entities;
+
+    let entities = case_entities(group_values);
+    if entities.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let open = infra::table::alert_incidents::open_security_cases(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("could not read the related cases of {case_id}: {e}"))?;
+    let open = open.into_iter().map(|case| {
+        let entities = case_entities(&case.group_values);
+        let related = RelatedCase {
+            id: case.id,
+            title: case.title,
+            status: case.status.parse().unwrap_or_default(),
+            severity: case.severity.parse().unwrap_or_default(),
+            last_alert_at: case.last_alert_at,
+            shared: Vec::new(),
+            shared_count: 0,
+        };
+        (related, entities)
+    });
+    Ok(config::meta::alerts::incidents::related_cases(
+        case_id, &entities, open,
+    ))
 }
 
 /// List incidents for an organization
@@ -5860,14 +7211,25 @@ pub async fn incidents_with_counts(
 ) -> Result<Vec<Incident>, anyhow::Error> {
     // Get actual alert counts from junction table (source of truth)
     let incident_ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
+    let cases: Vec<(String, String)> = incidents
+        .iter()
+        .filter(|i| i.security_case)
+        .map(|i| (i.org_id.clone(), i.id.clone()))
+        .collect();
     let mut actual_counts = infra::table::alert_incidents::get_alert_counts(&incident_ids).await?;
+    // The list skips topology_context, so the page's links come in one read of their own.
+    let mut linked = infra::table::alert_incidents::linked_ids(&incident_ids).await?;
 
-    let incidents_list: Vec<Incident> = incidents
+    let mut incidents_list: Vec<Incident> = incidents
         .into_iter()
         .map(|i| {
             let counts = actual_counts.remove(&i.id);
             let security_case = i.security_case;
             let mut incident = model_to_incident_with_topology(i, None);
+            if let Some(links) = linked.remove(&incident.id) {
+                incident.linked_ids = links.incidents;
+                incident.linked_case_ids = security_case.then_some(links.cases);
+            }
             let Some(counts) = counts else {
                 incident.alert_groups = Some(Vec::new());
                 return incident;
@@ -5891,7 +7253,45 @@ pub async fn incidents_with_counts(
         })
         .collect();
 
+    explain_listed_cases(&cases, &mut incidents_list).await?;
     Ok(incidents_list)
+}
+
+/// Fills the reasons of the listed security `cases`, given as `(org, id)`, org by org.
+async fn explain_listed_cases(
+    cases: &[(String, String)],
+    incidents: &mut [Incident],
+) -> Result<(), anyhow::Error> {
+    let orgs: std::collections::BTreeSet<&str> =
+        cases.iter().map(|(org, _)| org.as_str()).collect();
+    for org_id in orgs {
+        let ids: std::collections::HashSet<&str> = cases
+            .iter()
+            .filter(|(org, _)| org == org_id)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        let rows: Vec<super::case_reasons::CaseRow<'_>> = incidents
+            .iter()
+            .filter(|i| ids.contains(i.id.as_str()))
+            .map(|i| super::case_reasons::CaseRow {
+                id: &i.id,
+                title: i.title.as_deref(),
+                group_values: &i.group_values,
+                alert_ids: (i.alert_groups.iter().flatten())
+                    .map(|g| g.alert_id.as_str())
+                    .collect(),
+            })
+            .collect();
+        let live = super::case_reasons::LiveAlerts::of(org_id).await;
+        let mut reasons = super::case_reasons::explain(org_id, &rows, &live).await?;
+        for incident in incidents.iter_mut() {
+            if let Some(found) = reasons.remove(&incident.id) {
+                incident.origin = found.origin;
+                incident.detection_gone = found.detection_gone;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Enrich incident with alert flow graph
@@ -6073,10 +7473,6 @@ pub fn rca_off_reason_for(analysis_on: bool, agent_available: bool) -> Option<&'
         None
     }
 }
-
-/// The user that automatic runs act and are metered as.
-#[cfg(feature = "enterprise")]
-pub(crate) const SYSTEM_USER_EMAIL: &str = "system@openobserve.ai";
 
 /// The one start path of automatic runs.
 #[cfg(feature = "enterprise")]
@@ -6808,17 +8204,52 @@ where
     Ok((seed.mode, fork))
 }
 
-/// Convert database model to domain model
+/// Convert database model to domain model; a case whose alerts cannot be read fails the read.
 async fn model_to_incident(
     db_model: infra::table::entity::alert_incidents::Model,
 ) -> Result<Incident, anyhow::Error> {
+    let nodes = case_nodes(&db_model).await?;
+    Ok(incident_with_nodes(db_model, nodes).await)
+}
+
+/// The incident a committed write answers with; the client re-reads a case whose nodes failed.
+async fn written_incident(db_model: infra::table::entity::alert_incidents::Model) -> Incident {
+    let nodes = case_nodes(&db_model).await.unwrap_or_else(|e| {
+        log::warn!("[incidents] {e}; the response leaves its nodes out");
+        Some(Vec::new())
+    });
+    incident_with_nodes(db_model, nodes).await
+}
+
+/// A security case's nodes, its linked alerts counted from the links; None for an incident.
+async fn case_nodes(
+    db_model: &infra::table::entity::alert_incidents::Model,
+) -> Result<Option<Vec<AlertNode>>, anyhow::Error> {
+    if !db_model.security_case {
+        return Ok(None);
+    }
+    infra::table::alert_incidents::alert_nodes(&db_model.id, UNKNOWN_SERVICE)
+        .await
+        .map(Some)
+        .map_err(|e| anyhow::anyhow!("could not read the alerts of case {}: {e}", db_model.id))
+}
+
+async fn incident_with_nodes(
+    db_model: infra::table::entity::alert_incidents::Model,
+    nodes: Option<Vec<AlertNode>>,
+) -> Incident {
     // Load topology context (including RCA analysis) from database
-    let topology = infra::table::alert_incidents::get_topology(&db_model.org_id, &db_model.id)
+    let mut topology = infra::table::alert_incidents::get_topology(&db_model.org_id, &db_model.id)
         .await
         .ok()
         .flatten();
-
-    Ok(model_to_incident_with_topology(db_model, topology))
+    // A case stores only its links, so a graph stored for it never stands in for its nodes.
+    if let Some(nodes) = nodes {
+        let graph = topology.get_or_insert_default();
+        graph.nodes = nodes;
+        graph.edges.clear();
+    }
+    model_to_incident_with_topology(db_model, topology)
 }
 
 /// The resolved incidents whose on-call record a muted resolve left open, in scan order.
@@ -6900,33 +8331,13 @@ fn model_to_incident_with_topology(
         historical: db_model.historical,
         group_values_display: None,
         last_detection_at: db_model.last_detection_at,
+        linked_ids: infra::table::alert_incidents::related_ids(db_model.topology_context.as_ref()),
+        linked_case_ids: db_model.security_case.then(|| {
+            infra::table::alert_incidents::linked_case_ids(db_model.topology_context.as_ref())
+        }),
+        origin: None,
+        detection_gone: None,
     }
-}
-
-/// Clears the mute before the events, so a failed append cannot leave it muted.
-async fn record_muted_auto_resolve<C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait>(
-    conn: &C,
-    org_id: &str,
-    incident_id: &str,
-    downtime_id: &str,
-) -> Result<(), anyhow::Error> {
-    infra::table::alert_incidents::clear_muted_by_downtime_id_with(
-        conn,
-        org_id,
-        incident_id,
-        downtime_id,
-    )
-    .await?;
-    let resolved = IncidentEvent::resolved(None);
-    infra::table::incident_events::append_with(conn, org_id, incident_id, resolved).await?;
-    let name = infra::table::downtimes::get_with(conn, org_id, downtime_id)
-        .await
-        .ok()
-        .flatten()
-        .map_or_else(|| downtime_id.to_string(), |d| d.name);
-    let comment = IncidentEvent::comment("system", format!("Resolved while muted by {name}"));
-    infra::table::incident_events::append_with(conn, org_id, incident_id, comment).await?;
-    Ok(())
 }
 
 /// The event and the super-cluster status of an ack change the one ack wrote.
@@ -7054,7 +8465,7 @@ async fn through_the_one_ack(
     let model = infra::table::alert_incidents::get(org_id, incident_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    model_to_incident(model).await
+    Ok(written_incident(model).await)
 }
 
 /// [update_status_as] with what its follow-up steps did.
@@ -7130,7 +8541,7 @@ async fn finish_status_change(
     {
         repairs.failed.push("status publish");
     }
-    Ok((model_to_incident(updated).await?, repairs))
+    Ok((written_incident(updated).await, repairs))
 }
 
 /// A resolve's follow-up steps, each only while `fence` still holds the incident's turn.
@@ -7315,18 +8726,69 @@ async fn publish_status(org_id: &str, incident_id: &str, status: &str) -> bool {
     true
 }
 
-/// Records the resolved event of the auto-resolve job; a muted incident notifies nobody (D3).
-pub async fn record_auto_resolved(
-    org_id: &str,
-    incident_id: &str,
-    muted_by_downtime_id: Option<&str>,
-) -> Result<(), anyhow::Error> {
-    let Some(downtime_id) = muted_by_downtime_id else {
-        return crate::incidents::append_event(org_id, incident_id, IncidentEvent::resolved(None))
-            .await;
+/// Starts the workflows of an incident the sweep resolved and recorded; a muted one starts none.
+pub async fn announce_auto_resolved(
+    resolved: &infra::table::alert_incidents::AutoResolved,
+    security_case: bool,
+) {
+    if resolved.muted_by_downtime_id.is_some() {
+        return;
+    }
+    let event = if security_case {
+        IncidentEvent::auto_closed()
+    } else {
+        IncidentEvent::resolved(None)
     };
-    let conn = infra::db::get_orm_client_rw().await;
-    record_muted_auto_resolve(conn, org_id, incident_id, downtime_id).await
+    if let Err(e) = crate::incidents::send_incident_event_trigger(
+        &resolved.org_id,
+        &resolved.incident_id,
+        event,
+    )
+    .await
+    {
+        log::warn!(
+            "[incidents] auto-resolve workflows of {}/{} did not start: {e}",
+            resolved.org_id,
+            resolved.incident_id
+        );
+    }
+}
+
+/// Sends the due entity digests of `org_id`'s open security cases, at most one per case an hour
+/// across nodes.
+pub async fn flush_entity_digests(org_id: &str) {
+    let open = match infra::table::alert_incidents::find_correlation_candidates(
+        org_id,
+        infra::table::alert_incidents::CaseFilter::OnlyCases,
+    )
+    .await
+    {
+        Ok(open) => open,
+        Err(e) => {
+            log::error!("[incidents] could not read the open cases of {org_id} to digest: {e}");
+            return;
+        }
+    };
+    let ids: Vec<String> = open.into_iter().map(|case| case.id).collect();
+    let timelines = match infra::table::incident_events::timelines_with(
+        infra::db::get_orm_client_ro().await,
+        org_id,
+        &ids,
+    )
+    .await
+    {
+        Ok(timelines) => timelines,
+        Err(e) => {
+            log::error!("[incidents] could not read the case timelines of {org_id}: {e}");
+            return;
+        }
+    };
+    let now = config::utils::time::now_micros();
+    for (case_id, events) in timelines {
+        if !due_digest(&events, now).is_empty() {
+            send_case_digest(org_id, &case_id).await;
+        }
+    }
 }
 
 /// Update incident title
@@ -7359,7 +8821,7 @@ pub async fn update_title(
         );
     }
 
-    model_to_incident(updated).await
+    Ok(written_incident(updated).await)
 }
 
 /// Sets or clears the incident's assignee and records who changed it.
@@ -7373,7 +8835,7 @@ pub async fn update_assignee(
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
     if current.assigned_to.as_deref() == assigned_to {
-        return model_to_incident(current).await;
+        return Ok(written_incident(current).await);
     }
     let updated =
         infra::table::alert_incidents::update_assigned_to(org_id, incident_id, assigned_to).await?;
@@ -7390,7 +8852,7 @@ pub async fn update_assignee(
     {
         log::error!("[Incidents] Failed to record assignment event: org_id: {org_id}, error: {e}");
     }
-    model_to_incident(updated).await
+    Ok(written_incident(updated).await)
 }
 
 /// A more severe attached firing raises the case's priority; the timeline records who attached.
@@ -7519,7 +8981,18 @@ pub async fn attach_firings_to_case(
     let case = infra::table::alert_incidents::get_rw(org_id, &case.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    model_to_incident(case).await
+    Ok(written_incident(case).await)
+}
+
+/// Escalates a security case: links an open incident, or opens one that pages, analyses and
+/// notifies like any new incident.
+#[cfg(feature = "enterprise")]
+pub async fn escalate_case(
+    org_id: &str,
+    case_id: &str,
+    to: EscalateTo<'_>,
+) -> Result<Escalation, EscalationError> {
+    escalate_case_with(org_id, case_id, to, &OncallExternalPager).await
 }
 
 /// Opens a case from one event, or adds it to `case_id`; the case spans the event's time.
@@ -7617,7 +9090,7 @@ pub async fn attach_event_to_case(
     let case = infra::table::alert_incidents::get_rw(org_id, &case)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    model_to_incident(case).await
+    Ok(written_incident(case).await)
 }
 
 /// Whether incident writes are published to the other regions of a super-cluster.
@@ -7677,6 +9150,552 @@ async fn publish_case_add_alert(
     .await
 }
 
+/// [escalate_case] under the case's turn, so two requests cannot each open an incident for it.
+#[cfg(feature = "enterprise")]
+async fn escalate_case_with(
+    org_id: &str,
+    case_id: &str,
+    to: EscalateTo<'_>,
+    pager: &dyn ExternalPager,
+) -> Result<Escalation, EscalationError> {
+    let Some(turn) = CaseTurn::take(org_id, &format!("escalate:{case_id}")).await else {
+        return Err(anyhow::anyhow!("no escalation turn for case {org_id}/{case_id}").into());
+    };
+    let escalated = escalate_in_turn(org_id, case_id, to, pager).await;
+    turn.release().await;
+    escalated
+}
+
+#[cfg(feature = "enterprise")]
+async fn escalate_in_turn(
+    org_id: &str,
+    case_id: &str,
+    to: EscalateTo<'_>,
+    pager: &dyn ExternalPager,
+) -> Result<Escalation, EscalationError> {
+    let case = infra::table::alert_incidents::get_rw(org_id, case_id)
+        .await?
+        .filter(|case| case.security_case)
+        .ok_or(EscalationError::NotFound(CASE_NOT_FOUND))?;
+    let linked = infra::table::alert_incidents::related_ids(case.topology_context.as_ref());
+    if let Some(incident_id) = linked.into_iter().next() {
+        return existing_escalation(org_id, &case, incident_id, pager).await;
+    }
+    let (target, opened) = match to {
+        EscalateTo::Incident(id) => (id.to_string(), false),
+        EscalateTo::New { title, severity } => {
+            let opening = escalated_opening(&case, title, severity);
+            (escalated_incident(org_id, &case, &opening).await?, true)
+        }
+    };
+    settle_escalation(org_id, &case, &target, opened, pager).await
+}
+
+/// Answers with the case's existing link, after clearing what an interrupted attempt inserted
+/// and finishing the linked incident's unrecorded announcement steps.
+#[cfg(feature = "enterprise")]
+async fn existing_escalation(
+    org_id: &str,
+    case: &infra::table::entity::alert_incidents::Model,
+    incident_id: String,
+    pager: &dyn ExternalPager,
+) -> Result<Escalation, EscalationError> {
+    discard_unlinked_escalations(org_id, &case.id).await?;
+    announce_escalation(org_id, &incident_id, case, pager).await?;
+    Ok(Escalation {
+        incident_id,
+        created: false,
+    })
+}
+
+/// Links the case to `target` under both row locks. Only the linked winner is announced; a loser
+/// that opened `target` discards it, since nothing announced or replicated it yet.
+#[cfg(feature = "enterprise")]
+async fn settle_escalation(
+    org_id: &str,
+    case: &infra::table::entity::alert_incidents::Model,
+    target: &str,
+    opened: bool,
+    pager: &dyn ExternalPager,
+) -> Result<Escalation, EscalationError> {
+    use infra::table::alert_incidents::EscalationLink;
+
+    // No super-cluster message carries the link, so it stays in this region; the incident it
+    // opened replicates under its own id once announced.
+    let link =
+        infra::table::alert_incidents::link_escalation(org_id, &case.id, target, opened).await?;
+    let refused = match link {
+        EscalationLink::Linked => None,
+        EscalationLink::Already(incident_id) => {
+            return existing_escalation(org_id, case, incident_id, pager).await;
+        }
+        EscalationLink::CaseNotFound => Some(EscalationError::NotFound(CASE_NOT_FOUND)),
+        EscalationLink::IncidentNotFound => Some(EscalationError::NotFound("Incident not found")),
+        EscalationLink::IncidentIsCase => Some(EscalationError::Conflict(
+            "Escalate to an incident, not to another security case",
+        )),
+        EscalationLink::IncidentResolved => Some(EscalationError::Conflict(
+            "Reopen the incident before escalating a case to it",
+        )),
+    };
+    if let Some(refused) = refused {
+        if opened {
+            infra::table::alert_incidents::discard_unlinked(org_id, target).await?;
+        }
+        return Err(refused);
+    }
+    discard_unlinked_escalations(org_id, &case.id).await?;
+    if opened {
+        announce_escalation(org_id, target, case, pager).await?;
+    }
+    Ok(Escalation {
+        incident_id: target.to_string(),
+        created: opened,
+    })
+}
+
+/// Deletes each incident an interrupted escalation of this case inserted and never linked; the
+/// delete refuses a linked one, and only a linked one is ever announced.
+#[cfg(feature = "enterprise")]
+async fn discard_unlinked_escalations(org_id: &str, case_id: &str) -> Result<(), anyhow::Error> {
+    let client = infra::db::get_orm_client_rw().await;
+    let holding = infra::table::alert_incidents::open_incident_ids_holding_alert_with(
+        client, org_id, case_id,
+    )
+    .await?;
+    for incident_id in holding {
+        infra::table::alert_incidents::discard_unlinked(org_id, &incident_id).await?;
+    }
+    Ok(())
+}
+
+/// Inserts the escalated case's incident unannounced, or finds the one an earlier attempt
+/// inserted but never linked.
+#[cfg(feature = "enterprise")]
+async fn escalated_incident(
+    org_id: &str,
+    case: &infra::table::entity::alert_incidents::Model,
+    opening: &EscalatedOpening,
+) -> Result<String, anyhow::Error> {
+    use config::meta::alerts::incidents::KeyType;
+    use infra::table::alert_incidents::Opening;
+
+    // Its one firing carries the case id, so the incident holding it is that earlier one.
+    let client = infra::db::get_orm_client_rw().await;
+    let left = infra::table::alert_incidents::open_incident_ids_holding_alert_with(
+        client, org_id, &case.id,
+    )
+    .await?;
+    if let Some(incident_id) = left.into_iter().next() {
+        return Ok(incident_id);
+    }
+    let subject = escalation_subject(org_id, &case.id, opening);
+    let reason = CorrelationReason::AlertId.to_string();
+    // No dimensions, keyed by the case id: no other alert's firing can join it.
+    let inserted = infra::table::alert_incidents::create_with_first_alert(
+        None,
+        org_id,
+        &opening.severity.to_string(),
+        serde_json::json!({}),
+        &KeyType::AlertId.to_string(),
+        config::utils::time::now_micros(),
+        Some(opening.title.clone()),
+        None,
+        &subject.first_alert(&reason),
+    )
+    .await?;
+    match inserted {
+        Opening::Opened(incident) => Ok(incident.id),
+        Opening::Held(incident_id) => Ok(incident_id),
+        Opening::IdTaken => Err(anyhow::anyhow!("a generated incident id was already taken")),
+    }
+}
+
+/// The correlation subject an escalated case's incident opens and is announced under.
+#[cfg(feature = "enterprise")]
+fn escalation_subject(
+    org_id: &str,
+    case_id: &str,
+    opening: &EscalatedOpening,
+) -> CorrelationSubject<'static> {
+    CorrelationSubject {
+        id: case_id.to_string(),
+        name: opening.title.clone(),
+        org_id: org_id.into(),
+        kind: AlertKind::Internal,
+        base_destinations: Vec::new(),
+        severity: Some(opening.severity),
+        evaluated_severity: None,
+        title_inputs: None,
+        labels: None,
+        case_title: Some(opening.title.clone()),
+        siem_case_window: None,
+        case_options: None,
+        security_case: false,
+        historical: false,
+        case_activity: None,
+        case_entity: None,
+        listed_entity: None,
+        incident_id: None,
+        fence: None,
+        entity_case: None,
+        detection: None,
+    }
+}
+
+/// Runs the announcement steps of an incident this case's escalation opened that no attempt
+/// recorded; a step is recorded only after it succeeded, so a retry finishes a failed one.
+#[cfg(feature = "enterprise")]
+async fn announce_escalation(
+    org_id: &str,
+    incident_id: &str,
+    case: &infra::table::entity::alert_incidents::Model,
+    pager: &dyn ExternalPager,
+) -> Result<(), EscalationError> {
+    use config::meta::alerts::incidents::{IncidentEventType, KeyType};
+
+    let events = infra::table::incident_events::get_rw(org_id, incident_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let done = events.into_iter().find_map(|e| match e.event_type {
+        IncidentEventType::EscalatedFrom {
+            case_id,
+            announced: Some(done),
+        } if case_id == case.id => Some(done),
+        _ => None,
+    });
+    let (Some(done), Some(incident)) = (
+        done,
+        infra::table::alert_incidents::get_rw(org_id, incident_id).await?,
+    ) else {
+        return Ok(());
+    };
+    let pending = |step: &str| !done.iter().any(|s| s == step);
+    let opening = EscalatedOpening {
+        title: incident
+            .title
+            .clone()
+            .unwrap_or_else(|| ESCALATED_CASE_TITLE.to_string()),
+        severity: incident.severity.parse().unwrap_or_default(),
+    };
+    let subject = escalation_subject(org_id, &case.id, &opening);
+    let mut failed = Vec::new();
+    if pending(ESCALATION_OPENED_STEP) {
+        let opened = Opened {
+            incident_id,
+            key_type: KeyType::AlertId,
+            severity: &incident.severity,
+            group_values: &HashMap::new(),
+            title: opening.title.clone(),
+            triggered_at: incident.first_alert_at,
+            earlier_firings: &[],
+            service_name: UNKNOWN_SERVICE,
+            muted_by: None,
+            replicate: false,
+            notify: true,
+            recorded: false,
+        };
+        let ran = announce_opened(org_id, &subject, opened).await;
+        failed.extend(
+            record_escalation_step(org_id, incident_id, &case.id, ESCALATION_OPENED_STEP, ran)
+                .await,
+        );
+    }
+    if pending(ESCALATION_PUBLISHED_STEP) {
+        let ran = publish_escalated_create(org_id, &incident, &subject).await;
+        failed.extend(
+            record_escalation_step(
+                org_id,
+                incident_id,
+                &case.id,
+                ESCALATION_PUBLISHED_STEP,
+                ran,
+            )
+            .await,
+        );
+    }
+    // Analysis waits for the page: whether L0 runs depends on the record that paged.
+    let routed = if pending(ESCALATION_PAGED_STEP) {
+        match page_escalated(org_id, incident_id, case, &opening, pager).await {
+            Ok(record) => {
+                let marked =
+                    mark_escalation_step(org_id, incident_id, &case.id, ESCALATION_PAGED_STEP);
+                failed.extend(marked.await.err());
+                Some(record)
+            }
+            Err(e) => {
+                failed.push(e);
+                None
+            }
+        }
+    } else if pager.enabled() {
+        match OncallPager.record(org_id, incident_id).await {
+            Ok(record) => Some(record),
+            Err(e) => {
+                failed.push(e);
+                None
+            }
+        }
+    } else {
+        Some(None)
+    };
+    if let Some(routed) = routed
+        && pending(ESCALATION_ANALYSED_STEP)
+    {
+        let ran = start_new_incident_rca(org_id, incident_id, routed.as_ref()).await;
+        failed.extend(
+            record_escalation_step(
+                org_id,
+                incident_id,
+                &case.id,
+                ESCALATION_ANALYSED_STEP,
+                ran.map(drop),
+            )
+            .await,
+        );
+    }
+    failed.extend(notify_escalated(org_id, &incident, &case.id, &opening.title, &done).await);
+    if failed.is_empty() {
+        return Ok(());
+    }
+    for e in &failed {
+        log::error!(
+            "[incidents] Escalated incident {org_id}/{incident_id} is not fully announced: {e:#}"
+        );
+    }
+    Err(EscalationError::Unannounced(ESCALATION_UNANNOUNCED))
+}
+
+/// Records `step` once it ran without error; the error is what a retry still has to finish.
+#[cfg(feature = "enterprise")]
+async fn record_escalation_step(
+    org_id: &str,
+    incident_id: &str,
+    case_id: &str,
+    step: &str,
+    ran: Result<(), anyhow::Error>,
+) -> Option<anyhow::Error> {
+    match ran {
+        Ok(()) => mark_escalation_step(org_id, incident_id, case_id, step)
+            .await
+            .err(),
+        Err(e) => Some(e.context(format!("escalation step {step}"))),
+    }
+}
+
+/// Records one announcement step of an escalated incident on its `EscalatedFrom` event.
+#[cfg(feature = "enterprise")]
+async fn mark_escalation_step(
+    org_id: &str,
+    incident_id: &str,
+    case_id: &str,
+    step: &str,
+) -> Result<(), anyhow::Error> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    infra::table::incident_events::edit(org_id, incident_id, |events| {
+        events.iter_mut().find_map(|e| match &mut e.event_type {
+            IncidentEventType::EscalatedFrom {
+                case_id: from,
+                announced: Some(done),
+            } if from == case_id => {
+                if !done.iter().any(|s| s == step) {
+                    done.push(step.to_string());
+                }
+                Some(())
+            }
+            _ => None,
+        })
+    })
+    .await?;
+    Ok(())
+}
+
+/// Replicates an escalated case's incident under its own id, with the firing that keys it.
+#[cfg(feature = "enterprise")]
+async fn publish_escalated_create(
+    org_id: &str,
+    incident: &infra::table::entity::alert_incidents::Model,
+    subject: &CorrelationSubject<'_>,
+) -> Result<(), anyhow::Error> {
+    use config::meta::alerts::incidents::KeyType;
+
+    if !replicates_incidents() {
+        return Ok(());
+    }
+    o2_enterprise::enterprise::super_cluster::queue::incidents_create_escalated(
+        org_id,
+        &incident.id,
+        &KeyType::AlertId.to_string(),
+        &incident.severity,
+        serde_json::json!({}),
+        incident.first_alert_at,
+        incident.title.clone(),
+    )
+    .await?;
+    let reason = CorrelationReason::AlertId.to_string();
+    o2_enterprise::enterprise::super_cluster::queue::incidents_add_alert(
+        org_id,
+        &incident.id,
+        &subject.first_alert(&reason),
+        incident.first_alert_at,
+    )
+    .await
+}
+
+/// Pages an escalated case's incident. A record that paged counts even when linking it failed,
+/// since a retry would find it open and page nothing.
+#[cfg(feature = "enterprise")]
+async fn page_escalated(
+    org_id: &str,
+    incident_id: &str,
+    case: &infra::table::entity::alert_incidents::Model,
+    opening: &EscalatedOpening,
+    pager: &dyn ExternalPager,
+) -> Result<Option<config::meta::oncall::Response>, anyhow::Error> {
+    if !pager.enabled() {
+        return Ok(None);
+    }
+    let semantic_groups = crate::db::system_settings::get_semantic_field_groups(org_id).await;
+    let labels: HashMap<String, String> =
+        serde_json::from_value(case.group_values.clone()).unwrap_or_default();
+    let dimensions = external_paging_dimensions(&semantic_groups, &labels, None);
+    let routed = pager
+        .route(
+            org_id,
+            incident_id,
+            &opening.title,
+            opening.severity.into(),
+            None,
+            &dimensions,
+        )
+        .await;
+    match (routed.record, routed.error) {
+        (record, None) => Ok(record),
+        (Some(record), Some(e)) => {
+            log::error!("[incidents] {e:#}");
+            Ok(Some(record))
+        }
+        (None, Some(e)) => Err(e),
+    }
+}
+
+/// Notifies each destination no attempt recorded, showing `incident` as read on the primary, since
+/// a lagging replica misses it; a destination that refuses for good is recorded, as no retry helps.
+#[cfg(feature = "enterprise")]
+async fn notify_escalated(
+    org_id: &str,
+    incident: &infra::table::entity::alert_incidents::Model,
+    case_id: &str,
+    title: &str,
+    done: &[String],
+) -> Vec<anyhow::Error> {
+    let incident_id = incident.id.as_str();
+    let step = |dest: &str| format!("{ESCALATION_NOTIFIED_STEP}{dest}");
+    let destinations = match escalation_destinations(org_id, case_id, incident_id).await {
+        Ok(destinations) => destinations,
+        Err(e) => return vec![e.context("reading the escalated incident's destinations")],
+    };
+    let pending: Vec<String> = destinations
+        .into_iter()
+        .filter(|dest| !done.contains(&step(dest)))
+        .collect();
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let send = IncidentSend {
+        ctx: subject_notification_context(org_id, title, config::utils::time::now_micros()).await,
+        dest_names: pending,
+        alert_template: None,
+    };
+    let event = "new_incident_created";
+    let shown = incident_notice_shown(incident);
+    let sent = deliver_notice_of(org_id, incident_id, event, None, shown, vec![send]).await;
+    let mut failed = Vec::new();
+    for (dest, outcome) in sent {
+        match outcome {
+            Err(e) if e.is_retryable() => failed.push(anyhow::anyhow!("notifying {dest}: {e}")),
+            _ => failed.extend(
+                mark_escalation_step(org_id, incident_id, case_id, &step(&dest))
+                    .await
+                    .err(),
+            ),
+        }
+    }
+    failed
+}
+
+/// The case's detection destinations first, then the incident's own, so it notifies as the case
+/// would; a failed read is an error, so the retry sends what this one could not find.
+#[cfg(feature = "enterprise")]
+async fn escalation_destinations(
+    org_id: &str,
+    case_id: &str,
+    incident_id: &str,
+) -> Result<Vec<String>, anyhow::Error> {
+    let detections = firing_destinations(org_id, case_id, case_id, &[]).await?;
+    firing_destinations(org_id, incident_id, case_id, &detections).await
+}
+
+/// `base`, then the destinations of the incident's firings read on the primary, since a replica
+/// may lag the firings; the firing keyed by `case_id` marks the escalation and names no alert.
+#[cfg(feature = "enterprise")]
+async fn firing_destinations(
+    org_id: &str,
+    incident_id: &str,
+    case_id: &str,
+    base: &[String],
+) -> Result<Vec<String>, anyhow::Error> {
+    let mut destinations = base.to_vec();
+    let firings = infra::table::alert_incidents::get_incident_alerts_rw(incident_id).await?;
+    for firing in firings.iter().filter(|f| f.alert_id != case_id) {
+        let Some(alert) = firing_alert(org_id, &firing.alert_id).await? else {
+            continue;
+        };
+        for dest in alert.destinations {
+            if !destinations.contains(&dest) {
+                destinations.push(dest);
+            }
+        }
+    }
+    Ok(destinations)
+}
+
+/// A firing's alert from the primary table, never the cache, which lags an edit to its
+/// destinations; none for an id no alert has.
+#[cfg(feature = "enterprise")]
+async fn firing_alert(org_id: &str, alert_id: &str) -> Result<Option<Alert>, anyhow::Error> {
+    let Ok(id) = alert_id.parse::<svix_ksuid::Ksuid>() else {
+        return Ok(None);
+    };
+    let client = infra::db::get_orm_client_rw().await;
+    let found = infra::table::alerts::get_by_id(client, org_id, id).await?;
+    if found.is_none() {
+        log::warn!("[incidents] Escalation skips alert {org_id}/{alert_id}: it no longer exists");
+    }
+    Ok(found.map(|(_, alert)| alert))
+}
+
+/// The analyst's title and severity for the new incident, else the case's own.
+#[cfg(feature = "enterprise")]
+fn escalated_opening(
+    case: &infra::table::entity::alert_incidents::Model,
+    title: Option<&str>,
+    severity: Option<config::meta::alerts::incidents::IncidentSeverity>,
+) -> EscalatedOpening {
+    let title = [title, case.title.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|t| !t.is_empty())
+        .unwrap_or(ESCALATED_CASE_TITLE)
+        .to_string();
+    EscalatedOpening {
+        title,
+        severity: severity.unwrap_or_else(|| case.severity.parse().unwrap_or_default()),
+    }
+}
+
 /// Update incident severity
 pub async fn update_severity(
     org_id: &str,
@@ -7702,7 +9721,7 @@ pub async fn update_severity(
         let muted = updated.muted_by_downtime_id.is_some();
         notify_severity_change(org_id, incident_id, event, muted).await;
     }
-    model_to_incident(updated).await
+    Ok(written_incident(updated).await)
 }
 
 /// Records and notifies a severity change already stored; nothing when it did not change.
@@ -9712,7 +11731,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|e| {
-                    matches!(&e.event_type, IncidentEventType::Resolved { user_id: Some(u) }
+                    matches!(&e.event_type, IncidentEventType::Resolved { user_id: Some(u), .. }
                         if u == "system@openobserve.ai")
                 })
         }
@@ -10367,6 +12386,101 @@ mod tests {
             format!("ext_{}", config::ider::generate().to_lowercase())
         }
 
+        /// Caches a destination an incident notice is refused by for good: it serves pipelines.
+        fn pipeline_destination(org: &str, name: &str) {
+            use config::meta::destinations::{Destination, Endpoint, Module};
+
+            let destination = Destination {
+                org_id: org.to_string(),
+                name: name.to_string(),
+                module: Module::Pipeline {
+                    endpoint: Endpoint::default(),
+                },
+                ..Default::default()
+            };
+            crate::common::infra::config::DESTINATIONS.insert(format!("{org}/{name}"), destination);
+        }
+
+        /// Stores an uncached destination whose type is not JSON, so reading it fails as a store
+        /// outage does; the tables are made here when no migration made them.
+        async fn unreadable_destination(org: &str, name: &str) {
+            use infra::table::entity::{destinations, templates};
+            use sea_orm::{ConnectionTrait, Schema};
+
+            let conn = infra::db::get_orm_client_rw().await;
+            let backend = conn.get_database_backend();
+            let schema = Schema::new(backend);
+            for mut table in [
+                schema.create_table_from_entity(templates::Entity),
+                schema.create_table_from_entity(destinations::Entity),
+            ] {
+                conn.execute(backend.build(table.if_not_exists()))
+                    .await
+                    .unwrap();
+            }
+            let id = config::ider::ksuid();
+            conn.execute_unprepared(&format!(
+                "INSERT INTO destinations (id, org, name, module, type) \
+                 VALUES ('{id}', '{org}', '{name}', 'alert', 'not json')"
+            ))
+            .await
+            .unwrap();
+        }
+
+        async fn stored_detection(org: &str, destination: &str) -> String {
+            use infra::table::entity::{alerts, folders};
+            use sea_orm::{ConnectionTrait, Schema};
+            use svix_ksuid::KsuidLike;
+
+            let conn = infra::db::get_orm_client_rw().await;
+            let backend = conn.get_database_backend();
+            let schema = Schema::new(backend);
+            // Folders first: the alerts table references them.
+            for mut table in [
+                schema.create_table_from_entity(folders::Entity),
+                schema.create_table_from_entity(alerts::Entity),
+            ] {
+                conn.execute(backend.build(table.if_not_exists()))
+                    .await
+                    .unwrap();
+            }
+            let folder = config::meta::folder::Folder {
+                folder_id: "default".to_string(),
+                name: "default".to_string(),
+                ..Default::default()
+            };
+            let alerts = config::meta::folder::FolderType::Alerts;
+            let (folder, ..) = infra::table::folders::get_or_create_with(conn, org, folder, alerts)
+                .await
+                .unwrap();
+            // Every NOT NULL column by hand: the entity-made table lacks the migrations' defaults.
+            let id = svix_ksuid::Ksuid::new(None, None).to_string();
+            conn.execute_unprepared(&format!(
+                "INSERT INTO alerts (id, org, folder_id, name, stream_type, stream_name, \
+                 is_real_time, destinations, row_template_type, enabled, tz_offset, query_type, \
+                 trigger_threshold_operator, trigger_period_seconds, trigger_threshold_count, \
+                 trigger_frequency_type, trigger_frequency_seconds, trigger_silence_seconds, \
+                 align_time, dedup_enabled, creates_incident, workflows, pending_period_sec) \
+                 VALUES ('{id}', '{org}', '{folder}', 'detects-{destination}', 'logs', \
+                 'default', 0, '[\"{destination}\"]', 0, 1, 0, 0, '>', 900, 1, 1, 300, 3600, \
+                 0, 0, 0, '[]', 0)"
+            ))
+            .await
+            .unwrap();
+            id
+        }
+
+        /// Caches a detection whose firings notify `destination`.
+        async fn detection_notifying(org: &str, detection: &str, destination: &str) {
+            let mut alert = config::meta::alerts::alert::Alert::default();
+            alert.destinations = vec![destination.to_string()];
+            let key = crate::db::alerts::alert::cache_alert_key(org, detection);
+            crate::common::infra::config::ALERTS
+                .write()
+                .await
+                .extend([(key, (Default::default(), std::sync::Arc::new(alert)))]);
+        }
+
         #[test]
         fn an_external_alert_routes_on_its_labels_else_on_a_named_service() {
             let groups = [FieldAlias::new("service", "Service", &["service_name"])];
@@ -10458,6 +12572,401 @@ mod tests {
                 );
                 assert_eq!(pager.routed().len(), routes, "{case}");
             }
+        }
+
+        #[tokio::test]
+        async fn an_escalated_case_opens_one_paged_incident_linked_both_ways() {
+            use config::meta::alerts::incidents::IncidentEventType;
+            use infra::table::{alert_incidents as rows, incident_events};
+
+            let _db = db().await;
+            let org = new_org();
+            let open_case = |title: &'static str| {
+                let org = org.clone();
+                async move {
+                    let now = config::utils::time::now_micros();
+                    let activity = rows::CaseActivity {
+                        first_event_at: now,
+                        last_event_at: now,
+                        historical: false,
+                    };
+                    let dims = serde_json::json!({"src_ip": "203.0.113.9"});
+                    rows::create_security_case(
+                        &org,
+                        "P1",
+                        dims,
+                        "Primary",
+                        activity,
+                        Some(title.into()),
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                }
+            };
+            let linked = |id: String| {
+                let org = org.clone();
+                async move {
+                    let row = rows::get(&org, &id).await.unwrap().unwrap();
+                    rows::related_ids(row.topology_context.as_ref())
+                }
+            };
+            let case = open_case("Brute force from 203.0.113.9").await;
+            let new = EscalateTo::New {
+                title: None,
+                severity: None,
+            };
+            // The case's detection has its own destination; the incident notifies it too.
+            let detection = stored_detection(&org, "soc-dest").await;
+            rows::add_alert_to_incident(&case.id, &detection, &detection, "internal", 1, "t")
+                .await
+                .unwrap();
+            pipeline_destination(&org, "soc-dest");
+            let pager = Pager::new(true, false);
+            let first = escalate_case_with(&org, &case.id, new, &pager)
+                .await
+                .unwrap();
+            assert!(first.created);
+            let destinations = escalation_destinations(&org, &case.id, &first.incident_id)
+                .await
+                .unwrap();
+            assert_eq!(destinations, ["soc-dest"]);
+            let again = escalate_case_with(&org, &case.id, new, &pager)
+                .await
+                .unwrap();
+            assert_eq!(
+                (&again.incident_id, again.created),
+                (&first.incident_id, false)
+            );
+            let routed = pager.routed();
+            assert_eq!(routed.len(), 1, "a repeat escalation pages no one");
+            assert_eq!(routed[0].0, "Brute force from 203.0.113.9");
+            assert_eq!(routed[0].1, AlertPriority::P1, "the case's priority");
+            let incident = rows::get(&org, &first.incident_id).await.unwrap().unwrap();
+            assert_eq!(
+                (incident.status.as_str(), incident.security_case),
+                ("open", false)
+            );
+            assert_eq!(incident.severity, "P1");
+
+            // An enrichment that read the topology before the link must not drop it.
+            rows::update_topology(&org, &incident.id, &IncidentTopology::default())
+                .await
+                .unwrap();
+            assert_eq!(linked(case.id.clone()).await, vec![incident.id.clone()]);
+            assert_eq!(linked(incident.id.clone()).await, vec![case.id.clone()]);
+            let has = |events: Vec<IncidentEvent>, want: &IncidentEventType| {
+                events.iter().any(|e| {
+                    serde_json::to_value(&e.event_type).unwrap()
+                        == serde_json::to_value(want).unwrap()
+                })
+            };
+            let to = IncidentEventType::EscalatedTo {
+                incident_id: incident.id.clone(),
+            };
+            assert!(has(
+                incident_events::get(&org, &case.id).await.unwrap(),
+                &to
+            ));
+            let from = incident_events::get(&org, &incident.id).await.unwrap();
+            let from = from.into_iter().find_map(|e| match e.event_type {
+                IncidentEventType::EscalatedFrom { case_id, announced } if case_id == case.id => {
+                    announced
+                }
+                _ => None,
+            });
+            let steps = [
+                ESCALATION_OPENED_STEP,
+                ESCALATION_PUBLISHED_STEP,
+                ESCALATION_PAGED_STEP,
+                ESCALATION_ANALYSED_STEP,
+                "notified:soc-dest",
+            ];
+            let steps = steps.map(String::from).to_vec();
+            assert_eq!(from, Some(steps), "a refusal for good is not retried");
+
+            let linking = open_case("Credential stuffing").await;
+            let pager = Pager::new(true, false);
+            let target = EscalateTo::Incident(&incident.id);
+            let joined = escalate_case_with(&org, &linking.id, target, &pager)
+                .await
+                .unwrap();
+            assert_eq!(
+                (joined.incident_id, joined.created),
+                (incident.id.clone(), false)
+            );
+            assert!(
+                pager.routed().is_empty(),
+                "linking an open incident pages no one"
+            );
+            let mut cases = linked(incident.id.clone()).await;
+            cases.sort();
+            let mut want = vec![case.id.clone(), linking.id];
+            want.sort();
+            assert_eq!(cases, want, "an incident takes several cases");
+        }
+
+        #[tokio::test]
+        async fn an_interrupted_or_contested_escalation_is_announced_once_by_its_winner() {
+            use config::meta::alerts::incidents::IncidentEventType;
+            use infra::table::{alert_incidents as rows, incident_events};
+
+            let _db = db().await;
+            let org = new_org();
+            let open_case = |title: &'static str| {
+                let org = org.clone();
+                async move {
+                    let now = config::utils::time::now_micros();
+                    let activity = rows::CaseActivity {
+                        first_event_at: now,
+                        last_event_at: now,
+                        historical: false,
+                    };
+                    let dims = serde_json::json!({});
+                    rows::create_security_case(
+                        &org,
+                        "P2",
+                        dims,
+                        "Primary",
+                        activity,
+                        Some(title.into()),
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                }
+            };
+            let created_events = |id: String| {
+                let org = org.clone();
+                async move {
+                    let events = incident_events::get(&org, &id).await.unwrap();
+                    events
+                        .iter()
+                        .filter(|e| serde_json::to_value(e).unwrap()["type"] == "Created")
+                        .count()
+                }
+            };
+            let new = EscalateTo::New {
+                title: None,
+                severity: None,
+            };
+            // (where the earlier attempt stopped: linked, steps it recorded)
+            for (linked, steps) in [
+                (false, &[][..]),
+                (true, &[][..]),
+                (true, &[ESCALATION_OPENED_STEP][..]),
+            ] {
+                let row = format!("linked {linked}, recorded {steps:?}");
+                let case = open_case("Port scan").await;
+                let opening = escalated_opening(&case, None, None);
+                let mine = escalated_incident(&org, &case, &opening).await.unwrap();
+                if linked {
+                    rows::link_escalation(&org, &case.id, &mine, true)
+                        .await
+                        .unwrap();
+                }
+                for step in steps {
+                    mark_escalation_step(&org, &mine, &case.id, step)
+                        .await
+                        .unwrap();
+                }
+                let pager = Pager::new(true, false);
+                for _ in 0..2 {
+                    let done = escalate_case_with(&org, &case.id, new, &pager)
+                        .await
+                        .unwrap();
+                    assert_eq!(done.incident_id, mine, "{row}");
+                }
+                assert_eq!(pager.routed().len(), 1, "{row}: paged once");
+                let opened_runs = usize::from(steps.is_empty());
+                assert_eq!(created_events(mine).await, opened_runs, "{row}");
+            }
+
+            // A refused page stays unrecorded: the call fails, and the retry pages and finishes.
+            let announced = |id: String| {
+                let org = org.clone();
+                async move {
+                    let events = incident_events::get(&org, &id).await.unwrap();
+                    events.into_iter().find_map(|e| match e.event_type {
+                        IncidentEventType::EscalatedFrom { announced, .. } => announced,
+                        _ => None,
+                    })
+                }
+            };
+            let case = open_case("Credential dump").await;
+            let refusing = Pager::new(true, true);
+            let failed = escalate_case_with(&org, &case.id, new, &refusing).await;
+            assert!(
+                matches!(
+                    failed,
+                    Err(EscalationError::Unannounced(ESCALATION_UNANNOUNCED))
+                ),
+                "{failed:?}"
+            );
+            let case_row = rows::get(&org, &case.id).await.unwrap().unwrap();
+            let mine = rows::related_ids(case_row.topology_context.as_ref()).remove(0);
+            let first = [ESCALATION_OPENED_STEP, ESCALATION_PUBLISHED_STEP];
+            assert_eq!(
+                announced(mine.clone()).await,
+                Some(first.map(String::from).to_vec())
+            );
+            let pager = Pager::new(true, false);
+            let done = escalate_case_with(&org, &case.id, new, &pager)
+                .await
+                .unwrap();
+            assert_eq!((&done.incident_id, done.created), (&mine, false));
+            assert_eq!((refusing.routed().len(), pager.routed().len()), (1, 1));
+            let all = [
+                ESCALATION_OPENED_STEP,
+                ESCALATION_PUBLISHED_STEP,
+                ESCALATION_PAGED_STEP,
+                ESCALATION_ANALYSED_STEP,
+            ];
+            assert_eq!(
+                announced(mine.clone()).await,
+                Some(all.map(String::from).to_vec())
+            );
+            assert_eq!(
+                created_events(mine).await,
+                1,
+                "opened once across both calls"
+            );
+
+            // A store outage while reading or sending stays unrecorded until the retry gets an
+            // answer.
+            let execute = |sql: String| async move {
+                use sea_orm::ConnectionTrait;
+                let client = infra::db::get_orm_client_rw().await;
+                client.execute_unprepared(&sql).await.unwrap();
+            };
+            for row in ["sending", "reading firings", "reading the detection"] {
+                let case = open_case("Ransom note").await;
+                let dest = format!("soc-down-{}", row.replace(' ', "-"));
+                let detection = stored_detection(&org, &dest).await;
+                rows::add_alert_to_incident(&case.id, &detection, &detection, "internal", 1, "t")
+                    .await
+                    .unwrap();
+                // A text where an integer belongs fails decoding the row it is written to.
+                let firing = |value: &str| {
+                    format!(
+                        "UPDATE alert_incident_alerts SET created_at = {value} \
+                         WHERE incident_id = '{}' AND alert_id = '{detection}'",
+                        case.id
+                    )
+                };
+                let stored = |value: &str| {
+                    format!(
+                        "UPDATE alerts SET last_triggered_at = {value} WHERE id = '{detection}'"
+                    )
+                };
+                match row {
+                    "sending" => unreadable_destination(&org, &dest).await,
+                    "reading firings" => {
+                        pipeline_destination(&org, &dest);
+                        execute(firing("'broken'")).await;
+                    }
+                    _ => {
+                        pipeline_destination(&org, &dest);
+                        // A stale cache entry naming another destination must not stand in.
+                        detection_notifying(&org, &detection, "soc-stale").await;
+                        execute(stored("'broken'")).await;
+                    }
+                }
+                let pager = Pager::new(true, false);
+                let failed = escalate_case_with(&org, &case.id, new, &pager).await;
+                assert!(
+                    matches!(failed, Err(EscalationError::Unannounced(_))),
+                    "{row}: {failed:?}"
+                );
+                let case_row = rows::get(&org, &case.id).await.unwrap().unwrap();
+                let mine = rows::related_ids(case_row.topology_context.as_ref()).remove(0);
+                let steps = Some(all.map(String::from).to_vec());
+                assert_eq!(announced(mine.clone()).await, steps, "{row}");
+                match row {
+                    "sending" => {
+                        execute(format!("DELETE FROM destinations WHERE name = '{dest}'")).await;
+                        pipeline_destination(&org, &dest);
+                    }
+                    "reading firings" => execute(firing("1")).await,
+                    _ => execute(stored("NULL")).await,
+                }
+                let done = escalate_case_with(&org, &case.id, new, &pager).await;
+                let done = done.unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert_eq!((&done.incident_id, done.created), (&mine, false), "{row}");
+                assert_eq!(
+                    pager.routed().len(),
+                    1,
+                    "{row}: the retry pages no one again"
+                );
+                let mut notified = all.map(String::from).to_vec();
+                notified.push(format!("notified:{dest}"));
+                assert_eq!(announced(mine).await, Some(notified), "{row}");
+            }
+
+            // A loser whose turn lapsed: another request linked the case first.
+            let ops = rows::create(&org, "P3", serde_json::json!({}), "AlertId", 1, None)
+                .await
+                .unwrap()
+                .id;
+            let case = open_case("Beacon").await;
+            let mine = escalated_incident(&org, &case, &escalated_opening(&case, None, None))
+                .await
+                .unwrap();
+            let pager = Pager::new(true, false);
+            let winner = escalate_case_with(&org, &case.id, EscalateTo::Incident(&ops), &pager)
+                .await
+                .unwrap();
+            let lost = settle_escalation(&org, &case, &mine, true, &pager)
+                .await
+                .unwrap();
+            assert_eq!(
+                (lost.incident_id, lost.created),
+                (winner.incident_id, false)
+            );
+            assert!(
+                rows::get(&org, &mine).await.unwrap().is_none(),
+                "the loser's own is gone"
+            );
+            assert!(pager.routed().is_empty(), "a loser pages no one");
+
+            // An attempt stopped after its insert, then another linked the case: the next call
+            // answers with that link and clears the insert.
+            let case = open_case("Exfiltration").await;
+            let left = escalated_incident(&org, &case, &escalated_opening(&case, None, None))
+                .await
+                .unwrap();
+            rows::link_escalation(&org, &case.id, &ops, false)
+                .await
+                .unwrap();
+            let again = escalate_case_with(&org, &case.id, new, &pager)
+                .await
+                .unwrap();
+            assert_eq!((again.incident_id, again.created), (ops.clone(), false));
+            assert!(
+                rows::get(&org, &left).await.unwrap().is_none(),
+                "the stopped attempt's insert is gone"
+            );
+            assert!(pager.routed().is_empty());
+
+            // Two requests on one inserted incident: the one that links it announces it, once.
+            let case = open_case("Lateral movement").await;
+            let mine = escalated_incident(&org, &case, &escalated_opening(&case, None, None))
+                .await
+                .unwrap();
+            let pager = Pager::new(true, false);
+            let winner = escalate_case_with(&org, &case.id, new, &pager)
+                .await
+                .unwrap();
+            assert_eq!((&winner.incident_id, winner.created), (&mine, true));
+            let lost = settle_escalation(&org, &case, &mine, true, &pager)
+                .await
+                .unwrap();
+            assert_eq!((&lost.incident_id, lost.created), (&mine, false));
+            assert!(
+                rows::get(&org, &mine).await.unwrap().is_some(),
+                "the winner's stays"
+            );
+            assert_eq!(pager.routed().len(), 1);
         }
     }
 
@@ -10702,7 +13211,10 @@ mod tests {
                 let mut alert = alert.clone();
                 alert.context_attributes =
                     detection.then(|| [(SIEM_ATTRIBUTE.into(), "true".into())].into());
-                let entry = (key.clone(), (Default::default(), alert.clone()));
+                let entry = (
+                    key.clone(),
+                    (Default::default(), std::sync::Arc::new(alert.clone())),
+                );
                 async move {
                     let mut alerts = common::infra::config::ALERTS.write().await;
                     alerts.extend([entry]);
@@ -10738,6 +13250,7 @@ mod tests {
                     labels: None,
                     case_title: None,
                     siem_case_window: window,
+                    case_options: None,
                     security_case: detection,
                     historical: false,
                     case_activity: detection.then_some(CaseActivity {
@@ -10746,6 +13259,7 @@ mod tests {
                         historical: false,
                     }),
                     case_entity: None,
+                    listed_entity: None,
                     incident_id: None,
                     fence: None,
                     entity_case: None,
@@ -10890,10 +13404,12 @@ mod tests {
                 labels: None,
                 case_title: None,
                 siem_case_window: None,
+                case_options: None,
                 security_case: false,
                 historical: false,
                 case_activity: None,
                 case_entity: None,
+                listed_entity: None,
                 incident_id: None,
                 fence: None,
                 entity_case: None,
@@ -11077,7 +13593,7 @@ mod tests {
             let mut definition = Alert::default();
             definition.destinations = vec![format!("{alert}-dest")];
             let key = db::alerts::alert::cache_alert_key(&org, alert);
-            let entry = (key, (Default::default(), definition));
+            let entry = (key, (Default::default(), std::sync::Arc::new(definition)));
             common::infra::config::ALERTS.write().await.extend([entry]);
         }
         // Until the verdict the joined alert is an ordinary member.
@@ -11163,10 +13679,12 @@ mod tests {
             labels: None,
             case_title: None,
             siem_case_window: None,
+            case_options: None,
             security_case: false,
             historical: false,
             case_activity: None,
             case_entity: None,
+            listed_entity: None,
             incident_id: None,
             fence: None,
             entity_case: None,
@@ -11361,6 +13879,9 @@ mod tests {
             (true, false, W + 1, W, true),
             (false, false, 10 * W, 0, true),
             (false, true, 0, 0, false),
+            // An ops repeat 145 minutes on follows ZO_INCIDENTS_JOIN_WINDOW_MINUTES (default 240).
+            (false, false, 145 * W / 60, 240 * W / 60, true),
+            (false, false, 145 * W / 60, 120 * W / 60, false),
         ] {
             let (member, empty, late, window, joins) = row;
             assert_eq!(
@@ -12106,32 +14627,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_muted_auto_resolve_whose_event_append_fails_still_clears_the_mute() {
-        use infra::table::entity::alert_incidents;
-        use sea_orm::{ActiveModelTrait, ConnectionTrait, Database, EntityTrait, Schema};
-
-        // Only the incidents table exists, so both event appends fail.
-        let db = Database::connect("sqlite::memory:").await.unwrap();
-        let backend = db.get_database_backend();
-        let table = Schema::new(backend).create_table_from_entity(alert_incidents::Entity);
-        db.execute(backend.build(&table)).await.unwrap();
-        let row: alert_incidents::ActiveModel = incident(Some("dt-1")).into();
-        alert_incidents::Entity::insert(row.reset_all())
-            .exec(&db)
-            .await
-            .unwrap();
-
-        let recorded = record_muted_auto_resolve(&db, "default", "inc-1", "dt-1").await;
-        assert!(recorded.is_err());
-        let stored = alert_incidents::Entity::find_by_id("inc-1".to_string())
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(stored.muted_by_downtime_id, None);
-    }
-
-    #[tokio::test]
     async fn a_newer_open_incident_does_not_hide_the_page_a_muted_resolve_left_open() {
         use config::meta::oncall::ResponseState;
         use infra::table::entity::{alert_incident_alerts, alert_incidents};
@@ -12713,6 +15208,7 @@ mod tests {
             labels: None,
             case_title: None,
             siem_case_window: Some(7_200_000_000),
+            case_options: None,
             security_case: true,
             historical: false,
             case_activity: Some(infra::table::alert_incidents::CaseActivity {
@@ -12721,6 +15217,7 @@ mod tests {
                 historical: false,
             }),
             case_entity: cases::entity_from("ip", "185.220.101.47"),
+            listed_entity: None,
             incident_id: None,
             fence: None,
             entity_case,
@@ -12728,6 +15225,9 @@ mod tests {
                 key: detection.to_string(),
                 rule: "Entra ID Password Spray".to_string(),
                 level: "high".to_string(),
+                promoted: false,
+                turn_lost: false,
+                counted: None,
             }),
         }
     }
@@ -13017,7 +15517,7 @@ mod tests {
                     labels: None,
                     severity: None,
                 };
-                add_firing_to_case(&rolled.id, &firing, HOUR, at)
+                add_firing_to_case(&rolled.id, &firing, HOUR, at, None)
                     .await
                     .unwrap();
                 for e in listed {
@@ -13102,6 +15602,7 @@ mod tests {
             &firing("det-1", "d"),
             30 * HOUR,
             span(10 * HOUR, 11 * HOUR, true),
+            None,
         )
         .await
         .unwrap();
@@ -13120,25 +15621,35 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(open.len(), 1);
-        assert!(
-            find_open_detection_case(&org, "det-1", (40 * HOUR, 40 * HOUR), 2 * HOUR)
+        let options = o2_enterprise::enterprise::security::cases::CaseOptions::default();
+        let week = options.span_micros();
+        // A day-later repeat joins; one past the week-long span continues the case instead.
+        for (at, joins) in [
+            (12 * HOUR, true),
+            (40 * HOUR, true),
+            (10 * HOUR + week + HOUR, false),
+        ] {
+            let firing = CaseFiring {
+                span: (at, at),
+                window: 2 * HOUR,
+                backfill: false,
+            };
+            let found = find_open_detection_case(&org, "det-1", firing, &options, None)
                 .await
-                .unwrap()
-                .is_none(),
-            "a firing a day later opens its own case"
-        );
-        assert!(
-            find_open_detection_case(&org, "det-1", (12 * HOUR, 12 * HOUR), 2 * HOUR)
-                .await
-                .unwrap()
-                .is_some()
-        );
+                .unwrap();
+            assert_eq!(found.open.map(|c| c.id), joins.then(|| case.id.clone()));
+            assert_eq!(
+                found.link,
+                (!joins).then(|| CaseLink::Continues(case.id.clone()))
+            );
+        }
 
         add_firing_to_case(
             &case.id,
             &firing("det-2", "d2"),
             31 * HOUR,
             span(9 * HOUR, 12 * HOUR, false),
+            None,
         )
         .await
         .unwrap();
@@ -13227,107 +15738,1287 @@ mod tests {
         assert_eq!(incidents[0].alert_count, 1);
     }
 
-    /// Hosts past the partition cap join the detection's entity-less case, not the first of them.
+    /// Hosts past the partition cap, or past the detection's hourly case cap, join its
+    /// entity-less case, and that case notes the hourly cap once.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn rows_past_the_entity_cap_never_file_under_an_overflow_host() {
-        use o2_enterprise::enterprise::security::cases::MAX_ENTITY_PARTITIONS;
-        use svix_ksuid::{Ksuid, KsuidLike};
+        use config::meta::alerts::incidents::IncidentEventType;
+        use o2_enterprise::enterprise::security::cases::{CaseSettings, MAX_ENTITY_PARTITIONS};
 
         use crate::alerts::rca_runs::tests::db;
 
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
-        let org = format!("case_cap_{}", config::ider::ksuid());
-        let mut alert = Alert::default();
-        alert.id = Some(Ksuid::new(None, None));
-        alert.org_id = org.clone();
-        alert.name = "brute_force".to_string();
-        alert.context_attributes = Some(
-            [
-                ("siem".to_string(), "true".to_string()),
-                ("sigma_title".to_string(), "Brute force".to_string()),
-                // P2, so each host gets its own case instead of rolling up.
-                ("sigma_level".to_string(), "high".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        let rows: Vec<Map<String, Value>> = (0..60)
-            .map(|i| {
-                serde_json::json!({"hostname": format!("host-{i:02}"), "_timestamp": HOUR})
-                    .as_object()
-                    .unwrap()
-                    .clone()
-            })
-            .collect();
+        // (hourly case cap, entity cases, Overflow events on the entity-less case)
+        for (cap, entity_cases, noted) in [(0, MAX_ENTITY_PARTITIONS, 0), (5, 5, 1)] {
+            let org = format!("case_cap_{}", config::ider::ksuid());
+            let settings = common::meta::organization::OrganizationSetting {
+                security_cases: CaseSettings {
+                    overflow_cases_per_hour: cap,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            common::infra::config::ORGANIZATION_SETTING
+                .write()
+                .await
+                .insert(
+                    format!("{}/{org}", db::organization::ORG_SETTINGS_KEY_PREFIX),
+                    settings,
+                );
+            let alert = siem_alert(
+                &org,
+                "Brute force",
+                "high",
+                &[("siem_case_grouping", "entity")],
+            );
+            let hosts: Vec<String> = (0..60).map(|i| format!("host-{i:02}")).collect();
+            let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+            let rows = entity_rows("hostname", &hosts, HOUR);
 
-        correlate_alert_to_incident(&alert, &rows[0], &rows, 2 * HOUR, None, None, None, None)
-            .await
-            .unwrap();
+            correlate_alert_to_incident(&alert, &rows[0], &rows, 2 * HOUR, None, None, None, None)
+                .await
+                .unwrap();
 
-        let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
-            .await
-            .unwrap();
-        assert_eq!(total as usize, MAX_ENTITY_PARTITIONS + 1);
-        let mut titles: Vec<String> = cases.iter().filter_map(|c| c.title.clone()).collect();
-        titles.sort();
-        assert_eq!(titles.first().map(String::as_str), Some("Brute force"));
-        assert!(
-            !titles.iter().any(|t| t == "Brute force on host-50"),
-            "the first overflow host gets no case of its own"
-        );
-        let overflow = cases
-            .iter()
-            .find(|c| c.title.as_deref() == Some("Brute force"))
-            .unwrap();
-        assert_eq!(overflow.group_values, serde_json::json!({}));
-        assert_eq!(overflow.alert_count, 1);
+            let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+                .await
+                .unwrap();
+            assert_eq!(total as usize, entity_cases + 1, "cap {cap}");
+            let mut titles: Vec<String> = cases.iter().filter_map(|c| c.title.clone()).collect();
+            titles.sort();
+            assert_eq!(titles.first().map(String::as_str), Some("Brute force"));
+            assert!(
+                !titles.iter().any(|t| t == "Brute force on host-50"),
+                "the first overflow host gets no case of its own"
+            );
+            let overflow = cases
+                .iter()
+                .find(|c| c.title.as_deref() == Some("Brute force"))
+                .unwrap();
+            assert_eq!(overflow.alert_count, 1);
+            let events = infra::table::incident_events::get(&org, &overflow.id)
+                .await
+                .unwrap();
+            let notes = events
+                .iter()
+                .filter(|e| matches!(e.event_type, IncidentEventType::Overflow { .. }))
+                .count();
+            assert_eq!(notes, noted, "cap {cap}");
+        }
     }
 
-    /// A low-priority firing on several hosts rolls up into one case and is linked to it once.
+    /// A repeat joins its open case whatever the gap, until the case's span runs out.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn a_rolled_up_firing_on_several_hosts_opens_one_case() {
-        use infra::table::alert_incidents::CaseFilter;
+    async fn a_repeat_joins_its_open_case_until_the_case_span_runs_out() {
+        use config::meta::alerts::incidents::IncidentEventType;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("case_repeat_{}", config::ider::ksuid());
+        let alert = siem_alert(&org, "Path Traversal", "high", &[]);
+        let week = o2_enterprise::enterprise::security::cases::CaseOptions::default().span_micros();
+        let mut cases = Vec::new();
+        let mut outcomes = Vec::new();
+        // The production gap: same alert and address, 145 minutes after the case's last event.
+        for at in [
+            10 * HOUR,
+            10 * HOUR + 145 * 60_000_000,
+            10 * HOUR + week + HOUR,
+        ] {
+            let rows = entity_rows("src_ip", &["10.1.2.3"], at);
+            let correlated =
+                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            cases.push(correlated.outcome.incident_id().to_string());
+            outcomes.push(correlated.outcome);
+        }
+        assert_eq!(cases[0], cases[1], "the repeat 145 minutes later joins");
+        assert!(
+            matches!(
+                outcomes[1],
+                IncidentCorrelationOutcome::ExistingAlertRepeated { .. }
+            ),
+            "and stays silent: {:?}",
+            outcomes[1]
+        );
+        assert_ne!(
+            cases[1], cases[2],
+            "a firing past the span opens a continuation"
+        );
+        let org_id = org.as_str();
+        let links = |id: String| async move {
+            infra::table::incident_events::get(org_id, &id)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| match e.event_type {
+                    IncidentEventType::ContinuationOf { incident_id } => Some(("of", incident_id)),
+                    IncidentEventType::ContinuedAs { incident_id } => Some(("as", incident_id)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(links(cases[2].clone()).await, [("of", cases[0].clone())]);
+        assert_eq!(links(cases[0].clone()).await, [("as", cases[2].clone())]);
+        let old = infra::table::alert_incidents::get(&org, &cases[0])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(old.status, "open", "the outgrown case stays open");
+    }
+
+    /// A live firing on a resolved case opens a linked recurrence, or reopens it when the
+    /// detection asks; a backfill does neither.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_firing_on_a_resolved_case_recurs_or_reopens_it() {
+        use config::meta::alerts::incidents::IncidentEventType;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        // (reopen asked, second firing's evidence, its backfill window start, links or reopens)
+        for (reopen, second_at, history_before, live) in [
+            (false, 11 * HOUR, None, true),
+            (true, 11 * HOUR, None, true),
+            (true, 5 * HOUR, None, false),
+            (false, 11 * HOUR, Some(12 * HOUR), false),
+        ] {
+            let org = format!("case_recur_{}", config::ider::ksuid());
+            let attrs: &[(&str, &str)] = if reopen {
+                &[("siem_case_reopen", "true")]
+            } else {
+                &[]
+            };
+            let alert = siem_alert(&org, "Kerberoasting", "high", attrs);
+            let mut fired: Vec<(String, IncidentCorrelationOutcome)> = Vec::new();
+            for (at, history_before) in [(10 * HOUR, None), (second_at, history_before)] {
+                if let Some((first, _)) = fired.first() {
+                    infra::table::alert_incidents::update_status(&org, first, "resolved")
+                        .await
+                        .unwrap();
+                }
+                let rows = entity_rows("src_ip", &["10.9.8.7"], at);
+                let correlated = correlate_alert_to_incident(
+                    &alert,
+                    &rows[0],
+                    &rows,
+                    at,
+                    None,
+                    None,
+                    None,
+                    history_before,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                fired.push((
+                    correlated.outcome.incident_id().to_string(),
+                    correlated.outcome,
+                ));
+            }
+            let ((first, _), (second, outcome)) = (&fired[0], &fired[1]);
+            let org_id = org.as_str();
+            let events = |id: String| async move {
+                infra::table::incident_events::get(org_id, &id)
+                    .await
+                    .unwrap()
+            };
+            if !live {
+                assert_ne!(
+                    second, first,
+                    "a backfill at {second_at} opens its own case"
+                );
+                let linked = events(second.clone())
+                    .await
+                    .iter()
+                    .any(|e| matches!(e.event_type, IncidentEventType::RecurrenceOf { .. }));
+                assert!(!linked, "a backfill at {second_at} links nothing");
+                let case = infra::table::alert_incidents::get(&org, first)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(case.status, "resolved", "a backfill at {second_at}");
+            } else if reopen {
+                assert_eq!(second, first, "the resolved case reopens");
+                assert!(
+                    matches!(outcome, IncidentCorrelationOutcome::FiredAfterReopen { .. }),
+                    "{outcome:?}"
+                );
+                let case = infra::table::alert_incidents::get(&org, first)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(case.status, "open");
+                assert!(events(first.clone()).await.iter().any(|e| matches!(
+                    &e.event_type,
+                    IncidentEventType::Reopened { reason, .. } if reason == FIRED_AGAIN_REASON
+                )));
+            } else {
+                assert_ne!(second, first, "a recurrence opens its own case");
+                assert!(events(second.clone()).await.iter().any(|e| matches!(
+                    &e.event_type,
+                    IncidentEventType::RecurrenceOf { incident_id } if incident_id == first
+                )));
+                assert!(events(first.clone()).await.iter().any(|e| matches!(
+                    &e.event_type,
+                    IncidentEventType::RecurredAs { incident_id } if incident_id == second
+                )));
+            }
+        }
+    }
+
+    /// A digest names the entities noted since the last one, past the case's list cap, at most
+    /// hourly; a claim keeps other nodes out, and only a sent digest is recorded.
+    #[test]
+    fn an_entity_digest_names_noted_entities_hourly_and_records_only_a_sent_one() {
+        use config::meta::alerts::incidents::{IncidentEventType, JoinedEntity};
+
+        let ip = |v: &str| JoinedEntity {
+            kind: "ip".to_string(),
+            value: v.to_string(),
+        };
+        let at = |timestamp: i64, event_type: IncidentEventType| IncidentEvent {
+            timestamp,
+            event_type,
+        };
+        let joined = |v: &str| {
+            at(
+                1,
+                IncidentEventType::EntitiesJoined {
+                    entities: vec![ip(v)],
+                },
+            )
+        };
+        let sent = |t: i64, v: &str| {
+            at(
+                t,
+                IncidentEventType::EntitiesDigest {
+                    entities: vec![ip(v)],
+                },
+            )
+        };
+        let claim = |until: i64| at(1, IncidentEventType::EntitiesDigestClaimed { until });
+        let resolved = || {
+            at(
+                1,
+                IncidentEventType::Resolved {
+                    user_id: Some("a@acme.io".to_string()),
+                    reason: None,
+                },
+            )
+        };
+        let now = 2 * HOUR_MICROS;
+        let old = now - HOUR_MICROS - 1;
+        // (timeline, entities due)
+        for (events, due) in [
+            (vec![], vec![]),
+            (vec![joined("b"), joined("c")], vec![ip("b"), ip("c")]),
+            (
+                vec![joined("b"), sent(old, "b"), joined("c")],
+                vec![ip("c")],
+            ),
+            (vec![joined("b"), sent(now - 1, "b"), joined("c")], vec![]),
+            (vec![joined("b"), claim(now + 1)], vec![]),
+            (vec![joined("b"), claim(now)], vec![ip("b")]),
+            (vec![joined("b"), resolved()], vec![]),
+            (vec![joined("b"), resolved(), joined("c")], vec![ip("c")]),
+        ] {
+            assert_eq!(due_digest(&events, now), due, "{events:?}");
+        }
+
+        let shown: Vec<JoinedEntity> = (0..25).map(|i| ip(&format!("10.0.0.{i}"))).collect();
+        let past_the_cap = ip("10.0.1.1");
+        let noted = joined_event(&[], &shown, past_the_cap.clone()).unwrap();
+        assert!(joined_event(std::slice::from_ref(&noted), &shown, past_the_cap).is_none());
+        assert!(joined_event(&[], &shown, shown[3].clone()).is_none());
+
+        // (request timeout, send limit, claim): the send outlasts one request, the claim the send.
+        for (request, send, held) in [(30, 600, 900), (1_200, 1_200, 1_500)] {
+            let (limit, claim) = digest_send_window(request);
+            assert_eq!(
+                (limit.as_secs(), claim / 1_000_000),
+                (send, held),
+                "{request}s"
+            );
+        }
+        // (minutes the claim took to commit, send seconds left): the send ends by the claim's
+        // window.
+        let limit = std::time::Duration::from_secs(600);
+        for (late, left) in [(0, Some(600)), (4, Some(360)), (10, None), (11, None)] {
+            let sending = now + late * 60_000_000;
+            let window = digest_send_left(now, limit, sending).map(|d| d.as_secs());
+            assert_eq!(window, left, "claim committed {late} min late");
+        }
+        let (_, claim) = digest_send_window(30);
+        let mut timeline = vec![noted];
+        let (claimed_at, entities) = claim_digest(&mut timeline, now, claim).unwrap();
+        assert_eq!(entities, [ip("10.0.1.1")]);
+        assert!(
+            claim_digest(&mut timeline.clone(), now + 1, claim).is_none(),
+            "another node waits while the claim holds"
+        );
+        let lapsed = now + claim;
+        assert!(
+            claim_digest(&mut timeline.clone(), lapsed, claim).is_some(),
+            "a send that failed or died goes out once its claim lapses"
+        );
+        settle_digest(&mut timeline, claimed_at, entities);
+        assert!(matches!(
+            &timeline[..],
+            [
+                _,
+                IncidentEvent {
+                    event_type: IncidentEventType::EntitiesDigest { .. },
+                    ..
+                }
+            ]
+        ));
+        assert!(
+            due_digest(&timeline, lapsed).is_empty(),
+            "the sent digest names it"
+        );
+    }
+
+    /// An entity joining a listing case waits for the sweep's digest with no further firing, and
+    /// stays pending while no digest could be sent.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_joining_entity_stays_pending_for_the_sweep_until_its_digest_is_sent() {
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("case_digest_{}", config::ider::ksuid());
+        // P2 on external addresses: one case for the detection, listing each address.
+        let alert = siem_alert(&org, "Noisy scan", "high", &[]);
+        let mut case = String::new();
+        for (at, address) in [(HOUR, "198.51.100.47"), (2 * HOUR, "198.51.100.77")] {
+            let rows = entity_rows("src_ip", &[address], at);
+            let correlated =
+                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            case = correlated.outcome.incident_id().to_string();
+        }
+        common::infra::config::ALERTS.write().await.insert(
+            crate::db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key()),
+            (Default::default(), std::sync::Arc::new(alert.clone())),
+        );
+        let now = config::utils::time::now_micros();
+        let pending = |case: String| {
+            let org = org.clone();
+            async move {
+                let events = infra::table::incident_events::get(&org, &case)
+                    .await
+                    .unwrap();
+                due_digest(&events, now)
+            }
+        };
+        assert_eq!(
+            pending(case.clone()).await,
+            [config::meta::alerts::incidents::JoinedEntity {
+                kind: "ip".to_string(),
+                value: "198.51.100.77".to_string(),
+            }],
+            "the second address is noted, the opener is not"
+        );
+
+        flush_entity_digests(&org).await;
+        assert_eq!(
+            pending(case.clone()).await.len(),
+            1,
+            "with no destination nothing is sent or recorded"
+        );
+    }
+
+    /// A firing refused because its chosen case was resolved first correlates once more, and only
+    /// once; other errors and ops firings are not retried.
+    #[tokio::test]
+    async fn a_firing_refused_by_a_resolved_case_correlates_once_more() {
+        let refused = || {
+            anyhow::Error::from(infra::errors::Error::DbError(
+                infra::errors::DbError::SeaORMError(
+                    infra::table::alert_incidents::RESOLVED_BEFORE_JOIN.to_string(),
+                ),
+            ))
+        };
+        // (security firing, each run refused or failed otherwise, runs made, correlated)
+        for (siem, results, runs, correlated) in [
+            (true, vec![Err(true), Ok(())], 2, true),
+            (true, vec![Err(true), Err(true)], 2, false),
+            (true, vec![Err(false)], 1, false),
+            (false, vec![Err(true)], 1, false),
+        ] {
+            let mut results = results.into_iter();
+            let mut run = 0;
+            let outcome = retry_resolved_join(siem, || {
+                run += 1;
+                let result = results.next().expect("no run past the retry");
+                async move {
+                    result.map_err(|refusal| {
+                        if refusal {
+                            refused()
+                        } else {
+                            anyhow::anyhow!("database down")
+                        }
+                    })
+                }
+            })
+            .await;
+            assert_eq!((run, outcome.is_ok()), (runs, correlated), "siem {siem}");
+        }
+    }
+
+    /// Without its detection's turn a new entity files under the roll-up uncounted, while an
+    /// entity keeps its own open case only while the firing is within that case's span.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_lost_case_turn_files_only_a_new_entity_under_the_roll_up() {
+        use o2_enterprise::enterprise::security::cases::{
+            self, CaseOptions, CaseSettings, EntityRole,
+        };
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("case_lost_turn_{}", config::ider::ksuid());
+        let alert = siem_alert(
+            &org,
+            "Brute force",
+            "high",
+            &[("siem_case_grouping", "entity")],
+        );
+        let opened = entity_rows("hostname", &["host-1"], HOUR);
+        correlate_alert_to_incident(
+            &alert,
+            &opened[0],
+            &opened,
+            2 * HOUR,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let key = cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
+        let entity = |host: &str| {
+            let rows = entity_rows("hostname", &[host], HOUR);
+            cases::keyed_entity(&rows[0], EntityRole::of(None, None), &[])
+        };
+        let settings = CaseSettings::default();
+        let options = CaseOptions::default();
+        let past_span = HOUR + options.span_micros() + HOUR;
+        // (entity, turn lost, firing's evidence time, files under the roll-up); one case is under
+        // the default cap
+        for (host, lost, at, rolls) in [
+            ("host-2", true, HOUR, true),
+            ("host-2", false, HOUR, false),
+            ("host-1", true, HOUR, false),
+            ("host-1", true, past_span, true),
+        ] {
+            let firing = CaseFiring {
+                span: (at, at),
+                window: settings.group_window_micros().unwrap(),
+                backfill: false,
+            };
+            let lost_turn = lost.then_some((firing, &options));
+            let filed =
+                overflows_to_roll_up(&org, &settings, &key, entity(host).as_ref(), lost_turn).await;
+            assert_eq!(filed, rolls, "{host}, turn lost {lost}, at {at}");
+        }
+    }
+
+    /// Firings on new entities of one detection, interleaved, take its case turn one at a time, so
+    /// together they open no more entity cases than the hourly cap.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn concurrent_new_entities_of_a_detection_never_pass_its_hourly_cap() {
+        use o2_enterprise::enterprise::security::cases::CaseSettings;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("case_turn_{}", config::ider::ksuid());
+        let settings = common::meta::organization::OrganizationSetting {
+            security_cases: CaseSettings {
+                overflow_cases_per_hour: 2,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        common::infra::config::ORGANIZATION_SETTING
+            .write()
+            .await
+            .insert(
+                format!("{}/{org}", db::organization::ORG_SETTINGS_KEY_PREFIX),
+                settings,
+            );
+        let alert = siem_alert(
+            &org,
+            "Brute force",
+            "high",
+            &[("siem_case_grouping", "entity")],
+        );
+        let firings: Vec<_> = (0..6)
+            .map(|i| entity_rows("hostname", &[&format!("host-{i}")], HOUR))
+            .collect();
+
+        // One task polls them in turn, so each runs up to its next wait before the next one moves.
+        futures::future::join_all(firings.iter().map(|rows| {
+            correlate_alert_to_incident(&alert, &rows[0], rows, 2 * HOUR, None, None, None, None)
+        }))
+        .await
+        .into_iter()
+        .for_each(|correlated| assert!(correlated.is_ok()));
+
+        let (cases, _) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+            .await
+            .unwrap();
+        let mut titles: Vec<String> = cases.iter().filter_map(|c| c.title.clone()).collect();
+        titles.sort();
+        assert_eq!(
+            titles.len(),
+            3,
+            "two entity cases and the roll-up: {titles:?}"
+        );
+        assert_eq!(titles[0], "Brute force");
+    }
+
+    /// An Automatic detection's entity gets its own case, at any priority, at the evaluation that
+    /// makes five over two hours; earlier firings stay in the detection's case and later ones join.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_entity_firing_often_enough_is_promoted_out_of_its_detections_case() {
+        use config::meta::alerts::incidents::{IncidentEventType, IncidentStatus};
+        use o2_enterprise::enterprise::security::cases::{self, CaseSettings};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        for (level, severity) in [("high", "P2"), ("medium", "P3")] {
+            let org = format!("case_promote_{}", config::ider::ksuid());
+            // Two alerts of one rule are one detection; the promotion links the other's case.
+            let rule = [("sigma_id", "web-scan")];
+            let (early, late) = (
+                siem_alert(&org, "Web scan", level, &rule),
+                siem_alert(&org, "Web scan", level, &rule),
+            );
+            common::infra::config::ALERTS.write().await.insert(
+                db::alerts::alert::cache_alert_key(&org, &early.get_unique_key()),
+                (Default::default(), std::sync::Arc::new(early.clone())),
+            );
+            let mut landed = Vec::new();
+            for i in 0..6 {
+                let alert = if i < 4 { &early } else { &late };
+                landed.push(fire_on_ip(alert, "203.0.113.4", 10 * HOUR + i * HOUR / 2).await);
+            }
+            let (whole, own) = (landed[0].clone(), landed[4].clone());
+            assert_ne!(whole, own, "{level}");
+            assert_eq!(
+                landed,
+                [&whole, &whole, &whole, &whole, &own, &own].map(String::clone),
+                "{level}"
+            );
+            let get = |id: String| {
+                let org = org.clone();
+                async move {
+                    let case = infra::table::alert_incidents::get(&org, &id).await;
+                    let events = infra::table::incident_events::get(&org, &id).await;
+                    (case.unwrap().unwrap(), events.unwrap())
+                }
+            };
+            let (promoted, opened) = get(own.clone()).await;
+            assert_eq!(
+                (
+                    promoted.title.as_deref(),
+                    promoted.severity.as_str(),
+                    promoted.alert_count
+                ),
+                (Some("Web scan on 203.0.113.4"), severity, 2)
+            );
+            let (detection, noted) = get(whole.clone()).await;
+            assert_eq!(detection.alert_count, 4, "earlier firings stay: {level}");
+            assert!(opened.iter().any(|e| matches!(
+                &e.event_type,
+                IncidentEventType::PromotedFrom { incident_id, .. } if *incident_id == whole
+            )));
+            // The detection's case names the promoted entity without reading the new case.
+            assert!(noted.iter().any(|e| matches!(
+                &e.event_type,
+                IncidentEventType::PromotedTo { incident_id, entity }
+                    if *incident_id == own && entity.kind == "ip" && entity.value == "203.0.113.4"
+            )));
+            // A promotion is a case link, never an escalation one, in the list and the detail.
+            let (listed, _) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+                .await
+                .unwrap();
+            for (id, other) in [(&whole, &own), (&own, &whole)] {
+                let row = listed.iter().find(|case| case.id == *id).unwrap();
+                let read = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+                let read = read.await.unwrap().unwrap().incident;
+                for (shown, incident) in [("list", row), ("detail", &read)] {
+                    assert!(incident.linked_ids.is_empty(), "{level} {shown}");
+                    let cases = incident.linked_case_ids.as_deref();
+                    assert_eq!(cases, Some(&[other.clone()][..]), "{level} {shown}");
+                }
+            }
+        }
+
+        // Promotions count against the hourly cap: the second entity stays in the detection's case.
+        let org = format!("case_promote_cap_{}", config::ider::ksuid());
+        let settings = common::meta::organization::OrganizationSetting {
+            security_cases: CaseSettings {
+                overflow_cases_per_hour: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        common::infra::config::ORGANIZATION_SETTING
+            .write()
+            .await
+            .insert(
+                format!("{}/{org}", db::organization::ORG_SETTINGS_KEY_PREFIX),
+                settings,
+            );
+        let alert = siem_alert(&org, "Web scan", "high", &[]);
+        let (first, second) = ("203.0.113.4", "203.0.113.5");
+        let mut landed: HashMap<&str, Vec<String>> = HashMap::new();
+        for i in 0..5 {
+            for ip in [first, second] {
+                let at = 10 * HOUR + i * HOUR / 2;
+                let case = fire_on_ip(&alert, ip, at).await;
+                landed.entry(ip).or_default().push(case);
+            }
+        }
+        let whole = landed[first][0].clone();
+        assert_ne!(landed[first][4], whole, "the first promotion opens a case");
+        assert_eq!(
+            landed[second],
+            vec![whole; 5],
+            "the second waits under the cap"
+        );
+
+        // Without the detection's turn, a firing whose checked case is resolved at the join opens
+        // no entity case and reopens none: it files under the detection's case.
+        for reopen in [false, true] {
+            let org = format!("case_promote_lost_{}", config::ider::ksuid());
+            let alert = siem_alert(&org, "Web scan", "high", &[]);
+            let mut landed = Vec::new();
+            for i in 0..5 {
+                landed.push(fire_on_ip(&alert, "203.0.113.4", 10 * HOUR + i * HOUR / 2).await);
+            }
+            let (whole, own) = (landed[0].clone(), landed[4].clone());
+            assert_ne!(whole, own);
+            infra::table::alert_incidents::update_status(&org, &own, "resolved")
+                .await
+                .unwrap();
+            let key =
+                cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
+            let at = 25 * HOUR / 2;
+            let severity = config::meta::alerts::incidents::IncidentSeverity::P2;
+            let mut subject = joining_subject(&alert.get_unique_key(), severity, &key, None, at);
+            subject.org_id = org.clone();
+            subject.case_entity = cases::entity_from("ip", "203.0.113.4");
+            subject.case_options = Some(cases::CaseOptions {
+                reopen,
+                ..Default::default()
+            });
+            subject.detection = subject.detection.map(|d| CaseDetection {
+                rule: "Web scan".to_string(),
+                promoted: true,
+                turn_lost: true,
+                ..d
+            });
+            // A refusal under the join refiles as well; another error does not, nor a refusal of
+            // a firing that held the turn, which correlates again.
+            let refused = || {
+                anyhow::Error::from(infra::errors::Error::DbError(
+                    infra::errors::DbError::SeaORMError(
+                        infra::table::alert_incidents::RESOLVED_BEFORE_JOIN.to_string(),
+                    ),
+                ))
+            };
+            let held = CorrelationSubject {
+                detection: subject.detection.clone().map(|d| CaseDetection {
+                    turn_lost: false,
+                    ..d
+                }),
+                ..subject.clone()
+            };
+            for (firing, error, refiles) in [
+                (&subject, anyhow::Error::from(NoCaseTurn), true),
+                (&subject, refused(), true),
+                (&subject, anyhow::anyhow!("database down"), false),
+                (&held, refused(), false),
+            ] {
+                assert_eq!(firing.refiles_after(&error), refiles, "{error}");
+            }
+            let own_values = cases::entity_from("ip", "203.0.113.4")
+                .unwrap()
+                .detection_group_values(&key);
+            let filed = file_firing(
+                &org,
+                &own_values,
+                config::meta::alerts::incidents::KeyType::Primary,
+                &mut subject,
+                at,
+                ("entity", "dimensions"),
+                "",
+                None,
+                None,
+            );
+            let filed = filed.await.unwrap();
+            assert_eq!(filed.outcome.incident_id(), whole, "reopen {reopen}");
+            // The refile still lacks the turn, so it reads the detection's case from the primary.
+            let refiled = subject.detection.as_ref();
+            assert!(refiled.is_some_and(|d| d.turn_lost && !d.promoted));
+            let (listed, _) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+                .await
+                .unwrap();
+            let open: Vec<&str> = listed
+                .iter()
+                .filter(|c| c.status != IncidentStatus::Resolved)
+                .map(|c| c.id.as_str())
+                .collect();
+            assert_eq!(open, [whole.as_str()], "reopen {reopen}");
+            assert_eq!(listed.len(), 2, "no entity case opens, reopen {reopen}");
+            let detection = listed.iter().find(|c| c.id == whole).unwrap();
+            assert_eq!(detection.alert_count, 5, "reopen {reopen}");
+        }
+    }
+
+    /// A firing decides its promotion under the detection's turn, from the evaluations written by
+    /// then, so one another firing recorded while it waited counts.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_promotion_is_decided_under_the_detections_turn() {
+        use o2_enterprise::enterprise::security::cases;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("case_promote_turn_{}", config::ider::ksuid());
+        let alert = siem_alert(&org, "Web scan", "high", &[]);
+        let key = cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
+        let scanner = [("ip", "203.0.113.4")];
+        for i in 0..3 {
+            fire_on_ip(&alert, scanner[0].1, 10 * HOUR + i * HOUR / 2).await;
+        }
+        let turn = CaseTurn::take(&org, &key).await.unwrap();
+        let waiting = tokio::spawn({
+            let alert = alert.clone();
+            async move { fire_on_ip(&alert, "203.0.113.4", 23 * HOUR / 2).await }
+        });
+        let mut counted = 0;
+        for _ in 0..500 {
+            let seen = infra::table::security_entity_evaluations::evaluations(
+                &org,
+                &key,
+                &scanner,
+                (0, i64::MAX),
+            );
+            counted = seen.await.unwrap().values().map(|e| e.count).sum::<u32>();
+            if counted == 4 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(counted, 4, "the waiting firing wrote its evaluation first");
+        // Its fifth evaluation, two hours before the waiting one, lands while that one waits.
+        infra::table::security_entity_evaluations::record(&org, &key, &scanner, 19 * HOUR / 2)
+            .await
+            .unwrap();
+        turn.release().await;
+        let landed = waiting.await.unwrap();
+        let case = infra::table::alert_incidents::get(&org, &landed).await;
+        let title = case.unwrap().unwrap().title;
+        assert_eq!(title.as_deref(), Some("Web scan on 203.0.113.4"));
+    }
+
+    /// Each security case says why it stands apart and where a removed detection's alerts went,
+    /// the same on one list page as on each detail read; an ops incident says none of it.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_case_says_why_it_stands_apart_and_where_its_alerts_went() {
+        use config::meta::alerts::incidents::{
+            CaseOrigin,
+            CaseOriginKind::{CameBack, MovedOut, OwnCaseBySetting},
+            CaseRef, DetectionGone, IncidentEventType, JoinedEntity, NewerCase,
+        };
         use svix_ksuid::{Ksuid, KsuidLike};
 
         use crate::alerts::rca_runs::tests::db;
 
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
-        let org = format!("case_rollup_{}", config::ider::ksuid());
+        let org = format!("case_why_{}", config::ider::ksuid());
+        let live = |alert: &Alert| {
+            let key = db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key());
+            let alert = alert.clone();
+            async move {
+                let mut cache = common::infra::config::ALERTS.write().await;
+                cache.insert(key, (Default::default(), std::sync::Arc::new(alert)));
+            }
+        };
+        let per_entity = [("siem_case_grouping", "entity")];
+        let fire_all = |alert: &Alert, ip: &'static str, times: std::ops::Range<i64>| {
+            let alert = alert.clone();
+            async move {
+                let mut landed = Vec::new();
+                for i in times {
+                    landed.push(fire_on_ip(&alert, ip, 10 * HOUR + i * HOUR / 2).await);
+                }
+                landed
+            }
+        };
+
+        // Automatic: each scanner moves out at its fifth evaluation, two hours after its first.
+        let scan = siem_alert(&org, "Web scan", "medium", &[]);
+        live(&scan).await;
+        let first = fire_all(&scan, "203.0.113.4", 0..5).await;
+        let (whole, moved) = (first[0].clone(), first[4].clone());
+        let moved_before = fire_all(&scan, "203.0.113.5", 0..5).await[4].clone();
+        let stripped = infra::table::incident_events::edit(&org, &moved_before, |events| {
+            for event in events.iter_mut() {
+                if let IncidentEventType::PromotedFrom {
+                    evaluations,
+                    span_secs,
+                    ..
+                } = &mut event.event_type
+                {
+                    (*evaluations, *span_secs) = (None, None);
+                }
+            }
+            Some(())
+        });
+        stripped.await.unwrap();
+        // One case per address by setting; it comes back after it was closed.
+        let roast = siem_alert(&org, "Kerberoasting", "medium", &per_entity);
+        live(&roast).await;
+        let roasted = fire_on_ip(&roast, "10.9.8.7", 10 * HOUR).await;
+        infra::table::alert_incidents::update_status(&org, &roasted, "resolved")
+            .await
+            .unwrap();
+        let back = fire_on_ip(&roast, "10.9.8.7", 11 * HOUR).await;
+        // A detection set back to one case per detection explains none of its entity cases.
+        let probe = siem_alert(&org, "Ssh probe", "medium", &per_entity);
+        let probed = fire_on_ip(&probe, "10.1.1.1", 10 * HOUR).await;
+        let mut probe = probe;
+        let attrs = probe.context_attributes.as_mut().unwrap();
+        attrs.insert("siem_case_grouping".to_string(), "detection".to_string());
+        live(&probe).await;
+        // Re-imported detections: same title, new id and raw name; the old ids leave the cache.
+        let reimport = |title: &str, attrs: &[(&str, &str)]| {
+            let mut alert = siem_alert(&org, title, "medium", attrs);
+            alert.name = format!("SEC_P3_{}", alert.name);
+            alert
+        };
+        let old_port = siem_alert(&org, "Port scan", "medium", &per_entity);
+        let old_port_case = fire_on_ip(&old_port, "198.51.100.7", 10 * HOUR).await;
+        let port = reimport("Port scan", &per_entity);
+        live(&port).await;
+        let port_case = fire_on_ip(&port, "198.51.100.7", 12 * HOUR).await;
+        let old_brute = siem_alert(&org, "Brute force", "medium", &[]);
+        let old_brute_case = fire_on_ip(&old_brute, "192.0.2.1", 10 * HOUR).await;
+        let brute = reimport("Brute force", &[]);
+        live(&brute).await;
+        let brute_case = fire_on_ip(&brute, "192.0.2.2", 12 * HOUR).await;
+        let old_dns = siem_alert(&org, "Dns tunnel", "medium", &[]);
+        let old_dns_case = fire_on_ip(&old_dns, "192.0.2.3", 10 * HOUR).await;
+        live(&reimport("Dns tunnel", &[])).await;
+        let removed = siem_alert(&org, "Lateral move", "medium", &[]);
+        let removed_case = fire_on_ip(&removed, "192.0.2.4", 10 * HOUR).await;
+        let mut ops = Alert::default();
+        ops.id = Some(Ksuid::new(None, None));
+        ops.org_id = org.clone();
+        ops.name = "checkout_errors".to_string();
+        ops.creates_incident = true;
+        let rows = vec![
+            serde_json::json!({"errors": 5})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ];
+        let ops_incident =
+            correlate_alert_to_incident(&ops, &rows[0], &rows, 2 * HOUR, None, None, None, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome
+                .incident_id()
+                .to_string();
+
+        let titled = |id: &str, title: &str| CaseRef {
+            id: id.to_string(),
+            title: Some(title.to_string()),
+        };
+        let ip = |value: &str| {
+            Some(JoinedEntity {
+                kind: "ip".to_string(),
+                value: value.to_string(),
+            })
+        };
+        let origin = |kind, from_case, entity, counted: Option<(u32, i64)>| {
+            Some(CaseOrigin {
+                kind,
+                from_case,
+                entity,
+                alert_count: counted.map(|c| c.0),
+                span_secs: counted.map(|c| c.1),
+            })
+        };
+        let gone = |replaced, newer: Option<(&String, &str)>| {
+            Some(DetectionGone {
+                replaced,
+                newer_case: newer.map(|(id, title)| NewerCase {
+                    id: id.clone(),
+                    title: Some(title.to_string()),
+                    status: Default::default(),
+                    alert_count: 1,
+                }),
+            })
+        };
+        let table = [
+            (
+                "moved out, with the count and span that moved it",
+                &moved,
+                origin(
+                    MovedOut,
+                    Some(titled(&whole, "Web scan")),
+                    ip("203.0.113.4"),
+                    Some((5, 7200)),
+                ),
+                None,
+                None,
+            ),
+            (
+                "moved out before the count was kept",
+                &moved_before,
+                origin(
+                    MovedOut,
+                    Some(titled(&whole, "Web scan")),
+                    ip("203.0.113.5"),
+                    None,
+                ),
+                None,
+                None,
+            ),
+            (
+                "came back after its case was closed",
+                &back,
+                origin(
+                    CameBack,
+                    Some(titled(&roasted, "Kerberoasting on 10.9.8.7")),
+                    None,
+                    None,
+                ),
+                None,
+                None,
+            ),
+            (
+                "its own case by the detection's setting",
+                &roasted,
+                origin(OwnCaseBySetting, None, ip("10.9.8.7"), None),
+                None,
+                None,
+            ),
+            (
+                "the detection's one case, with moved-out cases",
+                &whole,
+                None,
+                None,
+                None,
+            ),
+            (
+                "its detection set back to one case",
+                &probed,
+                None,
+                None,
+                None,
+            ),
+            (
+                "gone and replaced, newer case on its entity",
+                &old_port_case,
+                None,
+                gone(true, Some((&port_case, "Port scan on 198.51.100.7"))),
+                None,
+            ),
+            (
+                "live successor names its older case",
+                &port_case,
+                origin(OwnCaseBySetting, None, ip("198.51.100.7"), None),
+                None,
+                Some(&old_port_case),
+            ),
+            (
+                "gone and replaced, newer detection case",
+                &old_brute_case,
+                None,
+                gone(true, Some((&brute_case, "Brute force"))),
+                None,
+            ),
+            (
+                "live detection case names its older case",
+                &brute_case,
+                None,
+                None,
+                Some(&old_brute_case),
+            ),
+            (
+                "gone and replaced, no open case",
+                &old_dns_case,
+                None,
+                gone(true, None),
+                None,
+            ),
+            (
+                "gone, nothing replaced it",
+                &removed_case,
+                None,
+                gone(false, None),
+                None,
+            ),
+            ("an ops incident", &ops_incident, None, None, None),
+        ];
+
+        // One list page reads every row's reasons in its batch, as each detail reads its own.
+        let (listed, total) = list_incidents_filtered(&org, None, CaseFilter::All, 100, 0)
+            .await
+            .unwrap();
+        assert_eq!(total as usize, table.len());
+        for (row, id, origin, gone, older) in table {
+            let detail = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+            let detail = detail.await.unwrap().unwrap();
+            let listed = listed.iter().find(|i| i.id == *id).unwrap();
+            for (read, incident) in [("list", listed), ("detail", &detail.incident)] {
+                let got = (&incident.origin, &incident.detection_gone);
+                assert_eq!(got, (&origin, &gone), "{row}: {read}");
+            }
+            let older_case = detail.older_case.as_ref();
+            assert_eq!(older_case.map(|o| &o.id), older, "{row}");
+            if let Some(older) = older_case {
+                let stored = infra::table::alert_incidents::get(&org, &older.id).await;
+                let stored = stored.unwrap().unwrap();
+                let want = (stored.title, stored.first_alert_at, stored.last_alert_at, 1);
+                let got = (
+                    older.title.clone(),
+                    older.first_alert_at,
+                    older.last_alert_at,
+                    older.alert_count,
+                );
+                assert_eq!(got, want, "{row}");
+            }
+            let json = serde_json::to_value(&detail).unwrap();
+            let shown = ["origin", "detection_gone", "older_case"].map(|k| json.get(k).is_some());
+            assert_eq!(
+                shown,
+                [origin.is_some(), gone.is_some(), older.is_some()],
+                "{row}"
+            );
+        }
+    }
+
+    /// The case an Automatic detection's firing on `ip` at `at` lands in.
+    #[cfg(feature = "enterprise")]
+    async fn fire_on_ip(alert: &Alert, ip: &str, at: i64) -> String {
+        let rows = entity_rows("src_ip", &[ip], at);
+        let correlated =
+            correlate_alert_to_incident(alert, &rows[0], &rows, at, None, None, None, None).await;
+        correlated
+            .unwrap()
+            .unwrap()
+            .outcome
+            .incident_id()
+            .to_string()
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn siem_alert(org: &str, title: &str, level: &str, attrs: &[(&str, &str)]) -> Alert {
+        use svix_ksuid::{Ksuid, KsuidLike};
+
         let mut alert = Alert::default();
         alert.id = Some(Ksuid::new(None, None));
-        alert.org_id = org.clone();
-        alert.name = "noisy_scan".to_string();
+        alert.org_id = org.to_string();
+        alert.name = title.to_ascii_lowercase().replace(' ', "_");
         alert.context_attributes = Some(
             [
-                ("siem".to_string(), "true".to_string()),
-                ("sigma_title".to_string(), "Noisy scan".to_string()),
-                ("sigma_level".to_string(), "low".to_string()),
+                ("siem", "true"),
+                ("sigma_title", title),
+                ("sigma_level", level),
             ]
-            .into_iter()
+            .iter()
+            .chain(attrs)
+            .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
         );
-        let rows: Vec<Map<String, Value>> = (0..3)
-            .map(|i| {
-                serde_json::json!({"hostname": format!("host-{i}"), "_timestamp": HOUR})
+        alert
+    }
+
+    /// The firings an incident's graph reads back once its spawned updates stop (at least
+    /// `floor`), and the nodes its stored topology holds.
+    #[cfg(feature = "enterprise")]
+    async fn graph_counts(org: &str, incident_id: &str, floor: u32) -> (u32, usize) {
+        let mut last = None;
+        for _ in 0..200 {
+            let read = get_incident_with_triggers(org, incident_id).await.unwrap();
+            let count = (read.unwrap().incident.topology_context)
+                .map_or(0, |t| t.nodes.iter().map(|n| n.alert_count).sum());
+            if count >= floor && last == Some(count) {
+                break;
+            }
+            last = Some(count);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let stored = infra::table::alert_incidents::get_topology(org, incident_id)
+            .await
+            .unwrap()
+            .map_or(0, |t| t.nodes.len());
+        (last.unwrap_or_default(), stored)
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn entity_rows(field: &str, values: &[&str], at: i64) -> Vec<Map<String, Value>> {
+        values
+            .iter()
+            .map(|v| {
+                serde_json::json!({ field: v, "_timestamp": at })
                     .as_object()
                     .unwrap()
                     .clone()
             })
-            .collect();
+            .collect()
+    }
 
-        correlate_alert_to_incident(&alert, &rows[0], &rows, 2 * HOUR, None, None, None, None)
+    /// Automatic firings roll up into one case per detection whatever their entity; a detection's
+    /// own grouping wins. Each firing counts once in the timeline and on the graph, as ops ones do.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_rolled_up_firing_on_several_entities_opens_one_case() {
+        use config::meta::alerts::incidents::IncidentEventType;
+        use infra::table::alert_incidents::CaseFilter;
+        use sea_orm::ConnectionTrait;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let external = ["198.51.100.47", "198.51.100.77"];
+        let hosts = ["host-0", "host-1", "host-2"];
+        let by_entity: &[(&str, &str)] = &[("siem_case_grouping", "entity")];
+        // Each new entity's note lands between the links of one firing.
+        let noted: &[(&str, &str)] = &[("siem_notify_new_entities", "hourly")];
+        let mut a_case = None;
+        // (level, None for an ops alert; entity field, values, detection attributes, incidents)
+        for (level, field, values, attrs, opened) in [
+            (Some("low"), "hostname", &hosts[..], noted, 1),
+            (Some("low"), "hostname", &hosts[..], &[][..], 1),
+            (Some("high"), "src_ip", &external[..], &[][..], 1),
+            (Some("high"), "hostname", &hosts[..], &[][..], 1),
+            (Some("high"), "src_ip", &external[..], by_entity, 2),
+            (None, "hostname", &["host-0"][..], &[][..], 1),
+            (None, "hostname", &hosts[..], &[][..], 1),
+        ] {
+            let org = format!("case_rollup_{}", config::ider::ksuid());
+            let mut alert = siem_alert(&org, "Noisy scan", level.unwrap_or("low"), attrs);
+            if level.is_none() {
+                alert.context_attributes = None;
+            }
+            for firings in 1..=2 {
+                let at = (1 + firings) * HOUR;
+                let rows = entity_rows(field, values, at - HOUR);
+                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
+                    .await
+                    .unwrap();
+
+                let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::All, 100, 0)
+                    .await
+                    .unwrap();
+                assert_eq!(total, opened, "{level:?} {field} {attrs:?}: {cases:?}");
+                for case in &cases {
+                    let events = infra::table::incident_events::get(&org, &case.id)
+                        .await
+                        .unwrap();
+                    let counts: Vec<u32> = (events.iter())
+                        .filter_map(|e| match e.event_type {
+                            IncidentEventType::Alert { count, .. } => Some(count),
+                            _ => None,
+                        })
+                        .collect();
+                    let (on_graph, stored) = graph_counts(&org, &case.id, firings as u32).await;
+                    // Entities joining between a firing's links must not split it into more events.
+                    assert_eq!(
+                        (
+                            case.alert_count,
+                            counts.iter().sum::<u32>(),
+                            counts.len(),
+                            on_graph,
+                            stored
+                        ),
+                        (
+                            firings as i32,
+                            firings as u32,
+                            counts.len().min(firings as usize),
+                            firings as u32,
+                            usize::from(level.is_none())
+                        ),
+                        "{level:?} {field} {attrs:?} firing {firings}: {events:?}"
+                    );
+                    if level.is_some() {
+                        a_case = Some((org.clone(), case.id.clone()));
+                    }
+                }
+            }
+        }
+        // With its links unreadable a case's read fails, while a committed write still answers,
+        // without nodes rather than with a stale stored graph.
+        let (org, id) = a_case.unwrap();
+        let linked = infra::table::alert_incidents::get_incident_alerts(&id)
             .await
             .unwrap();
-
-        let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+        let mut stale = IncidentTopology::default();
+        stale.nodes.push(AlertNode {
+            alert_id: linked[0].alert_id.clone(),
+            alert_name: linked[0].alert_name.clone(),
+            service_name: UNKNOWN_SERVICE.to_string(),
+            alert_count: 99,
+            first_fired_at: 0,
+            last_fired_at: 0,
+            display_name: None,
+        });
+        infra::table::alert_incidents::update_topology(&org, &id, &stale)
             .await
             .unwrap();
-        assert_eq!(total, 1, "{cases:?}");
-        assert_eq!(cases[0].alert_count, 1);
+        let model = infra::table::alert_incidents::get(&org, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        let conn = infra::db::get_orm_client_rw().await;
+        let rename = |from, to| format!("ALTER TABLE {from} RENAME TO {to}");
+        conn.execute_unprepared(&rename("alert_incident_alerts", "links_away"))
+            .await
+            .unwrap();
+        let read = model_to_incident(model).await;
+        let written = update_title(&org, &id, "renamed", "analyst").await;
+        conn.execute_unprepared(&rename("links_away", "alert_incident_alerts"))
+            .await
+            .unwrap();
+        assert!(read.is_err(), "{read:?}");
+        let nodes = written.unwrap().topology_context.map(|t| t.nodes.len());
+        assert_eq!(nodes, Some(0));
     }
 
     /// A backfill firing with old and current rows on one host files each into its own case.

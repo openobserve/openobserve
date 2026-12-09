@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { config, flushPromises, mount } from "@vue/test-utils";
+import { config, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 
@@ -21,6 +21,7 @@ import { fakeAssistant, fakeRouter, fakeVuex } from "../__tests__/fakeAssistant"
 import AssistantSidebarHost from "./AssistantSidebarHost.vue";
 import { closeLockedPanel, openLockedPanel, tearOffRequest, useLockedPanel } from "./shellHelpers";
 import { movedToTab } from "@/composables/assistant/pure";
+import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import {
   followedRcaRun,
   stopFollowingRca,
@@ -82,6 +83,26 @@ vi.mock("@/composables/assistant", async (importOriginal) => {
     }),
   };
 });
+// The thread has its own spec; its real view pulls in the whole RCA analysis, too slow to load here.
+// `__esModule` lets defineAsyncComponent take `default` from the mocked module.
+vi.mock("@/components/ai-assistant/rca/AssistantRcaThread.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      name: "AssistantRcaThread",
+      props: { org: String, incidentId: String, runId: String },
+      emits: ["close", "reanalyze"],
+      setup(_, { emit }) {
+        const close = () => emit("close");
+        return () =>
+          h("div", { "data-test": "assistant-rca-thread" }, [
+            h("button", { "data-test": "assistant-rca-thread-close", onClick: close }),
+          ]);
+      },
+    }),
+  };
+});
 vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: track,
@@ -132,6 +153,10 @@ afterEach(() => {
   track.mockClear();
   document.documentElement.style.removeProperty("--o-assistant-inset-end");
 });
+
+// Hosts left mounted share the followed run and all re-render on every later follow.
+// Registered after the cleanup above, so it runs before it clears the body.
+enableAutoUnmount(afterEach);
 
 describe("AssistantSidebarHost", () => {
   it("gives the blocked deep-link gate and its Ask an admin request the assistant roles (`90` §2.2)", async () => {
@@ -275,6 +300,98 @@ describe("AssistantSidebarHost", () => {
     await router.push("/?thread=");
     await flushPromises();
     expect(column()!.style.display).toBe("none");
+  });
+
+  describe("beside Home's Ask box (#9)", () => {
+    let stopListening: (() => void) | null = null;
+    const askFocus = vi.fn();
+    const homeAsk = () => (stopListening = onOverviewFocusRequest(askFocus));
+
+    afterEach(() => {
+      stopListening?.();
+      stopListening = null;
+      askFocus.mockClear();
+    });
+
+    it("gives way to Home's Ask box when its chat is a new one, and hands it focus", async () => {
+      homeAsk();
+      const { open, store, router } = await setup();
+      open();
+      await flushPromises();
+      expect(column()!.style.display).not.toBe("none");
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("hidden");
+      expect(column()!.style.display).toBe("none");
+      expect(askFocus).toHaveBeenCalled();
+      expect(document.activeElement?.getAttribute("data-test")).not.toBe("door");
+    });
+
+    it("keeps a side panel that shows a followed run beside Home's Ask box", async () => {
+      homeAsk();
+      const { store, router } = await setup();
+      useRcaFollowOutside().follow({ org: "default", incidentId: "inc-482", runId: "run-1" });
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      expect(followedRcaRun().value).not.toBeNull();
+      expect(askFocus).not.toHaveBeenCalled();
+    });
+
+    it("keeps a side panel that holds a conversation beside Home's Ask box", async () => {
+      homeAsk();
+      const { open, store, router } = await setup();
+      open();
+      const sid = store.state.shell.activeSid!;
+      store.state.sessions[sid].messages.push({ role: "user", content: "hi" } as never);
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      expect(column()!.style.display).not.toBe("none");
+    });
+
+    it("gives way on arriving when the chat holds only the page's own chip", async () => {
+      homeAsk();
+      const { open, store, router } = await setup();
+      open();
+      const sid = store.state.shell.activeSid!;
+      const page = { id: "page", kind: "stream", label: "Stream · logs", provenance: "page" };
+      store.state.sessions[sid].composer.chips.push(page as never);
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("hidden");
+    });
+
+    it("decides on arriving only: emptying the draft or New chat on Home keeps the panel", async () => {
+      homeAsk();
+      const { open, store, router } = await setup();
+      open();
+      const sid = store.state.shell.activeSid!;
+      store.setDraft(sid, { text: "half a question" });
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      store.setDraft(sid, { text: "" });
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      store.startNewChat({
+        origin: { entryKind: "thread_new", objectKind: "none", container: "sidebar" },
+      });
+      await flushPromises();
+      expect(store.state.shell.activeSid).not.toBe(sid);
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      expect(askFocus).not.toHaveBeenCalled();
+    });
+
+    it("keeps a new chat's side panel on Home while no Ask box is on screen", async () => {
+      const { open, store, router } = await setup();
+      open();
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+    });
   });
 
   it("says the chat opened in a new tab, not that the panel closed, when Full page took it", async () => {

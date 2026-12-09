@@ -226,6 +226,7 @@ fn run_end_record(run: &autoresolve_runs::Model, summary: &str, no_longer_needed
         "trigger_kind": run.trigger_kind,
         "requester": run.requester,
         "approved_by": run.approved_by,
+        "declined_by": run.declined_by,
         "approval_channel": run.approval_channel,
         "outcome_verdict": run.outcome_verdict,
         "prior_verdict": run.prior_verdict,
@@ -375,7 +376,6 @@ mod tests {
             consumed_at_us: None,
             finished_at_us: None,
             created_at_us: 0,
-            sent_values: None,
         }
     }
 
@@ -616,5 +616,31 @@ mod tests {
         }
         let ended = no_fix("no_change", Some(plan(json!([]), refused)).as_deref());
         assert_eq!(ended, NoFix::PlansRefused);
+    }
+
+    #[tokio::test]
+    async fn the_run_end_record_names_who_declined() {
+        use infra::table::autoresolve_runs::{RunPatch, get_with, insert_with, set_state_with};
+
+        use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+        let db = memory_db().await;
+        insert_with(&db, new_run("r1")).await.unwrap();
+        let patch = RunPatch {
+            declined_by: Some("ada@example.com".into()),
+            updated_at_us: 9,
+            ..Default::default()
+        };
+        let from = [RunState::Investigating];
+        set_state_with(&db, ORG, "r1", &from, RunState::Declined, patch)
+            .await
+            .unwrap();
+        let run = get_with(&db, ORG, "r1").await.unwrap().unwrap();
+        let record = run_end_record(&run, "", false);
+        assert_eq!(record["declined_by"], "ada@example.com");
+        let open = autoresolve_runs::Model {
+            declined_by: None,
+            ..run
+        };
+        assert_eq!(run_end_record(&open, "", false)["declined_by"], Value::Null);
     }
 }

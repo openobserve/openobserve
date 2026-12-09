@@ -202,31 +202,6 @@ pub async fn set_job_finish(job_id: &str, trace_id: &str, path: &str) -> Result<
     Ok(())
 }
 
-pub async fn set_partition_num(job_id: &str, partition_num: i64) -> Result<(), errors::Error> {
-    let operator = SetOperator {
-        filter: vec![Filter::new(
-            MetaColumn::Id,
-            OperatorType::Equal,
-            Value::string(job_id),
-        )],
-        update: vec![(MetaColumn::PartitionNum, Value::i64(partition_num))],
-    };
-
-    infra::table::search_job::search_jobs::set(operator.clone()).await?;
-
-    // super cluster, set the job's status
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        super_cluster::queue::search_job_operator(JobOperator::Set(operator))
-            .await
-            .map_err(|e| {
-                errors::Error::Message(format!("super cluster search job set error: {e}"))
-            })?;
-    }
-
-    Ok(())
-}
-
 pub async fn set_job_deleted(job_id: &str) -> Result<bool, errors::Error> {
     let operator = SetOperator {
         filter: vec![Filter::new(
@@ -282,7 +257,7 @@ pub async fn update_running_job(job_id: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
-/// Hands a running job back to the queue; its finished partitions stay for the next claim.
+/// Hands a running job back to the queue; the next claim reruns it from the start.
 pub async fn set_job_pending(job_id: &str) -> Result<(), errors::Error> {
     let operator = SetOperator {
         filter: vec![
@@ -405,6 +380,13 @@ pub async fn retry_search_job(job_id: &str) -> Result<(), errors::Error> {
 
 pub async fn get(job_id: &str, org_id: &str) -> Result<Model, errors::Error> {
     infra::table::search_job::search_jobs::get(job_id, org_id).await
+}
+
+pub async fn get_run_state(
+    job_id: &str,
+    org_id: &str,
+) -> Result<Option<(i64, String)>, errors::Error> {
+    infra::table::search_job::search_jobs::get_run_state(job_id, org_id).await
 }
 
 pub async fn list_status_by_org_id(org_id: &str) -> Result<Vec<Model>, errors::Error> {

@@ -568,6 +568,8 @@ export const BADGE_GROUPS = {
       waiting: { variant: "warning-soft", labelKey: "components.badge.queryStatus.waiting" },
       completed: { variant: "success-soft", labelKey: "components.badge.queryStatus.completed" },
       finished: { variant: "success-soft", labelKey: "components.badge.queryStatus.finished" },
+      // The list never says why a query left it, so this outcome stays neutral.
+      ended: { variant: "default-soft", labelKey: "components.badge.queryStatus.ended" },
       failed: { variant: "error-soft", labelKey: "components.badge.queryStatus.failed" },
       // Both spellings are in the wild; each keeps the exact word it renders today.
       cancelled: { variant: "default-soft", labelKey: "components.badge.queryStatus.cancelled" },
@@ -2306,18 +2308,6 @@ export const BADGE_GROUPS = {
       tools: { variant: "default-outline" },
       attachments: { variant: "default-outline" },
       outofdate: { variant: "default-outline" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-
-  // O2 Assistant claim chips: the number is the caller's `label`; muted when the step is not in view.
-  assistantClaim: {
-    mode: "plain",
-    shape: "rounded",
-    size: "xs",
-    values: {
-      available: { variant: "primary-soft", class: "text-assistant-link! font-medium" },
-      muted: { variant: "default-soft", class: "text-text-muted! ring-0!" },
     },
     fallback: { variant: "default-soft" },
   },

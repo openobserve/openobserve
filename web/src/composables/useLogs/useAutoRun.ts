@@ -148,6 +148,8 @@ export interface PanelRecord {
   configSignature: string;
   generation: number;
   complete: boolean;
+  /** The search scope the chart ran with. */
+  signature?: LogsSignature;
 }
 
 export interface AutoRunBlocked {
@@ -581,6 +583,7 @@ export function createAutoRun(deps: AutoRunDeps) {
   let invalidation: string | null = null;
   let hitsTraceId: string | null = null;
   const pausePredicates = new Set<() => boolean>();
+  const dropPausePredicates = new Set<() => boolean>();
   const refreshTickListeners = new Set<(paused: boolean) => void>();
   const executedListeners = new Set<(event: ExecutedRecordedEvent) => void>();
 
@@ -1409,6 +1412,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       configSignature,
       generation: gen.id,
       complete: true,
+      signature: cloneJson(gen.signature),
     };
     setOutcome(gen.surface, "complete");
     emitExecuted({
@@ -1429,7 +1433,21 @@ export function createAutoRun(deps: AutoRunDeps) {
       configSignature,
       generation: executed.generation,
       complete: true,
+      signature: cloneJson(executed.signature),
     };
+    return true;
+  }
+
+  // A chart redrawn outside a run, such as a chart-type switch, keeps the completed run it redrew.
+  function recordPanelRedraw(
+    surface: "visualize" | "build",
+    configSignature: string,
+    redrewRun: (ran: LogsSignature) => boolean,
+  ): boolean {
+    const panel = meta.executedPanel;
+    if (!panel || panel.surface !== surface || !panel.complete || !panel.signature) return false;
+    if (!redrewRun(panel.signature)) return false;
+    meta.executedPanel = { ...panel, configSignature };
     return true;
   }
 
@@ -1472,9 +1490,13 @@ export function createAutoRun(deps: AutoRunDeps) {
     deps.onResetScope?.();
   }
 
-  function registerRefreshPause(predicate: () => boolean): () => void {
-    pausePredicates.add(predicate);
-    return () => pausePredicates.delete(predicate);
+  function registerRefreshPause(
+    predicate: () => boolean,
+    options: { replay?: boolean } = {},
+  ): () => void {
+    const set = options.replay === false ? dropPausePredicates : pausePredicates;
+    set.add(predicate);
+    return () => set.delete(predicate);
   }
 
   function onRefreshTick(listener: (paused: boolean) => void): () => void {
@@ -1487,8 +1509,8 @@ export function createAutoRun(deps: AutoRunDeps) {
     return () => executedListeners.delete(listener);
   }
 
-  function isRefreshPaused(): boolean {
-    return [...pausePredicates].some((predicate) => {
+  function anyPaused(predicates: Set<() => boolean>): boolean {
+    return [...predicates].some((predicate) => {
       try {
         return predicate();
       } catch (error) {
@@ -1498,14 +1520,24 @@ export function createAutoRun(deps: AutoRunDeps) {
     });
   }
 
+  function isRefreshPaused(): boolean {
+    return anyPaused(pausePredicates) || anyPaused(dropPausePredicates);
+  }
+
   function tick(): RequestRunResult | "paused" {
-    const paused = isRefreshPaused();
+    const replayable = anyPaused(pausePredicates);
+    const paused = replayable || anyPaused(dropPausePredicates);
     refreshTickListeners.forEach((listener) => listener(paused));
     if (paused) {
-      missedTick = true;
+      // A tick held only by a non-replaying pause is dropped; the next interval refreshes instead.
+      if (replayable) missedTick = true;
       return "paused";
     }
     return requestRun("refresh");
+  }
+
+  function dropMissedTick(): void {
+    missedTick = false;
   }
 
   function checkRefreshResume(): boolean {
@@ -1561,6 +1593,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     recordPanelDispatch,
     recordPanelComplete,
     recordReusedPanel,
+    recordPanelRedraw,
     recordPanelFailure,
     invalidateExecuted,
     clearSearchAroundInvalidation,
@@ -1571,6 +1604,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     isRefreshPaused,
     tick,
     checkRefreshResume,
+    dropMissedTick,
     onRefreshIntervalChanged,
     userCancelCount: () => userCancels,
     hasMissedTick: () => missedTick,

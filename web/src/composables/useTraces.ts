@@ -32,6 +32,7 @@ import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { isLeavingRoute } from "@/utils/pendingNavigation";
 import { copyAnomalyLinkParams } from "@/utils/alerts/anomalyLinkParams";
+import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 import {
   DEFAULT_TRACE_SEARCH_MODE,
   type MetricsRangeFilter,
@@ -200,6 +201,8 @@ const defaultObject = {
     errorMsg: "",
     errorCode: 0,
     errorDetail: "",
+    // A 200 answer's function_error for the last settled run, shown as the Logs warning banner.
+    functionError: "",
     // Server-error highlight ranges forwarded to the query editor (mirrors Logs).
     sqlSyntaxErrorRanges: [] as Array<{
       startLine: number;
@@ -338,6 +341,7 @@ const useTraces = () => {
     // delete searchObj.data;
     searchObj.data.errorMsg = "";
     searchObj.data.errorDetail = "";
+    searchObj.data.functionError = "";
     searchObj.data.sqlSyntaxErrorRanges = [];
     searchObj.data.stream.streamLists = [];
     searchObj.data.stream.selectedStream = { label: "", value: "" };
@@ -445,8 +449,22 @@ const useTraces = () => {
 
     Object.assign(query, listUrlState());
     copyAnomalyLinkParams(router.currentRoute.value.query, query);
+    if (getShareLink) Object.assign(query, drillDownLinkState());
 
     return query;
+  }
+
+  // Drill down keeps its state only in the traces route's drilldown* keys, so a link must carry them to reopen it.
+  function drillDownLinkState(): Record<string, string> {
+    const route = router.currentRoute.value;
+    if (route.name !== "traces" || route.query.drilldown !== "true" || searchObj.meta.sqlMode)
+      return {};
+    const state: Record<string, string> = {};
+    for (const key of TRACES_DRILLDOWN_URL_KEYS) {
+      const value = route.query[key];
+      if (typeof value === "string") state[key] = value;
+    }
+    return state;
   }
 
   // A non-empty SQL query outside the Traces view is worth reopening in SQL mode; graph and catalog keep it for Spans.

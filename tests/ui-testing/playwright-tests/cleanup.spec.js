@@ -114,11 +114,15 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_16987_viz_/,
         /^e2e_16987_rerun_/,
         /^e2e_16987dd_/,
+        /^e2e_17061_/,
         /^e2e_17219_/,
         /^e2e_offset_/,
       ],
       ['default'],
     );
+
+    // logsAnalyzeDimensions.spec.js seeds a per-run log stream for the Recent preset and never deletes it.
+    await pm.apiCleanup.cleanupStreams([/^e2e_drilldown_recent_/], ['default']);
 
     // dashboard-chart-point-explorer.spec.js seeds a per-run logs, traces and metrics stream; safety net should its afterAll not run.
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_logs_/], ['default']);

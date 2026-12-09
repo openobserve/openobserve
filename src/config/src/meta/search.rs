@@ -252,6 +252,10 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -282,6 +286,7 @@ impl Default for Query {
             query_fn: None,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -294,17 +299,7 @@ impl Request {
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {
             RequestEncoding::Base64 => {
-                let decoded = base64::decode_url(&self.query.sql)?;
-                self.query.sql =
-                    match crate::utils::query_select_utils::replace_o2_custom_patterns(&decoded) {
-                        Ok(sql) => sql,
-                        Err(e) => {
-                            log::error!(
-                                "Error replacing o2 custom patterns , returning original sql: {e}"
-                            );
-                            decoded
-                        }
-                    };
+                self.query.sql = base64::decode_url(&self.query.sql)?;
             }
             RequestEncoding::Empty => {}
         }
@@ -1103,6 +1098,9 @@ pub enum SearchEventType {
     Insights,
     #[serde(rename = "public_dashboard")]
     PublicDashboard,
+    /// Set only by the Telemetry Advisor's server side; readers of query history leave it out.
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl<'de> Deserialize<'de> for SearchEventType {
@@ -1148,6 +1146,7 @@ impl std::fmt::Display for SearchEventType {
             Self::Download => write!(f, "download"),
             Self::Insights => write!(f, "insights"),
             Self::PublicDashboard => write!(f, "public_dashboard"),
+            Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
         }
     }
 }
@@ -1168,8 +1167,9 @@ impl std::str::FromStr for SearchEventType {
             "download" => Ok(Self::Download),
             "insights" => Ok(Self::Insights),
             "public_dashboard" | "publicdashboard" => Ok(Self::PublicDashboard),
+            "telemetry_advisor" | "telemetryadvisor" => Ok(Self::TelemetryAdvisor),
             _ => Err(format!(
-                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`"
+                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`, `telemetry_advisor`"
             )),
         }
     }
@@ -1180,7 +1180,11 @@ impl SearchEventType {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::Alerts | Self::Reports | Self::DerivedStream | Self::SearchJob
+            Self::Alerts
+                | Self::Reports
+                | Self::DerivedStream
+                | Self::SearchJob
+                | Self::TelemetryAdvisor
         )
     }
 }
@@ -1447,16 +1451,9 @@ impl MultiStreamRequest {
                     .as_ref()
                     .and_then(|v| base64::decode_url(v).ok())
             };
-            let sql = if let Ok(sql) =
-                crate::utils::query_select_utils::replace_o2_custom_patterns(&query.sql)
-            {
-                sql
-            } else {
-                query.sql.clone()
-            };
             res.push(Request {
                 query: Query {
-                    sql,
+                    sql: query.sql.clone(),
                     from: self.from,
                     size: self.size,
                     start_time: query.start_time.unwrap_or(self.start_time),
@@ -1917,18 +1914,6 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        suggestions: Option<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        trace_id: Option<String>,
-        /// The application error code; `code` is the HTTP status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error_code: Option<u16>,
-    },
-    PatternExtractionResult {
-        patterns: json::Value,
     },
     Done,
     Cancelled,
@@ -1955,16 +1940,12 @@ impl Iterator for StreamResponseChunks {
 }
 
 impl StreamResponses {
-    /// An `error` event with no hint, suggestions or trace id.
+    /// Construct a stream `error` event.
     pub fn error(code: u16, message: String, error_detail: Option<String>) -> Self {
         StreamResponses::Error {
             code,
             message,
             error_detail,
-            hint: None,
-            suggestions: None,
-            trace_id: None,
-            error_code: None,
         }
     }
 
@@ -2126,17 +2107,6 @@ impl StreamResponses {
             StreamResponses::Error { .. } => {
                 let data = serde_json::to_string(self).unwrap_or_default();
                 let bytes = format_event("error", &data);
-                StreamResponseChunks {
-                    chunks_iter: None,
-                    single_chunk: Some(Ok(bytes)),
-                }
-            }
-            StreamResponses::PatternExtractionResult { patterns } => {
-                let data = serde_json::to_string(patterns).unwrap_or_else(|_| {
-                    log::error!("Failed to serialize pattern extraction result: {patterns:?}");
-                    String::new()
-                });
-                let bytes = format_event("pattern_extraction_result", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
                     single_chunk: Some(Ok(bytes)),
@@ -3461,6 +3431,19 @@ mod tests {
                 "range_key": "r3600",
                 "panel_id": "p1"
             })
+        );
+    }
+
+    #[test]
+    fn telemetry_advisor_search_type_is_background_and_named_on_the_wire() {
+        let t = SearchEventType::TelemetryAdvisor;
+        assert!(t.is_background());
+        assert_eq!(t.to_string(), "telemetry_advisor");
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#""telemetry_advisor""#);
+        assert_eq!("telemetry_advisor".parse::<SearchEventType>().unwrap(), t);
+        assert_eq!(
+            serde_json::from_str::<SearchEventType>(r#""telemetry_advisor""#).unwrap(),
+            t
         );
     }
 

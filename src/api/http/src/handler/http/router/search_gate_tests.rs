@@ -267,11 +267,10 @@ const OPERATIONAL_READS: [&str; 24] = [
 ];
 
 /// Background functions that run a search, each with the one `src/api` dir allowed to call it.
-const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
+const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
     ("evaluate_scheduled(", None),
     ("run_alert_count_query(", None),
     ("fetch_series(", None),
-    ("partitioned_search::", None),
     ("slo::job::", None),
     ("slo::reconcile::", None),
     ("search_slices_page(", None),
@@ -283,14 +282,14 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
     ),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
 const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition|search_partition_multi)(?:\s+as\s+(\w+))?\b[^;]*;";
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -305,7 +304,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
-    ("api/management/src/request/service_streams/has_data.rs", "exists", Caller::InHandler),
+    ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
     ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
@@ -346,8 +345,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("core/src/alerts/scheduler/query_optimization_recommendation.rs", "search", Caller::Background("query recommendation analysis")),
     ("core/src/anomaly_detection.rs", "execute_anomaly_query", Caller::Background("anomaly detection runs")),
     ("core/src/anomaly_detection/explore_state.rs", "search_hits", Caller::Exempt("the detector's own scored points for its explore state; its route stays open")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "plan", Caller::Background("anomaly detection runs")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "search", Caller::Background("anomaly detection runs")),
     ("core/src/autoobserve/ports.rs", "promql", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search_streamed", Caller::Background("AutoObserve engine runs")),
@@ -360,7 +357,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("core/src/public_dashboards/mod.rs", "promql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
     ("core/src/public_dashboards/mod.rs", "publish_estimate", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
     ("core/src/public_dashboards/mod.rs", "sql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
-    ("core/src/self_reporting/search.rs", "get_usage", Caller::Exempt("licence usage from the meta org")),
+    ("core/src/self_reporting/search.rs", "get_usage_as", Caller::Exempt("the meta org usage stream: licence usage and Telemetry Advisor query history")),
     ("core/src/service_identity/signals/metrics.rs", "range", Caller::Helper("version compare arms and RUM vitals; service_versions::compare is in the gated group, deploy detection and verdict ticks call it in the background")),
     ("core/src/service_identity/signals/processor.rs", "query", Caller::Background("service version deploy detection and verdict ticks")),
     ("core/src/service_identity/signals/record_services.rs", "search", Caller::InHandler),
@@ -368,6 +365,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("core/src/slo/job.rs", "prom_search", Caller::Background("SLO job")),
     ("core/src/slo/job.rs", "search", Caller::Background("SLO job")),
     ("core/src/slo/reconcile.rs", "search_slices_page", Caller::Background("SLO reconcile")),
+    ("core/src/telemetry_advisor/mod.rs", "read_rows", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_aggregate", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_failures", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "get_agent_signals", Caller::Routed("traces::get_agent_signals")),

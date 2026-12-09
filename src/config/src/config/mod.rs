@@ -200,7 +200,14 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: add autoresolve_runs.declined_by.
+// 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
+// 191: move the system templates from the default org to _meta.
+// 192: create the Telemetry Advisor tables.
+// 193: drop the old secret store tables and columns incl. organizations.org_incarnation;
+// rename `credential_values` back to `llm_secrets`.
+// 194: create org_secrets and org_secret_backends, the secret store tables.
+pub const DB_SCHEMA_VERSION: u64 = 194;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -545,11 +552,6 @@ pub const LEGACY_EXT_AUTH_SALT: &str = "openobserve";
 
 pub fn get_config() -> Arc<Config> {
     CONFIG.load().clone()
-}
-
-pub fn secret_store_auth_modes() -> Vec<crate::meta::secret_store::external::AuthMode> {
-    parse_secret_store_auth_modes(&get_config().common.secret_store_auth_modes)
-        .expect("secret store auth modes validated at config load")
 }
 
 pub fn refresh_config() -> Result<(), anyhow::Error> {
@@ -1207,6 +1209,7 @@ pub struct Config {
     pub db_monitoring: DatabaseMonitoring,
     pub service_versions: ServiceVersions,
     pub self_profiles: SelfProfiles,
+    pub ai_chat_sharing: AiChatSharing,
     pub public_ai_chat: PublicAiChat,
     pub status_page_domain: StatusPageDomain,
 }
@@ -1358,13 +1361,24 @@ impl std::fmt::Debug for StatusPageDomain {
     }
 }
 
+/// Sharing of AI chats, in the org and through public links.
+#[derive(Debug, Serialize, EnvConfig, Default)]
+pub struct AiChatSharing {
+    #[env_config(
+        name = "ZO_AI_CHAT_SHARING_ENABLED",
+        default = false,
+        help = "Allow AI chats to be shared, both with members of the org and through public links. Off by default. Chat history must also be on; public links also need ZO_PUBLIC_AI_CHAT_ENABLED."
+    )]
+    pub enabled: bool,
+}
+
 /// Unauthenticated read-only links to shared AI chats.
 #[derive(Debug, Serialize, EnvConfig, Default)]
 pub struct PublicAiChat {
     #[env_config(
         name = "ZO_PUBLIC_AI_CHAT_ENABLED",
         default = false,
-        help = "Allow AI chats to be shared through public links. Off by default; the public route only exists when this is true."
+        help = "Allow AI chats to be shared through public links. Off by default; needs ZO_AI_CHAT_SHARING_ENABLED too, and the public route only exists when both are true."
     )]
     pub enabled: bool,
     #[env_config(
@@ -2048,7 +2062,11 @@ pub struct Http {
     pub addr: String,
     #[env_config(name = "ZO_HTTP_IPV6_ENABLED", default = false)]
     pub ipv6_enabled: bool,
-    #[env_config(name = "ZO_HTTP_TLS_SKIP_VERIFY", default = false)]
+    #[env_config(
+        name = "ZO_HTTP_TLS_SKIP_VERIFY",
+        default = false,
+        help = "If true, internal HTTP clients (such as the node heartbeat) skip certificate verification when calling other nodes. Set on all nodes."
+    )]
     pub tls_skip_verify: bool,
     #[env_config(name = "ZO_HTTP_TLS_ENABLED", default = false)]
     pub tls_enabled: bool,
@@ -2056,6 +2074,12 @@ pub struct Http {
     pub tls_cert_path: String,
     #[env_config(name = "ZO_HTTP_TLS_KEY_PATH", default = "")]
     pub tls_key_path: String,
+    #[env_config(
+        name = "ZO_HTTP_TLS_CERT_DOMAIN",
+        default = "",
+        help = "Optional name internal HTTP clients verify peer certificates against instead of the peer address. Leave empty to verify the address. Applies only when ZO_HTTP_TLS_ENABLED is true."
+    )]
+    pub tls_cert_domain: String,
     #[env_config(
         name = "ZO_HTTP_TLS_ROOT_CERTIFICATES",
         parse,
@@ -2081,9 +2105,24 @@ pub struct Http {
                 CloudFrontViewerAddress (AWS CloudFront), ConnectInfo (TCP peer). Default \
                 covers the common k8s ingresses. Only list sources whose proxy is actually \
                 in front of this server; clients can spoof any header the server trusts \
-                without an upstream to terminate it."
+                without an upstream to terminate it. Headers count only on connections from \
+                ZO_HTTP_TRUSTED_PROXIES."
     )]
     pub real_ip_source: String,
+    #[env_config(
+        name = "ZO_HTTP_TRUSTED_PROXIES",
+        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7",
+        help = "Comma-separated addresses or CIDRs of the proxies in front of this server. The \
+                ZO_HTTP_REAL_IP_SOURCE headers count only on connections from these peers, and \
+                RightmostXForwardedFor skips their hops; any other peer is itself the client. \
+                Default: loopback and private ranges. Add the ranges of proxies or CDNs on \
+                public addresses, and keep the cluster ranges, since nodes forward requests to \
+                each other. A client whose own address is in this list can set \
+                X-Forwarded-For, so where clients share private networks (VPN, on-prem) narrow \
+                it to the proxy and pod ranges, and add CGNAT (100.64.0.0/10) only when proxies \
+                or pods sit in it. 0.0.0.0/0,::/0 trusts every peer."
+    )]
+    pub trusted_proxies: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2340,60 +2379,6 @@ pub struct Common {
         help = "Queue backend: nats or memory. Unset resolves to memory in local mode and nats in cluster mode."
     )]
     pub queue_store: String,
-    #[env_config(
-        name = "O2_SECRET_STORE_REFS_ENABLED",
-        default = false,
-        help = "Enable secret store references."
-    )]
-    pub secret_store_refs_enabled: bool,
-    #[env_config(
-        name = "O2_SECRET_STORE_IGNORE_RELEASE_FLOOR",
-        default = false,
-        help = "Testing only: treats every node as meeting the store release floor so non-release builds can latch. Never set in production. Must be set on every node."
-    )]
-    pub secret_store_ignore_release_floor: bool,
-    #[env_config(
-        name = "O2_SECRET_STORE_RECOVERY_DAYS",
-        default = 30,
-        help = "Number of days a deleted secret remains recoverable (1 to 90)."
-    )]
-    pub secret_store_recovery_days: i64,
-    #[env_config(
-        name = "O2_SECRET_STORE_REGION",
-        default = "",
-        help = "Region for secret store identities (1 to 24 lowercase letters, digits, or hyphens)."
-    )]
-    pub secret_store_region: String,
-    #[env_config(
-        name = "O2_SECRET_STORE_AUTH_MODES",
-        default = "static",
-        help = "Authentication modes allowed for external secret backends: static only. mapped and region_issuer are not available in this release."
-    )]
-    pub secret_store_auth_modes: String,
-    #[env_config(
-        name = "O2_SECRET_BACKEND_PRIVATE_CIDRS",
-        default = "",
-        help = "Comma-separated IPv4 or IPv6 CIDRs allowed for private secret backend connections."
-    )]
-    pub secret_backend_private_cidrs: String,
-    #[env_config(
-        name = "O2_SECRET_BACKEND_CLUSTER_CIDRS",
-        default = "",
-        help = "Comma-separated IPv4 or IPv6 CIDRs of this cluster's pod and service networks; secret backend connections to them are always refused."
-    )]
-    pub secret_backend_cluster_cidrs: String,
-    #[env_config(
-        name = "O2_CIPHER_MIGRATE_WRAPS",
-        default = false,
-        help = "Migrate legacy cipher key wraps to o2w2 at startup when a master key is configured."
-    )]
-    pub cipher_migrate_wraps: bool,
-    #[env_config(
-        name = "O2_CIPHER_WRAP_FLOOR",
-        default = "",
-        help = "Set to o2w2 to write row-bound wraps and require them for system keys when a master key is configured."
-    )]
-    pub cipher_wrap_floor: String,
     #[env_config(name = "ZO_META_STORE", default = "")]
     pub meta_store: String,
     #[env_config(name = "ZO_META_POSTGRES_DSN", default = "")]
@@ -2610,6 +2595,12 @@ pub struct Common {
         help = "Enable dedicated runtime with CPU binding for WAL writer threads"
     )]
     pub wal_dedicated_runtime_enabled: bool,
+    #[env_config(
+        name = "ZO_TLS_POST_QUANTUM_ENABLED",
+        default = true,
+        help = "Offer hybrid post-quantum key exchange in TLS; false keeps classical groups only. Takes effect on restart only."
+    )]
+    pub tls_post_quantum_enabled: bool,
     #[env_config(name = "ZO_TRACING_ENABLED", default = false)]
     pub tracing_enabled: bool,
     #[env_config(name = "ZO_TRACING_SEARCH_ENABLED", default = false)]
@@ -2655,6 +2646,18 @@ pub struct Common {
         help = "Comma-separated list of environment variable names to include as resource attributes in traces."
     )]
     pub tracing_extra_envs: String,
+    #[env_config(
+        name = "ZO_TRACING_TLS_SKIP_VERIFY",
+        default = false,
+        help = "Skip certificate verification when exporting traces to an https OTLP endpoint. For testing only."
+    )]
+    pub tracing_tls_skip_verify: bool,
+    #[env_config(
+        name = "ZO_TRACING_TLS_CA_BUNDLE_PATH",
+        default = "",
+        help = "Path to a PEM file of extra CA certificates trusted when exporting traces to an https OTLP endpoint."
+    )]
+    pub tracing_tls_ca_bundle_path: String,
     #[env_config(name = "ZO_TELEMETRY", default = true)]
     pub telemetry_enabled: bool,
     #[env_config(name = "ZO_TELEMETRY_URL", default = "https://e1.zinclabs.dev")]
@@ -2830,18 +2833,6 @@ pub struct Common {
         help = "Enable result cache for query results"
     )]
     pub result_cache_enabled: bool,
-    #[env_config(
-        name = "ZO_USE_MULTIPLE_RESULT_CACHE",
-        default = false,
-        help = "Enable to use mulple result caches for query results"
-    )]
-    pub use_multi_result_cache: bool,
-    #[env_config(
-        name = "ZO_RESULT_CACHE_SELECTION_STRATEGY",
-        default = "overlap",
-        help = "Strategy to use for result cache, default is both, possible value - both, overlap, duration"
-    )]
-    pub result_cache_selection_strategy: String,
     #[env_config(name = "ZO_SWAGGER_ENABLED", default = true)]
     pub swagger_enabled: bool,
     #[env_config(
@@ -2853,7 +2844,7 @@ pub struct Common {
     #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
-        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
+        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries. Empty, or a failed fetch, serves the copy compiled into the binary."
     )]
     pub regex_patterns_source_url: String,
     #[env_config(
@@ -3010,13 +3001,6 @@ impl Common {
 
 #[derive(Serialize, EnvConfig, Default)]
 pub struct Limit {
-    // MB, converted to bytes in check_common_config
-    #[env_config(
-        name = "ZO_RESOURCE_CATALOG_MAX_SIZE",
-        default = 100,
-        help = "Maximum size in MB of the Command K resource catalogs one process keeps in memory; 0 means 100"
-    )]
-    pub resource_catalog_max_size: usize,
     // no need set by environment
     pub cpu_num: usize,
     pub real_cpu_num: usize,
@@ -3301,7 +3285,7 @@ pub struct Limit {
         help = "How long rows of Autobot's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
     )]
     pub ai_actions_retention_days: i64,
-    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 90)] // seconds
+    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 300)] // seconds
     pub alert_schedule_timeout: i64,
     #[env_config(
         name = "ZO_ALERT_PREVIEW_TIMERANGE_MINUTES",
@@ -3460,7 +3444,11 @@ pub struct Limit {
     pub scheduler_alert_calibration_interval: i64,
     #[env_config(name = "ZO_SEARCH_JOB_WORKS", default = 1)]
     pub search_job_workers: i64,
-    #[env_config(name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL", default = 10)] // seconds
+    #[env_config(
+        name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL",
+        default = 10, // seconds
+        help = "How often workers claim pending jobs and a running job checks whether it was cancelled"
+    )]
     pub search_job_scheduler_interval: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RUN_TIMEOUT",
@@ -3473,13 +3461,13 @@ pub struct Limit {
     #[env_config(
         name = "ZO_SEARCH_JOB_TIMEOUT",
         default = 36000, // seconds
-        help = "Timeout for query"
+        help = "Query timeout for each partition of a search job"
     )]
     pub search_job_timeout: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RETENTION",
         default = 30, // days
-        help = "Retention for search job"
+        help = "Days a search job and its result are kept; also the longest a job may run"
     )]
     pub search_job_retention: i64,
     #[env_config(name = "ZO_STARTING_EXPECT_QUERIER_NUM", default = 0)]
@@ -4694,72 +4682,7 @@ fn check_route_config(cfg: &Config) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-fn parse_secret_store_auth_modes(
-    value: &str,
-) -> anyhow::Result<Vec<crate::meta::secret_store::external::AuthMode>> {
-    value
-        .split(',')
-        .map(|mode| {
-            mode.trim().parse().map_err(|_| {
-                anyhow::anyhow!("O2_SECRET_STORE_AUTH_MODES requires static, mapped, or region_issuer; got {mode:?}")
-            })
-        })
-        .collect()
-}
-
-fn valid_secret_backend_cidr(cidr: &str) -> bool {
-    let Some((address, prefix)) = cidr.split_once('/') else {
-        return false;
-    };
-    let Ok(address) = address.parse::<std::net::IpAddr>() else {
-        return false;
-    };
-    prefix.bytes().all(|b| b.is_ascii_digit())
-        && prefix
-            .parse::<u8>()
-            .is_ok_and(|n| n <= if address.is_ipv4() { 32 } else { 128 })
-}
-
 fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
-    if !(1..=90).contains(&cfg.common.secret_store_recovery_days) {
-        return Err(anyhow::anyhow!(
-            "O2_SECRET_STORE_RECOVERY_DAYS must be within 1..=90, got {}",
-            cfg.common.secret_store_recovery_days
-        ));
-    }
-    if !cfg.common.secret_store_region.is_empty()
-        && !crate::meta::secret_store::external::validate_region(&cfg.common.secret_store_region)
-    {
-        anyhow::bail!("O2_SECRET_STORE_REGION must be empty or match [a-z0-9-]{{1,24}}");
-    }
-    if parse_secret_store_auth_modes(&cfg.common.secret_store_auth_modes)?
-        .into_iter()
-        .any(|mode| mode != crate::meta::secret_store::external::AuthMode::Static)
-    {
-        anyhow::bail!(
-            "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static"
-        );
-    }
-    if !cfg.common.secret_backend_private_cidrs.is_empty() {
-        for cidr in cfg.common.secret_backend_private_cidrs.split(',') {
-            if !valid_secret_backend_cidr(cidr.trim()) {
-                anyhow::bail!("O2_SECRET_BACKEND_PRIVATE_CIDRS contains an invalid CIDR: {cidr}");
-            }
-        }
-    }
-    if !cfg.common.secret_backend_cluster_cidrs.is_empty() {
-        for cidr in cfg.common.secret_backend_cluster_cidrs.split(',') {
-            if !valid_secret_backend_cidr(cidr.trim()) {
-                anyhow::bail!("O2_SECRET_BACKEND_CLUSTER_CIDRS contains an invalid CIDR: {cidr}");
-            }
-        }
-    }
-    if !matches!(cfg.common.cipher_wrap_floor.as_str(), "" | "o2w2") {
-        return Err(anyhow::anyhow!(
-            "O2_CIPHER_WRAP_FLOOR must be empty or o2w2"
-        ));
-    }
-
     if cfg.limit.file_push_interval == 0 {
         cfg.limit.file_push_interval = 60;
     }
@@ -4767,11 +4690,6 @@ fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.req_cols_per_record_limit = 1000;
     }
 
-    cfg.limit.resource_catalog_max_size = match cfg.limit.resource_catalog_max_size {
-        0 => 100,
-        v => v,
-    }
-    .saturating_mul(SIZE_IN_MB as usize);
     cfg.limit.sourcemap_file_max_size = match cfg.limit.sourcemap_file_max_size {
         0 => 50,
         v => v,
@@ -5050,6 +4968,14 @@ fn check_http_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         return Err(anyhow::anyhow!(
             "When ZO_HTTP_TLS_ENABLED=true, both ZO_HTTP_TLS_CERT_PATH \
              and ZO_HTTP_TLS_KEY_PATH must be set."
+        ));
+    }
+    if !cfg.http.tls_cert_domain.is_empty()
+        && rustls::pki_types::ServerName::try_from(cfg.http.tls_cert_domain.as_str()).is_err()
+    {
+        return Err(anyhow::anyhow!(
+            "ZO_HTTP_TLS_CERT_DOMAIN must be a valid DNS name or IP address, got {}",
+            cfg.http.tls_cert_domain
         ));
     }
     Ok(())
@@ -6555,19 +6481,6 @@ mod tests {
     }
 
     #[test]
-    fn test_resource_catalog_max_size_is_mb_with_zero_as_default() {
-        let mut cfg = Config::init().unwrap();
-        check_common_config(&mut cfg).unwrap();
-        assert_eq!(cfg.limit.resource_catalog_max_size, 100 * 1024 * 1024);
-        for (mb, bytes) in [(0, 100 * 1024 * 1024), (7, 7 * 1024 * 1024)] {
-            let mut cfg = Config::init().unwrap();
-            cfg.limit.resource_catalog_max_size = mb;
-            check_common_config(&mut cfg).unwrap();
-            assert_eq!(cfg.limit.resource_catalog_max_size, bytes);
-        }
-    }
-
-    #[test]
     fn test_sourcemap_limits_default_to_bytes() {
         let mut cfg = Config::init().unwrap();
         check_common_config(&mut cfg).unwrap();
@@ -6765,6 +6678,10 @@ mod tests {
         cfg.http.tls_cert_path = "/certs/server.crt".to_string();
         cfg.http.tls_key_path = "/certs/server.key".to_string();
         assert!(check_http_config(&mut cfg).is_ok());
+        for (domain, ok) in [("node.internal", true), ("not a domain!", false)] {
+            cfg.http.tls_cert_domain = domain.to_string();
+            assert_eq!(check_http_config(&mut cfg).is_ok(), ok, "{domain}");
+        }
     }
 
     #[test]
@@ -7301,107 +7218,6 @@ mod tests {
         cfg.common.feature_bloom_filter_extra_fields = "trace_id".to_string();
         check_common_config(&mut cfg).unwrap();
         assert_eq!(cfg.common.feature_bloom_filter_extra_fields, "trace_id");
-    }
-
-    #[test]
-    fn secret_store_defaults_pass_validation() {
-        let mut cfg = Config::init().unwrap();
-        check_common_config(&mut cfg).unwrap();
-        assert!(!cfg.common.secret_store_refs_enabled);
-        assert!(!cfg.common.secret_store_ignore_release_floor);
-        assert_eq!(cfg.common.secret_store_recovery_days, 30);
-        assert_eq!(cfg.common.secret_store_region, "");
-        assert_eq!(cfg.common.secret_store_auth_modes, "static");
-        assert_eq!(cfg.common.secret_backend_private_cidrs, "");
-        assert_eq!(cfg.common.secret_backend_cluster_cidrs, "");
-    }
-
-    #[test]
-    fn external_secret_store_settings_validate_at_load() {
-        let unavailable_modes = "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static";
-        for (region, modes, cidrs, invalid_setting) in [
-            ("west-2", "static", "10.0.0.0/8, fd00::/8", None),
-            ("West", "static", "", Some("O2_SECRET_STORE_REGION")),
-            ("", "other", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "mapped,", "", Some("O2_SECRET_STORE_AUTH_MODES")),
-            ("", "mapped", "", Some(unavailable_modes)),
-            ("", "region_issuer", "", Some(unavailable_modes)),
-            ("", "static,mapped", "", Some(unavailable_modes)),
-            (
-                "",
-                "static",
-                "10.0.0.0/33",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-            (
-                "",
-                "static",
-                "::1/129",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-            (
-                "",
-                "static",
-                "localhost",
-                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
-            ),
-        ] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_store_region = region.to_owned();
-            cfg.common.secret_store_auth_modes = modes.to_owned();
-            cfg.common.secret_backend_private_cidrs = cidrs.to_owned();
-            let result = check_common_config(&mut cfg);
-            match invalid_setting {
-                Some(setting) => assert!(result.unwrap_err().to_string().contains(setting)),
-                None => result.unwrap(),
-            }
-        }
-    }
-
-    #[test]
-    fn cluster_cidr_exclusions_validate_at_load() {
-        for (cidrs, valid) in [
-            ("", true),
-            ("10.96.0.0/12, fd10::/108", true),
-            ("10.96.0.0/33", false),
-            ("pods", false),
-        ] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_backend_cluster_cidrs = cidrs.to_owned();
-            let result = check_common_config(&mut cfg);
-            if valid {
-                result.unwrap();
-            } else {
-                assert!(
-                    result
-                        .unwrap_err()
-                        .to_string()
-                        .contains("O2_SECRET_BACKEND_CLUSTER_CIDRS")
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn cipher_wrap_defaults_and_floor_validation() {
-        let mut cfg = Config::init().unwrap();
-        assert!(!cfg.common.cipher_migrate_wraps);
-        assert_eq!(cfg.common.cipher_wrap_floor, "");
-        cfg.common.cipher_wrap_floor = "AESenc".to_string();
-        let err = check_common_config(&mut cfg).unwrap_err();
-        assert!(err.to_string().contains("O2_CIPHER_WRAP_FLOOR"));
-        cfg.common.cipher_wrap_floor = "o2w2".to_string();
-        check_common_config(&mut cfg).unwrap();
-    }
-
-    #[test]
-    fn secret_store_recovery_days_bounds() {
-        for (days, valid) in [(0, false), (1, true), (90, true), (91, false)] {
-            let mut cfg = Config::init().unwrap();
-            cfg.common.secret_store_recovery_days = days;
-            assert_eq!(check_common_config(&mut cfg).is_ok(), valid, "days={days}");
-        }
     }
 
     #[test]

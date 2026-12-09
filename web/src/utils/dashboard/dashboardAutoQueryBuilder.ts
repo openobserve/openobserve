@@ -519,7 +519,7 @@ export function buildSQLChartQuery(config: {
 }
 
 /** Double-quotes a stored identifier; an imported dashboard's alias or stream must not reach the SQL as syntax. */
-const quoteIdentifier = (name: unknown): string => `"${String(name).replace(/"/g, '""')}"`;
+export const quoteIdentifier = (name: unknown): string => `"${String(name).replace(/"/g, '""')}"`;
 
 /** A box plot's builder query: the y field's five-number summary per x category, over every matching row. */
 function buildBoxplotStatsQuery(queryData: any, dashboardPanelData: any): string {

@@ -15,216 +15,138 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- dvh, not vh: mobile browser chrome overlaps a 100vh box. -->
-  <main
-    class="bg-card-glass-bg h-[100vh] w-[100vw] max-md:h-dvh max-md:w-full max-md:overflow-y-auto"
-  >
-    <div style="max-width: 25rem; padding-top: 6.25rem" class="mx-auto p-3">
-      <div
-        class="flex justify-center text-center"
-        v-if="
-          (config.isEnterprise == 'true' &&
-            store.state.zoConfig.hasOwnProperty('custom_logo_text') &&
-            store.state.zoConfig.custom_logo_text != '') ||
-          (config.isEnterprise == 'true' &&
-            store.state.zoConfig.hasOwnProperty('custom_logo_img') &&
-            store.state.zoConfig.custom_logo_img != null)
-        "
-      >
-        <span
-          v-if="
-            store.state.zoConfig.hasOwnProperty('custom_logo_text') &&
-            store.state.zoConfig?.custom_logo_text != ''
-          "
-          class="me-2 w-full cursor-pointer p-0 text-xl font-bold font-semibold"
-          >{{ store.state.zoConfig.custom_logo_text }}</span
-        >
-        <span class="flex w-full justify-center">
-          <img
-            :alt="t('common.customLogoAlt')"
-            v-if="
-              store.state.zoConfig.hasOwnProperty('custom_logo_img') &&
-              store.state.zoConfig?.custom_logo_img != null
-            "
-            :src="`data:image; base64, ` + store.state.zoConfig?.custom_logo_img"
-            style="max-width: 9.375rem; max-height: 1.9375rem"
-          />
-        </span>
-        <a
-          v-if="store.state.zoConfig.custom_hide_self_logo == false"
-          href="https://openobserve.ai/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img
-            class="appLogo h-auto"
-            :style="
-              store.state.zoConfig.custom_logo_text != '' ? 'width: 9.375rem;' : 'width: 15.625rem;'
-            "
-            :src="
-              isDark
-                ? getImageURL('images/common/openobserve_latest_dark_2.svg')
-                : getImageURL('images/common/openobserve_latest_light_2.svg')
-            "
-            :alt="t('login.openObserveLogoAlt')"
-          />
-        </a>
-      </div>
-      <div class="mb-4 flex justify-center" v-else>
-        <a href="https://openobserve.ai/" target="_blank" rel="noopener noreferrer">
-          <img
-            class="appLogo h-auto"
-            :style="
-              store.state.zoConfig.custom_logo_text != '' ? 'width: 9.375rem;' : 'width: 15.625rem;'
-            "
-            :alt="t('login.openObserveLogoAlt')"
-            :src="
-              isDark
-                ? getImageURL('images/common/openobserve_latest_dark_2.svg')
-                : getImageURL('images/common/openobserve_latest_light_2.svg')
-            "
-          />
-        </a>
-      </div>
+  <SignInLayout :title="autoRedirectDexLogin || ssoCodePage ? '' : t('login.login')">
+    <div v-if="autoRedirectDexLogin">
+      <p>
+        {{ t("login.redirectingToSsoMessage") }}
+        <a href="#" @click="loginWithSSo()" class="cursor-pointer underline">{{
+          t("login.clickHere")
+        }}</a
+        >.
+      </p>
+    </div>
 
-      <div v-if="autoRedirectDexLogin">
-        <p>
-          {{ t("login.redirectingToSsoMessage") }}
-          <a href="#" @click="loginWithSSo()" class="cursor-pointer underline">{{
-            t("login.clickHere")
-          }}</a
-          >.
-        </p>
-      </div>
+    <SsoCodeCheck
+      v-else-if="ssoCodePage"
+      :mode="ssoCodePage.mode"
+      :hint="ssoCodePage.hint"
+      :sign-up="ssoCodePage.signUp"
+      @continue="continueAfterCode"
+      @back="backToLogin"
+    />
 
-      <SsoCodeCheck
-        v-else-if="ssoCodePage"
-        :mode="ssoCodePage.mode"
-        :hint="ssoCodePage.hint"
-        :sign-up="ssoCodePage.signUp"
-        @continue="continueAfterCode"
-        @back="backToLogin"
+    <div v-else>
+      <OBanner
+        v-if="ssoSignInFailed"
+        variant="error"
+        icon="error"
+        dense
+        class="mb-3"
+        :content="ssoSignInFailedText"
+        data-test="login-sso-error-banner"
       />
 
-      <div v-else>
-        <h1 style="font-size: var(--text-xl)" class="w-full pb-3 text-center">
-          {{ t("login.login") }}
-        </h1>
+      <div v-if="showSSO" class="flex justify-center">
+        <OButton
+          data-test="sso-login-btn"
+          variant="primary"
+          size="sm-action"
+          style="width: 25rem"
+          @click="loginWithSSo()"
+        >
+          <div class="relative flex w-full items-center justify-center text-center">
+            <img
+              class="absolute"
+              style="width: 1.875rem; left: 1rem"
+              :src="getImageURL('images/common/sso.svg')"
+              alt=""
+            />
+            <span class="text-center"> {{ t("login.loginWithSso") }}</span>
+          </div>
+        </OButton>
+      </div>
 
+      <div v-if="showSSO && showInternalLogin" class="py-3 text-center">
+        <OButton
+          variant="ghost-primary"
+          type="button"
+          data-test="login-as-internal-user"
+          :aria-expanded="loginAsInternalUser"
+          aria-controls="login-internal-form"
+          @click="toggleInternalLogin"
+        >
+          {{ t("login.loginAsInternalUser") }}
+        </OButton>
+      </div>
+
+      <div
+        v-if="!showSSO || (showSSO && loginAsInternalUser && showInternalLogin)"
+        id="login-internal-form"
+        class="login-inputs"
+      >
+        <!-- Only retry_after is shown, never the attempt counters or the thresholds behind them. -->
         <OBanner
-          v-if="ssoSignInFailed"
+          v-if="lockoutSecondsLeft > 0"
           variant="error"
           icon="error"
           dense
           class="mb-3"
-          :content="ssoSignInFailedText"
-          data-test="login-sso-error-banner"
+          :content="t('login.lockedOut', { duration: raw(durationFormatter(lockoutSecondsLeft)) })"
+          data-test="login-lockout-banner"
         />
+        <OForm
+          :schema="loginSchema"
+          :default-values="loginDefaults"
+          @submit="onSignIn"
+          class="flex flex-col gap-3"
+        >
+          <OFormInput
+            name="name"
+            data-cy="login-user-id"
+            data-test="login-user-id"
+            :label="t('login.userEmail')"
+            :placeholder="t('login.email')"
+            type="email"
+            autocomplete="username"
+            required
+          />
 
-        <div v-if="showSSO" class="flex justify-center">
+          <OFormInput
+            name="password"
+            data-cy="login-password"
+            data-test="login-password"
+            :label="t('login.password')"
+            :placeholder="t('login.password')"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+
+          <p
+            v-if="loginError"
+            role="alert"
+            class="text-input-error-text text-sm"
+            data-test="login-error-message"
+          >
+            {{ loginError }}
+          </p>
+
           <OButton
-            data-test="sso-login-btn"
+            data-cy="login-sign-in"
+            data-test="login-sign-in"
             variant="primary"
             size="sm-action"
-            style="width: 25rem"
-            @click="loginWithSSo()"
+            block
+            type="submit"
+            :loading="submitting"
+            :disabled="lockoutSecondsLeft > 0"
           >
-            <div class="relative flex w-full items-center justify-center text-center">
-              <img
-                class="absolute"
-                style="width: 1.875rem; left: 1rem"
-                :src="getImageURL('images/common/sso.svg')"
-                alt=""
-              />
-              <span class="text-center"> {{ t("login.loginWithSso") }}</span>
-            </div>
+            {{ t("login.login") }}
           </OButton>
-        </div>
-
-        <div v-if="showSSO && showInternalLogin" class="py-3 text-center">
-          <OButton
-            variant="ghost-primary"
-            type="button"
-            data-test="login-as-internal-user"
-            :aria-expanded="loginAsInternalUser"
-            aria-controls="login-internal-form"
-            @click="toggleInternalLogin"
-          >
-            {{ t("login.loginAsInternalUser") }}
-          </OButton>
-        </div>
-
-        <div
-          v-if="!showSSO || (showSSO && loginAsInternalUser && showInternalLogin)"
-          id="login-internal-form"
-          class="login-inputs"
-        >
-          <!-- Only retry_after is shown, never the attempt counters or the thresholds behind them. -->
-          <OBanner
-            v-if="lockoutSecondsLeft > 0"
-            variant="error"
-            icon="error"
-            dense
-            class="mb-3"
-            :content="
-              t('login.lockedOut', { duration: raw(durationFormatter(lockoutSecondsLeft)) })
-            "
-            data-test="login-lockout-banner"
-          />
-          <OForm
-            :schema="loginSchema"
-            :default-values="loginDefaults"
-            @submit="onSignIn"
-            class="flex flex-col gap-3"
-          >
-            <OFormInput
-              name="name"
-              data-cy="login-user-id"
-              data-test="login-user-id"
-              :label="t('login.userEmail')"
-              :placeholder="t('login.email')"
-              type="email"
-              autocomplete="username"
-              required
-            />
-
-            <OFormInput
-              name="password"
-              data-cy="login-password"
-              data-test="login-password"
-              :label="t('login.password')"
-              :placeholder="t('login.password')"
-              type="password"
-              autocomplete="current-password"
-              required
-            />
-
-            <p
-              v-if="loginError"
-              role="alert"
-              class="text-input-error-text text-sm"
-              data-test="login-error-message"
-            >
-              {{ loginError }}
-            </p>
-
-            <OButton
-              data-cy="login-sign-in"
-              data-test="login-sign-in"
-              variant="primary"
-              size="sm-action"
-              block
-              type="submit"
-              :loading="submitting"
-              :disabled="lockoutSecondsLeft > 0"
-            >
-              {{ t("login.login") }}
-            </OButton>
-          </OForm>
-        </div>
+        </OForm>
       </div>
     </div>
-  </main>
+  </SignInLayout>
 </template>
 
 <script lang="ts">
@@ -247,27 +169,26 @@ import {
 } from "@/utils/zincutils";
 import { redirectUser } from "@/utils/common";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
-import { useTheme } from "@/composables/useTheme";
 import config from "@/aws-exports";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
-import { openobserveRum } from "@openobserve/browser-rum";
+import { callRum } from "@/utils/rum/rumSdk";
 import { useReo } from "@/services/reodotdev_analytics";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeLoginSchema, loginDefaults, type LoginForm } from "./Login.schema";
+import SignInLayout from "./SignInLayout.vue";
 import SsoCodeCheck from "./SsoCodeCheck.vue";
 import { rememberAddedSignIn } from "@/utils/ssoLink";
 
 export default defineComponent({
   name: "PageLogin",
-  components: { OButton, OBanner, OForm, OFormInput, SsoCodeCheck },
+  components: { OButton, OBanner, OForm, OFormInput, SignInLayout, SsoCodeCheck },
 
   setup() {
     const store = useStore();
     const router = useRouter();
-    const { isDark } = useTheme();
     const { t } = useI18nTyped();
     const expiryWarning = usePasswordExpiryWarning();
 
@@ -459,13 +380,15 @@ export default defineComponent({
 
                 if (store.state.zoConfig?.rum?.enabled) {
                   // Set user information first
-                  openobserveRum.setUser({
-                    id: userInfo.email,
-                    name: userInfo.given_name + " " + userInfo.family_name,
-                    email: userInfo.email,
+                  callRum((rum) => {
+                    rum.setUser({
+                      id: userInfo.email,
+                      name: userInfo.given_name + " " + userInfo.family_name,
+                      email: userInfo.email,
+                    });
+                    // Now start session replay recording after user is identified
+                    rum.startSessionReplayRecording({ force: true });
                   });
-                  // Now start session replay recording after user is identified
-                  openobserveRum.startSessionReplayRecording({ force: true });
                 }
 
                 //check for redirect URI and redirect user to that page
@@ -617,7 +540,6 @@ export default defineComponent({
       withSignupHint,
       config,
       autoRedirectDexLogin,
-      isDark,
     };
   },
   methods: {

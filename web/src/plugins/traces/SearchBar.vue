@@ -28,12 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-w-0 flex-initial flex-row items-center gap-2 overflow-hidden max-lg:flex-wrap max-lg:gap-y-1 max-lg:overflow-visible"
         >
           <!-- Unified View Toggle: Service Graph / Traces / Spans -->
-          <OToggleGroup
-            :model-value="searchObj.meta.searchMode"
-            @update:model-value="onSearchModeChange"
-          >
+          <OToggleGroup :model-value="activeView" @update:model-value="onSearchModeChange">
             <OToggleGroupItem
               data-test="traces-search-mode-spans-btn"
+              :aria-label="t('traces.spansTab')"
               value="spans"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.spansTab') : undefined"
@@ -43,6 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-traces-btn"
+              :aria-label="t('traces.tracesTab')"
               value="traces"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.tracesTab') : undefined"
@@ -55,20 +54,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OToggleGroupItem
               v-if="serviceGraphAccess.visible"
               data-test="traces-service-graph-toggle"
+              :aria-label="t('traces.serviceGraphTab')"
               value="service-graph"
               size="sm"
               :icon-right="!serviceGraphAccess.allowed ? 'lock' : undefined"
-              :tooltip="
-                serviceGraphAccess.allowed && toolbarToggleIconOnly
-                  ? t('traces.serviceGraphTab')
-                  : undefined
-              "
+              :tooltip="toolbarToggleIconOnly ? t('traces.serviceGraphTab') : undefined"
             >
               <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.serviceGraphTab") }}</span>
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-services-catalog-btn"
+              :aria-label="t('traces.servicesCatalog.tabLabel')"
               value="services-catalog"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.servicesCatalog.tabLabel') : undefined"
@@ -76,34 +73,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #icon-left><OIcon name="menu-book" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.servicesCatalog.tabLabel") }}</span>
             </OToggleGroupItem>
-          </OToggleGroup>
-
-          <span v-if="drillDownSlot" class="inline-flex" data-test="insights-button-wrap">
-            <!-- First child, so the tooltip binds to the wrapper: the disabled button takes no pointer events. -->
-            <OTooltip v-if="drillDownBlockedReason" :content="drillDownBlockedReason" />
-            <OButton
-              data-test="insights-button"
-              variant="outline"
-              size="sm-toolbar"
-              :disabled="
-                !!drillDownBlockedReason ||
-                searchObj.loading ||
-                !(searchObj.data.queryResults?.total || searchObj.data.queryResults?.hits?.length)
+            <OToggleGroupItem
+              v-if="drillDownSlot"
+              data-test="traces-search-mode-drilldown-btn"
+              :aria-label="t('search.drillDown')"
+              value="drilldown"
+              size="sm"
+              focusable-unavailable
+              :disabled="!!drillDownBlockedReason"
+              :tooltip="
+                drillDownBlockedReason ||
+                (toolbarToggleIconOnly ? t('search.drillDown') : undefined)
               "
-              :class="{ 'pointer-events-none': drillDownBlockedReason }"
-              :focusable-unavailable="!drillDownBlockedReason"
-              @click="$emit('drill-down')"
             >
-              <template #icon-left>
-                <OIcon name="timeline" size="sm" class="shrink-0" />
-              </template>
-              <span v-if="!shouldHideToolbarButtonText">{{ t("traces.drillDown") }}</span>
-              <OTooltip
-                v-if="!drillDownBlockedReason"
-                :content="t('volumeInsights.analyzeTooltipTraces')"
-              />
-            </OButton>
-          </span>
+              <template #icon-left
+                ><OIcon name="query-stats" size="sm" class="shrink-0"
+              /></template>
+              <span v-if="!toolbarToggleIconOnly">{{ t("search.drillDown") }}</span>
+            </OToggleGroupItem>
+          </OToggleGroup>
 
           <!-- Show search controls only when not on Service Graph or Services Catalog -->
           <template
@@ -407,7 +395,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div>
             <div ref="runControlRef" class="flex items-center">
               <OButton
-                v-if="config.isEnterprise == 'true' && isLoading"
+                v-if="(config.isEnterprise === 'true' && isLoading) || drillDownAnalyzing"
                 variant="ghost"
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"
@@ -840,6 +828,7 @@ import {
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { activeScopePredicate, isTracesScope, withScope } from "@/utils/traces/tracesScope";
 import {
@@ -853,8 +842,7 @@ import {
 } from "@/utils/traces/tracesSql";
 import { allFieldRef, withAllFieldInserts } from "@/utils/traces/tracesAllFields";
 import { offsetRange, tracesSqlGuards } from "@/utils/traces/tracesSqlErrors";
-import { isAuthoredStatement, looksLikeSqlStatement } from "@/utils/query/freeTextFilter";
-import { isKeywordBeingTyped } from "@/utils/traces/tracesSqlTexts";
+import { looksLikeSqlStatement, staysSqlStatement } from "@/utils/query/freeTextFilter";
 import { nlSqlToTracesFilter } from "@/plugins/traces/utils/nlSqlToTracesFilter";
 import { chartInterval } from "./metrics/latencyHeatmap";
 import { buildTracesRedPanels, tracesBucketNotice } from "./metrics/tracesRedPanels";
@@ -995,6 +983,7 @@ export default defineComponent({
     "assistant-set-cleared",
     "sql-stream-change",
     "open-spans-sql",
+    "cancel-drill-down",
   ],
   props: {
     fieldValues: {
@@ -1005,6 +994,16 @@ export default defineComponent({
     // so have added as prop
     // Run query btn was not getting disabled while loading
     isLoading: {
+      type: Boolean,
+      default: false,
+    },
+    /** Drill down's own queries are in flight, so Run offers Cancel for them. */
+    drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
+    /** The Drill down tab is the active view, over the Spans or Traces search it analyses. */
+    drillDownActive: {
       type: Boolean,
       default: false,
     },
@@ -1031,7 +1030,9 @@ export default defineComponent({
       }
     },
     cancelQueryData() {
-      this.$emit("cancel-query");
+      // Drill down's queries run outside the page search, so the page cancels them.
+      if (this.drillDownAnalyzing) this.$emit("cancel-drill-down");
+      if (this.isLoading) this.$emit("cancel-query");
     },
   },
   setup(props, { emit }) {
@@ -1420,12 +1421,7 @@ export default defineComponent({
       _sqlOnQueryChange();
       updateAutoComplete(value);
       // Deleting the SELECT turns SQL off, and what is left becomes the filter.
-      if (
-        searchObj.meta.sqlMode &&
-        value.trim() !== "" &&
-        !isAuthoredStatement(value) &&
-        !isKeywordBeingTyped(value)
-      ) {
+      if (searchObj.meta.sqlMode && value.trim() !== "" && !staysSqlStatement(value)) {
         deleteSqlText();
         return;
       }
@@ -1505,7 +1501,7 @@ export default defineComponent({
       if (value.userChangedValue === true) clearAssistantSet("time");
       if (
         value.valueType == "absolute" &&
-        searchObj.data.stream.selectedStream.length > 0 &&
+        !!searchObj.data.stream.selectedStream?.value &&
         searchObj.data.datetime.queryRangeRestrictionInHour > 0 &&
         Object.prototype.hasOwnProperty.call(value, "selectedDate") &&
         Object.prototype.hasOwnProperty.call(value, "selectedTime") &&
@@ -1518,12 +1514,18 @@ export default defineComponent({
           searchObj.data.datetime.queryRangeRestrictionInHour * 60 * 60 * 1000000;
 
         if (parseInt(newStartTime) > parseInt(value.startTime)) {
+          toast({
+            variant: "warning",
+            message: t("logs.searchBar.rangeExceedsLimit", {
+              hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+            }),
+          });
           value.startTime = newStartTime;
 
           value.selectedDate.from = timestampToTimezoneDate(
             value.startTime / 1000,
             store.state.timezone,
-            "yyyy/MM/DD",
+            "yyyy/MM/dd",
           );
           value.selectedTime.startTime = timestampToTimezoneDate(
             value.startTime / 1000,
@@ -1980,7 +1982,7 @@ export default defineComponent({
     // Run and Cancel swap elements, so focus follows the swap instead of dropping to the page.
     const runControlRef = ref<HTMLElement | null>(null);
     watch(
-      () => props.isLoading,
+      () => props.isLoading || props.drillDownAnalyzing,
       async () => {
         const control = runControlRef.value;
         if (!control || !control.contains(document.activeElement)) return;
@@ -2008,26 +2010,25 @@ export default defineComponent({
         (savedViewsPinned.value ? TRACES_TOOLBAR_WIDTHS.savedViewsPinned : 0),
     );
 
-    // Only while Index renders SearchResult with its header, since the click is routed to it.
-    const showDrillDown = computed(
+    // From Service Graph or the catalog the page first runs the Spans search the analysis reads.
+    const drillDownReady = computed(
       () =>
-        isSearchMode.value &&
         !searchObj.loadingStream &&
-        searchObj.data.stream.streamLists.length > 0 &&
         !!searchObj.data.stream.selectedStream?.value &&
-        !searchObj.data.errorMsg?.trim()?.length &&
-        !!searchObj.searchApplied,
+        (!isSearchMode.value ||
+          (!searchObj.data.errorMsg?.trim()?.length && !!searchObj.searchApplied)),
     );
     const drillDownSlot = computed(
-      () =>
-        isSearchMode.value &&
-        (searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0),
+      () => searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0,
     );
     const drillDownBlockedReason = computed(() => {
-      if (searchObj.meta.sqlMode) return t("traces.sqlMode.drillDownDisabled");
-      if (!showDrillDown.value) return t("search.drillDownRunTitle");
+      if (searchObj.meta.sqlMode) return t("search.drillDownUnavailableInSqlMode");
+      if (!drillDownReady.value) return t("search.drillDownRunTitle");
       return "";
     });
+    const activeView = computed(() =>
+      props.drillDownActive ? "drilldown" : searchObj.meta.searchMode,
+    );
     const serviceGraphAccess = useLockedAffordance("enterprise");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -2035,6 +2036,10 @@ export default defineComponent({
     const onSearchModeChange = (value: unknown) => {
       if (value === "service-graph" && !serviceGraphAccess.value.allowed) {
         openUpgradeDialog();
+        return;
+      }
+      if (value === "drilldown") {
+        if (!drillDownBlockedReason.value) emit("drill-down");
         return;
       }
       emit("update:searchMode", value);
@@ -2157,9 +2162,9 @@ export default defineComponent({
       shouldHideToolbarButtonText,
       toolbarToggleIconOnly,
       toolbarMoveResetToMenu,
-      showDrillDown,
       drillDownSlot,
       drillDownBlockedReason,
+      activeView,
       isSearchMode,
       isPinned,
       togglePin,

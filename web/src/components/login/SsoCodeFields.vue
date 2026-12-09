@@ -181,7 +181,8 @@ onMounted(() => focusInput(false));
     </div>
     <slot name="action" />
     <div class="flex h-8 items-center text-sm" data-test="sso-code-resend-row">
-      <template v-if="code.phase !== 'expired' && code.phase !== 'restart'">
+      <slot v-if="code.phase === 'restart'" name="restart" />
+      <template v-else-if="code.phase !== 'expired'">
         <button
           v-if="code.canResend"
           type="button"

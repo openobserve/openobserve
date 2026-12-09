@@ -15,7 +15,7 @@
 
 import { ref, type Ref } from "vue";
 
-import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/claimMarkers";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -64,6 +64,8 @@ const building = /* @__PURE__ */ ref<ReadonlySet<string>>(new Set());
 /** What one exported chat is made of. */
 export interface ExportSource {
   title: string;
+  /** Only a generated title can be the first prompt cut short; a renamed or object title is kept. */
+  titleSource?: "generated" | "renamed" | "object";
   created: number;
   origin: EntryOrigin;
   turns: StoredTurn[];
@@ -207,7 +209,7 @@ export function chatMarkdown(
     : source.messages;
   const zone = zoneName(ctx.now, ctx.timezone);
   const header = [
-    `# ${oneLine(source.title)}`,
+    `# ${headingOf(source, messages)}`,
     String(
       ctx.t("assistant.export.exportedLine", {
         time: raw(minuteLabel(ctx.now, ctx.timezone)),
@@ -230,6 +232,17 @@ export function fileStem(title: string, ctx: Pick<ExportContext, "now" | "timezo
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   return `o2-assistant-${slug || "chat"}-${stamp(ctx)}`;
+}
+
+// A new chat's title is its first prompt line cut at a word, so the file heads with the whole line.
+function headingOf(source: ExportSource, messages: ChatMessage[]): string {
+  const title = oneLine(source.title);
+  if (source.titleSource && source.titleSource !== "generated") return title;
+  const prompt = messages.find((message) => message.role === "user");
+  const lines = String(prompt?.content ?? "").split("\n");
+  const line = oneLine(lines.find((text) => text.trim()) ?? "");
+  const stem = title.replace(/\s*(…|\.\.\.)$/u, "");
+  return stem && line.length > stem.length && line.startsWith(stem) ? line : title;
 }
 
 function markdownOf(messages: ChatMessage[], ctx: ExportContext, withQueries: boolean): string {

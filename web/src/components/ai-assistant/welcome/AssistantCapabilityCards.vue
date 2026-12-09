@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="flex min-w-0 flex-col gap-0.5">
           <span class="text-text-heading text-sm leading-5 font-medium">{{ t(card.title) }}</span>
           <OTruncatedText
-            :lines="2"
+            :lines="3"
             class="text-text-secondary text-xs leading-4 max-md:hidden"
             data-test="assistant-capability-description"
             >{{ t(card.description) }}</OTruncatedText
