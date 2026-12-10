@@ -243,7 +243,7 @@ describe("DbmInstanceHealthCell", () => {
         saturation: { state: "no-limit", used: 10, limit: null, ratio: null },
       }),
     );
-    const hint = wrapper.findComponent({ name: "OTooltip" }).props("content") as string;
+    const hint = wrapper.find("[data-test='tip']").text();
     expect(hint).toContain("does not publish");
     expect(hint).not.toMatch(/recipe|mysql_limits|max_connections/i);
   });
