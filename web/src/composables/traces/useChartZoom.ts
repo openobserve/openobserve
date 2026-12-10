@@ -49,9 +49,10 @@ export function panRange(range: ZoomRange, delta: number, bounds: ZoomRange): Zo
 export default function useChartZoom(getChart: () => any, onBeforeFit?: () => void) {
   const chartKey = ref(0);
 
-  // Read the live zoom so a button press continues from the wheel's level.
+  // Read the live zoom so a button press continues from the wheel's level; getOption deep-copies every node.
   const currentZoom = (chart: any): number => {
-    const z = chart.getOption?.()?.series?.[0]?.zoom;
+    const series = chart.getModel?.()?.getSeriesByIndex?.(0);
+    const z = series ? series.option?.zoom : chart.getOption?.()?.series?.[0]?.zoom;
     return typeof z === "number" && z > 0 ? z : 1;
   };
 

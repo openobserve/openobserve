@@ -40,22 +40,15 @@ pub async fn run_region_local() -> Result<(), anyhow::Error> {
 }
 
 fn scheduler_config() -> worker::SchedulerConfig {
-    // Get configuration
     let cfg = get_config();
-
-    // Create scheduler config
-    let keep_alive_interval_secs = std::cmp::max(
-        60,
-        std::cmp::min(
-            cfg.limit.alert_schedule_timeout,
-            cfg.limit.report_schedule_timeout,
-        ) / 4,
-    ) as u64;
     worker::SchedulerConfig {
         alert_schedule_concurrency: cfg.limit.alert_schedule_concurrency,
         alert_schedule_timeout: cfg.limit.alert_schedule_timeout,
         report_schedule_timeout: cfg.limit.report_schedule_timeout,
         poll_interval_secs: cfg.limit.alert_schedule_interval as u64, // Can be configurable
-        keep_alive_interval_secs,
+        keep_alive_interval_secs: worker::SchedulerConfig::renewal_interval_secs(
+            cfg.limit.alert_schedule_timeout,
+            cfg.limit.report_schedule_timeout,
+        ),
     }
 }

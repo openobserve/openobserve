@@ -44,11 +44,13 @@ pub enum MemoryConsumer {
     MemoryQueue,
     #[cfg(feature = "enterprise")]
     McpClientMetadataCache,
+    #[cfg(feature = "enterprise")]
+    TelemetryAdvisorSample,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 2 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -63,6 +65,8 @@ impl MemoryConsumer {
         MemoryConsumer::MemoryQueue,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -157,6 +161,14 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_MCP_CLIENT_METADATA_CACHE",
                 ..spec
             },
+            // Scheduled runs sample on scheduler nodes, Analyse on the node that serves it.
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::TelemetryAdvisorSample => ConsumerSpec {
+                name: "telemetry_advisor_sample",
+                enabled_on: EnabledOn::TelemetryAdvisorSwitch,
+                ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
+                ..spec
+            },
         }
     }
 
@@ -212,6 +224,9 @@ pub enum EnabledOn {
     /// Every node serves `/oauth/authorize`, routers included.
     #[cfg(feature = "enterprise")]
     AnyNode,
+    /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
+    #[cfg(feature = "enterprise")]
+    TelemetryAdvisorSwitch,
 }
 
 impl EnabledOn {
@@ -229,6 +244,10 @@ impl EnabledOn {
             EnabledOn::MemoryQueueSwitch => switches.memory_queue,
             #[cfg(feature = "enterprise")]
             EnabledOn::AnyNode => true,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::TelemetryAdvisorSwitch => {
+                switches.telemetry_advisor && (roles.querier || roles.scheduler)
+            }
         }
     }
 }
@@ -238,6 +257,7 @@ impl EnabledOn {
 pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
+    pub telemetry_advisor: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,6 +822,7 @@ mod tests {
                 case.switches = Switches {
                     file_cache: switch,
                     memory_queue: switch,
+                    telemetry_advisor: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -881,6 +902,26 @@ mod tests {
         }
         let off = allocate(&inputs("querier", 16 * GB)).unwrap();
         assert!(!off.item(MemoryConsumer::FileMemoryCache).unwrap().enabled);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_telemetry_advisor_sample_needs_the_advisor_on_and_a_sampling_role() {
+        for (node_role, on, expected) in [
+            ("querier", false, false),
+            ("querier", true, true),
+            ("alertmanager", true, true),
+            ("ingester", true, false),
+        ] {
+            let mut case = inputs(node_role, 16 * GB);
+            case.switches.telemetry_advisor = on;
+            let allocation = allocate(&case).unwrap();
+            assert_eq!(
+                enabled(&allocation).contains(&MemoryConsumer::TelemetryAdvisorSample),
+                expected,
+                "{node_role} {on}"
+            );
+        }
     }
 
     #[test]
@@ -1099,6 +1140,8 @@ mod tests {
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

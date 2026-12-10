@@ -31,23 +31,6 @@ class SearchPage:
         self.base_url = base_url
         self.org_id = org_id
 
-    def search_partition_logs_query_2_hours_stream(self, session, base_url, user_email, user_password, org_id, stream_name):
-        headers = {"Content-Type": "application/json", "Custom-Header": "value"}
-        session.auth = HTTPBasicAuth(user_email, user_password)
-
-        now = datetime.now(timezone.utc)
-        end_time = int(now.timestamp() * 1000000)
-        payload = {
-            "sql": f"SELECT * FROM \"{stream_name}\"",
-            "start_time": self.two_hours_ago,
-            "end_time": end_time
-        }
-        response = session.post(f"{base_url}api/{org_id}/_search_partition?type=logs", headers=headers, json=payload)
-        assert response.status_code == 200, f"Failed to search logs: {response.content}"
-        print(f"Search Partition Logs {user_email} Response: {response.content}")
-        return response
-
-
     def search_cache_logs_query_2_hours_stream(self, session, base_url, user_email, user_password, org_id, stream_name):
         """Search logs with caching enabled."""
         headers = {"Content-Type": "application/json", "Custom-Header": "value"}

@@ -48,6 +48,7 @@ import {
 import { streamGroupLabels } from "@/composables/useFieldGrouping";
 import { interestingRowsOf, storedInterestingFields } from "@/utils/logs/interestingFields";
 import { buildStreamNameColumn, shouldShowStreamNameColumn } from "@/utils/logs/streamNameColumn";
+import { LOGS_TIMESTAMP_COL_WIDTH } from "@/utils/logs/logsTableLayout";
 import type { KeyFieldsConfig, FieldGroupingConfig } from "@/composables/useServiceCorrelation";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { getCachedSemanticGroups } from "@/utils/semanticGroupsCache";
@@ -913,11 +914,7 @@ export const useStreamFields = () => {
               showWrap: false,
               wrapContent: false,
             },
-            // 236 + the 24px expand gutter = the 260 the pre-migration table
-            // gave the timestamp cell, which rendered the chevron INSIDE it.
-            // The arrow is its own column here (so it stays put if timestamp
-            // ever stops being first), so its width comes out of this budget.
-            size: 236,
+            size: LOGS_TIMESTAMP_COL_WIDTH,
           });
         }
 
@@ -935,8 +932,8 @@ export const useStreamFields = () => {
             // columns are named differently on purpose; do not unify them.
             header: raw("source"),
             sortable: true,
-            // Elastic: the source column fills the width left beside the
-            // fixed-width timestamp column.
+            // The source column fills the width left beside the fixed-width
+            // timestamp column.
             resizable: false,
             meta: {
               closable: false,
@@ -979,11 +976,7 @@ export const useStreamFields = () => {
               showWrap: false,
               wrapContent: false,
             },
-            // 236 + the 24px expand gutter = the 260 the pre-migration table
-            // gave the timestamp cell, which rendered the chevron INSIDE it.
-            // The arrow is its own column here (so it stays put if timestamp
-            // ever stops being first), so its width comes out of this budget.
-            size: 236,
+            size: LOGS_TIMESTAMP_COL_WIDTH,
           });
         }
 

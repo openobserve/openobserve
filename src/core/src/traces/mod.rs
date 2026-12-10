@@ -70,7 +70,6 @@ use ::stream::get_stream;
 use config::utils::schema::format_stream_name;
 
 use crate::{
-    alerts::alert::AlertExt,
     common::meta::{
         http::{ERROR_HEADER, HttpResponse as MetaHttpResponse, error_header_value},
         otlp::{otlp_error_response, otlp_export_response, otlp_rejection_response},
@@ -79,7 +78,7 @@ use crate::{
     },
     ingestion::{
         PartitionMemo, TriggerAlertData, check_batch_schema, check_ingestion_allowed,
-        evaluate_trigger, get_thread_id, grpc::get_val, write_file,
+        get_thread_id, grpc::get_val, spawn_realtime_triggers, write_file,
     },
     logs::IngestJsonData,
     traces::{
@@ -1937,7 +1936,7 @@ async fn write_traces(
     }
 
     // Start get stream alerts
-    let mut stream_alerts_map: HashMap<String, Vec<Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<Arc<Alert>>> = HashMap::new();
     crate::ingestion::get_stream_alerts(
         &[StreamParams {
             org_id: org_id.to_owned().into(),
@@ -1956,6 +1955,19 @@ async fn write_traces(
     let mut triggers: TriggerAlertData =
         Vec::with_capacity(cur_stream_alerts.map_or(0, |v| v.len()));
     let mut evaluated_alerts = HashSet::new();
+    let alert_keys: Vec<String> = cur_stream_alerts
+        .into_iter()
+        .flatten()
+        .map(|alert| {
+            format!(
+                "{}/{}/{}/{}",
+                org_id,
+                StreamType::Traces,
+                stream_name,
+                alert.get_unique_key()
+            )
+        })
+        .collect();
     // An org with an alert downtime classifies every matching row, so a muted row hides none.
     let mut mute_split = cur_stream_alerts
         .and_then(|_| crate::ingestion::realtime_mute::RealtimeMuteSplit::for_org(org_id, 1));
@@ -2024,31 +2036,20 @@ async fn write_traces(
                 None => triggers.len() < alerts.len(),
             }
         {
-            let alert_end_time = now_micros();
-            for alert in alerts {
-                let key = format!(
-                    "{}/{}/{}/{}",
-                    org_id,
-                    StreamType::Traces,
-                    stream_name,
-                    alert.get_unique_key()
-                );
+            for (alert, key) in alerts.iter().zip(&alert_keys) {
                 // check if alert already evaluated
                 let done = match &mute_split {
-                    Some(split) => split.is_full(&key),
-                    None => evaluated_alerts.contains(&key),
+                    Some(split) => split.is_full(key),
+                    None => evaluated_alerts.contains(key),
                 };
                 if done {
                     continue;
                 }
 
-                if let Ok(Some(data)) = alert
-                    .evaluate(Some(&record_val), (None, alert_end_time), None)
-                    .await
-                    .map(|res| res.data)
-                {
+                if crate::alerts::realtime_matches(&alert.query_condition, &record_val) {
+                    let data = vec![record_val.clone()];
                     match mute_split.as_mut() {
-                        Some(split) => split.push(&key, alert, data, None).await,
+                        Some(split) => split.push(key, alert, data, None).await,
                         None => {
                             triggers.push((
                                 alert.clone(),
@@ -2101,11 +2102,11 @@ async fn write_traces(
     })?;
 
     if let Some(split) = mute_split {
-        tokio::spawn(split.evaluate());
+        split.spawn();
     }
     // only one trigger per request; notification/db work must not block ingestion
     if !triggers.is_empty() {
-        tokio::spawn(evaluate_trigger(triggers));
+        spawn_realtime_triggers(triggers);
     }
 
     Ok(req_stats)

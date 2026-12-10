@@ -419,6 +419,7 @@ const useRoutes = () => {
       meta: {
         keepAlive: true,
         titleKey: "menu.search",
+        prefetch: [() => import("@/plugins/logs/SearchResult.vue")],
         allowOnEmptyData: true,
         licenseFeatureFromStreamType: true,
       },

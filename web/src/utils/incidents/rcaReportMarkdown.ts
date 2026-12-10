@@ -144,7 +144,8 @@ const rcaMarked = new Marked({
     },
     // Model-written links are untrusted: show their destination without making them clickable.
     link({ href, text, tokens }: Tokens.Link) {
-      if (text === href) return escapeHtml(href);
+      // A bare email is autolinked to its own mailto, so its destination would only repeat it.
+      if (text === href || href === `mailto:${text}`) return escapeHtml(text);
       return `${this.parser.parseInline(tokens)} (${escapeHtml(href)})`;
     },
     // Never load a model-chosen remote image: show its alt text instead.

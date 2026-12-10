@@ -15,6 +15,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
+use config::meta::telemetry_advisor::advisor_concurrency;
 use tokio::{
     sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc},
     time,
@@ -43,6 +44,14 @@ pub struct SchedulerConfig {
     pub report_schedule_timeout: i64,
     pub poll_interval_secs: u64,
     pub keep_alive_interval_secs: u64,
+}
+
+impl SchedulerConfig {
+    /// Four renewals per shorter lease, so a late renewal never lets `watch_timeout` hand a
+    /// running job to another node.
+    pub fn renewal_interval_secs(alert_timeout: i64, report_timeout: i64) -> u64 {
+        std::cmp::max(10, std::cmp::min(alert_timeout, report_timeout) / 4) as u64
+    }
 }
 
 /// Per-module pull/dispatch settings (A3/A4). Each module runs its own pull loop, cadence,
@@ -568,6 +577,10 @@ impl Scheduler {
             module_cfg.poll_interval_secs = mc.poll_interval_secs;
             if let Some(secs) = mc.lease_timeout_secs {
                 module_cfg.alert_schedule_timeout = secs;
+                module_cfg.keep_alive_interval_secs = SchedulerConfig::renewal_interval_secs(
+                    secs,
+                    module_cfg.report_schedule_timeout,
+                );
             }
             lanes.push(SchedulerLane::new(
                 Some(mc.module),
@@ -809,10 +822,12 @@ fn autoobserve_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
     }
 }
 
+/// Fixed by CPU count, not the alert setting: many org runs at once only queue on each other.
 fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    let cpu_num = config::get_config().limit.cpu_num;
     ModuleSchedulerConfig {
         module: TriggerModule::TelemetryAdvisor,
-        concurrency: base.alert_schedule_concurrency,
+        concurrency: advisor_concurrency(cpu_num) as i64,
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -1381,6 +1396,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_every_lane_lease_survives_a_missed_renewal() {
+        let cfg = config::get_config();
+        let base = super::super::scheduler_config();
+        let mut modules = resolve_module_configs(&cfg, &base);
+        // OSS builds leave the on-call lease unset; 60 s is the enterprise default.
+        modules.retain(|m| m.module != TriggerModule::OncallEscalation);
+        modules.push(ModuleSchedulerConfig {
+            module: TriggerModule::OncallEscalation,
+            concurrency: 1,
+            poll_interval_secs: 5,
+            lease_timeout_secs: Some(60),
+        });
+        let scheduler = Scheduler::new_with_shared_and_modules(base, modules);
+        for lane in &scheduler.lanes {
+            let c = &lane.job_puller.config;
+            let interval = c.keep_alive_interval_secs as i64;
+            for lease in [c.alert_schedule_timeout, c.report_schedule_timeout] {
+                assert!(
+                    lease >= 2 * interval,
+                    "lane {:?}: lease {lease}s, renewal every {interval}s",
+                    lane.job_puller.module
+                );
+            }
+        }
+    }
+
     /// `ZO_SCHEDULER_ONCALL_CONCURRENCY` is the generic per-module knob and wins when set;
     /// `O2_ONCALL_ESCALATION_CONCURRENCY` is the feature's own and is the fallback. Both are
     /// documented, so neither may be silently ignored.
@@ -1554,7 +1596,7 @@ mod tests {
             (lane.module.clone(), lane.concurrency),
             (
                 TriggerModule::TelemetryAdvisor,
-                make_config().alert_schedule_concurrency
+                advisor_concurrency(config::get_config().limit.cpu_num) as i64
             )
         );
         assert!(TriggerModule::TelemetryAdvisor.hidden_from_older_pullers());

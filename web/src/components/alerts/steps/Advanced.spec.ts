@@ -363,3 +363,57 @@ describe("Advanced — on-call team picker", () => {
     expect(host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions).toEqual([]);
   });
 });
+
+describe("Advanced — runbook URL", () => {
+  it("writes the link into the PARENT form", async () => {
+    const host = mountDescendant();
+
+    await host
+      .find('[data-test="alert-runbook-url-input"] input')
+      .setValue("https://wiki.example.com/rb");
+    await flushPromises();
+
+    expect(hostForm(host).state.values.runbook_url).toBe("https://wiki.example.com/rb");
+  });
+
+  it("sits directly after the description", () => {
+    const host = mountDescendant();
+    const row = host.find('[data-test="alert-runbook-url-input"]').element.parentElement!;
+    const before = row.previousElementSibling!;
+
+    expect(before.querySelector('textarea[aria-label="Description"]')).not.toBeNull();
+  });
+
+  it("checks the link when the field is left, then clears the message as it is fixed", async () => {
+    const host = mountDescendant();
+    const input = host.find('[data-test="alert-runbook-url-input"] input');
+    const message = () => host.find('[data-test="alert-runbook-url-input"]').text();
+    const schemeError = i18n.global.t("alerts.validation.runbookUrlScheme");
+
+    await input.setValue("wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+
+    await input.trigger("blur");
+    await flushPromises();
+    expect(message()).toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors.length).toBeGreaterThan(0);
+
+    await input.setValue("https://wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors).toEqual([]);
+
+    await input.setValue("https://wiki example.com");
+    await flushPromises();
+    expect(message()).toContain(i18n.global.t("alerts.validation.runbookUrlWhitespace"));
+  });
+
+  it("is absent on a composite alert, which stores no runbook", async () => {
+    const host = mountDescendant();
+    hostForm(host).setFieldValue("is_real_time", "composite");
+    await flushPromises();
+
+    expect(host.find('[data-test="alert-runbook-url-input"]').exists()).toBe(false);
+  });
+});

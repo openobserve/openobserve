@@ -24,6 +24,7 @@ import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
 import { parseSearchError } from "@/utils/query/searchError";
 import { gt } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
+import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
   formulaInputs,
   isFormulaQuery,
@@ -337,6 +338,8 @@ export const usePanelPromQLExecutor = (ctx: {
 
               // Get series limit from config
               const maxSeries = promqlSeriesCap(panelSchema.value?.type, store.state?.zoConfig);
+              const firedSeries: Record<string, string>[] | undefined =
+                panelSchema.value?.config?.fired_series;
 
               const isShifted = queryIndex !== panelQueryIndex;
               // Create chunk processor for efficient metric merging
@@ -346,6 +349,7 @@ export const usePanelPromQLExecutor = (ctx: {
                 keepFirst: isShifted
                   ? () => (queryResults[panelQueryIndex]?.result ?? []).map((m: any) => m?.metric)
                   : undefined,
+                prefer: firedSeries ? firedMatcher(firedSeries) : undefined,
               });
               chunkProcessors[queryIndex] = chunkProcessor;
 

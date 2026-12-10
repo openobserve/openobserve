@@ -20,11 +20,9 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::{Error, ErrorCodes};
+pub use openobserve_core::authz::StreamPermissionResourceType;
 #[cfg(feature = "enterprise")]
-pub use openobserve_core::authz::{
-    StreamPermissionResourceType, check_cipher_key_permissions, check_cipher_key_permissions_multi,
-    check_stream_permissions,
-};
+pub use openobserve_core::authz::{check_cipher_key_permissions, check_stream_permissions};
 use search::sql::Sql;
 
 // ============================================================================
@@ -39,6 +37,16 @@ pub fn get_bool_from_request(query: &HashMap<String, String>, param_name: &str) 
         .get(param_name)
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or(false)
+}
+
+/// The comma-separated values of a query parameter, without empty entries.
+pub fn get_list_from_request(query: &HashMap<String, String>, param_name: &str) -> Vec<String> {
+    query.get(param_name).map_or(vec![], |v| {
+        v.split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    })
 }
 
 /// Validates query fields against stream schema and User-Defined Schema (UDS)

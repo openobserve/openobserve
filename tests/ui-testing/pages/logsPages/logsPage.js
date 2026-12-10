@@ -448,7 +448,7 @@ export class LogsPage {
         this.drillDownDimensionSearch = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-search"]`;
         this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-toggle"]';
         this.drillDownDimensionsNoMatch = '[data-test="logs-drilldown-dimensions-no-match"]';
-        this.drillDownStreamRowSelector = '[data-test="logs-drill-down-stream-row"]';
+        this.drillDownFieldRailSelector = '[data-test="logs-drilldown-dimensions"]';
         this.drillDownStreamSelectTrigger = '[data-test="logs-drilldown-stream-select-trigger"]';
         this.drillDownCard = '[data-test="logs-drilldown-card"]';
         this.drillDownCardChart = '[data-test="logs-drilldown-card"] [data-test="logs-drilldown-card-chart"]';
@@ -462,7 +462,6 @@ export class LogsPage {
         this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
         this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
         this.drillDownSidebarStreamSelectSelector = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
-        this.drillDownStreamRowCompareSelector = '[data-test="logs-drill-down-stream-row-compare"]';
         this.drillDownCardPlot = '[data-test="logs-drilldown-card-plot"]';
         this.drillDownCardError = '[data-test="logs-drilldown-card-error"]';
         this.drillDownNoEventsText = '[data-test="logs-drill-down-no-events-found-text"]';
@@ -1137,8 +1136,11 @@ export class LogsPage {
                     // Wait deterministically for the popover to close — OSelect in multi-mode
                     // may stay open after toggle so we Escape and re-wait too.
                     await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
-                    await this.page.keyboard.press('Escape').catch(() => {});
-                    await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    // A stray Escape would also dismiss any toast the stream switch just raised.
+                    if (await popoverNode.isVisible()) {
+                        await this.page.keyboard.press('Escape').catch(() => {});
+                        await popoverNode.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+                    }
                     testLogger.info(`selectStream: Selected stream: ${stream}`);
                     return;
                 }
@@ -1991,52 +1993,6 @@ export class LogsPage {
     // Search partition methods
     async clickRunQueryButton() {
         await this.page.locator(this.runQueryButton).click();
-    }
-
-    async verifySearchPartitionResponse() {
-        const orgName = getOrgIdentifier() || 'default';
-        const searchPartitionPromise = this.page.waitForResponse(response =>
-            response.url().includes(`/api/${orgName}/_search_partition`) &&
-            response.request().method() === 'POST'
-        );
-        
-        const searchPartitionResponse = await searchPartitionPromise;
-        const searchPartitionData = await searchPartitionResponse.json();
-
-        expect(searchPartitionData).toHaveProperty('partitions');
-        expect(searchPartitionData).toHaveProperty('histogram_interval');
-        expect(searchPartitionData).toHaveProperty('order_by', 'asc');
-
-        return searchPartitionData;
-    }
-
-    async captureSearchCalls() {
-        const searchCalls = [];
-        const orgName = getOrgIdentifier() || 'default';
-
-        // Create the event listener function
-        const responseHandler = async response => {
-            if (response.url().includes(`/api/${orgName}/_search`) &&
-                response.request().method() === 'POST') {
-                const requestData = await response.request().postDataJSON();
-                searchCalls.push({
-                    start_time: requestData.query.start_time,
-                    end_time: requestData.query.end_time,
-                    sql: requestData.query.sql
-                });
-            }
-        };
-        
-        // Attach the event listener
-        this.page.on('response', responseHandler);
-        
-        try {
-            await this.page.waitForTimeout(2000);
-            return searchCalls;
-        } finally {
-            // Always remove the event listener to prevent memory leaks
-            this.page.removeListener('response', responseHandler);
-        }
     }
 
         async verifyStreamingModeResponse() {
@@ -14016,8 +13972,8 @@ export class LogsPage {
         return () => answered;
     }
 
-    drillDownStreamRow() {
-        return this.page.locator(this.drillDownStreamRowSelector);
+    drillDownFieldRail() {
+        return this.page.locator(this.drillDownFieldRailSelector);
     }
 
     drillDownStreamSelect() {
@@ -14028,12 +13984,8 @@ export class LogsPage {
         return this.page.locator(this.drillDownSidebarStreamSelectSelector);
     }
 
-    drillDownStreamRowSelect() {
-        return this.drillDownStreamRow().locator(this.drillDownStreamSelectTrigger);
-    }
-
-    drillDownStreamRowCompare() {
-        return this.drillDownStreamRow().locator(this.drillDownStreamRowCompareSelector);
+    drillDownFieldRailSelect() {
+        return this.drillDownFieldRail().locator(this.drillDownStreamSelectTrigger);
     }
 
     drillDownToggle() {
