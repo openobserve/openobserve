@@ -159,6 +159,7 @@ def test_summary_lists_the_toolset_and_whether_the_caller_may_approve_through_it
     assert [(c["name"], c["can_approve"]) for c in mine] == [(toolset["name"], True)]
     assert isinstance(summary["max_connections"], int)
     assert summary["max_connections"] >= 1
+    assert isinstance(summary["has_slack_channel"], bool)
 
 
 def test_runs_are_listed_filtered_by_state_and_text(api, new_run):
@@ -265,6 +266,10 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert got.json()["goal"] == body["goal"]
     assert {"kind": "org_admins", "name": "Org admins"} in got.json()["approvers"]
     assert saved["id"] in [s["id"] for s in api.get("saved").json()["autoresolve"]]
+    # No AutoResolve starts from this alert, so the filter leaves the person's one out.
+    of_alert = api.get("saved", params={"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz"})
+    assert of_alert.status_code == 200, of_alert.text
+    assert of_alert.json()["autoresolve"] == []
 
     changed = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert changed.status_code == 200, changed.text

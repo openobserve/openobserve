@@ -75,6 +75,8 @@ pub struct SavedTrigger {
     pub alert_id: Option<String>,
     /// Null when the alert is gone.
     pub alert_name: Option<String>,
+    /// Whether the alert is switched on; null when the alert is gone.
+    pub alert_enabled: Option<bool>,
     pub enabled: bool,
     /// Turned off by an edit; someone who may approve must turn it on again.
     pub paused_for_reapproval: bool,
@@ -190,7 +192,15 @@ pub(crate) trait SavedFacts: Send + Sync {
     /// The org chose a Slack channel, where triggered runs ask for approval.
     async fn has_slack_channel(&self, org: &str) -> anyhow::Result<bool>;
     /// `None` when the org has no such alert.
-    async fn alert_name(&self, org: &str, alert_id: &str) -> Option<String>;
+    async fn alert(&self, org: &str, alert_id: &str) -> Option<AlertFacts>;
+}
+
+/// What a save and a saved AutoResolve's page read from the alert a trigger names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlertFacts {
+    pub name: String,
+    pub is_real_time: bool,
+    pub enabled: bool,
 }
 
 /// The production [SavedFacts]: the Slack insights settings and the alert store.
@@ -207,12 +217,14 @@ impl SavedFacts for LiveSavedFacts {
         Ok(settings.channel.is_some())
     }
 
-    async fn alert_name(&self, org: &str, alert_id: &str) -> Option<String> {
+    async fn alert(&self, org: &str, alert_id: &str) -> Option<AlertFacts> {
         let id = svix_ksuid::Ksuid::from_str(alert_id).ok()?;
-        crate::alerts::alert::get_by_id_db(org, id)
-            .await
-            .ok()
-            .map(|alert| alert.name)
+        let alert = crate::alerts::alert::get_by_id_db(org, id).await.ok()?;
+        Some(AlertFacts {
+            name: alert.name,
+            is_real_time: alert.is_real_time,
+            enabled: alert.enabled,
+        })
     }
 }
 
@@ -249,6 +261,14 @@ impl Valid {
 /// The org's saved AutoResolves, by name.
 pub async fn list(org: &str) -> Result<SavedList, SavedError> {
     let rows = table::list(org).await?;
+    Ok(SavedList {
+        autoresolve: views(org, rows).await?,
+    })
+}
+
+/// The org's saved AutoResolves whose trigger names this alert, by name.
+pub async fn list_for_alert(org: &str, alert_id: &str) -> Result<SavedList, SavedError> {
+    let rows = table::list_for_alerts(org, &[alert_id.to_string()]).await?;
     Ok(SavedList {
         autoresolve: views(org, rows).await?,
     })
@@ -372,6 +392,12 @@ pub fn slack_approval_available(org: &str) -> bool {
     ent_slack::enabled_for(org)
 }
 
+/// Whether the org chose the Slack channel triggered runs ask in; false when Slack is off or
+/// its settings cannot be read.
+pub async fn has_slack_channel(org: &str) -> bool {
+    require_slack_channel(&LiveSavedFacts, org).await.is_ok()
+}
+
 /// Whether this region holds the scheduler claim, as `jobs` reads it; only for the notice,
 /// never a lock.
 pub async fn triggers_fire_here() -> bool {
@@ -417,7 +443,7 @@ pub(crate) async fn save_with(
     require_approve(seams, org, email, &valid.connections).await?;
     let triggered = valid.kind != TriggerKind::Person;
     if triggered {
-        require_slack_channel(seams, org).await?;
+        require_slack_channel(seams.facts, org).await?;
     }
     let now = now_micros();
     let email = email.trim().to_string();
@@ -518,13 +544,13 @@ pub(crate) async fn set_trigger_on(
         let connections =
             validate_connections(seams.approve.connections, org, &ids, &known).await?;
         let alert_id = row.trigger_alert_id.as_deref().unwrap_or_default();
-        if seams.facts.alert_name(org, alert_id).await.is_none() {
+        if seams.facts.alert(org, alert_id).await.is_none() {
             return Err(invalid(
                 "The alert that starts this AutoResolve no longer exists.",
             ));
         }
         require_approve(seams, org, email, &connections).await?;
-        require_slack_channel(seams, org).await?;
+        require_slack_channel(seams.facts, org).await?;
         patch.trigger_approved_by = Some(Some(email.trim().to_string()));
         patch.trigger_approved_at_us = Some(Some(now));
     }
@@ -555,11 +581,11 @@ async fn write_unchanged(
 }
 
 /// Slack first: with Slack off no channel setting helps, and a triggered run would only lapse.
-async fn require_slack_channel(seams: &SavedSeams<'_>, org: &str) -> Result<(), SavedError> {
-    if !seams.facts.slack_on(org) {
+async fn require_slack_channel(facts: &dyn SavedFacts, org: &str) -> Result<(), SavedError> {
+    if !facts.slack_on(org) {
         return Err(SavedError::SlackOff);
     }
-    match seams.facts.has_slack_channel(org).await {
+    match facts.has_slack_channel(org).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(SavedError::NoSlackChannel),
         Err(e) => {
@@ -567,6 +593,21 @@ async fn require_slack_channel(seams: &SavedSeams<'_>, org: &str) -> Result<(), 
             Err(SavedError::SlackUnreadable)
         }
     }
+}
+
+/// The alert a trigger names: it must exist, and a real-time alert never starts a run.
+async fn require_alert(
+    facts: &dyn SavedFacts,
+    org: &str,
+    alert_id: &str,
+) -> Result<AlertFacts, SavedError> {
+    let Some(alert) = facts.alert(org, alert_id).await else {
+        return Err(invalid("The chosen alert no longer exists."));
+    };
+    if alert.is_real_time {
+        return Err(invalid("A real-time alert cannot start an AutoResolve."));
+    }
+    Ok(alert)
 }
 
 fn invalid(message: &str) -> SavedError {
@@ -608,10 +649,10 @@ async fn validate(
     let alert_id = match (input.trigger_kind, alert_id) {
         (TriggerKind::Person, _) => None,
         (_, None) => return Err(invalid("Choose the alert that starts this AutoResolve.")),
-        (_, Some(id)) if seams.facts.alert_name(org, id).await.is_none() => {
-            return Err(invalid("The chosen alert no longer exists."));
+        (_, Some(id)) => {
+            require_alert(seams.facts, org, id).await?;
+            Some(id.to_string())
         }
-        (_, Some(id)) => Some(id.to_string()),
     };
     Ok(Valid {
         name: name.to_string(),
@@ -688,20 +729,20 @@ pub(crate) async fn views(
         .into_iter()
         .collect();
     let here = triggers_fire_here().await;
-    let mut alert_names: HashMap<String, Option<String>> = HashMap::new();
+    let mut alerts: HashMap<String, Option<AlertFacts>> = HashMap::new();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let alert_name = match &row.trigger_alert_id {
+        let alert = match &row.trigger_alert_id {
             Some(id) => {
-                if !alert_names.contains_key(id) {
-                    let name = LiveSavedFacts.alert_name(org, id).await;
-                    alert_names.insert(id.clone(), name);
+                if !alerts.contains_key(id) {
+                    let alert = LiveSavedFacts.alert(org, id).await;
+                    alerts.insert(id.clone(), alert);
                 }
-                alert_names.get(id).cloned().flatten()
+                alerts.get(id).cloned().flatten()
             }
             None => None,
         };
-        out.push(view(row, &names, alert_name, here)?);
+        out.push(view(row, &names, alert, here)?);
     }
     Ok(out)
 }
@@ -709,7 +750,7 @@ pub(crate) async fn views(
 fn view(
     row: AutoResolveRow,
     names: &HashMap<String, String>,
-    alert_name: Option<String>,
+    alert: Option<AlertFacts>,
     triggers_fire_here: bool,
 ) -> Result<SavedView, SavedError> {
     let stored = stored_names(&row)?;
@@ -734,7 +775,8 @@ fn view(
         trigger: SavedTrigger {
             kind: row.trigger_kind,
             alert_id: row.trigger_alert_id,
-            alert_name,
+            alert_name: alert.as_ref().map(|a| a.name.clone()),
+            alert_enabled: alert.map(|a| a.enabled),
             enabled: row.trigger_enabled,
             paused_for_reapproval: paused,
             approved_by: row.trigger_approved_by,
@@ -768,6 +810,8 @@ mod tests {
     const ADA: &str = "ada@example.com";
     const ALICE: &str = "alice@example.com";
     const ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz";
+    const REAL_TIME_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWr";
+    const PAUSED_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWp";
     const ON: Slack = Slack::Channel;
     const OFF: Slack = Slack::NoChannel;
     const UNREADABLE: Slack = Slack::Unreadable;
@@ -856,8 +900,13 @@ mod tests {
             }
         }
 
-        async fn alert_name(&self, _org: &str, alert_id: &str) -> Option<String> {
-            (alert_id == ALERT).then(|| "Checkout errors".to_string())
+        async fn alert(&self, _org: &str, alert_id: &str) -> Option<AlertFacts> {
+            let known = [ALERT, REAL_TIME_ALERT, PAUSED_ALERT].contains(&alert_id);
+            known.then(|| AlertFacts {
+                name: "Checkout errors".to_string(),
+                is_real_time: alert_id == REAL_TIME_ALERT,
+                enabled: alert_id != PAUSED_ALERT,
+            })
         }
     }
 
@@ -910,6 +959,22 @@ mod tests {
     fn on_by_ada(got: &Result<AutoResolveRow, SavedError>) -> bool {
         got.as_ref()
             .is_ok_and(|f| f.trigger_enabled && f.trigger_approved_by.as_deref() == Some(ADA))
+    }
+
+    fn seams<'a>(
+        db: &'a DatabaseConnection,
+        turns: &'a RecordingTurns,
+        org: &'a Org,
+    ) -> SavedSeams<'a> {
+        SavedSeams {
+            approve: Seams {
+                db,
+                turns,
+                connections: org,
+                facts: org,
+            },
+            facts: org,
+        }
     }
 
     #[test]
@@ -1031,6 +1096,65 @@ mod tests {
                 (saved, _) => saved,
             };
             assert!(check(&got), "{name}: {got:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_real_time_alert_starts_no_autoresolve() {
+        let refused = |got: &Result<AutoResolveRow, SavedError>| {
+            got.as_ref()
+                .is_err_and(|e| e.to_string() == "A real-time alert cannot start an AutoResolve.")
+        };
+        let on = |alert: &str, kind| SavedInput {
+            trigger_alert_id: Some(alert.to_string()),
+            ..input(kind, &["c1", "c2"])
+        };
+        for kind in [TriggerKind::Alert, TriggerKind::Incident] {
+            let db = memory_db().await;
+            let (org, turns) = (
+                Org {
+                    slack: ON,
+                    removed: None,
+                },
+                RecordingTurns::default(),
+            );
+            let seams = seams(&db, &turns, &org);
+            let saved = save_with(&seams, ORG, ADA, on(REAL_TIME_ALERT, kind)).await;
+            assert!(refused(&saved), "{kind:?} on save: {saved:?}");
+            assert_eq!(AutoResolve::find().count(&db).await.unwrap(), 0);
+
+            let flow = save_with(&seams, ORG, ADA, on(ALERT, kind)).await.unwrap();
+            let edited = update_with(&seams, ORG, ADA, &flow.id, on(REAL_TIME_ALERT, kind)).await;
+            assert!(refused(&edited), "{kind:?} on edit: {edited:?}");
+            let kept = table::get_with(&db, ORG, &flow.id).await.unwrap().unwrap();
+            assert_eq!(kept.trigger_alert_id.as_deref(), Some(ALERT));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_view_says_whether_its_alert_is_on() {
+        let db = memory_db().await;
+        let (org, turns) = (
+            Org {
+                slack: ON,
+                removed: None,
+            },
+            RecordingTurns::default(),
+        );
+        let seams = seams(&db, &turns, &org);
+        let flow = save_with(&seams, ORG, ADA, input(TriggerKind::Alert, &["c1"]))
+            .await
+            .unwrap();
+        let names = HashMap::from([("c1".to_string(), "github".to_string())]);
+        for (alert_id, want) in [
+            (ALERT, Some(true)),
+            (PAUSED_ALERT, Some(false)),
+            ("gone", None),
+        ] {
+            let alert = org.alert(ORG, alert_id).await;
+            let trigger = view(flow.clone(), &names, alert, true).unwrap().trigger;
+            assert_eq!(trigger.alert_enabled, want, "{alert_id}");
+            assert_eq!(trigger.alert_name.is_some(), want.is_some(), "{alert_id}");
         }
     }
 }

@@ -632,8 +632,12 @@ mod tests {
             Ok(true)
         }
 
-        async fn alert_name(&self, _org: &str, alert_id: &str) -> Option<String> {
-            (alert_id == ALERT).then(|| "Checkout errors".to_string())
+        async fn alert(&self, _org: &str, alert_id: &str) -> Option<saved::AlertFacts> {
+            (alert_id == ALERT).then(|| saved::AlertFacts {
+                name: "Checkout errors".to_string(),
+                is_real_time: false,
+                enabled: true,
+            })
         }
     }
 

@@ -18,7 +18,7 @@
 use axum::{
     Extension, Json,
     body::Bytes,
-    extract::Path,
+    extract::{Path, Query, rejection::QueryRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -30,7 +30,7 @@ use openobserve_core::autoresolve::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use super::{
     autoresolve_error, connection_refusal, disabled, failed, parse_body, refusal,
@@ -44,6 +44,14 @@ pub struct RunSavedBody {
     /// The incident the run works on; refused with 409 while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListSavedQuery {
+    /// Only the AutoResolves whose trigger names this alert.
+    #[serde(default)]
+    pub alert_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -60,11 +68,12 @@ pub struct TriggerBody {
     tag = "AutoResolve",
     operation_id = "AutoResolveListSaved",
     summary = "List saved AutoResolves",
-    description = "The org's saved AutoResolves, sorted by name, with their connections and trigger.",
+    description = "The org's saved AutoResolves, sorted by name, with their connections and trigger. With `alert_id`, only those whose trigger names that alert.",
     security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
+    params(("org_id" = String, Path, description = "Organization name"), ListSavedQuery),
     responses(
-        (status = 200, description = "Saved AutoResolves", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedList),
+        (status = 200, description = "Saved AutoResolves; `trigger.alert_enabled` is null when the alert is gone", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedList),
+        (status = 400, description = "A query parameter is malformed", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
@@ -73,11 +82,23 @@ pub struct TriggerBody {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn list_saved(Path(org_id): Path<String>) -> Response {
+pub async fn list_saved(
+    Path(org_id): Path<String>,
+    query: Result<Query<ListSavedQuery>, QueryRejection>,
+) -> Response {
     if let Some(off) = disabled() {
         return off;
     }
-    match saved::list(&org_id).await {
+    let Ok(Query(query)) = query else {
+        return refusal(StatusCode::BAD_REQUEST, "A query parameter is malformed.");
+    };
+    let alert_id = query.alert_id.as_deref().map(str::trim).unwrap_or_default();
+    let listed = if alert_id.is_empty() {
+        saved::list(&org_id).await
+    } else {
+        saved::list_for_alert(&org_id, alert_id).await
+    };
+    match listed {
         Ok(list) => MetaHttpResponse::json(list),
         Err(e) => saved_error("list saved", e),
     }
