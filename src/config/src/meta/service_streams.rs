@@ -26,7 +26,7 @@ use utoipa::ToSchema;
 use crate::meta::stream::StreamType;
 
 /// Information about a stream where a service was discovered
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct StreamInfo {
     /// Stream name
     pub stream_name: String,
@@ -68,6 +68,10 @@ pub struct StreamInfo {
     /// Set only when the caller asked for it and the check finished; absent means unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_data: Option<bool>,
+
+    /// The incident's alerts that watch this stream; set only on a correlate answer for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alerts: Vec<AlertRef>,
 }
 
 impl StreamInfo {
@@ -82,6 +86,7 @@ impl StreamInfo {
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
+            alerts: Vec::new(),
         }
     }
 
@@ -96,6 +101,7 @@ impl StreamInfo {
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
+            alerts: Vec::new(),
         }
     }
 
@@ -110,6 +116,7 @@ impl StreamInfo {
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
+            alerts: Vec::new(),
         }
     }
 
@@ -128,12 +135,13 @@ impl StreamInfo {
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
+            alerts: Vec::new(),
         }
     }
 }
 
 impl PartialEq for StreamInfo {
-    // `has_data` is a per-request annotation, so two copies of one stream stay equal across it.
+    // `has_data` and `alerts` are per-request annotations, so copies of one stream stay equal.
     fn eq(&self, other: &Self) -> bool {
         self.stream_name == other.stream_name
             && self.stream_type == other.stream_type
@@ -144,6 +152,9 @@ impl PartialEq for StreamInfo {
             && self.not_applied == other.not_applied
     }
 }
+
+// Equality skips `alerts`, whose thresholds are floats.
+impl Eq for StreamInfo {}
 
 impl std::hash::Hash for StreamInfo {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -157,6 +168,27 @@ impl std::hash::Hash for StreamInfo {
             v.hash(state);
         }
     }
+}
+
+/// An incident alert that watches a stream, as the incident page charts it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AlertRef {
+    pub id: String,
+    pub name: String,
+    /// `promql`, `sql` or `custom`, as the alert stores it.
+    pub query_type: String,
+    /// The PromQL or SQL the alert runs; `None` once the alert is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_secs: Option<i64>,
+    /// Last edit in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 /// Response from the correlate API

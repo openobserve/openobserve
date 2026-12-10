@@ -485,7 +485,7 @@ mod tests {
                 call.contains(sql),
                 "{handler} must authorize the SQL it runs"
             );
-            if let Some(search) = body.find("cache::search(") {
+            if let Some(search) = body.find("collect::search(") {
                 assert!(check < search, "{handler} must authorize before searching");
             }
         }

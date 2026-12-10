@@ -149,6 +149,15 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(iamRoute.path).toBe("iam");
     });
 
+    it("redirects the IAM root to Users in the route record, keeping the query", () => {
+      const routes = useEnterpriseRoutes();
+      const iamRoute = routes.find((route: any) => route.name === "iam");
+      expect(iamRoute.redirect({ query: { org_identifier: "o1" } })).toEqual({
+        name: "users",
+        query: { org_identifier: "o1" },
+      });
+    });
+
     // Test 8: Should have iam route component
     it("should have iam route component", () => {
       const routes = useEnterpriseRoutes();

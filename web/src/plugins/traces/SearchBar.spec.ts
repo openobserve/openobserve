@@ -3557,6 +3557,24 @@ describe("SearchBar", () => {
     });
   });
 
+  describe("updateQueryValue with a leading bracket", () => {
+    it("keeps SQL Mode on while a statement is typed inside brackets", async () => {
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = true;
+      searchObjInstance.data.editorValue = "(";
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      for (const text of ["(", "( SEL", '( SELECT * FROM "default" )']) {
+        (wrapper.vm as any).updateQueryValue(text);
+        expect(searchObjInstance.meta.sqlMode).toBe(true);
+      }
+
+      (wrapper.vm as any).updateQueryValue("(service_name = 'api')");
+      expect(searchObjInstance.meta.sqlMode).toBe(false);
+    });
+  });
+
   describe("recent-searches dropdown and the editor placeholder", () => {
     it("hides the typing placeholder while the dropdown is open, so only one list changes", async () => {
       wrapper = mountSearchBar();

@@ -175,7 +175,8 @@ export const CLASSES = {
   // One step above the text-sm body at most, so a heading never outweighs the conclusion line.
   h2: "text-base font-semibold text-text-heading leading-6 mt-4 mb-1.5 first:mt-0",
   h3: "text-sm font-semibold text-text-heading leading-6 mt-3 mb-1 first:mt-0",
-  code: "rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs",
+  // One step darker than the subtle fill, which is about 1.1:1 on the white answer and reads as no pill.
+  code: "rounded-default bg-surface-subtle-hover text-code-text px-1 py-px font-mono text-xs",
   strong: "font-semibold text-text-heading",
   link: "text-text-link font-medium no-underline underline-offset-2 hover:underline",
   host: "text-text-secondary ms-1 text-xs",

@@ -40,9 +40,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="sm-toolbar"
                 variant="outline"
                 icon-right="arrow-drop-down"
+                :aria-label="currentToggleOption.label"
               >
                 <OIcon :name="currentToggleOption.icon" size="sm" class="shrink-0" />
-                {{ currentToggleOption.label }}
+                <OTooltip
+                  v-if="toolbarToggleDropdownIconOnly"
+                  :content="currentToggleOption.label"
+                />
+                <template v-else>{{ currentToggleOption.label }}</template>
               </OButton>
             </template>
             <ODropdownItem
@@ -1913,7 +1918,7 @@ import useNotifications from "@/composables/useNotifications";
 import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { isExplainQuery, isSqlQuery } from "@/utils/query/sqlUtils";
+import { isExplainQuery } from "@/utils/query/sqlUtils";
 import {
   applyDownloadRange,
   downloadRangeWindow,
@@ -1921,7 +1926,11 @@ import {
   sqlLimitOf,
 } from "@/utils/logs/downloadRange";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
-import { appendConjunct, looksLikeSqlStatement } from "@/utils/query/freeTextFilter";
+import {
+  appendConjunct,
+  looksLikeSqlStatement,
+  staysSqlStatement,
+} from "@/utils/query/freeTextFilter";
 import { buildFilterContext, isFilterHeld } from "@/composables/useLogs/freeTextSearch";
 import { useFreeTextPreview } from "@/composables/useLogs/useFreeTextPreview";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
@@ -2758,6 +2767,10 @@ export default defineComponent({
     );
     const toolbarMoveResetToMenu = computed(() => availableLeftWidth.value < 288);
     const toolbarToggleAsDropdown = computed(() => availableLeftWidth.value < 216);
+    const toolbarToggleDropdownIconOnly = computed(
+      () =>
+        availableLeftWidth.value < TOGGLE_DROPDOWN_WIDTH + TOOLBAR_GAP + MORE_BUTTON_WIDTH.value,
+    );
 
     // Width consumed by the always-present left content (toggle group in its
     // current collapse state, reset) plus the reserved More button.
@@ -3103,7 +3116,7 @@ export default defineComponent({
       // removed the SELECT/WITH prefix). Set sqlModeEditTransition so the
       // Index.vue watcher preserves the remaining filter expression instead of
       // clearing the editor.
-      if (value.trim() !== "" && searchObj.meta.sqlMode === true && !isSqlQuery(value)) {
+      if (value.trim() !== "" && searchObj.meta.sqlMode === true && !staysSqlStatement(value)) {
         searchObj.meta.sqlModeEditTransition = true;
         searchObj.meta.sqlMode = false;
         searchObj.data.filterErrMsg = "";
@@ -5703,6 +5716,7 @@ export default defineComponent({
       toolbarToggleIconOnly,
       toolbarMoveResetToMenu,
       toolbarToggleAsDropdown,
+      toolbarToggleDropdownIconOnly,
       isPinned,
       togglePin,
       pinSyntaxGuideIconOnly,

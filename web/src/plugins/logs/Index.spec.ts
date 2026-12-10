@@ -2582,26 +2582,71 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
     });
 
-    it("keeps the stream select above the pick-a-stream state", async () => {
+    it("keeps the stream select in its own row above the pick-a-stream state", async () => {
       await enterDrillDown({ withHits: false, selectedStream: [] });
 
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
       expect(
         wrapper
           .find('[data-test="logs-drill-down-stream-row"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
+      expect(wrapper.findAll('[data-test="logs-drilldown-stream-select-trigger"]')).toHaveLength(1);
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
-    it("holds a disabled Compare button beside the stream select when Drill down is not mounted", async () => {
+    it.each([
+      ["the field list is hidden", { showFields: false, sqlMode: false }],
+      ["SQL mode is on", { showFields: true, sqlMode: true }],
+    ])("keeps the stream select in its own row, not the rail, when %s", async (_, opts) => {
+      wrapper.vm.searchObj.meta.showFields = opts.showFields;
+      await enterDrillDown({ withHits: false, searchApplied: true, sqlMode: opts.sqlMode });
+
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+      expect(
+        wrapper
+          .find('[data-test="logs-drill-down-stream-row"]')
+          .find('[data-test="logs-drilldown-stream-select-trigger"]')
+          .exists(),
+      ).toBe(true);
+      wrapper.vm.searchObj.meta.showFields = true;
+    });
+
+    it("keeps the field rail beside the no-events state and pins a field from it", async () => {
+      wrapper.vm.searchObj.meta.showFields = true;
       await enterDrillDown({ withHits: false, searchApplied: true });
 
-      const row = wrapper.find('[data-test="logs-drill-down-stream-row"]');
-      expect(row.find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(true);
-      const compare = row.find('[data-test="logs-drill-down-stream-row-compare"]');
-      expect(compare.text()).toBe("Compare");
-      expect(compare.attributes("disabled")).toBeDefined();
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(rail.exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
+      wrapper.vm.searchObj.meta.drillDownDimensions = [];
+      rail.vm.$emit("toggle", "level");
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["level"]);
+    });
+
+    it("lists the stream's comparable fields in the rail, sorted, with pins checked", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "service" },
+        { name: "_internal" },
+        { name: "Logs", label: true },
+        { name: "level" },
+      ];
+      wrapper.vm.searchObj.meta.drillDownDimensions = ["service"];
+      wrapper.vm.searchObj.meta.showFields = true;
+      await enterDrillDown({ withHits: false, searchApplied: true });
+
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(
+        rail
+          .props("items")
+          .map((item: { field: string; checked: boolean }) => [item.field, item.checked]),
+      ).toEqual([
+        ["level", false],
+        ["service", true],
+      ]);
     });
 
     it("says what Drill down needs when no query has run yet", async () => {
@@ -2915,6 +2960,7 @@ describe("Logs Index", async () => {
     it("offers the Explain door once Drill down reports its findings", async () => {
       await enterDrillDown();
       expect(wrapper.vm.drillDownSummary).toBeNull();
+      expect(dashboard().vm.$slots["header-end"]).toBeUndefined();
 
       dashboard().vm.$emit("summary", {
         sides: { mode: "none", common: "", selection: "", baseline: "" },

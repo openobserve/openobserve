@@ -117,6 +117,24 @@ describe("useOrgHasUserData", () => {
     wrapper.unmount();
   });
 
+  it("says a user stream is listed while its stats are still empty", async () => {
+    listsFor({ org1: { logs: ["usage"], metrics: ["system_cpu_time"] } }, 0);
+    const { result, wrapper } = setup("org1");
+    expect(result.hasUserStream.value).toBeUndefined();
+    await flushPromises();
+    expect(result.hasUserStream.value).toBe(true);
+    expect(result.hasUserData.value).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("says no user stream is listed when only internal and synthetic streams exist", async () => {
+    listsFor({ org1: { logs: ["usage", "synthetics_results"] } }, 0);
+    const { result, wrapper } = setup("org1");
+    await flushPromises();
+    expect(result.hasUserStream.value).toBe(false);
+    wrapper.unmount();
+  });
+
   // the guide turned green on records still in the WAL; onboarding opened next must send the user Home
   it("counts a stream with no stats yet once a setup page saw its first record arrive", async () => {
     listsFor({ seen: { logs: ["default"] } }, 0);
@@ -208,6 +226,7 @@ describe("useOrgHasUserData", () => {
     const { result, wrapper } = setup("org1");
     await flushPromises();
     expect(result.hasUserData.value).toBeUndefined();
+    expect(result.hasUserStream.value).toBeUndefined();
     wrapper.unmount();
   });
 

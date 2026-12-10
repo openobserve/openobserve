@@ -81,8 +81,6 @@ export interface FooterData {
 
 export interface FooterUsage {
   credits?: number;
-  totalTokens?: number;
-  llmCalls?: number;
 }
 
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
@@ -433,20 +431,10 @@ export function boundedFindings(raw: unknown): FindingsData | null {
   };
 }
 
-/** The usage counters of `complete` or `usage`; `credits` only when the server says so. */
+/** The `usage` of `complete`; only the credit count is read, and only when the server says one. */
 export function footerUsage(raw: unknown): FooterUsage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const source = raw as Record<string, unknown>;
-  const credits = finite(source.credits);
-  const total =
-    finite(source.total_tokens) ?? sum(finite(source.input_tokens), finite(source.output_tokens));
-  const calls = finite(source.llm_calls);
-  const out: FooterUsage = {
-    ...(credits !== null && { credits }),
-    ...(total !== null && { totalTokens: total }),
-    ...(calls !== null && { llmCalls: calls }),
-  };
-  return Object.keys(out).length ? out : undefined;
+  const credits = finite((raw as { credits?: unknown } | null | undefined)?.credits);
+  return credits === null ? undefined : { credits };
 }
 
 /** The answer's steps in order; a policy refusal renders as its notice, not as a row. */
@@ -967,10 +955,6 @@ function bounded(value: unknown): string | null {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function sum(a: number | null, b: number | null): number | null {
-  return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 }
 
 // "Found 3 log streams" → 3: a string summary still carries its count.

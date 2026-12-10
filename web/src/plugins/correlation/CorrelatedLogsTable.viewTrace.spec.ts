@@ -56,6 +56,7 @@ vi.mock("@/composables/useCorrelatedLogs", async () => {
       totalHits: ref(1),
       took: ref(5),
       currentFilters: ref({}),
+      currentPage: ref(1),
       currentTimeRange: ref({ startTime: 0, endTime: 0 }),
       primaryStream: undefined,
       logStreamsCount: ref(1),

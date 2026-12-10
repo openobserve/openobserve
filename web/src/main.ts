@@ -43,6 +43,7 @@ import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
 import { captureInviteProof } from "@/utils/inviteProof";
+import { loadAICardContent } from "@/components/ingestion/ai/content";
 
 installFetchLicenseReceiver();
 // Before the router, whose sign-in redirect saves the current URL.
@@ -279,7 +280,11 @@ window.addEventListener("vite:preloadError", async (event) => {
 Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
   app.mount("#app");
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
-  const startReo = () => void reoInit();
+  const startReo = () => {
+    void reoInit();
+    // Folder pickers and detections share the card logos and js-yaml; fetch them now, not on the first click.
+    loadAICardContent().catch(() => {});
+  };
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();
   else if (typeof requestIdleCallback !== "undefined")
     requestIdleCallback(startReo, { timeout: 5000 });

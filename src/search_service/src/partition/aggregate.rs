@@ -206,7 +206,9 @@ pub async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_discovery_result = if !use_cache {
+    let cache_discovery_result = if !use_cache
+        || !crate::cache::is_time_range_cacheable(stream_type)
+    {
         CacheDiscoveryResult::empty(req.start_time, req.end_time)
     } else {
         match discover_cache_for_query(

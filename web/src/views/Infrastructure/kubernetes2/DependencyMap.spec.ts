@@ -88,6 +88,7 @@ const edge = (source: string, target: string, total: number, directed = true): M
   target,
   directed,
   total,
+  failed: 0,
   waypoints: [],
 });
 
@@ -241,6 +242,51 @@ describe("DependencyMap", () => {
     });
     expect(baseEdge("a-b").props("style").strokeDasharray).toBeUndefined();
     expect(baseEdge("b-c").props("style").strokeWidth).toBe(2);
+  });
+
+  it("draws an edge with failed attempts dashed in the negative colour, arrow included", async () => {
+    await mountMap(
+      [node("a", 0), node("b", 340), node("c", 680)],
+      [{ ...edge("a", "b", 1000), failed: 3 }, edge("b", "c", 1000)],
+    );
+    expect(baseEdge("a-b").props("style")).toMatchObject({
+      stroke: "var(--color-status-negative)",
+      strokeDasharray: "0.375rem 0.25rem",
+    });
+    expect(baseEdge("b-c").props("style").strokeDasharray).toBeUndefined();
+    const sent = flow()
+      .props("edges")
+      .find((e: any) => e.id === "a-b");
+    expect(sent.markerEnd.color).toBe("var(--color-status-negative)");
+    expect(sent.data.failed).toBe(true);
+  });
+
+  it("gives a failure-only edge the thinnest line and the label the view supplies", async () => {
+    await mountMap(
+      [node("a", 0), node("b", 340)],
+      [{ ...edge("a", "b", 0), failed: 4, label: "4 failed" }],
+    );
+    expect(baseEdge("a-b").props("style").strokeWidth).toBe(1.5);
+    await wrapper.setProps({ selectedEdgeId: "a-b" });
+    const failedPill = wrapper.find('[data-test="dependency-map-pill-failed"]');
+    expect(failedPill.text()).toBe("4 failed");
+    expect(failedPill.classes()).toContain("text-status-negative");
+    expect(pill("a-b").exists()).toBe(false);
+  });
+
+  it("draws a dashed legend item as two dots", async () => {
+    await mountMap([node("a", 0)], [], {
+      legend: [
+        { label: "shop", color: "var(--color-chart-series-1)" },
+        { label: "Failed connections", color: "var(--color-status-negative)", dashed: true },
+      ],
+    });
+    const items = wrapper.findAll('[data-test="dependency-map-legend"] li');
+    expect(items[0].findAll("span")).toHaveLength(1);
+    const dots = items[1].findAll("span span");
+    expect(dots).toHaveLength(2);
+    expect(dots[0].attributes("style")).toContain("var(--color-status-negative)");
+    expect(items[1].text()).toBe("Failed connections");
   });
 
   it("labels only a hovered hub's busiest edges", async () => {

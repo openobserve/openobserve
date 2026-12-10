@@ -23,7 +23,11 @@ import type { SubjectType } from "@/ts/interfaces/oncall";
 const stubs = {
   OCard: { name: "OCard", template: "<div><slot /></div>" },
   OCardSection: { name: "OCardSection", template: "<div><slot /></div>" },
-  OButton: { name: "OButton", template: "<button><slot /></button>" },
+  OButton: {
+    name: "OButton",
+    emits: ["click"],
+    template: "<button @click=\"$emit('click')\"><slot /></button>",
+  },
   OText: { name: "OText", template: "<span><slot /></span>" },
   ODescriptionList: { name: "ODescriptionList", template: "<dl><slot /></dl>" },
   ODescriptionItem: {
@@ -120,13 +124,52 @@ describe("OnCallAboutPage", () => {
 
   /// What routing passed over on the way is the half that answers "why not the
   /// team I expected", and the card used to drop it entirely.
-  it("keeps the notes routing recorded before its decision", () => {
+  it("keeps the notes routing recorded before its decision behind a toggle", async () => {
     const wrapper = render({
       routingReason:
         "the alert names team `paymnets`, which names no team in this org; " +
         "routed to tm_9 by ownership rule service=search",
     });
+    expect(wrapper.find('[data-test="oncall-about-routing-note-0"]').exists()).toBe(false);
+
+    await wrapper.find('[data-test="oncall-about-routing-notes-toggle"]').trigger("click");
+
     expect(wrapper.find('[data-test="oncall-about-routing-note-0"]').text()).toContain("paymnets");
+  });
+
+  it("draws the labels no ownership rule covered as chips", async () => {
+    const wrapper = render({
+      routingReason:
+        "no ownership rule covers k8s_namespace=ingress, service.name=envoy; " +
+        "routed to tm_9 by the alert's own setting",
+    });
+    const toggle = wrapper.find('[data-test="oncall-about-routing-notes-toggle"]');
+    expect(toggle.text()).toBe("Labels (2)");
+
+    await toggle.trigger("click");
+
+    const chips = wrapper
+      .find('[data-test="oncall-about-routing-note-labels"]')
+      .findAll("span")
+      .map((chip) => chip.text());
+    expect(chips).toEqual(["k8s_namespace=ingress", "service.name=envoy"]);
+  });
+
+  it("shows a covers note whose value holds '=' as written, not as wrong chips", async () => {
+    const wrapper = render({
+      routingReason:
+        "no ownership rule covers service=api, query=a=1, b=2; " +
+        "routed to tm_9 by the alert's own setting",
+    });
+    const toggle = wrapper.find('[data-test="oncall-about-routing-notes-toggle"]');
+    expect(toggle.text()).toBe("Details");
+
+    await toggle.trigger("click");
+
+    expect(wrapper.find('[data-test="oncall-about-routing-note-labels"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="oncall-about-routing-note-0"]').text()).toBe(
+      "no ownership rule covers service=api, query=a=1, b=2",
+    );
   });
 
   /// A mechanism with no rule behind it says so in words, not invented
