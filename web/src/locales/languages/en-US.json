@@ -40137,7 +40137,7 @@
       "services": "Services"
     },
     "kind": {
-      "unused_stream": "Unused",
+      "unused_stream": "Unused stream",
       "unused_field": "Unused field",
       "index_remove": "Remove index",
       "index_add": "Add index",
@@ -40234,7 +40234,7 @@
       "searchMetric": "Search metric",
       "notQueried": "Not queried",
       "openCount": "{count} open | {count} open",
-      "openLine": "{kind}: {count}, on {tab}",
+      "openLine": "{kind}: {count} · {tab} tab",
       "empty": "No streams match"
     },
     "detail": {
