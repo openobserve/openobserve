@@ -140,6 +140,7 @@ impl RowsCacheKey {
             if full {
                 break;
             }
+
             let res = self.read(range).await?;
             match &mut joined {
                 Some(acc) => acc.hits.extend(res.hits),
@@ -172,7 +173,7 @@ impl RowsCacheKey {
     }
 
     /// Caches a cell's search result in the background so the next partition does not wait;
-    /// partial results are not cached.
+    /// partial results and cells over the size limit are not cached.
     pub fn write(&self, range: [i64; 2], res: &Response) {
         if res.is_partial
             || !res.function_error.is_empty()
@@ -183,8 +184,23 @@ impl RowsCacheKey {
         }
 
         let file = self.file(range);
-        let res = res.clone();
-        tokio::spawn(async move { store(file, res).await });
+        let data = match serde_json::to_vec(res) {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!("[rows cache] failed to serialize {file}: {e}");
+                return;
+            }
+        };
+
+        let max_bytes = get_config().disk_cache.result_max_size / MAX_CELL_SHARE_OF_BUCKET;
+        if data.len() > max_bytes {
+            log::info!(
+                "[rows cache] skipping {file}: {} bytes exceed the {max_bytes} byte cell limit",
+                data.len()
+            );
+            return;
+        }
+        tokio::spawn(async move { store(file, Bytes::from(data)).await });
     }
 
     /// An explicit SQL LIMIT wins over the size a search asks for.
@@ -219,24 +235,7 @@ impl RowsCacheKey {
     }
 }
 
-async fn store(file: String, res: Response) {
-    let data = match serde_json::to_vec(&res) {
-        Ok(data) => data,
-        Err(e) => {
-            log::warn!("[rows cache] failed to serialize {file}: {e}");
-            return;
-        }
-    };
-
-    let max_bytes = get_config().disk_cache.result_max_size / MAX_CELL_SHARE_OF_BUCKET;
-    if data.len() > max_bytes {
-        log::info!(
-            "[rows cache] skipping {file}: {} bytes exceed the {max_bytes} byte cell limit",
-            data.len()
-        );
-        return;
-    }
-
+async fn store(file: String, data: Bytes) {
     // The disk cache keeps an existing file, so a refetched cell must replace it.
     if disk::exist(&file).await
         && let Err(e) = disk::remove(&file).await
@@ -244,7 +243,7 @@ async fn store(file: String, res: Response) {
         log::warn!("[rows cache] failed to replace {file}: {e}");
         return;
     }
-    if let Err(e) = disk::set(&file, Bytes::from(data)).await {
+    if let Err(e) = disk::set(&file, data).await {
         log::warn!("[rows cache] failed to write {file}: {e}");
     }
 }
