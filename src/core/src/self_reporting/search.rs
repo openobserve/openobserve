@@ -90,7 +90,8 @@ pub async fn get_usage_as(
         &req,
         Some(RoleGroup::Interactive),
     )
-    .await?;
+    .await
+    .and_then(|output| output.into_response())?;
 
     if resp.is_partial {
         return Err(anyhow!(

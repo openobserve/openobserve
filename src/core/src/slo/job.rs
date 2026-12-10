@@ -832,7 +832,8 @@ async fn search(
         &req,
         Some(config::meta::cluster::RoleGroup::Background),
     )
-    .await?;
+    .await
+    .and_then(|output| output.into_response())?;
     // A partial response would silently under-count, which reads as a dip in
     // the SLI rather than as the outage it is. Fail the pass instead: coverage
     // falls, and the freeze that follows is correct.

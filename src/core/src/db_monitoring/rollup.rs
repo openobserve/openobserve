@@ -1127,7 +1127,8 @@ async fn run_rollup_search(
         &req,
         Some(RoleGroup::Background),
     )
-    .await?;
+    .await
+    .and_then(|output| output.into_response())?;
 
     // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")

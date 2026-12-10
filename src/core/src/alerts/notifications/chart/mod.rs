@@ -272,6 +272,7 @@ async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Optio
         Some(RoleGroup::Background),
     )
     .await
+    .and_then(|output| output.into_response())
     .ok()?;
 
     let mut points: Vec<(u64, f64)> = resp
@@ -680,6 +681,7 @@ async fn fetch_anomaly_rows(
         Some(RoleGroup::Background),
     )
     .await
+    .and_then(|output| output.into_response())
     .map_err(|e| log::warn!("[ALERT_CHART] {ANOMALY_STREAM} read failed for {anomaly_id}: {e}"))
     .ok()?;
     Some(parse_series_hits(&resp.hits))

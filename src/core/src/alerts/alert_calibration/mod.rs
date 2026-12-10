@@ -64,6 +64,7 @@ impl AlertCalibrationSearchPort for SearchAdapter {
                 role_group,
             )
             .await
+            .and_then(|output| output.into_response())
             .map_err(Into::into)
         })
     }

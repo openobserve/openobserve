@@ -620,6 +620,7 @@ impl QueryConditionExt for QueryCondition {
             )
             .instrument(eval_span)
             .await
+            .and_then(|output| output.into_response())
         };
 
         // Resp hits can be of two types -
@@ -933,7 +934,8 @@ async fn run_alert_count_query(
         &req,
         Some(RoleGroup::Background),
     )
-    .await?;
+    .await
+    .and_then(|output| output.into_response())?;
     alert_count(resp)
 }
 

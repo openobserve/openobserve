@@ -243,7 +243,8 @@ async fn search_slices_page(
         &req,
         Some(config::meta::cluster::RoleGroup::Background),
     )
-    .await?;
+    .await
+    .and_then(|output| output.into_response())?;
     if resp.is_partial {
         // A partial rebuild would write an under-count into the cache as if
         // it were authoritative — strictly worse than the drift it is meant

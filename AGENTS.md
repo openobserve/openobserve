@@ -22,9 +22,9 @@
     region, it must read the election claim.
 - Code that runs on a scheduler node (alerts, derived streams, reports, SLOs, anomaly detection,
   AutoObserve and other scheduled jobs) searches only through the gRPC entry points in
-  `src/search_service/src/grpc_search.rs` (`grpc_search`, `grpc_search_multi`,
-  `grpc_search_partitioned`, `grpc_search_job`) with `RoleGroup::Background`. A querier leads the
-  search. Never call the local `SearchService::search*` functions from scheduler code: they would
+  `src/search_service/src/grpc_search.rs` (`grpc_search`, `grpc_search_multi`) with
+  `RoleGroup::Background`; a job or `AgentSearchMode::Partition` request runs by partitions. A
+  querier leads the search. Never call the local `SearchService::search*` functions from scheduler code: they would
   plan and run the query on the scheduler node itself.
 - Search plans on leaders and followers never run with `target_partitions = 1` (the floor is 2),
   so do not design for it or flag it in review.

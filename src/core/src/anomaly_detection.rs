@@ -3436,19 +3436,16 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let timeout_secs = config::get_config()
-        .limit
-        .query_timeout
-        .saturating_mul(10)
-        .max(3600);
-    let resp = search_service::grpc_search::grpc_search_partitioned(
+    let resp = search_service::grpc_search::grpc_search(
         &trace_id,
         org_id,
         stream_type,
+        None,
         &req,
-        timeout_secs,
+        Some(config::meta::cluster::RoleGroup::Background),
     )
     .await
+    .and_then(|output| output.into_response())
     .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
@@ -3503,7 +3500,11 @@ fn anomaly_search_request(
         encoding: config::meta::search::RequestEncoding::Empty,
         regions: vec![],
         clusters: vec![],
-        timeout: 0,
+        timeout: config::get_config()
+            .limit
+            .query_timeout
+            .saturating_mul(10)
+            .max(3600) as i64,
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
         search_type: Some(config::meta::search::SearchEventType::DerivedStream),
         search_event_context: None,
@@ -3512,7 +3513,10 @@ fn anomaly_search_request(
         use_index: true,
         clear_cache: false,
         local_mode: None,
-        agent_options: None,
+        agent_options: Some(config::meta::search::AgentOptions {
+            mode: config::meta::search::AgentSearchMode::Partition,
+            ..Default::default()
+        }),
         raw_streams: None,
     }
 }

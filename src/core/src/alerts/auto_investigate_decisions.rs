@@ -151,7 +151,8 @@ impl DecisionSource for MetaStream {
             &req,
             Some(RoleGroup::Interactive),
         )
-        .await?;
+        .await
+        .and_then(|output| output.into_response())?;
         if resp.is_partial {
             log::warn!(
                 "[AUTO_INVESTIGATE] partial decision log read: {}",
