@@ -584,10 +584,12 @@ mod tests {
         let checker = fake_checker();
         let summaries = [row(org, "rum", "_rumdata")];
         checker.fail_stream_read_once(user, "_rumdata");
-        let readable = ReadableStreams::load(org, user, &summaries, RumReads::Summaries)
-            .await
-            .unwrap();
-        assert!(!readable.rum && readable.traces.is_empty());
+        assert_eq!(
+            ReadableStreams::load(org, user, &summaries, RumReads::Summaries)
+                .await
+                .err(),
+            Some(UnavailableReason::Timeout.into())
+        );
         assert!(checker.calls(user).org_wide.is_empty());
         assert_eq!(checker.calls(user).streams, 1);
 
