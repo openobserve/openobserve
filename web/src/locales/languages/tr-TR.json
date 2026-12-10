@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Kimin ne zaman nöbette olduğunu görmek için kişileri ve bir ilk deviri seç.",
     "rotationPreviewNow": "Şimdi – {until}",
     "defaultRotationName": "Rotasyon",
-    "teamCreatedWithoutMembers": "Ekip oluşturuldu, ancak üyeleri eklenemedi. Onları Üyeler sekmesinden ekle.",
     "teamCreatedWithoutRotation": "Ekip ve üyeleri oluşturuldu, ancak rotasyon kaydedilemedi. Rotasyonu Zamanlama sekmesinde ayarla.",
     "membersNextStep": "Sıradaki adım: Kimin Birincil olduğunu ve nöbetin ne sıklıkla değişeceğini ayarlamak için Zamanlama'yı aç.",
     "scheduleNeedsMembers": "Önce Üyeler sekmesine kişi ekle — bir rotasyon yalnızca ekipteki kişileri içerebilir.",

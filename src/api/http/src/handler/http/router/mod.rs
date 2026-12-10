@@ -3446,6 +3446,14 @@ fn oncall_routes(router: Router) -> Router {
                 .delete(oncall::remove_member),
         )
         .route(
+            "/{org_id}/oncall/teams/{team_id}/delete-blocker",
+            get(oncall::get_team_delete_blocker),
+        )
+        .route(
+            "/{org_id}/oncall/leave-impact",
+            get(oncall::get_leave_impact),
+        )
+        .route(
             "/{org_id}/oncall/teams/{team_id}/schedule",
             get(oncall::get_schedule).put(oncall::set_schedule),
         )

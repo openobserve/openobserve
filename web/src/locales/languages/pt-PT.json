@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Escolha as pessoas e a primeira passagem de piquete para ver quem está de piquete em cada período.",
     "rotationPreviewNow": "Agora – {until}",
     "defaultRotationName": "Rotação",
-    "teamCreatedWithoutMembers": "A equipa foi criada, mas os seus membros não puderam ser adicionados. Adicione-os no separador Membros.",
     "teamCreatedWithoutRotation": "A equipa e os seus membros foram criados, mas a rotação não pôde ser guardada. Configure-a no separador Escala.",
     "membersNextStep": "Em seguida: abra o separador Escala para definir quem é o Primário e com que frequência ocorre a passagem de piquete.",
     "scheduleNeedsMembers": "Adicione primeiro as pessoas no separador Membros — uma rotação só pode conter pessoas que fazem parte da equipa.",

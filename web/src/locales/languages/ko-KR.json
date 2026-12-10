@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "인원과 첫 인계를 선택하면 언제 누가 당직인지 확인할 수 있습니다.",
     "rotationPreviewNow": "지금 – {until}",
     "defaultRotationName": "로테이션",
-    "teamCreatedWithoutMembers": "팀이 생성되었지만 구성원을 추가할 수 없었습니다. 구성원 탭에서 추가하십시오.",
     "teamCreatedWithoutRotation": "팀과 구성원이 생성되었지만 로테이션을 저장할 수 없었습니다. 일정 탭에서 설정하십시오.",
     "membersNextStep": "다음: 일정 탭에서 누가 Primary이고 얼마나 자주 인계할지 지정하십시오.",
     "scheduleNeedsMembers": "먼저 구성원 탭에서 사람을 추가하십시오. 로테이션에는 팀의 구성원만 포함할 수 있습니다.",

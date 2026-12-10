@@ -171,10 +171,7 @@ def mint_ack_token(oncall, email, teammates=()):
 
     marker = email.split("@")[0]
 
-    team_id = oncall.team_id(uniq("oncall_ack_team"))
-    for member in (email, *teammates):
-        added = oncall.add_member(team_id, member)
-        assert added.status_code == 200, f"adding {member} refused: {added.status_code} {added.text}"
+    team_id = oncall.team_id(uniq("oncall_ack_team"), members=[email, *teammates])
     resp = oncall.set_schedule(team_id, [rotation("R1", "Primary", [shift_rule("L1", [email])])])
     assert resp.status_code == 200, f"schedule refused: {resp.status_code} {resp.text}"
 

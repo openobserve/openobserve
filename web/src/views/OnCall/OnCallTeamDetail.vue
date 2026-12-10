@@ -252,6 +252,7 @@
             :load="teamLoad"
             :can-configure="canConfigure"
             @changed="onMembersChanged"
+            @team-deleted="leaveDeletedTeam"
             @open-schedule="activeTab = 'schedule'"
             @license-denied="lockPage"
           />
@@ -1734,6 +1735,8 @@ async function refreshPage() {
 /// these two stay unforced and only the reader's own Refresh, Retry and Recheck force.
 const recheckInsights = () => fetchInsights(true);
 const onMembersChanged = () => Promise.allSettled([fetchAll(), fetchAbsences()]);
+const leaveDeletedTeam = () =>
+  router.push({ name: "onCallTeams", query: { org_identifier: orgId.value } });
 const onCoversChanged = () => fetchSegments();
 
 async function onTeamSaved(_teamId: string, makeDefault = false) {

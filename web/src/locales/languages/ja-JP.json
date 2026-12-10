@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "担当者と最初の引き継ぎを選ぶと、誰がオンコールかを確認できます。",
     "rotationPreviewNow": "現在 – {until}",
     "defaultRotationName": "ローテーション",
-    "teamCreatedWithoutMembers": "チームは作成されましたが、メンバーを追加できませんでした。メンバータブで追加してください。",
     "teamCreatedWithoutRotation": "チームとメンバーは作成されましたが、ローテーションを保存できませんでした。スケジュールタブで設定してください。",
     "membersNextStep": "次: スケジュールを開いて、誰がプライマリか、どの頻度で引き継ぐかを指定します。",
     "scheduleNeedsMembers": "最初にメンバータブで人を追加してください。ローテーションにはチームに所属している人だけを含められます。",

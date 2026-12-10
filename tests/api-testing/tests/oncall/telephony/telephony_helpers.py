@@ -238,13 +238,10 @@ def make_person(client: OpenObserveClient, env: TelephonyEnv, *, role: str = "us
 
 def make_team(env: TelephonyEnv, people: Iterable[Person], *, name: str | None = None) -> Team:
     name = name or uniq("tel_team")
-    created = retry_on_db_lock(lambda: env.oc.create_team(name))
+    emails = [person.email for person in people]
+    created = retry_on_db_lock(lambda: env.oc.create_team(name, members=emails))
     assert created.status_code == 200, f"creating team {name}: {created.status_code} {created.text}"
-    team_id = created.json()["id"]
-    for person in people:
-        added = retry_on_db_lock(lambda email=person.email: env.oc.add_member(team_id, email))
-        assert added.status_code == 200, f"adding {person.email}: {added.status_code} {added.text}"
-    return Team(id=team_id, name=name)
+    return Team(id=created.json()["id"], name=name)
 
 
 def set_rungs(env: TelephonyEnv, team: Team, rungs: list[list[Any]], *,

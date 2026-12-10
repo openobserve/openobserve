@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Scegli le persone e un primo passaggio di consegne per vedere chi è di turno e quando.",
     "rotationPreviewNow": "Ora – {until}",
     "defaultRotationName": "Rotazione",
-    "teamCreatedWithoutMembers": "Il team è stato creato, ma non è stato possibile aggiungere i membri. Aggiungili nella scheda Membri.",
     "teamCreatedWithoutRotation": "Il team e i suoi membri sono stati creati, ma non è stato possibile salvare la rotazione. Configurala nella scheda Pianificazione.",
     "membersNextStep": "Prossimo: apri Pianificazione per indicare chi è il Primario e con quale frequenza avviene il passaggio di turno.",
     "scheduleNeedsMembers": "Aggiungi prima le persone nella scheda Membri: una rotazione può contenere solo persone del team.",

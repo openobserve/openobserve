@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "选择人员并确定首次交接时间，即可查看谁在何时值班。",
     "rotationPreviewNow": "现在 – {until}",
     "defaultRotationName": "轮班",
-    "teamCreatedWithoutMembers": "团队已创建，但无法添加其成员。请在“成员”标签页中添加他们。",
     "teamCreatedWithoutRotation": "团队及其成员已创建，但轮班未能保存。请在“排班”标签页中进行设置。",
     "membersNextStep": "下一步：打开“排班”，指明谁是主要值班人以及多久交接一次。",
     "scheduleNeedsMembers": "请先在“成员”标签页中添加人员——轮班只能包含已在团队中的人员。",

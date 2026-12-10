@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Kies personen en een eerste overdracht om te zien wie wanneer piket heeft.",
     "rotationPreviewNow": "Nu – {until}",
     "defaultRotationName": "Rotatie",
-    "teamCreatedWithoutMembers": "Het team is aangemaakt, maar de leden konden niet worden toegevoegd. Voeg ze toe op het tabblad Leden.",
     "teamCreatedWithoutRotation": "Het team en de leden zijn aangemaakt, maar de rotatie kon niet worden opgeslagen. Stel deze in op het tabblad Planning.",
     "membersNextStep": "Volgende: open Planning om aan te geven wie Primair is en hoe vaak de dienst overgaat.",
     "scheduleNeedsMembers": "Voeg eerst personen toe op het tabblad Leden — een rotatie kan alleen personen bevatten die deel uitmaken van het team.",

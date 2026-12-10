@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Elige personas y un primer relevo para ver quién está de guardia y cuándo.",
     "rotationPreviewNow": "Ahora – {until}",
     "defaultRotationName": "Rotación",
-    "teamCreatedWithoutMembers": "El equipo se creó, pero no se pudieron añadir sus miembros. Añádelos en la pestaña Miembros.",
     "teamCreatedWithoutRotation": "El equipo y sus miembros se crearon, pero no se pudo guardar la rotación. Configúrala en la pestaña Horario.",
     "membersNextStep": "Siguiente: abre la pestaña Horario para indicar quién es la persona principal y cada cuánto se hace el relevo.",
     "scheduleNeedsMembers": "Añade primero personas en la pestaña Miembros: una rotación solo puede contener a personas que formen parte del equipo.",

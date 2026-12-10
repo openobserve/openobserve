@@ -111,6 +111,10 @@ pub struct CreateTeamRequest {
     pub timezone: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Defaulted so a missing list reaches the service and is refused as a 400, not a 422.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub members: Vec<String>,
 }
 
 fn default_timezone() -> String {
@@ -519,6 +523,47 @@ pub struct RemoveMemberQuery {
     pub user_email: String,
 }
 
+/// The UI leaves a team's page on `team_deleted`; its own roster may be stale.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct RemoveMemberResponse {
+    pub code: u16,
+    pub message: String,
+    pub team_deleted: bool,
+}
+
+/// Everyone being removed from the org, comma-separated, read as one removal.
+#[derive(Debug, Deserialize)]
+pub struct LeaveImpactQuery {
+    pub user_emails: String,
+}
+
+impl LeaveImpactQuery {
+    pub fn emails(&self) -> Vec<String> {
+        self.user_emails
+            .split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// Whether a team could be deleted now; `reason` is the refusal `delete_team` would give.
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct DeleteBlockerResponse {
+    pub blocked: bool,
+    pub reason: Option<String>,
+}
+
+impl From<Option<String>> for DeleteBlockerResponse {
+    fn from(reason: Option<String>) -> Self {
+        Self {
+            blocked: reason.is_some(),
+            reason,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct UnroutedQuery {
     /// A dismissed entry is kept, not deleted — the evidence matters — so asking back is opt-in.
@@ -633,6 +678,7 @@ fn to_response(e: anyhow::Error) -> Response {
         | Some(OncallError::TeamNamedByAlerts { .. })
         | Some(OncallError::TeamNamedByIntegrations { .. })
         | Some(OncallError::TeamHasOpenPages { .. })
+        | Some(OncallError::LastMemberStays { .. })
         | Some(OncallError::PathTaken(_)) => StatusCode::CONFLICT,
         Some(OncallError::Invalid(_)) => StatusCode::BAD_REQUEST,
         Some(OncallError::Verification(refusal)) => return refusal_response(refusal),
@@ -895,6 +941,7 @@ pub async fn create_team(
             &body.name,
             &body.timezone,
             body.description,
+            &body.members,
         )
         .await
         {
@@ -1178,7 +1225,10 @@ pub async fn add_member(
         ("team_id" = String, Path, description = "Team ID"),
         ("user_email" = String, Query, description = "Member email"),
     ),
-    responses((status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = RemoveMemberResponse),
+        (status = 409, description = "The last member of a team that cannot be deleted", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "delete"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -1201,14 +1251,23 @@ pub async fn remove_member(
         )
         .await
         {
-            Ok(released_pages) => {
+            Ok(removed) => {
                 openobserve_core::alerts::ack::release_leaver_pages(
                     &org_id,
-                    &released_pages,
+                    &removed.released_pages,
                     &q.user_email,
                 )
                 .await;
-                MetaHttpResponse::ok("Member removed")
+                let message = if removed.team_deleted {
+                    "Member removed; they were the team's last member, so the team was deleted"
+                } else {
+                    "Member removed"
+                };
+                MetaHttpResponse::json(RemoveMemberResponse {
+                    code: StatusCode::OK.as_u16(),
+                    message: message.to_string(),
+                    team_deleted: removed.team_deleted,
+                })
             }
             Err(e) => to_response(e),
         }
@@ -1216,6 +1275,88 @@ pub async fn remove_member(
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, team_id, q);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+// The body type exists only in the enterprise crate.
+#[cfg_attr(feature = "enterprise", utoipa::path(
+    get,
+    path = "/{org_id}/oncall/leave-impact",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "GetOnCallLeaveImpact",
+    summary = "What removing a user from the org does to its on-call teams",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("user_emails" = String, Query, description = "Comma-separated emails of everyone being removed together"),
+    ),
+    responses((status = 200, description = "Teams deleted and teams left empty", content_type = "application/json", body = o2_enterprise::enterprise::oncall::service::LeaveImpact)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+))]
+pub async fn get_leave_impact(
+    Path(org_id): Path<String>,
+    Query(q): Query<LeaveImpactQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return MetaHttpResponse::forbidden("Forbidden");
+        }
+        match o2_enterprise::enterprise::oncall::service::leave_impact(&org_id, &q.emails()).await {
+            Ok(impact) => MetaHttpResponse::json(impact),
+            Err(e) => to_response(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, q);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/oncall/teams/{team_id}/delete-blocker",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "GetOnCallTeamDeleteBlocker",
+    summary = "Why an on-call team cannot be deleted now, if it cannot",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("team_id" = String, Path, description = "Team ID"),
+    ),
+    responses((status = 200, description = "Whether the team is blocked from deletion, and why", content_type = "application/json", body = DeleteBlockerResponse)),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn get_team_delete_blocker(
+    Path((org_id, team_id)): Path<(String, String)>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if !allowed(&org_id, &user_email.user_id, CONFIG, "GET").await {
+            return MetaHttpResponse::forbidden("Forbidden");
+        }
+        match o2_enterprise::enterprise::oncall::service::team_delete_blocker(&org_id, &team_id)
+            .await
+        {
+            Ok(reason) => MetaHttpResponse::json(DeleteBlockerResponse::from(reason)),
+            Err(e) => to_response(e),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, team_id);
         MetaHttpResponse::forbidden("Not Supported")
     }
 }
@@ -6304,6 +6445,65 @@ mod tests {
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("grafana"));
+    }
+
+    /// R4: the last member of a team that cannot be deleted is a conflict naming why.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_last_member_who_stays_is_a_conflict_naming_the_blocker() {
+        use o2_enterprise::enterprise::oncall::service::OncallError;
+        let e = OncallError::LastMemberStays {
+            user_email: "ana@x.io".to_string(),
+            team: "Payments".to_string(),
+            blocker: Box::new(OncallError::IsDefaultTeam("Payments".to_string())),
+        };
+        let resp = to_response(e.into());
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            text.contains("ana@x.io") && text.contains("Payments"),
+            "{text}"
+        );
+    }
+
+    /// R7: one query names everyone removed together; blanks and spaces are not people.
+    #[test]
+    fn test_leave_impact_reads_every_named_email() {
+        let cases = [
+            ("a@x.io", vec!["a@x.io"]),
+            (" a@x.io , b@y.io ", vec!["a@x.io", "b@y.io"]),
+            ("a@x.io,,", vec!["a@x.io"]),
+            ("", vec![]),
+        ];
+        for (raw, want) in cases {
+            let q = LeaveImpactQuery {
+                user_emails: raw.to_string(),
+            };
+            assert_eq!(q.emails(), want, "{raw:?}");
+        }
+    }
+
+    /// L3: a reason means blocked, and the reason is passed through as is.
+    #[test]
+    fn test_a_delete_blocker_is_blocked_exactly_when_there_is_a_reason() {
+        let cases = [
+            (None, false),
+            (Some("Payments is the org's default team".to_string()), true),
+        ];
+        for (reason, blocked) in cases {
+            let got = DeleteBlockerResponse::from(reason.clone());
+            assert_eq!(got, DeleteBlockerResponse { blocked, reason });
+        }
+    }
+
+    /// R2: a body without `members` reaches the service, which refuses it as a 400.
+    #[test]
+    fn test_a_create_body_without_members_reads_as_an_empty_list() {
+        let body: CreateTeamRequest = serde_json::from_str(r#"{"name":"sre"}"#).unwrap();
+        assert!(body.members.is_empty());
     }
 
     async fn ack_replies(org: &str) -> Vec<(axum::http::StatusCode, Vec<u8>)> {

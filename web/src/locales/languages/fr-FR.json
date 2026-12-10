@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Choisissez des personnes et une première passation pour voir qui est en astreinte et quand.",
     "rotationPreviewNow": "Maintenant – {until}",
     "defaultRotationName": "Rotation",
-    "teamCreatedWithoutMembers": "L'équipe a été créée, mais ses membres n'ont pas pu être ajoutés. Ajoutez-les dans l'onglet Membres.",
     "teamCreatedWithoutRotation": "L'équipe et ses membres ont été créés, mais la rotation n'a pas pu être enregistrée. Configurez-la dans l'onglet Planning.",
     "membersNextStep": "Étape suivante : ouvrez le planning pour définir qui est principal et à quelle fréquence a lieu la passation.",
     "scheduleNeedsMembers": "Ajoutez d'abord des personnes dans l'onglet Membres — une rotation ne peut contenir que des personnes faisant partie de l'équipe.",

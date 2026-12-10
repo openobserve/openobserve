@@ -30202,7 +30202,6 @@
     "rotationPreviewEmpty": "Wybierz osoby i pierwsze przekazanie dyżuru, aby zobaczyć, kto pełni dyżur i kiedy.",
     "rotationPreviewNow": "Teraz – {until}",
     "defaultRotationName": "Rotacja",
-    "teamCreatedWithoutMembers": "Zespół został utworzony, ale nie udało się dodać jego członków. Dodaj ich na karcie Członkowie.",
     "teamCreatedWithoutRotation": "Zespół i jego członkowie zostali utworzeni, ale nie udało się zapisać rotacji. Ustaw ją na karcie Harmonogram.",
     "membersNextStep": "Dalej: otwórz Harmonogram, aby wskazać osobę podstawową i częstotliwość przekazywania dyżuru.",
     "scheduleNeedsMembers": "Najpierw dodaj osoby na karcie Członkowie — rotacja może obejmować tylko osoby należące do zespołu.",
