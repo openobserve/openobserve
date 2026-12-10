@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Falha ao desbloquear.",
       "organizationUpdated": "Organização atualizada com sucesso.",
       "organizationAdded": "Organização adicionada com sucesso.",
+      "organizationCreated": "Organização criada",
+      "organizationReady": "{name} está pronta a usar.\nID: {identifier}",
       "requestCompleted": "Pedido concluído com sucesso.",
       "apiKeyCopied": "Chave de API copiada com sucesso!",
       "apiKeyCopyError": "Erro ao copiar a chave de API."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "Remover {name} dos favoritos",
     "favoritesLimitReached": "Até {max} favoritos",
     "manageOrganizations": "Gerir organizações",
-    "switchToIt": "Mudar para essa",
+    "switchToNamed": "Mudar para {name}",
     "switchToNewFailed": "A nova organização ainda não está na lista. Atualize a lista e mude a partir da respetiva linha."
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "inicie a ingestão e depois teste as métricas",
       "startIngestingTestForSpans": "inicie a ingestão e depois teste os spans",
       "streamNameError": "Use apenas letras, números e _.",
+      "hostingTabsLabel": "Onde é executada a sua base de dados?",
+      "machinePickerLabel": "Onde será executado o coletor?",
+      "modeNeedsOtherMachine": "O instalador de comando único precisa de um host Linux ou macOS; utilize aqui os passos manuais.",
       "streamNameLabel": "Nome do Stream",
       "stuck": "Ficou bloqueado?",
       "taglineDatabricks": "Envie logs de notebooks Databricks para o OpenObserve pela API de logs.",
@@ -7755,7 +7760,7 @@
       "viewStreams": "Ver streams",
       "viewTraces": "Ver traces",
       "whatTheInstallerDoes": "O que o instalador faz",
-      "windowsAgentFixBody": "O instalador regista o agente como um serviço do Windows. Se nada aparecer, confirme se está em execução e leia as entradas mais recentes do log:",
+      "windowsAgentFixBody": "O instalador regista o agente como um serviço do Windows. Se nada chegar, confirme que está em execução e leia os eventos do Windows mais recentes:",
       "windowsTroubleScriptA": "O PowerShell bloqueia scripts não assinados por predefinição. Execute a consola **como Administrador** e, se necessário, permita o script para essa sessão com `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "O script não é executado de todo",
       "writesTheseKeysTo": "Escreve estas chaves em",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "Abra **Infra → Bases de dados** e escolha um separador abaixo. Deadlocks e consultas bloqueadas aparecem assim que a sua base de dados relatar um; o separador Activity é preenchido com sessões amostradas no prazo de um minuto após a inicialização do coletor, e planos estimados aparecem na página de detalhes de uma consulta no MySQL 8.0.22 e versões mais recentes. A saúde da tabela é preenchida após o primeiro snapshot de 60 segundos.",
       "dbmDatabaseLabel": "Base de dados",
       "dbmPgLogPathLabel": "Ficheiro de log do Postgres",
-      "dbmPgLogPathHelp": "O coletor deve conseguir ler este ficheiro. Encontre-o com: SHOW log_directory;",
+      "dbmPgLogPathHelp": "Onde o `log_directory` do passo dos parâmetros coloca o log; o coletor tem de conseguir lê-lo. `SHOW log_directory;` confirma-o após o reinício.",
       "dbmMysqlLogPathLabel": "Log de erros do MySQL",
       "dbmMariadbLogPathLabel": "Log de erros do MariaDB",
       "dbmMysqlLogPathHelp": "O coletor deve conseguir ler este ficheiro. Encontre-o com: SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "Abra **Infra → Bases de dados** e escolha um separador abaixo. Deadlocks e consultas bloqueadas aparecem assim que a base de dados relata um; o separador Atividade é preenchido com sessões amostradas num minuto após o início do coletor, e os planos de execução aparecem na página de detalhes de uma consulta. A saúde da tabela é preenchida após o primeiro snapshot de 60 segundos.",
       "dbmVerifyFullSlowTableHealthDesc": "Abra **Infra → Bases de dados** e escolha um separador abaixo. Deadlocks e consultas bloqueadas aparecem assim que a base de dados relata um; o separador Atividade é preenchido com sessões amostradas num minuto após o início do coletor, e os planos estimados aparecem na página de detalhes de uma consulta. A saúde da tabela leva até cinco minutos — a leitura dos tamanhos das tabelas fica mais lenta conforme o esquema cresce, pelo que é executada com menos frequência que o restante.",
       "dbmVerifyTableHealthDesc": "Abra **Infra → Bases de dados** e escolha um separador abaixo. Deadlocks e consultas bloqueadas aparecem assim que a base de dados relata um — um separador vazio ali indica se nada aconteceu ou se nada está a ser coletado. A saúde da tabela é preenchida após o primeiro snapshot de 60 segundos.",
+      "coverageOptional": "{signal} · opcional",
       "gpuPlatformDocker": "Docker (host de GPU)",
       "gpuTagline": "Utilização, memória, temperatura, energia, clocks e erros XID de cada GPU NVIDIA, coletados pelo DCGM Exporter e enviados com o OpenTelemetry Collector.",
       "gpuRuntime": "Hosts de GPU",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "Remover o wrapper do Terraform",
       "uninstallDesc": "Remove `o2-terraform` e `terraform.env`, apenas se o instalador os tiver escrito. O Terraform, as cópias de segurança e os dados já existentes no OpenObserve permanecem. Revogue o token de ingestão no OpenObserve se mais nada o utilizar."
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "Autoalojado",
+    "pgHostingSelfHostedDesc": "Tudo funciona aqui: métricas, atividade, principais consultas, consultas bloqueadas e estado das tabelas através da rede, bem como deadlocks, amostras de instruções lentas e planos executados a partir do log do servidor.",
+    "pgHostingDockerDesc": "Tudo funciona aqui. Os deadlocks, as amostras de instruções lentas e os planos executados vêm do log no volume de dados do contentor, pelo que o coletor tem de conseguir ler esse diretório.",
+    "pgHostingKubernetesDesc": "As métricas, a atividade, as principais consultas, as consultas bloqueadas e o estado das tabelas funcionam através da rede a partir de um coletor no cluster. Os deadlocks, as amostras de instruções lentas e os planos executados vêm do ficheiro de log do servidor, ao qual um pod separado do coletor não consegue aceder.",
+    "pgHostingRdsDesc": "As métricas, a atividade, as principais consultas, as consultas bloqueadas e o estado das tabelas funcionam através da rede. Os deadlocks, as amostras de instruções lentas e os planos executados precisam do ficheiro de log do servidor, que o RDS não expõe; os planos estimados continuam a aparecer.",
+    "pgHostingAuroraDesc": "As métricas, a atividade, as principais consultas, as consultas bloqueadas e o estado das tabelas funcionam através da rede. Aponte o coletor para o endpoint da **instância** de escrita, não para o endpoint do cluster. Os deadlocks, as amostras de instruções lentas e os planos executados precisam do ficheiro de log do servidor, que o Aurora não expõe; os planos estimados continuam a aparecer.",
+    "pgHostingCloudSqlDesc": "As métricas, a atividade, as principais consultas, as consultas bloqueadas e o estado das tabelas funcionam através da rede. Os deadlocks, as amostras de instruções lentas e os planos executados precisam do ficheiro de log do servidor, que o Cloud SQL não expõe; os planos estimados continuam a aparecer.",
+    "pgHostingAlloydbDesc": "As métricas, a atividade, as principais consultas, as consultas bloqueadas e o estado das tabelas funcionam através da rede. Os deadlocks, as amostras de instruções lentas e os planos executados precisam do ficheiro de log do servidor, que o AlloyDB não expõe; os planos estimados continuam a aparecer.",
+    "pgHostingAzureDesc": "O OpenTelemetry Collector acede ao Flexible Server através da rede para métricas, atividade, principais consultas, consultas bloqueadas e estado das tabelas. Um pipeline opcional de modelo ARM (Diagnostic Settings → Event Hub → Function, sem intervenção do coletor) acrescenta deadlocks, instruções lentas e planos executados a partir do log do servidor.",
+    "pgPrepareTitle": "Criar a função de monitorização",
+    "pgPrepareDesc": "Um bloco SQL faz tudo: a função, `pg_monitor` para que o coletor possa ler as consultas de outras sessões, e a extensão `pg_stat_statements` que as principais consultas do servidor utilizam. Execute-o como superutilizador **na base de dados que vai monitorizar** — a extensão existe por base de dados — num cliente SQL, **não** no seu shell.",
+    "pgPrepareManagedDesc": "Ligue-se ao endpoint **primário** com o início de sessão de administrador, na base de dados que vai monitorizar, e execute isto uma vez: cria a função, concede `pg_monitor` para que o coletor possa ler as consultas de outras sessões e cria a extensão `pg_stat_statements` que as principais consultas do servidor utilizam (a extensão existe por base de dados).",
+    "pgPrepareK8sDesc": "Execute-o dentro do pod primário, na base de dados que vai monitorizar. Cria a função, concede `pg_monitor` para que o coletor possa ler as consultas de outras sessões e cria a extensão `pg_stat_statements` que as principais consultas do servidor utilizam (a extensão existe por base de dados).",
+    "pgAzurePrepareNote": "O Flexible Server no Postgres 16 e versões posteriores pode recusar `GRANT pg_monitor`; em vez disso, conceda `pg_read_all_settings` e `pg_read_all_stats` à função. No Single Server descontinuado, o início de sessão é `myuser{'@'}<server>`.",
+    "pgParamsTitle": "Definir os parâmetros do servidor",
+    "pgParamsSelfHostedDesc": "Adicione estas linhas a `postgresql.conf` e, em seguida, **reinicie** o Postgres (`sudo systemctl restart postgresql`; no Windows, reinicie o serviço postgresql a partir dos Serviços ou com `pg_ctl restart -D <data directory>`). As primeiras linhas são as necessárias para as principais consultas e a atividade; as linhas de log são as que preenchem as páginas Deadlocks e Chamadas mais lentas.",
+    "pgParamsDockerDesc": "Adicione estes sinalizadores após o nome da imagem no comando `docker run` (ou no `command:` do compose) que inicia o Postgres e, em seguida, recrie o contentor — um simples reinício mantém os sinalizadores antigos. O log fica no volume de dados em `log/`.",
+    "pgParamsKubernetesDesc": "Defina-os no recurso gerido pelo seu operador; este recarrega de imediato e faz um reinício faseado apenas para os estáticos. O CloudNativePG também pré-carrega `pg_stat_statements` e cria a extensão em todas as bases de dados por si só. As linhas de log são omitidas de propósito — consulte a nota.",
+    "pgParamsRdsDesc": "A instância tem de usar um grupo de parâmetros **personalizado** (o predefinido é só de leitura). Aplique os parâmetros e, em seguida, reinicie a instância para que os estáticos tenham efeito. O RDS para PostgreSQL 10 e versões posteriores pré-carrega `pg_stat_statements` por predefinição, pelo que o comando não altera `shared_preload_libraries` — se tiver personalizado essa lista, mantenha `pg_stat_statements` nela.",
+    "pgParamsAuroraDesc": "O Aurora recebe-os no grupo de parâmetros do **cluster**; reinicie a instância de escrita para os estáticos. O Aurora pré-carrega `pg_stat_statements` por predefinição, pelo que o comando não altera `shared_preload_libraries` — se tiver personalizado essa lista, mantenha `pg_stat_statements` nela.",
+    "pgParamsCloudSqlDesc": "O `pg_stat_statements` é pré-carregado no Cloud SQL, pelo que só são necessários estes sinalizadores. `--database-flags` **substitui** toda a lista de sinalizadores — acrescente quaisquer sinalizadores que a instância já tenha. O gcloud reinicia a instância quando um sinalizador o exigir.",
+    "pgParamsAlloydbDesc": "O `pg_stat_statements` é pré-carregado no AlloyDB, pelo que só são necessários estes sinalizadores. `--database-flags` **substitui** toda a lista de sinalizadores — acrescente quaisquer sinalizadores que a instância já tenha. A atualização reinicia a instância quando um sinalizador o exigir.",
+    "pgParamsAzureDesc": "Flexible Server: um comando por parâmetro e, em seguida, reinicie o servidor. Todas as instâncias Flexible Server já pré-carregam `pg_stat_statements`, pelo que `shared_preload_libraries` não é alterado; `azure.extensions` é a lista de permissões que permite que `CREATE EXTENSION pg_stat_statements` seja executado com êxito.",
+    "pgCheckTitle": "Verificar se a base de dados está pronta",
+    "pgCheckDesc": "Execute-o após o reinício, como qualquer utilizador. Todas as linhas devem indicar OK — uma linha FAIL indica a respetiva correção. As linhas marcadas como recomendadas não bloqueiam nada.",
+    "pgCheckLogsDesc": "Execute-o após o reinício, como qualquer utilizador. Todas as linhas devem indicar OK — uma linha FAIL indica a respetiva correção; as linhas marcadas como recomendadas não bloqueiam nada. As últimas linhas mostram o contrato de log de que o analisador de deadlocks depende, e as definições de volume que determinam o custo do log.",
+    "pgConfigureDesc": "Escreve um `config.yaml` — defina abaixo onde está a sua base de dados. Executa `postgresql` (Métricas), `postgresql/dbm_events` (Atividade, Consultas), `sqlquery/pg_blocking` (Consultas bloqueadas) e `sqlquery/pg_table_stats` + `pg_index_stats` (Estado das tabelas). Sem recetor de log — os deadlocks, as instruções lentas e os planos executados não são recolhidos aqui.",
+    "pgConfigureLogDesc": "Escreve um `config.yaml` — defina onde está a sua base de dados e o ficheiro de log a seguir. Executa `postgresql` (Métricas), `postgresql/dbm_events` (Atividade, Consultas), `sqlquery/pg_blocking` (Consultas bloqueadas), `sqlquery/pg_table_stats` + `pg_index_stats` (Estado das tabelas) e `filelog/pg_deadlocks` no ficheiro de log (Deadlocks, Amostras, planos executados).",
+    "pgRunDesc": "Inicia o coletor com as credenciais da função de monitorização. A configuração lê-as de `PGUSER` e `PGPASS`, pelo que a palavra-passe nunca fica no ficheiro.",
+    "pgEndpointLabel": "Endpoint da base de dados",
+    "pgAdminUserLabel": "Início de sessão de administrador",
+    "pgAdminUserHelp": "Utilizado uma vez, para criar a função de monitorização.",
+    "pgQuickInstallSslDesc": "Instale, configure e inicie o OpenTelemetry Collector com um **único comando** — defina onde está a sua base de dados e execute-o. **O instalador liga-se com SSL.** Se o seu servidor não tiver SSL (a predefinição para a imagem `postgres` e muitas instalações autoalojadas), utilize a opção Manual ou ative primeiro o SSL; uma suposição errada aparece como `SSL is not enabled on the server` no log do coletor, com apenas a Atividade e as Principais consultas a serem preenchidas.",
+    "pgVerifyExplainNoise": "`failed to explain statement … syntax error at or near \"$n\"` no log do coletor é o recetor de principais consultas a explicar o seu próprio SQL parametrizado; ignore-o.",
+    "pgTagline": "Métricas e Monitorização de Bases de Dados para PostgreSQL — atividade, principais consultas, bloqueios, deadlocks e estado das tabelas, recolhidos pelo OpenTelemetry Collector.",
+    "pgUserLabel": "Função de monitorização",
+    "pgUserHelp": "Criada aqui; todos os comandos seguintes utilizam este nome.",
+    "pgDatabaseHelp": "A base de dados a monitorizar; a função e a extensão são criadas aqui (CREATE EXTENSION é por base de dados).",
+    "pgVerifyTableHealthPerInstance": "O estado das tabelas é por instância; se dois cartões apontarem para um servidor, verá as respetivas tabelas uma vez.",
+    "k8sPgNamespaceLabel": "Namespace da base de dados",
+    "pgHostIdentityHelp": "Utilize o nome do host do servidor (`hostname -f`) em vez de `localhost`, se possível: é o nome da instância que todas as páginas usam para agrupar, e `localhost` faz com que os dados SQL e de log fiquem numa segunda instância.",
+    "pgDockerHostHelp": "`host.docker.internal` permite alcançar um Postgres publicado no host Docker a partir de outro contentor (o Linux precisa do sinalizador `--add-host` que o passo de execução acrescenta); a partir do próprio host, utilize `localhost`. Tudo o que introduzir aqui é o nome da instância que todas as páginas usam para agrupar.",
+    "dbmPgWinLogPathHelp": "O Postgres no Windows escreve os logs em `<data directory>\\log`; `SHOW data_directory;` mostra-o.",
+    "pgCollectorInstallDesc": "Transfira a compilação Contrib — os recetores de bases de dados só existem nela. Num contentor, obtenha a imagem; no Kubernetes, crie o namespace onde o coletor é executado e confirme que pode implementar aí.",
+    "pgRunServiceTitle": "Manter em execução como serviço (opcional)",
+    "pgRunServiceDesc": "O comando acima para quando o seu terminal fecha. No Linux, instale o coletor como uma unidade systemd (abaixo) para que sobreviva a terminações de sessão e reinícios; no macOS, execute-o com o launchd; no Windows, registe-o como serviço (por exemplo, com `sc.exe create`).",
+    "pgVerifyLogTitle": "Monitorização de bases de dados · Ver deadlocks, consultas bloqueadas e atividade",
+    "pgVerifyNetworkTitle": "Monitorização de bases de dados · Ver atividade, consultas bloqueadas e estado das tabelas",
+    "pgSectionPrepare": "Preparar o servidor",
+    "pgSectionCollector": "OpenTelemetry Collector — métricas, atividade, principais consultas, consultas bloqueadas, estado das tabelas",
+    "pgSectionAzureLogs": "Log do servidor através do Azure — opcional, sem necessidade de collector",
+    "pgSectionVerify": "Verificar a monitorização de bases de dados",
+    "pgAzureLogsParamsTitle": "Pipeline de logs do Azure (modelo ARM) · 1 de 2 — parâmetros do servidor",
+    "pgAzureLogsParamsDesc": "O Flexible Server não tem um ficheiro de log que um collector possa ler, mas as suas Definições de diagnóstico podem enviar o log do servidor para o OpenObserve, o que preenche os Deadlocks, as Chamadas mais lentas e os planos executados na página de uma consulta. Estes parâmetros fazem com que o log transporte esses dados: `auto_explain` em JSON, durações das instruções, esperas por bloqueios. O primeiro comando acrescenta a `shared_preload_libraries` e reinicia o servidor; os restantes aplicam-se de imediato.",
+    "pgAzureLogsDeployTitle": "Pipeline de logs do Azure (modelo ARM) · 2 de 2 — implementar",
+    "pgAzureLogsDeployDesc": "Isto implementa recursos do Azure (Event Hub, uma Function sem servidor, Definições de diagnóstico) com um modelo ARM — não é o collector e não precisa de nenhum; funciona com ou sem o collector acima. Envia apenas o log do servidor, o que acrescenta Deadlocks, Amostras (instruções lentas) e planos executados; as métricas, a atividade e as principais consultas continuam a vir do collector. Cria um espaço de nomes do Event Hub (Standard), uma Function App de plano de consumo com a respetiva conta de armazenamento e uma Definição de diagnóstico no servidor (categoria `PostgreSQLLogs`). A Function converte cada linha de log nos mesmos registos que o log tail do collector produz e envia-os para `_o2_dbm_server`. São recursos do Azure faturados; a Function é executada a partir de um pacote publicado, pelo que não há nada para carregar.",
+    "pgAzureLogsDeployNote": "Utilize uma conta de serviço para o início de sessão no OpenObserve em vez da sua. Um servidor noutra subscrição não pode ser associado pelo modelo — execute `configure-diagnostic-settings.sh` a partir do repositório com sessão iniciada nessa subscrição. Os primeiros registos demoram alguns minutos e nada chega enquanto os parâmetros acima não estiverem definidos.",
+    "pgAzureLogsDocLink": "Pipeline de logs do Azure PostgreSQL (o2-datasource)",
+    "azureLogsRgLabel": "Grupo de recursos do pipeline",
+    "azureLocationLabel": "Localização",
+    "pgPlacementSelfHosted": "Normalmente o próprio servidor de base de dados; qualquer host que consiga alcançá-lo na porta 5432 serve.",
+    "pgPlacementDocker": "O host Docker, ou um contentor na mesma rede que o contentor da base de dados.",
+    "pgPlacementKubernetes": "Um Deployment no mesmo cluster; alcança a base de dados através do seu Service.",
+    "pgPlacementAws": "Uma VM Linux ou uma carga de trabalho Kubernetes na mesma VPC, com a porta 5432 de saída para o endpoint permitida pelo grupo de segurança.",
+    "pgPlacementGcp": "Uma VM ou carga de trabalho GKE na mesma VPC (ou através do Auth Proxy) que consiga alcançar o IP privado.",
+    "pgPlacementAzure": "Uma VM ou carga de trabalho AKS na mesma VNet, ou um host permitido pela regra de firewall do servidor.",
+    "pgCoverageMetrics": "Métricas",
+    "pgCoverageActivity": "Atividade",
+    "pgCoverageTopQueries": "Principais consultas",
+    "pgCoverageBlockedQueries": "Consultas bloqueadas",
+    "pgCoverageTableHealth": "Estado das tabelas",
+    "pgCoverageDeadlocks": "Deadlocks",
+    "pgCoverageSlowStatements": "Instruções lentas",
+    "pgCoverageExecutedPlans": "Planos executados",
+    "pgCoverageWhyK8s": "O log do servidor fica dentro do pod da base de dados",
+    "pgCoverageWhyManaged": "Requer o ficheiro de log do servidor, que {provider} não expõe",
+    "pgCoverageWhyManagedPlans": "Requer o ficheiro de log do servidor, que {provider} não expõe; os planos estimados continuam a aparecer na página de detalhe de uma consulta",
+    "pgCoverageWhyAzure": "Através do pipeline de logs do Azure na secção abaixo",
+    "pgInstallerNoLogCaveat": "Em {hosting}, o log tail não encontra nenhum ficheiro, pelo que os deadlocks, as instruções lentas e os planos executados não chegarão a partir deste comando.",
+    "pgInstallerNoLogCaveatAzure": "Em {hosting}, o log tail não encontra nenhum ficheiro, pelo que os deadlocks, as instruções lentas e os planos executados não chegarão a partir deste comando — utilize a secção do pipeline de logs do Azure para esses dados.",
+    "k8sHostLabel": "Nome DNS do serviço",
+    "k8sPgPodLabel": "Pod primário",
+    "k8sPgPodHelp": "O CloudNativePG dá inicialmente ao primário o nome `<cluster>-1`; `kubectl cnpg status <cluster>` mostra o atual.",
+    "rdsParamGroupLabel": "Grupo de parâmetros",
+    "rdsInstanceLabel": "Identificador da instância de BD",
+    "auroraClusterParamGroupLabel": "Grupo de parâmetros do cluster",
+    "auroraInstanceLabel": "Identificador da instância de escrita",
+    "cloudSqlInstanceLabel": "Nome da instância",
+    "alloydbInstanceLabel": "ID da instância",
+    "alloydbClusterLabel": "ID do cluster",
+    "alloydbRegionLabel": "Região",
+    "azureRgLabel": "Grupo de recursos",
+    "azureServerLabel": "Nome do servidor",
+    "dbmPgDockerLogPathHelp": "Caminho no host Docker Linux (`docker volume inspect pgdata` mostra-o; a leitura requer root). No Docker Desktop esse caminho não existe e o Docker monta um diretório vazio, pelo que o tail não lê nada: associe o volume de dados a um diretório do host quando iniciar o Postgres (`-v ./pgdata:/var/lib/postgresql/data`) e defina este campo como `./pgdata/log/postgresql-*.log`.",
+    "dbmVerifyNetworkDesc": "Abra **Infra → Bases de dados** e escolha um separador abaixo. As consultas bloqueadas aparecem assim que uma for amostrada; o separador Atividade preenche-se com sessões amostradas no espaço de um minuto após o arranque do collector, e os planos estimados aparecem na página de detalhe de uma consulta. O estado das tabelas demora até cinco minutos — a leitura dos tamanhos das tabelas torna-se mais lenta à medida que o esquema cresce, por isso é executada com menos frequência do que o resto. Os deadlocks e as amostras de instruções lentas vêm do ficheiro de log do servidor, que este alojamento não expõe.",
+    "dbmEnterpriseTabsNote": "Consultas bloqueadas, Deadlocks e Estado das tabelas requerem a edição OpenObserve Enterprise; na edição open-source esses separadores aparecem como bloqueados.",
+    "dbInstallerDbmNoteAbove": "Adiciona `--dbm`: amostras de atividade e principais consultas (Atividade, Consultas), cadeias de bloqueio (Consultas bloqueadas), estatísticas de tabelas e índices (Estado das tabelas) e as últimas entradas do registo do servidor para deadlocks, instruções lentas e planos executados. A função, os parâmetros e os passos de autoverificação acima têm de ser feitos primeiro; já o executou? Conclua-os e execute novamente com o mesmo nome de serviço — atualiza no local.",
+    "dbInstallerMetricsOnlyNoteAbove": "Apenas métricas: o recetor `postgresql` — ligações, commits, tamanho, blocos, bloqueios — para a página Métricas e dashboards. Sem páginas de Monitorização de bases de dados."
   },
   "dashboard": {
     "panelDraft": {
@@ -12642,6 +12748,7 @@
       "anomalyImportSuccess": "Deteção de Anomalias - {index}: \"{name}\" importado com sucesso",
       "anomalyImportFailed": "Deteção de Anomalias - {index}: falha na importação de \"{name}\" — {reason}",
       "nameRequired": "Alerta - {index}: Nome é obrigatório e deve ser uma string válida.",
+      "nameExists": "Alerta - {index}: \"{name}\" já existe nesta pasta. Introduza um novo nome.",
       "streamTypeInvalid": "Alerta - {index}: O Tipo de Stream é obrigatório e deve ser um dos: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alerta - {index}: Nome do stream é obrigatório, deve existir na lista de streams e deve ser uma string válida.",
       "destinationsArray": "Alerta - {index}: os destinos devem ser um array.",
@@ -15892,6 +15999,10 @@
       "reviewSetUp": "Rever pacote",
       "reviewSetUpLabel": "Rever o pacote {title}",
       "bestStart": "Melhor ponto de partida",
+      "setUpCard": {
+        "title": "Configurar pacotes iniciais",
+        "description": "Dashboards e alertas criados para os seus dados."
+      },
       "cards": {
         "andMore": "{list} e mais {count}",
         "panels": "{count} painel | {count} painéis",
@@ -18689,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Pesquisar serviços",
       "noStreamsDetected": "Nenhum stream detetado. Certifique-se de que as métricas do gráfico de serviço incluam rótulos stream_name.",
-      "borderColor": "Cor da borda",
-      "borderColorMetric": "Erros",
       "dashedRingInferred": "Anel tracejado: dependência inferida",
       "nodeSize": "Tamanho do nó",
       "nodeSizeMetric": "Pedidos",
@@ -18708,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "entidades",
-      "distribution": "Distribuição",
-      "total": "Total",
-      "showTypes": "Mostrar tipos",
       "typesFiltered": "Alguns tipos estão ocultos. Abra para alterar o que é mostrado.",
+      "entityCount": "{count} entidade | {count} entidades",
+      "healthTiersInfo": "A cor do contorno indica a taxa de erros: saudável {healthy}, degradado {degraded}, aviso {warning}, crítico {critical}",
       "zoomIn": "Ampliar",
       "zoomOut": "Reduzir o zoom",
       "fitToScreen": "Ajustar ao ecrã",
@@ -28233,7 +28340,8 @@
       "reload": "Atualizar",
       "lastRefreshed": "Última atualização {age}",
       "loadFailed": "Não foi possível carregar os dados da base de dados. Tente novamente ou reduza o intervalo de tempo.",
-      "actions": "Ações"
+      "actions": "Ações",
+      "createAlert": "Criar alerta"
     },
     "header": {
       "title": "Bases de dados",
@@ -28249,18 +28357,22 @@
       "blockingFixHint": "Envia a instrução da sessão raiz, o seu tempo ocioso e quantas sessões estão presas atrás dela para @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Todos",
       "allEngines": "Todos os mecanismos",
       "allInstances": "Todas as bases de dados",
       "allNamespaces": "Todos os esquemas",
       "allEnvs": "Todos os ambientes",
       "allServices": "Todos os serviços",
       "scope": "Filtros",
+      "moreFilters": "Mais filtros",
+      "setByInstance": "Definido pela instância selecionada",
+      "failedOnly": "Apenas falhas",
       "clearScope": "Limpar tudo",
       "removeScope": "Remover este filtro",
       "popoverTitle": "Restringir isto",
       "dimension": {
         "system": "Mecanismo",
-        "instance": "Base de dados",
+        "instance": "Instância",
         "namespace": "Esquema",
         "env": "Ambiente",
         "service": "Serviço",
@@ -28294,7 +28406,7 @@
         "p99": "1% mais lentas",
         "services": "Usado por",
         "load": "Tempo de base de dados",
-        "attention": "Precisa de atenção"
+        "attention": "Saúde"
       },
       "summary": {
         "databases": "Bases de dados",
@@ -28303,10 +28415,9 @@
         "failed": "Falhas"
       },
       "databaseCount": "1 base de dados | {count} bases de dados",
-      "openQueries": "Ver as suas consultas",
-      "viewMetrics": "Ver métricas",
-      "alertMe": "Alertar-me",
+      "openTopQueries": "Abrir principais consultas",
       "columnHints": {
+        "instance": "Expanda uma base de dados para ver os respetivos esquemas e, em seguida, as aplicações que consultam cada esquema.",
         "qps": "Chamadas por segundo — as chamadas desta janela divididas pela sua duração, para que uma visão de 15 minutos e uma de 4 horas permaneçam comparáveis.",
         "p50": "Metade de todas as chamadas terminou mais rápido que isto. Medido a partir das chamadas concluídas nos traces da sua aplicação.",
         "p95": "A cauda lenta — 1 em cada 20 chamadas levou pelo menos este tempo. Medido a partir das chamadas concluídas nos traces da sua aplicação.",
@@ -28316,17 +28427,12 @@
       },
       "failedChip": "{count} falhas",
       "columnSubLabels": {
-        "attention": "da base de dados",
-        "load": "das suas aplicações",
         "calls": "das suas aplicações"
-      },
-      "attention": {
-        "connections": "ligações",
-        "noLimit": "nenhum limite publicado",
-        "unknown": "não medido"
       }
     },
     "queries": {
+      "allFromApp": "Todas as consultas aqui vêm de {app}.",
+      "allOnInstance": "Todas as consultas aqui são executadas em {instance}.",
       "searchPlaceholder": "Pesquisar texto da consulta, tabela ou serviço…",
       "trendLabel": "Como o tempo desta consulta variou ao longo do intervalo",
       "otherRow": "Todas as outras consultas",
@@ -28391,23 +28497,19 @@
       "errorsNone": "nenhum",
       "errorsAll": "todos",
       "actions": {
-        "open": "Abrir detalhes",
         "traces": "Ver traces de exemplo",
         "copy": "Copiar consulta",
         "copied": "Consulta copiada",
-        "copyFailed": "Não foi possível copiar a consulta.",
-        "alert": "Avise-me se isto ficar lento"
+        "copyFailed": "Não foi possível copiar a consulta."
       },
       "otherRowTextFor": "Todas as outras consultas em {database}",
-      "otherRowDetailShort": "— {calls} chamadas.",
-      "columnSubLabels": {
-        "calls": "servidor onde foi reportado",
-        "load": "servidor onde foi reportado"
-      }
+      "otherRowDetailShort": "— {calls} chamadas."
     },
     "insights": {
+      "title": "Informações",
+      "empty": "Nada se destaca em relação a este período de comparação.",
       "showRows": "Mostrar esta consulta | Mostrar estas {count} consultas",
-      "clearFilter": "Limpar filtro",
+      "clearFilter": "Limpar filtro de informações",
       "alsoAffects": "e {count} outra consulta | e {count} outras consultas",
       "showLess": "Mostrar menos",
       "more": "{count} mais | {count} mais",
@@ -28456,29 +28558,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "Nada para medir no intervalo e nos filtros que selecionou.",
-      "lineHealthy": "Está a ver {percent}% do tempo desta base de dados — os {count} tipos de consulta mais pesados.",
-      "lineRemainder": "Está a ver {percent}% do tempo desta base de dados. O restante está em consultas mais leves que não listamos uma a uma.",
-      "lineStale": "A nossa contagem está {minutes} minutos atrasada, pelo que as consultas mais recentes podem ainda não estar aqui.",
+      "lineStale": "A nossa contagem está {lag} atrasada, pelo que as consultas mais recentes podem ainda não estar aqui.",
       "lineTruncated": "Havia mais dados no último período do que conseguimos processar, pelo que os números mais recentes estão subestimados.",
-      "lineTruncatedStale": "Havia mais dados no último período do que conseguimos processar, e a nossa contagem está {minutes} minutos atrasada — os números mais recentes estão subestimados, e as consultas mais recentes podem ainda não estar aqui.",
+      "lineTruncatedStale": "Houve mais dados no último período do que conseguimos processar, e a nossa contagem está {lag} atrasada — os números mais recentes estão subestimados, e as consultas mais recentes podem ainda não estar aqui.",
       "lineGap": "Faltam {minutes} minutos nesta janela. A nossa contagem parou às {stopped} e só consegue recuar {reach} minutos, pelo que nada cobre {from}–{to}.",
-      "lineSubset": "Filtrou por {filter}, pelo que estas percentagens descrevem as linhas apresentadas, não a base de dados inteira.",
-      "lineHealthyAll": "Está a ver todas as consultas que foram executadas. As velocidades aqui são medidas em cada chamada, pelo que são exatas.",
-      "lineHealthyAllEstimated": "Está a ver todas as consultas que foram executadas. As velocidades aqui são combinadas a partir de vários períodos de tempo, pelo que são aproximadas, mas não exatas.",
-      "lineCountedTo": "Contado até {time}; o último meio minuto ainda está a chegar.",
-      "lineExact": "Todas as bases de dados a reportar. As velocidades aqui são medidas em cada chamada, pelo que são exatas.",
-      "lineExactEstimated": "Todas as bases de dados a reportar. As velocidades aqui são combinadas a partir de vários períodos de tempo, pelo que são aproximadas, mas não exatas.",
-      "lineExactSlowestSchema": "Todas as bases de dados estão a comunicar. As velocidades são exatas por esquema; uma base de dados com vários esquemas mostra o esquema mais lento.",
-      "lineSubsetUnnamed": "Os seus filtros reduzem isto abaixo do nível em que estes totais são somados, pelo que as percentagens descrevem as linhas apresentadas em vez da base de dados inteira.",
-      "lineQuery": "Os tempos são medidos a partir da sua aplicação, pelo que incluem o tempo de rede e qualquer espera por uma ligação livre.",
       "lineUncodedErrors": "{percent} das falhas aqui foram devolvidas sem código de motivo, pelo que podem ser contadas, mas não explicadas.",
-      "lineSubsetStale": "Filtrou por {filter}, e a nossa contagem está {minutes} minutos atrasada — estas percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
-      "lineSubsetUnnamedStale": "Os seus filtros reduzem isto abaixo do nível em que estes totais são somados, e a nossa contagem está {minutes} minutos atrasada — as percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
-      "lineCountedToBehind": "Contado até {time}; estamos {minutes} minutos atrasados."
+      "lineSubsetStale": "Filtrou para {filter}, e a nossa contagem está {lag} atrasada — estas percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
+      "lineSubsetUnnamedStale": "Os seus filtros restringem isto abaixo do nível em que estes totais são apurados, e a nossa contagem está {lag} atrasada — as percentagens descrevem as linhas apresentadas, e as consultas mais recentes podem ainda não estar aqui.",
+      "details": "Detalhes",
+      "bannerYesterday": "ontem {time}",
+      "bannerToday": "hoje {time}",
+      "bannerGapToday": "Sem dados de {from} a {to} hoje ({minutes} min). A recolha pode ter parado.",
+      "bannerGap": "Sem dados de {from} a {to} ({minutes} min). A recolha pode ter parado.",
+      "bannerNeverAggregated": "Ainda a contar este intervalo. Os primeiros números normalmente aparecem dentro de 15 minutos.",
+      "bannerStale": "A contagem está {lag} atrasada. As consultas mais recentes podem estar em falta.",
+      "bannerTruncated": "Demasiados dados recentes para processar. Os números mais recentes estão subestimados.",
+      "bannerTruncatedStale": "Os números mais recentes estão subestimados, e a contagem está {lag} atrasada.",
+      "bannerUncodedErrors": "{percent} das falhas não têm código de motivo.",
+      "tipBlendedSpeeds": "Em intervalos mais longos, estes valores são combinados entre janelas temporais, pelo que são aproximados, mas não exatos.",
+      "tipSlowestSchema": "Uma base de dados com vários esquemas mostra o esquema mais lento.",
+      "tipRowsShown": "As percentagens descrevem as linhas apresentadas.",
+      "tipQueryTimings": "Os tempos incluem o tempo de rede e as esperas por uma ligação disponível.",
+      "lagMinutes": "{n} minutos",
+      "lagHours": "{n} horas",
+      "lagDays": "{n} dias",
+      "lagMinutesShort": "{n} min",
+      "lagHoursShort": "{n} h",
+      "lagDaysShort": "{n} d"
     },
     "breakdown": {
       "loading": "A descobrir para onde o tempo foi…",
+      "kindApp": "Aplicação",
+      "worstQuerySpeed": "A consulta mais lenta desta aplicação. As velocidades não podem ser combinadas entre consultas, pelo que este é o valor da pior consulta, e não a velocidade geral da aplicação.",
+      "kindSchema": "Esquema",
+      "shareOf": "Proporção de {parent}",
       "noSchema": "Nenhum schema reportado",
       "noService": "Chamador não identificado",
       "nothingToAttribute": "Temos os totais desta base de dados, mas nenhuma linha por consulta neste intervalo, pelo que não conseguimos dizer que serviço gastou o tempo.",
@@ -28583,9 +28696,9 @@
       "ambiguousStream": "Esta organização tem mais do que um stream de traces e não conseguimos determinar em qual é executada esta consulta. Escolha um stream para carregar os respetivos chamadores e traces de exemplo.",
       "pickStream": "Escolha um stream de traces",
       "invalidStream": "Esse nome de stream de traces não é reconhecido, por isso não executámos a pesquisa.",
-      "firstSeen": "Apareceu pela primeira vez nesta lista às {time}",
+      "firstSeen": "Apareceu pela primeira vez {time}",
       "firstSeenHint": "O ponto mais antigo neste intervalo em que esta consulta foi pesada o suficiente para ser rastreada por conta própria.",
-      "lastSeen": "Apareceu pela última vez às {time}",
+      "lastSeen": "Apareceu pela última vez {time}",
       "lastSeenHint": "O ponto mais recente neste intervalo em que esta consulta foi pesada o suficiente para ser rastreada por conta própria. Pode ainda estar em execução agora — esta é a última vez que entrou na lista.",
       "errorsByCode": {
         "title": "Falhas por código de motivo",
@@ -28671,6 +28784,8 @@
         "noPlanForQuery": "Sem plano para esta consulta",
         "noPlanForQueryHint": "Estamos a capturar planos para esta base de dados — esta consulta simplesmente não tem um. Isto é normal para instruções que a base de dados não consegue explicar, como COMMIT, ROLLBACK e SHOW.",
         "planHash": "Plano",
+        "planLabel": "Plano {n}",
+        "capturedCount": "{count} plano capturado nesta janela. | {count} planos capturados nesta janela.",
         "firstSeen": "Primeira aparição",
         "lastSeen": "Visto pela última vez",
         "noTree": "Não foi possível ler o plano",
@@ -28854,8 +28969,8 @@
       "triageOrder": "ordenado por relevância de triagem",
       "sections": {
         "featured": "Métricas principais de integridade",
-        "postgresql": "Métricas do PostgreSQL",
-        "mysql": "Métricas do MySQL e MariaDB"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28950,7 +29065,8 @@
         "columnHints": {
           "took": "Tempo na base de dados do início ao fim da instrução, conforme medido pelo motor. Não é o que qualquer chamador experienciou — a espera de rede e de ligação não está incluída."
         }
-      }
+      },
+      "allInNamespace": "Todas as chamadas aqui são executadas em {namespace}."
     },
     "rowChips": {
       "new": "Novo nesta lista",
@@ -28971,7 +29087,12 @@
         "eventsHint": "Uma linha por deadlock, do mais recente para o mais antigo — use isto quando precisar de um momento específico."
       },
       "columns": {
-        "pair": "As duas consultas que entram em deadlock entre si",
+        "pair": "Par de consultas",
+        "pairHint": "As duas consultas que entram em deadlock entre si.",
+        "cause": "Causa",
+        "causeLine": "Causa: {cause}",
+        "allCause": "Todos os deadlocks aqui têm a mesma causa: {cause}.",
+        "allOnInstance": "Todos os deadlocks aqui ocorrem em {instance}.",
         "applications": "Aplicações",
         "objects": "Linhas em disputa",
         "lastSeen": "Último",
@@ -28994,14 +29115,14 @@
       },
       "rowActions": {
         "topQueries": "Encontrar estas em Principais consultas",
-        "copy": "Copiar ambas as consultas",
-        "alert": "Alertar-me sobre deadlocks"
+        "copy": "Copiar ambas as consultas"
       },
       "detail": {
-        "mostRecent": "Mais recente · {time}",
+        "eventAt": "Deadlock em {time}",
         "nthOf": "{index} de {total}",
-        "earlier": "Anterior",
-        "later": "Posterior",
+        "spanLabel": "{count} deadlocks em {span}",
+        "earlier": "Deadlock anterior",
+        "later": "Deadlock posterior",
         "victim": "Cancelado pela base de dados",
         "survivor": "Autorizado a concluir",
         "pid": "pid {pid}",
@@ -29013,18 +29134,14 @@
         "waitingFor": "Estava à espera que {target} terminasse.",
         "waitingForRow": "Estava à espera que {target} terminasse — a outra sessão já tinha alterado a linha que queria.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "O que aconteceu, por ordem.",
+        "plainTitle": "O que aconteceu.",
         "plainBody": "{a} alterou uma linha e manteve-a. {b} alterou outra e manteve-a. Depois cada um tentou alterar a linha do outro, por isso nenhum conseguiu avançar. A base de dados desfez o impasse cancelando {victim} — essa aplicação recebeu um erro e toda a sua transação foi revertida.",
-        "fixTitle": "A correção está no seu código, não na base de dados.",
-        "fixBody": "Estas duas instruções alteram linhas de {object} por ordem inversa. Faça com que ambos os lados atualizem pela mesma ordem — primeiro o id mais baixo — e este par deixará de entrar em deadlock.",
+        "fixTitle": "Como corrigir.",
+        "fixBody": "Estas duas instruções acedem às linhas de {object} por ordem inversa. Faça com que ambos os lados atualizem pela mesma ordem, o id mais baixo primeiro, e este par deixa de poder entrar em deadlock.",
         "fixGeneric": "Ambos os lados detêm o que o outro quer. Faça com que cada transação obtenha estes bloqueios pela mesma ordem e este par deixará de entrar em deadlock.",
         "copyForSlack": "Copiar",
-        "occurrencesTitle": "Todas as {count} vezes em que este par entrou em deadlock",
-        "occurrencesHint": "Selecione um ponto para o carregar acima",
-        "lostLabel": "{pid} perdeu",
-        "bothSidesLose": "Ambos os lados são cancelados quase igualmente — {a} vs {b}. Nenhuma das aplicações é o problema; a ordem é.",
-        "oneSideLoses": "{pid} é cancelado todas as vezes.",
-        "showAbove": "Mostrar acima",
+        "bothSidesLose": "{a} foi cancelada {x} vezes, {b} {y} vezes.",
+        "oneSideLoses": "{app} é cancelada sempre.",
         "copy": "Copiar SQL",
         "seeInTopQueries": "Ver em Principais consultas",
         "whichService": "Que serviço?",
@@ -29032,13 +29149,14 @@
         "partialBody": "O MySQL escreve cada lado de um deadlock como uma entrada de log separada. A entrada correspondente não chegou — pode estar fora desta janela, ou o log pode ter sido rodado entre as duas. O que é mostrado é real; a outra instrução simplesmente está em falta.",
         "copyHint": "Copia apenas a instrução deste lado.",
         "copySqlTooltip": "Copiar a instrução deste lado",
-        "copyForSlackHint": "Ambas as instruções, com que frequência este par entrou em deadlock e quando isto aconteceu pela última vez — escrito como uma mensagem que pode colar num canal ou ticket."
+        "copyForSlackHint": "Ambas as instruções, com que frequência este par entrou em deadlock e quando isto aconteceu pela última vez — escrito como uma mensagem que pode colar num canal ou ticket.",
+        "victimIs": "{side} foi cancelada."
       },
       "storm": {
-        "title": "Tempestade de deadlocks.",
-        "body": "{count} nesta janela — normalmente nenhum.",
-        "copyForSlack": "Copiar",
-        "biasWarning": "Espere que o separador Principais consultas pareça mais calmo do que a realidade neste momento. Uma consulta cancelada termina na mesma, mas as que estão na fila atrás destes bloqueios não terminaram — pelo que as contagens de chamadas aí são menores do que aquilo que os seus utilizadores estão a experienciar."
+        "short": "{count} deadlocks nesta janela, habitualmente nenhum.",
+        "truncated": "Só foi possível ler os primeiros {count}, pelo que o número real é superior.",
+        "biasWarning": "Espere que o separador Principais consultas pareça mais calmo do que a realidade neste momento. Uma consulta cancelada termina na mesma, mas as que estão na fila atrás destes bloqueios não terminaram — pelo que as contagens de chamadas aí são menores do que aquilo que os seus utilizadores estão a experienciar.",
+        "copyForSlack": "Copiar"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29128,11 +29246,15 @@
         "waiting": "A aguardar",
         "sessionQuery": "Sessão e o que está a executar",
         "application": "Aplicação",
-        "blocking": "A bloquear"
+        "blocking": "A bloquear",
+        "allOnInstance": "Todas as esperas aqui ocorrem em {instance}.",
+        "allInApp": "Todas as esperas aqui vêm de {app}.",
+        "waitingHint": "Vermelho: à espera há {red} ou mais. Âmbar: há {amber} ou mais. As barras são dimensionadas em função da espera mais longa apresentada."
       },
       "coverage": {
         "summary": "A espera mais longa é {longest}. Cada espera remonta a {roots} com um bloqueio aberto.",
-        "summaryCapped": "Mais sessões estavam à espera do que conseguimos ler de uma vez. Das que temos, a espera mais longa é {longest} e remontam a {roots} com um bloqueio aberto.",
+        "summaryCapped": "Dos que temos, a espera mais longa é {longest} e remontam a {roots} que mantêm um bloqueio aberto.",
+        "cappedShort": "Estavam mais sessões à espera do que foi possível ler.",
         "summaryOneRoot": "uma sessão",
         "summaryManyRoots": "{count} sessões",
         "checked": "Verificado a cada {interval} segundos; última verificação {time}.",
@@ -29140,8 +29262,7 @@
       },
       "rowActions": {
         "showChain": "Mostrar a cadeia",
-        "copy": "Copiar consulta",
-        "alertMe": "Alertar-me sobre esperas de lock"
+        "copy": "Copiar consulta"
       },
       "waitEvent": {
         "transaction": "que outra transação termine",
@@ -29153,7 +29274,10 @@
         "buffer": "que uma página de dados seja lida",
         "lock": "um lock"
       },
-      "deep": "{count} de profundidade",
+      "deep": "{count} à frente",
+      "deepHint": "À espera atrás de {count} outra sessão nesta cadeia. | À espera atrás de {count} outras sessões nesta cadeia.",
+      "lockType": "Tipo de bloqueio: {type}",
+      "blockerState": "Estado: {state}",
       "notWaiting": "sem espera",
       "longestWait": "Maior espera",
       "holdsTheLock": "Mantém o bloqueio que todos querem",
@@ -29262,8 +29386,8 @@
         "application": "Aplicação",
         "state": "Estado",
         "waitEvent": "A aguardar por",
-        "running": "Tempo em execução",
-        "lastQuery": "Última consulta",
+        "time": "Hora",
+        "timeHint": "As sessões em execução mostram há quanto tempo está a correr a sua consulta atual. As sessões inativas mostram quanto tempo demorou a sua última consulta.",
         "query": "Consulta",
         "blockedBy": "Bloqueado por"
       },
@@ -29274,13 +29398,19 @@
         "idleInTransaction": "Ocioso em transação"
       },
       "state": {
-        "unknown": "Estado não reportado"
+        "unknown": "Estado não reportado",
+        "active": "ativa"
       },
       "counts": {
         "capped": "Mais sessões foram amostradas do que conseguimos ler de uma vez. Estas são as {count} que temos.",
         "filtered": "A mostrar {count} de {total} sessões."
       },
-      "transactionOpen": "transação aberta há {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· aberta há {age}",
+      "timeRunning": "Em execução há {duration}",
+      "timeSnapshot": "Desde a amostra mais recente{age}. A atividade é uma série de instantâneos, pelo que isto não é contado em tempo real.",
+      "timeLast": "Inativa · a última demorou {duration}",
+      "allOnInstance": "Todas as sessões aqui são executadas em {instance}.",
       "healthy": {
         "title": "Nada está em execução agora",
         "description": "Amostrámos as tabelas de sessão das suas bases de dados e não encontrámos sessões ativas. Este é o normal saudável para uma base de dados inativa, não uma lacuna no que coletamos.",
@@ -29327,18 +29457,28 @@
             "noDetail": "As amostras de sessão vêm do seu coletor: ative db.server.query_sample na receita do coletor no host da base de dados — a página de configuração explica o passo a passo. O OpenObserve aceita este feed sempre que a monitorização da base de dados estiver ativa, pelo que a correção está do lado do coletor."
           }
         }
-      }
+      },
+      "pidUnknown": "desconhecido",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "Saúde da instância",
-      "columnHint": "Ligações em relação ao limite, a partir das métricas que o seu coletor já envia. Em branco até que um recetor reporte esta instância.",
       "connectionsOf": "{used} de {limit} ligações",
       "connectionsNoLimit": "{used} ligações",
+      "connectionsIssue": "{percent} ligações",
+      "connectionsInUse": "{percent} das ligações em uso",
+      "connectionsOfPercent": "{used} de {limit} ({percent})",
+      "rowConnections": "Ligações",
+      "rowCacheHit": "Acertos de cache",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Saudável",
+        "warningIssues": "Aviso · {count} problema | Aviso · {count} problemas",
+        "criticalIssues": "Crítico · {count} problema | Crítico · {count} problemas",
+        "notAssessed": "Não avaliado"
+      },
       "noLimitHint": "O recetor para este motor não publica um limite de ligações por si só, pelo que apenas a contagem é mostrada. A receita de limite de ligações do cartão de configuração (sqlquery/mysql_limits) coleta max_connections e transforma isto numa percentagem.",
       "trendLabel": "Ligações ao longo da janela selecionada",
       "cacheHit": "Acerto de cache {percent}",
-      "lagBytes": "Réplica {value} atrás",
-      "lagSeconds": "Réplica {value} atrás",
       "deadlocks": "{count} deadlock | {count} deadlocks",
       "noTraffic": "Nenhum tráfego de aplicação nesta janela",
       "noTrafficHint": "O seu coletor reporta esta instância, mas nenhuma aplicação a consultou durante esta janela. As suas colunas de consulta estão vazias porque nada as mediu, não por ser rápida.",
@@ -29377,10 +29517,12 @@
       "checkRange": "Amplie o intervalo de tempo — a receita reporta uma vez a cada 60 segundos.",
       "columns": {
         "relation": "Tabela",
-        "instance": "Instância",
+        "allOnInstance": "Todas as tabelas aqui estão em {instance}.",
         "totalBytes": "Tamanho total",
         "heapBytes": "Tamanho do heap",
         "overheadBytes": "Índice + TOAST",
+        "overheadBytesHint": "Espaço utilizado pelos índices da tabela mais TOAST, onde o Postgres armazena valores grandes fora da linha.",
+        "deadTupPctHint": "Proporção de linhas mortas, estimada. Âmbar a partir de 10%, vermelho a partir de 20%, o ponto em que o Postgres planeia um vacuum.",
         "liveTuples": "Linhas ativas",
         "deadTuples": "Linhas mortas",
         "deadTupPct": "Bloat",
@@ -29396,10 +29538,7 @@
       }
     },
     "recommendations": {
-      "title": "Recomendações",
-      "subtitle": "Verificações determinísticas sobre o que o coletor já reporta. Cada uma indica a medição e o limiar que foi ultrapassado.",
       "countersCumulative": "As contagens de scans de índice são totais desde a última reposição das estatísticas, não contagens para o período selecionado.",
-      "andMore": "e mais {count} como este",
       "unused-index": {
         "title": "Índice sem scans",
         "body": "{index} em {relation} não tem scans registados e ocupa {size}.",
@@ -29424,7 +29563,16 @@
       "enginePartialTitle": "Algumas verificações não foram executadas",
       "enginePartialDescription": "A verificação de índice não utilizado precisa de um contador de scans de índice, que não é coletado para este motor, pelo que uma lista vazia aqui não significa que esteja tudo bem.",
       "allClearTitle": "Nenhum limite foi ultrapassado",
-      "allClearDescription": "Todas as verificações foram executadas e nenhuma ultrapassou o seu limite neste período."
+      "allClearDescription": "Todas as verificações foram executadas e nenhuma ultrapassou o seu limite neste período.",
+      "menuEmpty": "Sem recomendações neste momento.",
+      "menuEmptyTables": "Sem recomendações para estas tabelas.",
+      "menuEmptyBlocked": "Nenhuma sessão de bloqueio requer atenção."
+    },
+    "age": {
+      "seconds": "há {n}s",
+      "minutes": "há {n}m",
+      "hours": "há {n}h",
+      "days": "há {n}d"
     }
   },
   "oncall": {
@@ -37908,7 +38056,6 @@
       "theLastDays": "o último {n} dia | os últimos {n} dias",
       "theLastHours": "as últimas {n} h",
       "theLastMinutes": "os últimos {n} min",
-      "tokens": "{tokens} tokens · {count} chamada ao modelo | {tokens} tokens · {count} chamadas ao modelo",
       "tryWider": "Experimente os últimos {duration}"
     },
     "fork": {
@@ -38817,7 +38964,8 @@
         "retypeNotice": "Esta versão do servidor exige que todos os segredos sejam introduzidos novamente quando guardar.",
         "saveFailed": "Não foi possível guardar o conjunto de ferramentas.",
         "skillTemplate": "## Quando usar\n\n## Passos\n\n## Exemplos\n",
-        "updated": "Conjunto de ferramentas atualizado"
+        "updated": "Conjunto de ferramentas atualizado",
+        "viewTitle": "Ver conjunto de ferramentas"
       },
       "healthUnsupported": "O estado, a última utilização e a ativação por conjunto de ferramentas requerem uma versão mais recente do servidor.",
       "kinds": {

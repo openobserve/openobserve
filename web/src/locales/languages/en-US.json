@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Failed to unblock.",
       "organizationUpdated": "Organization updated successfully.",
       "organizationAdded": "Organization added successfully.",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "Request completed successfully.",
       "apiKeyCopied": "API Key Copied Successfully!",
       "apiKeyCopyError": "Error while copy API Key."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "Remove {name} from favorites",
     "favoritesLimitReached": "Up to {max} favorites",
     "manageOrganizations": "Manage organizations",
-    "switchToIt": "Switch to it",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "The new organization is not in the list yet. Refresh the list and switch from its row."
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "start ingesting, then test for metrics",
       "startIngestingTestForSpans": "start ingesting, then test for spans",
       "streamNameError": "Use letters, numbers and _ only.",
+      "hostingTabsLabel": "Where does your database run?",
+      "machinePickerLabel": "Where will the collector run?",
+      "modeNeedsOtherMachine": "The one-command installer needs a Linux or macOS host; use the manual steps here.",
       "streamNameLabel": "Stream Name",
       "stuck": "Stuck?",
       "taglineDatabricks": "Ship Databricks notebook logs to OpenObserve over the logs API.",
@@ -7755,7 +7760,7 @@
       "viewStreams": "View streams",
       "viewTraces": "View traces",
       "whatTheInstallerDoes": "What the installer does",
-      "windowsAgentFixBody": "The installer registers the agent as a Windows service. If nothing arrives, confirm it is running and read the most recent entries from its log:",
+      "windowsAgentFixBody": "The installer registers the agent as a Windows service. If nothing arrives, confirm it is running and read its most recent Windows events:",
       "windowsTroubleScriptA": "PowerShell blocks unsigned scripts by default. Run the console **as Administrator** and, if needed, allow the script for that session with `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "The script fails to run at all",
       "writesTheseKeysTo": "Writes these keys to",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "Open **Infra → Databases** and pick a tab below. Deadlocks and blocked queries appear as soon as your database reports one; the Activity tab fills with sampled sessions within a minute of the collector starting, and estimated plans appear on a query's detail page on MySQL 8.0.22 and newer. Table health fills after the first 60-second snapshot.",
       "dbmDatabaseLabel": "Database",
       "dbmPgLogPathLabel": "Postgres Log File",
-      "dbmPgLogPathHelp": "The collector must be able to read this file. Find it with: SHOW log_directory;",
+      "dbmPgLogPathHelp": "Where the parameters step's `log_directory` puts the log; the collector must be able to read it. `SHOW log_directory;` confirms it after the restart.",
       "dbmMysqlLogPathLabel": "MySQL Error Log",
       "dbmMariadbLogPathLabel": "MariaDB Error Log",
       "dbmMysqlLogPathHelp": "The collector must be able to read this file. Find it with: SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "Open **Infra → Databases** and pick a tab below. Deadlocks and blocked queries appear as soon as your database reports one; the Activity tab fills with sampled sessions within a minute of the collector starting, and execution plans appear on a query's detail page. Table health fills after the first 60-second snapshot.",
       "dbmVerifyFullSlowTableHealthDesc": "Open **Infra → Databases** and pick a tab below. Deadlocks and blocked queries appear as soon as your database reports one; the Activity tab fills with sampled sessions within a minute of the collector starting, and estimated plans appear on a query's detail page. Table health takes up to five minutes — reading table sizes gets slower as your schema grows, so it runs less often than the rest.",
       "dbmVerifyTableHealthDesc": "Open **Infra → Databases** and pick a tab below. Deadlocks and blocked queries appear as soon as your database reports one — an empty tab there tells you whether nothing happened or nothing is being collected. Table health fills after the first 60-second snapshot.",
+      "coverageOptional": "{signal} · optional",
       "gpuPlatformDocker": "Docker (GPU host)",
       "gpuTagline": "Utilization, memory, temperature, power, clocks and XID errors from every NVIDIA GPU, collected by DCGM Exporter and shipped with the OpenTelemetry Collector.",
       "gpuRuntime": "GPU hosts",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "Remove the Terraform wrapper",
       "uninstallDesc": "Removes `o2-terraform` and `terraform.env`, only if the installer wrote them. Terraform, the backups and the data already in OpenObserve stay. Revoke the ingestion token in OpenObserve if nothing else uses it."
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "Self-hosted",
+    "pgHostingSelfHostedDesc": "Everything works here: metrics, activity, top queries, blocked queries and table health over the network, plus deadlocks, slow-statement samples and executed plans from the server log.",
+    "pgHostingDockerDesc": "Everything works here. Deadlocks, slow-statement samples and executed plans come from the log in the container's data volume, so the collector must be able to read that directory.",
+    "pgHostingKubernetesDesc": "Metrics, activity, top queries, blocked queries and table health work over the network from a collector in the cluster. Deadlocks, slow-statement samples and executed plans come from the server log file, which a separate collector pod cannot reach.",
+    "pgHostingRdsDesc": "Metrics, activity, top queries, blocked queries and table health work over the network. Deadlocks, slow-statement samples and executed plans need the server log file, which RDS does not expose; estimated plans still appear.",
+    "pgHostingAuroraDesc": "Metrics, activity, top queries, blocked queries and table health work over the network. Point the collector at the writer **instance** endpoint, not the cluster endpoint. Deadlocks, slow-statement samples and executed plans need the server log file, which Aurora does not expose; estimated plans still appear.",
+    "pgHostingCloudSqlDesc": "Metrics, activity, top queries, blocked queries and table health work over the network. Deadlocks, slow-statement samples and executed plans need the server log file, which Cloud SQL does not expose; estimated plans still appear.",
+    "pgHostingAlloydbDesc": "Metrics, activity, top queries, blocked queries and table health work over the network. Deadlocks, slow-statement samples and executed plans need the server log file, which AlloyDB does not expose; estimated plans still appear.",
+    "pgHostingAzureDesc": "The OpenTelemetry Collector reaches Flexible Server over the network for metrics, activity, top queries, blocked queries and table health. An optional ARM-template pipeline (Diagnostic Settings → Event Hub → Function, no collector involved) adds deadlocks, slow statements and executed plans from the server log.",
+    "pgPrepareTitle": "Create the monitoring role",
+    "pgPrepareDesc": "One SQL block does it all: the role, `pg_monitor` so the collector can read other sessions' queries, and the `pg_stat_statements` extension that server top queries read. Run it as a superuser **in the database you will monitor** — the extension exists per database — in a SQL client, **not** your shell.",
+    "pgPrepareManagedDesc": "Connect as the admin login to the **primary** endpoint, in the database you will monitor, and run this once: it creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension that server top queries read (the extension exists per database).",
+    "pgPrepareK8sDesc": "Run it inside the primary pod, in the database you will monitor. It creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension that server top queries read (the extension exists per database).",
+    "pgAzurePrepareNote": "Flexible Server on Postgres 16 and newer may refuse `GRANT pg_monitor`; grant `pg_read_all_settings` and `pg_read_all_stats` to the role instead. On the retired Single Server the login is `myuser{'@'}<server>`.",
+    "pgParamsTitle": "Set the server parameters",
+    "pgParamsSelfHostedDesc": "Add these to `postgresql.conf`, then **restart** Postgres (`sudo systemctl restart postgresql`; on Windows restart the postgresql service from Services or `pg_ctl restart -D <data directory>`). The first lines are what top queries and activity need; the logging lines are what fill the Deadlocks and Slowest-calls pages.",
+    "pgParamsDockerDesc": "Add these flags after the image name in the `docker run` command (or the compose `command:`) that starts Postgres, then recreate the container — a plain restart keeps the old flags. The log lands in the data volume under `log/`.",
+    "pgParamsKubernetesDesc": "Set them on the resource your operator manages; it reloads at once and rolls a restart only for the static ones. CloudNativePG also preloads `pg_stat_statements` and creates the extension in every database by itself. The logging lines are left out on purpose — see the note.",
+    "pgParamsRdsDesc": "The instance must use a **custom** parameter group (the default one is read-only). Apply the parameters, then reboot the instance so the static ones take effect. RDS for PostgreSQL 10 and newer preloads `pg_stat_statements` by default, so the command leaves `shared_preload_libraries` alone — if you have customised that list, keep `pg_stat_statements` in it.",
+    "pgParamsAuroraDesc": "Aurora takes them on the **cluster** parameter group; reboot the writer for the static ones. Aurora preloads `pg_stat_statements` by default, so the command leaves `shared_preload_libraries` alone — if you have customised that list, keep `pg_stat_statements` in it.",
+    "pgParamsCloudSqlDesc": "`pg_stat_statements` is preloaded on Cloud SQL, so only these flags are needed. `--database-flags` **replaces** the whole flag list — add any flags the instance already has. gcloud restarts the instance when a flag needs it.",
+    "pgParamsAlloydbDesc": "`pg_stat_statements` is preloaded on AlloyDB, so only these flags are needed. `--database-flags` **replaces** the whole flag list — add any flags the instance already has. The update restarts the instance when a flag needs it.",
+    "pgParamsAzureDesc": "Flexible Server: one command per parameter, then restart the server. Every Flexible Server already preloads `pg_stat_statements`, so `shared_preload_libraries` is left alone; `azure.extensions` is the allowlist that lets `CREATE EXTENSION pg_stat_statements` succeed.",
+    "pgCheckTitle": "Check the database is ready",
+    "pgCheckDesc": "Run it after the restart, as any user. Every row must say OK — a FAIL row names its fix. The rows marked recommended do not block anything.",
+    "pgCheckLogsDesc": "Run it after the restart, as any user. Every row must say OK — a FAIL row names its fix; the rows marked recommended do not block anything. The last rows report the logging contract the deadlock parser depends on, and the volume settings that decide what the log costs.",
+    "pgConfigureDesc": "Writes one `config.yaml` — set where your database is below. It runs `postgresql` (Metrics), `postgresql/dbm_events` (Activity, Queries), `sqlquery/pg_blocking` (Blocked queries) and `sqlquery/pg_table_stats` + `pg_index_stats` (Table health). No log receiver — deadlocks, slow statements and executed plans are not collected here.",
+    "pgConfigureLogDesc": "Writes one `config.yaml` — set where your database is and the log file to tail. It runs `postgresql` (Metrics), `postgresql/dbm_events` (Activity, Queries), `sqlquery/pg_blocking` (Blocked queries), `sqlquery/pg_table_stats` + `pg_index_stats` (Table health) and `filelog/pg_deadlocks` on the log file (Deadlocks, Samples, executed plans).",
+    "pgRunDesc": "Starts the collector with the monitoring role's credentials. The config reads them from `PGUSER` and `PGPASS`, so the password never lands in the file.",
+    "pgEndpointLabel": "Database endpoint",
+    "pgAdminUserLabel": "Admin login",
+    "pgAdminUserHelp": "Used once, to create the monitoring role.",
+    "pgQuickInstallSslDesc": "Install, configure and start the OpenTelemetry Collector with a **single command** — set where your database is and run it. **The installer connects with SSL.** If your server has no SSL (the default for the `postgres` image and many self-hosted installs), use the Manual path or enable SSL first; a wrong guess shows as `SSL is not enabled on the server` in the collector log, with only Activity and Top queries filling.",
+    "pgVerifyExplainNoise": "`failed to explain statement … syntax error at or near \"$n\"` in the collector log is the top-query receiver explaining its own parameterised SQL; ignore it.",
+    "pgTagline": "Metrics and Database Monitoring for PostgreSQL — activity, top queries, blocking, deadlocks and table health, collected by the OpenTelemetry Collector.",
+    "pgUserLabel": "Monitoring role",
+    "pgUserHelp": "Created here; every later command uses this name.",
+    "pgDatabaseHelp": "The database to monitor; the role and extension are created here (CREATE EXTENSION is per database).",
+    "pgVerifyTableHealthPerInstance": "Table health is per instance; if two cards point at one server you will see its tables once.",
+    "k8sPgNamespaceLabel": "Database namespace",
+    "pgHostIdentityHelp": "Use the server's hostname (`hostname -f`) rather than `localhost` if you can: it is the instance name every page groups by, and `localhost` makes the SQL and log data land under a second instance.",
+    "pgDockerHostHelp": "`host.docker.internal` reaches a Postgres published on the Docker host from another container (Linux needs the `--add-host` flag the run step adds); from the host itself use `localhost`. Whatever you enter here is the instance name every page groups by.",
+    "dbmPgWinLogPathHelp": "Postgres on Windows logs under `<data directory>\\log`; `SHOW data_directory;` shows it.",
+    "pgCollectorInstallDesc": "Download the Contrib build — the database receivers are only in it. In a container, pull the image; in Kubernetes, create the namespace the collector runs in and confirm you may deploy there.",
+    "pgRunServiceTitle": "Keep it running as a service (optional)",
+    "pgRunServiceDesc": "The command above stops with your terminal. On Linux install the collector as a systemd unit (below) so it survives logouts and reboots; on macOS run it under launchd, on Windows register it as a service (for example with `sc.exe create`).",
+    "pgVerifyLogTitle": "Database Monitoring · See deadlocks, blocked queries and activity",
+    "pgVerifyNetworkTitle": "Database Monitoring · See activity, blocked queries and table health",
+    "pgSectionPrepare": "Prepare the server",
+    "pgSectionCollector": "OpenTelemetry Collector — metrics, activity, top queries, blocked queries, table health",
+    "pgSectionAzureLogs": "Server log through Azure — optional, no collector needed",
+    "pgSectionVerify": "Verify Database Monitoring",
+    "pgAzureLogsParamsTitle": "Azure log pipeline (ARM template) · 1 of 2 — server parameters",
+    "pgAzureLogsParamsDesc": "Flexible Server has no log file a collector can read, but its Diagnostic Settings can stream the server log to OpenObserve, which fills Deadlocks, Slowest calls and the executed plans on a query's page. These parameters make the log carry that data: `auto_explain` in JSON, statement durations, lock waits. The first command appends to `shared_preload_libraries` and restarts the server; the rest apply at once.",
+    "pgAzureLogsDeployTitle": "Azure log pipeline (ARM template) · 2 of 2 — deploy",
+    "pgAzureLogsDeployDesc": "This deploys Azure resources (Event Hub, a serverless Function, Diagnostic Settings) with an ARM template — it is not the collector and needs none; it works with or without the collector above. It ships only the server log, which adds Deadlocks, Samples (slow statements) and executed plans; metrics, activity and top queries still come from the collector. It creates an Event Hub namespace (Standard), a consumption-plan Function App with its storage account, and a Diagnostic Setting on the server (category `PostgreSQLLogs`). The Function turns each log line into the same records the collector's log tail produces and sends them to `_o2_dbm_server`. These are billed Azure resources; the Function runs from a published package, so there is nothing to upload.",
+    "pgAzureLogsDeployNote": "Use a service account for the OpenObserve login rather than your own. A server in another subscription cannot be attached by the template — run `configure-diagnostic-settings.sh` from the repository while logged in to that subscription. The first records take a few minutes, and nothing arrives until the parameters above are set.",
+    "pgAzureLogsDocLink": "Azure PostgreSQL log pipeline (o2-datasource)",
+    "azureLogsRgLabel": "Pipeline resource group",
+    "azureLocationLabel": "Location",
+    "pgPlacementSelfHosted": "Usually the database server itself; any host that can reach it on 5432 works.",
+    "pgPlacementDocker": "The Docker host, or a container on the same network as the database container.",
+    "pgPlacementKubernetes": "A Deployment in the same cluster; it reaches the database through its Service.",
+    "pgPlacementAws": "A Linux VM or a Kubernetes workload in the same VPC, with outbound 5432 to the endpoint allowed by the security group.",
+    "pgPlacementGcp": "A VM or GKE workload in the same VPC (or through the Auth Proxy) that can reach the private IP.",
+    "pgPlacementAzure": "A VM or AKS workload in the same VNet, or a host allowed by the server's firewall rule.",
+    "pgCoverageMetrics": "Metrics",
+    "pgCoverageActivity": "Activity",
+    "pgCoverageTopQueries": "Top queries",
+    "pgCoverageBlockedQueries": "Blocked queries",
+    "pgCoverageTableHealth": "Table health",
+    "pgCoverageDeadlocks": "Deadlocks",
+    "pgCoverageSlowStatements": "Slow statements",
+    "pgCoverageExecutedPlans": "Executed plans",
+    "pgCoverageWhyK8s": "The server log stays inside the database pod",
+    "pgCoverageWhyManaged": "Needs the server log file, which {provider} does not expose",
+    "pgCoverageWhyManagedPlans": "Needs the server log file, which {provider} does not expose; estimated plans still appear on a query's detail page",
+    "pgCoverageWhyAzure": "Through the Azure log pipeline in the section below",
+    "pgInstallerNoLogCaveat": "On {hosting} the log tail finds no file, so deadlocks, slow statements and executed plans will not arrive from this command.",
+    "pgInstallerNoLogCaveatAzure": "On {hosting} the log tail finds no file, so deadlocks, slow statements and executed plans will not arrive from this command — use the Azure log pipeline section for those.",
+    "k8sHostLabel": "Service DNS name",
+    "k8sPgPodLabel": "Primary pod",
+    "k8sPgPodHelp": "CloudNativePG names the primary `<cluster>-1` at first; `kubectl cnpg status <cluster>` shows the current one.",
+    "rdsParamGroupLabel": "Parameter group",
+    "rdsInstanceLabel": "DB instance identifier",
+    "auroraClusterParamGroupLabel": "Cluster parameter group",
+    "auroraInstanceLabel": "Writer instance identifier",
+    "cloudSqlInstanceLabel": "Instance name",
+    "alloydbInstanceLabel": "Instance ID",
+    "alloydbClusterLabel": "Cluster ID",
+    "alloydbRegionLabel": "Region",
+    "azureRgLabel": "Resource group",
+    "azureServerLabel": "Server name",
+    "dbmPgDockerLogPathHelp": "Linux Docker host path (`docker volume inspect pgdata` shows it; reading it needs root). On Docker Desktop that path does not exist and Docker mounts an empty directory, so the tail reads nothing: bind the data volume to a host directory when you start Postgres (`-v ./pgdata:/var/lib/postgresql/data`) and set this to `./pgdata/log/postgresql-*.log`.",
+    "dbmVerifyNetworkDesc": "Open **Infra → Databases** and pick a tab below. Blocked queries appear as soon as one is sampled; the Activity tab fills with sampled sessions within a minute of the collector starting, and estimated plans appear on a query's detail page. Table health takes up to five minutes — reading table sizes gets slower as your schema grows, so it runs less often than the rest. Deadlocks and slow-statement samples come from the server log file, which this hosting does not expose.",
+    "dbmEnterpriseTabsNote": "Blocked queries, Deadlocks and Table health need the OpenObserve Enterprise build; on the open-source build those tabs show as locked.",
+    "dbInstallerDbmNoteAbove": "Adds `--dbm`: activity samples and top queries (Activity, Queries), blocking chains (Blocked queries), table and index stats (Table health), and a tail of the server log for deadlocks, slow statements and executed plans. The role, parameters and self-check steps above must be done first; already ran it? Finish them and run again with the same service name — it updates in place.",
+    "dbInstallerMetricsOnlyNoteAbove": "Metrics only: the `postgresql` receiver — connections, commits, size, blocks, locks — for the Metrics page and dashboards. No Database Monitoring pages."
   },
   "dashboard": {
     "panelDraft": {
@@ -12640,6 +12746,7 @@
       "anomalyImportSuccess": "Anomaly Detection - {index}: \"{name}\" imported successfully",
       "anomalyImportFailed": "Anomaly Detection - {index}: \"{name}\" import failed — {reason}",
       "nameRequired": "Alert - {index}: Name is mandatory and should be a valid string.",
+      "nameExists": "Alert - {index}: \"{name}\" already exists in this folder. Enter a new name.",
       "streamTypeInvalid": "Alert - {index}: Stream Type is mandatory and should be one of: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alert - {index}: Stream Name is mandatory, should exist in the stream list and should be a valid string.",
       "destinationsArray": "Alert - {index}: Destinations must be an array.",
@@ -15890,6 +15997,10 @@
       "reviewSetUp": "Review pack",
       "reviewSetUpLabel": "Review the {title} pack",
       "bestStart": "Best place to start",
+      "setUpCard": {
+        "title": "Set up starter packs",
+        "description": "Dashboards and alerts built for your data."
+      },
       "cards": {
         "andMore": "{list} and {count} more",
         "panels": "{count} panel | {count} panels",
@@ -18687,8 +18798,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Search Services",
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
-      "borderColor": "Border Color",
-      "borderColorMetric": "Errors",
       "dashedRingInferred": "Dashed ring: inferred dependency",
       "nodeSize": "Node Size",
       "nodeSizeMetric": "Requests",
@@ -18706,11 +18815,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "entities",
-      "distribution": "Distribution",
-      "total": "Total",
-      "showTypes": "Show types",
       "typesFiltered": "Some types are hidden. Open to change what's shown.",
+      "entityCount": "{count} entity | {count} entities",
+      "healthTiersInfo": "Border colour shows the error rate: healthy {healthy}, degraded {degraded}, warning {warning}, critical {critical}",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
       "fitToScreen": "Fit to screen",
@@ -28231,7 +28338,8 @@
       "reload": "Refresh",
       "lastRefreshed": "Last refreshed {age}",
       "loadFailed": "Could not load database data. Try again, or narrow the time range.",
-      "actions": "Actions"
+      "actions": "Actions",
+      "createAlert": "Create Alert"
     },
     "header": {
       "title": "Databases",
@@ -28247,18 +28355,22 @@
       "blockingFixHint": "Sends the root session's statement, its idle time and how many sessions are stuck behind it to @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "All",
       "allEngines": "All engines",
       "allInstances": "All databases",
       "allNamespaces": "All schemas",
       "allEnvs": "All environments",
       "allServices": "All services",
       "scope": "Filters",
-      "clearScope": "Clear all",
+      "moreFilters": "More Filters",
+      "setByInstance": "Set by the selected instance",
+      "failedOnly": "Failed Only",
+      "clearScope": "Clear All",
       "removeScope": "Remove this filter",
       "popoverTitle": "Narrow this down",
       "dimension": {
         "system": "Engine",
-        "instance": "Database",
+        "instance": "Instance",
         "namespace": "Schema",
         "env": "Environment",
         "service": "Service",
@@ -28292,7 +28404,7 @@
         "p99": "Slowest 1%",
         "services": "Used by",
         "load": "Database time",
-        "attention": "Needs attention"
+        "attention": "Health"
       },
       "summary": {
         "databases": "Databases",
@@ -28301,10 +28413,9 @@
         "failed": "Failed"
       },
       "databaseCount": "1 database | {count} databases",
-      "openQueries": "See its queries",
-      "viewMetrics": "View metrics",
-      "alertMe": "Alert me",
+      "openTopQueries": "Open Top Queries",
       "columnHints": {
+        "instance": "Expand a database to see its schemas, then the apps that query each schema.",
         "qps": "Calls per second — this window's calls divided by its length, so a 15-minute view and a 4-hour view stay comparable.",
         "p50": "Half of all calls finished faster than this. Measured from completed calls in your application's traces.",
         "p95": "The slow tail — 1 call in 20 took at least this long. Measured from completed calls in your application's traces.",
@@ -28314,17 +28425,12 @@
       },
       "failedChip": "{count} failed",
       "columnSubLabels": {
-        "attention": "from the database",
-        "load": "from your apps",
         "calls": "from your apps"
-      },
-      "attention": {
-        "connections": "connections",
-        "noLimit": "no limit published",
-        "unknown": "not measured"
       }
     },
     "queries": {
+      "allFromApp": "All queries here come from {app}.",
+      "allOnInstance": "All queries here run on {instance}.",
       "searchPlaceholder": "Search query text, table or service…",
       "trendLabel": "How this query's time has moved across the range",
       "otherRow": "All other queries",
@@ -28389,23 +28495,19 @@
       "errorsNone": "none",
       "errorsAll": "all",
       "actions": {
-        "open": "Open details",
         "traces": "See example traces",
         "copy": "Copy query",
         "copied": "Query copied",
-        "copyFailed": "Could not copy the query.",
-        "alert": "Alert me if this slows"
+        "copyFailed": "Could not copy the query."
       },
       "otherRowTextFor": "All other queries on {database}",
-      "otherRowDetailShort": "— {calls} calls.",
-      "columnSubLabels": {
-        "calls": "server where reported",
-        "load": "server where reported"
-      }
+      "otherRowDetailShort": "— {calls} calls."
     },
     "insights": {
+      "title": "Insights",
+      "empty": "Nothing stands out against this comparison period.",
       "showRows": "Show this query | Show these {count} queries",
-      "clearFilter": "Clear filter",
+      "clearFilter": "Clear Insight Filter",
       "alsoAffects": "and {count} other query | and {count} other queries",
       "showLess": "Show less",
       "more": "{count} more | {count} more",
@@ -28454,29 +28556,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "Nothing to measure in the range and filters you've picked.",
-      "lineHealthy": "You're seeing {percent}% of this database's time — the {count} heaviest kinds of query.",
-      "lineRemainder": "You're seeing {percent}% of this database's time. The rest is in lighter queries we don't list one by one.",
-      "lineStale": "Our counting is {minutes} minutes behind, so the most recent queries may not be here yet.",
+      "lineStale": "Our counting is {lag} behind, so the most recent queries may not be here yet.",
       "lineTruncated": "There was more data in the last stretch than we could take in, so the newest numbers are undercounts.",
-      "lineTruncatedStale": "There was more data in the last stretch than we could take in, and our counting is {minutes} minutes behind — the newest numbers are undercounts, and the most recent queries may not be here yet.",
+      "lineTruncatedStale": "There was more data in the last stretch than we could take in, and our counting is {lag} behind — the newest numbers are undercounts, and the most recent queries may not be here yet.",
       "lineGap": "{minutes} minutes are missing from this window. Our counting stopped at {stopped} and can only reach back {reach} minutes, so nothing covers {from}–{to}.",
-      "lineSubset": "You've filtered to {filter}, so these percentages describe the rows shown, not the whole database.",
-      "lineHealthyAll": "You're seeing every query that ran. Speeds here are measured across every call, so they're exact.",
-      "lineHealthyAllEstimated": "You're seeing every query that ran. Speeds here are blended from several stretches of time, so they're close but not exact.",
-      "lineCountedTo": "Counted up to {time}; the last half-minute is still coming in.",
-      "lineExact": "All databases reporting. Speeds here are measured across every call, so they're exact.",
-      "lineExactEstimated": "All databases reporting. Speeds here are blended from several stretches of time, so they're close but not exact.",
-      "lineExactSlowestSchema": "All databases reporting. Speeds are exact per schema; a database with several schemas shows its slowest one.",
-      "lineSubsetUnnamed": "Your filters narrow this below the level these totals add up at, so the percentages describe the rows shown rather than the whole database.",
-      "lineQuery": "Timings are measured from your application, so they include network time and any wait for a free connection.",
       "lineUncodedErrors": "{percent} of the failures here came back without a reason code, so they can be counted but not explained.",
-      "lineSubsetStale": "You've filtered to {filter}, and our counting is {minutes} minutes behind — these percentages describe the rows shown, and the most recent queries may not be here yet.",
-      "lineSubsetUnnamedStale": "Your filters narrow this below the level these totals add up at, and our counting is {minutes} minutes behind — the percentages describe the rows shown, and the most recent queries may not be here yet.",
-      "lineCountedToBehind": "Counted up to {time}; we're {minutes} minutes behind."
+      "lineSubsetStale": "You've filtered to {filter}, and our counting is {lag} behind — these percentages describe the rows shown, and the most recent queries may not be here yet.",
+      "lineSubsetUnnamedStale": "Your filters narrow this below the level these totals add up at, and our counting is {lag} behind — the percentages describe the rows shown, and the most recent queries may not be here yet.",
+      "details": "Details",
+      "bannerYesterday": "yesterday {time}",
+      "bannerToday": "today {time}",
+      "bannerGapToday": "No data from {from} to {to} today ({minutes} min). Collection may have stopped.",
+      "bannerGap": "No data from {from} to {to} ({minutes} min). Collection may have stopped.",
+      "bannerNeverAggregated": "Still counting this range. First numbers usually appear within 15 minutes.",
+      "bannerStale": "Counting is {lag} behind. The newest queries may be missing.",
+      "bannerTruncated": "Too much recent data to take in. The newest numbers are undercounts.",
+      "bannerTruncatedStale": "Newest numbers are undercounts, and counting is {lag} behind.",
+      "bannerUncodedErrors": "{percent} of failures have no reason code.",
+      "tipBlendedSpeeds": "Over longer ranges these are blended across time windows, so they are close but not exact.",
+      "tipSlowestSchema": "A database with several schemas shows its slowest one.",
+      "tipRowsShown": "Percentages describe the rows shown.",
+      "tipQueryTimings": "Timings include network time and waits for a free connection.",
+      "lagMinutes": "{n} minutes",
+      "lagHours": "{n} hours",
+      "lagDays": "{n} days",
+      "lagMinutesShort": "{n} min",
+      "lagHoursShort": "{n} h",
+      "lagDaysShort": "{n} d"
     },
     "breakdown": {
       "loading": "Working out where the time went…",
+      "kindApp": "App",
+      "worstQuerySpeed": "Slowest query under this app. Speeds cannot be combined across queries, so this is the worst query's value, not the app's overall speed.",
+      "kindSchema": "Schema",
+      "shareOf": "Share of {parent}",
       "noSchema": "No schema reported",
       "noService": "Caller not identified",
       "nothingToAttribute": "We have this database's totals but no per-query rows in this range, so we can't say which service spent the time.",
@@ -28581,9 +28694,9 @@
       "ambiguousStream": "This organization has more than one trace stream, and we can't tell which one this query runs on. Pick a stream to load its callers and sample traces.",
       "pickStream": "Choose a trace stream",
       "invalidStream": "That trace stream name isn't one we recognize, so we didn't run the search.",
-      "firstSeen": "First appeared in this list at {time}",
+      "firstSeen": "First appeared {time}",
       "firstSeenHint": "The earliest point in this range where this query was heavy enough to track on its own.",
-      "lastSeen": "Last appeared at {time}",
+      "lastSeen": "Last appeared {time}",
       "lastSeenHint": "The most recent point in this range where this query was heavy enough to track on its own. It may still be running now — this is the last time it made the list.",
       "errorsByCode": {
         "title": "Failures by reason code",
@@ -28669,6 +28782,8 @@
         "noPlanForQuery": "No plan for this query",
         "noPlanForQueryHint": "We're capturing plans for this database — this query just doesn't have one. That's normal for statements the database can't explain, like COMMIT, ROLLBACK and SHOW.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} plan captured in this window. | {count} plans captured in this window.",
         "firstSeen": "First seen",
         "lastSeen": "Last seen",
         "noTree": "The plan could not be read",
@@ -28852,8 +28967,8 @@
       "triageOrder": "ordered by triage relevance",
       "sections": {
         "featured": "Key health metrics",
-        "postgresql": "PostgreSQL metrics",
-        "mysql": "MySQL and MariaDB metrics"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28948,7 +29063,8 @@
         "columnHints": {
           "took": "In-database time from statement start to completion, as the engine measured it. Not what any caller experienced — network and connection wait aren't included."
         }
-      }
+      },
+      "allInNamespace": "All calls here run in {namespace}."
     },
     "rowChips": {
       "new": "New to this list",
@@ -28963,13 +29079,18 @@
       "pairCount": "no query pairs | {count} query pair | {count} query pairs",
       "searchPlaceholder": "Search query text, table or application…",
       "grouping": {
-        "pairs": "Group by query pair",
+        "pairs": "Group by Query Pair",
         "pairsHint": "One row per pair of queries that deadlock each other, with how often it happened.",
-        "events": "Every event",
+        "events": "Every Event",
         "eventsHint": "One row per deadlock, newest first — use this when you need a specific time."
       },
       "columns": {
-        "pair": "The two queries that deadlock each other",
+        "pair": "Query Pair",
+        "pairHint": "The two queries that deadlock each other.",
+        "cause": "Cause",
+        "causeLine": "Cause: {cause}",
+        "allCause": "All deadlocks here have the same cause: {cause}.",
+        "allOnInstance": "All deadlocks here are on {instance}.",
         "applications": "Applications",
         "objects": "Rows fought over",
         "lastSeen": "Last one",
@@ -28992,14 +29113,14 @@
       },
       "rowActions": {
         "topQueries": "Find these in Top queries",
-        "copy": "Copy both queries",
-        "alert": "Alert me about deadlocks"
+        "copy": "Copy both queries"
       },
       "detail": {
-        "mostRecent": "Most recent · {time}",
+        "eventAt": "Deadlock at {time}",
         "nthOf": "{index} of {total}",
-        "earlier": "Earlier",
-        "later": "Later",
+        "spanLabel": "{count} deadlocks over {span}",
+        "earlier": "Earlier Deadlock",
+        "later": "Later Deadlock",
         "victim": "Cancelled by the database",
         "survivor": "Allowed to finish",
         "pid": "pid {pid}",
@@ -29011,18 +29132,14 @@
         "waitingFor": "Was waiting for {target} to finish.",
         "waitingForRow": "Was waiting for {target} to finish — the other session had already changed the row it wanted.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "What happened, in order.",
+        "plainTitle": "What happened.",
         "plainBody": "{a} changed one row and kept it. {b} changed another and kept it. Then each tried to change the other's row, so neither could move. The database broke the tie by cancelling {victim} — that application received an error and its whole transaction was rolled back.",
-        "fixTitle": "The fix is in your code, not the database.",
-        "fixBody": "These two statements touch {object} rows in opposite order. Make both sides update in the same order — lowest id first — and this pair can no longer deadlock.",
+        "fixTitle": "How to fix it.",
+        "fixBody": "These two statements touch {object} rows in opposite order. Make both sides update in the same order, lowest id first, and this pair can no longer deadlock.",
         "fixGeneric": "Both sides hold what the other wants. Make every transaction take these locks in the same order and this pair can no longer deadlock.",
         "copyForSlack": "Copy",
-        "occurrencesTitle": "All {count} times this pair deadlocked",
-        "occurrencesHint": "Select a point to load that one above",
-        "lostLabel": "{pid} lost",
-        "bothSidesLose": "Both sides get cancelled about equally — {a} vs {b}. Neither application is the problem; the ordering is.",
-        "oneSideLoses": "{pid} is cancelled every time.",
-        "showAbove": "Show above",
+        "bothSidesLose": "{a} was cancelled {x} times, {b} {y} times.",
+        "oneSideLoses": "{app} is cancelled every time.",
         "copy": "Copy SQL",
         "seeInTopQueries": "See in Top queries",
         "whichService": "Which service?",
@@ -29030,13 +29147,14 @@
         "partialBody": "MySQL writes each side of a deadlock as a separate log entry. The partner entry has not arrived — it may fall outside this window, or the log may have been rotated between the two. What is shown is real; the other statement is simply missing.",
         "copyHint": "Copies just this side's statement.",
         "copySqlTooltip": "Copy this side's statement",
-        "copyForSlackHint": "Both statements, how often this pair has deadlocked and when it last happened — written as a message you can paste into a channel or a ticket."
+        "copyForSlackHint": "Both statements, how often this pair has deadlocked and when it last happened — written as a message you can paste into a channel or a ticket.",
+        "victimIs": "{side} was cancelled."
       },
       "storm": {
-        "title": "Deadlock storm.",
-        "body": "{count} in this window — normally none.",
-        "copyForSlack": "Copy",
-        "biasWarning": "Expect the Top queries tab to look calmer than reality right now. A cancelled query still finishes, but the ones queued behind these locks haven't — so call counts there are lower than what your users are experiencing."
+        "short": "{count} deadlocks in this window, usually none.",
+        "truncated": "Only the first {count} could be read, so the real number is higher.",
+        "biasWarning": "Expect the Top queries tab to look calmer than reality right now. A cancelled query still finishes, but the ones queued behind these locks haven't — so call counts there are lower than what your users are experiencing.",
+        "copyForSlack": "Copy"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29113,9 +29231,9 @@
       "sessionCount": "no sessions | {count} session | {count} sessions",
       "searchPlaceholder": "Search query text, table or application…",
       "perspective": {
-        "waiting": "Who's stuck",
+        "waiting": "Who's Stuck",
         "waitingHint": "One row per session that is waiting on a lock, longest wait first.",
-        "blocking": "Who's blocking",
+        "blocking": "Who's Blocking",
         "blockingHint": "The session holding the lock, with everything stuck behind it."
       },
       "columns": {
@@ -29126,11 +29244,15 @@
         "waiting": "Waiting",
         "sessionQuery": "Session and what it's running",
         "application": "Application",
-        "blocking": "Blocking"
+        "blocking": "Blocking",
+        "allOnInstance": "All waits here are on {instance}.",
+        "allInApp": "All waits here come from {app}.",
+        "waitingHint": "Red: waiting {red} or longer. Amber: {amber} or longer. Bars are sized against the longest wait shown."
       },
       "coverage": {
         "summary": "The longest wait is {longest}. Every wait traces back to {roots} holding a lock open.",
-        "summaryCapped": "More sessions were waiting than we could read at once. Of the ones we have, the longest wait is {longest} and they trace back to {roots} holding a lock open.",
+        "summaryCapped": "Of the ones we have, the longest wait is {longest} and they trace back to {roots} holding a lock open.",
+        "cappedShort": "More sessions were waiting than could be read.",
         "summaryOneRoot": "one session",
         "summaryManyRoots": "{count} sessions",
         "checked": "Checked every {interval} seconds; last look {time}.",
@@ -29138,8 +29260,7 @@
       },
       "rowActions": {
         "showChain": "Show the chain",
-        "copy": "Copy query",
-        "alertMe": "Alert me about lock waits"
+        "copy": "Copy query"
       },
       "waitEvent": {
         "transaction": "another transaction to finish",
@@ -29151,7 +29272,10 @@
         "buffer": "a data page to be read",
         "lock": "a lock"
       },
-      "deep": "{count} deep",
+      "deep": "{count} ahead",
+      "deepHint": "Waiting behind {count} other session in this chain. | Waiting behind {count} other sessions in this chain.",
+      "lockType": "Lock type: {type}",
+      "blockerState": "State: {state}",
       "notWaiting": "not waiting",
       "longestWait": "Longest wait",
       "holdsTheLock": "Holds the lock everyone wants",
@@ -29260,8 +29384,8 @@
         "application": "Application",
         "state": "State",
         "waitEvent": "Waiting on",
-        "running": "Running for",
-        "lastQuery": "Last query",
+        "time": "Time",
+        "timeHint": "Running sessions show how long their current query has run. Idle sessions show how long their last query took.",
         "query": "Query",
         "blockedBy": "Blocked by"
       },
@@ -29272,13 +29396,19 @@
         "idleInTransaction": "Idle in transaction"
       },
       "state": {
-        "unknown": "State not reported"
+        "unknown": "State not reported",
+        "active": "active"
       },
       "counts": {
         "capped": "More sessions were sampled than we could read at once. These are the {count} we have.",
         "filtered": "Showing {count} of {total} sessions."
       },
-      "transactionOpen": "transaction open {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· open {age}",
+      "timeRunning": "Running for {duration}",
+      "timeSnapshot": "As of the latest sample{age}. Activity is a series of snapshots, so this does not count up live.",
+      "timeLast": "Idle · last took {duration}",
+      "allOnInstance": "All sessions here run on {instance}.",
       "healthy": {
         "title": "Nothing is running right now",
         "description": "We sampled your databases' session tables and found no active sessions. That is the healthy normal for an idle database, not a gap in what we collect.",
@@ -29325,18 +29455,28 @@
             "noDetail": "Session samples come from your collector: enable db.server.query_sample in the collector recipe on the database host — the setup page walks through it. OpenObserve accepts this feed whenever database monitoring is on, so the fix is on the collector side."
           }
         }
-      }
+      },
+      "pidUnknown": "unknown",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "Instance health",
-      "columnHint": "Connections against the limit, from the metrics your collector already sends. Blank until a receiver reports this instance.",
       "connectionsOf": "{used} of {limit} connections",
       "connectionsNoLimit": "{used} connections",
+      "connectionsIssue": "{percent} connections",
+      "connectionsInUse": "{percent} of connections in use",
+      "connectionsOfPercent": "{used} of {limit} ({percent})",
+      "rowConnections": "Connections",
+      "rowCacheHit": "Cache Hit",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Healthy",
+        "warningIssues": "Warning · {count} issue | Warning · {count} issues",
+        "criticalIssues": "Critical · {count} issue | Critical · {count} issues",
+        "notAssessed": "Not Assessed"
+      },
       "noLimitHint": "The receiver for this engine does not publish a connection limit on its own, so only the count is shown. The setup card's connection-limit recipe (sqlquery/mysql_limits) collects max_connections and turns this into a percentage.",
       "trendLabel": "Connections across the selected window",
       "cacheHit": "Cache hit {percent}",
-      "lagBytes": "Replica {value} behind",
-      "lagSeconds": "Replica {value} behind",
       "deadlocks": "{count} deadlock | {count} deadlocks",
       "noTraffic": "No application traffic in this window",
       "noTrafficHint": "Your collector reports this instance, but no application queried it during this window. Its query columns are empty because nothing measured them, not because it was fast.",
@@ -29375,10 +29515,12 @@
       "checkRange": "Widen the time range — the recipe reports once every 60 seconds.",
       "columns": {
         "relation": "Table",
-        "instance": "Instance",
+        "allOnInstance": "All tables here are on {instance}.",
         "totalBytes": "Total size",
         "heapBytes": "Heap size",
         "overheadBytes": "Index + TOAST",
+        "overheadBytesHint": "Space used by the table's indexes plus TOAST, where Postgres stores large values out of line.",
+        "deadTupPctHint": "Share of dead rows, estimated. Amber at 10% or more, red at 20% or more, the point where Postgres plans a vacuum.",
         "liveTuples": "Live rows",
         "deadTuples": "Dead rows",
         "deadTupPct": "Bloat",
@@ -29394,10 +29536,7 @@
       }
     },
     "recommendations": {
-      "title": "Recommendations",
-      "subtitle": "Deterministic checks over what the collector already reports. Each states the measurement and the threshold it crossed.",
       "countersCumulative": "Index scan counts are lifetime totals since the last statistics reset, not counts for the selected time range.",
-      "andMore": "and {count} more like it",
       "unused-index": {
         "title": "Index not scanned",
         "body": "{index} on {relation} has no recorded scans and occupies {size}.",
@@ -29422,7 +29561,16 @@
       "enginePartialTitle": "Some checks did not run",
       "enginePartialDescription": "The unused-index check needs an index scan counter, which is not collected for this engine, so an empty list here is not an all-clear.",
       "allClearTitle": "Nothing crossed a threshold",
-      "allClearDescription": "Every check ran and none crossed its threshold in this time range."
+      "allClearDescription": "Every check ran and none crossed its threshold in this time range.",
+      "menuEmpty": "No recommendations right now.",
+      "menuEmptyTables": "No recommendations for these tables.",
+      "menuEmptyBlocked": "No blocking sessions need attention."
+    },
+    "age": {
+      "seconds": "{n}s ago",
+      "minutes": "{n}m ago",
+      "hours": "{n}h ago",
+      "days": "{n}d ago"
     }
   },
   "oncall": {
@@ -37906,7 +38054,6 @@
       "theLastDays": "the last {n} day | the last {n} days",
       "theLastHours": "the last {n} h",
       "theLastMinutes": "the last {n} min",
-      "tokens": "{tokens} tokens · {count} model call | {tokens} tokens · {count} model calls",
       "tryWider": "Try the last {duration}"
     },
     "fork": {
@@ -38815,7 +38962,8 @@
         "retypeNotice": "This server version needs every secret entered again when you save.",
         "saveFailed": "The toolset could not be saved.",
         "skillTemplate": "## When to use\n\n## Steps\n\n## Examples\n",
-        "updated": "Toolset updated"
+        "updated": "Toolset updated",
+        "viewTitle": "View toolset"
       },
       "healthUnsupported": "Status, last used and per-toolset enable need a newer server version.",
       "kinds": {

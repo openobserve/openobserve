@@ -244,6 +244,16 @@ describe("PipelineView.vue", () => {
       expect(locked[2].type).toBe("output");
     });
 
+    it("draws an unknown io_type as a default node without mutating the prop", () => {
+      const pipeline = {
+        ...mockPipeline,
+        nodes: [{ ...mockPipeline.nodes[1], io_type: "intermediate" }],
+      };
+      wrapper = createWrapper(pipeline);
+      expect(wrapper.vm.lockedNodes[0].type).toBe("default");
+      expect(pipeline.nodes[0].io_type).toBe("intermediate");
+    });
+
     it("preserves node id in lockedNodes", () => {
       wrapper = createWrapper();
       const locked = wrapper.vm.lockedNodes;
@@ -278,7 +288,7 @@ describe("PipelineView.vue", () => {
         nodes: [{ id: "n1", position: { x: 0, y: 0 }, data: {} }],
         edges: [],
       });
-      expect(wrapper.vm.lockedNodes[0].type).toBeUndefined();
+      expect(wrapper.vm.lockedNodes[0].type).toBe("default");
     });
 
     it("recomputes when pipeline prop changes", async () => {

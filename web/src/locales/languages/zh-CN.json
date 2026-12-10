@@ -4983,6 +4983,8 @@
       "failedToUnblock": "解除封禁失败。",
       "organizationUpdated": "组织更新成功。",
       "organizationAdded": "组织添加成功。",
+      "organizationCreated": "组织已创建",
+      "organizationReady": "{name} 已可使用。\nID：{identifier}",
       "requestCompleted": "请求完成成功。",
       "apiKeyCopied": "API 密钥复制成功！",
       "apiKeyCopyError": "复制 API 密钥时出错。"
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "将 {name} 从收藏中移除",
     "favoritesLimitReached": "最多 {max} 个收藏",
     "manageOrganizations": "管理组织",
-    "switchToIt": "切换到该组织",
+    "switchToNamed": "切换到 {name}",
     "switchToNewFailed": "新组织尚未出现在列表中。请刷新列表，然后从其所在行切换。"
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "开始采集，然后测试指标",
       "startIngestingTestForSpans": "开始摄取，然后测试 Span",
       "streamNameError": "仅使用字母、数字和下划线。",
+      "hostingTabsLabel": "您的数据库运行在哪里？",
+      "machinePickerLabel": "采集器将在哪里运行？",
+      "modeNeedsOtherMachine": "一键安装程序需要 Linux 或 macOS 主机；请使用此处的手动步骤。",
       "streamNameLabel": "流名称",
       "stuck": "卡住了？",
       "taglineDatabricks": "通过日志 API 将 Databricks notebook 日志发送到 OpenObserve。",
@@ -7755,7 +7760,7 @@
       "viewStreams": "查看数据流",
       "viewTraces": "查看追踪",
       "whatTheInstallerDoes": "安装程序的作用",
-      "windowsAgentFixBody": "安装程序会将代理注册为 Windows 服务。如果没有数据到达，请确认它正在运行，并阅读其日志中的最新条目：",
+      "windowsAgentFixBody": "安装程序会将采集器注册为 Windows 服务。如果没有收到任何数据，请确认该服务正在运行，并查看其最近的 Windows 事件：",
       "windowsTroubleScriptA": "PowerShell 默认阻止运行未签名脚本。请**以管理员身份**运行控制台，如有必要，使用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 允许该会话运行脚本。",
       "windowsTroubleScriptQ": "脚本根本无法运行",
       "writesTheseKeysTo": "将这些键写入",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "打开 **基础设施 → 数据库** 并在下方选择一个选项卡。死锁和被阻塞的查询会在数据库上报后立即出现；采集器启动后一分钟内，“活动”选项卡就会填满采样会话，而估算计划会出现在 MySQL 8.0.22 及更高版本的查询详情页上。表健康状况在首次 60 秒快照后填充。",
       "dbmDatabaseLabel": "数据库",
       "dbmPgLogPathLabel": "Postgres 日志文件",
-      "dbmPgLogPathHelp": "采集器必须能够读取此文件。通过以下命令找到它：SHOW log_directory;",
+      "dbmPgLogPathHelp": "参数步骤中的 `log_directory` 将日志放在何处；采集器必须能够读取它。重启后可通过 `SHOW log_directory;` 确认。",
       "dbmMysqlLogPathLabel": "MySQL 错误日志",
       "dbmMariadbLogPathLabel": "MariaDB 错误日志",
       "dbmMysqlLogPathHelp": "采集器必须能够读取此文件。通过以下命令找到它：SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "打开 **基础设施 → 数据库**，然后选择下面的标签页。一旦数据库报告死锁和被阻止的查询，它们就会立即出现；活动标签页会在收集器启动后一分钟内填满采样会话，执行计划会出现在查询的详情页上。表健康度在第一次 60 秒快照后填充。",
       "dbmVerifyFullSlowTableHealthDesc": "打开 **基础设施 → 数据库**，然后选择下面的标签页。一旦数据库报告死锁和被阻止的查询，它们就会立即出现；活动标签页会在收集器启动后一分钟内填满采样会话，估算计划会出现在查询的详情页上。表健康度最多需要五分钟 — 随着模式增长，读取表大小的速度会变慢，因此它运行的频率低于其他部分。",
       "dbmVerifyTableHealthDesc": "打开 **基础设施 → 数据库**，然后选择下面的标签页。一旦数据库报告死锁和被阻止的查询，它们就会立即出现 — 那里的空标签页告诉你是什么都没有发生，还是没有收集到任何内容。表健康度在第一次 60 秒快照后填充。",
+      "coverageOptional": "{signal} · 可选",
       "gpuPlatformDocker": "Docker（GPU 主机）",
       "gpuTagline": "来自每块 NVIDIA GPU 的利用率、显存、温度、功耗、时钟和 XID 错误，由 DCGM Exporter 采集，并通过 OpenTelemetry Collector 发送。",
       "gpuRuntime": "GPU 主机",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "移除 Terraform 包装器",
       "uninstallDesc": "仅当安装程序写入过 `o2-terraform` 和 `terraform.env` 时，才会移除它们。Terraform、备份以及 OpenObserve 中已有的数据会保留。如果 OpenObserve 中的摄取令牌没有其他用途，请将其吊销。"
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "自托管",
+    "pgHostingSelfHostedDesc": "此处所有功能均可用：通过网络获取指标、活动、热门查询、阻塞查询和表健康，以及从服务器日志获取死锁、慢语句样本和执行计划。",
+    "pgHostingDockerDesc": "此处所有功能均可用。死锁、慢语句样本和执行计划来自容器数据卷中的日志，因此采集器必须能够读取该目录。",
+    "pgHostingKubernetesDesc": "指标、活动、热门查询、阻塞查询和表健康可由集群中的采集器通过网络获取。死锁、慢语句样本和执行计划来自服务器日志文件，独立的采集器 Pod 无法访问该文件。",
+    "pgHostingRdsDesc": "指标、活动、热门查询、阻塞查询和表健康可通过网络获取。死锁、慢语句样本和执行计划需要服务器日志文件，而 RDS 不提供该文件；估算计划仍会显示。",
+    "pgHostingAuroraDesc": "指标、活动、热门查询、阻塞查询和表健康可通过网络获取。请将采集器指向写入器**实例**端点，而不是集群端点。死锁、慢语句样本和执行计划需要服务器日志文件，而 Aurora 不提供该文件；估算计划仍会显示。",
+    "pgHostingCloudSqlDesc": "指标、活动、热门查询、阻塞查询和表健康可通过网络获取。死锁、慢语句样本和执行计划需要服务器日志文件，而 Cloud SQL 不提供该文件；估算计划仍会显示。",
+    "pgHostingAlloydbDesc": "指标、活动、热门查询、阻塞查询和表健康可通过网络获取。死锁、慢语句样本和执行计划需要服务器日志文件，而 AlloyDB 不提供该文件；估算计划仍会显示。",
+    "pgHostingAzureDesc": "OpenTelemetry Collector 通过网络访问 Flexible Server，以获取指标、活动、热门查询、阻塞查询和表健康。可选的 ARM 模板流水线（诊断设置 → 事件中心 → 函数，不涉及采集器）可从服务器日志补充死锁、慢语句和执行计划。",
+    "pgPrepareTitle": "创建监控角色",
+    "pgPrepareDesc": "一个 SQL 块即可完成全部操作：创建角色、授予 `pg_monitor` 以便采集器读取其他会话的查询，以及创建服务器热门查询所读取的 `pg_stat_statements` 扩展。请以超级用户身份**在您要监控的数据库中**运行它——该扩展按数据库分别存在——在 SQL 客户端中运行，**不要**在 shell 中运行。",
+    "pgPrepareManagedDesc": "以管理员登录身份连接到**主**端点，在您要监控的数据库中运行一次：它会创建角色，授予 `pg_monitor` 以便采集器读取其他会话的查询，并创建服务器热门查询所读取的 `pg_stat_statements` 扩展（该扩展按数据库分别存在）。",
+    "pgPrepareK8sDesc": "在主 Pod 内、您要监控的数据库中运行它。它会创建角色，授予 `pg_monitor` 以便采集器读取其他会话的查询，并创建服务器热门查询所读取的 `pg_stat_statements` 扩展（该扩展按数据库分别存在）。",
+    "pgAzurePrepareNote": "Postgres 16 及更高版本的 Flexible Server 可能会拒绝 `GRANT pg_monitor`；请改为向该角色授予 `pg_read_all_settings` 和 `pg_read_all_stats`。在已停用的 Single Server 上，登录名为 `myuser{'@'}<server>`。",
+    "pgParamsTitle": "设置服务器参数",
+    "pgParamsSelfHostedDesc": "将这些内容添加到 `postgresql.conf`，然后**重启** Postgres（`sudo systemctl restart postgresql`；在 Windows 上，从“服务”中重启 postgresql 服务，或运行 `pg_ctl restart -D <data directory>`）。开头的几行是热门查询和活动所需的内容；日志相关行则用于填充“死锁”和“最慢调用”页面。",
+    "pgParamsDockerDesc": "在启动 Postgres 的 `docker run` 命令（或 Compose 的 `command:`）中，将这些标志添加到镜像名称之后，然后重新创建容器——仅重启会保留旧标志。日志会写入数据卷中的 `log/` 下。",
+    "pgParamsKubernetesDesc": "在 Operator 管理的资源上设置它们；它会立即重新加载，并且仅对静态参数执行滚动重启。CloudNativePG 还会预加载 `pg_stat_statements`，并自行在每个数据库中创建该扩展。日志相关行有意省略——请参阅说明。",
+    "pgParamsRdsDesc": "实例必须使用**自定义**参数组（默认参数组为只读）。应用这些参数，然后重启实例，使静态参数生效。RDS for PostgreSQL 10 及更高版本默认预加载 `pg_stat_statements`，因此该命令不会改动 `shared_preload_libraries`——如果您已自定义该列表，请在其中保留 `pg_stat_statements`。",
+    "pgParamsAuroraDesc": "Aurora 在**集群**参数组中接收这些参数；对于静态参数，请重启写入器。Aurora 默认预加载 `pg_stat_statements`，因此该命令不会改动 `shared_preload_libraries`——如果您已自定义该列表，请在其中保留 `pg_stat_statements`。",
+    "pgParamsCloudSqlDesc": "`pg_stat_statements` 在 Cloud SQL 上已预加载，因此只需这些标志。`--database-flags` 会**替换**整个标志列表——请添加实例已有的任何标志。当某个标志需要时，gcloud 会重启实例。",
+    "pgParamsAlloydbDesc": "`pg_stat_statements` 在 AlloyDB 上已预加载，因此只需这些标志。`--database-flags` 会**替换**整个标志列表——请添加实例已有的任何标志。当某个标志需要时，更新过程会重启实例。",
+    "pgParamsAzureDesc": "Flexible Server：每个参数执行一条命令，然后重启服务器。每个 Flexible Server 都已预加载 `pg_stat_statements`，因此不会改动 `shared_preload_libraries`；`azure.extensions` 是使 `CREATE EXTENSION pg_stat_statements` 能够成功的允许列表。",
+    "pgCheckTitle": "检查数据库是否已就绪",
+    "pgCheckDesc": "重启后以任意用户身份运行它。每一行都必须显示 OK——FAIL 行会说明修复方法。标记为建议的行不会阻塞任何操作。",
+    "pgCheckLogsDesc": "重启后以任意用户身份运行它。每一行都必须显示 OK——FAIL 行会说明修复方法；标记为建议的行不会阻塞任何操作。最后几行会报告死锁解析器所依赖的日志记录约定，以及决定日志开销的卷设置。",
+    "pgConfigureDesc": "写入一个 `config.yaml`——在下方设置数据库所在位置。它会运行 `postgresql`（指标）、`postgresql/dbm_events`（活动、查询）、`sqlquery/pg_blocking`（阻塞查询）以及 `sqlquery/pg_table_stats` + `pg_index_stats`（表健康）。没有日志接收器——此处不会收集死锁、慢语句和执行计划。",
+    "pgConfigureLogDesc": "写入一个 `config.yaml`——设置数据库所在位置以及要跟踪的日志文件。它会运行 `postgresql`（指标）、`postgresql/dbm_events`（活动、查询）、`sqlquery/pg_blocking`（阻塞查询）、`sqlquery/pg_table_stats` + `pg_index_stats`（表健康），并针对日志文件运行 `filelog/pg_deadlocks`（死锁、样本、执行计划）。",
+    "pgRunDesc": "使用监控角色的凭据启动采集器。配置会从 `PGUSER` 和 `PGPASS` 读取这些凭据，因此密码绝不会写入文件中。",
+    "pgEndpointLabel": "数据库端点",
+    "pgAdminUserLabel": "管理员登录名",
+    "pgAdminUserHelp": "仅使用一次，用于创建监控角色。",
+    "pgQuickInstallSslDesc": "使用**单条命令**安装、配置并启动 OpenTelemetry Collector——设置数据库所在位置并运行它。**安装程序使用 SSL 连接。** 如果您的服务器未启用 SSL（`postgres` 镜像和许多自托管安装的默认情况），请使用手动路径或先启用 SSL；判断错误时，采集器日志中会显示 `SSL is not enabled on the server`，并且只有活动和热门查询会填充数据。",
+    "pgVerifyExplainNoise": "采集器日志中的 `failed to explain statement … syntax error at or near \"$n\"` 是热门查询接收器在解释其自身参数化 SQL；请忽略它。",
+    "pgTagline": "适用于 PostgreSQL 的指标和数据库监控——活动、热门查询、阻塞、死锁和表健康，由 OpenTelemetry Collector 采集。",
+    "pgUserLabel": "监控角色",
+    "pgUserHelp": "在此处创建；后续每条命令都会使用此名称。",
+    "pgDatabaseHelp": "要监控的数据库；角色和扩展在此处创建（CREATE EXTENSION 按数据库分别生效）。",
+    "pgVerifyTableHealthPerInstance": "表健康按实例统计；如果两张卡片指向同一台服务器，您只会看到其表一次。",
+    "k8sPgNamespaceLabel": "数据库命名空间",
+    "pgHostIdentityHelp": "如果可以，请使用服务器的主机名（`hostname -f`）而不是 `localhost`：它是每个页面用于分组的实例名称，而 `localhost` 会使 SQL 和日志数据落到第二个实例下。",
+    "pgDockerHostHelp": "`host.docker.internal` 可从另一个容器访问发布在 Docker 主机上的 Postgres（Linux 需要运行步骤中添加的 `--add-host` 标志）；从主机本身访问时请使用 `localhost`。在此处输入的内容就是每个页面用于分组的实例名称。",
+    "dbmPgWinLogPathHelp": "Windows 上的 Postgres 会将日志记录到 `<data directory>\\log` 下；可通过 `SHOW data_directory;` 查看。",
+    "pgCollectorInstallDesc": "下载 Contrib 构建版本——数据库接收器仅包含在其中。在容器中，拉取镜像；在 Kubernetes 中，创建采集器运行所在的命名空间，并确认您可以在其中部署。",
+    "pgRunServiceTitle": "使其作为服务持续运行（可选）",
+    "pgRunServiceDesc": "上述命令会随终端关闭而停止。在 Linux 上，将采集器安装为 systemd 单元（如下所示），使其在注销和重启后仍能继续运行；在 macOS 上，在 launchd 下运行它；在 Windows 上，将其注册为服务（例如使用 `sc.exe create`）。",
+    "pgVerifyLogTitle": "数据库监控 · 查看死锁、阻塞查询和活动",
+    "pgVerifyNetworkTitle": "数据库监控 · 查看活动、阻塞查询和表健康",
+    "pgSectionPrepare": "准备服务器",
+    "pgSectionCollector": "OpenTelemetry Collector — 指标、活动、热门查询、阻塞查询、表健康",
+    "pgSectionAzureLogs": "通过 Azure 获取服务器日志 — 可选，无需收集器",
+    "pgSectionVerify": "验证数据库监控",
+    "pgAzureLogsParamsTitle": "Azure 日志流水线（ARM 模板）· 1/2 — 服务器参数",
+    "pgAzureLogsParamsDesc": "Flexible Server 没有收集器可以读取的日志文件，但它的诊断设置可以将服务器日志流式传输到 OpenObserve，从而为死锁、最慢调用和查询页面上的已执行计划提供数据。这些参数让日志携带这些数据：JSON 格式的 `auto_explain`、语句持续时间和锁等待。第一条命令会向 `shared_preload_libraries` 追加内容并重启服务器；其余参数会立即生效。",
+    "pgAzureLogsDeployTitle": "Azure 日志流水线（ARM 模板）· 2/2 — 部署",
+    "pgAzureLogsDeployDesc": "此操作使用 ARM 模板部署 Azure 资源（Event Hub、无服务器函数、诊断设置）— 它不是收集器，也不需要收集器；无论是否使用上方的收集器，它都能工作。它仅发送服务器日志，从而增加死锁、样本（慢语句）和已执行计划；指标、活动和热门查询仍来自收集器。它会创建一个 Event Hub 命名空间（Standard）、一个消耗计划函数应用及其存储账户，以及服务器上的诊断设置（类别 `PostgreSQLLogs`）。该函数会将每行日志转换为与收集器日志 tail 所生成的同类记录，并发送到 `_o2_dbm_server`。这些 Azure 资源会产生费用；该函数从已发布的包运行，因此无需上传任何内容。",
+    "pgAzureLogsDeployNote": "请使用服务账户登录 OpenObserve，而不是使用你自己的账户。模板无法附加其他订阅中的服务器 — 请在登录该订阅后从仓库运行 `configure-diagnostic-settings.sh`。首批记录需要几分钟才会出现，并且在设置上述参数之前，不会有任何数据到达。",
+    "pgAzureLogsDocLink": "Azure PostgreSQL 日志流水线（o2-datasource）",
+    "azureLogsRgLabel": "流水线资源组",
+    "azureLocationLabel": "位置",
+    "pgPlacementSelfHosted": "通常是数据库服务器本身；任何能通过 5432 端口访问它的主机都可以。",
+    "pgPlacementDocker": "Docker 主机，或与数据库容器位于同一网络的容器。",
+    "pgPlacementKubernetes": "同一集群中的 Deployment；它通过 Service 访问数据库。",
+    "pgPlacementAws": "同一 VPC 中的 Linux VM 或 Kubernetes 工作负载，并且安全组允许到该端点的 5432 出站流量。",
+    "pgPlacementGcp": "同一 VPC 中的 VM 或 GKE 工作负载（或通过 Auth Proxy），且能访问私有 IP。",
+    "pgPlacementAzure": "同一 VNet 中的 VM 或 AKS 工作负载，或服务器防火墙规则允许的主机。",
+    "pgCoverageMetrics": "指标",
+    "pgCoverageActivity": "活动",
+    "pgCoverageTopQueries": "热门查询",
+    "pgCoverageBlockedQueries": "阻塞查询",
+    "pgCoverageTableHealth": "表健康",
+    "pgCoverageDeadlocks": "死锁",
+    "pgCoverageSlowStatements": "慢语句",
+    "pgCoverageExecutedPlans": "已执行计划",
+    "pgCoverageWhyK8s": "服务器日志保留在数据库 Pod 内",
+    "pgCoverageWhyManaged": "需要服务器日志文件，但 {provider} 不提供该文件",
+    "pgCoverageWhyManagedPlans": "需要服务器日志文件，但 {provider} 不提供该文件；估计计划仍会显示在查询详情页上",
+    "pgCoverageWhyAzure": "通过下方章节中的 Azure 日志流水线",
+    "pgInstallerNoLogCaveat": "在 {hosting} 上，日志 tail 找不到文件，因此此命令不会带来死锁、慢语句和已执行计划。",
+    "pgInstallerNoLogCaveatAzure": "在 {hosting} 上，日志 tail 找不到文件，因此此命令不会带来死锁、慢语句和已执行计划 — 请使用 Azure 日志流水线章节获取这些数据。",
+    "k8sHostLabel": "服务 DNS 名称",
+    "k8sPgPodLabel": "主 Pod",
+    "k8sPgPodHelp": "CloudNativePG 最初将主 Pod 命名为 `<cluster>-1`；`kubectl cnpg status <cluster>` 会显示当前的主 Pod。",
+    "rdsParamGroupLabel": "参数组",
+    "rdsInstanceLabel": "数据库实例标识符",
+    "auroraClusterParamGroupLabel": "集群参数组",
+    "auroraInstanceLabel": "写入器实例标识符",
+    "cloudSqlInstanceLabel": "实例名称",
+    "alloydbInstanceLabel": "实例 ID",
+    "alloydbClusterLabel": "集群 ID",
+    "alloydbRegionLabel": "区域",
+    "azureRgLabel": "资源组",
+    "azureServerLabel": "服务器名称",
+    "dbmPgDockerLogPathHelp": "Linux Docker 主机路径（`docker volume inspect pgdata` 可显示该路径；读取它需要 root 权限）。在 Docker Desktop 上，该路径不存在，Docker 会挂载一个空目录，因此 tail 读不到任何内容：启动 Postgres 时将数据卷绑定到主机目录（`-v ./pgdata:/var/lib/postgresql/data`），并将此项设置为 `./pgdata/log/postgresql-*.log`。",
+    "dbmVerifyNetworkDesc": "打开 **基础设施 → 数据库**，并选择下方的标签页。一旦采样到一条阻塞查询，它就会立即出现；活动标签页会在收集器启动后一分钟内显示采样会话，估计计划会显示在查询详情页上。表健康最多需要五分钟 — 随着 schema 增长，读取表大小会变慢，因此它的运行频率低于其他项。死锁和慢语句样本来自服务器日志文件，而此托管环境不提供该文件。",
+    "dbmEnterpriseTabsNote": "阻塞查询、死锁和表健康需要 OpenObserve 企业版；在开源版中这些标签页会显示为锁定状态。",
+    "dbInstallerDbmNoteAbove": "添加 `--dbm`：活动采样与热门查询（Activity、Queries）、阻塞链（Blocked queries）、表与索引统计（Table health），以及用于死锁、慢语句和执行计划的服务器日志尾部。必须先完成上文的角色、参数和自检步骤；已经运行过了？请先完成这些步骤，再用相同的服务名重新运行——它会原地更新。",
+    "dbInstallerMetricsOnlyNoteAbove": "仅指标：`postgresql` 接收器——连接数、提交数、大小、块、锁——用于指标页面和仪表盘。不含数据库监控页面。"
   },
   "dashboard": {
     "panelDraft": {
@@ -12642,6 +12748,7 @@
       "anomalyImportSuccess": "异常检测 - {index}: \"{name}\" 导入成功",
       "anomalyImportFailed": "异常检测 - {index}: \"{name}\" 导入失败 — {reason}",
       "nameRequired": "告警 - {index}: 名称必填，且应为有效字符串。",
+      "nameExists": "告警 - {index}：\"{name}\" 已存在于该文件夹中。请输入新名称。",
       "streamTypeInvalid": "告警 - {index}: 流类型必填，应为以下之一：'logs'、'metrics'、'traces'。",
       "streamNameInvalid": "告警 - {index}: 流名称必填，应存在于流列表中，且应为有效字符串。",
       "destinationsArray": "告警 - {index}：目标必须为数组。",
@@ -15892,6 +15999,10 @@
       "reviewSetUp": "查看入门包",
       "reviewSetUpLabel": "查看 {title} 入门包",
       "bestStart": "推荐从这里开始",
+      "setUpCard": {
+        "title": "设置入门包",
+        "description": "为您的数据构建的仪表盘和告警。"
+      },
       "cards": {
         "andMore": "{list} 以及另外 {count} 个",
         "panels": "{count} 个面板 | {count} 个面板",
@@ -18689,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "搜索服务",
       "noStreamsDetected": "未检测到任何数据流。确保服务图表指标包含 stream_name 标签。",
-      "borderColor": "边框颜色",
-      "borderColorMetric": "错误",
       "dashedRingInferred": "虚线环：推断的依赖",
       "nodeSize": "节点大小",
       "nodeSizeMetric": "请求",
@@ -18708,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "实体",
-      "distribution": "分发",
-      "total": "总计",
-      "showTypes": "显示类型",
       "typesFiltered": "有些类型是隐藏的。打开以更改显示的内容。",
+      "entityCount": "{count} 个实体 | {count} 个实体",
+      "healthTiersInfo": "边框颜色表示错误率：健康 {healthy}，降级 {degraded}，警告 {warning}，严重 {critical}",
       "zoomIn": "放大",
       "zoomOut": "缩小",
       "fitToScreen": "适合屏幕",
@@ -28233,7 +28340,8 @@
       "reload": "刷新",
       "lastRefreshed": "上次刷新于 {age}",
       "loadFailed": "无法加载数据库数据。请重试，或缩小时间范围。",
-      "actions": "操作"
+      "actions": "操作",
+      "createAlert": "创建告警"
     },
     "header": {
       "title": "数据库",
@@ -28249,18 +28357,22 @@
       "blockingFixHint": "将根会话的语句、其空闲时间以及有多少会话在其后面等待发送给 @:{'brand.autobot'}。"
     },
     "filters": {
+      "all": "全部",
       "allEngines": "所有引擎",
       "allInstances": "所有数据库",
       "allNamespaces": "所有模式",
       "allEnvs": "所有环境",
       "allServices": "所有服务",
       "scope": "过滤器",
+      "moreFilters": "更多过滤器",
+      "setByInstance": "由所选实例设置",
+      "failedOnly": "仅失败",
       "clearScope": "全部清除",
       "removeScope": "移除此过滤器",
       "popoverTitle": "缩小范围",
       "dimension": {
         "system": "引擎",
-        "instance": "数据库",
+        "instance": "实例",
         "namespace": "模式",
         "env": "环境",
         "service": "服务",
@@ -28294,7 +28406,7 @@
         "p99": "最慢的 1%",
         "services": "使用方",
         "load": "数据库耗时",
-        "attention": "需要注意"
+        "attention": "健康状态"
       },
       "summary": {
         "databases": "数据库",
@@ -28303,10 +28415,9 @@
         "failed": "失败"
       },
       "databaseCount": "1 个数据库 | {count} 个数据库",
-      "openQueries": "查看其查询",
-      "viewMetrics": "查看指标",
-      "alertMe": "提醒我",
+      "openTopQueries": "打开热门查询",
       "columnHints": {
+        "instance": "展开数据库以查看其 schema，然后再查看查询各 schema 的应用。",
         "qps": "每秒调用次数——此窗口内的调用数除以其时长，因此 15 分钟视图和 4 小时视图具有可比性。",
         "p50": "一半的调用比此更快完成。根据应用程序追踪中已完成的调用测得。",
         "p95": "慢速尾部——每 20 次调用中就有 1 次至少耗时这么久。根据应用程序追踪中已完成的调用测得。",
@@ -28316,17 +28427,12 @@
       },
       "failedChip": "{count} 次失败",
       "columnSubLabels": {
-        "attention": "来自数据库",
-        "load": "来自你的应用",
         "calls": "来自你的应用"
-      },
-      "attention": {
-        "connections": "连接数",
-        "noLimit": "未发布限制",
-        "unknown": "未测量"
       }
     },
     "queries": {
+      "allFromApp": "此处的所有查询均来自 {app}。",
+      "allOnInstance": "此处的所有查询均在 {instance} 上运行。",
       "searchPlaceholder": "搜索查询文本、表或服务…",
       "trendLabel": "此查询耗时在此范围内的变化",
       "otherRow": "所有其他查询",
@@ -28391,23 +28497,19 @@
       "errorsNone": "无",
       "errorsAll": "全部",
       "actions": {
-        "open": "打开详情",
         "traces": "查看示例追踪",
         "copy": "复制查询",
         "copied": "查询已复制",
-        "copyFailed": "无法复制查询。",
-        "alert": "变慢时提醒我"
+        "copyFailed": "无法复制查询。"
       },
       "otherRowTextFor": "{database} 上的所有其他查询",
-      "otherRowDetailShort": "— {calls} 次调用。",
-      "columnSubLabels": {
-        "calls": "报告所在服务器",
-        "load": "报告所在服务器"
-      }
+      "otherRowDetailShort": "— {calls} 次调用。"
     },
     "insights": {
+      "title": "洞察",
+      "empty": "与这一对比时段相比，没有发现异常。",
       "showRows": "显示此查询 | 显示这些 {count} 个查询",
-      "clearFilter": "清除筛选",
+      "clearFilter": "清除洞察过滤器",
       "alsoAffects": "以及 {count} 个其他查询 | 以及 {count} 个其他查询",
       "showLess": "显示更少",
       "more": "{count} 更多 | {count} 更多",
@@ -28456,29 +28558,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "在您选择的时间范围和筛选条件下，没有可度量的内容。",
-      "lineHealthy": "您看到的是此数据库时间的 {percent}% — 最重的 {count} 类查询。",
-      "lineRemainder": "您看到的是此数据库时间的 {percent}%。其余部分在较轻的查询中，我们不逐一列出。",
-      "lineStale": "我们的统计滞后 {minutes} 分钟，因此最新的查询可能尚未出现在这里。",
+      "lineStale": "我们的统计滞后 {lag}，因此最新的查询可能尚未显示。",
       "lineTruncated": "最后一段时间的数据量超过了我们的处理能力，因此最新的数字可能少计了。",
-      "lineTruncatedStale": "最后一段时间的数据量超过了我们的处理能力，而且我们的统计滞后 {minutes} 分钟——最新的数字可能少计了，最新的查询也可能尚未出现在这里。",
+      "lineTruncatedStale": "上一时间段的数据超出了我们的处理能力，且统计滞后 {lag} —— 最新的数字为低估，最新的查询可能尚未显示。",
       "lineGap": "此窗口缺少 {minutes} 分钟。我们的统计在 {stopped} 停止，只能回溯 {reach} 分钟，因此 {from}–{to} 之间没有任何数据。",
-      "lineSubset": "您已筛选为 {filter}，因此这些百分比描述的是显示的行，而不是整个数据库。",
-      "lineHealthyAll": "您看到的是运行过的每个查询。这里的速度是对每次调用进行衡量的，因此它们是精确的。",
-      "lineHealthyAllEstimated": "您看到的是运行过的每个查询。这里的速度是多个时间段的混合结果，因此接近但不精确。",
-      "lineCountedTo": "已统计至 {time}；最后半分钟的数据仍在进入。",
-      "lineExact": "所有数据库均已上报。这里的速度是对每次调用进行衡量的，因此它们是精确的。",
-      "lineExactEstimated": "所有数据库均已上报。这里的速度是多个时间段的混合结果，因此接近但不精确。",
-      "lineExactSlowestSchema": "所有数据库均已上报。速度按各 Schema 精确显示；包含多个 Schema 的数据库会显示其中最慢的一个。",
-      "lineSubsetUnnamed": "您的筛选条件将数据范围缩小到这些总计无法累加的程度，因此百分比描述的是显示的行，而不是整个数据库。",
-      "lineQuery": "计时是从您的应用程序端测量的，因此它们包括网络时间以及等待可用连接的时间。",
       "lineUncodedErrors": "此处的失败中有 {percent} 返回时没有原因代码，因此它们可以被计数但无法解释。",
-      "lineSubsetStale": "您已筛选为 {filter}，而且我们的统计滞后 {minutes} 分钟——这些百分比描述的是显示的行，最新的查询也可能尚未出现在这里。",
-      "lineSubsetUnnamedStale": "您的筛选条件将数据范围缩小到这些总计无法累加的程度，而且我们的统计滞后 {minutes} 分钟——百分比描述的是显示的行，最新的查询也可能尚未出现在这里。",
-      "lineCountedToBehind": "已统计至 {time}；我们滞后 {minutes} 分钟。"
+      "lineSubsetStale": "您已过滤到 {filter}，且统计滞后 {lag} —— 这些百分比描述的是所显示的行，最新的查询可能尚未显示。",
+      "lineSubsetUnnamedStale": "您的过滤器将范围缩小到低于这些总计所汇合的层级，且统计滞后 {lag} —— 这些百分比描述的是所显示的行，最新的查询可能尚未显示。",
+      "details": "详情",
+      "bannerYesterday": "昨天 {time}",
+      "bannerToday": "今天 {time}",
+      "bannerGapToday": "今天 {from} 至 {to} 无数据（{minutes} 分钟）。采集可能已停止。",
+      "bannerGap": "{from} 至 {to} 无数据（{minutes} 分钟）。采集可能已停止。",
+      "bannerNeverAggregated": "正在统计此范围。首批数字通常会在 15 分钟内出现。",
+      "bannerStale": "统计滞后 {lag}。最新的查询可能缺失。",
+      "bannerTruncated": "近期数据过多，无法全部处理。最新的数字为低估。",
+      "bannerTruncatedStale": "最新的数字为低估，且统计滞后 {lag}。",
+      "bannerUncodedErrors": "{percent} 的失败没有原因代码。",
+      "tipBlendedSpeeds": "在较长的时间范围内，这些值会跨多个时间窗口混合，因此接近但不精确。",
+      "tipSlowestSchema": "包含多个 schema 的数据库会显示其中最慢的一个。",
+      "tipRowsShown": "百分比描述的是所显示的行。",
+      "tipQueryTimings": "耗时时长包含网络时间和等待空闲连接的时间。",
+      "lagMinutes": "{n} 分钟",
+      "lagHours": "{n} 小时",
+      "lagDays": "{n} 天",
+      "lagMinutesShort": "{n} 分",
+      "lagHoursShort": "{n} 小时",
+      "lagDaysShort": "{n} 天"
     },
     "breakdown": {
       "loading": "正在分析时间的去向…",
+      "kindApp": "应用",
+      "worstQuerySpeed": "此应用下最慢的查询。查询速度无法跨查询合并，因此这是最慢查询的值，而非应用的整体速度。",
+      "kindSchema": "Schema",
+      "shareOf": "{parent} 的占比",
       "noSchema": "未报告 schema",
       "noService": "未识别调用方",
       "nothingToAttribute": "我们有此数据库的总计数据，但此范围内没有按查询细分的行，因此无法判断是哪个服务消耗了时间。",
@@ -28583,7 +28696,7 @@
       "ambiguousStream": "此组织有多个跟踪流，我们无法确定此查询运行在哪个上。选择一个流以加载其调用方和示例跟踪。",
       "pickStream": "选择跟踪流",
       "invalidStream": "该跟踪流名称无法识别，因此我们未运行搜索。",
-      "firstSeen": "在 {time} 首次出现在此列表中",
+      "firstSeen": "首次出现于 {time}",
       "firstSeenHint": "此范围内此查询负载足够高以至于需要单独跟踪的最早点。",
       "lastSeen": "最后出现于 {time}",
       "lastSeenHint": "此范围内此查询负载足够高以至于需要单独跟踪的最近点。它可能仍在运行——这是它最后一次出现在列表中。",
@@ -28671,6 +28784,8 @@
         "noPlanForQuery": "此查询没有计划",
         "noPlanForQueryHint": "我们正在为此数据库捕获计划——此查询只是没有计划。对于数据库无法解释的语句（如 COMMIT、ROLLBACK 和 SHOW）来说，这是正常的。",
         "planHash": "计划",
+        "planLabel": "执行计划 {n}",
+        "capturedCount": "此窗口内捕获了 {count} 个执行计划。 | 此窗口内捕获了 {count} 个执行计划。",
         "firstSeen": "首次出现",
         "lastSeen": "最后出现",
         "noTree": "无法读取计划",
@@ -28854,8 +28969,8 @@
       "triageOrder": "按分诊相关度排序",
       "sections": {
         "featured": "关键健康指标",
-        "postgresql": "PostgreSQL 指标",
-        "mysql": "MySQL 和 MariaDB 指标"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28950,7 +29065,8 @@
         "columnHints": {
           "took": "数据库内部从语句开始到完成的时间，由引擎测量。不是任何调用方的体验——不包括网络和连接等待。"
         }
-      }
+      },
+      "allInNamespace": "此处的所有调用均在 {namespace} 中运行。"
     },
     "rowChips": {
       "new": "新加入此列表",
@@ -28971,7 +29087,12 @@
         "eventsHint": "每个死锁占一行，最新在前 — 当您需要具体时间时使用此视图。"
       },
       "columns": {
-        "pair": "相互死锁的两个查询",
+        "pair": "查询对",
+        "pairHint": "互相造成死锁的两条查询。",
+        "cause": "原因",
+        "causeLine": "原因：{cause}",
+        "allCause": "此处所有死锁的原因相同：{cause}。",
+        "allOnInstance": "此处所有死锁都发生在 {instance} 上。",
         "applications": "应用程序",
         "objects": "争夺的行",
         "lastSeen": "最后一个",
@@ -28994,14 +29115,14 @@
       },
       "rowActions": {
         "topQueries": "在热门查询中查找这些",
-        "copy": "复制两个查询",
-        "alert": "死锁时提醒我"
+        "copy": "复制两个查询"
       },
       "detail": {
-        "mostRecent": "最近 · {time}",
+        "eventAt": "死锁发生于 {time}",
         "nthOf": "{index} / {total}",
-        "earlier": "更早",
-        "later": "更晚",
+        "spanLabel": "在 {span} 内有 {count} 个死锁",
+        "earlier": "较早的死锁",
+        "later": "较晚的死锁",
         "victim": "由数据库取消",
         "survivor": "允许完成",
         "pid": "pid {pid}",
@@ -29013,18 +29134,14 @@
         "waitingFor": "正在等待 {target} 完成。",
         "waitingForRow": "正在等待 {target} 完成 — 另一个会话已经更改了它想要的行。",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "按顺序发生了什么。",
+        "plainTitle": "发生了什么。",
         "plainBody": "{a} 更改了一行并持有它。{b} 更改了另一行并持有它。然后双方都试图更改对方的行，因此谁也无法继续。数据库通过取消 {victim} 来打破僵局 — 该应用程序收到错误，其整个事务被回滚。",
-        "fixTitle": "修复在您的代码中，而非数据库。",
-        "fixBody": "这两个语句以相反的顺序访问 {object} 行。让双方按相同顺序更新 — id 最小者优先 — 这对操作就不会再死锁。",
+        "fixTitle": "如何修复。",
+        "fixBody": "这两条语句以相反的顺序访问 {object} 行。让双方按相同的顺序更新，先处理最小的 id，这对语句就不会再发生死锁。",
         "fixGeneric": "双方都持有对方想要的东西。让每个事务按相同顺序获取这些锁，这对操作就不会再死锁。",
         "copyForSlack": "复制",
-        "occurrencesTitle": "这对操作死锁的所有 {count} 次",
-        "occurrencesHint": "选择一个点以加载上方相应的记录",
-        "lostLabel": "{pid} 落败",
-        "bothSidesLose": "双方被取消的频率大致相当 — {a} vs {b}。两个应用程序都不是问题所在；问题在于顺序。",
-        "oneSideLoses": "{pid} 每次都被取消。",
-        "showAbove": "在上方显示",
+        "bothSidesLose": "{a} 被取消 {x} 次，{b} 被取消 {y} 次。",
+        "oneSideLoses": "{app} 每次都会被取消。",
         "copy": "复制 SQL",
         "seeInTopQueries": "在热门查询中查看",
         "whichService": "哪个服务？",
@@ -29032,13 +29149,14 @@
         "partialBody": "MySQL 将死锁的每一侧写入单独的日志条目。另一侧的条目尚未到达——它可能不在这个时间窗口内，或者日志可能在两者之间被轮转。所显示的是真实的；另一条语句就是缺失了。",
         "copyHint": "仅复制这一侧的语句。",
         "copySqlTooltip": "复制这一侧的语句",
-        "copyForSlackHint": "两条语句、这对死锁的频率以及上次发生时间——写成一条消息，你可以粘贴到频道或工单中。"
+        "copyForSlackHint": "两条语句、这对死锁的频率以及上次发生时间——写成一条消息，你可以粘贴到频道或工单中。",
+        "victimIs": "{side} 被取消。"
       },
       "storm": {
-        "title": "死锁风暴。",
-        "body": "{count} 在此时间窗口内——通常为零。",
-        "copyForSlack": "复制",
-        "biasWarning": "预计热门查询标签页现在看起来会比实际情况更平静。取消的查询仍然会完成，但排在这些锁后面的查询没有完成——因此那里的调用计数低于用户实际体验到的。"
+        "short": "此时间窗口内有 {count} 个死锁，通常没有。",
+        "truncated": "只能读取前 {count} 个，因此实际数量更高。",
+        "biasWarning": "预计热门查询标签页现在看起来会比实际情况更平静。取消的查询仍然会完成，但排在这些锁后面的查询没有完成——因此那里的调用计数低于用户实际体验到的。",
+        "copyForSlack": "复制"
       },
       "summary": {
         "deadlocks": "死锁",
@@ -29115,7 +29233,7 @@
       "sessionCount": "没有会话 | {count} 个会话 | {count} 个会话",
       "searchPlaceholder": "搜索查询文本、表或应用程序…",
       "perspective": {
-        "waiting": "谁卡住了",
+        "waiting": "谁被阻塞",
         "waitingHint": "每个等待锁的会话占一行，等待时间最长的排在最前面。",
         "blocking": "谁在阻塞",
         "blockingHint": "持有锁的会话，以及所有被它卡住的会话。"
@@ -29128,11 +29246,15 @@
         "waiting": "等待中",
         "sessionQuery": "会话及其正在运行的内容",
         "application": "应用程序",
-        "blocking": "阻塞中"
+        "blocking": "阻塞中",
+        "allOnInstance": "此处所有等待都发生在 {instance} 上。",
+        "allInApp": "此处所有等待都来自 {app}。",
+        "waitingHint": "红色：等待 {red} 或更久。琥珀色：等待 {amber} 或更久。条形长度以所显示的最长等待时间为基准。"
       },
       "coverage": {
         "summary": "最长的等待为 {longest}。每次等待都追溯到持有锁未释放的 {roots}。",
-        "summaryCapped": "等待的会话数超出了我们一次能读取的数量。在已有的会话中，最长的等待为 {longest}，它们追溯到持有锁未释放的 {roots}。",
+        "summaryCapped": "在已获取的等待中，最长等待为 {longest}；这些等待可追溯到 {roots}，其持有未释放的锁。",
+        "cappedShort": "有更多会话在等待，但无法全部读取。",
         "summaryOneRoot": "一个会话",
         "summaryManyRoots": "{count} 个会话",
         "checked": "每 {interval} 秒检查一次；上次检查时间：{time}。",
@@ -29140,8 +29262,7 @@
       },
       "rowActions": {
         "showChain": "显示链路",
-        "copy": "复制查询",
-        "alertMe": "在锁等待时提醒我"
+        "copy": "复制查询"
       },
       "waitEvent": {
         "transaction": "等待另一个事务完成",
@@ -29153,7 +29274,10 @@
         "buffer": "等待读取数据页",
         "lock": "锁"
       },
-      "deep": "深度 {count}",
+      "deep": "前方有 {count} 个",
+      "deepHint": "在此链条中排在另外 {count} 个会话之后等待。 | 在此链条中排在另外 {count} 个会话之后等待。",
+      "lockType": "锁类型：{type}",
+      "blockerState": "状态：{state}",
       "notWaiting": "未在等待",
       "longestWait": "最长等待",
       "holdsTheLock": "持有所有人想要的锁",
@@ -29262,8 +29386,8 @@
         "application": "应用程序",
         "state": "状态",
         "waitEvent": "正在等待",
-        "running": "已运行",
-        "lastQuery": "最后查询",
+        "time": "时间",
+        "timeHint": "运行中的会话显示当前查询已运行多久。空闲会话显示上次查询耗时多久。",
         "query": "查询",
         "blockedBy": "阻塞者"
       },
@@ -29274,13 +29398,19 @@
         "idleInTransaction": "事务空闲"
       },
       "state": {
-        "unknown": "未报告状态"
+        "unknown": "未报告状态",
+        "active": "活跃"
       },
       "counts": {
         "capped": "我们无法一次读取所有采样到的会话。以下是我们拥有的 {count} 个。",
         "filtered": "显示共 {total} 个会话中的 {count} 个。"
       },
-      "transactionOpen": "事务开启 {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· 已开启 {age}",
+      "timeRunning": "已运行 {duration}",
+      "timeSnapshot": "截至最新采样{age}。活动数据是一系列快照，因此不会实时递增。",
+      "timeLast": "空闲 · 上次耗时 {duration}",
+      "allOnInstance": "此处所有会话都运行在 {instance} 上。",
       "healthy": {
         "title": "当前没有正在运行的内容",
         "description": "我们采样了你的数据库会话表，未发现任何活动会话。对于空闲数据库来说，这是健康的正常情况，而不是采集上的缺口。",
@@ -29327,18 +29457,28 @@
             "noDetail": "会话样本来自您的采集器：在数据库主机上的采集器配方中启用 db.server.query_sample — 设置页面会逐步介绍。只要数据库监控开启，OpenObserve 就会接受此数据流，因此修复在采集器端。"
           }
         }
-      }
+      },
+      "pidUnknown": "未知",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "实例健康",
-      "columnHint": "连接数相对于限制，来自您的采集器已发送的指标。在接收器报告此实例之前为空。",
       "connectionsOf": "{used} / {limit} 个连接",
       "connectionsNoLimit": "{used} 个连接",
+      "connectionsIssue": "{percent} 连接数",
+      "connectionsInUse": "{percent} 的连接正在使用",
+      "connectionsOfPercent": "{used} / {limit}（{percent}）",
+      "rowConnections": "连接数",
+      "rowCacheHit": "缓存命中",
+      "rowDeadlocks": "死锁",
+      "status": {
+        "healthy": "健康",
+        "warningIssues": "警告 · {count} 个问题 | 警告 · {count} 个问题",
+        "criticalIssues": "严重 · {count} 个问题 | 严重 · {count} 个问题",
+        "notAssessed": "未评估"
+      },
       "noLimitHint": "此引擎的接收器本身不发布连接限制，因此仅显示计数。设置卡片中的连接限制配方（sqlquery/mysql_limits）会收集 max_connections 并将其转换为百分比。",
       "trendLabel": "所选时间窗口内的连接数",
       "cacheHit": "缓存命中 {percent}",
-      "lagBytes": "副本落后 {value}",
-      "lagSeconds": "副本落后 {value}",
       "deadlocks": "{count} 次死锁 | {count} 次死锁",
       "noTraffic": "此时间窗口内无应用程序流量",
       "noTrafficHint": "您的采集器报告了此实例，但在此时间窗口内没有应用程序查询它。其查询列为空是因为没有测量它们，而不是因为它运行很快。",
@@ -29377,10 +29517,12 @@
       "checkRange": "扩大时间范围 — 该配方每 60 秒报告一次。",
       "columns": {
         "relation": "表",
-        "instance": "实例",
+        "allOnInstance": "这里的全部表都位于 {instance}。",
         "totalBytes": "总大小",
         "heapBytes": "堆大小",
         "overheadBytes": "索引 + TOAST",
+        "overheadBytesHint": "表的索引加上 TOAST 占用的空间；Postgres 使用 TOAST 将大值存储在行外。",
+        "deadTupPctHint": "死行占比（估算）。达到 10% 或以上显示为琥珀色，达到 20% 或以上显示为红色，这是 Postgres 计划执行 vacuum 的阈值。",
         "liveTuples": "活跃行",
         "deadTuples": "无效行",
         "deadTupPct": "膨胀",
@@ -29396,10 +29538,7 @@
       }
     },
     "recommendations": {
-      "title": "建议",
-      "subtitle": "对收集器已报告的内容进行确定性检查。每项都说明测量值及其超过的阈值。",
       "countersCumulative": "索引扫描计数是自上次统计重置以来的累计总数，而非所选时间范围内的计数。",
-      "andMore": "以及 {count} 个类似的项",
       "unused-index": {
         "title": "索引未被扫描",
         "body": "{relation} 上的索引 {index} 没有扫描记录，占用空间 {size}。",
@@ -29424,7 +29563,16 @@
       "enginePartialTitle": "部分检查未运行",
       "enginePartialDescription": "未使用的索引检查需要索引扫描计数器，而此引擎不收集该计数器，因此此处列表为空并不代表一切正常。",
       "allClearTitle": "未超过任何阈值",
-      "allClearDescription": "所有检查均已运行，且在此时间范围内均未超过其阈值。"
+      "allClearDescription": "所有检查均已运行，且在此时间范围内均未超过其阈值。",
+      "menuEmpty": "当前暂无建议。",
+      "menuEmptyTables": "这些表暂无建议。",
+      "menuEmptyBlocked": "没有需要处理的阻塞会话。"
+    },
+    "age": {
+      "seconds": "{n} 秒前",
+      "minutes": "{n} 分钟前",
+      "hours": "{n} 小时前",
+      "days": "{n} 天前"
     }
   },
   "oncall": {
@@ -37908,7 +38056,6 @@
       "theLastDays": "最近 {n} 天 | 最近 {n} 天",
       "theLastHours": "最近 {n} 小时",
       "theLastMinutes": "最近 {n} 分钟",
-      "tokens": "{tokens} Token · {count} 次模型调用 | {tokens} Token · {count} 次模型调用",
       "tryWider": "试试最近 {duration}"
     },
     "fork": {
@@ -38817,7 +38964,8 @@
         "retypeNotice": "此服务器版本要求在保存时重新输入所有密钥。",
         "saveFailed": "无法保存工具集。",
         "skillTemplate": "## 何时使用\n\n## 步骤\n\n## 示例\n",
-        "updated": "工具集已更新"
+        "updated": "工具集已更新",
+        "viewTitle": "查看工具集"
       },
       "healthUnsupported": "状态、上次使用时间以及单个工具集的启用功能需要较新版本的服务器。",
       "kinds": {

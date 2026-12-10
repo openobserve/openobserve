@@ -125,7 +125,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </FeatureLockExempt>
                     </template>
                     <template #no-stream>
-                      <LogsStreamQuickPicks :source="fieldSource" />
+                      <!-- No "pick a stream" card before the stream list has answered. -->
+                      <div
+                        v-if="streamListPending"
+                        data-test="logs-stream-list-skeleton"
+                        class="flex w-full flex-col gap-2 p-3"
+                      >
+                        <span role="status" class="sr-only">{{
+                          t("components.skeleton.loading")
+                        }}</span>
+                        <OSkeleton
+                          v-for="n in 6"
+                          :key="n"
+                          type="text"
+                          class="w-full"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <LogsStreamQuickPicks v-else :source="fieldSource" />
                     </template>
                   </StreamFieldPanel>
                 </div>
@@ -135,6 +152,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="bg-card-glass-bg relative-position h-full w-full">
                     <div
                       v-if="
+                        !streamListPending &&
                         !searchObj.loadingStream &&
                         noUserStreamsInOrg &&
                         searchObj.loading === false
@@ -252,7 +270,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- A run clears errorMsg as it starts, so the re-run keeps the last shown error until rows or a new error land. -->
                     <div
                       v-else-if="
-                        (searchObj.data.errorMsg !== '' && searchObj.loading === false) ||
+                        (!streamListPending &&
+                          searchObj.data.errorMsg !== '' &&
+                          searchObj.loading === false) ||
                         (searchObj.loading &&
                           !searchObj.data.queryResults?.hits?.length &&
                           shownError.msg !== '')
@@ -566,7 +586,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                   <LogsNoDataState
                     v-else-if="
-                      !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading === false
+                      !streamListPending &&
+                      !searchObj.loadingStream &&
+                      noUserStreamsInOrg &&
+                      searchObj.loading === false
                     "
                     data-test="logs-drill-down-no-streams-in-org-text"
                   >
@@ -882,6 +905,7 @@ import useLogsFieldSource from "@/components/common/fieldPanel/useLogsFieldSourc
 import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -1008,6 +1032,7 @@ export default defineComponent({
   name: "PageSearch",
   components: {
     SearchBar,
+    OSkeleton,
     StreamFieldPanel,
     LogsStreamQuickPicks,
     FeatureLockExempt,
@@ -1319,6 +1344,11 @@ export default defineComponent({
     const showJobScheduler = ref(false);
 
     const isLogsMounted = ref(false);
+    // True until the first stream list answers, so no empty state shows for an org that has streams.
+    const streamListSettled = ref(false);
+    const streamListPending = computed(
+      () => !streamListSettled.value && !Array.isArray(searchObj.data.streamResults?.list),
+    );
 
     const expandedLogs = ref([]);
     const splitterModel = ref(90);
@@ -1931,6 +1961,7 @@ export default defineComponent({
             await getRegionInfo();
           }
 
+          let landingLoadPending = false;
           // Drill down is built from the logs results, so it loads them too.
           if (isLogsTab() || searchObj.meta.logsVisualizeToggle === "drilldown") {
             if (RE_APPLY_QUERY_TYPES.includes(arrivalType)) {
@@ -1939,7 +1970,11 @@ export default defineComponent({
               else endLogsArrival();
             } else {
               searchObj.loading = true;
-              loadLogsData("landing", { origin: currentInitOrigin() ?? undefined });
+              landingLoadPending = true;
+              // Not awaited; settle when the first load ends, even if the stream fetch fails.
+              Promise.resolve(
+                loadLogsData("landing", { origin: currentInitOrigin() ?? undefined }),
+              ).finally(() => (streamListSettled.value = true));
             }
           } else if (searchObj.meta.logsVisualizeToggle === "patterns") {
             await loadPatternsData();
@@ -1969,6 +2004,7 @@ export default defineComponent({
           }
 
           store.dispatch("logs/setIsInitialized", true);
+          if (!landingLoadPending) streamListSettled.value = true;
         } else {
           await initialLogsState();
           const savedAutoRun = localStorage.getItem("oo_toggle_auto_run");
@@ -1976,7 +2012,7 @@ export default defineComponent({
             searchObj.meta.liveMode = savedAutoRun === "true";
           }
           await nextTick();
-          await getStreamList(false);
+          await getStreamList(false).finally(() => (streamListSettled.value = true));
           await nextTick();
           await updateGridColumns();
           await nextTick();
@@ -1985,6 +2021,7 @@ export default defineComponent({
         isLogsMounted.value = true;
       } catch (error) {
         console.error("Failed to setup logs tab:", error);
+        streamListSettled.value = true;
         searchObj.loading = false;
         searchObj.loadingStream = false;
       }
@@ -5032,6 +5069,7 @@ export default defineComponent({
     ]);
 
     return {
+      streamListPending,
       autoRun,
       rowNavAnnouncement: logsRowNavAnnouncement,
       isAutoRunOn,

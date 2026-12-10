@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Deblokkeren mislukt.",
       "organizationUpdated": "Organisatie succesvol bijgewerkt.",
       "organizationAdded": "Organisatie succesvol toegevoegd.",
+      "organizationCreated": "Organisatie aangemaakt",
+      "organizationReady": "{name} is klaar voor gebruik.\nID: {identifier}",
       "requestCompleted": "Verzoek succesvol voltooid.",
       "apiKeyCopied": "API-sleutel succesvol gekopieerd!",
       "apiKeyCopyError": "Fout bij het kopiëren van API-sleutel."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "{name} verwijderen uit favorieten",
     "favoritesLimitReached": "Maximaal {max} favorieten",
     "manageOrganizations": "Organisaties beheren",
-    "switchToIt": "Ernaar overschakelen",
+    "switchToNamed": "Overschakelen naar {name}",
     "switchToNewFailed": "De nieuwe organisatie staat nog niet in de lijst. Vernieuw de lijst en schakel over via de rij ervan."
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "start met opnemen en test dan op metrieken",
       "startIngestingTestForSpans": "begin met ingesten en test daarna op spans",
       "streamNameError": "Gebruik alleen letters, cijfers en _.",
+      "hostingTabsLabel": "Waar draait je database?",
+      "machinePickerLabel": "Waar gaat de collector draaien?",
+      "modeNeedsOtherMachine": "De installatie met één commando vereist een Linux- of macOS-host; gebruik hier de handmatige stappen.",
       "streamNameLabel": "Streamnaam",
       "stuck": "Vastgelopen?",
       "taglineDatabricks": "Stuur Databricks-notebooklogs naar OpenObserve via de logs-API.",
@@ -7755,7 +7760,7 @@
       "viewStreams": "Streams bekijken",
       "viewTraces": "Traces bekijken",
       "whatTheInstallerDoes": "Wat de installer doet",
-      "windowsAgentFixBody": "Het installatieprogramma registreert de agent als een Windows-service. Als er niets binnenkomt, controleer dan of deze actief is en lees de meest recente vermeldingen uit het log:",
+      "windowsAgentFixBody": "De installer registreert de agent als een Windows-service. Als er niets binnenkomt, controleer dan of deze actief is en bekijk de meest recente Windows-gebeurtenissen:",
       "windowsTroubleScriptA": "PowerShell blokkeert standaard niet-ondertekende scripts. Voer de console **uit als administrator** en sta, indien nodig, het script voor die sessie toe met `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Het script kan helemaal niet worden uitgevoerd",
       "writesTheseKeysTo": "Schrijft deze sleutels naar",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "Open **Infra → Databases** en kies hieronder een tabblad. Deadlocks en geblokkeerde queries verschijnen zodra je database er een meldt; het tabblad Activiteit vult zich met bemonsterde sessies binnen een minuut nadat de collector is gestart, en geschatte plannen verschijnen op de detailpagina van een query op MySQL 8.0.22 en nieuwer. Tabelgezondheid vult zich na de eerste momentopname van 60 seconden.",
       "dbmDatabaseLabel": "Database",
       "dbmPgLogPathLabel": "Postgres-logbestand",
-      "dbmPgLogPathHelp": "De collector moet dit bestand kunnen lezen. Vind het met: SHOW log_directory;",
+      "dbmPgLogPathHelp": "Waar de `log_directory` uit de parameterstap de log neerzet; de collector moet die kunnen lezen. `SHOW log_directory;` bevestigt dit na de herstart.",
       "dbmMysqlLogPathLabel": "MySQL-foutlog",
       "dbmMariadbLogPathLabel": "MariaDB-foutlog",
       "dbmMysqlLogPathHelp": "De collector moet dit bestand kunnen lezen. Vind het met: SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "Open **Infra → Databases** en kies hieronder een tabblad. Deadlocks en geblokkeerde queries verschijnen zodra uw database er een meldt; het tabblad Activiteit vult zich met gesamplede sessies binnen een minuut nadat de collector is gestart, en uitvoeringsplannen verschijnen op de detailpagina van een query. Tabelgezondheid vult zich na de eerste momentopname van 60 seconden.",
       "dbmVerifyFullSlowTableHealthDesc": "Open **Infra → Databases** en kies hieronder een tabblad. Deadlocks en geblokkeerde queries verschijnen zodra uw database er een meldt; het tabblad Activiteit vult zich met gesamplede sessies binnen een minuut nadat de collector is gestart, en geschatte plannen verschijnen op de detailpagina van een query. Tabelgezondheid heeft maximaal vijf minuten nodig — het lezen van tabelgroottes wordt langzamer naarmate uw schema groeit, dus dit draait minder vaak dan de rest.",
       "dbmVerifyTableHealthDesc": "Open **Infra → Databases** en kies hieronder een tabblad. Deadlocks en geblokkeerde queries verschijnen zodra uw database er een meldt — een leeg tabblad daar vertelt u of er niets is gebeurd of dat er niets wordt verzameld. Tabelgezondheid vult zich na de eerste momentopname van 60 seconden.",
+      "coverageOptional": "{signal} · optioneel",
       "gpuPlatformDocker": "Docker (GPU-host)",
       "gpuTagline": "Gebruik, geheugen, temperatuur, vermogen, klokken en XID-fouten van elke NVIDIA GPU, verzameld door DCGM Exporter en verzonden met de OpenTelemetry Collector.",
       "gpuRuntime": "GPU-hosts",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "De Terraform-wrapper verwijderen",
       "uninstallDesc": "Verwijdert `o2-terraform` en `terraform.env`, alleen als de installer ze heeft geschreven. Terraform, de back-ups en de gegevens die al in OpenObserve staan, blijven behouden. Trek het ingestietoken in OpenObserve in als niets anders het gebruikt."
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "Zelf gehost",
+    "pgHostingSelfHostedDesc": "Alles werkt hier: metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid via het netwerk, plus deadlocks, samples van trage statements en uitgevoerde plannen uit de serverlog.",
+    "pgHostingDockerDesc": "Alles werkt hier. Deadlocks, samples van trage statements en uitgevoerde plannen komen uit de log in het datavolume van de container, dus de collector moet die map kunnen lezen.",
+    "pgHostingKubernetesDesc": "Metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid werken via het netwerk vanuit een collector in het cluster. Deadlocks, samples van trage statements en uitgevoerde plannen komen uit het serverlogbestand, dat een aparte collector-pod niet kan bereiken.",
+    "pgHostingRdsDesc": "Metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid werken via het netwerk. Deadlocks, samples van trage statements en uitgevoerde plannen hebben het serverlogbestand nodig, dat RDS niet beschikbaar stelt; geschatte plannen verschijnen nog wel.",
+    "pgHostingAuroraDesc": "Metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid werken via het netwerk. Richt de collector op het endpoint van de writer-**instance**, niet op het clusterendpoint. Deadlocks, samples van trage statements en uitgevoerde plannen hebben het serverlogbestand nodig, dat Aurora niet beschikbaar stelt; geschatte plannen verschijnen nog wel.",
+    "pgHostingCloudSqlDesc": "Metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid werken via het netwerk. Deadlocks, samples van trage statements en uitgevoerde plannen hebben het serverlogbestand nodig, dat Cloud SQL niet beschikbaar stelt; geschatte plannen verschijnen nog wel.",
+    "pgHostingAlloydbDesc": "Metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid werken via het netwerk. Deadlocks, samples van trage statements en uitgevoerde plannen hebben het serverlogbestand nodig, dat AlloyDB niet beschikbaar stelt; geschatte plannen verschijnen nog wel.",
+    "pgHostingAzureDesc": "De OpenTelemetry Collector bereikt Flexible Server via het netwerk voor metrieken, activiteit, Top Queries, geblokkeerde queries en tabelgezondheid. Een optionele ARM-sjabloonpipeline (Diagnostische instellingen → Event Hub → Function, zonder collector) voegt deadlocks, trage statements en uitgevoerde plannen uit de serverlog toe.",
+    "pgPrepareTitle": "Maak de monitoringrol aan",
+    "pgPrepareDesc": "Eén SQL-blok regelt alles: de rol, `pg_monitor` zodat de collector queries van andere sessies kan lezen, en de extensie `pg_stat_statements` die door de Top Queries van de server wordt gelezen. Voer het uit als superuser **in de database die je gaat monitoren** — de extensie bestaat per database — in een SQL-client, **niet** in je shell.",
+    "pgPrepareManagedDesc": "Maak verbinding met het **primaire** endpoint als beheerderslogin, in de database die je gaat monitoren, en voer dit één keer uit: het maakt de rol aan, verleent `pg_monitor` zodat de collector queries van andere sessies kan lezen, en maakt de extensie `pg_stat_statements` aan die door de Top Queries van de server wordt gelezen (de extensie bestaat per database).",
+    "pgPrepareK8sDesc": "Voer het uit in de primaire pod, in de database die je gaat monitoren. Het maakt de rol aan, verleent `pg_monitor` zodat de collector queries van andere sessies kan lezen, en maakt de extensie `pg_stat_statements` aan die door de Top Queries van de server wordt gelezen (de extensie bestaat per database).",
+    "pgAzurePrepareNote": "Flexible Server op Postgres 16 en nieuwer kan `GRANT pg_monitor` weigeren; verleen in plaats daarvan `pg_read_all_settings` en `pg_read_all_stats` aan de rol. Op de buiten gebruik gestelde Single Server is de login `myuser{'@'}<server>`.",
+    "pgParamsTitle": "Stel de serverparameters in",
+    "pgParamsSelfHostedDesc": "Voeg deze toe aan `postgresql.conf` en **herstart** Postgres (`sudo systemctl restart postgresql`; herstart op Windows de postgresql-service via Services of `pg_ctl restart -D <data directory>`). De eerste regels zijn wat Top Queries en activiteit nodig hebben; de logregels vullen de pagina's Deadlocks en Slowest calls.",
+    "pgParamsDockerDesc": "Voeg deze flags toe na de imagenaam in het `docker run`-commando (of de compose-`command:`) dat Postgres start, en maak de container daarna opnieuw aan — een gewone herstart behoudt de oude flags. De log komt in het datavolume onder `log/`.",
+    "pgParamsKubernetesDesc": "Stel ze in op de resource die je operator beheert; die herlaadt direct en voert alleen voor de statische parameters een herstart uit. CloudNativePG laadt `pg_stat_statements` ook vooraf en maakt de extensie zelf aan in elke database. De logregels zijn bewust weggelaten — zie de opmerking.",
+    "pgParamsRdsDesc": "De instance moet een **aangepaste** parametergroep gebruiken (de standaardgroep is alleen-lezen). Pas de parameters toe en herstart de instance daarna zodat de statische parameters van kracht worden. RDS voor PostgreSQL 10 en nieuwer laadt `pg_stat_statements` standaard vooraf, dus het commando laat `shared_preload_libraries` met rust — als je die lijst hebt aangepast, houd dan `pg_stat_statements` erin.",
+    "pgParamsAuroraDesc": "Aurora neemt ze op in de **cluster**-parametergroep; herstart de writer voor de statische parameters. Aurora laadt `pg_stat_statements` standaard vooraf, dus het commando laat `shared_preload_libraries` met rust — als je die lijst hebt aangepast, houd dan `pg_stat_statements` erin.",
+    "pgParamsCloudSqlDesc": "`pg_stat_statements` is vooraf geladen op Cloud SQL, dus alleen deze flags zijn nodig. `--database-flags` **vervangt** de hele flaglijst — voeg eventuele flags toe die de instance al heeft. gcloud herstart de instance wanneer een flag dat vereist.",
+    "pgParamsAlloydbDesc": "`pg_stat_statements` is vooraf geladen op AlloyDB, dus alleen deze flags zijn nodig. `--database-flags` **vervangt** de hele flaglijst — voeg eventuele flags toe die de instance al heeft. De update herstart de instance wanneer een flag dat vereist.",
+    "pgParamsAzureDesc": "Flexible Server: één commando per parameter, herstart daarna de server. Elke Flexible Server laadt `pg_stat_statements` al vooraf, dus `shared_preload_libraries` blijft met rust; `azure.extensions` is de allowlist waarmee `CREATE EXTENSION pg_stat_statements` kan slagen.",
+    "pgCheckTitle": "Controleer of de database gereed is",
+    "pgCheckDesc": "Voer het uit na de herstart, als elke gebruiker. Elke rij moet OK tonen — een FAIL-rij vermeldt de oplossing. Rijen die als aanbevolen zijn gemarkeerd, blokkeren niets.",
+    "pgCheckLogsDesc": "Voer het uit na de herstart, als elke gebruiker. Elke rij moet OK tonen — een FAIL-rij vermeldt de oplossing; rijen die als aanbevolen zijn gemarkeerd, blokkeren niets. De laatste rijen rapporteren het logcontract waarvan de deadlock-parser afhankelijk is, en de volume-instellingen die bepalen wat de log kost.",
+    "pgConfigureDesc": "Schrijft één `config.yaml` — stel hieronder in waar je database staat. Het draait `postgresql` (Metrieken), `postgresql/dbm_events` (Activiteit, Queries), `sqlquery/pg_blocking` (Geblokkeerde queries) en `sqlquery/pg_table_stats` + `pg_index_stats` (Tabelgezondheid). Geen logreceiver — deadlocks, trage statements en uitgevoerde plannen worden hier niet verzameld.",
+    "pgConfigureLogDesc": "Schrijft één `config.yaml` — stel in waar je database staat en welk logbestand moet worden gevolgd. Het draait `postgresql` (Metrieken), `postgresql/dbm_events` (Activiteit, Queries), `sqlquery/pg_blocking` (Geblokkeerde queries), `sqlquery/pg_table_stats` + `pg_index_stats` (Tabelgezondheid) en `filelog/pg_deadlocks` op het logbestand (Deadlocks, Samples, uitgevoerde plannen).",
+    "pgRunDesc": "Start de collector met de inloggegevens van de monitoringrol. De config leest ze uit `PGUSER` en `PGPASS`, zodat het wachtwoord nooit in het bestand terechtkomt.",
+    "pgEndpointLabel": "Database-endpoint",
+    "pgAdminUserLabel": "Beheerderslogin",
+    "pgAdminUserHelp": "Wordt één keer gebruikt om de monitoringrol aan te maken.",
+    "pgQuickInstallSslDesc": "Installeer, configureer en start de OpenTelemetry Collector met **één commando** — stel in waar je database staat en voer het uit. **De installer maakt verbinding met SSL.** Als je server geen SSL heeft (de standaard voor de `postgres`-image en veel zelf gehoste installaties), gebruik dan het handmatige pad of schakel eerst SSL in; een verkeerde aanname verschijnt als `SSL is not enabled on the server` in de collectorlog, waarbij alleen Activiteit en Top Queries worden gevuld.",
+    "pgVerifyExplainNoise": "`failed to explain statement … syntax error at or near \"$n\"` in de collectorlog is de Top Queries-receiver die zijn eigen geparametriseerde SQL uitlegt; negeer dit.",
+    "pgTagline": "Metrieken en Database Monitoring voor PostgreSQL — activiteit, Top Queries, blokkering, deadlocks en tabelgezondheid, verzameld door de OpenTelemetry Collector.",
+    "pgUserLabel": "Monitoringrol",
+    "pgUserHelp": "Hier aangemaakt; elk later commando gebruikt deze naam.",
+    "pgDatabaseHelp": "De database om te monitoren; de rol en extensie worden hier aangemaakt (CREATE EXTENSION geldt per database).",
+    "pgVerifyTableHealthPerInstance": "Tabelgezondheid is per instance; als twee kaarten naar één server wijzen, zie je de tabellen ervan één keer.",
+    "k8sPgNamespaceLabel": "Database-namespace",
+    "pgHostIdentityHelp": "Gebruik indien mogelijk de hostnaam van de server (`hostname -f`) in plaats van `localhost`: dat is de instance-naam waarop elke pagina groepeert, en met `localhost` komen de SQL- en loggegevens onder een tweede instance terecht.",
+    "pgDockerHostHelp": "`host.docker.internal` bereikt een Postgres die op de Docker-host is gepubliceerd vanuit een andere container (Linux heeft de flag `--add-host` nodig die de uitvoerstap toevoegt); gebruik vanaf de host zelf `localhost`. Wat je hier invoert, is de instance-naam waarop elke pagina groepeert.",
+    "dbmPgWinLogPathHelp": "Postgres op Windows logt onder `<data directory>\\log`; `SHOW data_directory;` toont dit.",
+    "pgCollectorInstallDesc": "Download de Contrib-build — de database-receivers zitten alleen daarin. Haal in een container de image op; maak in Kubernetes de namespace aan waarin de collector draait en controleer of je daar mag deployen.",
+    "pgRunServiceTitle": "Houd het als service draaiend (optioneel)",
+    "pgRunServiceDesc": "Het bovenstaande commando stopt samen met je terminal. Installeer de collector op Linux als systemd-unit (hieronder), zodat deze uitloggen en herstarts overleeft; voer hem op macOS uit onder launchd en registreer hem op Windows als service (bijvoorbeeld met `sc.exe create`).",
+    "pgVerifyLogTitle": "Databasemonitoring · Bekijk deadlocks, geblokkeerde query's en activiteit",
+    "pgVerifyNetworkTitle": "Databasemonitoring · Bekijk activiteit, geblokkeerde query's en tabelgezondheid",
+    "pgSectionPrepare": "De server voorbereiden",
+    "pgSectionCollector": "OpenTelemetry Collector — metrieken, activiteit, top queries, geblokkeerde query's, tabelgezondheid",
+    "pgSectionAzureLogs": "Serverlog via Azure — optioneel, geen collector nodig",
+    "pgSectionVerify": "Databasemonitoring verifiëren",
+    "pgAzureLogsParamsTitle": "Azure-logpipeline (ARM-sjabloon) · 1 van 2 — serverparameters",
+    "pgAzureLogsParamsDesc": "Flexible Server heeft geen logbestand dat een collector kan lezen, maar de Diagnostische instellingen kunnen de serverlog naar OpenObserve streamen, waardoor Deadlocks, traagste aanroepen en de uitgevoerde plannen op de pagina van een query worden gevuld. Deze parameters zorgen dat de log die gegevens bevat: `auto_explain` in JSON, statementduur, lock-wachttijden. De eerste opdracht voegt toe aan `shared_preload_libraries` en herstart de server; de rest wordt direct toegepast.",
+    "pgAzureLogsDeployTitle": "Azure-logpipeline (ARM-sjabloon) · 2 van 2 — implementeren",
+    "pgAzureLogsDeployDesc": "Dit implementeert Azure-resources (Event Hub, een serverloze functie, Diagnostische instellingen) met een ARM-sjabloon — het is niet de collector en heeft er geen nodig; het werkt met of zonder de collector hierboven. Het levert alleen de serverlog, wat Deadlocks, Samples (trage statements) en uitgevoerde plannen toevoegt; metrieken, activiteit en top queries komen nog steeds van de collector. Het maakt een Event Hub-naamruimte (Standard), een Function App op een verbruiksplan met bijbehorend opslagaccount en een diagnostische instelling op de server (categorie `PostgreSQLLogs`) aan. De functie zet elke logregel om in dezelfde records die de logtail van de collector produceert en stuurt ze naar `_o2_dbm_server`. Dit zijn factureerbare Azure-resources; de functie draait vanuit een gepubliceerd pakket, dus er hoeft niets te worden geüpload.",
+    "pgAzureLogsDeployNote": "Gebruik een serviceaccount voor de OpenObserve-aanmelding in plaats van je eigen account. Een server in een ander abonnement kan niet door het sjabloon worden gekoppeld — voer `configure-diagnostic-settings.sh` uit vanuit de repository terwijl je bent aangemeld bij dat abonnement. De eerste records duren een paar minuten, en er komt niets binnen totdat de bovenstaande parameters zijn ingesteld.",
+    "pgAzureLogsDocLink": "Azure PostgreSQL-logpipeline (o2-datasource)",
+    "azureLogsRgLabel": "Pipeline-resourcegroep",
+    "azureLocationLabel": "Locatie",
+    "pgPlacementSelfHosted": "Meestal de databaseserver zelf; elke host die hem op 5432 kan bereiken, werkt.",
+    "pgPlacementDocker": "De Docker-host, of een container op hetzelfde netwerk als de databasecontainer.",
+    "pgPlacementKubernetes": "Een Deployment in hetzelfde cluster; deze bereikt de database via de Service.",
+    "pgPlacementAws": "Een Linux-VM of een Kubernetes-workload in dezelfde VPC, waarbij de security group uitgaand verkeer naar het endpoint op poort 5432 toestaat.",
+    "pgPlacementGcp": "Een VM of GKE-workload in dezelfde VPC (of via de Auth Proxy) die het privé-IP kan bereiken.",
+    "pgPlacementAzure": "Een VM of AKS-workload in dezelfde VNet, of een host die door de firewallregel van de server is toegestaan.",
+    "pgCoverageMetrics": "Metrieken",
+    "pgCoverageActivity": "Activiteit",
+    "pgCoverageTopQueries": "Top queries",
+    "pgCoverageBlockedQueries": "Geblokkeerde query's",
+    "pgCoverageTableHealth": "Tabelgezondheid",
+    "pgCoverageDeadlocks": "Deadlocks",
+    "pgCoverageSlowStatements": "Trage statements",
+    "pgCoverageExecutedPlans": "Uitgevoerde plannen",
+    "pgCoverageWhyK8s": "De serverlog blijft binnen de databasepod.",
+    "pgCoverageWhyManaged": "Vereist het serverlogbestand, dat {provider} niet beschikbaar stelt",
+    "pgCoverageWhyManagedPlans": "Vereist het serverlogbestand, dat {provider} niet beschikbaar stelt; geschatte plannen verschijnen nog steeds op de detailpagina van een query",
+    "pgCoverageWhyAzure": "Via de Azure-logpipeline in de sectie hieronder",
+    "pgInstallerNoLogCaveat": "Op {hosting} vindt de logtail geen bestand, dus deadlocks, trage statements en uitgevoerde plannen komen niet binnen via deze opdracht.",
+    "pgInstallerNoLogCaveatAzure": "Op {hosting} vindt de logtail geen bestand, dus deadlocks, trage statements en uitgevoerde plannen komen niet binnen via deze opdracht — gebruik daarvoor de sectie Azure-logpipeline.",
+    "k8sHostLabel": "DNS-naam van de service",
+    "k8sPgPodLabel": "Primaire pod",
+    "k8sPgPodHelp": "CloudNativePG noemt de primaire pod in eerste instantie `<cluster>-1`; `kubectl cnpg status <cluster>` toont de huidige.",
+    "rdsParamGroupLabel": "Parametergroep",
+    "rdsInstanceLabel": "DB-instantie-id",
+    "auroraClusterParamGroupLabel": "Clusterparametergroep",
+    "auroraInstanceLabel": "Writer-instantie-id",
+    "cloudSqlInstanceLabel": "Instantienaam",
+    "alloydbInstanceLabel": "Instantie-id",
+    "alloydbClusterLabel": "Cluster-id",
+    "alloydbRegionLabel": "Regio",
+    "azureRgLabel": "Resourcegroep",
+    "azureServerLabel": "Servernaam",
+    "dbmPgDockerLogPathHelp": "Pad op de Linux-Docker-host (`docker volume inspect pgdata` toont het; om het te lezen is root nodig). Op Docker Desktop bestaat dat pad niet en koppelt Docker een lege map, dus leest de logtail niets: bind het datavolume aan een hostmap wanneer je Postgres start (`-v ./pgdata:/var/lib/postgresql/data`) en stel dit in op `./pgdata/log/postgresql-*.log`.",
+    "dbmVerifyNetworkDesc": "Open **Infra → Databases** en kies hieronder een tabblad. Geblokkeerde query's verschijnen zodra er een wordt gesampled; het tabblad Activiteit vult zich met gesamplede sessies binnen een minuut nadat de collector is gestart, en geschatte plannen verschijnen op de detailpagina van een query. Tabelgezondheid duurt maximaal vijf minuten — het lezen van tabelgroottes wordt langzamer naarmate je schema groeit, dus het wordt minder vaak uitgevoerd dan de rest. Deadlocks en samples van trage statements komen uit het serverlogbestand, dat deze hosting niet beschikbaar stelt.",
+    "dbmEnterpriseTabsNote": "Geblokkeerde query's, Deadlocks en Tabelstatus vereisen de OpenObserve Enterprise-build; in de open-sourcebuild worden die tabbladen vergrendeld weergegeven.",
+    "dbInstallerDbmNoteAbove": "Voegt `--dbm` toe: activiteitsamples en topquery's (Activiteit, Query's), blokkeringsketens (Geblokkeerde query's), tabel- en indexstatistieken (Tabelstatus), en een tail van het serverlog voor deadlocks, langzame statements en uitgevoerde plannen. De rol, parameters en zelfcontrolestappen hierboven moeten eerst worden uitgevoerd; heb je het al uitgevoerd? Rond ze af en voer het opnieuw uit met dezelfde servicenaam — het wordt ter plaatse bijgewerkt.",
+    "dbInstallerMetricsOnlyNoteAbove": "Alleen metrieken: de `postgresql`-receiver — verbindingen, commits, grootte, blokken, locks — voor de pagina Metrieken en dashboards. Geen Database Monitoring-pagina's."
   },
   "dashboard": {
     "panelDraft": {
@@ -12642,6 +12748,7 @@
       "anomalyImportSuccess": "Anomaliedetectie - {index}: \"{name}\" succesvol geïmporteerd",
       "anomalyImportFailed": "Anomaliedetectie - {index}: import van \"{name}\" mislukt — {reason}",
       "nameRequired": "Alarm - {index}: Naam is verplicht en moet een geldige tekenreeks zijn.",
+      "nameExists": "Alarm - {index}: \"{name}\" bestaat al in deze map. Voer een nieuwe naam in.",
       "streamTypeInvalid": "Alarm - {index}: Streamtype is verplicht en moet een van de volgende zijn: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Alarm - {index}: Streamnaam is verplicht, moet in de streamlijst voorkomen en moet een geldige tekenreeks zijn.",
       "destinationsArray": "Alarm - {index}: Bestemmingen moeten een array zijn.",
@@ -15892,6 +15999,10 @@
       "reviewSetUp": "Pakket bekijken",
       "reviewSetUpLabel": "Bekijk het pakket {title}",
       "bestStart": "Beste startpunt",
+      "setUpCard": {
+        "title": "Starterpakketten instellen",
+        "description": "Dashboards en alarmen, gemaakt voor jouw gegevens."
+      },
       "cards": {
         "andMore": "{list} en {count} meer",
         "panels": "{count} paneel | {count} panelen",
@@ -18689,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Diensten voor het zoeken",
       "noStreamsDetected": "Er zijn geen streams gedetecteerd. Zorg ervoor dat de metrieken van servicegrafieken stream_name-labels bevatten.",
-      "borderColor": "Kleur van de rand",
-      "borderColorMetric": "Fouten",
       "dashedRingInferred": "Gestippelde ring: afgeleide afhankelijkheid",
       "nodeSize": "Knooppuntgrootte",
       "nodeSizeMetric": "Verzoeken",
@@ -18708,11 +18817,9 @@
         "warning": "5 — 10%",
         "critical": "> 10%"
       },
-      "entities": "entiteiten",
-      "distribution": "Distributie",
-      "total": "Totaal",
-      "showTypes": "Typen weergeven",
       "typesFiltered": "Sommige soorten zijn verborgen. Open om te wijzigen wat er wordt weergegeven.",
+      "entityCount": "{count} entiteit | {count} entiteiten",
+      "healthTiersInfo": "De randkleur toont het foutpercentage: gezond {healthy}, verminderd {degraded}, waarschuwing {warning}, kritiek {critical}",
       "zoomIn": "Inzoomen",
       "zoomOut": "Uitzoomen",
       "fitToScreen": "Aanpassen aan het scherm",
@@ -28233,7 +28340,8 @@
       "reload": "Vernieuwen",
       "lastRefreshed": "Laatst vernieuwd {age}",
       "loadFailed": "Kan databasegegevens niet laden. Probeer het opnieuw of verklein het tijdsbereik.",
-      "actions": "Acties"
+      "actions": "Acties",
+      "createAlert": "Alarm maken"
     },
     "header": {
       "title": "Databases",
@@ -28249,18 +28357,22 @@
       "blockingFixHint": "Verstuurt de statement van de rootsessie, de inactieve tijd en het aantal sessies dat erachter vastzit naar @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Alles",
       "allEngines": "Alle engines",
       "allInstances": "Alle databases",
       "allNamespaces": "Alle schema's",
       "allEnvs": "Alle omgevingen",
       "allServices": "Alle diensten",
       "scope": "Filters",
+      "moreFilters": "Meer filters",
+      "setByInstance": "Ingesteld door de geselecteerde instantie",
+      "failedOnly": "Alleen mislukt",
       "clearScope": "Alles wissen",
       "removeScope": "Verwijder dit filter",
       "popoverTitle": "Beperk dit",
       "dimension": {
         "system": "Engine",
-        "instance": "Database",
+        "instance": "Instantie",
         "namespace": "Schema",
         "env": "Omgeving",
         "service": "Service",
@@ -28294,7 +28406,7 @@
         "p99": "Traagste 1%",
         "services": "Gebruikt door",
         "load": "Databasetijd",
-        "attention": "Aandacht nodig"
+        "attention": "Gezondheid"
       },
       "summary": {
         "databases": "Databases",
@@ -28303,10 +28415,9 @@
         "failed": "Mislukt"
       },
       "databaseCount": "1 database | {count} databases",
-      "openQueries": "Bekijk de query's",
-      "viewMetrics": "Metrieken bekijken",
-      "alertMe": "Waarschuw mij",
+      "openTopQueries": "Top Queries openen",
       "columnHints": {
+        "instance": "Vouw een database uit om de schema's te zien en vervolgens de apps die elk schema bevragen.",
         "qps": "Aanroepen per seconde — de aanroepen van dit venster gedeeld door de lengte ervan, zodat een weergave van 15 minuten en een van 4 uur vergelijkbaar blijven.",
         "p50": "De helft van alle calls was sneller dan dit. Gemeten op basis van voltooide calls in de traces van je applicatie.",
         "p95": "De trage staart — 1 op de 20 calls duurde minstens zo lang. Gemeten op basis van voltooide calls in de traces van je applicatie.",
@@ -28316,17 +28427,12 @@
       },
       "failedChip": "{count} mislukt",
       "columnSubLabels": {
-        "attention": "vanuit de database",
-        "load": "vanuit je apps",
         "calls": "vanuit je apps"
-      },
-      "attention": {
-        "connections": "verbindingen",
-        "noLimit": "geen limiet gepubliceerd",
-        "unknown": "niet gemeten"
       }
     },
     "queries": {
+      "allFromApp": "Alle query's hier komen van {app}.",
+      "allOnInstance": "Alle query's hier worden uitgevoerd op {instance}.",
       "searchPlaceholder": "Zoek querytekst, tabel of service…",
       "trendLabel": "Hoe de tijd van deze query is veranderd over het bereik",
       "otherRow": "Alle andere query's",
@@ -28391,23 +28497,19 @@
       "errorsNone": "geen",
       "errorsAll": "alle",
       "actions": {
-        "open": "Details openen",
         "traces": "Bekijk voorbeeldtraces",
         "copy": "Query kopiëren",
         "copied": "Query gekopieerd",
-        "copyFailed": "De query kon niet worden gekopieerd.",
-        "alert": "Waarschuw me als dit langzamer wordt"
+        "copyFailed": "De query kon niet worden gekopieerd."
       },
       "otherRowTextFor": "Alle andere queries op {database}",
-      "otherRowDetailShort": "— {calls} aanroepen.",
-      "columnSubLabels": {
-        "calls": "server waarop gerapporteerd",
-        "load": "server waarop gerapporteerd"
-      }
+      "otherRowDetailShort": "— {calls} aanroepen."
     },
     "insights": {
+      "title": "Inzichten",
+      "empty": "Niets valt op ten opzichte van deze vergelijkingsperiode.",
       "showRows": "Toon deze query | Toon deze {count} queries",
-      "clearFilter": "Filter wissen",
+      "clearFilter": "Inzichtfilter wissen",
       "alsoAffects": "en {count} andere query | en {count} andere queries",
       "showLess": "Toon minder",
       "more": "{count} meer | {count} meer",
@@ -28456,29 +28558,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "Niets te meten in het bereik en de filters die je hebt gekozen.",
-      "lineHealthy": "Je ziet {percent}% van de tijd van deze database — de {count} zwaarste soorten query's.",
-      "lineRemainder": "Je ziet {percent}% van de tijd van deze database. De rest zit in lichtere query's die we niet één voor één vermelden.",
-      "lineStale": "Onze telling loopt {minutes} minuten achter, dus de meest recente query's zijn mogelijk nog niet hier.",
+      "lineStale": "Onze telling loopt {lag} achter, dus de meest recente query's staan hier mogelijk nog niet.",
       "lineTruncated": "Er was meer data in het laatste deel dan we konden verwerken, dus de nieuwste cijfers zijn onderschattingen.",
-      "lineTruncatedStale": "Er was meer data in het laatste deel dan we konden verwerken, en onze telling loopt {minutes} minuten achter — de nieuwste cijfers zijn onderschattingen, en de meest recente query's zijn mogelijk nog niet hier.",
+      "lineTruncatedStale": "Er was in de laatste periode meer data dan we konden verwerken, en onze telling loopt {lag} achter — de nieuwste cijfers zijn onderschattingen, en de meest recente query's staan hier mogelijk nog niet.",
       "lineGap": "{minutes} minuten ontbreken in dit venster. Onze telling stopte om {stopped} en kan slechts {reach} minuten teruggaan, dus niets dekt {from}–{to}.",
-      "lineSubset": "Je hebt gefilterd op {filter}, dus deze percentages beschrijven de getoonde rijen, niet de hele database.",
-      "lineHealthyAll": "Je ziet elke query die draaide. Snelheden hier zijn gemeten over elke aanroep, dus ze zijn exact.",
-      "lineHealthyAllEstimated": "Je ziet elke query die draaide. Snelheden hier zijn gemengd over meerdere tijdsperioden, dus ze zijn bij benadering maar niet exact.",
-      "lineCountedTo": "Geteld tot {time}; de laatste halve minuut komt nog binnen.",
-      "lineExact": "Alle databases rapporteren. Snelheden hier zijn gemeten over elke aanroep, dus ze zijn exact.",
-      "lineExactEstimated": "Alle databases rapporteren. Snelheden hier zijn gemengd over meerdere tijdsperioden, dus ze zijn bij benadering maar niet exact.",
-      "lineExactSlowestSchema": "Alle databases rapporteren. Snelheden zijn exact per schema; een database met meerdere schema's toont het traagste schema.",
-      "lineSubsetUnnamed": "Je filters beperken dit tot onder het niveau waarop deze totalen worden opgeteld, dus de percentages beschrijven de getoonde rijen in plaats van de hele database.",
-      "lineQuery": "Tijden worden gemeten vanuit je applicatie, dus ze omvatten netwerktijd en eventueel wachten op een vrije verbinding.",
       "lineUncodedErrors": "{percent} van de mislukkingen hier kwam terug zonder een redencode, dus ze kunnen worden geteld maar niet verklaard.",
-      "lineSubsetStale": "Je hebt gefilterd op {filter}, en onze telling loopt {minutes} minuten achter — deze percentages beschrijven de getoonde rijen, en de meest recente query's zijn mogelijk nog niet hier.",
-      "lineSubsetUnnamedStale": "Je filters beperken dit tot onder het niveau waarop deze totalen worden opgeteld, en onze telling loopt {minutes} minuten achter — de percentages beschrijven de getoonde rijen, en de meest recente query's zijn mogelijk nog niet hier.",
-      "lineCountedToBehind": "Geteld tot {time}; we lopen {minutes} minuten achter."
+      "lineSubsetStale": "Je hebt gefilterd op {filter}, en onze telling loopt {lag} achter — deze percentages beschrijven de getoonde rijen, en de meest recente query's staan hier mogelijk nog niet.",
+      "lineSubsetUnnamedStale": "Je filters vernauwen dit tot onder het niveau waarop deze totalen zijn opgeteld, en onze telling loopt {lag} achter — de percentages beschrijven de getoonde rijen, en de meest recente query's staan hier mogelijk nog niet.",
+      "details": "Details",
+      "bannerYesterday": "gisteren {time}",
+      "bannerToday": "vandaag {time}",
+      "bannerGapToday": "Geen gegevens van {from} tot {to} vandaag ({minutes} min). Het verzamelen is mogelijk gestopt.",
+      "bannerGap": "Geen gegevens van {from} tot {to} ({minutes} min). Het verzamelen is mogelijk gestopt.",
+      "bannerNeverAggregated": "Deze periode wordt nog geteld. De eerste cijfers verschijnen meestal binnen 15 minuten.",
+      "bannerStale": "De telling loopt {lag} achter. De nieuwste query's ontbreken mogelijk.",
+      "bannerTruncated": "Te veel recente gegevens om te verwerken. De nieuwste cijfers zijn onderschattingen.",
+      "bannerTruncatedStale": "De nieuwste cijfers zijn onderschattingen, en de telling loopt {lag} achter.",
+      "bannerUncodedErrors": "{percent} van de fouten heeft geen redencode.",
+      "tipBlendedSpeeds": "Over langere perioden worden deze over tijdsvensters samengevoegd, dus ze zijn bij benadering, maar niet exact.",
+      "tipSlowestSchema": "Een database met meerdere schema's toont het traagste schema.",
+      "tipRowsShown": "Percentages beschrijven de getoonde rijen.",
+      "tipQueryTimings": "Tijden omvatten netwerktijd en wachttijd op een vrije verbinding.",
+      "lagMinutes": "{n} minuten",
+      "lagHours": "{n} uur",
+      "lagDays": "{n} dagen",
+      "lagMinutesShort": "{n} min",
+      "lagHoursShort": "{n} u",
+      "lagDaysShort": "{n} d"
     },
     "breakdown": {
       "loading": "Bezig met uitzoeken waar de tijd naartoe ging…",
+      "kindApp": "App",
+      "worstQuerySpeed": "Traagste query onder deze app. Snelheden kunnen niet tussen query's worden gecombineerd, dus dit is de waarde van de traagste query, niet de totale snelheid van de app.",
+      "kindSchema": "Schema",
+      "shareOf": "Aandeel van {parent}",
       "noSchema": "Geen schema gerapporteerd",
       "noService": "Aanroeper niet geïdentificeerd",
       "nothingToAttribute": "We hebben de totalen van deze database, maar geen rijen per query in dit bereik, dus we kunnen niet zeggen welke dienst de tijd heeft besteed.",
@@ -28583,9 +28696,9 @@
       "ambiguousStream": "Deze organisatie heeft meer dan één trace stream, en we kunnen niet bepalen op welke deze query draait. Kies een stream om de aanroepers en voorbeeld-traces te laden.",
       "pickStream": "Kies een trace stream",
       "invalidStream": "Die naam van de trace stream herkennen we niet, dus we hebben de zoekopdracht niet uitgevoerd.",
-      "firstSeen": "Voor het eerst verschenen in deze lijst om {time}",
+      "firstSeen": "Eerst verschenen {time}",
       "firstSeenHint": "Het vroegste punt in dit bereik waarop deze query zwaar genoeg was om apart te worden gevolgd.",
-      "lastSeen": "Laatst verschenen om {time}",
+      "lastSeen": "Laatst verschenen {time}",
       "lastSeenHint": "Het meest recente punt in dit bereik waarop deze query zwaar genoeg was om apart te worden gevolgd. Het kan nu nog steeds actief zijn — dit is de laatste keer dat het op de lijst stond.",
       "errorsByCode": {
         "title": "Fouten per redencode",
@@ -28671,6 +28784,8 @@
         "noPlanForQuery": "Geen plan voor deze query",
         "noPlanForQueryHint": "We leggen plannen vast voor deze database — deze query heeft er gewoon geen. Dat is normaal voor instructies die de database niet kan uitleggen, zoals COMMIT, ROLLBACK en SHOW.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} plan vastgelegd in dit venster. | {count} plannen vastgelegd in dit venster.",
         "firstSeen": "Eerst gezien",
         "lastSeen": "Laatst gezien",
         "noTree": "Het plan kon niet worden gelezen",
@@ -28854,8 +28969,8 @@
       "triageOrder": "gesorteerd op triage-relevantie",
       "sections": {
         "featured": "Belangrijkste gezondheidsmetrieken",
-        "postgresql": "PostgreSQL-metrieken",
-        "mysql": "MySQL- en MariaDB-metrieken"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28950,7 +29065,8 @@
         "columnHints": {
           "took": "Tijd binnen de database van start tot voltooiing van het statement, zoals de engine die heeft gemeten. Niet wat een aanroeper heeft ervaren — netwerk- en verbindingswachttijd zijn niet inbegrepen."
         }
-      }
+      },
+      "allInNamespace": "Alle aanroepen hier worden uitgevoerd in {namespace}."
     },
     "rowChips": {
       "new": "Nieuw in deze lijst",
@@ -28965,13 +29081,18 @@
       "pairCount": "geen queryparen | {count} querypaar | {count} queryparen",
       "searchPlaceholder": "Zoek querytekst, tabel of applicatie…",
       "grouping": {
-        "pairs": "Groepeer op querypaar",
+        "pairs": "Groeperen op querypaar",
         "pairsHint": "Eén rij per paar query's die elkaar deadlocken, met hoe vaak het gebeurde.",
         "events": "Elke gebeurtenis",
         "eventsHint": "Eén rij per deadlock, nieuwste eerst — gebruik dit wanneer je een specifiek tijdstip nodig hebt."
       },
       "columns": {
-        "pair": "De twee query's die elkaar deadlocken",
+        "pair": "Querypaar",
+        "pairHint": "De twee queries die bij elkaar een deadlock veroorzaken.",
+        "cause": "Oorzaak",
+        "causeLine": "Oorzaak: {cause}",
+        "allCause": "Alle deadlocks hier hebben dezelfde oorzaak: {cause}.",
+        "allOnInstance": "Alle deadlocks hier zijn op {instance}.",
         "applications": "Toepassingen",
         "objects": "Betwiste rijen",
         "lastSeen": "Laatste",
@@ -28994,14 +29115,14 @@
       },
       "rowActions": {
         "topQueries": "Vind deze in Top-query's",
-        "copy": "Kopieer beide query's",
-        "alert": "Waarschuw me bij deadlocks"
+        "copy": "Kopieer beide query's"
       },
       "detail": {
-        "mostRecent": "Meest recent · {time}",
+        "eventAt": "Deadlock om {time}",
         "nthOf": "{index} van {total}",
-        "earlier": "Eerder",
-        "later": "Later",
+        "spanLabel": "{count} deadlocks over {span}",
+        "earlier": "Eerdere deadlock",
+        "later": "Latere deadlock",
         "victim": "Geannuleerd door de database",
         "survivor": "Toegestaan om te voltooien",
         "pid": "pid {pid}",
@@ -29013,18 +29134,14 @@
         "waitingFor": "Wachtte tot {target} klaar was.",
         "waitingForRow": "Wachtte tot {target} klaar was — de andere sessie had de rij die het wilde al gewijzigd.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Wat er gebeurde, in volgorde.",
+        "plainTitle": "Wat er gebeurde.",
         "plainBody": "{a} wijzigde één rij en hield die vast. {b} wijzigde een andere en hield die vast. Toen probeerde elk de rij van de ander te wijzigen, dus geen van beiden kon verder. De database verbrak de patstelling door {victim} te annuleren — die applicatie kreeg een foutmelding en de hele transactie werd teruggedraaid.",
-        "fixTitle": "De oplossing zit in je code, niet in de database.",
-        "fixBody": "Deze twee statements raken {object} rijen in tegengestelde volgorde. Zorg dat beide kanten in dezelfde volgorde bijwerken — laagste id eerst — en dit paar kan niet langer deadlocken.",
+        "fixTitle": "Hoe je het oplost.",
+        "fixBody": "Deze twee statements raken {object}-rijen in tegengestelde volgorde. Laat beide kanten in dezelfde volgorde updaten, laagste id eerst, en dit paar kan niet meer deadlocken.",
         "fixGeneric": "Beide kanten houden vast wat de ander wil. Laat elke transactie deze locks in dezelfde volgorde nemen en dit paar kan niet langer deadlocken.",
         "copyForSlack": "Kopieer",
-        "occurrencesTitle": "Alle {count} keer dat dit paar deadlockte",
-        "occurrencesHint": "Selecteer een punt om die hierboven te laden",
-        "lostLabel": "{pid} verloor",
-        "bothSidesLose": "Beide kanten worden ongeveer even vaak geannuleerd — {a} vs {b}. Geen van beide applicaties is het probleem; de volgorde wel.",
-        "oneSideLoses": "{pid} wordt elke keer geannuleerd.",
-        "showAbove": "Toon hierboven",
+        "bothSidesLose": "{a} is {x} keer geannuleerd, {b} {y} keer.",
+        "oneSideLoses": "{app} wordt elke keer geannuleerd.",
         "copy": "Kopieer SQL",
         "seeInTopQueries": "Bekijk in Top queries",
         "whichService": "Welke service?",
@@ -29032,13 +29149,14 @@
         "partialBody": "MySQL schrijft elke kant van een deadlock als een aparte logvermelding. De tegenhanger is niet aangekomen — deze valt mogelijk buiten dit venster, of het log is tussen de twee gerouleerd. Wat wordt getoond is echt; de andere verklaring ontbreekt simpelweg.",
         "copyHint": "Kopieert alleen de verklaring van deze kant.",
         "copySqlTooltip": "Kopieer de verklaring van deze kant",
-        "copyForSlackHint": "Beide verklaringen, hoe vaak dit paar een deadlock heeft gehad en wanneer dat voor het laatst gebeurde — geschreven als een bericht dat je in een kanaal of ticket kunt plakken."
+        "copyForSlackHint": "Beide verklaringen, hoe vaak dit paar een deadlock heeft gehad en wanneer dat voor het laatst gebeurde — geschreven als een bericht dat je in een kanaal of ticket kunt plakken.",
+        "victimIs": "{side} is geannuleerd."
       },
       "storm": {
-        "title": "Deadlock-storm.",
-        "body": "{count} in dit venster — normaal gesproken geen.",
-        "copyForSlack": "Kopiëren",
-        "biasWarning": "Verwacht dat het tabblad Top queries er nu rustiger uitziet dan de werkelijkheid. Een geannuleerde query wordt nog steeds afgerond, maar de queries die achter deze locks in de wachtrij staan niet — dus de aantallen oproepen daar zijn lager dan wat uw gebruikers ervaren."
+        "short": "{count} deadlocks in dit venster, meestal geen.",
+        "truncated": "Alleen de eerste {count} konden worden gelezen, dus het werkelijke aantal is hoger.",
+        "biasWarning": "Verwacht dat het tabblad Top queries er nu rustiger uitziet dan de werkelijkheid. Een geannuleerde query wordt nog steeds afgerond, maar de queries die achter deze locks in de wachtrij staan niet — dus de aantallen oproepen daar zijn lager dan wat uw gebruikers ervaren.",
+        "copyForSlack": "Kopiëren"
       },
       "summary": {
         "deadlocks": "Deadlocks",
@@ -29115,7 +29233,7 @@
       "sessionCount": "geen sessies | {count} sessie | {count} sessies",
       "searchPlaceholder": "Zoek querytekst, tabel of applicatie…",
       "perspective": {
-        "waiting": "Wie zit er vast",
+        "waiting": "Wie zit vast",
         "waitingHint": "Eén rij per sessie die wacht op een lock, de langste wachttijd eerst.",
         "blocking": "Wie blokkeert",
         "blockingHint": "De sessie die de lock vasthoudt, met alles wat erachter vastzit."
@@ -29128,11 +29246,15 @@
         "waiting": "Wachtend",
         "sessionQuery": "Sessie en wat deze draait",
         "application": "Applicatie",
-        "blocking": "Blokkering"
+        "blocking": "Blokkering",
+        "allOnInstance": "Alle wachtsessies hier zijn op {instance}.",
+        "allInApp": "Alle wachtsessies hier komen van {app}.",
+        "waitingHint": "Rood: wacht {red} of langer. Amber: {amber} of langer. Balken worden geschaald naar de langste getoonde wachttijd."
       },
       "coverage": {
         "summary": "De langste wachttijd is {longest}. Elke wachttijd leidt terug naar {roots} die een lock openhouden.",
-        "summaryCapped": "Er wachtten meer sessies dan we in één keer konden lezen. Van de sessies die we hebben, is de langste wachttijd {longest} en ze leiden terug naar {roots} die een lock openhouden.",
+        "summaryCapped": "Van de wachtsessies die we hebben, is de langste wachttijd {longest} en ze zijn te herleiden tot {roots} die een lock openhouden.",
+        "cappedShort": "Er wachtten meer sessies dan konden worden gelezen.",
         "summaryOneRoot": "één sessie",
         "summaryManyRoots": "{count} sessies",
         "checked": "Gecontroleerd elke {interval} seconden; laatste controle {time}.",
@@ -29140,8 +29262,7 @@
       },
       "rowActions": {
         "showChain": "Toon de keten",
-        "copy": "Kopieer query",
-        "alertMe": "Waarschuw mij bij lock-wachttijden"
+        "copy": "Kopieer query"
       },
       "waitEvent": {
         "transaction": "het voltooien van een andere transactie",
@@ -29153,7 +29274,10 @@
         "buffer": "het lezen van een datapagina",
         "lock": "een lock"
       },
-      "deep": "{count} diep",
+      "deep": "{count} voor",
+      "deepHint": "Wacht achter {count} andere sessie in deze keten. | Wacht achter {count} andere sessies in deze keten.",
+      "lockType": "Locktype: {type}",
+      "blockerState": "Status: {state}",
       "notWaiting": "niet aan het wachten",
       "longestWait": "Langste wachttijd",
       "holdsTheLock": "Houdt de lock die iedereen wil",
@@ -29262,8 +29386,8 @@
         "application": "Applicatie",
         "state": "Status",
         "waitEvent": "Wacht op",
-        "running": "Al actief voor",
-        "lastQuery": "Laatste query",
+        "time": "Tijd",
+        "timeHint": "Actieve sessies tonen hoe lang hun huidige query draait. Inactieve sessies tonen hoe lang hun laatste query duurde.",
         "query": "Query",
         "blockedBy": "Geblokkeerd door"
       },
@@ -29274,13 +29398,19 @@
         "idleInTransaction": "Inactief in transactie"
       },
       "state": {
-        "unknown": "Status niet gerapporteerd"
+        "unknown": "Status niet gerapporteerd",
+        "active": "actief"
       },
       "counts": {
         "capped": "Er zijn meer sessies gesampled dan we in één keer konden lezen. Dit zijn de {count} die we hebben.",
         "filtered": "{count} van {total} sessies weergegeven."
       },
-      "transactionOpen": "transactie open {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· open {age}",
+      "timeRunning": "Draait al {duration}",
+      "timeSnapshot": "Vanaf de laatste sample{age}. Activiteit is een reeks snapshots, dus dit telt niet live op.",
+      "timeLast": "Inactief · laatste duurde {duration}",
+      "allOnInstance": "Alle sessies hier draaien op {instance}.",
       "healthy": {
         "title": "Er draait op dit moment niets",
         "description": "We hebben de sessietabellen van uw databases gesampled en geen actieve sessies gevonden. Dat is de gezonde normaal voor een inactieve database, geen hiaat in wat we verzamelen.",
@@ -29327,18 +29457,28 @@
             "noDetail": "Sessiemonsters komen van je collector: schakel db.server.query_sample in in het collector-recept op de databasehost — de installatiepagina legt het uit. OpenObserve accepteert deze feed wanneer databasemonitoring aan staat, dus de oplossing ligt aan de collectorzijde."
           }
         }
-      }
+      },
+      "pidUnknown": "onbekend",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "Instantiegezondheid",
-      "columnHint": "Verbindingen ten opzichte van de limiet, op basis van de metrieken die je collector al verzendt. Leeg totdat een receiver deze instantie rapporteert.",
       "connectionsOf": "{used} van {limit} verbindingen",
       "connectionsNoLimit": "{used} verbindingen",
+      "connectionsIssue": "{percent} verbindingen",
+      "connectionsInUse": "{percent} van verbindingen in gebruik",
+      "connectionsOfPercent": "{used} van {limit} ({percent})",
+      "rowConnections": "Verbindingen",
+      "rowCacheHit": "Cachehit",
+      "rowDeadlocks": "Deadlocks",
+      "status": {
+        "healthy": "Gezond",
+        "warningIssues": "Waarschuwing · {count} probleem | Waarschuwing · {count} problemen",
+        "criticalIssues": "Kritiek · {count} probleem | Kritiek · {count} problemen",
+        "notAssessed": "Niet beoordeeld"
+      },
       "noLimitHint": "De receiver voor deze engine publiceert zelf geen verbindingslimiet, dus alleen het aantal wordt weergegeven. Het recept voor verbindingslimieten van de installatiekaart (sqlquery/mysql_limits) verzamelt max_connections en zet dit om in een percentage.",
       "trendLabel": "Verbindingen over het geselecteerde venster",
       "cacheHit": "Cache-hit {percent}",
-      "lagBytes": "Replica {value} achter",
-      "lagSeconds": "Replica {value} achter",
       "deadlocks": "{count} deadlock | {count} deadlocks",
       "noTraffic": "Geen applicatieverkeer in dit venster",
       "noTrafficHint": "Je collector rapporteert deze instantie, maar geen enkele applicatie heeft deze in dit venster bevraagd. De querykolommen zijn leeg omdat niets ze heeft gemeten, niet omdat het snel was.",
@@ -29377,10 +29517,12 @@
       "checkRange": "Verbreed het tijdsbereik — het recept rapporteert eens per 60 seconden.",
       "columns": {
         "relation": "Tabel",
-        "instance": "Instantie",
+        "allOnInstance": "Alle tabellen hier staan op {instance}.",
         "totalBytes": "Totale grootte",
         "heapBytes": "Heap-grootte",
         "overheadBytes": "Index + TOAST",
+        "overheadBytesHint": "Ruimte gebruikt door de indexen van de tabel plus TOAST, waar Postgres grote waarden buiten de regel opslaat.",
+        "deadTupPctHint": "Aandeel dode rijen, geschat. Oranje bij 10% of meer, rood bij 20% of meer, het punt waarop Postgres een vacuum plant.",
         "liveTuples": "Live rijen",
         "deadTuples": "Dode rijen",
         "deadTupPct": "Bloat",
@@ -29396,10 +29538,7 @@
       }
     },
     "recommendations": {
-      "title": "Aanbevelingen",
-      "subtitle": "Deterministische controles op wat de collector al rapporteert. Elke vermeldt de meting en de drempel die werd overschreden.",
       "countersCumulative": "Indexscantellingen zijn totalen sinds de laatste statistiekreset, geen tellingen voor het geselecteerde tijdsbereik.",
-      "andMore": "en {count} meer soortgelijke",
       "unused-index": {
         "title": "Index niet gescand",
         "body": "{index} op {relation} heeft geen geregistreerde scans en neemt {size} in.",
@@ -29424,7 +29563,16 @@
       "enginePartialTitle": "Sommige controles zijn niet uitgevoerd",
       "enginePartialDescription": "De controle op ongebruikte indexen vereist een indexscanteller die voor deze engine niet wordt verzameld, dus een lege lijst hier is geen vrijwaring.",
       "allClearTitle": "Niets overschreed een drempel",
-      "allClearDescription": "Elke controle is uitgevoerd en geen enkele overschreed de drempel in dit tijdsbereik."
+      "allClearDescription": "Elke controle is uitgevoerd en geen enkele overschreed de drempel in dit tijdsbereik.",
+      "menuEmpty": "Momenteel geen aanbevelingen.",
+      "menuEmptyTables": "Geen aanbevelingen voor deze tabellen.",
+      "menuEmptyBlocked": "Geen blokkerende sessies die aandacht nodig hebben."
+    },
+    "age": {
+      "seconds": "{n}s geleden",
+      "minutes": "{n}m geleden",
+      "hours": "{n}u geleden",
+      "days": "{n}d geleden"
     }
   },
   "oncall": {
@@ -37908,7 +38056,6 @@
       "theLastDays": "de afgelopen {n} dag | de afgelopen {n} dagen",
       "theLastHours": "de afgelopen {n} u",
       "theLastMinutes": "de afgelopen {n} min",
-      "tokens": "{tokens} tokens · {count} modelaanroep | {tokens} tokens · {count} modelaanroepen",
       "tryWider": "Probeer de afgelopen {duration}"
     },
     "fork": {
@@ -38817,7 +38964,8 @@
         "retypeNotice": "Bij deze serverversie moet u bij het opslaan elk geheim opnieuw invoeren.",
         "saveFailed": "De toolset kon niet worden opgeslagen.",
         "skillTemplate": "## Wanneer te gebruiken\n\n## Stappen\n\n## Voorbeelden\n",
-        "updated": "Toolset bijgewerkt"
+        "updated": "Toolset bijgewerkt",
+        "viewTitle": "Toolset bekijken"
       },
       "healthUnsupported": "Status, laatst gebruikt en inschakelen per toolset vereisen een nieuwere serverversie.",
       "kinds": {
