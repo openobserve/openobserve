@@ -1023,6 +1023,7 @@
     "typeString": "String",
     "typeNumber": "Number",
     "typeBoolean": "Boolean",
+    "typeText": "Text",
     "other": "Other",
     "search": "Search",
     "searchEllipsis": "Search...",
