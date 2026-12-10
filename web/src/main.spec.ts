@@ -31,6 +31,7 @@ vi.mock("./locales", () => ({
   getLocale: () => "en-US",
   loadLocaleMessages: () => Promise.resolve(),
   loadLazyLocaleBlocks: vi.fn().mockResolvedValue(undefined),
+  warmLocaleSections: vi.fn(),
 }));
 vi.mock("./aws-exports", () => ({ default: {} }));
 vi.mock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));

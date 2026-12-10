@@ -24,6 +24,7 @@ import i18n, {
   getLocale,
   loadLazyLocaleBlocks,
   loadLocaleMessages,
+  warmLocaleSections,
 } from "./locales";
 import "./styles/tailwind.css";
 import "./styles/rtl.css";
@@ -279,6 +280,7 @@ window.addEventListener("vite:preloadError", async (event) => {
 // chunk falls back to the bundled en-us messages (no console noise) and the app still mounts.
 Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
   app.mount("#app");
+  warmLocaleSections();
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
   const startReo = () => {
     void reoInit();

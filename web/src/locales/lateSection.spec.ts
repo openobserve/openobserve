@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import i18n from "@/locales";
+import i18n, { warmLocaleSections } from "@/locales";
+import { loadedLocaleSections } from "@/locales/sectionRegistry";
 import enMessages from "@/locales/languages/en-US.json";
 
 describe("en-US section text used before its chunk loaded", () => {
@@ -40,6 +41,34 @@ describe("en-US section text used before its chunk loaded", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(i18n.global.t("noSuchSection.key")).toBe("noSuchSection.key");
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("warmLocaleSections", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("loads every section chunk only once the browser is idle", async () => {
+    let idle: (() => void) | undefined;
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+      idle = cb;
+      return 1;
+    });
+    warmLocaleSections();
+    expect(loadedLocaleSections.has("alerts")).toBe(false);
+    idle!();
+    await vi.waitFor(() => expect(loadedLocaleSections.has("alerts")).toBe(true));
+    expect(loadedLocaleSections.has("dbm")).toBe(true);
+  });
+
+  it("skips the fetch under Save-Data", () => {
+    const idle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", idle);
+    vi.stubGlobal("navigator", { ...navigator, connection: { saveData: true } });
+    warmLocaleSections();
+    expect(idle).not.toHaveBeenCalled();
   });
 });
 
