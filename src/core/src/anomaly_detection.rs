@@ -42,10 +42,6 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect::search_by_partitions,
-};
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3440,11 +3436,20 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let input =
-        SearchInput::new(&trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
-    let resp = search_by_partitions(input)
-        .await
-        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
+    let timeout_secs = config::get_config()
+        .limit
+        .query_timeout
+        .saturating_mul(10)
+        .max(3600);
+    let resp = search_service::grpc_search::grpc_search_partitioned(
+        &trace_id,
+        org_id,
+        stream_type,
+        &req,
+        timeout_secs,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
         "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",
