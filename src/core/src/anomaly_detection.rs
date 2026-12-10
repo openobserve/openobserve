@@ -2348,7 +2348,7 @@ async fn checked_template(org_id: &str, name: Option<&str>) -> Result<Option<Str
 
 /// A destination that does not resolve would drop every notification without a word.
 async fn checked_destinations(org_id: &str, names: &[String]) -> Result<()> {
-    crate::alerts::alert::validate_template_and_destinations(org_id, None, names)
+    crate::alerts::alert::validate_template_and_destinations(org_id, None, None, names)
         .await
         .map_err(|e| validation_error(anyhow::anyhow!(e)))
 }
