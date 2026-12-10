@@ -44,7 +44,7 @@ use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
-    search::{Response, SearchPartitionRequest, SearchPartitionResponse, StreamResponses},
+    search::{Response, SearchPartitionRequest, SearchPartitionResponse},
     stream::StreamType,
 };
 use infra::errors::Error;
@@ -52,17 +52,11 @@ use infra::errors::Error;
 pub use searcher::QueryPhase;
 use searcher::Searcher;
 pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
-use tokio::sync::mpsc;
 
 use crate::{
     input::{SearchInput, SearchMode},
     partition::{PartitionCache, plan_partitions},
-    streaming::{
-        QueryError,
-        collect::{FailOn, collect_chunks, collect_multi},
-        multi::run_multi_search,
-        run_search,
-    },
+    streaming::collect::{FailOn, collect_chunks, collect_multi},
 };
 
 // search manager
@@ -94,27 +88,6 @@ pub async fn search_multi(
         input.mode = SearchMode::WholeWindow;
     }
     collect_multi(inputs, per_query_response, post_vrl, fail_on).await
-}
-
-/// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
-/// On failure returns the error's HTTP status and message, for the caller's audit record.
-#[tracing::instrument(name = "service:search:stream_search", skip_all)]
-pub async fn stream_search(
-    input: SearchInput,
-    sender: mpsc::Sender<Result<StreamResponses, Error>>,
-) -> Result<(), (u16, String)> {
-    run_search(input, sender).await
-}
-
-/// Runs a request's queries concurrently and streams their chunks and errors by query index.
-/// Returns None if the client left, else the failures it reported only in post-VRL pages.
-#[tracing::instrument(name = "service:search:stream_multi_search", skip_all)]
-pub async fn stream_multi_search(
-    inputs: Vec<SearchInput>,
-    sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
-    post_vrl: Option<String>,
-) -> Option<Vec<QueryError>> {
-    run_multi_search(inputs, sender, post_vrl).await
 }
 
 /// Cuts a search's window into partitions, reading the aggregation cache when `use_cache` is set.

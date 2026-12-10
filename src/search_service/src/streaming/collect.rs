@@ -26,8 +26,8 @@ use tokio::sync::mpsc;
 
 use super::{
     EVENT_CHANNEL_SIZE,
-    multi::{QueryError, run_multi_search},
-    run_search,
+    multi::{QueryError, stream_multi_search},
+    stream_search,
 };
 use crate::input::SearchInput;
 
@@ -74,7 +74,7 @@ pub(crate) async fn collect_multi(
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let collect = collect_query_chunks(rx, total_queries, &trace_id);
     let (held, (responses, mut failures, cancelled)) =
-        futures::join!(run_multi_search(inputs, tx, post_vrl), collect);
+        futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
 
     // Held failures already name themselves in their query's post-search VRL page.
     let messages: Vec<String> = failures.iter().map(ToString::to_string).collect();
@@ -180,7 +180,7 @@ pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra
         Ok(merged.unwrap_or_default())
     };
 
-    let (_, folded) = futures::join!(run_search(input, tx), collect);
+    let (_, folded) = futures::join!(stream_search(input, tx), collect);
     folded
 }
 

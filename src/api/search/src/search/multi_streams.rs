@@ -29,7 +29,9 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService, input::SearchInput, stream_multi_search, streaming::collect::FailOn,
+    self as SearchService,
+    input::SearchInput,
+    streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;

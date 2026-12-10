@@ -37,7 +37,7 @@ use tokio::{
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
-use super::{EVENT_CHANNEL_SIZE, collect::merge_chunk, emit::Emitter, run_search};
+use super::{EVENT_CHANNEL_SIZE, collect::merge_chunk, emit::Emitter, stream_search};
 use crate::input::SearchInput;
 
 /// A failed query of a multi search, with its index so the client knows which query it ends.
@@ -114,7 +114,8 @@ impl Drop for AbortQueries {
 
 /// Runs a request's queries concurrently and streams their chunks and errors by query index.
 /// Returns None if the client left, else the failures it reported only in post-VRL pages.
-pub(crate) async fn run_multi_search(
+#[tracing::instrument(name = "service:search:stream_multi_search", skip_all)]
+pub async fn stream_multi_search(
     inputs: Vec<SearchInput>,
     sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
     post_vrl: Option<String>,
@@ -274,7 +275,7 @@ async fn run_query(
         failure.map_or(Ok(buffered), Err)
     };
 
-    let (_, buffered) = futures::join!(run_search(input, tx), relay);
+    let (_, buffered) = futures::join!(stream_search(input, tx), relay);
     log::debug!(
         "[SEARCH_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
         buffered
@@ -517,9 +518,8 @@ mod tests {
 
     use super::{
         AbortQueries, Emitter, QueryError, QueryProgress, SearchInput, run_post_vrl,
-        send_post_vrl_pages,
+        send_post_vrl_pages, stream_multi_search,
     };
-    use crate::stream_multi_search;
 
     type StreamItem = Result<StreamResponses, QueryError>;
 
