@@ -16,7 +16,7 @@
 use config::meta::synthetics_variables::GLOBAL_ENVIRONMENT_NAME;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set, SqlErr,
-    TransactionTrait,
+    TransactionTrait, sea_query::Expr,
 };
 
 use super::entity::synthetics_environments::{ActiveModel, Column, Entity, Model};
@@ -192,7 +192,8 @@ pub async fn update<C: ConnectionTrait>(
     }
 }
 
-/// Writes a row as another region has it, unless the stored copy is newer or loses its name.
+/// Writes a row as another region has it, unless the stored copy is newer. A name clash renames the
+/// loser.
 pub async fn apply_upsert<C: TransactionTrait>(
     conn: &C,
     record: &SyntheticsEnvironmentRecord,
@@ -236,8 +237,15 @@ async fn apply_upsert_in<C: ConnectionTrait>(
     conn: &C,
     record: &SyntheticsEnvironmentRecord,
 ) -> Result<bool, errors::Error> {
-    // Two regions can create one name at once, each with its own random id. The same rule runs
-    // in every region, so all of them keep the same life and drop the other.
+    let mut record = record.clone();
+    // Names never change after create, so a stored name that differs is a loser's rename. Keep
+    // it, or a message sent before the rename would take the winner's name back.
+    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await? {
+        record.name = stored.name;
+    }
+    // Two regions can create one name at once, each with its own random id. Every region runs
+    // the same rule: the winner keeps the name and the loser is renamed, never deleted, so its
+    // variables and check bindings stay valid in any message order.
     let rival = Entity::find()
         .filter(Column::OrgId.eq(&record.org_id))
         .filter(Column::Name.eq(&record.name))
@@ -246,15 +254,19 @@ async fn apply_upsert_in<C: ConnectionTrait>(
         .await?
         .map(SyntheticsEnvironmentRecord::from);
     if let Some(rival) = rival {
-        if !incoming_wins(record, &rival) {
-            return Ok(false);
+        if incoming_wins(&record, &rival) {
+            Entity::update_many()
+                .col_expr(
+                    Column::Name,
+                    Expr::value(loser_name(&rival.name, &rival.id)),
+                )
+                .filter(Column::OrgId.eq(&rival.org_id))
+                .filter(Column::Id.eq(&rival.id))
+                .exec(conn)
+                .await?;
+        } else {
+            record.name = loser_name(&record.name, &record.id);
         }
-        super::synthetics_variables::delete_by_env(conn, &rival.org_id, &rival.id).await?;
-        Entity::delete_many()
-            .filter(Column::OrgId.eq(&rival.org_id))
-            .filter(Column::Id.eq(&rival.id))
-            .exec(conn)
-            .await?;
     }
     let updated = Entity::update_many()
         .set(record.to_active_model())
@@ -276,6 +288,18 @@ async fn apply_upsert_in<C: ConnectionTrait>(
         .await?;
     Ok(inserted > 0)
 }
+
+/// The name a losing environment takes: its name plus the end of its id, within the 64-char
+/// column. Every region computes the same name from the same row.
+fn loser_name(name: &str, id: &str) -> String {
+    let tail: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
+    let tail = &tail[tail.len().saturating_sub(8)..];
+    let base: String = name.chars().take(NAME_MAX_CHARS - 1 - tail.len()).collect();
+    format!("{base}-{tail}")
+}
+
+/// `synthetics_environments.name` is `VARCHAR(64)`.
+const NAME_MAX_CHARS: usize = 64;
 
 /// Two ids for one `(org, name)`: the later `created_at` wins, then the lower id, in every
 /// region. Later wins so a create that arrives before an older life's delete still survives.
@@ -421,41 +445,87 @@ mod tests {
         record
     }
 
-    #[tokio::test]
-    async fn a_later_rival_from_another_region_replaces_the_local_life() {
-        let db = db_with_variables().await;
-        let local = life("local", 10);
-        add(&db, &local).await.unwrap();
-        let remote = life("remote", 20);
-
-        assert!(apply_upsert(&db, &remote).await.unwrap());
-        assert_eq!(
-            get_by_name(&db, "acme", "staging")
-                .await
-                .unwrap()
-                .unwrap()
-                .id,
-            "remote"
-        );
-        assert!(get_by_id(&db, "acme", "local").await.unwrap().is_none());
-        assert!(!apply_upsert(&db, &local).await.unwrap());
-        assert_eq!(list(&db, "acme").await.unwrap().len(), 1);
+    async fn name_of(db: &DatabaseConnection, id: &str) -> String {
+        get_by_id(db, "acme", id).await.unwrap().unwrap().name
     }
 
     #[tokio::test]
-    async fn an_older_rival_from_another_region_is_dropped() {
-        let db = db_with_variables().await;
+    async fn a_later_rival_from_another_region_renames_the_local_life() {
+        let db = db().await;
+        let local = life("local", 10);
+        add(&db, &local).await.unwrap();
+
+        assert!(apply_upsert(&db, &life("remote", 20)).await.unwrap());
+        assert_eq!(name_of(&db, "remote").await, "staging");
+        assert_eq!(name_of(&db, "local").await, "staging-local");
+
+        // A message sent before the rename still carries the old name; it must not take it back.
+        let mut stale = local.clone();
+        stale.updated_at = 2;
+        assert!(apply_upsert(&db, &stale).await.unwrap());
+        assert_eq!(name_of(&db, "local").await, "staging-local");
+        assert_eq!(name_of(&db, "remote").await, "staging");
+    }
+
+    #[tokio::test]
+    async fn an_older_rival_from_another_region_arrives_renamed() {
+        let db = db().await;
         add(&db, &life("local", 20)).await.unwrap();
 
-        assert!(!apply_upsert(&db, &life("remote", 10)).await.unwrap());
-        assert_eq!(
-            get_by_name(&db, "acme", "staging")
-                .await
-                .unwrap()
-                .unwrap()
-                .id,
-            "local"
-        );
+        assert!(apply_upsert(&db, &life("remote", 10)).await.unwrap());
+        assert_eq!(name_of(&db, "local").await, "staging");
+        assert_eq!(name_of(&db, "remote").await, "staging-remote");
+    }
+
+    #[tokio::test]
+    async fn two_regions_end_with_the_same_names() {
+        let us = db().await;
+        add(&us, &life("x", 10)).await.unwrap();
+        apply_upsert(&us, &life("y", 20)).await.unwrap();
+
+        let eu = db().await;
+        add(&eu, &life("y", 20)).await.unwrap();
+        apply_upsert(&eu, &life("x", 10)).await.unwrap();
+
+        for id in ["x", "y"] {
+            assert_eq!(name_of(&us, id).await, name_of(&eu, id).await);
+        }
+        assert_eq!(name_of(&us, "y").await, "staging");
+    }
+
+    #[tokio::test]
+    async fn a_renamed_loser_keeps_its_variables() {
+        let db = db_with_variables().await;
+        add(&db, &life("local", 10)).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO synthetics_variables (id, org_id, env, name, value, kind, description, \
+             example, tags, created_at, updated_at) VALUES ('v1', 'acme', 'local', 'API_KEY', \
+             'k', 'plain', '', '', '[]', 1, 1)",
+        )
+        .await
+        .unwrap();
+
+        apply_upsert(&db, &life("remote", 20)).await.unwrap();
+        let left = db
+            .query_one(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS n FROM synthetics_variables WHERE env = 'local'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "n")
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn a_loser_name_fits_the_column_and_ends_with_its_id() {
+        let long = "n".repeat(64);
+        let renamed = loser_name(&long, "2Zx9abcdefghijklmnopqrstu");
+        assert_eq!(renamed.chars().count(), 64);
+        assert!(renamed.ends_with("-nopqrstu"));
+        assert_eq!(loser_name("prod", "acme/prod"), "prod-acmeprod");
     }
 
     async fn db_with_variables() -> DatabaseConnection {
