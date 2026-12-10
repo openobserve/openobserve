@@ -201,6 +201,7 @@ fn merge_around(
     resp.took_detail = resp_forward.took_detail.clone();
     resp.took_detail.add(&resp_backward.took_detail);
     resp.cached_ratio = (resp_forward.cached_ratio + resp_backward.cached_ratio) / 2;
+    resp.is_partial = resp_forward.is_partial || resp_backward.is_partial;
     for err in resp_backward
         .function_error
         .iter()
@@ -293,13 +294,18 @@ mod tests {
     }
 
     #[test]
-    fn test_merge_around_keeps_both_halves_function_errors_once() {
+    fn test_merge_around_keeps_both_halves_errors_and_partial_flag() {
         let half = |errs: &[&str]| config::meta::search::Response {
+            is_partial: errs.contains(&"partial"),
             function_error: errs.iter().map(|e| e.to_string()).collect(),
             ..Default::default()
         };
-        let resp = merge_around((&half(&["vrl failed", "b"]), &half(&["vrl failed"])), 4);
-        assert_eq!(resp.function_error, ["vrl failed", "b"]);
+        let resp = merge_around(
+            (&half(&["vrl failed", "partial"]), &half(&["vrl failed"])),
+            4,
+        );
+        assert_eq!(resp.function_error, ["vrl failed", "partial"]);
+        assert!(resp.is_partial);
     }
 
     #[test]

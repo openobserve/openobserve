@@ -75,6 +75,33 @@ impl StreamError for QueryError {
     }
 }
 
+/// A search's events, marking the guard finished on a terminal one. Fields drop in order, so the
+/// guard records a left client before the closed receiver lets the run end.
+struct GuardedEvents<E> {
+    guard: SearchStreamGuard,
+    rx: mpsc::Receiver<Result<StreamResponses, E>>,
+}
+
+impl<E: StreamError> futures::Stream for GuardedEvents<E> {
+    type Item = Result<StreamResponses, E>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let event = std::task::ready!(self.rx.poll_recv(cx));
+        let ends = match &event {
+            Some(Ok(v)) => matches!(v, StreamResponses::Done),
+            Some(Err(err)) => err.ends_stream(),
+            None => false,
+        };
+        if ends {
+            self.guard.mark_finished();
+        }
+        std::task::Poll::Ready(event)
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_stream",
@@ -253,9 +280,8 @@ where
     // Reports and audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
         let outcome = search.await;
-        // The guard drops with the receiver, before the run can see the closed channel.
         let code = match &outcome {
-            _ if client_left.load(std::sync::atomic::Ordering::Relaxed) => 499,
+            _ if client_left.load(std::sync::atomic::Ordering::Acquire) => 499,
             Some(Ok(())) => 200,
             Some(Err((status, _))) => *status,
             None => 499,
@@ -282,25 +308,20 @@ where
 /// Dropping the response before a terminal event cancels the search.
 fn sse_response<E: StreamError>(
     rx: mpsc::Receiver<Result<StreamResponses, E>>,
-    mut guard: SearchStreamGuard,
+    guard: SearchStreamGuard,
     mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
     let trace_id = guard.trace_id().to_string();
 
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
+    let stream = GuardedEvents { guard, rx }.flat_map(move |event| {
         let event = match event {
             Ok(mut v) => {
-                match &mut v {
-                    StreamResponses::Done => guard.mark_finished(),
-                    StreamResponses::SearchResponse { results, .. } => shape(results),
-                    _ => {}
+                if let StreamResponses::SearchResponse { results, .. } = &mut v {
+                    shape(results);
                 }
                 v
             }
             Err(err) => {
-                if err.ends_stream() {
-                    guard.mark_finished();
-                }
                 log::error!("[SEARCH_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 err.event()
             }
@@ -384,6 +405,39 @@ mod tests {
 
     // Enterprise answers the same refusal from its audited stream-permission check.
     #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
+    #[tokio::test]
+    async fn a_client_leaving_before_done_is_flagged_and_one_after_done_is_not() {
+        use std::sync::atomic::Ordering;
+
+        use futures::StreamExt;
+
+        use super::{GuardedEvents, SearchStreamGuard, StreamResponses};
+
+        let events = |guard: SearchStreamGuard| {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<_, infra::errors::Error>>(4);
+            (tx, GuardedEvents { guard, rx })
+        };
+
+        let guard = SearchStreamGuard::new("org".to_string(), "t".to_string());
+        let left = guard.client_left();
+        let (tx, mut stream) = events(guard);
+        tx.send(Ok(StreamResponses::Progress { percent: 10 }))
+            .await
+            .unwrap();
+        stream.next().await;
+        drop(stream);
+        assert!(left.load(Ordering::Acquire));
+        assert!(tx.is_closed());
+
+        let guard = SearchStreamGuard::new("org".to_string(), "t".to_string());
+        let left = guard.client_left();
+        let (tx, mut stream) = events(guard);
+        tx.send(Ok(StreamResponses::Done)).await.unwrap();
+        stream.next().await;
+        drop(stream);
+        assert!(!left.load(Ordering::Acquire));
+    }
+
     #[tokio::test]
     async fn search_stream_refuses_a_digest_query_with_403_before_streaming() {
         let body = serde_json::json!({

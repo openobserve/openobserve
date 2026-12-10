@@ -222,7 +222,7 @@ impl Drop for SearchStreamGuard {
         if self.finished {
             return;
         }
-        self.client_left.store(true, Ordering::Relaxed);
+        self.client_left.store(true, Ordering::Release);
         // The response stream was dropped before a terminal event was produced:
         // the client is gone. Cancel the still-running query so we stop burning
         // resources on results nobody will read.
