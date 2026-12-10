@@ -277,10 +277,10 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 8] = [
     ("SearchAdapter", None),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_request|search_multi|search_partition)\(|\bgrpc_search(?:_partition(?:ed)?)?\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_request|search_multi|time_windows|estimate_scan_size)\(|\bgrpc_search(?:_partition(?:ed)?)?\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
-const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition)(?:\s+as\s+(\w+))?\b[^;]*;";
+const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|time_windows|estimate_scan_size)(?:\s+as\s+(\w+))?\b[^;]*;";
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
@@ -731,7 +731,7 @@ fn every_search_call_site_is_classified() {
 fn search_entry_catches_module_path_aliased_and_imported_calls() {
     let fixture = r#"
 use crate::{db::organization, search::search};
-use search_service::search_partition as partition;
+use search_service::time_windows as partition;
 
 async fn promql() { promql_service::search::search(&t, org, &req, "", 0, false).await; }
 async fn aliased() { search::search(&t, org, st, None, &req).await; }

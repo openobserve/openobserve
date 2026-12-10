@@ -30,9 +30,7 @@ use config::{
 };
 use infra::cache::file_data::disk;
 
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::sql::Sql;
+use crate::{datafusion::physical_optimizer::sdr_redact::redaction_digest, sql::Sql};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
 const ROWS_CACHE_VERSION: &str = "rows-v1";
@@ -105,21 +103,18 @@ impl RowsCacheKey {
         sql: &Sql,
         is_descending: bool,
         planned: &Request,
-        #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
+        raw_streams: &RawStreams,
         step: i64,
     ) -> Option<(Self, Vec<[i64; 2]>)> {
         let stream = sql.stream_names.first()?;
         // A `"traces"."foo"` table names its own type, which can differ from the request's.
         let stream_type = stream.get_stream_type(sql.stream_type);
-        #[cfg(feature = "enterprise")]
         let digest = redaction_digest(
             &sql.org_id,
             sql.stream_type,
             &sql.stream_names,
             Some(raw_streams),
         );
-        #[cfg(not(feature = "enterprise"))]
-        let digest: Option<String> = None;
         let key = Self::new(
             &sql.org_id,
             stream_type,

@@ -26,7 +26,7 @@ pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
 pub mod input;
-pub mod partition;
+mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;
 pub mod query_manager;
@@ -44,7 +44,9 @@ use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
-    search::{Response, SearchPartitionRequest, SearchPartitionResponse},
+    cluster::RoleGroup,
+    search::Response,
+    sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
     stream::StreamType,
 };
 use infra::errors::Error;
@@ -55,7 +57,11 @@ pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
 
 use crate::{
     input::{SearchInput, SearchMode},
-    partition::{PartitionCache, plan_partitions},
+    partition::{
+        by_time::{row_partitions, time_step},
+        cpu_cores::estimated_secs,
+        stream_files::{ScannedStream, approx_stream_file, collect_stream_files},
+    },
     streaming::collect::{FailOn, collect_chunks, collect_multi},
 };
 
@@ -90,20 +96,57 @@ pub async fn search_multi(
     collect_multi(inputs, per_query_response, post_vrl, fail_on).await
 }
 
-/// Cuts a search's window into partitions, reading the aggregation cache when `use_cache` is set.
-pub async fn search_partition(
+/// Cuts `window` of one stream into newest-first windows sized by the data it holds there, as a
+/// time-ordered row search would be cut.
+#[tracing::instrument(name = "service:search:time_windows", skip_all)]
+pub async fn time_windows(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
-    stream_type: StreamType,
-    req: &SearchPartitionRequest,
-    use_cache: bool,
-) -> Result<SearchPartitionResponse, Error> {
-    let cache = if use_cache {
-        PartitionCache::Aggs
-    } else {
-        PartitionCache::Off
+    (stream_type, stream_name): (StreamType, &str),
+    window: (i64, i64),
+    role_group: RoleGroup,
+) -> Result<Vec<[i64; 2]>, Error> {
+    let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
+    let stream = ScannedStream {
+        name: stream_name.to_string(),
+        stream_type,
+        settings: settings.map(|s| (*s).clone()).unwrap_or_default(),
     };
-    let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
-    Ok(resp)
+    let files = collect_stream_files(trace_id, org_id, user_id, &[stream], window).await?;
+
+    let stream_key = format!("{stream_type}/{stream_name}");
+    let size = files.original_size as usize;
+    let total_secs = estimated_secs(trace_id, org_id, &stream_key, Some(role_group), size).await?;
+    let step = time_step(trace_id, window, total_secs, files.max_query_range);
+    let parts = row_partitions(window, step, OrderBy::Desc, None);
+    Ok(parts.into_iter().map(|part| part.range).collect())
+}
+
+/// The original bytes a search of `sql` over `window` would scan, prorated from its streams' stats
+/// without reading the file list or planning the query.
+#[tracing::instrument(name = "service:search:estimate_scan_size", skip(sql))]
+pub async fn estimate_scan_size(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    sql: &str,
+    window: (i64, i64),
+) -> Result<usize, Error> {
+    let tables = resolve_stream_names_with_type(sql).map_err(|e| Error::Message(e.to_string()))?;
+
+    let mut size = 0;
+    for table in tables {
+        let (name, stream_type) = (table.stream_name(), table.get_stream_type(stream_type));
+        let settings = infra::schema::get_settings(org_id, &name, stream_type).await;
+        let stream = ScannedStream {
+            name,
+            stream_type,
+            settings: settings.map(|s| (*s).clone()).unwrap_or_default(),
+        };
+        size += approx_stream_file(trace_id, org_id, &stream, window)
+            .await
+            .original_size;
+    }
+    Ok(size as usize)
 }

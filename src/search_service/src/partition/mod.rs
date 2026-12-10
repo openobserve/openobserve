@@ -20,123 +20,102 @@ pub mod sql_context;
 pub mod stream_files;
 pub mod ts_order;
 
-use config::{
-    get_config,
-    meta::{cluster::RoleGroup, search, stream::StreamType},
-    utils::sql::is_eligible_for_histogram,
-};
+use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
 use self::{
     aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
-    by_time::{RowsCachePlan, time_ordered_partitions, time_step},
+    by_time::{RowsPartition, time_ordered_partitions, time_step},
     cpu_cores::estimated_secs,
     sql_context::{PartitionMode, PartitionSqlContext},
     stream_files::collect_stream_files,
 };
-use crate::datafusion::physical_plan::streaming_aggs_exec;
+use crate::{
+    cache::rows::RowsCacheKey, datafusion::physical_plan::streaming_aggs_exec, input::SearchInput,
+};
 
-/// Which caches a partition plan reads and writes.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum PartitionCache<'a> {
-    Off,
-    Aggs,
-    /// The aggregation cache, and the row cache keyed on this planned request.
-    AggsAndRows(&'a search::Request),
+/// How a search's window is cut.
+#[derive(Debug)]
+pub(crate) enum PartitionPlan {
+    /// The whole window as one partition.
+    Whole,
+    /// Time-ordered row windows in read order; `rows_cache` is set when the row cache cut them.
+    ByTime {
+        parts: Vec<RowsPartition>,
+        rows_cache: Option<RowsCacheKey>,
+    },
+    /// Aggregation cache slices, merged under `streaming_id`.
+    Aggregate {
+        streaming_id: String,
+        partitions: Vec<[i64; 2]>,
+    },
 }
 
-impl<'a> PartitionCache<'a> {
-    fn rows_request(self) -> Option<&'a search::Request> {
-        match self {
-            Self::AggsAndRows(planned) => Some(planned),
-            Self::Off | Self::Aggs => None,
-        }
-    }
-}
+/// Cuts a search's window into partitions; with `use_cache` it also reads and writes the
+/// aggregation and row caches.
+#[tracing::instrument(name = "service:search_partition", skip_all)]
+pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan, Error> {
+    let (trace_id, org_id, req) = (input.trace_id.as_str(), input.org_id.as_str(), &input.req);
+    let user_id = input.user_id.as_deref();
 
-/// Cuts a search's window into partitions; the row cache plan is set when the row cache cut it.
-#[tracing::instrument(name = "service:search_partition", skip(req, cache))]
-pub(crate) async fn plan_partitions(
-    trace_id: &str,
-    org_id: &str,
-    user_id: Option<&str>,
-    stream_type: StreamType,
-    req: &search::SearchPartitionRequest,
-    cache: PartitionCache<'_>,
-) -> Result<(search::SearchPartitionResponse, Option<RowsCachePlan>), Error> {
-    let cfg = get_config();
-
-    let role_group = req.search_type.map(RoleGroup::from);
-
-    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
-    let raw_streams = match &req.raw_streams {
-        Some(raw_streams) => raw_streams.clone(),
-        None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
-    };
-
-    let stream_files = collect_stream_files(trace_id, user_id, &ctx).await?;
-
-    let mut resp = search::SearchPartitionResponse {
-        trace_id: trace_id.to_string(),
-        file_num: stream_files.files.len(),
-        records: stream_files.records as usize,
-        original_size: stream_files.original_size as usize,
-        compressed_size: 0, // there is no compressed size in file list
-        max_query_range: stream_files.max_query_range_in_hour,
-        histogram_interval: ctx.sql.histogram_interval,
-        partitions: vec![[req.start_time, req.end_time]],
-        order_by: ctx.sql_order_by,
-        limit: ctx.sql.limit,
-        streaming_output: false,
-        streaming_aggs: false,
-        streaming_id: None,
-        is_histogram_eligible: is_eligible_for_histogram(&req.sql).unwrap_or(false),
-    };
-
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, input.stream_type).await?;
     let fields = match &ctx.mode {
         PartitionMode::Single => {
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
-            return Ok((resp, None));
+            return Ok(PartitionPlan::Whole);
         }
         PartitionMode::ByTime => None,
         PartitionMode::AggCache(fields) => Some(fields),
     };
 
-    let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+    let raw_streams = match &req.raw_streams {
+        Some(raw_streams) => raw_streams.clone(),
+        None => {
+            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await
+        }
+    };
+    let streams = ctx.scanned_streams();
+    let files =
+        collect_stream_files(trace_id, org_id, user_id, &streams, ctx.sql.time_range).await?;
+    let role_group = req.search_type.map(RoleGroup::from);
+    let stream_key = ctx.sql.get_first_stream_key();
+    let original_size = files.original_size as usize;
+    let total_secs =
+        estimated_secs(trace_id, org_id, &stream_key, role_group, original_size).await?;
+
     let Some(fields) = fields else {
-        let step = time_step(trace_id, &ctx, total_secs, stream_files.max_query_range);
-        let (partitions, rows) =
-            time_ordered_partitions(trace_id, &ctx, cache.rows_request(), &raw_streams, step).await;
-        resp.partitions = partitions;
-        return Ok((resp, rows));
+        let step = time_step(
+            trace_id,
+            ctx.sql.time_range,
+            total_secs,
+            files.max_query_range,
+        );
+        let planned = req.use_cache.then_some(req);
+        let (parts, rows_cache) =
+            time_ordered_partitions(trace_id, &ctx, planned, &raw_streams, step).await;
+        return Ok(PartitionPlan::ByTime { parts, rows_cache });
     };
 
-    if run_agg_without_cache(
-        req.start_time,
-        req.end_time,
-        total_secs,
-        cfg.limit.aggs_min_num_partition_secs,
-    ) {
+    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+    let min_secs = get_config().limit.aggs_min_num_partition_secs;
+    if run_agg_without_cache(start_time, end_time, total_secs, min_secs) {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days",
-            cfg.limit.aggs_min_num_partition_secs
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({min_secs}) and range <= 2 days",
         );
-        return Ok((resp, None));
+        return Ok(PartitionPlan::Whole);
     }
 
-    let use_cache = !matches!(cache, PartitionCache::Off);
     let Some((streaming_id, strategy)) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, use_cache).await?
+        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        return Ok((resp, None));
+        return Ok(PartitionPlan::Whole);
     };
     streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
-    resp.streaming_output = true;
-    resp.streaming_aggs = true;
-    resp.streaming_id = Some(streaming_id);
-    resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-    Ok((resp, None))
+    Ok(PartitionPlan::Aggregate {
+        partitions: strategy.to_time_partitions(ctx.sql_order_by),
+        streaming_id,
+    })
 }

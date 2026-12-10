@@ -49,22 +49,15 @@ pub struct RowsPartition {
     pub source: RowsSource,
 }
 
-/// The row cache's cut of a time-ordered row query: its key and its partitions in read order.
-pub(crate) struct RowsCachePlan {
-    pub(crate) key: RowsCacheKey,
-    pub(crate) parts: Vec<RowsPartition>,
-}
-
 /// The partition length of a time-ordered row query, sized by its estimated scan seconds; a
 /// positive `max_query_range` (microseconds) caps it.
 pub fn time_step(
     trace_id: &str,
-    ctx: &PartitionSqlContext,
+    (start_time, end_time): (i64, i64),
     total_secs: usize,
     max_query_range: i64,
 ) -> i64 {
     let cfg = get_config();
-    let (start_time, end_time) = ctx.sql.time_range;
     let part_num = total_secs
         .div_ceil(cfg.limit.query_partition_by_secs)
         .clamp(1, cfg.limit.query_partition_max_num.max(1));
@@ -88,7 +81,7 @@ pub(crate) async fn time_ordered_partitions(
     planned: Option<&Request>,
     raw_streams: &RawStreams,
     step: i64,
-) -> (Vec<[i64; 2]>, Option<RowsCachePlan>) {
+) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {
     let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
         Some(planned) => {
@@ -98,8 +91,7 @@ pub(crate) async fn time_ordered_partitions(
         None => None,
     };
     let Some((key, cached)) = lookup else {
-        let parts = row_partitions(window, step, order, None);
-        return (parts.iter().map(|part| part.range).collect(), None);
+        return (row_partitions(window, step, order, None), None);
     };
 
     // Ingestion takes rows this far in the past, and a cached cell must not miss them.
@@ -107,7 +99,6 @@ pub(crate) async fn time_ordered_partitions(
     let settle = second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro);
     let cacheable_before = now_micros() - settle;
     let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
-    let partitions = parts.iter().map(|part| part.range).collect();
     let hits = parts
         .iter()
         .filter(|part| matches!(part.source, RowsSource::Cached(_)))
@@ -116,12 +107,12 @@ pub(crate) async fn time_ordered_partitions(
         "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",
         parts.len()
     );
-    (partitions, Some(RowsCachePlan { key, parts }))
+    (parts, Some(key))
 }
 
 /// Cuts a time-ordered row query into partitions no longer than `step`, in read order; with a
 /// `grid` of cached cells and the cacheable end, it cuts on the row cache grid around them.
-fn row_partitions(
+pub(crate) fn row_partitions(
     window: (i64, i64),
     step: i64,
     order: OrderBy,
