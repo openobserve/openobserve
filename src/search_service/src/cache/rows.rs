@@ -40,7 +40,7 @@ const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
 pub struct RowsCacheKey {
     dir: String,
     is_descending: bool,
-    /// The first partition's fetch, which no later partition of the page exceeds.
+    /// The page size, which no later partition of the page exceeds.
     cell_rows: i64,
     /// An explicit SQL LIMIT, which a search returns whatever size it asks for; 0 when unset.
     sql_limit: i64,
@@ -58,8 +58,10 @@ impl RowsCacheKey {
         sql_limit: i64,
     ) -> Option<Self> {
         let query = &req.query;
-        // Startup turns the result cache off whenever the disk cache is off.
+        // Startup turns the result cache off whenever the disk cache is off. A later page skips
+        // `from` rows across partitions, so its partitions fetch more than a first-page cell holds.
         if !req.use_cache
+            || query.from != 0
             || !get_config().common.result_cache_enabled
             || query.track_total_hits
             || query.analyze_profile
@@ -76,7 +78,6 @@ impl RowsCacheKey {
             query.quick_mode,
             query.timezone,
             query.size,
-            query.from,
             req.regions,
             req.clusters,
             req.local_mode,
@@ -88,7 +89,7 @@ impl RowsCacheKey {
         Some(Self {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
-            cell_rows: query.size.saturating_add(query.from),
+            cell_rows: query.size,
             sql_limit,
         })
     }
@@ -349,15 +350,17 @@ mod tests {
     }
 
     #[test]
-    fn each_page_keys_its_own_cells_of_its_own_fetch() {
+    fn only_the_first_page_is_cached_and_keyed_by_its_size() {
         let key = |req: &Request| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
         let first = key(&page("SELECT * FROM t", 50, 0)).unwrap();
-        let second = key(&page("SELECT * FROM t", 50, 50)).unwrap();
 
-        assert_ne!(first, second);
         assert_eq!(first.cell_rows(), 50);
-        assert_eq!(second.cell_rows(), 100);
+        assert!(key(&page("SELECT * FROM t", 50, 50)).is_none());
         assert_ne!(key(&page("SELECT * FROM t", 100, 0)).unwrap(), first);
+        assert_eq!(
+            key(&page("SELECT * FROM t", -1, 0)).unwrap().cell_rows(),
+            -1
+        );
     }
 
     #[test]
