@@ -95,6 +95,7 @@ pub(crate) fn new_run(id: &str) -> NewRun {
         idempotency_key: id.into(),
         incident_id: None,
         version_n: None,
+        waits_for_analysis: false,
         now_us: 1,
     }
 }

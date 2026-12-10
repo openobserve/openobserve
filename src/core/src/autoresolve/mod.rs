@@ -16,6 +16,7 @@
 //! AutoResolve: the deployment and licence gate, starting a run, and the one function every run
 //! state change goes through.
 
+pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;
 pub mod corrections;
@@ -358,13 +359,14 @@ pub(crate) fn launch_row(
         idempotency_key,
         incident_id,
         version_n,
+        waits_for_analysis: false,
         now_us: now,
     })
 }
 
 /// A refused insert of a run on an incident: the incident's live run names the refusal, else
 /// the other unique keys refused it.
-async fn incident_refusal(
+pub(crate) async fn incident_refusal(
     db: &sea_orm::DatabaseConnection,
     org: &str,
     incident_id: &str,
@@ -698,7 +700,7 @@ fn removed_text(connections: &[AutoResolveConnectionRef]) -> String {
     )
 }
 
-async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
+pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     log::error!("[autoresolve] run {} could not start: {e}", run.id);
     let shown = match e {
         AutoResolveError::Db(_) => "The run could not start.".to_string(),

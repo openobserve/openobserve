@@ -28,8 +28,8 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::task::JoinHandle;
 
 use super::{
-    AutoResolveError, LiveTurns, TurnLauncher, after_transition, chosen_steps, mark_not_run,
-    transition_with,
+    AutoResolveError, LiveTurns, TurnLauncher, after_transition, analysis_wait, chosen_steps,
+    mark_not_run, transition_with,
     turn::{self, Phase},
 };
 
@@ -44,6 +44,8 @@ pub struct SweepCounts {
     pub failed: u64,
     pub outcome_unknown: u64,
     pub check_retried: u64,
+    /// Runs that waited for an incident's analysis and started without its end being seen.
+    pub started_after_analysis: u64,
 }
 
 impl SweepCounts {
@@ -80,7 +82,9 @@ struct Ending {
 pub async fn sweep(now_us: i64) -> SweepCounts {
     let db = infra::db::get_orm_client_rw().await;
     let region = crate::downtimes::notify::this_region();
-    sweep_with(db, Arc::new(LiveTurns), &region, now_us).await.0
+    let (mut counts, _) = sweep_with(db, Arc::new(LiveTurns), &region, now_us).await;
+    counts.started_after_analysis = analysis_wait::sweep(now_us).await;
+    counts
 }
 
 /// Each move is conditional on the state read under the row lock, so a second scheduler node
@@ -478,6 +482,7 @@ mod tests {
             failed: 2,
             outcome_unknown: 3,
             check_retried: 1,
+            started_after_analysis: 0,
         };
         assert_eq!(counts, want);
         for s in &seeds {

@@ -77,6 +77,8 @@ const WEBHOOK_HOSTS: [&str; 9] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
+    /// Recorded, with no turn yet: the run starts when its incident's analysis ends.
+    WaitingAnalysis,
     Investigating,
     WaitingApproval,
     Proceeding,
@@ -94,6 +96,7 @@ pub enum RunState {
 impl RunState {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::WaitingAnalysis => "waiting_analysis",
             Self::Investigating => "investigating",
             Self::WaitingApproval => "waiting_approval",
             Self::Proceeding => "proceeding",
@@ -111,6 +114,7 @@ impl RunState {
 
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
+            "waiting_analysis" => Self::WaitingAnalysis,
             "investigating" => Self::Investigating,
             "waiting_approval" => Self::WaitingApproval,
             "proceeding" => Self::Proceeding,
@@ -152,6 +156,7 @@ impl RunState {
     pub fn can_move_to(self, next: RunState) -> bool {
         use RunState::*;
         match self {
+            WaitingAnalysis => matches!(next, Investigating | Failed),
             Investigating => matches!(next, WaitingApproval | NoChange | Failed),
             WaitingApproval => matches!(next, Proceeding | Declined | Lapsed | Investigating),
             Proceeding => matches!(

@@ -333,6 +333,7 @@ mod m20261231_000011_unique_realtime_pipeline_source;
 mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000010_create_autoresolve_triggers;
 mod m20261231_000011_create_autoresolve_versions;
+mod m20261231_000012_extend_autoresolve_live_indexes;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -767,6 +768,12 @@ pub(crate) fn autoresolve_versions_migration_for_test()
     m20261231_000011_create_autoresolve_versions::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_live_indexes_migration_for_test()
+-> m20261231_000012_extend_autoresolve_live_indexes::Migration {
+    m20261231_000012_extend_autoresolve_live_indexes::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1137,6 +1144,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000012_create_alert_incident_links::Migration),
             Box::new(m20261231_000010_create_autoresolve_triggers::Migration),
             Box::new(m20261231_000011_create_autoresolve_versions::Migration),
+            Box::new(m20261231_000012_extend_autoresolve_live_indexes::Migration),
         ]
     }
 }
@@ -1322,6 +1330,7 @@ mod tests {
         (197, "m20261231_000012_create_alert_incident_links"),
         (195, "m20261231_000010_create_autoresolve_triggers"),
         (196, "m20261231_000011_create_autoresolve_versions"),
+        (197, "m20261231_000012_extend_autoresolve_live_indexes"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1603,6 +1612,10 @@ mod tests {
             (
                 "m20261231_000010_create_autoresolve_triggers",
                 "m20261231_000011_create_autoresolve_versions",
+            ),
+            (
+                "m20261228_000001_add_autoresolve_run_incident",
+                "m20261231_000012_extend_autoresolve_live_indexes",
             ),
             (
                 "m20261225_000013_create_paid_overage_attribution",
