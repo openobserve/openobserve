@@ -109,7 +109,7 @@ pub async fn query_status(Path(org_id): Path<String>) -> Response {
             "Query status is only available in the _meta organization",
         );
     }
-    match search_service::query_control::query_status().await {
+    match search_service::query_manager::query_status().await {
         Ok(res) => Json(res).into_response(),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
@@ -123,7 +123,7 @@ pub async fn cancel_in_cluster(
     if get_o2_config().super_cluster.enabled {
         o2_enterprise::enterprise::super_cluster::search::cancel_query(org_id, trace_id).await
     } else {
-        search_service::query_control::cancel_query(org_id, trace_id).await
+        search_service::query_manager::cancel_query(org_id, trace_id).await
     }
 }
 

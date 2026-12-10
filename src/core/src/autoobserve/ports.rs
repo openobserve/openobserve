@@ -530,8 +530,8 @@ impl Drop for CancelOnDrop {
             std::mem::take(&mut self.trace_id),
         );
         runtime.spawn(async move {
-            search_service::query_control::abort_trace_family(&org, &trace_id).await;
-            let cancel = search_service::query_control::cancel_query(&org, &trace_id);
+            search_service::query_manager::abort_trace_family(&org, &trace_id).await;
+            let cancel = search_service::query_manager::cancel_query(&org, &trace_id);
             match tokio::time::timeout(CANCEL_BUDGET, cancel).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => log::warn!("[autoobserve] trace_id {trace_id}: cancel failed: {e}"),

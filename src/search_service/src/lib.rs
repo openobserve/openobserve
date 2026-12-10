@@ -29,7 +29,7 @@ pub mod input;
 pub mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;
-pub mod query_control;
+pub mod query_manager;
 pub mod query_range;
 pub mod raw_streams;
 #[cfg(feature = "enterprise")]

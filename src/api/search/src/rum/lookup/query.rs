@@ -302,7 +302,7 @@ impl LookupContext {
             let org_id = self.org_id.clone();
             tokio::spawn(async move {
                 if let Err(e) =
-                    search_service::query_control::cancel_query(&org_id, &trace_id).await
+                    search_service::query_manager::cancel_query(&org_id, &trace_id).await
                 {
                     log::warn!(
                         "[trace_id {trace_id}] rum lookup could not cancel a timed-out query: {e}"

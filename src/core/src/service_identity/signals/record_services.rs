@@ -348,9 +348,9 @@ impl Drop for Pending<'_> {
         let (org_id, trace_id) = (self.org.to_string(), std::mem::take(&mut self.trace_id));
         tokio::spawn(async move {
             #[cfg(feature = "enterprise")]
-            let _ = crate::search::query_control::cancel_query(&org_id, &trace_id).await;
+            let _ = crate::search::query_manager::cancel_query(&org_id, &trace_id).await;
             #[cfg(not(feature = "enterprise"))]
-            crate::search::query_control::abort_trace_family(&org_id, &trace_id).await;
+            crate::search::query_manager::abort_trace_family(&org_id, &trace_id).await;
         });
     }
 }

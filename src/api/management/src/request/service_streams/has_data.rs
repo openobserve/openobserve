@@ -146,9 +146,9 @@ impl Probe for LiveProbe<'_> {
         let (org_id, trace_id) = (self.org_id.to_string(), trace_id.to_string());
         tokio::spawn(async move {
             #[cfg(feature = "enterprise")]
-            let _ = search_service::query_control::cancel_query(&org_id, &trace_id).await;
+            let _ = search_service::query_manager::cancel_query(&org_id, &trace_id).await;
             #[cfg(not(feature = "enterprise"))]
-            search_service::query_control::abort_trace_family(&org_id, &trace_id).await;
+            search_service::query_manager::abort_trace_family(&org_id, &trace_id).await;
         });
     }
 }

@@ -269,7 +269,7 @@ impl Search for Searcher {
         use crate as SearchService;
 
         let req = req.into_inner();
-        let res = SearchService::query_control::cancel_query(&req.org_id, &req.trace_id)
+        let res = SearchService::query_manager::cancel_query(&req.org_id, &req.trace_id)
             .await
             .map_err(|e| {
                 log::error!("failed to cancel query: {e}");
