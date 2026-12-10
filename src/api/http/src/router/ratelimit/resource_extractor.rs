@@ -16,13 +16,15 @@
 use std::sync::LazyLock;
 
 use axum::http::{HeaderMap, Method};
-use config::meta::ratelimit::{RatelimitRule, RatelimitRuleType, get_resource_from_params};
+use config::meta::ratelimit::{
+    FALLBACK_MODULE, RatelimitRule, RatelimitRuleType, fallback_operation, get_resource_from_params,
+};
 use futures_util::future::BoxFuture;
 use o2_ratelimit::{
     dataresource::{
         db::RATELIMIT_RULES_CACHE,
         default_rules::{
-            DEFAULT_GLOBAL_ORG_IDENTIFIER, DEFAULT_GLOBAL_USER_ID_IDENTIFIER,
+            ApiGroupOperation, DEFAULT_GLOBAL_ORG_IDENTIFIER, DEFAULT_GLOBAL_USER_ID_IDENTIFIER,
             DEFAULT_GLOBAL_USER_ROLE_IDENTIFIER, find_group_by_openapi,
         },
     },
@@ -40,6 +42,14 @@ use crate::{
 // Built once: the spec is static, and rebuilding it per request costs one regex per path.
 static OPENAPI_PATHS: LazyLock<Vec<(String, Regex, Vec<Method>)>> =
     LazyLock::new(openapi_path_table);
+
+/// How the spec knows a request that the skip list let through.
+#[derive(Debug)]
+enum SpecMatch {
+    /// A published operation, with its `x-o2-ratelimit` pair when it has one.
+    Published(Option<(String, ApiGroupOperation)>),
+    Unpublished,
+}
 
 fn extract_org_id(path: &str) -> String {
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -72,9 +82,14 @@ fn rule_extractor(
         None => local_path.strip_prefix("/").unwrap_or(&local_path),
     };
 
-    let (path, org_id) = (path.to_string(), extract_org_id(path));
+    let org_id = extract_org_id(path);
     let openapi_path = extract_openapi_path(&local_path, method);
+    let fallback = fallback_operation(method.as_str());
     Box::pin(async move {
+        let spec_match = spec_match(openapi_path).await;
+        let Some((api_group_name, api_group_operation)) = rule_key(spec_match, fallback) else {
+            return no_rule();
+        };
         let auth_str = extract_auth_str_from_headers(&headers).await;
         let user_email = get_user_email_from_auth_str(&auth_str)
             .await
@@ -85,49 +100,65 @@ fn rule_extractor(
             openobserve_core::users::get_user_roles(user_email.as_str(), Some(&org_id)).await
         };
         log::debug!("found user_roles: {:?}", user_roles);
-        let openapi_path = openapi_path.unwrap_or(path);
-        // find the group of the openapi_path
-        match find_group_by_openapi(&openapi_path).await {
-            Some(group) => {
-                let (api_group_name, api_group_operation) = group;
-                let default_resource = get_resource_from_params(
-                    DEFAULT_GLOBAL_ORG_IDENTIFIER,
-                    RatelimitRuleType::Exact.to_string().as_str(),
-                    DEFAULT_GLOBAL_USER_ROLE_IDENTIFIER,
-                    api_group_name.as_str(),
-                    api_group_operation.as_str(),
-                    DEFAULT_GLOBAL_USER_ROLE_IDENTIFIER,
-                );
-                let (default_rule, custom_rules) = find_default_and_custom_rules(
-                    &org_id,
-                    user_roles.clone(),
-                    api_group_name.as_str(),
-                    api_group_operation.as_str(),
-                    &user_email,
-                    default_resource.as_str(),
-                )
-                .await;
-                log::debug!(
-                    "org_id{org_id}, user_roles:{:?}, api_group_name:{}, api_group_operation:{}, user_email:{}, default_resource:{}, found default_rule: {:?}, custom_rules: {:?}",
-                    user_roles,
-                    api_group_name,
-                    api_group_operation.as_str(),
-                    user_email,
-                    default_resource,
-                    default_rule,
-                    custom_rules
-                );
-                // Select the final rule based on priority
-                select_final_rule_resource(default_rule, custom_rules, user_email.as_str())
-            }
-            None => (
-                ExtractorRule::DefaultOrgGlobal(None),
-                ExtractorRule::OrgLevel(None),
-                ExtractorRule::UserRole(None),
-                ExtractorRule::UserId(None),
-            ),
-        }
+        let default_resource = get_resource_from_params(
+            DEFAULT_GLOBAL_ORG_IDENTIFIER,
+            RatelimitRuleType::Exact.to_string().as_str(),
+            DEFAULT_GLOBAL_USER_ROLE_IDENTIFIER,
+            api_group_name.as_str(),
+            api_group_operation.as_str(),
+            DEFAULT_GLOBAL_USER_ROLE_IDENTIFIER,
+        );
+        let (default_rule, custom_rules) = find_default_and_custom_rules(
+            &org_id,
+            user_roles.clone(),
+            api_group_name.as_str(),
+            api_group_operation.as_str(),
+            &user_email,
+            default_resource.as_str(),
+        )
+        .await;
+        log::debug!(
+            "org_id{org_id}, user_roles:{:?}, api_group_name:{}, api_group_operation:{}, user_email:{}, default_resource:{}, found default_rule: {:?}, custom_rules: {:?}",
+            user_roles,
+            api_group_name,
+            api_group_operation.as_str(),
+            user_email,
+            default_resource,
+            default_rule,
+            custom_rules
+        );
+        // Select the final rule based on priority
+        select_final_rule_resource(default_rule, custom_rules, user_email.as_str())
     })
+}
+
+async fn spec_match(openapi_path: Option<String>) -> SpecMatch {
+    match openapi_path {
+        Some(openapi_path) => SpecMatch::Published(find_group_by_openapi(&openapi_path).await),
+        None => SpecMatch::Unpublished,
+    }
+}
+
+/// The (module, operation) a request counts against. A published operation never falls back,
+/// so one with no `x-o2-ratelimit`, or with no rule set for its pair, stays unlimited.
+fn rule_key(spec_match: SpecMatch, fallback: Option<&str>) -> Option<(String, String)> {
+    match spec_match {
+        SpecMatch::Published(group) => {
+            group.map(|(name, operation)| (name, operation.as_str().to_string()))
+        }
+        SpecMatch::Unpublished => {
+            fallback.map(|operation| (FALLBACK_MODULE.to_string(), operation.to_string()))
+        }
+    }
+}
+
+fn no_rule() -> ExtractorRuleResult {
+    (
+        ExtractorRule::DefaultOrgGlobal(None),
+        ExtractorRule::OrgLevel(None),
+        ExtractorRule::UserRole(None),
+        ExtractorRule::UserId(None),
+    )
 }
 
 // Commented out: This function uses actix-web types and is not currently used
@@ -642,6 +673,65 @@ mod tests {
         assert!(matches!(result.1, ExtractorRule::OrgLevel(None)));
         assert!(matches!(result.2, ExtractorRule::UserRole(Some(r)) if r.threshold == 75));
         assert!(matches!(result.3, ExtractorRule::UserId(None)));
+    }
+
+    #[test]
+    fn a_published_operation_keeps_its_own_pair_or_stays_unlimited() {
+        let own = SpecMatch::Published(Some(("Dashboards".to_string(), ApiGroupOperation::Get)));
+        assert_eq!(
+            rule_key(own, Some("get")),
+            Some(("Dashboards".to_string(), "get".to_string()))
+        );
+        assert_eq!(rule_key(SpecMatch::Published(None), Some("get")), None);
+    }
+
+    #[test]
+    fn an_unpublished_request_falls_back_by_method() {
+        assert_eq!(
+            rule_key(SpecMatch::Unpublished, Some("delete")),
+            Some((FALLBACK_MODULE.to_string(), "delete".to_string()))
+        );
+        assert_eq!(rule_key(SpecMatch::Unpublished, None), None);
+    }
+
+    /// The layer asks the skip list first; only requests it lets through reach `rule_key`.
+    async fn resolve(method: Method, path: &str) -> Option<Option<(String, String)>> {
+        if crate::router::ratelimit::skip_list::is_skipped(&method, path) {
+            return None;
+        }
+        let spec_match = spec_match(extract_openapi_path(path, &method)).await;
+        Some(rule_key(spec_match, fallback_operation(method.as_str())))
+    }
+
+    #[tokio::test]
+    async fn requests_resolve_skip_list_then_own_rule_then_fallback() {
+        let openapi_info = crate::handler::http::router::openapi::openapi_info().await;
+        o2_ratelimit::dataresource::default_rules::init_ratelimit_api_mapping(openapi_info).await;
+
+        let own_pair = find_group_by_openapi("/api/{org_id}/config:GET").await;
+        assert!(own_pair.is_some(), "GET config should carry its own pair");
+        assert_eq!(resolve(Method::GET, "/api/o1/config").await, None);
+        assert_eq!(resolve(Method::PUT, "/api/o1/ratelimit/update").await, None);
+
+        let dashboards = resolve(Method::GET, "/api/o1/dashboards").await;
+        let Some(Some((module, _))) = dashboards else {
+            panic!("dashboards should keep their own pair, got {dashboards:?}");
+        };
+        assert_ne!(module, FALLBACK_MODULE);
+
+        assert_eq!(
+            resolve(Method::POST, "/api/o1/prometheus/api/v1/write").await,
+            Some(None),
+            "a published operation without a pair must not fall back"
+        );
+        assert_eq!(
+            resolve(Method::GET, "/api/o1/advisor/summary").await,
+            Some(Some((FALLBACK_MODULE.to_string(), "get".to_string())))
+        );
+        assert_eq!(
+            resolve(Method::DELETE, "/api/o1/advisor/ignores/i1").await,
+            Some(Some((FALLBACK_MODULE.to_string(), "delete".to_string())))
+        );
     }
 
     /// The per-request lookup the cached table replaced, over a spec and patterns built once.

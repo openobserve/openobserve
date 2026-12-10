@@ -1,0 +1,310 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+use axum::http::Method;
+
+const ANY: &[&str] = &[];
+const SYNTHETICS_AGENT: &str = "synthetics agent protocol, polled on the agent schedule";
+const ES_HANDSHAKE: &str = "Elasticsearch wire-compatibility handshake of log shippers";
+const THIRD_PARTY: &str = "third-party callback that cannot back off";
+
+/// Routes under `/api` that are never rate limited. Every route outside `/api` is skipped too.
+pub const SKIP_ROUTES: &[SkipRoute] = &[
+    SkipRoute::new(
+        &["GET"],
+        "/api/{org_id}/config",
+        "o2-ai checks every user's token with it and caches a 429 as an invalid token",
+    ),
+    SkipRoute::new(
+        ANY,
+        "/api/v2/{org_id}/autoresolve/{*rest}",
+        "o2-ai writes run results back through it and does not retry a 429",
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/ai/memory/agent_edits",
+        "o2-ai drops an assistant memory write on a 429",
+    ),
+    SkipRoute::new(
+        ANY,
+        "/api/{org_id}/ratelimit/{*rest}",
+        "an admin must always reach the page that fixes a bad limit",
+    ),
+    SkipRoute::new(&["POST"], "/api/slack/events", THIRD_PARTY),
+    SkipRoute::new(&["POST"], "/api/slack/commands", THIRD_PARTY),
+    SkipRoute::new(&["POST"], "/api/slack/interactions", THIRD_PARTY),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/incidents/events",
+        "incident event ingest authenticated by an integration token",
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/incidents/events/{token}",
+        "incident event ingest authenticated by an integration token",
+    ),
+    SkipRoute::new(
+        &["GET", "POST"],
+        "/api/v2/{org_id}/oncall/ack",
+        "OnCall acknowledge link opened from a notification",
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/oncall/ack/voice/{token}",
+        THIRD_PARTY,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/workflows/hooks/{trigger_id}",
+        THIRD_PARTY,
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id}",
+        THIRD_PARTY,
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/v2/{org_id}/alerts/charts/render",
+        "signed chart image fetched by mail and chat clients",
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/billings/new_user_attribution",
+        "browser marketing beacon",
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/agent/register",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/agent/heartbeat",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/jobs/lease",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/jobs/ack",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/jobs/resolve",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/jobs/artifact-urls",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/synthetics/jobs/upload",
+        SYNTHETICS_AGENT,
+    ),
+    SkipRoute::new(&["GET", "HEAD"], "/api/{org_id}/", ES_HANDSHAKE),
+    SkipRoute::new(&["GET"], "/api/{org_id}/_license", ES_HANDSHAKE),
+    SkipRoute::new(&["GET"], "/api/{org_id}/_xpack", ES_HANDSHAKE),
+    SkipRoute::new(
+        &["GET", "HEAD"],
+        "/api/{org_id}/_ilm/policy/{name}",
+        ES_HANDSHAKE,
+    ),
+    SkipRoute::new(
+        &["GET", "HEAD", "POST"],
+        "/api/{org_id}/_index_template/{name}",
+        ES_HANDSHAKE,
+    ),
+    SkipRoute::new(
+        &["GET", "HEAD", "POST"],
+        "/api/{org_id}/_data_stream/{name}",
+        ES_HANDSHAKE,
+    ),
+    SkipRoute::new(
+        &["GET", "HEAD", "POST"],
+        "/api/{org_id}/_ingest/pipeline/{name}",
+        ES_HANDSHAKE,
+    ),
+    SkipRoute::new(
+        &["GET", "POST"],
+        "/api/{org_id}/v1/opamp",
+        "OpAMP agent protocol",
+    ),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1/profiles", "profile ingestion"),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/v1development/profiles",
+        "profile ingestion",
+    ),
+    SkipRoute::new(
+        ANY,
+        "/api/status_pages_public/{*rest}",
+        "anonymous public status page with its own per-IP limit",
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/public/ai_chats/{token}",
+        "anonymous shared-chat page with no org to key a limit on",
+    ),
+];
+
+/// A route the rate limiter never counts; empty `methods` means every method.
+pub struct SkipRoute {
+    pub methods: &'static [&'static str],
+    pub path: &'static str,
+    pub reason: &'static str,
+}
+
+impl SkipRoute {
+    const fn new(
+        methods: &'static [&'static str],
+        path: &'static str,
+        reason: &'static str,
+    ) -> Self {
+        Self {
+            methods,
+            path,
+            reason,
+        }
+    }
+
+    /// `{name}` matches one segment and a trailing `{*name}` one or more, as in axum.
+    pub fn matches(&self, method: &str, path: &str) -> bool {
+        (self.methods.is_empty() || self.methods.contains(&method))
+            && template_matches(self.path, path)
+    }
+}
+
+/// Whether the rate limiter must let `path`, as the router layer sees it, through uncounted.
+pub fn is_skipped(method: &Method, path: &str) -> bool {
+    let config = config::get_config();
+    let path = path
+        .strip_prefix(config.common.base_uri.as_str())
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(path);
+    // Outside `/api` the first segment is not an org, so every tenant would share one counter.
+    !path.starts_with("/api/")
+        || SKIP_ROUTES
+            .iter()
+            .any(|route| route.matches(method.as_str(), path))
+}
+
+fn template_matches(template: &str, path: &str) -> bool {
+    let mut segments = path.split('/');
+    for expected in template.split('/') {
+        if expected.starts_with("{*") {
+            return segments.next().is_some_and(|segment| !segment.is_empty());
+        }
+        let Some(segment) = segments.next() else {
+            return false;
+        };
+        let fits = if expected.starts_with('{') {
+            !segment.is_empty()
+        } else {
+            expected == segment
+        };
+        if !fits {
+            return false;
+        }
+    }
+    segments.next().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_outside_api_are_skipped() {
+        for path in [
+            "/config/token",
+            "/config/dex_login",
+            "/proxy/org1/https://example.com",
+            "/rum/v1/org1/logs",
+            "/datadog/org1/api/v2/series",
+            "/webhook/stripe",
+            "/.well-known/oauth-authorization-server",
+            "/api",
+        ] {
+            assert!(is_skipped(&Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn listed_routes_are_skipped_on_their_methods_only() {
+        for (method, path) in [
+            (Method::GET, "/api/org1/config"),
+            (Method::GET, "/api/v2/org1/autoresolve/runs"),
+            (
+                Method::POST,
+                "/api/v2/org1/autoresolve/runs/r1/steps/s1/result",
+            ),
+            (Method::DELETE, "/api/v2/org1/autoresolve/saved/a1"),
+            (Method::POST, "/api/v2/org1/ai/memory/agent_edits"),
+            (Method::GET, "/api/org1/ratelimit/module_list"),
+            (Method::PUT, "/api/org1/ratelimit/update"),
+            (Method::POST, "/api/slack/events"),
+            (Method::GET, "/api/v2/org1/oncall/ack"),
+            (Method::HEAD, "/api/org1/"),
+            (Method::POST, "/api/org1/_data_stream/logs"),
+            (Method::POST, "/api/org1/v1/opamp"),
+            (Method::POST, "/api/org1/v1development/profiles"),
+            (Method::GET, "/api/status_pages_public/s1/feed.xml"),
+            (Method::GET, "/api/public/ai_chats/t1"),
+        ] {
+            assert!(is_skipped(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn matching_is_by_segment_not_by_substring() {
+        for (method, path) in [
+            (Method::PUT, "/api/org1/config"),
+            (Method::GET, "/api/org1/config/extra"),
+            (Method::GET, "/api/org1/settings/config"),
+            (Method::GET, "/api/org1/autoresolve/runs"),
+            (Method::GET, "/api/v2/org1/autoresolve"),
+            (Method::GET, "/api/v2/org1/autoresolve/"),
+            (Method::GET, "/api/org1/ratelimit"),
+            (Method::GET, "/api/org1/dashboards/ratelimit/x"),
+            (Method::GET, "/api/v2/org1/ai/memory/agent_edits"),
+            (Method::POST, "/api/org1/slack/events"),
+            (Method::GET, "/api/org1"),
+            (Method::DELETE, "/api/org1/"),
+            (Method::GET, "/api//config"),
+            (Method::GET, "/api/org1/dashboards"),
+        ] {
+            assert!(!is_skipped(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn templates_match_whole_segments() {
+        assert!(template_matches("/api/{org}/x", "/api/o/x"));
+        assert!(!template_matches("/api/{org}/x", "/api//x"));
+        assert!(!template_matches("/api/{org}/x", "/api/o/x/y"));
+        assert!(!template_matches("/api/{org}/x/y", "/api/o/x"));
+        assert!(template_matches("/api/{org}/x/{*rest}", "/api/o/x/a/b"));
+        assert!(!template_matches("/api/{org}/x/{*rest}", "/api/o/x"));
+        assert!(template_matches("/api/{org}/", "/api/o/"));
+        assert!(!template_matches("/api/{org}/", "/api/o"));
+    }
+}
