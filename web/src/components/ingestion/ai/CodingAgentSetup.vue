@@ -38,7 +38,11 @@ import CodingAgentDataHealth from "./CodingAgentDataHealth.vue";
 import { downloadEnvFile } from "@/components/ingestion/setupCard/envFile";
 import { getPath } from "@/utils/zincutils";
 import { safeHttpUrl } from "@/components/ingestion/setupCard/subs";
-import type { CardSubstitutions, RichCardDetect } from "@/components/ingestion/setupCard/types";
+import type {
+  CardSubstitutions,
+  IngestTokenState,
+  RichCardDetect,
+} from "@/components/ingestion/setupCard/types";
 import { STREAM_NAME_RE, buildCodingAgentPrompt } from "./codingAgentPrompt";
 
 const props = defineProps<{
@@ -52,6 +56,8 @@ const props = defineProps<{
   docUrl?: string;
   /** The org forbids showing its ingestion passcode, so there is no .env to hand out. */
   passcodeForbidden: boolean;
+  /** Until the passcode is "ready", `subs.token` encodes an empty passcode and the .env would 401. */
+  tokenState: IngestTokenState;
 }>();
 
 const { t } = useI18nTyped();
@@ -146,11 +152,18 @@ const downloadEnv = () =>
           data-test="ai-coding-agent-passcode-forbidden"
           :content="t('ingestion.passcodeForbiddenMessage')"
         />
+        <OBanner
+          v-else-if="tokenState === 'unavailable'"
+          variant="warning"
+          data-test="ai-coding-agent-passcode-unavailable"
+          :content="t('ingestion.passcodeUnavailableMessage')"
+        />
         <template v-else>
           <p class="text-text-secondary text-compact mt-0 mb-2.5 leading-[1.45]">
             {{ t("ingestion.ai.codingAgent.envHelp") }}
           </p>
           <OButton
+            v-if="tokenState === 'ready'"
             variant="outline"
             size="sm"
             icon-left="download"

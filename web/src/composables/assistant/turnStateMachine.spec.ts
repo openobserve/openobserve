@@ -61,7 +61,6 @@ const meta = (over: Partial<TurnMeta> = {}): TurnMeta => ({
   firstByteAt: null,
   traceId: null,
   lastSeq: null,
-  usage: null,
   contextUsed: null,
   lastFrameAt: 0,
   ...over,

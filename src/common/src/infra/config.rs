@@ -58,7 +58,8 @@ pub static METRIC_CLUSTER_MAP: Lazy<Arc<RwAHashMap<String, Vec<String>>>> =
 pub static METRIC_CLUSTER_LEADER: Lazy<Arc<RwAHashMap<String, ClusterLeader>>> =
     Lazy::new(|| Arc::new(tokio::sync::RwLock::new(HashMap::new())));
 pub static STREAM_ALERTS: Lazy<RwAHashMap<String, Vec<String>>> = Lazy::new(Default::default);
-pub static ALERTS: Lazy<RwAHashMap<String, (Folder, Alert)>> = Lazy::new(Default::default);
+/// Each alert is shared, so the ingest path reads a stream's realtime alerts without copying them.
+pub static ALERTS: Lazy<RwAHashMap<String, (Folder, Arc<Alert>)>> = Lazy::new(Default::default);
 // Key for realtime alert triggers cache is org/alert_id
 pub static ALERTS_TEMPLATES: Lazy<RwHashMap<String, Template>> = Lazy::new(Default::default);
 // Parsed `ContentSpec` cache for content-kind templates, keyed the same as

@@ -44,6 +44,8 @@ pub struct Memory {
     pub queue: MemoryQueue,
     #[cfg(feature = "enterprise")]
     pub mcp: McpCache,
+    #[cfg(feature = "enterprise")]
+    pub telemetry_advisor: TelemetryAdvisorSample,
     pub allocation: Allocation,
 }
 
@@ -213,6 +215,17 @@ pub struct McpCache {
     pub client_metadata_ratio: u32,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct TelemetryAdvisorSample {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
+        default = 1,
+        help = "Share of the memory budget for Telemetry Advisor row samples being read on scheduler and querier nodes, while O2_TELEMETRY_ADVISOR_ENABLED is true: an integer 0-100; 0 turns sampling off on the node."
+    )]
+    pub ratio: u32,
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -256,6 +269,9 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
         switches: Switches {
             file_cache: memory.file_cache.enabled,
             memory_queue: cfg.common.queue_store == "memory",
+            // The switch is enterprise config, which this crate cannot depend on.
+            telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
+                .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -298,6 +314,8 @@ fn consumer_setting(
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -548,6 +566,8 @@ mod tests {
             (MemoryQueue, "1"),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, "1"),
+            #[cfg(feature = "enterprise")]
+            (TelemetryAdvisorSample, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {
