@@ -219,6 +219,18 @@ describe("backend form", () => {
     });
   });
 
+  it("trims pasted AWS keys and refuses keys that are only whitespace", () => {
+    const v = { ...backendDefaults(), name: "aws", region: "us-east-1" };
+    v.access_key_id = " AKIA1\n";
+    v.secret_access_key = "\tSECRET1 ";
+    expect(backendCreateBody(v).credential).toEqual({
+      access_key_id: "AKIA1",
+      secret_access_key: "SECRET1",
+    });
+    const schema = makeBackendSchema(t, { credentialState: () => "new" as never });
+    expect(schema.safeParse({ ...v, access_key_id: "  " }).success).toBe(false);
+  });
+
   it("requires config and, unless kept, every credential key", () => {
     const schema = (state: string, b?: SecretBackend) =>
       makeBackendSchema(t, { backend: b, credentialState: () => state as never });

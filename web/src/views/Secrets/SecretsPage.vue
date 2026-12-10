@@ -127,7 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, onDeactivated, reactive, ref, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -208,6 +208,16 @@ function openSecret(row: SecretItem | null) {
 function openBackend(row: SecretBackend | null) {
   Object.assign(backendDrawer, { mounted: true, open: true, item: row });
 }
+
+// The route is kept alive, so an open form would keep a typed secret and later save to another org.
+function discardForms() {
+  Object.assign(secretDrawer, { mounted: false, open: false, item: null });
+  Object.assign(backendDrawer, { mounted: false, open: false, item: null });
+  deletingSecret.value = null;
+  deletingBackend.value = null;
+}
+onDeactivated(discardForms);
+watch(orgId, discardForms);
 
 // Reopening on a new backend remounts the drawer, and the old one reports closed as it goes.
 function backendClosed() {

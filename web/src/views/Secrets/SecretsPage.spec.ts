@@ -50,6 +50,8 @@ const failure = (status: number, data: unknown = {}) => ({ response: { status, d
 const ok = <T>(data: T) => ({ data }) as never;
 
 let client = createTestQueryClient();
+// A page left mounted would react to a later test's org change after its DOM is gone.
+let mounted: VueWrapper[] = [];
 
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-test="${id}"]`);
 const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
@@ -67,6 +69,7 @@ async function render(
     global: { plugins: [i18n, store, withQueryClient(client)] },
     attachTo: document.body,
   });
+  mounted.push(wrapper);
   await flushPromises();
   return wrapper;
 }
@@ -80,6 +83,8 @@ async function openDrawer(wrapper: VueWrapper, row: ReturnType<typeof secretItem
 describe("SecretsPage", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => {
+    mounted.forEach((w) => w.unmount());
+    mounted = [];
     document.body.innerHTML = "";
   });
 
@@ -260,6 +265,20 @@ describe("SecretsPage", () => {
       drawer.valueState = "replacing";
       await flushPromises();
       expect(q("secret-drawer-value-input-visibility")).not.toBeNull();
+    });
+
+    it("drops an open form with its typed value when the org changes", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      drawer.form.setFieldValue("value", "xoxb-1234");
+      const org = store.state.selectedOrganization;
+      store.state.selectedOrganization = { ...org, identifier: "other_org" };
+      await flushPromises();
+      expect((wrapper.vm as any).$.setupState.secretDrawer.mounted).toBe(false);
+      store.state.selectedOrganization = org;
+      await flushPromises();
+      const reopened = await openDrawer(wrapper, null);
+      expect(reopened.form.state.values.value ?? "").toBe("");
     });
 
     it("shows the saved source as a disabled input on edit", async () => {

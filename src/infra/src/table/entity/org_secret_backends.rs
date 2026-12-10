@@ -31,9 +31,9 @@ pub struct Model {
     pub auth_mode: String,
     /// JSON object of non-secret provider settings, parsed in Rust.
     pub config: String,
-    /// Org-DEK ciphertext of a static credential; `''` otherwise.
+    /// Org-DEK ciphertext of a static credential; empty otherwise.
     pub ciphertext: Ciphertext,
-    /// Server-generated `sts:ExternalId` of a mapped AWS backend; `''` otherwise. Never edited.
+    /// Server-generated `sts:ExternalId` of a mapped AWS backend; empty otherwise. Never edited.
     pub external_id: String,
     pub created_by: String,
     pub updated_by: String,
