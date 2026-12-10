@@ -39,7 +39,6 @@ use config::{
     utils::time::now_micros,
 };
 use tokio::sync::mpsc;
-use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
 use self::{
@@ -119,11 +118,7 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
 
-        let plan = partition::plan_partitions(input)
-            .instrument(tracing::info_span!(
-                "src::service::search::stream_execution::get_partitions"
-            ))
-            .await?;
+        let plan = partition::plan_partitions(input).await?;
 
         let uncached = |range| RowsPartition {
             range,
