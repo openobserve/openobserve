@@ -14,13 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::{
-    meta::{
-        function::RESULT_ARRAY, search::SearchPartitionRequest, sql::OrderBy, stream::StreamType,
-    },
-    utils::{
-        base64,
-        sql::{is_explain_query, is_time_splittable},
-    },
+    meta::{sql::OrderBy, stream::StreamType},
+    utils::sql::{is_explain_query, is_time_splittable},
 };
 use infra::errors::Error;
 use proto::cluster_rpc;
@@ -30,7 +25,7 @@ use crate::{
         cacher::get_ts_col_order_by,
         result_utils::{is_ranked_by_non_timestamp, is_ts_order_field, normalize_ts_order_by},
     },
-    partition::aggregate::agg_cache_group_by_fields,
+    partition::{PartitionQuery, aggregate::agg_cache_group_by_fields},
     sql::Sql,
 };
 
@@ -42,9 +37,9 @@ pub struct PartitionSqlContext {
 }
 
 impl PartitionSqlContext {
-    pub async fn new(
+    pub(crate) async fn new(
         trace_id: &str,
-        req: &SearchPartitionRequest,
+        req: &PartitionQuery<'_>,
         org_id: &str,
         stream_type: StreamType,
     ) -> Result<Self, Error> {
@@ -53,7 +48,7 @@ impl PartitionSqlContext {
             end_time: req.end_time,
             sql: req.sql.to_string(),
             histogram_interval: req.histogram_interval,
-            timezone: req.timezone.clone(),
+            timezone: req.timezone.map(str::to_string),
             ..Default::default()
         };
         let sql = Sql::new(&query, org_id, stream_type, None).await?;
@@ -102,15 +97,10 @@ pub enum PartitionMode {
 
 /// Agg cache slices merge state; any other split concatenates final rows, which only
 /// time-ordered rows survive.
-fn splits_rows_by_time(req: &SearchPartitionRequest, sql: &Sql, ts_column: Option<&str>) -> bool {
-    let apply_over_hits = req.query_fn.as_ref().is_some_and(|v| {
-        !v.is_empty()
-            && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
-    });
+fn splits_rows_by_time(req: &PartitionQuery<'_>, sql: &Sql, ts_column: Option<&str>) -> bool {
     !sql.is_complex
-        && !is_explain_query(&req.sql)
-        && is_time_splittable(&req.sql).unwrap_or(false)
-        && !apply_over_hits
+        && !is_explain_query(req.sql)
+        && is_time_splittable(req.sql).unwrap_or(false)
         // A slice cannot be concatenated unless the leading ORDER BY is the time column.
         && ts_column.is_some_and(|ts| {
             !is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
@@ -158,19 +148,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let req = SearchPartitionRequest {
-            sql: sql.to_string(),
-            start_time: 1_700_000_000_000_000,
-            end_time: 1_700_086_400_000_000,
-            encoding: Default::default(),
-            regions: vec![],
-            clusters: vec![],
-            query_fn: None,
-            streaming_output,
-            histogram_interval: 0,
-            search_type: None,
-            timezone: timezone.map(str::to_string),
-            raw_streams: None,
+        let req = PartitionQuery {
+            timezone,
+            streaming_aggs: streaming_output,
+            ..PartitionQuery::window(sql, 1_700_000_000_000_000, 1_700_086_400_000_000)
         };
         PartitionSqlContext::new(
             "ranked_hist_test",

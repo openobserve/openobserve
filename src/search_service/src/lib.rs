@@ -44,7 +44,7 @@ use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
-    search::{Response, SearchPartitionRequest},
+    search::{Response, SearchEventType},
     stream::StreamType,
 };
 use infra::errors::Error;
@@ -56,8 +56,8 @@ pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
 use crate::{
     input::{SearchInput, SearchMode},
     partition::{
-        PartitionCache, plan_partitions, sql_context::PartitionSqlContext,
-        stream_files::collect_stream_files,
+        PartitionCache, PartitionPlan, PartitionQuery, plan_partitions,
+        sql_context::PartitionSqlContext, stream_files::collect_stream_files,
     },
     streaming::collect::{FailOn, collect_chunks, collect_multi},
 };
@@ -93,36 +93,50 @@ pub async fn search_multi(
     collect_multi(inputs, per_query_response, post_vrl, fail_on).await
 }
 
-/// The time windows a search of `req` runs in, newest first; `use_cache` lets the aggregation
-/// cache shape them.
-#[tracing::instrument(name = "service:search:time_partitions", skip(req))]
+/// The time windows `sql` is searched in over `window`, in read order.
+#[tracing::instrument(name = "service:search:time_partitions", skip(sql))]
 pub async fn time_partitions(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
     stream_type: StreamType,
-    req: &SearchPartitionRequest,
-    use_cache: bool,
+    sql: &str,
+    (start_time, end_time): (i64, i64),
+    search_type: Option<SearchEventType>,
 ) -> Result<Vec<[i64; 2]>, Error> {
-    let cache = if use_cache {
-        PartitionCache::Aggs
-    } else {
-        PartitionCache::Off
+    let query = PartitionQuery {
+        search_type,
+        ..PartitionQuery::window(sql, start_time, end_time)
     };
-    let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
-    Ok(resp.partitions)
+    let plan = plan_partitions(
+        trace_id,
+        org_id,
+        user_id,
+        stream_type,
+        &query,
+        PartitionCache::Off,
+    )
+    .await?;
+    Ok(match plan {
+        PartitionPlan::ByTime { parts, .. } => parts.into_iter().map(|part| part.range).collect(),
+        PartitionPlan::Aggregate { partitions, .. } => partitions,
+        PartitionPlan::Whole => vec![[start_time, end_time]],
+    })
 }
 
-/// The original bytes a search of `req` would scan, read from the file list without planning it.
-#[tracing::instrument(name = "service:search:estimate_scan_size", skip(req))]
+/// The original bytes a search of `sql` over `window` would scan, read from the file list without
+/// planning it.
+#[tracing::instrument(name = "service:search:estimate_scan_size", skip(sql))]
 pub async fn estimate_scan_size(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
     stream_type: StreamType,
-    req: &SearchPartitionRequest,
+    sql: &str,
+    (start_time, end_time): (i64, i64),
 ) -> Result<usize, Error> {
-    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
+    let query = PartitionQuery::window(sql, start_time, end_time);
+    let ctx = PartitionSqlContext::new(trace_id, &query, org_id, stream_type).await?;
     let files = collect_stream_files(trace_id, user_id, &ctx).await?;
     Ok(files.original_size as usize)
 }

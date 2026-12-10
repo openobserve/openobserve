@@ -149,9 +149,10 @@ mod tests {
     use std::collections::HashMap;
 
     use arrow_schema::{DataType, Field, Schema};
-    use config::meta::{search::SearchPartitionRequest, stream::StreamType};
+    use config::meta::stream::StreamType;
 
     use super::*;
+    use crate::partition::PartitionQuery;
 
     async fn files_for(stream: &str, sql: &str, settings: &str) -> StreamFiles {
         let schema = Schema::new_with_metadata(
@@ -171,19 +172,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let req = SearchPartitionRequest {
-            sql: sql.to_string(),
-            start_time: 1_700_000_000_000_000,
-            end_time: 1_700_086_400_000_000,
-            encoding: Default::default(),
-            regions: vec![],
-            clusters: vec![],
-            query_fn: None,
-            streaming_output: true,
-            histogram_interval: 0,
-            search_type: None,
-            timezone: None,
-            raw_streams: None,
+        let req = PartitionQuery {
+            streaming_aggs: true,
+            ..PartitionQuery::window(sql, 1_700_000_000_000_000, 1_700_086_400_000_000)
         };
         let ctx = PartitionSqlContext::new("range_test", &req, "range_test", StreamType::Logs)
             .await

@@ -19,7 +19,7 @@ use axum::response::Response;
 use config::{
     get_config,
     meta::{
-        search::{Request, SearchPartitionRequest, StreamResponses, TimeOffset},
+        search::{Request, StreamResponses, TimeOffset},
         stream::StreamType,
     },
     utils::json,
@@ -158,7 +158,6 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let use_cache = plan.options.use_cache;
     let range_error = plan.options.range_error.clone();
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
@@ -170,28 +169,14 @@ async fn run(
 
     let base_req = plan.request(&stream_name);
 
-    let partition_req = SearchPartitionRequest {
-        sql: build_partition_query(&stream_name),
-        start_time,
-        end_time,
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        query_fn: None,
-        streaming_output: false,
-        histogram_interval: 0,
-        search_type: Some(config::meta::search::SearchEventType::UI),
-        timezone: None,
-        raw_streams: None,
-    };
-
     let partitions = match SearchService::time_partitions(
         &trace_id,
         &org_id,
         Some(user_id.as_str()),
         stream_type,
-        &partition_req,
-        use_cache,
+        &build_partition_query(&stream_name),
+        (start_time, end_time),
+        Some(config::meta::search::SearchEventType::UI),
     )
     .await
     {

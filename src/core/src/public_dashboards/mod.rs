@@ -2359,26 +2359,14 @@ async fn publish_estimate(
             if ctx.family.is_cancelled() {
                 return;
             }
-            let req = search::SearchPartitionRequest {
-                sql: panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end),
-                start_time: ctx.start,
-                end_time: ctx.end,
-                encoding: Default::default(),
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: Some(search::SearchEventType::PublicDashboard),
-                timezone: None,
-                raw_streams: Some(search::RawStreams::default()),
-            };
+            let sql = panel_vars.substitute(tmpl, "sql", ctx.start, ctx.end);
             if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
                 Some(&ctx.identity),
                 q.fields.stream_type,
-                &req,
+                &sql,
+                (ctx.start, ctx.end),
             )
             .await
             {

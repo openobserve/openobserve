@@ -51,12 +51,6 @@ pub struct RowsPartition {
     pub source: RowsSource,
 }
 
-/// The row cache's cut of a time-ordered row query: its key and its partitions in read order.
-pub(crate) struct RowsCachePlan {
-    pub(crate) key: RowsCacheKey,
-    pub(crate) parts: Vec<RowsPartition>,
-}
-
 /// The partition length of a time-ordered row query, sized by its estimated scan seconds; a
 /// positive `max_query_range` (microseconds) caps it.
 pub fn time_step(
@@ -90,15 +84,14 @@ pub(crate) async fn time_ordered_partitions(
     planned: Option<&Request>,
     raw_streams: &RawStreams,
     step: i64,
-) -> (Vec<[i64; 2]>, Option<RowsCachePlan>) {
+) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {
     let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
         Some(planned) => rows_cache_lookup(ctx, planned, raw_streams, step).await,
         None => None,
     };
     let Some((key, cached)) = lookup else {
-        let parts = row_partitions(window, step, order, None);
-        return (parts.iter().map(|part| part.range).collect(), None);
+        return (row_partitions(window, step, order, None), None);
     };
 
     // Ingestion takes rows this far in the past, and a cached cell must not miss them.
@@ -106,7 +99,6 @@ pub(crate) async fn time_ordered_partitions(
     let settle = second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro);
     let cacheable_before = now_micros() - settle;
     let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
-    let partitions = parts.iter().map(|part| part.range).collect();
     let hits = parts
         .iter()
         .filter(|part| matches!(part.source, RowsSource::Cached(_)))
@@ -115,7 +107,7 @@ pub(crate) async fn time_ordered_partitions(
         "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",
         parts.len()
     );
-    (partitions, Some(RowsCachePlan { key, parts }))
+    (parts, Some(key))
 }
 
 /// The row cache key of a request and the cells it already holds in the window, or `None` when
