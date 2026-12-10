@@ -22,6 +22,7 @@ import {
   convertHostmapData,
   dropEmptyGroupLevels,
   fitHostmapLabel,
+  fitSiblingLabels,
   flattenHostmapTree,
   hostmapDrilldownSeries,
   hostmapEntityColumn,
@@ -537,16 +538,40 @@ describe("convertHostmapData", () => {
     expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 10 of at least 11 cells.");
   });
 
-  it("says at least when the server capped the rows at its default limit", () => {
+  it("says the rows stopped when the server capped them below the cell cap", () => {
     const fleet = Array.from({ length: 3000 }, (_, i) => sqlRow(`host${i}`, "", "", i));
     const result = convertHostmapData(sqlPanel({}, 0), [fleet], store(), undefined, undefined, [
       [{ is_partial: true, function_error: ["Warn: results are capped to meet default limit"] }],
     ]);
     expect(cellsOf(result)).toHaveLength(3000);
-    expect(result.extras.seriesLimit).toMatchObject({ shown: 3000, total: 3000 });
     expect(result.extras.seriesLimit.displayCapMessage).toBe(
-      "Showing 3,000 of at least 3,000 cells.",
+      "Results stopped at 3,000 rows; some hosts may be missing.",
     );
+  });
+
+  it("says the rows stopped, not a host count, when several rows reduce into each host", () => {
+    const samples = Array.from({ length: 11 }, (_, i) =>
+      sqlRow(`gpu${i % 3}`, "", "", i, { _timestamp: i }),
+    );
+    const result = convertHostmapData(
+      sqlPanel({}, 0),
+      [samples],
+      store({ max_dashboard_hostmap_cells: 10 }),
+    );
+    expect(cellsOf(result)).toHaveLength(3);
+    expect(result.extras.seriesLimit.displayCapMessage).toBe(
+      "Results stopped at 11 rows; some hosts may be missing.",
+    );
+  });
+
+  it("treats rows under a larger server default limit as complete", () => {
+    const fleet = Array.from({ length: 11 }, (_, i) => sqlRow(`gpu${i}`, "", "", i));
+    const result = convertHostmapData(
+      sqlPanel({}, 0),
+      [fleet],
+      store({ max_dashboard_hostmap_cells: 10, query_default_limit: 20 }),
+    );
+    expect(result.extras.seriesLimit.displayCapMessage).toBe("Showing 10 of 11 cells.");
   });
 
   it("keeps a PromQL map that loaded every series free of the at least notice", () => {
@@ -906,6 +931,50 @@ describe("hostmap sibling labels and unmapped text", () => {
     expect(titles[0]).toMatch(/^….*137…$/);
     const tooltip = result.options.tooltip.formatter({ seriesIndex: 1, dataIndex: 0 });
     expect(tooltip).toContain(nodes[0]);
+  });
+
+  const mixed = [
+    "aks-nodepool1-12345678-vmss00004p9qh",
+    "gke-pool-a-c4fm",
+    ...nodes,
+    "ip-10-1-103-11.us-east-2.compute.internal",
+  ];
+  const ipNodes = mixed.filter((name) => name.startsWith("ip-"));
+
+  it.each([46, 60, 80, 100, 116])(
+    "tells mixed-pool siblings apart at a %ipx label width",
+    (width) => {
+      const fits = fitSiblingLabels(mixed, width);
+      const ipLabels = ipNodes.map((name) => fits.get(name)?.text);
+      expect(new Set(ipLabels).size).toBe(ipNodes.length);
+      // A label that collided with nothing keeps its plain fit.
+      expect(fits.get("gke-pool-a-c4fm")).toEqual(fitHostmapLabel("gke-pool-a-c4fm", width));
+    },
+  );
+
+  it("titles mixed-pool node frames apart at 70 to 140px headers", () => {
+    const rows = mixed.map((node) => sqlRow(`${node}-pod`, node, "", 1));
+    const result = convertHostmapData(sqlPanel({}, 1), [rows], store());
+    const render = result.options.series[1].renderItem;
+    [140, 280, 420, 700].forEach((panelWidth) => {
+      const frames = mixed.map((_, dataIndex) => render({ dataIndex }, api(panelWidth, 400)));
+      const ipTitles = frames
+        .map((frame) => frame.children[2].style.text)
+        .filter((_: string, index: number) => mixed[index].startsWith("ip-"));
+      expect(new Set(ipTitles).size).toBe(ipNodes.length);
+    });
+  });
+
+  it("tells mixed-pool cell names apart within one group", () => {
+    const rows = mixed.map((node) => sqlRow(node, "", "", 1));
+    const result = convertHostmapData(sqlPanel({ hostmap_cell_label: "name" }, 0), [rows], store());
+    const render = result.options.series[0].renderItem;
+    const labels = mixed.map(
+      (_, dataIndex) => render({ dataIndex }, api(400, 120)).children?.[1].style.text,
+    );
+    const ipLabels = labels.filter((_, index) => mixed[index].startsWith("ip-"));
+    expect(ipLabels.every((label) => typeof label === "string")).toBe(true);
+    expect(new Set(ipLabels).size).toBe(ipNodes.length);
   });
 
   it("lists unmapped text apart from no data, drawn solid, with a notice counting it", () => {

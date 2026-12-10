@@ -66,7 +66,7 @@ vi.mock("@/composables/dashboard/usePanelFields", () => ({
     addXAxisItem: (...args: any[]) => addXAxisItemMock(...args),
     addYAxisItem: vi.fn(),
     addZAxisItem: vi.fn(),
-    addBreakDownAxisItem: (...args: any[]) => addBreakDownAxisItemMock(...args),
+    addBreakDownAxisItem: (...args: unknown[]) => addBreakDownAxisItemMock(...args),
     addLatitude: vi.fn(),
     addLongitude: vi.fn(),
     addWeight: vi.fn(),
@@ -341,7 +341,13 @@ describe("useDashboardPanel", () => {
   });
 
   describe("typing a custom host map query", () => {
-    const typeQuery = async (key: string, query: string, x: any[] = [], breakdown: any[] = []) => {
+    type AxisRow = { alias: string; column: string };
+    const typeQuery = async (
+      key: string,
+      query: string,
+      x: AxisRow[] = [],
+      breakdown: AxisRow[] = [],
+    ) => {
       const panel = useDashboardPanelData(`dashboard-panel-test-hostmap-${key}`);
       const data = panel.dashboardPanelData;
       addXAxisItemMock.mockImplementation(({ name }) =>
@@ -375,6 +381,15 @@ describe("useDashboardPanel", () => {
       );
       expect(names(addXAxisItemMock)).toEqual(["x_axis_1"]);
       expect(names(addBreakDownAxisItemMock)).toEqual(["breakdown_1", "breakdown_2"]);
+    });
+
+    it("never makes a time bucket or the timestamp the Entity", async () => {
+      await typeQuery(
+        "time",
+        'SELECT histogram(_ts) AS x_axis_1, _ts, host, rack, max(cpu) AS v FROM "s" GROUP BY x_axis_1, _ts, host, rack',
+      );
+      expect(names(addXAxisItemMock)).toEqual(["host"]);
+      expect(names(addBreakDownAxisItemMock)).toEqual(["rack"]);
     });
 
     it("leaves an Entity the user already picked", async () => {

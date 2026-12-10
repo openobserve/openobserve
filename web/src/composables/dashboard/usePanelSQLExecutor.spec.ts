@@ -1097,6 +1097,16 @@ describe("usePanelSQLExecutor", () => {
       expect(sizes).toEqual([8001]);
     });
 
+    it("never asks for fewer rows than the server's default limit", async () => {
+      const sizes = await sizesFor("hostmap", [query("SELECT host FROM logs")], {
+        query_default_limit: 10000,
+      });
+      expect(sizes).toEqual([10000]);
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs")], { query_default_limit: 1000 }),
+      ).toEqual([5001]);
+    });
+
     it("applies on the time-shift and multi-query paths", async () => {
       expect(
         await sizesFor("hostmap", [query("SELECT host FROM logs", [{ offSet: "1d" }])]),

@@ -21,6 +21,7 @@ import {
   addLabelGroupToSQlQuery,
   extractFields,
   extractGroupByAliases,
+  isTimeField,
   parseWhereClauseToFilterChecked,
 } from "./sqlUtils";
 
@@ -195,5 +196,20 @@ describe("extractGroupByAliases with the real SQL parser", () => {
     ['SELECT max(value) AS v FROM "s" GROUP BY unselected', []],
   ])("%s -> %j", async (sql, aliases) => {
     expect(await groupByAliases(sql)).toEqual(aliases);
+  });
+});
+
+describe("isTimeField with the real SQL parser", () => {
+  it.each([
+    ["histogram(_timestamp) AS t", true],
+    ["date_bin(interval '1 minute', _timestamp) AS t", true],
+    ["date_trunc('hour', _timestamp) AS t", true],
+    ["_timestamp", true],
+    ["host", false],
+    ["lower(host) AS h", false],
+  ])("%s -> %s", async (column, isTime) => {
+    const { default: Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    const ast = new Parser.Parser().astify(`SELECT ${column} FROM "s"`);
+    expect(isTimeField(extractFields(ast, "_timestamp")[0], "_timestamp")).toBe(isTime);
   });
 });

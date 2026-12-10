@@ -390,6 +390,7 @@ import { usePanelLivePreview } from "@/composables/dashboard/usePanelLivePreview
 import { useAutoRunToggle } from "@/composables/dashboard/useAutoRunToggle";
 import {
   keepLoadedPanelChoices,
+  panelAxisLabels,
   validateConditions,
   builderQueryRejection,
   validateJoinFields,
@@ -2280,18 +2281,10 @@ export default defineComponent({
       const panel = dashboardPanelData.data;
       // An alert list reads the alerts API, so its empty builder query is not a missing query.
       if (panel.type === "alert-list") return errors;
+      const labels = panelAxisLabels(t, panel.type);
       panel.queries.forEach((query: any, index: number) => {
         if (query?.customQuery) return;
-        validateSQLPanelFields(
-          t,
-          panel,
-          index,
-          t("panel.xAxisShort"),
-          t("panel.yAxisShort"),
-          errors,
-          true,
-          "dashboard",
-        );
+        validateSQLPanelFields(t, panel, index, labels.x, labels.y, errors, true, "dashboard");
         if (panel.queryType !== "promql") validateJoinFields(t, query?.joins, errors);
         // A query the builder left empty on purpose says why, not that it is empty.
         const rejection = builderQueryRejection(t, dashboardPanelData, query);

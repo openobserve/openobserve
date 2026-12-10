@@ -74,6 +74,8 @@ const TITLE_FONT_SIZES = [11, 10, 9];
 const CELL_FONT_SIZES = [11, 10, 9, 8];
 const SWATCH = 8;
 const SCROLLBAR_ROOM = 16;
+// Caps the per-width label memo, which a panel being resized keeps adding to.
+const SIBLING_FIT_MEMO = 64;
 const SWATCH_GAP = 4;
 // Room for a group's swatch and the first few characters of its name.
 const MIN_FRAME_WIDTH = FRAME_PAD * 2 + 2 + SWATCH + SWATCH_GAP + 40;
@@ -400,6 +402,39 @@ export const fitHostmapLabel = (
     return { text: `…${core.slice(core.length - room)}${trail}`, fontSize };
   }
   return { text: middleTruncate(text, max), fontSize };
+};
+
+export type HostmapLabelFit = ReturnType<typeof fitHostmapLabel>;
+
+/** Fits every sibling name at one width; names whose labels collide are refitted on the affixes only they share, until none changes. */
+export const fitSiblingLabels = (
+  names: string[],
+  width: number,
+  sizes: number[] = TITLE_FONT_SIZES,
+): Map<string, HostmapLabelFit> => {
+  const fits = new Map<string, HostmapLabelFit>();
+  const settle = (group: string[], affixes: HostmapAffixes) => {
+    const byText = new Map<string, { name: string; fit: HostmapLabelFit }[]>();
+    group.forEach((name) => {
+      const fit = fitHostmapLabel(name, width, sizes, affixes);
+      const members = byText.get(fit.text);
+      if (members) members.push({ name, fit });
+      else byText.set(fit.text, [{ name, fit }]);
+    });
+    byText.forEach((members) => {
+      const subset = members.map((member) => member.name);
+      const next = members.length > 1 ? sharedAffixes(subset) : affixes;
+      // The whole group yields its own affixes again, so only a strict subset recurses and this ends.
+      if (next.prefix !== affixes.prefix || next.suffix !== affixes.suffix) {
+        settle(subset, next);
+        return;
+      }
+      members.forEach((member) => fits.set(member.name, member.fit));
+    });
+  };
+  const distinct = [...new Set(names)];
+  settle(distinct, sharedAffixes(distinct));
+  return fits;
 };
 
 /** Counts the cells that share a name inside one group, so a tooltip can say so. */
@@ -883,13 +918,24 @@ export const hostmapEntityColumn = (panelSchema: any): string | undefined => {
   return x ? hostmapFieldColumn(x) : undefined;
 };
 
-/** The most cells a host map draws; SQL panels also request this many rows plus one to tell a cut. */
-export const hostmapCellCap = (zoConfig: any): number =>
+type HostmapLimitConfig = {
+  max_dashboard_hostmap_cells?: unknown;
+  query_default_limit?: unknown;
+} | null;
+
+/** The most cells a host map draws. */
+export const hostmapCellCap = (zoConfig?: HostmapLimitConfig): number =>
   Math.max(1, Number(zoConfig?.max_dashboard_hostmap_cells) || HOSTMAP_MAX_CELLS);
 
-const capNotice = (shown: number, total: number, sourceCapped: boolean) => {
+/** Rows a SQL host map asks for: one past the cell cap to tell a cut, never fewer than the server's default. */
+export const hostmapRowLimit = (zoConfig?: HostmapLimitConfig): number =>
+  Math.max(hostmapCellCap(zoConfig) + 1, Number(zoConfig?.query_default_limit) || 0);
+
+const capNotice = (shown: number, total: number, cutRows: number) => {
   const counts = { shown: addCommasToNumber(shown), total: addCommasToNumber(total) };
-  if (sourceCapped) return gt("dashboard.utils.hostmapCellCapAtLeast", counts);
+  // Cut rows prove more hosts only once the hosts received already pass the cap.
+  if (cutRows && total > shown) return gt("dashboard.utils.hostmapCellCapAtLeast", counts);
+  if (cutRows) return gt("dashboard.utils.hostmapRowsCut", { rows: addCommasToNumber(cutRows) });
   return total > shown ? gt("dashboard.utils.hostmapCellCap", counts) : "";
 };
 
@@ -900,7 +946,7 @@ export const convertHostmapData = (
   store: any,
   metadata?: any,
   chartPanelRef?: any,
-  resultMetaData?: any,
+  resultMetaData?: unknown,
 ) => {
   if (!Array.isArray(data) || !panelSchema) return { options: null };
   const config = panelSchema.config ?? {};
@@ -930,10 +976,27 @@ export const convertHostmapData = (
   const cells = flattenHostmapTree(tree);
   const leavesOf = (node: HostmapGroup): HostmapGroup[] =>
     node.children.length ? node.children.flatMap(leavesOf) : [node];
-  const cellAffixes = leavesOf(tree).flatMap((leaf) => {
-    const affixes = sharedAffixes(leaf.cells.map((cell) => cell.name));
-    return leaf.cells.map(() => affixes);
+  const cellSiblings = leavesOf(tree).flatMap((leaf, index) => {
+    const siblings = { key: `cells:${index}`, names: leaf.cells.map((cell) => cell.name) };
+    return leaf.cells.map(() => siblings);
   });
+  // A label depends on its siblings' labels, so each sibling set is fitted once per width.
+  const siblingFits = new Map<string, Map<string, HostmapLabelFit>>();
+  const fitAmongSiblings = (
+    name: string,
+    siblings: { key: string; names: string[] },
+    width: number,
+    sizes: number[],
+  ) => {
+    const key = JSON.stringify([siblings.key, width, sizes]);
+    let fits = siblingFits.get(key);
+    if (!fits) {
+      if (siblingFits.size > SIBLING_FIT_MEMO) siblingFits.clear();
+      fits = fitSiblingLabels(siblings.names, width, sizes);
+      siblingFits.set(key, fits);
+    }
+    return fits.get(name) ?? fitHostmapLabel(name, width, sizes);
+  };
 
   const shape: HostmapShape = config.hostmap_cell_shape === "hexagon" ? "hexagon" : "square";
   const cellLabel: HostmapCellLabel = ["name", "value"].includes(config.hostmap_cell_label)
@@ -1058,12 +1121,11 @@ export const convertHostmapData = (
             emphasis,
           };
     if (cellLabel === "none" || inner < MIN_LABEL_CELL) return cellShape;
-    const label = fitHostmapLabel(
-      cellLabel === "name" ? item.name : item.text,
-      inner - 4,
-      CELL_FONT_SIZES.filter((size) => size <= inner / 2),
-      cellLabel === "name" ? cellAffixes[params.dataIndex] : undefined,
-    );
+    const labelSizes = CELL_FONT_SIZES.filter((size) => size <= inner / 2);
+    const label =
+      cellLabel === "name"
+        ? fitAmongSiblings(item.name, cellSiblings[params.dataIndex], inner - 4, labelSizes)
+        : fitHostmapLabel(item.text, inner - 4, labelSizes);
     return {
       type: "group",
       children: [
@@ -1090,16 +1152,17 @@ export const convertHostmapData = (
     worst === null ? null : colors.styleOf(worst, undefined, "").fill;
   const groupName = (group: string) =>
     group === "" ? gt("dashboard.utils.hostmapNoGroup") : group;
-  const frameAffixes = new Map<string, HostmapAffixes>();
-  const collectAffixes = (node: HostmapGroup) => {
+  const frameSiblings = new Map<string, { key: string; names: string[] }>();
+  const collectSiblings = (node: HostmapGroup) => {
     if (!node.children.length) return;
-    frameAffixes.set(
-      JSON.stringify(node.path),
-      sharedAffixes(node.children.map((child) => groupName(child.name))),
-    );
-    node.children.forEach(collectAffixes);
+    const key = JSON.stringify(node.path);
+    frameSiblings.set(key, {
+      key: `frames:${key}`,
+      names: node.children.map((child) => groupName(child.name)),
+    });
+    node.children.forEach(collectSiblings);
   };
-  collectAffixes(tree);
+  collectSiblings(tree);
   const renderFrame = (params: any, api: any) => {
     const frame = layoutFor(api.getWidth(), api.getHeight()).frames[params.dataIndex];
     if (!frame) return null;
@@ -1109,12 +1172,11 @@ export const convertHostmapData = (
     const swatch = swatchOf(frame.worst);
     const top = fy + FRAME_PAD + TITLE_HEIGHT / 2;
     const textLeft = fx + FRAME_PAD + 2 + SWATCH + SWATCH_GAP;
-    const title = fitHostmapLabel(
-      groupName(frame.title),
-      Math.max(0, fx + frame.width - FRAME_PAD - 2 - textLeft),
-      TITLE_FONT_SIZES,
-      frameAffixes.get(JSON.stringify(frame.path.slice(0, -1))),
-    );
+    const titleWidth = Math.max(0, fx + frame.width - FRAME_PAD - 2 - textLeft);
+    const siblings = frameSiblings.get(JSON.stringify(frame.path.slice(0, -1)));
+    const title = siblings
+      ? fitAmongSiblings(groupName(frame.title), siblings, titleWidth, TITLE_FONT_SIZES)
+      : fitHostmapLabel(groupName(frame.title), titleWidth);
     return {
       type: "group",
       children: [
@@ -1379,12 +1441,20 @@ export const convertHostmapData = (
       : entities.length;
   const total = Math.max(seriesTotal, entities.length);
   const shown = cells.length;
-  // The extra row the request asks for, or the server's own row limit, means more entities exist than arrived.
-  const sourceCapped =
-    !isPromQL &&
-    (data.some((rows: unknown) => Array.isArray(rows) && rows.length === cap + 1) ||
-      summarizePanelDiagnostics({ resultMetaData }).rowsCapped);
-  const notice = capNotice(shown, total, sourceCapped);
+  const rowLimit = hostmapRowLimit(store?.state?.zoConfig);
+  const diagnostics = isPromQL ? null : summarizePanelDiagnostics({ resultMetaData });
+  // A query that filled its row request exactly, or that the server capped, may have left hosts out.
+  const cutRows = isPromQL
+    ? 0
+    : data.reduce(
+        (most: number, rows: unknown, index: number) =>
+          Array.isArray(rows) &&
+          (rows.length === rowLimit || diagnostics?.queries[index]?.rowsCapped)
+            ? Math.max(most, rows.length)
+            : most,
+        0,
+      );
+  const notice = capNotice(shown, total, cutRows);
   return {
     options,
     extras: {

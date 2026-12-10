@@ -21,7 +21,7 @@ import logsUtils from "@/composables/useLogs/logsUtils";
 import { detectChunkingDirection, mergeHitsChunk } from "@/utils/dashboard/chunkingDirection";
 import { ExportCancelledError } from "@/utils/dashboard/tableExport";
 import { summarizeQueryDiagnostics } from "@/utils/dashboard/panelDiagnostics";
-import { hostmapCellCap } from "@/utils/dashboard/convertHostmapData";
+import { hostmapRowLimit } from "@/utils/dashboard/convertHostmapData";
 import { createActivityTimer } from "@/utils/activityTimer";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 
@@ -164,9 +164,9 @@ export const usePanelSQLExecutor = (ctx: {
     return null;
   };
 
-  // A host map draws up to its cell cap, past the server's default row limit; one more row tells a cut.
+  // A host map draws up to its cell cap, which can pass the server's default row limit.
   const panelRowLimit = () =>
-    panelSchema.value?.type === "hostmap" ? hostmapCellCap(store?.state?.zoConfig) + 1 : -1;
+    panelSchema.value?.type === "hostmap" ? hostmapRowLimit(store?.state?.zoConfig) : -1;
 
   const getHistogramSearchRequest = async (
     query: string,

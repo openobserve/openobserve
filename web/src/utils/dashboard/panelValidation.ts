@@ -391,6 +391,14 @@ const validateFunction = (t: TranslateFn, funcConfig: any, fieldPath: string, er
   });
 };
 
+/** The axis names a chart type's field errors use, so they match the slots the editor shows. */
+export const panelAxisLabels = (t: TranslateFn, chartType?: string): { x: string; y: string } => {
+  if (chartType === "table") return { x: t("panel.firstColumn"), y: t("panel.otherColumn") };
+  if (chartType === "h-bar") return { x: t("panel.yAxisShort"), y: t("panel.xAxisShort") };
+  if (chartType === "hostmap") return { x: t("panel.hostmapEntity"), y: t("panel.hostmapValue") };
+  return { x: t("panel.xAxisShort"), y: t("panel.yAxisShort") };
+};
+
 const validateHostmapFieldCounts = (
   t: TranslateFn,
   fields: { x?: unknown[]; y?: unknown[]; breakdown?: unknown[] },
@@ -1610,23 +1618,7 @@ export const validatePanel = (
     }
   } else {
     // Calculate the x and y axis labels based on chart type
-    const currentXLabel =
-      panelData?.data?.type === "table"
-        ? t("panel.firstColumn")
-        : panelData?.data?.type === "h-bar"
-          ? t("panel.yAxisShort")
-          : panelData?.data?.type === "hostmap"
-            ? t("panel.hostmapEntity")
-            : t("panel.xAxisShort");
-
-    const currentYLabel =
-      panelData?.data?.type === "table"
-        ? t("panel.otherColumn")
-        : panelData?.data?.type === "h-bar"
-          ? t("panel.xAxisShort")
-          : panelData?.data?.type === "hostmap"
-            ? t("panel.hostmapValue")
-            : t("panel.yAxisShort");
+    const { x: currentXLabel, y: currentYLabel } = panelAxisLabels(t, panelData?.data?.type);
 
     // Validate panel fields based on chart type for all queries
     const queries = panelData?.data?.queries ?? [];

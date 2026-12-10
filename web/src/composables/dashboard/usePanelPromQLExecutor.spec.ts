@@ -486,7 +486,7 @@ describe("the host map sample cap", () => {
     Object.assign(panelSchema.value, { type: "hostmap" });
     panelSchema.value.queries[0].config = config;
     const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
-    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    const { executePromQL } = usePanelPromQLExecutor(ctx);
     await executePromQL(1_700_000_000_000_000, 1_700_000_000_000_000 + rangeUs, null);
     return fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step;
   };
@@ -556,6 +556,20 @@ describe("streaming PromQL errors reach the user as sentences", () => {
     });
     expect(detail.message).toBe(cause);
     expect(detail.code).toBe(500);
+  });
+
+  it("keeps a specific message over error_detail", async () => {
+    const detail = await errorFrom({
+      content: { message: ENVELOPE, error_detail: "grpc load task timeout" },
+    });
+    expect(detail.message).toBe("Search query timed out");
+  });
+
+  it("unwraps an ErrorCode envelope inside error_detail", async () => {
+    const detail = await errorFrom({
+      content: { code: 500, message: "Server Internal Error", error_detail: ENVELOPE },
+    });
+    expect(detail.message).toBe("Search query timed out");
   });
 
   it("truncates a long error_detail", async () => {

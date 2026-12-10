@@ -22,8 +22,8 @@ import { promqlSeriesCap } from "@/utils/dashboard/convertStateTimelineData";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
 import { HOSTMAP_MAX_POINTS } from "@/utils/dashboard/convertHostmapData";
-import { parseSearchError } from "@/utils/query/searchError";
-import { gt } from "@/types/i18n";
+import { parseSearchError, unwrapErrorCode, type SearchError } from "@/utils/query/searchError";
+import { gt, raw, type I18nText } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
 import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
@@ -51,16 +51,28 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
 
 const MAX_ERROR_DETAIL_LENGTH = 300;
 
-// `error_detail` carries the actual cause (e.g. the response size limit) behind a generic "Server Internal Error".
-export const promqlErrorMessage = <T>(err: unknown, fallback: T): string | T => {
+const GENERIC_SERVER_ERROR = /^(server internal error|internal server error)\.?$/i;
+
+// A generic "Server Internal Error" hides the cause (e.g. the response size limit), which `error_detail` carries.
+export const promqlErrorMessage = (
+  err: unknown,
+  parsed: SearchError,
+  fallback: I18nText,
+): I18nText => {
+  if (parsed.message !== fallback && !GENERIC_SERVER_ERROR.test(parsed.message.trim())) {
+    return parsed.message;
+  }
   type ErrorBody = { error_detail?: unknown };
   const error = err as { content?: ErrorBody; response?: { data?: ErrorBody } } | null;
   const body = error?.content ?? error?.response?.data ?? (error as ErrorBody | null);
-  const detail = typeof body?.error_detail === "string" ? body.error_detail.trim() : "";
-  if (!detail) return fallback;
-  return detail.length > MAX_ERROR_DETAIL_LENGTH
-    ? `${detail.slice(0, MAX_ERROR_DETAIL_LENGTH)} ...`
-    : detail;
+  const text = typeof body?.error_detail === "string" ? body.error_detail.trim() : "";
+  const detail = unwrapErrorCode(text)?.message || text;
+  if (!detail) return parsed.message;
+  return raw(
+    detail.length > MAX_ERROR_DETAIL_LENGTH
+      ? `${detail.slice(0, MAX_ERROR_DETAIL_LENGTH)} ...`
+      : detail,
+  );
 };
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
@@ -424,10 +436,11 @@ export const usePanelPromQLExecutor = (ctx: {
                 // parseSearchError unwraps the backend's internal error envelope
                 // ("Error during planning: ErrorCode# {...}") into a readable
                 // sentence; the raw `content.message` would show the envelope.
-                const parsed = parseSearchError(err, gt("search.unknownError"));
+                const fallback = gt("search.unknownError");
+                const parsed = parseSearchError(err, fallback);
 
                 state.errorDetail = {
-                  message: promqlErrorMessage(err, parsed.message),
+                  message: promqlErrorMessage(err, parsed, fallback),
                   code: parsed.code ?? "",
                 };
 

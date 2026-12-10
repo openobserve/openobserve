@@ -426,6 +426,20 @@ interface SelectedField {
   aggregationFunction: string | null;
 }
 
+const TIME_BUCKET_FUNCTIONS = new Set([
+  "histogram",
+  "date_bin",
+  "date_bin_gapfill",
+  "date_trunc",
+  "time_bucket",
+]);
+
+/** Whether a SELECT column is the timestamp or a time bucket of it, which groups by time rather than by an entity. */
+export const isTimeField = (field: SelectedField, timestampColumn: string): boolean =>
+  field.aggregationFunction === null
+    ? field.column === timestampColumn
+    : TIME_BUCKET_FUNCTIONS.has(field.aggregationFunction);
+
 /** The SELECT names of a parsed query's GROUP BY keys, in GROUP BY order; keys no SELECT column carries are dropped. */
 export function extractGroupByAliases(
   parsedAst: { groupby?: GroupByKey[] | { columns?: GroupByKey[] | null } | null } | null,

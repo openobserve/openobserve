@@ -252,7 +252,9 @@ describe("AddAlertView.vue", () => {
     });
 
     const cancelAt = async (url: string) => {
-      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as any);
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [] } as unknown as Awaited<
+        ReturnType<typeof destinationService.list>
+      >);
       router.addRoute({
         path: "/alerts/add",
         name: "addAlert",

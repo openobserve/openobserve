@@ -22,6 +22,7 @@ import {
   extractFields,
   extractGroupByAliases,
   getStreamNameFromQuery,
+  isTimeField,
 } from "@/utils/query/sqlUtils";
 import { HOSTMAP_MAX_GROUP_LEVELS } from "@/utils/dashboard/convertHostmapData";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
@@ -807,13 +808,17 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     ) {
       return;
     }
-    const valueAliases = new Set(
-      (query.fields?.y ?? []).map((it: { alias?: string }) => it?.alias),
-    );
+    const timestampColumn = store.state.zoConfig.timestamp_column ?? "_timestamp";
+    const skipped = new Set([
+      ...(query.fields?.y ?? []).map((it: { alias?: string }) => it?.alias),
+      ...queryFields
+        .filter((field) => isTimeField(field, timestampColumn))
+        .map((field) => field.alias),
+    ]);
     const [entity, ...groups] = extractGroupByAliases(
       dashboardPanelData.meta.parsedQuery,
       queryFields,
-    ).filter((name) => !valueAliases.has(name));
+    ).filter((name) => !skipped.has(name));
     if (!entity) return;
     addXAxisItem({ name: entity });
     if (query.fields.breakdown?.length) return;

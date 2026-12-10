@@ -671,10 +671,11 @@ export const usePanelDataLoader = (
         // ("Error during planning: ErrorCode# {...}") rather than a sentence.
         // parseSearchError digs the readable message out and truncates it, and
         // guarantees a non-empty message.
-        const parsed = parseSearchError(error);
+        const fallback = gt("search.queryFailed");
+        const parsed = parseSearchError(error, fallback);
 
         state.errorDetail = {
-          message: promqlErrorMessage(error, parsed.message),
+          message: promqlErrorMessage(error, parsed, fallback),
           // `parseSearchError` already folds the HTTP status into `code`.
           code: parsed.code ?? "",
         };

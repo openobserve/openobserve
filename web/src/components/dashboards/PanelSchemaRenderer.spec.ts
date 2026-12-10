@@ -296,6 +296,23 @@ describe("PanelSchemaRenderer", () => {
     return wrapper.findComponent({ name: "ChartRenderer" }).props("findLineOnContextMenu");
   };
 
+  it("names a custom host map's missing field by its Entity slot, as the editor does", () => {
+    wrapper = createWrapper({
+      panelSchema: {
+        ...defaultProps.panelSchema,
+        type: "hostmap",
+        queries: [
+          {
+            query: 'SELECT max(value) AS "y_axis_1" FROM "cpu"',
+            customQuery: true,
+            fields: { x: [], y: [{ alias: "y_axis_1" }], breakdown: [], stream: "cpu" },
+          },
+        ],
+      },
+    });
+    expect(wrapper.vm.validatePanelData).toEqual(["Add one field for the Entity"]);
+  });
+
   /** The loader's state for the next mount: data and metadata as the executors store them. */
   it("names the chart after the resolved panel title, not the raw template", async () => {
     wrapper = createWrapper({

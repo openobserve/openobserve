@@ -476,7 +476,7 @@ import { showsMissingValue } from "@/utils/dashboard/tableConfigUtils";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { useRoute, useRouter } from "vue-router";
 import useNotifications from "@/composables/useNotifications";
-import { validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
+import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
@@ -1600,21 +1600,9 @@ export default defineComponent({
         return errors;
       }
 
-      const currentXLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.firstColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.yAxisShort")
-            : t("panel.xAxisShort");
+      const labels = panelAxisLabels(t, panelSchema?.value?.type);
 
-      const currentYLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.otherColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.xAxisShort")
-            : t("panel.yAxisShort");
-
-      validateSQLPanelFields(t, panelSchema.value, 0, currentXLabel, currentYLabel, errors, true);
+      validateSQLPanelFields(t, panelSchema.value, 0, labels.x, labels.y, errors, true);
 
       return errors;
     });

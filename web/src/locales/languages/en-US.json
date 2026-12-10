@@ -10873,6 +10873,7 @@
       "hostmapNoGroup": "(none)",
       "hostmapCellCap": "Showing {shown} of {total} cells.",
       "hostmapCellCapAtLeast": "Showing {shown} of at least {total} cells.",
+      "hostmapRowsCut": "Results stopped at {rows} rows; some hosts may be missing.",
       "hostmapValueNotNumeric": "Value field must be numeric or mapped: add a value mapping for its text values",
       "hostmapTextUnmapped": "Not a number and no value mapping matches it",
       "hostmapUnmappedText": "Unmapped text",

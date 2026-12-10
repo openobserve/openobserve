@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   isUnsupportedPanelChoice,
   keepLoadedPanelChoices,
+  panelAxisLabels,
   panelConfigRangeError,
   unsupportedChoiceEdits,
   validateConditions,
@@ -397,7 +398,7 @@ describe("validatePanel on a host map", () => {
     type: "raw",
     rawQuery: alias,
   });
-  const run = (fields: any, customQuery: boolean) => {
+  const run = (fields: Record<string, ReturnType<typeof field>[]>, customQuery: boolean) => {
     const errors: string[] = [];
     validatePanel(
       gt,
@@ -445,6 +446,15 @@ describe("validatePanel on a host map", () => {
         true,
       ),
     ).toEqual([]);
+  });
+
+  it.each([
+    ["hostmap", "Entity", "Value"],
+    ["table", "First Column", "Other Columns"],
+    ["h-bar", "Y-Axis", "X-Axis"],
+    ["line", "X-Axis", "Y-Axis"],
+  ])("names the %s field slots as the editor does", (chartType, x, y) => {
+    expect(panelAxisLabels(gt, chartType)).toEqual({ x, y });
   });
 
   it("still skips field mapping for other custom query charts", () => {
