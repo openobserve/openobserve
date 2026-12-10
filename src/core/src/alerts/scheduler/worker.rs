@@ -15,6 +15,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
+use config::meta::telemetry_advisor::advisor_concurrency;
 use tokio::{
     sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc},
     time,
@@ -821,10 +822,12 @@ fn autoobserve_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
     }
 }
 
+/// Fixed by CPU count, not the alert setting: many org runs at once only queue on each other.
 fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    let cpu_num = config::get_config().limit.cpu_num;
     ModuleSchedulerConfig {
         module: TriggerModule::TelemetryAdvisor,
-        concurrency: base.alert_schedule_concurrency,
+        concurrency: advisor_concurrency(cpu_num) as i64,
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -1593,7 +1596,7 @@ mod tests {
             (lane.module.clone(), lane.concurrency),
             (
                 TriggerModule::TelemetryAdvisor,
-                make_config().alert_schedule_concurrency
+                advisor_concurrency(config::get_config().limit.cpu_num) as i64
             )
         );
         assert!(TriggerModule::TelemetryAdvisor.hidden_from_older_pullers());

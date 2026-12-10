@@ -15,14 +15,17 @@
 
 //! The Advisor's read and ignore services over the stored rows, under the caller's permissions.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{LazyLock, Mutex},
+};
 
 use config::{
     meta::{
         stream::StreamType,
         telemetry_advisor::{
             FACTS_STREAM, FINDINGS_STREAM, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
-            is_product_owned_stream,
+            SAMPLED_STREAM_TYPES, is_product_owned_stream,
         },
     },
     utils::time::{day_micros, hour_micros, now_micros, second_micros},
@@ -36,14 +39,17 @@ use infra::{
         entity::advisor_ignores::Model as Ignore,
     },
 };
+use o2_enterprise::enterprise::telemetry_advisor::{RunContext, analyse_stream, last_sample_at};
 use serde_json::Value;
 
 use super::{
+    port::CoreAdvisorPort,
     read::{
-        FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, LastRun, Page,
-        ReadError, StreamParams, StreamView, SummaryView, UsageView, can_read, day_queries,
+        AnalyseView, FieldFlags, FieldParams, FieldsView, FindingParams, FindingView,
+        IgnoreRequest, LastRun, LatestSample, Page, ReadError, StreamParams, StreamView,
+        SummaryView, UsageView, ValueFieldsView, can_read, day_queries, expand_match_all,
         field_views, finding_views, open_counts, paged, select_findings, stream_views,
-        validate_ignore, visible_objects,
+        validate_ignore, value_fields, visible_objects,
     },
     read_rows,
 };
@@ -51,8 +57,36 @@ use crate::authz::list::{AuthzUnavailable, SITE_TELEMETRY_ADVISOR, Scope, Stream
 
 /// A run writes its rows before its summary, within its budget and the write allowance.
 const RUN_SPAN_SECS: i64 = RUN_BUDGET_SECS + 120;
+/// Analyse is refused within this long of the stream's last sample.
+const ANALYSE_GAP_HOURS: i64 = 1;
+/// A sample older than this no longer counts as covering its stream.
+const SAMPLE_DAYS: i64 = 7;
+
+/// Streams this node is analysing now, so a second click does not start a second pass.
+static ANALYSING: LazyLock<Mutex<HashSet<AnalyseKey>>> = LazyLock::new(Mutex::default);
 
 type FieldRef = (String, RefRole, i64, u64);
+type AnalyseKey = (String, StreamType, String);
+
+/// One stream's place in `ANALYSING`; the drop frees it even when the analyse task panics.
+struct Analysing(AnalyseKey);
+
+impl Analysing {
+    fn start(key: AnalyseKey) -> Option<Self> {
+        let started = ANALYSING
+            .lock()
+            .map(|mut running| running.insert(key.clone()));
+        started.unwrap_or(false).then_some(Self(key))
+    }
+}
+
+impl Drop for Analysing {
+    fn drop(&mut self) {
+        if let Ok(mut running) = ANALYSING.lock() {
+            running.remove(&self.0);
+        }
+    }
+}
 
 pub async fn summary(org: &str, user: &str) -> Result<SummaryView, ReadError> {
     let config = advisor_configs::get(get_orm_client_ro().await, org).await?;
@@ -73,7 +107,7 @@ pub async fn summary(org: &str, user: &str) -> Result<SummaryView, ReadError> {
         history_from: config.as_ref().and_then(|c| c.history_from),
         history_to: config.as_ref().and_then(|c| c.history_to),
         open_by_kind,
-        streams_sampled: 0,
+        streams_sampled: streams_sampled(org).await?,
     })
 }
 
@@ -192,6 +226,10 @@ pub async fn stream_fields(
                 .push(kind.to_string());
         }
     }
+    let full_text: Vec<String> = infra::schema::get_stream_setting_fts_fields(&Some(&settings))
+        .into_iter()
+        .filter(|field| fields.iter().any(|(name, _)| name == field))
+        .collect();
     let refs = stream_refs(
         org,
         stream_type,
@@ -200,10 +238,106 @@ pub async fn stream_fields(
         now,
     )
     .await?;
+    let refs = expand_match_all(refs, &full_text);
+    let sample = latest_sample(org, stream_type, stream).await?;
+    let run = last_run(org).await?;
+    let flags = match &run {
+        Some(run) => {
+            let rows = run_rows(
+                org,
+                run,
+                FINDINGS_STREAM,
+                &stream_filter(stream_type, stream),
+            )
+            .await?;
+            FieldFlags::from_findings(&finding_views(&rows, &ignores(org).await?, &None))
+        }
+        None => FieldFlags::default(),
+    };
     Ok(FieldsView {
-        sampled: false,
+        sampled: sample.is_some(),
+        sample: sample.as_ref().map(|s| s.sample.clone()),
         window_days,
-        fields: field_views(&fields, &kinds, &refs, params),
+        judged_at: run.map(|run| run.finished_at),
+        fields: field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params),
+    })
+}
+
+pub async fn value_fields_of(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<ValueFieldsView, ReadError> {
+    require_readable(org, user, stream_type, stream).await?;
+    let sample = latest_sample(org, stream_type, stream).await?;
+    Ok(ValueFieldsView {
+        sampled: sample.is_some(),
+        fields: sample.as_ref().map(value_fields).unwrap_or_default(),
+        sample: sample.map(|s| s.sample),
+    })
+}
+
+/// Read access is enough: a sample changes nothing on the stream, and its cost is bounded by the
+/// hourly refusal and the node's sampling concurrency.
+pub async fn analyse(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<AnalyseView, ReadError> {
+    if !SAMPLED_STREAM_TYPES.contains(&stream_type) {
+        return Err(ReadError::Invalid(format!(
+            "the Advisor samples logs and metrics, not {stream_type}"
+        )));
+    }
+    require_readable(org, user, stream_type, stream).await?;
+    let config = advisor_configs::get(get_orm_client_ro().await, org).await?;
+    let Some(config) = config.filter(|c| c.enabled) else {
+        return Err(ReadError::Invalid(
+            "Telemetry Advisor is off for this organization".to_string(),
+        ));
+    };
+    let token = crate::ingestion::feature_writer::token(
+        crate::ingestion::feature_writer::FeatureWriter::TelemetryAdvisor,
+        org,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("the Advisor's ingestion token: {e}"))?;
+    let port = CoreAdvisorPort::new(token);
+    let now = now_micros();
+    let since = now - hour_micros(ANALYSE_GAP_HOURS);
+    if let Some(at) = last_sample_at(org, (stream_type, stream), since, &port).await? {
+        return Err(ReadError::Conflict(format!(
+            "this stream was sampled less than an hour ago (at {at}); analyse again an hour after that"
+        )));
+    }
+    let Some(running) = Analysing::start((org.to_string(), stream_type, stream.to_string())) else {
+        return Err(ReadError::Conflict(
+            "this stream is being analysed now".to_string(),
+        ));
+    };
+    let context = RunContext {
+        run_id: format!("analyse-{}", config::ider::uuid()),
+        region: config::get_cluster_name(),
+        window_days: config.window_days,
+        history: None,
+    };
+    tokio::spawn(async move {
+        let (org, stream_type, stream) = &running.0;
+        let stream_key = (*stream_type, stream.clone());
+        match analyse_stream(org, &context, stream_key, &port).await {
+            Ok(result) if result.sample.files_sampled == 0 => log::info!(
+                "[telemetry_advisor] org={org} analyse of {stream_type}/{stream}: no files in the last 7 days"
+            ),
+            Ok(_) => {}
+            Err(e) => log::error!(
+                "[telemetry_advisor] org={org} analyse of {stream_type}/{stream} failed: {e}"
+            ),
+        }
+    });
+    Ok(AnalyseView {
+        status: "started".to_string(),
     })
 }
 
@@ -286,6 +420,72 @@ fn window_start(window_days: i32, now: i64) -> i64 {
     let target = now - hour_micros(1);
     let today = target - target.rem_euclid(day);
     today - (i64::from(window_days.max(1)) - 1) * day
+}
+
+/// The stream's latest sample, however old; its rows share its `_timestamp`.
+async fn latest_sample(
+    org: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<Option<LatestSample>, ReadError> {
+    let now = now_micros();
+    let since = now - day_micros(RETENTION_DAYS);
+    let filter = stream_filter(stream_type, stream);
+    let latest_sql = format!(
+        "SELECT MAX(_timestamp) AS ts FROM \"{FACTS_STREAM}\" WHERE kind = 'stream_sample'{filter}"
+    );
+    let latest = read_rows(
+        org,
+        FACTS_STREAM,
+        latest_sql,
+        &["kind", "files_sampled"],
+        since,
+        now + 1,
+    )
+    .await?;
+    let Some(ts) = latest.first().and_then(|row| row["ts"].as_i64()) else {
+        return Ok(None);
+    };
+    let sql = format!(
+        "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind IN ('stream_sample', 'field_stats', 'sensitive_hits'){filter} AND _timestamp = {ts}"
+    );
+    let rows = read_rows(
+        org,
+        FACTS_STREAM,
+        sql,
+        &["kind", "files_sampled"],
+        ts,
+        ts + 1,
+    )
+    .await?;
+    Ok(LatestSample::from_rows(&rows))
+}
+
+/// Counts only, so no stream name reaches a caller who cannot read it.
+async fn streams_sampled(org: &str) -> Result<BTreeMap<String, u64>, ReadError> {
+    let now = now_micros();
+    let sql = format!(
+        "SELECT stream_type, COUNT(DISTINCT stream_name) AS streams FROM \"{FACTS_STREAM}\" WHERE kind = 'stream_sample' AND files_sampled > 0 GROUP BY stream_type"
+    );
+    let since = now - day_micros(SAMPLE_DAYS);
+    let rows = read_rows(
+        org,
+        FACTS_STREAM,
+        sql,
+        &["kind", "files_sampled"],
+        since,
+        now + 1,
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row["stream_type"].as_str()?.to_string(),
+                row["streams"].as_u64().unwrap_or(0),
+            ))
+        })
+        .collect())
 }
 
 async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
@@ -433,4 +633,22 @@ fn stream_filter(stream_type: StreamType, stream: &str) -> String {
 
 fn quote(value: &str) -> String {
     value.replace('\'', "''")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_panicked_analyse_frees_its_stream() {
+        let key = || ("acme".to_string(), StreamType::Logs, "app".to_string());
+        let running = Analysing::start(key()).unwrap();
+        assert!(Analysing::start(key()).is_none());
+        let task = tokio::spawn(async move {
+            let _running = running;
+            panic!("corrupt parquet");
+        });
+        assert!(task.await.is_err());
+        assert!(Analysing::start(key()).is_some());
+    }
 }
