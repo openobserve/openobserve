@@ -19,12 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3">
       <OButton
         variant="ghost"
-        size="sm"
+        size="icon-sm"
         icon-left="arrow-back"
+        :aria-label="t('common.back')"
         data-test="telemetry-advisor-stream-back"
         @click="back"
       >
-        {{ t(`telemetryAdvisor.tabs.${streamType}`) }}
+        <OTooltip side="bottom" :content="t('common.back')" />
       </OButton>
       <OText
         variant="mono"
@@ -153,6 +154,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
