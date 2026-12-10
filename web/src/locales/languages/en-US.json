@@ -40297,6 +40297,7 @@
     },
     "usage": {
       "perDay": "Queries per day",
+      "dayQueries": "{count} query | {count} queries",
       "total": "{count} query in total | {count} queries in total",
       "unparsed": "{count} search could not be parsed into fields | {count} searches could not be parsed into fields",
       "readBy": "Read by",

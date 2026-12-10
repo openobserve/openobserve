@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { uiIntlLocale } from "@/utils/formatters";
+
 const DAY_MICROS = 86_400_000_000;
 
 /** One group of a live Advisor search; the `other` row holds every group past the cut. */
@@ -37,13 +39,22 @@ export function dailySeries(
   days: { day: number; queries: number }[],
   windowDays: number,
   nowMs: number,
-): number[] {
+): { day: number; queries: number }[] {
   const byDay = new Map(days.map((d) => [d.day, d.queries]));
   const today = Math.floor((nowMs * 1000) / DAY_MICROS) * DAY_MICROS;
   return Array.from({ length: Math.max(1, windowDays) }, (_, i) => {
     const day = today - (windowDays - 1 - i) * DAY_MICROS;
-    return byDay.get(day) ?? 0;
+    return { day, queries: byDay.get(day) ?? 0 };
   });
+}
+
+/** "Dec 10" for a UTC day in microseconds; the days are UTC, so the org zone would shift them. */
+export function formatUtcDay(dayMicros: number): string {
+  return new Intl.DateTimeFormat(uiIntlLocale(), {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(dayMicros / 1000));
 }
 
 /** A ratio as "12.5%", with "<0.1%" for a share too small to round to a figure. */

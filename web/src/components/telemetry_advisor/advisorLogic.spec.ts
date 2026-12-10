@@ -92,7 +92,9 @@ describe("live search groups", () => {
 describe("format", () => {
   it("fills days without queries with zeros, oldest first", () => {
     const now = 10 * (DAY / 1000) + 5;
-    expect(dailySeries([{ day: 9 * DAY, queries: 4 }], 3, now)).toEqual([0, 4, 0]);
+    expect(dailySeries([{ day: 9 * DAY, queries: 4 }], 3, now).map((d) => d.queries)).toEqual([
+      0, 4, 0,
+    ]);
   });
 
   it("shows a tiny share as a floor and an unknown one as a dash", () => {

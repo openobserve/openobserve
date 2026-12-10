@@ -62,14 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
             </OText>
           </div>
-          <OSparkline
-            shape="bar"
-            size="md"
-            :points="points"
-            :tone="totalQueries ? 'default' : 'neutral'"
-            :aria-label="t('telemetryAdvisor.usage.perDay')"
-            data-test="telemetry-advisor-usage-chart"
-          />
+          <AdvisorQueriesChart :days="days" data-test="telemetry-advisor-usage-chart" />
           <OText v-if="usage.unparsed_searches" variant="meta" as="p">
             {{
               t(
@@ -141,7 +134,6 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OSparkline from "@/lib/data/Sparkline/OSparkline.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import {
@@ -151,6 +143,7 @@ import {
 } from "@/services/telemetry_advisor";
 import { advisorUsageQuery } from "@/services/telemetry_advisor.queries";
 import { dailySeries } from "./advisorFormat";
+import AdvisorQueriesChart from "./AdvisorQueriesChart.vue";
 
 const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();
 
@@ -163,7 +156,7 @@ const usageQuery = useQuery(() =>
 );
 const usage = computed(() => usageQuery.data.value ?? null);
 const windowDays = computed(() => usage.value?.window_days ?? 30);
-const points = computed(() => dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()));
+const days = computed(() => dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()));
 const totalQueries = computed(() =>
   (usage.value?.days ?? []).reduce((sum, d) => sum + d.queries, 0),
 );
