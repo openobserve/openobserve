@@ -724,6 +724,17 @@ mod tests {
             Some(None),
             "a published operation without a pair must not fall back"
         );
+        for (method, operation) in [
+            (Method::GET, "get"),
+            (Method::POST, "create"),
+            (Method::DELETE, "delete"),
+        ] {
+            assert_eq!(
+                resolve(method.clone(), "/api/o1/mcp").await,
+                Some(Some(("mcp".to_string(), operation.to_string()))),
+                "{method} /mcp"
+            );
+        }
         assert_eq!(
             resolve(Method::GET, "/api/o1/advisor/summary").await,
             Some(Some((FALLBACK_MODULE.to_string(), "get".to_string())))
