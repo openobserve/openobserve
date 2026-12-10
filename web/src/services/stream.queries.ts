@@ -18,6 +18,7 @@ import stream from "./stream";
 import type { StreamPageParams } from "./stream";
 import { streamKeys } from "./stream.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { buildFieldStreamIndex, type FieldStreams } from "@/utils/logs/fieldFirstSearch";
 
 export const STREAM_PROBE_PAGE = 20;
 
@@ -76,6 +77,18 @@ export const streamSchemaQuery = (org: string, streamName: string, type: string)
   queryOptions({
     queryKey: streamKeys.schema(org, type, streamName),
     queryFn: async (): Promise<any> => (await stream.schema(org, streamName, type)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** Reads the list with every stream's schema, which is large in big orgs, so callers enable it only on demand. */
+export const streamFieldIndexQuery = (org: string, type: string, timestampColumn: string) =>
+  queryOptions({
+    queryKey: streamKeys.fieldIndex(org, type),
+    queryFn: async (): Promise<FieldStreams[]> =>
+      buildFieldStreamIndex(
+        (await stream.nameList(org, type, true)).data.list ?? [],
+        timestampColumn,
+      ),
     staleTime: MEDIUM_STALE_TIME,
   });
 
