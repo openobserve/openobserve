@@ -50,12 +50,15 @@ use crate::{
     service::auth::UserEmail,
 };
 
-/// The body of a saved run; empty for a run on no incident.
+/// The body of a saved run; empty runs the latest version on no incident.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct RunSavedBody {
     /// The incident the run works on; refused with 409 while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
+    /// Runs the version this link is pinned to instead of the latest.
+    #[serde(default)]
+    pub trigger_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -66,10 +69,15 @@ pub struct ListSavedQuery {
     pub alert_id: Option<String>,
 }
 
+/// One change to a link: its switch, or the version it runs.
 #[derive(Debug, Deserialize, ToSchema)]
-pub struct TriggerEnabledBody {
+pub struct TriggerPatchBody {
     /// Off pauses this link and keeps its approval; on resumes it.
-    pub enabled: bool,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Moves this link to that version of the AutoResolve, newer or older.
+    #[serde(default)]
+    pub version_n: Option<i32>,
 }
 
 /// AutoResolveListSaved
@@ -208,7 +216,7 @@ pub async fn get_saved(Path((org_id, autoresolve_id)): Path<(String, String)>) -
     tag = "AutoResolve",
     operation_id = "AutoResolveUpdateSaved",
     summary = "Edit a saved AutoResolve",
-    description = "Replaces the name, goal and connections. The alerts it starts from stay as they are.",
+    description = "Replaces the name, goal and connections. A changed goal or connection list makes a new version; each alert keeps running the version it is on, except the alerts of `also_move_alert_ids`, which move to the new one in the same save. A changed name alone makes no version.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -216,9 +224,9 @@ pub async fn get_saved(Path((org_id, autoresolve_id)): Path<(String, String)>) -
     ),
     request_body(content = openobserve_core::autoresolve::saved::SavedInput, description = "The AutoResolve; `triggers` and `from_run_id` are ignored", content_type = "application/json"),
     responses(
-        (status = 200, description = "Saved", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
-        (status = 403, description = "The caller may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
+        (status = 200, description = "Saved; `version_n` is the latest version", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
+        (status = 400, description = "The body is not valid, an alert of `also_move_alert_ids` is not one it starts from, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
+        (status = 403, description = "The caller may not update an alert of `also_move_alert_ids`, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "An AutoResolve with this name already exists, or it changed since it was read", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -331,28 +339,28 @@ pub async fn add_saved_trigger(
     }
 }
 
-/// AutoResolveSetSavedTriggerEnabled
+/// AutoResolveUpdateSavedTrigger
 #[utoipa::path(
     put,
     path = "/v2/{org_id}/autoresolve/saved/{autoresolve_id}/triggers/{trigger_id}",
     context_path = "/api",
     tag = "AutoResolve",
-    operation_id = "AutoResolveSetSavedTriggerEnabled",
-    summary = "Pause or resume one alert of a saved AutoResolve",
-    description = "Switches one link. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming needs the Slack channel for approvals; a link nobody approved also needs the right to make changes through every connection, and records the caller.",
+    operation_id = "AutoResolveUpdateSavedTrigger",
+    summary = "Pause, resume or move one alert of a saved AutoResolve",
+    description = "Changes one link; the body carries `enabled` or `version_n`, not both. The caller must be allowed to update the link's alert. Pausing needs nothing more. Resuming needs the Slack channel for approvals; a link nobody approved also needs the right to make changes through every connection of its version, and records the caller. Moving it to another version, newer or older, needs the right to make changes through every connection of that version, which must all still exist.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
         ("trigger_id" = String, Path, description = "Link id"),
     ),
-    request_body(content = TriggerEnabledBody, description = "On or off", content_type = "application/json"),
+    request_body(content = TriggerPatchBody, description = "On or off, or the version to run", content_type = "application/json"),
     responses(
-        (status = 200, description = "Switched", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 400, description = "The body is not valid; on resume, the alert is gone or real-time, or a connection was removed (named in `connection`)", content_type = "application/json", body = Object),
+        (status = 200, description = "Changed", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
+        (status = 400, description = "The body is not valid; on resume, the alert is gone or real-time; on resume or a move, a connection of the version was removed", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not update the alert, or may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
-        (status = 404, description = "The AutoResolve or the link is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "On resume: the AutoResolve changed since it was read, or the alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
+        (status = 404, description = "The AutoResolve, the link or the version is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 409, description = "On resume: the alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
         (status = 422, description = "On resume: Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "On resume: the Slack settings could not be read", content_type = "application/json", body = Object),
@@ -362,7 +370,7 @@ pub async fn add_saved_trigger(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn set_saved_trigger_enabled(
+pub async fn update_saved_trigger(
     Path((org_id, autoresolve_id, trigger_id)): Path<(String, String, String)>,
     Headers(user): Headers<UserEmail>,
     body: Bytes,
@@ -370,18 +378,32 @@ pub async fn set_saved_trigger_enabled(
     if let Some(off) = disabled() {
         return off;
     }
-    let body: TriggerEnabledBody = match parse_body(&body) {
+    let body: TriggerPatchBody = match parse_body(&body) {
         Ok(body) => body,
         Err(bad) => return bad,
     };
-    let (org, who) = (org_id.as_str(), user.user_id.as_str());
-    if let Err(refused) = guard_link(org, who, &autoresolve_id, &trigger_id).await {
+    let (org, who, id) = (
+        org_id.as_str(),
+        user.user_id.as_str(),
+        autoresolve_id.as_str(),
+    );
+    if body.enabled.is_some() == body.version_n.is_some() {
+        let one = "Send `enabled` or `version_n`, one of them.";
+        return refusal(StatusCode::BAD_REQUEST, one);
+    }
+    if let Err(refused) = guard_link(org, who, id, &trigger_id).await {
         return refused;
     }
-    let switched = saved::set_trigger_enabled(org, who, &autoresolve_id, &trigger_id, body.enabled);
-    match switched.await {
+    let changed = match body.version_n {
+        Some(n) => saved::set_trigger_version(org, who, id, &trigger_id, n).await,
+        None => {
+            let on = body.enabled == Some(true);
+            saved::set_trigger_enabled(org, who, id, &trigger_id, on).await
+        }
+    };
+    match changed {
         Ok(view) => MetaHttpResponse::json(view),
-        Err(e) => saved_error("set trigger", e),
+        Err(e) => saved_error("update trigger", e),
     }
 }
 
@@ -427,6 +449,79 @@ pub async fn remove_saved_trigger(
     }
 }
 
+/// AutoResolveListSavedVersions
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/autoresolve/saved/{autoresolve_id}/versions",
+    context_path = "/api",
+    tag = "AutoResolve",
+    operation_id = "AutoResolveListSavedVersions",
+    summary = "List a saved AutoResolve's versions",
+    description = "Every version of the AutoResolve, newest first: who saved it and when, how many alerts run it, and the latest move of an alert onto it.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
+    ),
+    responses(
+        (status = 200, description = "Versions, newest first", content_type = "application/json", body = Vec<openobserve_core::autoresolve::saved::VersionRow>),
+        (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn list_saved_versions(
+    Path((org_id, autoresolve_id)): Path<(String, String)>,
+) -> Response {
+    if let Some(off) = disabled() {
+        return off;
+    }
+    match saved::versions(&org_id, &autoresolve_id).await {
+        Ok(versions) => MetaHttpResponse::json(versions),
+        Err(e) => saved_error("list versions", e),
+    }
+}
+
+/// AutoResolveGetSavedVersion
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/autoresolve/saved/{autoresolve_id}/versions/{n}",
+    context_path = "/api",
+    tag = "AutoResolve",
+    operation_id = "AutoResolveGetSavedVersion",
+    summary = "Get one version of a saved AutoResolve",
+    description = "The goal and connections one version runs, to compare with another.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
+        ("n" = i32, Path, description = "Version number"),
+    ),
+    responses(
+        (status = 200, description = "The version", content_type = "application/json", body = openobserve_core::autoresolve::saved::VersionDetail),
+        (status = 404, description = "The version is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn get_saved_version(
+    Path((org_id, autoresolve_id, n)): Path<(String, String, i32)>,
+) -> Response {
+    if let Some(off) = disabled() {
+        return off;
+    }
+    match saved::version(&org_id, &autoresolve_id, n).await {
+        Ok(version) => MetaHttpResponse::json(version),
+        Err(e) => saved_error("get version", e),
+    }
+}
+
 /// AutoResolveRunSaved
 #[utoipa::path(
     post,
@@ -435,17 +530,17 @@ pub async fn remove_saved_trigger(
     tag = "AutoResolve",
     operation_id = "AutoResolveRunSaved",
     summary = "Run a saved AutoResolve",
-    description = "Starts a run of the AutoResolve's goal over its connections as saved now, as the caller; later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. The run proposes a plan; nothing changes until someone approves an option. A run started from a Slack proposal is approved in Slack.",
+    description = "Starts a run of the AutoResolve as the caller: the version `trigger_id`'s link is pinned to, else the latest version. Later edits to the AutoResolve do not change the run. With an `incident_id`, the run is the incident's one live run. The run proposes a plan; nothing changes until someone approves an option. A run started from a Slack proposal is approved in Slack.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
     ),
-    request_body(content = RunSavedBody, description = "Optional: the incident the run works on", content_type = "application/json"),
+    request_body(content = RunSavedBody, description = "Optional: the incident the run works on, and the link whose version it runs", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
         (status = 403, description = "The caller may not list one of its MCPs; the body names it", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found, the incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 404, description = "Not found, the incident or the link is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "A run of this AutoResolve, or a run on the incident, is still in progress", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -473,10 +568,11 @@ pub async fn run_saved(
             Err(bad) => return bad,
         }
     };
-    let incident_id = body
-        .incident_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
+    let given = |id: Option<String>| {
+        id.map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    };
+    let (incident_id, trigger_id) = (given(body.incident_id), given(body.trigger_id));
     // Only the validator sets the extension, so a client cannot claim a Slack click.
     let approval = match delegated
         .as_deref()
@@ -490,6 +586,7 @@ pub async fn run_saved(
         &user.user_id,
         &autoresolve_id,
         incident_id,
+        trigger_id,
         approval,
     )
     .await
@@ -638,8 +735,11 @@ fn saved_error(context: &str, e: SavedError) -> Response {
             let body = json!({ "code": 403, "message": message, "connection": connection });
             (StatusCode::FORBIDDEN, Json(body)).into_response()
         }
-        SavedError::Invalid(_) => refusal(StatusCode::BAD_REQUEST, message),
-        SavedError::NotFound => MetaHttpResponse::not_found(message),
+        SavedError::Invalid(_) | SavedError::VersionMcpRemoved { .. } => {
+            refusal(StatusCode::BAD_REQUEST, message)
+        }
+        SavedError::CannotUpdateAlert => refusal(StatusCode::FORBIDDEN, message),
+        SavedError::NotFound | SavedError::VersionNotFound => MetaHttpResponse::not_found(message),
         SavedError::NameTaken
         | SavedError::Changed
         | SavedError::RunInProgress

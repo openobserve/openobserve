@@ -24,6 +24,8 @@ import autoresolve, {
   type AutoResolveSavedEdit,
   type AutoResolveSavedInput,
   type AutoResolveStartInput,
+  type AutoResolveVersion,
+  type AutoResolveVersionRow,
   type AutoResolveRunList,
   type AutoResolveRunQuery,
   type AutoResolveSummary,
@@ -95,6 +97,23 @@ export const autoresolveSavedQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: autoresolveKeys.savedOne(org, id),
     queryFn: async (): Promise<AutoResolveSaved> => (await autoresolve.getSaved(org, id)).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+/** Every version of a saved AutoResolve, newest first, with the links on each. */
+export const autoresolveSavedVersionsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: autoresolveKeys.savedVersions(org, id),
+    queryFn: async (): Promise<AutoResolveVersionRow[]> =>
+      (await autoresolve.listSavedVersions(org, id)).data ?? [],
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const autoresolveSavedVersionQuery = (org: string, id: string, n: number) =>
+  queryOptions({
+    queryKey: autoresolveKeys.savedVersion(org, id, n),
+    queryFn: async (): Promise<AutoResolveVersion> =>
+      (await autoresolve.getSavedVersion(org, id, n)).data,
     staleTime: NORMAL_STALE_TIME,
   });
 
@@ -211,6 +230,16 @@ export const setAutoResolveSavedTriggerEnabledMutation = (org: string) =>
       keepSavedView(
         org,
         (await autoresolve.setSavedTriggerEnabled(org, v.id, v.triggerId, v.enabled)).data,
+      ),
+    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
+  });
+
+export const setAutoResolveSavedTriggerVersionMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (v: { id: string; triggerId: string; versionN: number }) =>
+      keepSavedView(
+        org,
+        (await autoresolve.setSavedTriggerVersion(org, v.id, v.triggerId, v.versionN)).data,
       ),
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });

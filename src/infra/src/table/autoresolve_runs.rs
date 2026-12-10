@@ -59,6 +59,8 @@ pub struct NewRun {
     /// The incident the run works on; a second live run on it fails with
     /// `DbError::UniqueViolation`.
     pub incident_id: Option<String>,
+    /// The version of its saved AutoResolve the run started from; `None` for a run without one.
+    pub version_n: Option<i32>,
     pub now_us: i64,
 }
 
@@ -201,6 +203,7 @@ pub async fn insert_with<C: ConnectionTrait + TransactionTrait>(
         plan_history: Set(None),
         incident_id: Set(run.incident_id),
         declined_by: Set(None),
+        version_n: Set(run.version_n),
     }
     .insert(&txn)
     .await
@@ -510,6 +513,9 @@ pub async fn create_tables_for_tests(
         .await?;
     crate::table::migration::autoresolve_triggers_migration_for_test()
         .up(&SchemaManager::new(db))
+        .await?;
+    crate::table::migration::autoresolve_versions_migration_for_test()
+        .up(&SchemaManager::new(db))
         .await
 }
 
@@ -627,6 +633,7 @@ mod tests {
             turn_deadline_us: None,
             idempotency_key: format!("key-{id}"),
             incident_id: None,
+            version_n: None,
             now_us: 1,
         }
     }

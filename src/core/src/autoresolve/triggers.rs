@@ -25,14 +25,16 @@ use config::meta::{
     autoresolve::{ApprovalChannel, TriggerKind},
 };
 use infra::table::{
-    autoresolve as table, autoresolve_runs, entity::autoresolve::Model as AutoResolveRow,
+    autoresolve::{self as table, Triggered},
+    autoresolve_runs, autoresolve_versions,
+    entity::autoresolve_versions::Model as VersionRow,
 };
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 
-use super::{AutoResolveError, autoresolve_on, saved_connections, start_run_for};
+use super::{AutoResolveError, SavedOrigin, autoresolve_on, start_run_for, stored_refs};
 
 /// The requester of a run no person started.
 const SYSTEM_REQUESTER: &str = "system";
@@ -75,14 +77,15 @@ impl Firing {
     }
 }
 
-/// Starts one saved AutoResolve's run for a firing; tests pass a fake.
+/// Starts one saved AutoResolve's run for a firing, at the version its link is pinned to; tests
+/// pass a fake.
 #[async_trait::async_trait]
 pub(crate) trait RunStarter: Send + Sync {
     /// `None` when `key` already started a run, on this node or another.
     async fn start(
         &self,
         org: &str,
-        flow: &AutoResolveRow,
+        version: &VersionRow,
         firing: &Firing,
         key: String,
     ) -> Result<Option<String>, AutoResolveError>;
@@ -100,7 +103,7 @@ impl RunStarter for LiveStarter {
     async fn start(
         &self,
         org: &str,
-        flow: &AutoResolveRow,
+        version: &VersionRow,
         firing: &Firing,
         key: String,
     ) -> Result<Option<String>, AutoResolveError> {
@@ -108,10 +111,10 @@ impl RunStarter for LiveStarter {
             .identity
             .get_or_try_init(|| sys_rca_identity(org))
             .await?;
-        let connections = saved_connections(flow)?;
+        let connections = stored_refs(&version.connection_ids, &version.connection_names)?;
         start_run_for(
             org,
-            &flow.goal,
+            &version.goal,
             &connections,
             SYSTEM_REQUESTER,
             identity,
@@ -119,7 +122,7 @@ impl RunStarter for LiveStarter {
             Some(firing.context.clone()),
             ApprovalChannel::Slack,
             key,
-            Some(flow.id.clone()),
+            Some(saved_origin(version)),
             firing.incident_id.clone(),
         )
         .await
@@ -244,7 +247,7 @@ pub(crate) async fn fire_with(
             }
         };
     for triggered in &flows {
-        start_one(db, starter, org, &triggered.autoresolve, firing).await;
+        start_one(db, starter, org, triggered, firing).await;
     }
 }
 
@@ -258,41 +261,54 @@ async fn start_one(
     db: &DatabaseConnection,
     starter: &dyn RunStarter,
     org: &str,
-    flow: &AutoResolveRow,
+    triggered: &Triggered,
     firing: &Firing,
 ) {
-    match autoresolve_runs::live_for_autoresolve_with(db, org, &flow.id).await {
+    let (flow_id, pinned) = (&triggered.autoresolve.id, triggered.link.version_n);
+    match autoresolve_runs::live_for_autoresolve_with(db, org, flow_id).await {
         Ok(None) => {}
         Ok(Some(run)) => {
             log::info!(
-                "[autoresolve] {org}/{}: run {} has not ended, so this firing starts none",
-                flow.id,
+                "[autoresolve] {org}/{flow_id}: run {} has not ended, so this firing starts none",
                 run.id
             );
             return;
         }
         Err(e) => {
-            log::warn!(
-                "[autoresolve] {org}/{}: could not read its runs: {e}",
-                flow.id
-            );
+            log::warn!("[autoresolve] {org}/{flow_id}: could not read its runs: {e}");
             return;
         }
     }
-    match starter.start(org, flow, firing, firing.key(&flow.id)).await {
-        Ok(Some(run_id)) => log::info!("[autoresolve] {org}/{}: started run {run_id}", flow.id),
-        Ok(None) => log::debug!(
-            "[autoresolve] {org}/{}: already started, or a run is in progress",
-            flow.id
-        ),
-        Err(AutoResolveError::IncidentHasRun(run)) => log::info!(
-            "[autoresolve] {org}/{}: the incident already has run {run}",
-            flow.id
-        ),
-        Err(e) => log::warn!(
-            "[autoresolve] {org}/{}: triggered run not started: {e}",
-            flow.id
-        ),
+    let version = match autoresolve_versions::get_with(db, org, flow_id, pinned).await {
+        Ok(Some(version)) => version,
+        Ok(None) => {
+            log::warn!("[autoresolve] {org}/{flow_id}: version {pinned} of its link is missing");
+            return;
+        }
+        Err(e) => {
+            log::warn!("[autoresolve] {org}/{flow_id}: could not read version {pinned}: {e}");
+            return;
+        }
+    };
+    match starter
+        .start(org, &version, firing, firing.key(flow_id))
+        .await
+    {
+        Ok(Some(run_id)) => log::info!("[autoresolve] {org}/{flow_id}: started run {run_id}"),
+        Ok(None) => {
+            log::debug!("[autoresolve] {org}/{flow_id}: already started, or a run is in progress")
+        }
+        Err(AutoResolveError::IncidentHasRun(run)) => {
+            log::info!("[autoresolve] {org}/{flow_id}: the incident already has run {run}")
+        }
+        Err(e) => log::warn!("[autoresolve] {org}/{flow_id}: triggered run not started: {e}"),
+    }
+}
+
+fn saved_origin(version: &VersionRow) -> SavedOrigin {
+    SavedOrigin {
+        autoresolve_id: version.autoresolve_id.clone(),
+        version_n: version.n,
     }
 }
 
@@ -415,10 +431,14 @@ pub(crate) async fn incident_context(
 mod tests {
     use config::meta::autoresolve::RunState;
     use infra::table::{
-        autoresolve::NewAutoResolve,
+        autoresolve::{AutoResolvePatch, NewAutoResolve},
         autoresolve_runs::RunPatch,
         autoresolve_triggers::{self, NewTrigger},
-        entity::autoresolve_runs::{Column, Entity as Runs},
+        autoresolve_versions::NewVersion,
+        entity::{
+            autoresolve::Model as AutoResolveRow,
+            autoresolve_runs::{Column, Entity as Runs},
+        },
     };
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
@@ -441,21 +461,21 @@ mod tests {
         async fn start(
             &self,
             org: &str,
-            flow: &AutoResolveRow,
+            version: &VersionRow,
             firing: &Firing,
             key: String,
         ) -> Result<Option<String>, AutoResolveError> {
             let new = launch_row(
                 org,
-                &flow.goal,
-                &saved_connections(flow)?,
+                &version.goal,
+                &stored_refs(&version.connection_ids, &version.connection_names)?,
                 SYSTEM_REQUESTER,
                 SYSTEM_REQUESTER,
                 firing.kind,
                 Some(firing.context.clone()),
                 ApprovalChannel::Slack,
                 key,
-                Some(flow.id.clone()),
+                Some(saved_origin(version)),
                 firing.incident_id.clone(),
             )?;
             Ok(record_run_with(self.db, new).await?.map(|run| run.id))
@@ -563,7 +583,10 @@ mod tests {
             let (kind, alert_id, at) = row.fired;
             let fired = firing(kind, alert_id, at);
             if row.raced {
-                let started = starter.start(ORG, &flow, &fired, fired.key(&flow.id)).await;
+                let version = autoresolve_versions::get_with(&db, ORG, &flow.id, 1).await;
+                let version = version.unwrap().expect("version 1");
+                let started = starter.start(ORG, &version, &fired, fired.key(&flow.id));
+                let started = started.await;
                 assert!(matches!(started, Ok(None)), "{}: {started:?}", row.name);
             } else {
                 fire_with(&db, &starter, ORG, "r1", &fired).await;
@@ -636,6 +659,40 @@ mod tests {
             1,
             "another incident gets its own run from the free flow"
         );
+    }
+
+    #[tokio::test]
+    async fn a_link_runs_the_version_it_is_pinned_to() {
+        let db = memory_db().await;
+        let starter = DbStarter { db: &db };
+        let flow = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
+        let newer = AutoResolvePatch {
+            goal: Some("roll the deploy back".to_string()),
+            connection_ids: Some(r#"["c1"]"#.to_string()),
+            version_n: Some(2),
+            updated_at_us: 2,
+            ..Default::default()
+        };
+        assert!(table::update_with(&db, ORG, &flow.id, newer).await.unwrap());
+        let latest = table::get_with(&db, ORG, &flow.id).await.unwrap().unwrap();
+        version(&db, &latest).await;
+
+        fire_with(
+            &db,
+            &starter,
+            ORG,
+            "r1",
+            &firing(TriggerKind::Alert, ALERT, FIRST),
+        )
+        .await;
+
+        let runs = Runs::find().all(&db).await.unwrap();
+        let [run] = runs.as_slice() else {
+            panic!("one run: {runs:?}");
+        };
+        assert_eq!(run.version_n, Some(1), "the link was never moved");
+        assert_eq!(run.goal, "restart the stuck deploy");
+        assert_eq!(run.connection_ids, r#"["c1","c2"]"#);
     }
 
     #[tokio::test]
@@ -759,8 +816,24 @@ mod tests {
             now_us: 1,
         };
         let flow = table::insert_with(db, flow).await.unwrap();
+        version(db, &flow).await;
         link(db, &flow, ALERT, kind, enabled).await;
         flow
+    }
+
+    /// Writes the version the row holds a copy of.
+    async fn version(db: &DatabaseConnection, flow: &AutoResolveRow) {
+        let new = NewVersion {
+            org: ORG.to_string(),
+            autoresolve_id: flow.id.clone(),
+            n: flow.version_n,
+            goal: flow.goal.clone(),
+            connection_ids: flow.connection_ids.clone(),
+            connection_names: flow.connection_names.clone(),
+            saved_by: "ada@example.com".to_string(),
+            saved_at_us: flow.updated_at_us,
+        };
+        autoresolve_versions::insert_with(db, new).await.unwrap();
     }
 
     async fn link(
@@ -778,6 +851,7 @@ mod tests {
             kind,
             alert_id: alert_id.to_string(),
             enabled,
+            version_n: 1,
             approved_by: enabled.then(|| "ada@example.com".to_string()),
             approved_at_us: enabled.then_some(1),
             created_by: "ada@example.com".to_string(),

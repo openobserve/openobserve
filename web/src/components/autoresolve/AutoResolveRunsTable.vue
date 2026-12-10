@@ -282,7 +282,7 @@ const DEFAULT_RANGE = {
 } as const satisfies DateTimeRangeValue;
 const STATE_GROUPS: Record<StateGroup, AutoResolveRunState[] | undefined> = {
   all: undefined,
-  live: ["investigating", "proceeding", "checking"],
+  live: ["waiting_analysis", "investigating", "proceeding", "checking"],
   waiting: ["waiting_approval"],
   ended: [
     "worked",

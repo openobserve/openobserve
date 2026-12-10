@@ -43,7 +43,7 @@ import {
   autoresolveRun,
   autoresolveStep,
 } from "@/test/unit/fixtures/autoresolveRun";
-import { autoresolveSaved } from "@/test/unit/fixtures/autoresolveSaved";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import AutoResolveSavedForm from "./AutoResolveSavedForm.vue";
 
 const CONNECTIONS = [
@@ -312,5 +312,89 @@ describe("AutoResolveSavedForm", () => {
         },
       ],
     ]);
+  });
+
+  describe("an AutoResolve that alerts start", () => {
+    const VERSION_LINE = '[data-test="autoresolve-saved-form-version-line"]';
+    const ALSO_MOVE = '[data-test="autoresolve-saved-form-also-move"]';
+    const BODY = {
+      name: "Fix the gateway",
+      goal: "Fix the gateway.",
+      connection_ids: ["c-git", "c-k8s"],
+    };
+    // Gateway 5xx holds two links, and the last link's alert was deleted.
+    const linked = () => ({
+      ...savedWith(CONNECTIONS),
+      version_n: 3,
+      triggers: [
+        autoresolveSavedTrigger({ id: "t-fires" }),
+        autoresolveSavedTrigger({ id: "t-suggested", kind: "incident" }),
+        autoresolveSavedTrigger({ id: "t-p99", alert_id: "a-p99", alert_name: "Latency p99" }),
+        autoresolveSavedTrigger({ id: "t-gone", alert_id: "a-gone", alert_name: null }),
+      ],
+    });
+    const box = (alertId: string) =>
+      wrapper!.find(`[data-test="autoresolve-saved-form-also-move-${alertId}"] button`);
+
+    it("says the version a save makes and offers each linked alert once, unticked", async () => {
+      const w = await mountForm({ saved: linked() });
+
+      expect(w.find(VERSION_LINE).text()).toBe(
+        "Save makes version 4. Each alert stays on its version until someone moves it.",
+      );
+      const boxes = w.findAll(`${ALSO_MOVE} label`);
+      expect(boxes.map((b) => b.text())).toEqual(["Gateway 5xx", "Latency p99"]);
+      expect(boxes.map((b) => b.find("button").attributes("aria-checked"))).toEqual([
+        "false",
+        "false",
+      ]);
+    });
+
+    it("sends the ticked alerts as also_move_alert_ids, and none while all are unticked", async () => {
+      const service = vi.mocked(autoresolve);
+      const saved = linked();
+      service.updateSaved.mockResolvedValue(axiosReply(saved));
+      const w = await mountForm({ saved });
+
+      await w.find("form").trigger("submit");
+      await vi.waitFor(() => expect(w.emitted("saved")).toHaveLength(1));
+      expect(service.updateSaved.mock.calls[0]).toStrictEqual(["default", "sa-1", BODY]);
+
+      await box("a-p99").trigger("click");
+      await w.find("form").trigger("submit");
+      await vi.waitFor(() => expect(w.emitted("saved")).toHaveLength(2));
+      expect(service.updateSaved.mock.calls[1]).toStrictEqual([
+        "default",
+        "sa-1",
+        { ...BODY, also_move_alert_ids: ["a-p99"] },
+      ]);
+    });
+
+    it("shows the server's sentence when moving an alert is refused, and saves nothing", async () => {
+      vi.mocked(autoresolve).updateSaved.mockRejectedValue({
+        response: { status: 403, data: { code: 403, message: "You cannot update this alert." } },
+      });
+      const w = await mountForm({ saved: linked() });
+
+      await box("a-5xx").trigger("click");
+      await w.find("form").trigger("submit");
+      await vi.waitFor(() =>
+        expect(w.find('[data-test="autoresolve-saved-form-refusal"]').text()).toBe(
+          "You cannot update this alert.",
+        ),
+      );
+      expect(w.emitted("saved")).toBeUndefined();
+      expect(box("a-5xx").attributes("aria-checked")).toBe("true");
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["a new AutoResolve", {}],
+      ["an edit of one that only a person starts", { saved: savedWith(CONNECTIONS) }],
+    ])("says nothing about versions on %s", async (_case, props) => {
+      const w = await mountForm(props);
+
+      expect(w.find(VERSION_LINE).exists()).toBe(false);
+      expect(w.find(ALSO_MOVE).exists()).toBe(false);
+    });
   });
 });

@@ -94,6 +94,7 @@ pub(crate) fn new_run(id: &str) -> NewRun {
         turn_deadline_us: None,
         idempotency_key: id.into(),
         incident_id: None,
+        version_n: None,
         now_us: 1,
     }
 }

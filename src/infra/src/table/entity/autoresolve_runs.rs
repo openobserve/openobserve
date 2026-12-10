@@ -82,6 +82,8 @@ pub struct Model {
     pub incident_id: Option<String>,
     /// Who declined the run's plan; the decline time is `ended_at_us`.
     pub declined_by: Option<String>,
+    /// The version of its saved AutoResolve the run started from; null for older runs.
+    pub version_n: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

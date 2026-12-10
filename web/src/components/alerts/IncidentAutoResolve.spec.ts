@@ -144,6 +144,16 @@ describe("IncidentAutoResolve", () => {
     expect(push).toHaveBeenCalledWith(runPage("run-1"));
   });
 
+  it("labels a run that waits for the incident's analysis, and it is the live run", async () => {
+    service.getIncident.mockResolvedValue(
+      incident({ run: { ...LIVE_RUN, state: "waiting_analysis" } }),
+    );
+    const w = await mountSection();
+
+    expect(w.find(sel("run")).text()).toContain("Waits for the incident analysis");
+    expect(w.find(sel("new-run")).attributes("disabled")).toBeDefined();
+  });
+
   it("Run starts the saved AutoResolve for this incident and opens its run", async () => {
     service.getIncident.mockResolvedValue(incident());
     service.runSaved.mockResolvedValue(axiosReply({ run_id: "run-9" }));

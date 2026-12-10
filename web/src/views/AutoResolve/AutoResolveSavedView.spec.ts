@@ -35,7 +35,12 @@ vi.mock("@/services/alerts", async (importOriginal) => {
 
 import autoresolve, { type AutoResolveSaved } from "@/services/autoresolve";
 import alerts from "@/services/alerts";
-import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import {
+  autoresolveSaved,
+  autoresolveSavedTrigger,
+  autoresolveVersion,
+  autoresolveVersionRow,
+} from "@/test/unit/fixtures/autoresolveSaved";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
 import AutoResolveSavedView from "./AutoResolveSavedView.vue";
 
@@ -284,5 +289,206 @@ describe("AutoResolveSavedView", () => {
     expect(switchOf("t-paused").attributes("disabled")).toBeDefined();
     expect(switchOf("t-fires").attributes("disabled")).toBeUndefined();
     expect(row("t-fires").find(sel("remove")).attributes("disabled")).toBeUndefined();
+  });
+});
+
+describe("AutoResolveSavedView versions", () => {
+  const BEHIND = autoresolveSavedTrigger({ id: "t-behind", version_n: 2 });
+  const MOVED = autoresolveSavedTrigger({
+    id: "t-moved",
+    kind: "incident",
+    alert_id: "a-p99",
+    alert_name: "Latency p99",
+    version_n: 3,
+    version_moved_by: "sam@example.com",
+    version_moved_at_us: (Date.now() - 600_000) * 1000,
+  });
+  const GONE = autoresolveSavedTrigger({
+    id: "t-gone",
+    alert_id: "a-gone",
+    alert_name: null,
+    alert_enabled: null,
+  });
+  const VERSIONED = autoresolveSaved({ version_n: 3, triggers: [BEHIND, MOVED, GONE] });
+
+  const CLUSTER = { id: "c1", name: "Cluster" };
+  const NEW_GOAL = "Restart the payments pods and roll back the last deploy";
+  const VERSIONS = [
+    autoresolveVersion(),
+    autoresolveVersion({ n: 2, connections: [CLUSTER, { id: "c-git", name: "github" }] }),
+    autoresolveVersion({
+      n: 3,
+      goal: NEW_GOAL,
+      connections: [CLUSTER, { id: "c-argo", name: "argocd-prod" }],
+    }),
+  ];
+  const ROWS = [
+    autoresolveVersionRow({
+      n: 3,
+      saved_by: "ada@example.com",
+      alerts: 1,
+      last_move: { by: "sam@example.com", at_us: 1_700_000_900_000_000 },
+    }),
+    autoresolveVersionRow({ n: 2, alerts: 2 }),
+    autoresolveVersionRow(),
+  ];
+
+  const versionRow = (n: number) => wrapper!.find(`[data-test="autoresolve-saved-version-${n}"]`);
+  const changes = (n: number, part: string) =>
+    versionRow(n).find(`[data-test="autoresolve-version-${part}"]`);
+  const openChanges = async (n: number) => {
+    await versionRow(n)
+      .find('[data-test="autoresolve-saved-version-see-changes"]')
+      .trigger("click");
+    await flushPromises();
+  };
+  const mountVersioned = (saved: AutoResolveSaved = VERSIONED) => {
+    service.listSavedVersions.mockResolvedValue(axiosReply(ROWS));
+    service.getSavedVersion.mockImplementation((_org, _id, n) =>
+      Promise.resolve(axiosReply(VERSIONS[n - 1])),
+    );
+    return mountView(saved);
+  };
+
+  it("each link shows its version, and a moved link says who moved it", async () => {
+    await mountVersioned();
+
+    expect(row("t-behind").find(sel("version")).text()).toBe("v2");
+    expect(row("t-moved").find(sel("version")).text()).toBe("v3");
+    expect(row("t-gone").find(sel("version")).text()).toBe("v1");
+    expect(row("t-behind").find(sel("line")).text()).toContain(
+      "When it fires · Attached by ada@example.com on ",
+    );
+    expect(row("t-moved").find(sel("line")).text()).toMatch(
+      /^Suggested in Slack · Moved to v3 by sam@example\.com, 10 min/,
+    );
+  });
+
+  it("offers Use v3 only on a link that is behind, and moves it to the latest", async () => {
+    service.setSavedTriggerVersion.mockResolvedValue(
+      axiosReply({
+        ...VERSIONED,
+        triggers: [
+          { ...BEHIND, version_n: 3, version_moved_by: "root@example.com", version_moved_at_us: 1 },
+          MOVED,
+          GONE,
+        ],
+      }),
+    );
+    await mountVersioned();
+
+    expect(row("t-moved").find(sel("use-latest")).exists()).toBe(false);
+    expect(row("t-behind").find(sel("use-latest")).text()).toBe("Use v3");
+
+    await row("t-behind").find(sel("use-latest")).trigger("click");
+    await flushPromises();
+    expect(service.setSavedTriggerVersion.mock.calls).toEqual([["default", "s1", "t-behind", 3]]);
+    expect(row("t-behind").find(sel("version")).text()).toBe("v3");
+    expect(row("t-behind").find(sel("use-latest")).exists()).toBe(false);
+  });
+
+  it("Change version lists every other version and moves the link to the chosen one", async () => {
+    service.setSavedTriggerVersion.mockResolvedValue(
+      axiosReply({ ...VERSIONED, triggers: [BEHIND, { ...MOVED, version_n: 1 }, GONE] }),
+    );
+    await mountVersioned();
+
+    await row("t-moved").find(sel("change-version")).trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const options = document.body.querySelectorAll<HTMLElement>(
+      '[data-test^="autoresolve-starts-from-version-option-"]',
+    );
+    expect([...options].map((option) => option.textContent?.trim())).toEqual(["v2", "v1"]);
+
+    document.body
+      .querySelector<HTMLElement>('[data-test="autoresolve-starts-from-version-option-1"]')!
+      .click();
+    await flushPromises();
+    expect(service.setSavedTriggerVersion.mock.calls).toEqual([["default", "s1", "t-moved", 1]]);
+    expect(row("t-moved").find(sel("version")).text()).toBe("v1");
+  });
+
+  it("gives no version controls to a deleted alert's link, or while there is one version", async () => {
+    await mountVersioned();
+    expect(row("t-gone").find(sel("use-latest")).exists()).toBe(false);
+    expect(row("t-gone").find(sel("change-version")).exists()).toBe(false);
+    expect(row("t-gone").find(sel("remove")).exists()).toBe(true);
+    wrapper!.unmount();
+    queryClient.clear();
+
+    await mountView();
+    expect(row("t-fires").find(sel("version")).text()).toBe("v1");
+    expect(wrapper!.find(sel("change-version")).exists()).toBe(false);
+    expect(wrapper!.find(sel("use-latest")).exists()).toBe(false);
+  });
+
+  it("shows the server's sentence when a move is refused", async () => {
+    const removed = "An MCP of version 3 was removed. Move this alert to version 4 instead.";
+    service.setSavedTriggerVersion.mockRejectedValue(refusal(400, removed));
+    const w = await mountVersioned();
+
+    await row("t-behind").find(sel("use-latest")).trigger("click");
+    await flushPromises();
+    expect(w.find(sel("refusal")).text()).toBe(removed);
+    expect(row("t-behind").find(sel("version")).text()).toBe("v2");
+  });
+
+  it("lists the versions newest first, with who saved each and the alerts on it", async () => {
+    const w = await mountVersioned();
+
+    expect(service.listSavedVersions.mock.calls).toEqual([["default", "s1"]]);
+    const rows = w.findAll('li[data-test^="autoresolve-saved-version-"]');
+    expect(rows.map((r) => r.attributes("data-test"))).toEqual([
+      "autoresolve-saved-version-3",
+      "autoresolve-saved-version-2",
+      "autoresolve-saved-version-1",
+    ]);
+    const by = '[data-test="autoresolve-saved-version-by"]';
+    const alerts = '[data-test="autoresolve-saved-version-alerts"]';
+    const latest = '[data-test="autoresolve-saved-version-latest"]';
+    expect(versionRow(3).find(latest).text()).toBe("Latest");
+    expect(versionRow(3).find(by).text()).toContain("ada@example.com, ");
+    expect(versionRow(3).find(alerts).text()).toBe("1 alert · moved by sam@example.com");
+    expect(versionRow(2).find(latest).exists()).toBe(false);
+    expect(versionRow(2).find(alerts).text()).toBe("2 alerts");
+    expect(versionRow(1).find(alerts).text()).toBe("no alerts");
+    // The first version has nothing before it to compare with.
+    expect(versionRow(1).find('[data-test="autoresolve-saved-version-see-changes"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("an AutoResolve with one version shows no Versions row", async () => {
+    const w = await mountView();
+
+    expect(w.find('[data-test="autoresolve-saved-versions"]').exists()).toBe(false);
+    expect(service.listSavedVersions).not.toHaveBeenCalled();
+  });
+
+  it("See changes shows the goal before and after, and the MCPs added and removed", async () => {
+    await mountVersioned();
+    expect(service.getSavedVersion).not.toHaveBeenCalled();
+
+    await openChanges(3);
+    expect(service.getSavedVersion.mock.calls).toEqual(
+      expect.arrayContaining([
+        ["default", "s1", 3],
+        ["default", "s1", 2],
+      ]),
+    );
+    expect(changes(3, "goal-before").text()).toBe(VERSIONS[1].goal);
+    expect(changes(3, "goal-after").text()).toBe(NEW_GOAL);
+    expect(changes(3, "mcps-added").text()).toContain("argocd-prod");
+    expect(changes(3, "mcps-added").text()).not.toContain("Cluster");
+    expect(changes(3, "mcps-removed").text()).toContain("github");
+
+    // Version 2 only added an MCP, so it shows no goal and nothing removed.
+    await openChanges(2);
+    expect(changes(2, "mcps-added").text()).toContain("github");
+    expect(changes(2, "goal-before").exists()).toBe(false);
+    expect(changes(2, "mcps-removed").exists()).toBe(false);
+
+    await openChanges(3);
+    expect(changes(3, "changes").exists()).toBe(false);
   });
 });
