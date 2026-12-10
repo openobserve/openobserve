@@ -179,6 +179,11 @@ impl StreamAccessDenied {
         self.unanswered.first().map(|(_, err)| *err)
     }
 
+    /// The outage on any source, refusals or not: a per-source list must not drop what it hides.
+    pub fn any_outage(&self) -> Option<AuthzUnavailable> {
+        self.unanswered.first().map(|(_, err)| *err)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.denials.is_empty() && self.unanswered.is_empty()
     }
@@ -2947,6 +2952,29 @@ mod tests {
         assert!(
             stream_access_message("o1", &denied).contains("logs/secret"),
             "{denied:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_per_source_list_surfaces_the_outage_beside_a_refusal() {
+        let checker = FakeStreamChecker::default();
+        checker.fail_stream_read_once("u1", "flaky");
+        let denied = authorize_with(
+            &checker,
+            "u1",
+            &[
+                stream("o1", StreamType::Logs, "flaky"),
+                stream("o1", StreamType::Logs, "secret"),
+            ],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(denied.denials.len(), 1, "{denied:?}");
+        assert_eq!(
+            denied.any_outage(),
+            Some(AuthzUnavailable {
+                reason: UnavailableReason::Timeout
+            })
         );
     }
 

@@ -4476,7 +4476,8 @@ pub async fn enable_alert_bulk(
         }
     }
 
-    // Every source check runs before any write, so an outage answers 503 with nothing enabled.
+    // Alert source checks run before any write, so their outage answers 503 with nothing enabled;
+    // a composite is checked at its turn, so its outage answers 503 after earlier ids were toggled.
     #[cfg(feature = "enterprise")]
     let mut denials: StdHashMap<String, String> = StdHashMap::new();
     #[cfg(feature = "enterprise")]
