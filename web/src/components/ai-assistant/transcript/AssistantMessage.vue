@@ -352,6 +352,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="endedAt.full" />
         </time>
         <slot name="actions" />
+        <AssistantTurnCredits
+          v-if="turn"
+          :message="message"
+          :readonly="readonly"
+          :turn="turn"
+          :separated="!!$slots.actions"
+        />
       </div>
     </AssistantAnswerEnd>
     <OText
@@ -490,6 +497,7 @@ import AssistantQueryBlock, {
   type QueryBlock,
 } from "@/components/ai-assistant/evidence/AssistantQueryBlock.vue";
 import AssistantSources from "@/components/ai-assistant/evidence/AssistantSources.vue";
+import AssistantTurnCredits from "@/components/ai-assistant/evidence/AssistantTurnCredits.vue";
 import {
   claimNumbersKey,
   claimSourcesKey,

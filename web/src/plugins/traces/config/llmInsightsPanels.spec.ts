@@ -200,6 +200,14 @@ describe("cost and token trends add up to the tiles", () => {
       unattributedLabel: "Unattributed",
     });
 
+  // Each branch reads only the spans that carry the usage columns it sums.
+  const usageSpans: Record<string, string> = {
+    "cost-trend": "(gen_ai_usage_cost IS NOT NULL)",
+    "token-trend":
+      "(gen_ai_usage_input_tokens IS NOT NULL OR gen_ai_usage_output_tokens IS NOT NULL " +
+      "OR gen_ai_usage_total_tokens IS NOT NULL)",
+  };
+
   it("adds the traces whose cost is only on their agent spans as an Unattributed series", () => {
     const sql = render("cost-trend");
     expect(sql).toContain("UNION ALL");
@@ -211,13 +219,16 @@ describe("cost and token trends add up to the tiles", () => {
     expect(sql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(2);
   });
 
-  it("sums every agent span of an agent-only trace in both trends", () => {
+  it("sums the agent spans of an agent-only trace in both trends", () => {
     for (const id of ["cost-trend", "token-trend"]) {
       const sql = render(id);
-      expect(sql).toContain(`FROM "s" WHERE trace_id IS NOT NULL AND (gen_ai_agent_name = 'a')`);
+      expect(sql).toContain(
+        `FROM "s" WHERE trace_id IS NOT NULL AND ${usageSpans[id]} ` +
+          `AND (gen_ai_agent_name = 'a') GROUP BY trace_id`,
+      );
       expect(sql).toContain("SUM(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN");
       expect(sql).not.toContain("MAX(CASE WHEN gen_ai_operation_name = 'invoke_agent'");
-      expect(sql).not.toContain(" JOIN ");
+      expect(sql).not.toContain("JOIN");
     }
   });
 

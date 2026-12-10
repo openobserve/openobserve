@@ -46,6 +46,15 @@ const ROUTE_TAB_MAPS: Record<string, Record<string, string>> = {
     ansible: "ansible",
     terraform: "terraform",
     "github-actions": "github-actions",
+    gitlab: "gitlab",
+    circleci: "circleci",
+    buildkite: "buildkite",
+    "azure-devops": "azure-devops",
+    argocd: "argocd",
+    "argo-rollouts": "argo-rollouts",
+    "argo-workflows": "argo-workflows",
+    fluxcd: "fluxcd",
+    tekton: "tekton",
   },
 
   languages: {

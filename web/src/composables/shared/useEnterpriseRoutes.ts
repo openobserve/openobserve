@@ -150,6 +150,8 @@ const useEnterpriseRoutes = () => {
       name: "iam",
       component: IdentityAccessManagement,
       meta: { allowOnEmptyData: true },
+      // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
+      redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
       },

@@ -57,7 +57,6 @@ const TOOLS_WITH_SHARED_SCHEMA: &[(&str, &str)] = &[
 const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     // Top-level URL params — internal routing / UI hints
     "/properties/is_ui_histogram",
-    "/properties/is_multi_stream_search",
     "/properties/validate",
     // Request body (Request struct) — internal tracking fields
     "/properties/request_body/properties/encoding",
@@ -550,7 +549,6 @@ mod tests {
                 // Top-level URL query params (internal)
                 "org_id": {"type": "string"},
                 "is_ui_histogram": {"type": "boolean"},
-                "is_multi_stream_search": {"type": "boolean"},
                 "validate": {"type": "boolean"},
                 "request_body": {
                     "type": "object",
@@ -582,10 +580,6 @@ mod tests {
         assert!(
             top.get("is_ui_histogram").is_none(),
             "is_ui_histogram should be removed"
-        );
-        assert!(
-            top.get("is_multi_stream_search").is_none(),
-            "is_multi_stream_search should be removed"
         );
         assert!(top.get("validate").is_none(), "validate should be removed");
         assert!(top.get("org_id").is_some(), "org_id should be preserved");

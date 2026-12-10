@@ -48,7 +48,7 @@ pub(super) const V4_ONLY: &str = "trace_stream!=\"\"";
 pub(super) const QUANTILES: [f64; 3] = [0.5, 0.95, 0.99];
 /// The engine ignores `step` on an instant query; any positive value works.
 const INSTANT_STEP_MICROS: i64 = 300_000_000;
-/// Positions inside a `plan_queries` result; `assemble` reads by these.
+/// Positions inside the per-quantile expansion of a plan's results; `assemble` reads by these.
 const IDX_REQUESTS: usize = 0;
 const IDX_FAILED: usize = 1;
 const IDX_CLIENT_Q: usize = 2;
@@ -83,6 +83,9 @@ const PLAN_NAMES: [&str; PLAN_LEN_FILTERED] = [
     "org_inbound",
     "org_server_count",
 ];
+/// Slots filled by one `histogram_quantiles` query each, one slot per entry of [QUANTILES].
+const QUANTILE_GROUPS: [usize; 3] = [IDX_CLIENT_Q, IDX_SERVER_Q, IDX_BASELINE_Q];
+const LABEL_QUANTILE: &str = "quantile";
 /// The OTel collector's servicegraph connector labels its entry and unresolved edges this way.
 const COLLECTOR_VIRTUAL_NODE: &str = "virtual_node";
 /// Results read through the edge matcher; an `agent_env` filter is enforced on these rows.
@@ -309,9 +312,9 @@ where
     let range_ms = (end.saturating_sub(start) / 1_000).max(1_000) + 1;
     let plan =
         |v4_only| plan_queries(filter, v4_only, range_ms, start, end).map_err(anyhow::Error::msg);
-    let mut results = run_plan(&plan(true)?, &run).await;
+    let mut results = expand_quantiles(run_plan(&plan(true)?, &run).await);
     if filter.reads_every_stream() && no_v4_output(&results) {
-        results = run_plan(&plan(false)?, &run).await;
+        results = expand_quantiles(run_plan(&plan(false)?, &run).await);
     }
     let (results, degraded) = settle_plan(results)?;
     let (mut input, mut meta) = assemble(results, filter.agent_env.as_deref())?;
@@ -357,6 +360,44 @@ fn settle_plan(
     Ok((settled, degraded))
 }
 
+/// Lays each `histogram_quantiles` result out as one result per quantile, in `assemble` order.
+fn expand_quantiles(
+    issued: Vec<Result<Vec<InstantValue>, anyhow::Error>>,
+) -> Vec<Result<Vec<InstantValue>, anyhow::Error>> {
+    let mut expanded = Vec::with_capacity(issued.len() + 2 * QUANTILE_GROUPS.len());
+    for r in issued {
+        if QUANTILE_GROUPS.contains(&expanded.len()) {
+            expanded.extend(split_quantiles(r));
+        } else {
+            expanded.push(r);
+        }
+    }
+    expanded
+}
+
+/// Rows lose the `quantile` label so they match what one `histogram_quantile` per φ returned.
+fn split_quantiles(
+    r: Result<Vec<InstantValue>, anyhow::Error>,
+) -> [Result<Vec<InstantValue>, anyhow::Error>; 3] {
+    let rows = match r {
+        Ok(rows) => rows,
+        Err(e) => {
+            let msg = e.to_string();
+            return std::array::from_fn(|_| Err(anyhow::anyhow!("{msg}")));
+        }
+    };
+    let mut slots: [Vec<InstantValue>; 3] = Default::default();
+    for mut row in rows {
+        let phi = row.labels.get_value(LABEL_QUANTILE).parse::<f64>().ok();
+        let Some(slot) = QUANTILES.iter().position(|q| Some(*q) == phi) else {
+            continue;
+        };
+        row.labels.retain(|l| l.name != LABEL_QUANTILE);
+        slots[slot].push(row);
+    }
+    slots.map(Ok)
+}
+
 /// No v4 edges and no processed mark: whatever graph the org has came from a collector connector.
 fn no_v4_output(results: &[Result<Vec<InstantValue>, anyhow::Error>]) -> bool {
     [IDX_REQUESTS, IDX_PROCESSED]
@@ -364,7 +405,7 @@ fn no_v4_output(results: &[Result<Vec<InstantValue>, anyhow::Error>]) -> bool {
         .all(|&i| matches!(results.get(i), Some(Ok(rows)) if rows.is_empty()))
 }
 
-/// Query text and evaluation time in the fixed order `assemble` consumes.
+/// Query text and evaluation time; [expand_quantiles] turns the results into `assemble` order.
 fn plan_queries(
     filter: &ReadFilter,
     v4_only: bool,
@@ -379,14 +420,14 @@ fn plan_queries(
     let mut plan = Vec::with_capacity(PLAN_LEN_FILTERED);
     plan.push((q_requests(e, by_env, range_ms), end));
     plan.push((q_failed(e, by_env, range_ms), end));
-    plan.extend(QUANTILES.map(|q| (q_client_quantile(q, e, by_env, range_ms), end)));
-    plan.extend(QUANTILES.map(|q| (q_server_quantile(q, n, range_ms), end)));
+    plan.push((q_client_quantiles(e, by_env, range_ms), end));
+    plan.push((q_server_quantiles(n, range_ms), end));
     plan.push((q_server_count(n, range_ms), end));
     plan.push((q_server_failed(n, range_ms), end));
     plan.push((q_unresolved(n, range_ms), end));
     plan.push((q_processed(n), end));
     plan.push((q_instances(e, by_env, range_ms), end));
-    plan.extend(QUANTILES.map(|q| (q_client_quantile(q, e, by_env, range_ms), start)));
+    plan.push((q_client_quantiles(e, by_env, range_ms), start));
     if !filter.is_empty() {
         plan.push((q_org_inbound(org, range_ms), end));
         plan.push((q_org_server_count(org, range_ms), end));
@@ -545,19 +586,25 @@ fn q_failed(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
     )
 }
 
-fn q_client_quantile(q: f64, edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
-    format!(
-        "histogram_quantile({q}, sum by (le, {}) (rate({}[{range_ms}ms])))",
-        edge_by(by_env),
-        selector(&format!("{M_CLIENT_SECONDS}_bucket"), edge_matcher)
-    )
+/// Every φ of [QUANTILES] from one scan of the buckets, each row labelled `quantile="<φ>"`.
+fn quantiles_of(buckets: &str) -> String {
+    let phis = QUANTILES.map(|q| q.to_string()).join(", ");
+    format!("histogram_quantiles({buckets}, \"{LABEL_QUANTILE}\", {phis})")
 }
 
-fn q_server_quantile(q: f64, node_matcher: &str, range_ms: i64) -> String {
-    format!(
-        "histogram_quantile({q}, sum by (le, server) (rate({}[{range_ms}ms])))",
+fn q_client_quantiles(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+    quantiles_of(&format!(
+        "sum by (le, {}) (rate({}[{range_ms}ms]))",
+        edge_by(by_env),
+        selector(&format!("{M_CLIENT_SECONDS}_bucket"), edge_matcher)
+    ))
+}
+
+fn q_server_quantiles(node_matcher: &str, range_ms: i64) -> String {
+    quantiles_of(&format!(
+        "sum by (le, server) (rate({}[{range_ms}ms]))",
         selector(&format!("{M_SERVER_SECONDS}_bucket"), node_matcher)
-    )
+    ))
 }
 
 fn q_server_count(node_matcher: &str, range_ms: i64) -> String {
@@ -899,6 +946,10 @@ mod tests {
     const BOTH: &str = "trace_stream=\"default\",agent_env=\"prod\"";
     const SECOND: i64 = 1_000_000;
     const BASE: i64 = 1_000 * SECOND;
+    const ISSUED_UNFILTERED: usize = 10;
+    const ISSUED_FILTERED: usize = 12;
+    /// Where the two org-scope queries start among the issued queries of a filtered read.
+    const ISSUED_ORG: usize = ISSUED_FILTERED - 2;
 
     /// One `request_total` series per `(client, agent_env)`; `None` env writes a null label cell.
     struct RequestTotalProvider {
@@ -1065,8 +1116,15 @@ mod tests {
     }
 
     async fn engine_rows(provider: RequestTotalProvider, query: &str) -> Vec<InstantValue> {
-        let at =
-            std::time::UNIX_EPOCH + std::time::Duration::from_micros((BASE + 180 * SECOND) as u64);
+        engine_rows_at(provider, query, BASE + 180 * SECOND).await
+    }
+
+    async fn engine_rows_at(
+        provider: RequestTotalProvider,
+        query: &str,
+        at_micros: i64,
+    ) -> Vec<InstantValue> {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(at_micros as u64);
         let query_ctx = Arc::new(QueryContext {
             trace_id: "sg_read_test".to_string(),
             org_id: "org".to_string(),
@@ -1092,6 +1150,191 @@ mod tests {
             Value::Vector(v) => v,
             other => panic!("expected a vector, got {}", other.get_type()),
         }
+    }
+
+    /// The plan in `assemble` slots, each quantiles query repeated over its three slots.
+    fn slots(plan: Vec<(String, i64)>) -> Vec<(String, i64)> {
+        let mut out = vec![];
+        for p in plan {
+            let n = if QUANTILE_GROUPS.contains(&out.len()) {
+                QUANTILES.len()
+            } else {
+                1
+            };
+            out.extend(std::iter::repeat_n(p, n));
+        }
+        out
+    }
+
+    /// The per-quantile queries the read issued before `histogram_quantiles`.
+    fn legacy_client_quantile(q: f64, edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+        format!(
+            "histogram_quantile({q}, sum by (le, {}) (rate({}[{range_ms}ms])))",
+            edge_by(by_env),
+            selector(&format!("{M_CLIENT_SECONDS}_bucket"), edge_matcher)
+        )
+    }
+
+    fn legacy_server_quantile(q: f64, node_matcher: &str, range_ms: i64) -> String {
+        format!(
+            "histogram_quantile({q}, sum by (le, server) (rate({}[{range_ms}ms])))",
+            selector(&format!("{M_SERVER_SECONDS}_bucket"), node_matcher)
+        )
+    }
+
+    type Series = (Vec<(&'static str, &'static str)>, Vec<(i64, f64)>);
+
+    const LABEL_COLUMNS: [&str; 7] = [
+        "le",
+        "client",
+        "client_type",
+        "server",
+        "connection_type",
+        "trace_stream",
+        "agent_env",
+    ];
+
+    /// One table per metric over [LABEL_COLUMNS]; a label a series lacks is a null cell.
+    fn metric_provider(tables: &[(String, Vec<Series>)]) -> RequestTotalProvider {
+        let mut fields = vec![
+            Field::new(config::TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new(HASH_LABEL, DataType::UInt64, false),
+            Field::new(VALUE_LABEL, DataType::Float64, false),
+            Field::new(NAME_LABEL, DataType::Utf8, true),
+        ];
+        fields.extend(LABEL_COLUMNS.map(|l| Field::new(l, DataType::Utf8, true)));
+        let schema = Arc::new(Schema::new(fields));
+        let ctx = SessionContext::new();
+        let mut hash = 0u64;
+        for (metric, series) in tables {
+            let mut rows = vec![];
+            for (labels, samples) in series {
+                hash += 1;
+                rows.extend(samples.iter().map(|s| (hash, labels, *s)));
+            }
+            let mut columns: Vec<ArrayRef> = vec![
+                Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.2.0))),
+                Arc::new(UInt64Array::from_iter_values(rows.iter().map(|r| r.0))),
+                Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.2.1))),
+                Arc::new(StringArray::from_iter(
+                    rows.iter().map(|_| Some(metric.as_str())),
+                )),
+            ];
+            for col in LABEL_COLUMNS {
+                columns
+                    .push(Arc::new(StringArray::from_iter(rows.iter().map(|r| {
+                        r.1.iter().find(|(k, _)| *k == col).map(|(_, v)| *v)
+                    }))));
+            }
+            let batch = RecordBatch::try_new(schema.clone(), columns).unwrap();
+            let table = MemTable::try_new(schema.clone(), vec![vec![batch]]).unwrap();
+            ctx.register_table(metric.as_str(), Arc::new(table))
+                .unwrap();
+        }
+        RequestTotalProvider { ctx, schema }
+    }
+
+    /// Cumulative buckets of one histogram, each growing by its rate every 20 s step.
+    fn histogram(
+        labels: &[(&'static str, &'static str)],
+        rates: &[(&'static str, f64)],
+    ) -> Vec<Series> {
+        rates
+            .iter()
+            .map(|(le, rate)| {
+                let mut l = labels.to_vec();
+                l.push(("le", le));
+                let samples = (0..10)
+                    .map(|step| (BASE + step * 20 * SECOND, (step * step) as f64 * rate))
+                    .collect();
+                (l, samples)
+            })
+            .collect()
+    }
+
+    /// Client and server latency histograms, including one without enough buckets for a quantile.
+    fn latency_provider() -> RequestTotalProvider {
+        let rates = [
+            ("0.005", 1.0),
+            ("0.01", 3.0),
+            ("0.1", 7.5),
+            ("1", 9.0),
+            ("+Inf", 10.0),
+        ];
+        let skewed = [("0.005", 0.0), ("0.01", 0.25), ("0.1", 0.5), ("+Inf", 4.0)];
+        let edge = |client, client_type, server, ct, env| {
+            vec![
+                ("client", client),
+                ("client_type", client_type),
+                ("server", server),
+                ("connection_type", ct),
+                ("trace_stream", "default"),
+                ("agent_env", env),
+            ]
+        };
+        let mut client = vec![];
+        client.extend(histogram(&edge("a", "", "b", "", "prod"), &rates));
+        client.extend(histogram(&edge("a", "", "b", "", "dev"), &skewed));
+        client.extend(histogram(&edge("a", "", "db", "database", "prod"), &skewed));
+        client.extend(histogram(&edge("user", "user", "a", "", "prod"), &rates));
+        client.extend(histogram(&edge("x", "", "y", "", "prod"), &[("+Inf", 2.0)]));
+        let node = |server| vec![("server", server), ("trace_stream", "default")];
+        let mut server = vec![];
+        server.extend(histogram(&node("b"), &rates));
+        server.extend(histogram(&node("db"), &skewed));
+        server.extend(histogram(&node("y"), &[("+Inf", 2.0)]));
+        metric_provider(&[
+            (format!("{M_CLIENT_SECONDS}_bucket"), client),
+            (format!("{M_SERVER_SECONDS}_bucket"), server),
+        ])
+    }
+
+    /// Order-free rows with exact value bits, so two result sets compare bit for bit.
+    fn row_bits(rows: &[InstantValue]) -> Vec<(Vec<(String, String)>, u64)> {
+        let mut out: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                let mut labels: Vec<_> = r
+                    .labels
+                    .iter()
+                    .map(|l| (l.name.clone(), l.value.clone()))
+                    .collect();
+                labels.sort();
+                (labels, r.sample.value.to_bits())
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Edge and node counts for the latency fixture; every other non-histogram query is empty.
+    fn latency_counts(q: &str) -> Vec<InstantValue> {
+        let edge = |client, client_type, server, ct, v| {
+            row(
+                &[
+                    ("client", client),
+                    ("client_type", client_type),
+                    ("server", server),
+                    ("connection_type", ct),
+                    ("trace_stream", "default"),
+                ],
+                v,
+            )
+        };
+        if q.starts_with("sum by (client, client_type, server, connection_type, trace_stream)") {
+            return vec![
+                edge("a", "", "b", "", 10.0),
+                edge("a", "", "db", "database", 4.0),
+                edge("user", "user", "a", "", 3.0),
+                edge("x", "", "y", "", 2.0),
+            ];
+        }
+        if q.starts_with("sum by (server, trace_stream)") {
+            return ["b", "db", "y"]
+                .map(|s| row(&[("server", s), ("trace_stream", "default")], 5.0))
+                .to_vec();
+        }
+        vec![]
     }
 
     async fn assemble_requests_via_engine(
@@ -1185,12 +1428,12 @@ mod tests {
             "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total[60000ms]))"
         );
         assert_eq!(
-            q_client_quantile(0.5, "", false, 60_000),
-            "histogram_quantile(0.5, sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket[60000ms])))"
+            q_client_quantiles("", false, 60_000),
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
-            q_server_quantile(0.99, "", 60_000),
-            "histogram_quantile(0.99, sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket[60000ms])))"
+            q_server_quantiles("", 60_000),
+            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_count("", 60_000),
@@ -1233,12 +1476,12 @@ mod tests {
             "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\"}[3600000ms]))"
         );
         assert_eq!(
-            q_client_quantile(0.95, M, false, 3_600_000),
-            "histogram_quantile(0.95, sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\"}[3600000ms])))"
+            q_client_quantiles(M, false, 3_600_000),
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\"}[3600000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
-            q_server_quantile(0.5, M, 3_600_000),
-            "histogram_quantile(0.5, sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket{trace_stream=\"default\"}[3600000ms])))"
+            q_server_quantiles(M, 3_600_000),
+            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket{trace_stream=\"default\"}[3600000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_count(M, 3_600_000),
@@ -1269,8 +1512,8 @@ mod tests {
             "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{agent_env=\"prod\"}[60000ms]))"
         );
         assert_eq!(
-            q_client_quantile(0.99, ENV, true, 60_000),
-            "histogram_quantile(0.99, sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{agent_env=\"prod\"}[60000ms])))"
+            q_client_quantiles(ENV, true, 60_000),
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{agent_env=\"prod\"}[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_instances(ENV, true, 60_000),
@@ -1285,8 +1528,8 @@ mod tests {
             "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\",agent_env=\"prod\"}[60000ms]))"
         );
         assert_eq!(
-            q_client_quantile(0.5, BOTH, true, 60_000),
-            "histogram_quantile(0.5, sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\",agent_env=\"prod\"}[60000ms])))"
+            q_client_quantiles(BOTH, true, 60_000),
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\",agent_env=\"prod\"}[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_instances(BOTH, true, 60_000),
@@ -1439,6 +1682,8 @@ mod tests {
             1_060_000_000,
         )
         .unwrap();
+        assert_eq!(plan.len(), ISSUED_UNFILTERED);
+        let plan = slots(plan);
         assert_eq!(plan.len(), PLAN_LEN_UNFILTERED);
         assert!(
             plan[..IDX_BASELINE_Q]
@@ -1454,18 +1699,17 @@ mod tests {
         assert_eq!(plan[IDX_PROCESSED].0, q_processed(""));
         assert_eq!(plan[IDX_INSTANCES].0, q_instances("", false, 60_000));
         assert_eq!(
-            plan[IDX_BASELINE_Q].0,
-            q_client_quantile(0.5, "", false, 60_000)
-        );
-        assert_eq!(
             plan[IDX_BASELINE_Q + 2].0,
-            q_client_quantile(0.99, "", false, 60_000)
+            q_client_quantiles("", false, 60_000)
         );
+        assert_eq!(plan[IDX_CLIENT_Q].0, plan[IDX_BASELINE_Q].0);
 
         let both = filter(Some("default"), Some("prod"));
         let plan = plan_queries(&both, true, 60_000, 1_000_000_000, 1_060_000_000).unwrap();
+        assert_eq!(plan.len(), ISSUED_FILTERED);
+        let plan = slots(plan);
         assert_eq!(plan.len(), PLAN_LEN_FILTERED);
-        assert_eq!(plan[IDX_SERVER_Q].0, q_server_quantile(0.5, M, 60_000));
+        assert_eq!(plan[IDX_SERVER_Q + 1].0, q_server_quantiles(M, 60_000));
         assert_eq!(plan[IDX_SERVER_COUNT].0, q_server_count(M, 60_000));
         assert_eq!(plan[IDX_SERVER_FAILED].0, q_server_failed(M, 60_000));
         assert_eq!(
@@ -1476,7 +1720,7 @@ mod tests {
         assert_eq!(plan[IDX_INSTANCES].0, q_instances(BOTH, true, 60_000));
         assert_eq!(
             plan[IDX_BASELINE_Q + 1].0,
-            q_client_quantile(0.95, BOTH, true, 60_000)
+            q_client_quantiles(BOTH, true, 60_000)
         );
         assert_eq!(plan[IDX_ORG_INBOUND].0, q_org_inbound(V4_ONLY, 60_000));
         assert_eq!(
@@ -1492,7 +1736,7 @@ mod tests {
             filter(None, Some("prod")),
             filter(Some("default"), Some("prod")),
         ] {
-            let plan = plan_queries(&f, true, 60_000, 1_000_000_000, 1_060_000_000).unwrap();
+            let plan = slots(plan_queries(&f, true, 60_000, 1_000_000_000, 1_060_000_000).unwrap());
             for (idx, (query, _)) in plan.iter().enumerate() {
                 assert_eq!(
                     IDX_EDGE_FAMILY.contains(&idx),
@@ -1504,9 +1748,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_fetch_issues_16_unfiltered_and_18_filtered() {
+    async fn test_fetch_issues_10_unfiltered_and_12_filtered() {
         let (queries, input) = issued(&ReadFilter::default()).await;
-        assert_eq!(queries.len(), 16);
+        assert_eq!(queries.len(), ISSUED_UNFILTERED);
         assert!(input.node_only_services);
         assert!(queries.iter().all(|(q, _)| q.contains(V4_ONLY)));
         assert!(queries.iter().all(|(q, _)| !q.contains("[60000ms]")));
@@ -1515,27 +1759,27 @@ mod tests {
                 .iter()
                 .filter(|(_, at)| *at == 1_000_000_000)
                 .count(),
-            3
+            1
         );
         assert!(queries.contains(&(q_requests(V4_ONLY, false, 60_001), 1_060_000_000)));
 
         let (queries, input) = issued(&filter(Some("default"), None)).await;
-        assert_eq!(queries.len(), 18);
+        assert_eq!(queries.len(), ISSUED_FILTERED);
         assert!(input.node_only_services);
         assert!(queries.contains(&(q_server_count(M, 60_001), 1_060_000_000)));
         assert!(queries.contains(&(q_org_server_count(V4_ONLY, 60_001), 1_060_000_000)));
 
         let (queries, input) = issued(&filter(None, Some("prod"))).await;
-        assert_eq!(queries.len(), 18);
+        assert_eq!(queries.len(), ISSUED_FILTERED);
         assert!(!input.node_only_services);
         let v4_env = format!("{V4_ONLY},{ENV}");
         assert!(queries.contains(&(q_requests(&v4_env, true, 60_001), 1_060_000_000)));
         assert!(queries.contains(&(q_server_count(V4_ONLY, 60_001), 1_060_000_000)));
         assert!(queries.contains(&(q_org_inbound(V4_ONLY, 60_001), 1_060_000_000)));
-        assert!(queries.contains(&(q_client_quantile(0.5, &v4_env, true, 60_001), 1_000_000_000)));
+        assert!(queries.contains(&(q_client_quantiles(&v4_env, true, 60_001), 1_000_000_000)));
 
         let (queries, input) = issued(&filter(Some("default"), Some("prod"))).await;
-        assert_eq!(queries.len(), 18);
+        assert_eq!(queries.len(), ISSUED_FILTERED);
         assert!(!input.node_only_services);
         assert!(queries.contains(&(q_instances(BOTH, true, 60_001), 1_060_000_000)));
         assert!(queries.contains(&(q_processed(M), 1_060_000_000)));
@@ -1568,13 +1812,25 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_reads_all_series_only_without_any_v4_output() {
         let queries = issued_with(&ReadFilter::default(), |_| vec![]).await;
-        assert_eq!(queries.len(), 32);
-        assert!(queries[..16].iter().all(|q| q.contains(V4_ONLY)));
-        assert!(queries[16..].iter().all(|q| !q.contains('{')));
+        assert_eq!(queries.len(), 2 * ISSUED_UNFILTERED);
+        assert!(
+            queries[..ISSUED_UNFILTERED]
+                .iter()
+                .all(|q| q.contains(V4_ONLY))
+        );
+        assert!(
+            queries[ISSUED_UNFILTERED..]
+                .iter()
+                .all(|q| !q.contains('{'))
+        );
 
         let queries = issued_with(&filter(None, Some("prod")), |_| vec![]).await;
-        assert_eq!(queries.len(), 36);
-        assert!(queries[18..].iter().all(|q| !q.contains(V4_ONLY)));
+        assert_eq!(queries.len(), 2 * ISSUED_FILTERED);
+        assert!(
+            queries[ISSUED_FILTERED..]
+                .iter()
+                .all(|q| !q.contains(V4_ONLY))
+        );
     }
 
     #[tokio::test]
@@ -1588,7 +1844,7 @@ mod tests {
             }
         })
         .await;
-        assert_eq!(edges.len(), 16);
+        assert_eq!(edges.len(), ISSUED_UNFILTERED);
 
         let processed = issued_with(&ReadFilter::default(), |q| {
             if q.contains(PROCESSED_TIMESTAMP_STREAM) {
@@ -1598,7 +1854,7 @@ mod tests {
             }
         })
         .await;
-        assert_eq!(processed.len(), 16);
+        assert_eq!(processed.len(), ISSUED_UNFILTERED);
     }
 
     #[tokio::test]
@@ -1610,31 +1866,23 @@ mod tests {
             assert_eq!(all.node_matcher(v4_only).unwrap(), VISIBLE);
         }
         let queries = issued_with(&all, |_| vec![]).await;
-        assert_eq!(queries.len(), PLAN_LEN_UNFILTERED);
+        assert_eq!(queries.len(), ISSUED_UNFILTERED);
         assert!(queries.iter().all(|q| q.contains(VISIBLE)));
 
         let one = visible(Some("a"));
         let queries = issued_with(&one, |_| vec![]).await;
-        assert_eq!(queries.len(), PLAN_LEN_FILTERED);
+        assert_eq!(queries.len(), ISSUED_FILTERED);
         let a = "trace_stream=\"a\"";
-        assert!(queries[..IDX_ORG_INBOUND].iter().all(|q| q.contains(a)));
-        assert!(
-            queries[IDX_ORG_INBOUND..]
-                .iter()
-                .all(|q| q.contains(VISIBLE))
-        );
+        assert!(queries[..ISSUED_ORG].iter().all(|q| q.contains(a)));
+        assert!(queries[ISSUED_ORG..].iter().all(|q| q.contains(VISIBLE)));
     }
 
     #[tokio::test]
     async fn test_fetch_never_falls_back_under_a_stream_filter() {
         let queries = issued_with(&filter(Some("default"), None), |_| vec![]).await;
-        assert_eq!(queries.len(), 18);
-        assert!(queries[..IDX_ORG_INBOUND].iter().all(|q| q.contains(M)));
-        assert!(
-            queries[IDX_ORG_INBOUND..]
-                .iter()
-                .all(|q| q.contains(V4_ONLY))
-        );
+        assert_eq!(queries.len(), ISSUED_FILTERED);
+        assert!(queries[..ISSUED_ORG].iter().all(|q| q.contains(M)));
+        assert!(queries[ISSUED_ORG..].iter().all(|q| q.contains(V4_ONLY)));
     }
 
     #[tokio::test]
@@ -2089,5 +2337,115 @@ mod tests {
         let rows = vec![row(&[], 5.0), row(&[], f64::NAN), row(&[], 9.0)];
         assert_eq!(processed_up_to(&rows), Some(9));
         assert_eq!(processed_up_to(&[row(&[], f64::NAN)]), None);
+    }
+
+    #[tokio::test]
+    async fn test_quantiles_query_matches_one_query_per_quantile_bit_for_bit() {
+        let range_ms = 120_001;
+        let env = format!("{V4_ONLY},{ENV}");
+        let cases = [
+            (
+                q_client_quantiles(V4_ONLY, false, range_ms),
+                QUANTILES.map(|q| legacy_client_quantile(q, V4_ONLY, false, range_ms)),
+            ),
+            (
+                q_client_quantiles(&env, true, range_ms),
+                QUANTILES.map(|q| legacy_client_quantile(q, &env, true, range_ms)),
+            ),
+            (
+                q_server_quantiles(V4_ONLY, range_ms),
+                QUANTILES.map(|q| legacy_server_quantile(q, V4_ONLY, range_ms)),
+            ),
+        ];
+        for (merged, legacy) in cases {
+            for at in [BASE + 60 * SECOND, BASE + 180 * SECOND] {
+                let rows = engine_rows_at(latency_provider(), &merged, at).await;
+                let split = split_quantiles(Ok(rows));
+                for (slot, legacy_q) in split.into_iter().zip(&legacy) {
+                    let expected = engine_rows_at(latency_provider(), legacy_q, at).await;
+                    assert!(!expected.is_empty(), "{legacy_q}");
+                    assert_eq!(row_bits(&slot.unwrap()), row_bits(&expected), "{legacy_q}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_fetch_matches_the_per_quantile_plan() {
+        let (start, end) = (BASE + 60 * SECOND, BASE + 180 * SECOND);
+        let range_ms = (end - start) / 1_000 + 1;
+        let f = ReadFilter::default();
+        let new = fetch_topology_with(&f, start, end, |q, at| async move {
+            Ok(if q.contains("_bucket") {
+                engine_rows_at(latency_provider(), &q, at).await
+            } else {
+                latency_counts(&q)
+            })
+        })
+        .await
+        .unwrap();
+
+        let mut legacy = vec![];
+        let plan = slots(plan_queries(&f, true, range_ms, start, end).unwrap());
+        for (i, (q, at)) in plan.into_iter().enumerate() {
+            let group = QUANTILE_GROUPS
+                .into_iter()
+                .find(|g| (*g..*g + 3).contains(&i));
+            legacy.push(match group {
+                Some(IDX_SERVER_Q) => {
+                    let q = legacy_server_quantile(QUANTILES[i - IDX_SERVER_Q], V4_ONLY, range_ms);
+                    engine_rows_at(latency_provider(), &q, at).await
+                }
+                Some(g) => {
+                    let q = legacy_client_quantile(QUANTILES[i - g], V4_ONLY, false, range_ms);
+                    engine_rows_at(latency_provider(), &q, at).await
+                }
+                None => latency_counts(&q),
+            });
+        }
+        let old = assemble(legacy, None).unwrap();
+        assert_eq!(new, old);
+        let ab = new.0.edges.iter().find(|e| e.server == "b").unwrap();
+        assert!(ab.p50_ns.is_some() && ab.p99_ns.is_some());
+        assert!(
+            new.0
+                .edges
+                .iter()
+                .any(|e| e.server == "y" && e.p50_ns.is_none())
+        );
+        assert_eq!(new.0.baselines.len(), 3);
+        assert!(
+            new.0
+                .nodes
+                .iter()
+                .any(|n| n.server == "db" && n.p95_ns.is_some())
+        );
+    }
+
+    #[test]
+    fn test_expand_quantiles_restores_assemble_slots() {
+        let q = |phi: &str, v: f64| row(&[("server", "b"), (LABEL_QUANTILE, phi)], v);
+        let mut issued: Vec<Result<Vec<InstantValue>, anyhow::Error>> =
+            (0..ISSUED_FILTERED).map(|_| Ok(vec![])).collect();
+        issued[IDX_SERVER_Q - 2] = Ok(vec![
+            q("0.5", 1.0),
+            q("0.95", 2.0),
+            q("0.99", 3.0),
+            q("0.42", 9.0),
+        ]);
+        issued[IDX_CLIENT_Q] = Err(anyhow::anyhow!("boom"));
+        let expanded = expand_quantiles(issued);
+        assert_eq!(expanded.len(), PLAN_LEN_FILTERED);
+        for i in 0..3 {
+            let rows = expanded[IDX_SERVER_Q + i].as_ref().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].labels.len(), 1);
+            assert_eq!(rows[0].sample.value, (i + 1) as f64);
+        }
+        let (_, degraded) = settle_plan(expanded).unwrap();
+        assert_eq!(degraded, vec!["client_p50", "client_p95", "client_p99"]);
+
+        let unfiltered = (0..ISSUED_UNFILTERED).map(|_| Ok(vec![])).collect();
+        assert_eq!(expand_quantiles(unfiltered).len(), PLAN_LEN_UNFILTERED);
     }
 }
