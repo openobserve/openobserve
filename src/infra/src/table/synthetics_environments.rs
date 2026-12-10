@@ -255,17 +255,15 @@ async fn apply_upsert_in<C: ConnectionTrait>(
         .map(SyntheticsEnvironmentRecord::from);
     if let Some(rival) = rival {
         if incoming_wins(&record, &rival) {
+            let renamed = free_loser_name(conn, &rival).await?;
             Entity::update_many()
-                .col_expr(
-                    Column::Name,
-                    Expr::value(loser_name(&rival.name, &rival.id)),
-                )
+                .col_expr(Column::Name, Expr::value(renamed))
                 .filter(Column::OrgId.eq(&rival.org_id))
                 .filter(Column::Id.eq(&rival.id))
                 .exec(conn)
                 .await?;
         } else {
-            record.name = loser_name(&record.name, &record.id);
+            record.name = free_loser_name(conn, &record).await?;
         }
     }
     let updated = Entity::update_many()
@@ -289,13 +287,43 @@ async fn apply_upsert_in<C: ConnectionTrait>(
     Ok(inserted > 0)
 }
 
-/// The name a losing environment takes: its name plus the end of its id, within the 64-char
-/// column. Every region computes the same name from the same row.
-fn loser_name(name: &str, id: &str) -> String {
-    let tail: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
-    let tail = &tail[tail.len().saturating_sub(8)..];
-    let base: String = name.chars().take(NAME_MAX_CHARS - 1 - tail.len()).collect();
-    format!("{base}-{tail}")
+/// The first loser name that no other environment of the org holds. A clash would fail the
+/// `(org_id, name)` index and the queue would retry the batch forever.
+async fn free_loser_name<C: ConnectionTrait>(
+    conn: &C,
+    loser: &SyntheticsEnvironmentRecord,
+) -> Result<String, errors::Error> {
+    let id: String = loser
+        .id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let short = &id[id.len().saturating_sub(8)..];
+    let long = format!("{id}{}", loser.created_at);
+    for suffix in [short, long.as_str()] {
+        let candidate = loser_name(&loser.name, suffix);
+        let taken = Entity::find()
+            .filter(Column::OrgId.eq(&loser.org_id))
+            .filter(Column::Name.eq(&candidate))
+            .filter(Column::Id.ne(&loser.id))
+            .one(conn)
+            .await?
+            .is_some();
+        if !taken {
+            return Ok(candidate);
+        }
+    }
+    Err(duplicate_name(&loser.name))
+}
+
+/// `<name>-<suffix>` within the 64-char column; the suffix is kept whole and the name is cut.
+fn loser_name(name: &str, suffix: &str) -> String {
+    let suffix: String = suffix.chars().take(NAME_MAX_CHARS - 2).collect();
+    let base: String = name
+        .chars()
+        .take(NAME_MAX_CHARS - 1 - suffix.len())
+        .collect();
+    format!("{base}-{suffix}")
 }
 
 /// `synthetics_environments.name` is `VARCHAR(64)`.
@@ -519,13 +547,39 @@ mod tests {
         assert_eq!(left, 1);
     }
 
-    #[test]
-    fn a_loser_name_fits_the_column_and_ends_with_its_id() {
-        let long = "n".repeat(64);
-        let renamed = loser_name(&long, "2Zx9abcdefghijklmnopqrstu");
+    #[tokio::test]
+    async fn a_loser_name_fits_the_column_and_ends_with_its_id() {
+        let db = db().await;
+        let mut long = life("2Zx9abcdefghijklmnopqrstu", 1);
+        long.name = "n".repeat(64);
+        let renamed = free_loser_name(&db, &long).await.unwrap();
         assert_eq!(renamed.chars().count(), 64);
         assert!(renamed.ends_with("-nopqrstu"));
-        assert_eq!(loser_name("prod", "acme/prod"), "prod-acmeprod");
+
+        let mut legacy = life("acme/prod", 1);
+        legacy.name = "prod".into();
+        assert_eq!(
+            free_loser_name(&db, &legacy).await.unwrap(),
+            "prod-acmeprod"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_loser_skips_a_name_another_environment_holds() {
+        let db = db().await;
+        let mut legacy = life("acme/prod", 10);
+        legacy.name = "prod".into();
+        add(&db, &legacy).await.unwrap();
+        let mut squatter = life("other", 5);
+        squatter.name = "prod-acmeprod".into();
+        add(&db, &squatter).await.unwrap();
+        let mut remote = life("remote", 20);
+        remote.name = "prod".into();
+
+        assert!(apply_upsert(&db, &remote).await.unwrap());
+        assert_eq!(name_of(&db, "remote").await, "prod");
+        assert_eq!(name_of(&db, "acme/prod").await, "prod-acmeprod10");
+        assert_eq!(name_of(&db, "other").await, "prod-acmeprod");
     }
 
     async fn db_with_variables() -> DatabaseConnection {
