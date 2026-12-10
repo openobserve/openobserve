@@ -132,6 +132,8 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+#[cfg(feature = "enterprise")]
+const AUTHZ_UNAVAILABLE_AUDIT_MSG: &str = "authz_unavailable";
 /// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
 const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
@@ -509,12 +511,8 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
         Ok(result) => result,
         Err(e) => {
             #[cfg(feature = "enterprise")]
-            if let AuthError::RoleRefused {
-                user_email,
-                message,
-            } = &e
-            {
-                audit_refusal(&parts, user_email, message).await;
+            if let Some((user_email, status, message)) = auth_error_audit(&e) {
+                audit_refusal(&parts, user_email, status, message).await;
             }
             let denial = route_denial(auth_info.feature, req_data.route.as_deref());
             return maybe_add_mcp_www_authenticate(
@@ -534,7 +532,13 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
     if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
         #[cfg(feature = "enterprise")]
-        audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
+        audit_refusal(
+            &parts,
+            &result.user_email,
+            StatusCode::FORBIDDEN,
+            LICENSE_DENIAL_AUDIT_MSG,
+        )
+        .await;
         return denied;
     }
 
@@ -1074,22 +1078,40 @@ fn audit_org_id(audit_org: &str) -> String {
     }
 }
 
-/// Records a 403 the auth layer answers; `audit_middleware` sits inside it and never sees one.
+/// The caller, status and message an auth-layer error is audited with: a refused role or an outage.
 #[cfg(feature = "enterprise")]
-async fn audit_refusal(parts: &Parts, user_email: &str, error_msg: &str) {
+fn auth_error_audit(error: &AuthError) -> Option<(&str, StatusCode, &str)> {
+    match error {
+        AuthError::RoleRefused {
+            user_email,
+            message,
+        } => Some((user_email.as_str(), StatusCode::FORBIDDEN, message.as_str())),
+        AuthError::AuthzUnavailable { user_email, .. } => Some((
+            user_email.as_deref().unwrap_or_default(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            AUTHZ_UNAVAILABLE_AUDIT_MSG,
+        )),
+        _ => None,
+    }
+}
+
+/// Records a 403 or authz outage the auth layer answers; `audit_middleware` sits inside it.
+#[cfg(feature = "enterprise")]
+async fn audit_refusal(parts: &Parts, user_email: &str, status: StatusCode, error_msg: &str) {
     if !get_o2_config().common.audit_enabled {
         return;
     }
-    if let Some(message) = refusal_audit(parts, user_email, error_msg, now_micros()) {
+    if let Some(message) = refusal_audit(parts, user_email, status, error_msg, now_micros()) {
         audit(message).await;
     }
 }
 
-/// The audit row of an auth-layer 403, or `None` on a route the audit trail skips.
+/// The audit row of an auth-layer refusal, or `None` on a route the audit trail skips.
 #[cfg(feature = "enterprise")]
 fn refusal_audit(
     parts: &Parts,
     user_email: &str,
+    status: StatusCode,
     error_msg: &str,
     now: i64,
 ) -> Option<AuditMessage> {
@@ -1119,7 +1141,7 @@ fn refusal_audit(
             http_path: config::axum::middlewares::mask_share_tokens(&path),
             http_body: String::new(),
             http_query_params: resource_search_audit_query(&parts.uri),
-            http_response_code: StatusCode::FORBIDDEN.as_u16(),
+            http_response_code: status.as_u16(),
             error_msg: Some(error_msg.to_string()),
             trace_id: None,
         },
@@ -5454,7 +5476,7 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn an_auth_layer_refusal_is_audited_as_a_403_with_the_verified_caller() {
+    fn an_auth_layer_refusal_or_outage_is_audited_with_the_verified_caller() {
         let parts = |method: Method, uri: &str| {
             let (mut parts, ()) = axum::http::Request::builder()
                 .method(method)
@@ -5469,7 +5491,15 @@ mod tests {
             parts
         };
         let refused = parts(Method::DELETE, "/default/alerts/a1");
-        let row = refusal_audit(&refused, "viewer@example.com", "Unauthorized Access", 7).unwrap();
+        let forbidden = StatusCode::FORBIDDEN;
+        let row = refusal_audit(
+            &refused,
+            "viewer@example.com",
+            forbidden,
+            "Unauthorized Access",
+            7,
+        )
+        .unwrap();
         assert_eq!(row.user_email, "viewer@example.com");
         assert_eq!(row.org_id, "default");
         assert_eq!(row._timestamp, 7);
@@ -5485,14 +5515,29 @@ mod tests {
         );
 
         let chat = parts(Method::POST, "/default/ai/chat");
-        assert!(refusal_audit(&chat, "viewer@example.com", "Forbidden", 7).is_none());
+        assert!(refusal_audit(&chat, "viewer@example.com", forbidden, "Forbidden", 7).is_none());
         let stream = parts(Method::POST, "/default/_search_stream");
-        assert!(refusal_audit(&stream, "viewer@example.com", "Forbidden", 7).is_none());
+        assert!(refusal_audit(&stream, "viewer@example.com", forbidden, "Forbidden", 7).is_none());
         let binding = parts(Method::POST, "/_meta/sso_bindings/allow");
         assert!(
-            refusal_audit(&binding, "viewer@example.com", "Forbidden", 7).is_some(),
+            refusal_audit(&binding, "viewer@example.com", forbidden, "Forbidden", 7).is_some(),
             "a binding write refused before its handler is still audited"
         );
+
+        let outage = AuthError::authz_unavailable(
+            Some("viewer@example.com".to_string()),
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout.into(),
+        );
+        let (user_email, status, message) = auth_error_audit(&outage).unwrap();
+        let row = refusal_audit(&refused, user_email, status, message, 7).unwrap();
+        assert_eq!(row.user_email, "viewer@example.com");
+        assert_eq!(row.response_meta.http_response_code, 503);
+        assert_eq!(
+            row.response_meta.error_msg.as_deref(),
+            Some("authz_unavailable")
+        );
+        let unauthorized = AuthError::Unauthorized("no".to_string());
+        assert!(auth_error_audit(&unauthorized).is_none());
     }
 
     #[cfg(feature = "enterprise")]
@@ -7734,7 +7779,7 @@ mod tests {
     async fn a_route_check_outage_is_a_503_even_on_a_locked_route() {
         use openobserve_core::authz::unavailable::UnavailableReason;
 
-        let outage = || AuthError::authz_unavailable(UnavailableReason::Transport.into());
+        let outage = || AuthError::authz_unavailable(None, UnavailableReason::Transport.into());
         for denied in [true, false] {
             let (status, body) = refusal_parts(outage(), denied).await;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");

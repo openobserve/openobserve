@@ -652,7 +652,7 @@ where
                 message: "Unauthorized Access".to_string(),
             })
         }
-        Err(err) => Err(AuthError::authz_unavailable(err)),
+        Err(err) => Err(AuthError::authz_unavailable(Some(result.user_email), err)),
     }
 }
 
@@ -705,7 +705,7 @@ where
         Err(e) => {
             return Err(
                 match openobserve_core::authz::unavailable::list_unavailable(&e) {
-                    Some(outage) => AuthError::authz_unavailable(outage),
+                    Some(outage) => AuthError::authz_unavailable(None, outage),
                     None => mcp_unavailable(e),
                 },
             );
@@ -1107,7 +1107,7 @@ mod tests {
             ) => 403,
             Err(AuthError::NotFound(_)) => 404,
             Err(AuthError::Locked { .. }) => 429,
-            Err(AuthError::Unavailable(_) | AuthError::AuthzUnavailable(_)) => 503,
+            Err(AuthError::Unavailable(_) | AuthError::AuthzUnavailable { .. }) => 503,
         }
     }
 
@@ -1719,7 +1719,7 @@ mod tests {
             let rbac = move |_, _, _, _| async move { answer };
             let result = permitted_with(caller(), &route, rbac).await;
             if want == 503 {
-                assert!(matches!(result, Err(AuthError::AuthzUnavailable(_))));
+                assert!(matches!(result, Err(AuthError::AuthzUnavailable { .. })));
             }
             assert_eq!(status(result), want, "{answer:?}");
         }

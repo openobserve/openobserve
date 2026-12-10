@@ -212,9 +212,10 @@ impl SearchCtx {
     /// The response to `refusal`, audited when the request is.
     pub(crate) async fn refuse(&self, refusal: Refusal) -> Response {
         #[cfg(feature = "enterprise")]
-        if !super::is_authz_outage(&refusal.response) {
+        {
             let code = refusal.response.status().into();
-            self.report_audit(code, Some(refusal.reason)).await;
+            let reason = refusal_audit_reason(&refusal.response, refusal.reason);
+            self.report_audit(code, Some(reason)).await;
         }
         refusal.response
     }
@@ -329,6 +330,16 @@ async fn convert_ui_histogram(
         query: req.query.sql.clone(),
         breakdown_field,
     })
+}
+
+/// Only stream routes set `audit`, and the generic auditor skips them: an outage's only row.
+#[cfg(any(feature = "enterprise", test))]
+fn refusal_audit_reason(response: &Response, reason: String) -> String {
+    if super::is_authz_outage(response) {
+        "authz_unavailable".to_string()
+    } else {
+        reason
+    }
 }
 
 /// Refuses `sql` on a protected stream; OSS has no stream permissions to check beyond that.
@@ -453,5 +464,21 @@ mod tests {
 
         assert!(ctx.check(req, record).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
+    }
+
+    #[test]
+    fn a_refused_stream_search_audits_an_outage_as_authz_unavailable() {
+        use openobserve_core::authz::unavailable::{UnavailableReason, authz_unavailable_response};
+
+        use crate::common::meta::http::HttpResponse;
+
+        let reason = || "Unauthorized Access".to_string();
+        let outage = authz_unavailable_response(UnavailableReason::Timeout.into());
+        assert_eq!(
+            super::refusal_audit_reason(&outage, reason()),
+            "authz_unavailable"
+        );
+        let denied = HttpResponse::forbidden("Unauthorized Access");
+        assert_eq!(super::refusal_audit_reason(&denied, reason()), reason());
     }
 }

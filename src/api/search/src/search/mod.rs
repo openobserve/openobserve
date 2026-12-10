@@ -907,7 +907,7 @@ pub(crate) fn query_fn_layers(query_fn: &str) -> Vec<String> {
 }
 
 /// A permission response that reports an OpenFGA outage, which is not audited as a refusal.
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 pub(crate) fn is_authz_outage(res: &Response) -> bool {
     res.headers()
         .get("x-o2-authz")

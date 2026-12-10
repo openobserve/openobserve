@@ -266,7 +266,7 @@ async fn authorize_dex_identity(
                     user_email,
                     message: "Forbidden".to_string(),
                 }),
-                Err(err) => Err(AuthError::authz_unavailable(err)),
+                Err(err) => Err(AuthError::authz_unavailable(Some(user_email), err)),
             }
         }
         _ => Err(AuthError::Unauthorized("Unauthorized Access".to_string())),

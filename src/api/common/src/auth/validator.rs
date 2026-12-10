@@ -117,14 +117,20 @@ pub enum AuthError {
     Unavailable(String),
     /// A valid MCP OAuth token for an org whose admin turned MCP off.
     McpDisabled,
-    /// OpenFGA could not answer the route's permission Check; it is not a refusal, so no audit.
-    AuthzUnavailable(AuthzUnavailable),
+    /// OpenFGA could not answer the route's permission Check; audited as an outage, not a refusal.
+    AuthzUnavailable {
+        user_email: Option<String>,
+        error: AuthzUnavailable,
+    },
 }
 
 impl AuthError {
     /// Logs and counts the outage, as every 503 site does, before it reaches the client.
-    pub fn authz_unavailable(err: AuthzUnavailable) -> Self {
-        Self::AuthzUnavailable(unavailable::unavailable(unavailable::SITE_ROUTE_AUTH, err))
+    pub fn authz_unavailable(user_email: Option<String>, err: AuthzUnavailable) -> Self {
+        Self::AuthzUnavailable {
+            user_email,
+            error: unavailable::unavailable(unavailable::SITE_ROUTE_AUTH, err),
+        }
     }
 }
 
@@ -141,7 +147,7 @@ impl std::fmt::Display for AuthError {
             }
             AuthError::Unavailable(msg) => write!(f, "Unavailable: {}", msg),
             AuthError::McpDisabled => write!(f, "Forbidden: mcp_disabled"),
-            AuthError::AuthzUnavailable(err) => write!(f, "Unavailable: {err}"),
+            AuthError::AuthzUnavailable { error, .. } => write!(f, "Unavailable: {error}"),
         }
     }
 }
@@ -194,7 +200,9 @@ impl IntoResponse for AuthError {
                 })),
             )
                 .into_response(),
-            AuthError::AuthzUnavailable(err) => unavailable::authz_unavailable_response(err),
+            AuthError::AuthzUnavailable { error, .. } => {
+                unavailable::authz_unavailable_response(error)
+            }
         }
     }
 }
@@ -388,7 +396,7 @@ async fn authorize_validated(
                 user_email: res.user_email,
                 message: "Unauthorized Access".to_string(),
             }),
-            Err(err) => Err(AuthError::authz_unavailable(err)),
+            Err(err) => Err(AuthError::authz_unavailable(Some(res.user_email), err)),
         }
     } else {
         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -3858,7 +3866,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
     fn a_route_check_outage_answers_the_authz_503_not_a_refusal() {
         use openobserve_core::authz::unavailable::UnavailableReason;
 
-        let error = AuthError::authz_unavailable(UnavailableReason::Timeout.into());
+        let error = AuthError::authz_unavailable(None, UnavailableReason::Timeout.into());
         assert_eq!(
             error.to_string(),
             "Unavailable: permission service unavailable: Timeout"

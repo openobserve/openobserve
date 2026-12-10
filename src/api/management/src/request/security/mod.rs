@@ -349,14 +349,12 @@ pub async fn unreadable_streams<'a>(
         Ok(()) => return Ok(HashSet::new()),
         Err(denied) => denied,
     };
-    if let Some(outage) = denied.outage() {
+    if let Some(outage) = denied.any_outage() {
         return Err(outage);
     }
-    let unanswered = denied.unanswered.into_iter().map(|(d, _)| d);
     Ok(denied
         .denials
         .into_iter()
-        .chain(unanswered)
         .filter_map(|d| match d {
             Denial::Stream(s) => Some(s.name),
             _ => None,

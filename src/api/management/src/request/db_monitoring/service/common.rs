@@ -2794,12 +2794,12 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn stream_grants_answers_an_outage_instead_of_an_empty_list() {
-        use openobserve_core::authz::{fake_checker, list::UnavailableReason};
+        use openobserve_core::authz::fake_checker;
 
         let checker = fake_checker();
         let org = format!("dbm_{}", config::ider::ksuid());
         let user = format!("down_{}", config::ider::ksuid());
-        checker.fail_object_check_once(&user, UnavailableReason::Timeout);
+        checker.fail_stream_read_once(&user, "s1");
         let got = stream_grants(&org, &user, vec!["s1".into()], StreamType::Traces).await;
         assert!(got.is_err(), "{got:?}");
     }
