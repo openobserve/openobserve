@@ -187,7 +187,7 @@ fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
     // jobs queued before submit dropped `clear_cache` may still carry it
     req.clear_cache = false;
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     Ok(req)
 }
 
@@ -226,7 +226,7 @@ fn job_result_files(job: &Job, retries: &[JobResult]) -> Vec<String> {
 fn job_pause_reason() -> Option<String> {
     // installation-wide like the claim check, so `_meta` and operational-stream jobs wait too
     (!o2_enterprise::enterprise::license::search_allowed()).then(|| {
-        crate::search_blocked_message(
+        crate::gate::search_blocked_message(
             o2_enterprise::enterprise::license::current_license_id().as_deref(),
         )
     })

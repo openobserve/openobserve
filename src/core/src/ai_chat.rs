@@ -58,6 +58,7 @@ use o2_enterprise::enterprise::ai::{
     },
     client::{AiAgentClient, AiCaller, get_agent_client},
 };
+use search_service::input::SearchInput;
 use tokio::sync::OnceCell;
 
 // A failed initialization leaves the org's cell empty, so the next write retries it.
@@ -977,15 +978,10 @@ async fn search_rows(
         raw_streams: None,
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = as_chat_history_reader(crate::search::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-    ))
-    .await
-    .map_err(|e| ReadError::Search(e.to_string()))?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let resp = as_chat_history_reader(search_service::search(input))
+        .await
+        .map_err(|e| ReadError::Search(e.to_string()))?;
     if resp.is_partial {
         return Err(ReadError::Search(format!(
             "partial response: {}",

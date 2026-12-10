@@ -28,21 +28,18 @@ mod vrl;
 use std::time::Instant;
 
 use ::search::datafusion::physical_plan::streaming_aggs_exec;
-use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
         search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response,
-            SearchPartitionRequest, StreamResponses,
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
         },
         self_reporting::usage::{RequestStats, UsageType},
     },
     utils::time::now_micros,
 };
 use tokio::sync::mpsc;
-use tracing::Instrument;
-use usage_reporting::{http_report_metrics, report_request_usage_stats};
+use usage_reporting::report_request_usage_stats;
 
 use self::{
     emit::Emitter,
@@ -56,12 +53,14 @@ pub use self::{
     vrl::apply_result_array_vrl,
 };
 use crate::{
-    self as SearchService, PartitionCache,
     cache::rows::RowsCacheKey,
-    input::{SearchInput, SearchMode},
+    cluster::{self, UsageReport, search_role},
+    input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition::by_time::{RowsPartition, RowsSource},
-    search_role,
+    partition::{
+        self, PartitionPlan,
+        by_time::{RowsPartition, RowsSource},
+    },
 };
 
 /// Events buffered between a search and whoever reads its events.
@@ -119,55 +118,33 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
 
-        // The partitions only depend on the SQL; the VRL runs on each partition's rows.
-        let partition_req = SearchPartitionRequest {
-            query_fn: None,
-            streaming_output: true,
-            ..(&req).into()
-        };
-        let cache = if req.use_cache {
-            PartitionCache::AggsAndRows(&req)
-        } else {
-            PartitionCache::Off
-        };
-        let (partition_resp, rows_plan) = SearchService::plan_partitions(
-            trace_id,
-            &input.org_id,
-            input.user_id.as_deref(),
-            input.stream_type,
-            &partition_req,
-            cache,
-        )
-        .instrument(tracing::info_span!(
-            "src::service::search::stream_execution::get_partitions"
-        ))
-        .await?;
+        let plan = partition::plan_partitions(input).await?;
 
-        self.streaming_id = partition_resp
-            .streaming_id
-            .filter(|_| partition_resp.streaming_aggs);
+        let uncached = |range| RowsPartition {
+            range,
+            source: RowsSource::Uncached,
+        };
+        let partitions = match plan {
+            PartitionPlan::Whole => vec![uncached([req.query.start_time, req.query.end_time])],
+            PartitionPlan::ByTime { parts, rows_cache } => {
+                self.rows_cache = rows_cache;
+                parts
+            }
+            PartitionPlan::Aggregate {
+                streaming_id,
+                partitions,
+            } => {
+                self.streaming_id = Some(streaming_id);
+                partitions.into_iter().map(uncached).collect()
+            }
+        };
         let streaming_aggs = self.streaming_id.is_some();
         if streaming_aggs {
             req.query.streaming_output = true;
             req.query.streaming_id = self.streaming_id.clone();
         }
-
-        let partitions = match rows_plan {
-            Some(plan) => {
-                self.rows_cache = Some(plan.key);
-                plan.parts
-            }
-            None => partition_resp
-                .partitions
-                .into_iter()
-                .map(|range| RowsPartition {
-                    range,
-                    source: RowsSource::Uncached,
-                })
-                .collect(),
-        };
         log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
+            "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
         );
 
@@ -211,7 +188,7 @@ impl<'a> PartitionedSearch<'a> {
                     "{}",
                     search_inspector_fields(
                         format!(
-                            "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
+                            "[SEARCH_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
                         ),
                         SearchInspectorFieldsBuilder::new()
                             .trace_id(trace_id.to_string())
@@ -276,6 +253,10 @@ impl<'a> PartitionedSearch<'a> {
         res: &Response,
         started_at: i64,
     ) {
+        if !self.usage_report().reports(req.search_type) {
+            return;
+        }
+
         let input = self.input;
         let query = &req.query;
         let req_stats = RequestStats {
@@ -306,7 +287,7 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Searches one partition and reports its HTTP metrics; the search writes its usage row.
+    /// Searches one partition; the search writes its usage row.
     async fn search_once(
         &self,
         trace_id: &str,
@@ -314,32 +295,27 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Result<Response, infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
-        let mut res = SearchService::search_with_usage(
+        let mut res = cluster::search(
             trace_id,
             &input.org_id,
             input.stream_type,
             input.user_id.clone(),
             req,
-            SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
+            self.usage_report(),
         )
         .await?;
-
-        let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
-        let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
-        http_report_metrics(
-            start,
-            &input.org_id,
-            input.stream_type,
-            "200",
-            "_search",
-            &search_type,
-            &work_group,
-        );
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());
         add_partial_error_message(&mut res);
         Ok(res)
+    }
+
+    fn usage_report(&self) -> UsageReport<'a> {
+        match self.input.usage {
+            Usage::Always => UsageReport::Always(self.input.dashboard_info.as_ref()),
+            Usage::ByType => UsageReport::ByType,
+        }
     }
 
     /// Cuts a partition result down to its share of the requested page.
@@ -387,7 +363,7 @@ impl<'a> PartitionedSearch<'a> {
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
-#[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
+#[tracing::instrument(name = "service:search:stream_search", skip_all)]
 pub async fn stream_search(
     mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
@@ -395,7 +371,7 @@ pub async fn stream_search(
     let start = Instant::now();
     let trace_id = input.trace_id.clone();
     log::debug!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
+        "[SEARCH_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
         input.org_id
     );
 
@@ -404,7 +380,7 @@ pub async fn stream_search(
     let plan = match SearchPlan::build(&mut input).await {
         Ok(plan) => plan,
         Err(e) => {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
+            log::error!("[SEARCH_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
             return Err(emit.fail(e).await);
         }
     };
@@ -425,7 +401,7 @@ pub async fn stream_search(
         "{}",
         search_inspector_fields(
             format!(
-                "[HTTP2_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
+                "[SEARCH_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
             ),
             SearchInspectorFieldsBuilder::new()
                 .trace_id(trace_id.to_string())

@@ -49,6 +49,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
+use search_service::input::SearchInput;
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -529,8 +530,8 @@ impl Drop for CancelOnDrop {
             std::mem::take(&mut self.trace_id),
         );
         runtime.spawn(async move {
-            search_service::abort_trace_family(&org, &trace_id).await;
-            let cancel = search_service::cancel_query(&org, &trace_id);
+            search_service::query_manager::abort_trace_family(&org, &trace_id).await;
+            let cancel = search_service::query_manager::cancel_query(&org, &trace_id);
             match tokio::time::timeout(CANCEL_BUDGET, cancel).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => log::warn!("[autoobserve] trace_id {trace_id}: cancel failed: {e}"),
@@ -568,7 +569,8 @@ async fn search(
 ) -> Result<SearchPage, InfraError> {
     let req = engine_request(sql, range, page, timeout);
     let trace_id = ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, org, stream_type, None, &req).await?;
+    let input = SearchInput::internal(&trace_id, org, stream_type, req);
+    let resp = search_service::search(input).await?;
     Ok(SearchPage {
         hits: resp.hits,
         is_partial: resp.is_partial,
@@ -965,7 +967,7 @@ mod tests {
                 let (keys, equal, stream) =
                     (settings.partition_keys.clone(), equal.clone(), &stream);
                 async move {
-                    search_service::match_file(
+                    search_service::file_match::match_file(
                         META_ORG_ID,
                         StreamType::Logs,
                         stream,
