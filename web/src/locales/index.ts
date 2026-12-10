@@ -103,6 +103,16 @@ const i18n = createI18n({
   missing: (_locale: string, key: string) => loadLateSection(key),
 });
 
+/** Fetches every en-US section chunk when the first screen is idle, so a menu click does not wait for its text. */
+export const warmLocaleSections = (): void => {
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const run = () => {
+    for (const load of Object.values(sectionLoaders)) load?.().catch(() => {});
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 3000 });
+  else setTimeout(run, 1500);
+};
+
 setLocaleSectionSink((messages) => i18n.global.mergeLocaleMessage("en-us", messages as never));
 
 // Wire the badge registry's i18n resolver (OTag labelKey → translated text)
