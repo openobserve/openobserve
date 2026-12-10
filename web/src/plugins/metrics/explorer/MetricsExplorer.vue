@@ -2647,6 +2647,8 @@ export default defineComponent({
       if (m !== "visualize") queuedVisualize.clear();
       visualizeLoadFailed.value = false;
     });
+    // A re-seeded remount in the same mode loads the pane again.
+    watch(visualizeMount, () => (visualizeLoadFailed.value = false));
 
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
     const onVisualizeRun = () => runVisualize();
