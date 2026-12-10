@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
 vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
-import { historyDays, runNotices } from "./advisorStatus";
+import { runNotices } from "./advisorStatus";
 import { dailySeries, formatShare, groupTotal, toGroups } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import { patternWhere, subTabFor, subTabsOf, valueWhere } from "./advisorRoute";
@@ -48,31 +48,20 @@ describe("runNotices", () => {
     expect(runNotices(summary(), false)).toEqual([]);
   });
 
-  it("never shows a run with an error, a left draw or short history as clean", () => {
+  it("never shows a run with an error as clean, and says nothing of sampling or history", () => {
     const run = {
       ...summary().last_run!,
       error: "inventory: 2 of 10 streams failed",
       draw_left: 3,
     };
     const ids = runNotices(summary({ last_run: run, history_to: 8 * DAY }), true).map((n) => n.id);
-    expect(ids).toEqual(["region", "failed", "drawLeft", "shortHistory"]);
-  });
-
-  it("says unused judgments wait for a short history, as information rather than a warning", () => {
-    expect(runNotices(summary({ history_to: 14 * DAY }), false)).toEqual([
-      { id: "shortHistory", variant: "info", count: 14 },
-    ]);
+    expect(ids).toEqual(["region", "failed"]);
   });
 
   it("reports a missing run before any result", () => {
     expect(runNotices(summary({ last_run: null }), false)).toEqual([
       { id: "noRun", variant: "info" },
     ]);
-  });
-
-  it("reads no history before the first chunk", () => {
-    expect(historyDays(summary({ history_from: null }))).toBeNull();
-    expect(historyDays(summary({ history_to: 12 * DAY }))).toBe(12);
   });
 });
 

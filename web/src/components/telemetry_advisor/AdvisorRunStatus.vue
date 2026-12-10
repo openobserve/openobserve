@@ -64,18 +64,8 @@ const notices = computed(() => {
           ? t("telemetryAdvisor.status.noRunSuperCluster")
           : t("telemetryAdvisor.status.noRun");
         break;
-      case "failed":
-        text = t("telemetryAdvisor.status.failed", { error: raw(notice.error) });
-        break;
-      case "drawLeft":
-        text = t("telemetryAdvisor.status.drawLeft", { count: notice.count }, notice.count);
-        break;
       default:
-        text = t(
-          "telemetryAdvisor.status.shortHistory",
-          { days: notice.count, window: summary.window_days },
-          notice.count,
-        );
+        text = t("telemetryAdvisor.status.failed", { error: raw(notice.error) });
     }
     return { id: notice.id, variant: notice.variant, text };
   });

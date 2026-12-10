@@ -40169,9 +40169,7 @@
       "region": "Analysis covers region {region} only. Volumes and queries of other regions are not included.",
       "noRun": "No analysis has finished yet. The first run is due now; results appear here when it ends.",
       "noRunSuperCluster": "No analysis has finished in this region. In a super cluster only the region that runs the scheduler analyses; open the Advisor in that region.",
-      "failed": "The last run did not finish cleanly: {error}. Results of streams it could not read are from an earlier run.",
-      "drawLeft": "Sampling continues in the next run: {count} stream is left in this draw. | Sampling continues in the next run: {count} streams are left in this draw.",
-      "shortHistory": "Unused streams, unused fields and index removal are judged once query history covers the {window}-day window; it covers {days} day so far. | Unused streams, unused fields and index removal are judged once query history covers the {window}-day window; it covers {days} days so far."
+      "failed": "The last run did not finish cleanly: {error}. Results of streams it could not read are from an earlier run."
     },
     "overview": {
       "all": "All",
