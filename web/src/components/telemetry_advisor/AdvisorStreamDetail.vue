@@ -81,6 +81,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span v-if="banner.ignored" class="block">{{ banner.ignoredLine }}</span>
         <template #actions>
           <OButton
+            v-if="banner.finding.kind === 'unused_stream' && !banner.ignored"
+            variant="outline"
+            size="sm"
+            icon-left="history-toggle-off"
+            data-test="telemetry-advisor-banner-retention"
+            @click="router.push(streamSettingsLocation(orgId, streamType, stream, 'configuration'))"
+          >
+            {{ t("telemetryAdvisor.actions.shortenRetention") }}
+          </OButton>
+          <OButton
             v-if="banner.ignored"
             variant="outline"
             size="sm"

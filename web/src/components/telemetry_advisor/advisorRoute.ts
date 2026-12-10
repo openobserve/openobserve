@@ -75,6 +75,7 @@ export function streamSettingsLocation(
   org: string,
   type: AdvisorStreamType,
   stream: string,
+  tab?: "configuration",
 ): RouteLocationRaw {
   const view = useListViewState("logStreams", {
     filterQuery: "",
@@ -87,7 +88,10 @@ export function streamSettingsLocation(
   view.streamType = type;
   view.filterQuery = stream;
   view.currentPage = 1;
-  return { name: "logstreams", query: { org_identifier: org, dialog: stream } };
+  return {
+    name: "logstreams",
+    query: { org_identifier: org, dialog: stream, ...(tab && { dialog_tab: tab }) },
+  };
 }
 
 const DAY_MS = 86_400_000;

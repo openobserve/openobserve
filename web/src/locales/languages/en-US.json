@@ -40156,6 +40156,7 @@
       "open": "Open",
       "ignore": "Ignore",
       "restore": "Restore",
+      "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
       "openLogs": "Open in Logs"
     },

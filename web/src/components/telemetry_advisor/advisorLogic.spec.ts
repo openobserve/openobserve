@@ -20,7 +20,13 @@ vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) 
 import { runNotices } from "./advisorStatus";
 import { dailySeries, formatShare, groupTotal, toGroups } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
-import { patternWhere, subTabFor, subTabsOf, valueWhere } from "./advisorRoute";
+import {
+  patternWhere,
+  streamSettingsLocation,
+  subTabFor,
+  subTabsOf,
+  valueWhere,
+} from "./advisorRoute";
 import { rotationDays } from "./advisorAnalyse";
 import { changedSettings } from "./AdvisorSettings.schema";
 
@@ -96,6 +102,17 @@ describe("format", () => {
 });
 
 describe("routes and links", () => {
+  it("opens a stream's settings on Configuration only when asked, for Shorten retention", () => {
+    expect(streamSettingsLocation("o", "logs", "app", "configuration")).toEqual({
+      name: "logstreams",
+      query: { org_identifier: "o", dialog: "app", dialog_tab: "configuration" },
+    });
+    expect(streamSettingsLocation("o", "logs", "app")).toEqual({
+      name: "logstreams",
+      query: { org_identifier: "o", dialog: "app" },
+    });
+  });
+
   it("shows an unused log stream only its usage and sensitive tabs", () => {
     expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
     expect(subTabsOf("metrics", false)).toEqual(["usage", "labels"]);

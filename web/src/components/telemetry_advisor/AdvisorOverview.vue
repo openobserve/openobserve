@@ -128,7 +128,7 @@ import {
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorTarget from "./AdvisorTarget.vue";
-import { streamLocation, subTabFor } from "./advisorRoute";
+import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
 
 const PAGE_SIZES = [20, 50, 100];
 
@@ -201,6 +201,16 @@ const rowActions = computed(() => [
           row.stream_name,
           subTabFor(row.kind, row.stream_type),
         ),
+      ),
+  },
+  {
+    id: "retention",
+    label: t("telemetryAdvisor.actions.shortenRetention"),
+    icon: "history-toggle-off" as const,
+    visible: (row: FindingView) => row.kind === "unused_stream",
+    onSelect: (row: FindingView) =>
+      router.push(
+        streamSettingsLocation(orgId.value, row.stream_type, row.stream_name, "configuration"),
       ),
   },
   {
