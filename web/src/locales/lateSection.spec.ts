@@ -25,7 +25,7 @@ describe("en-US section text used before its chunk loaded", () => {
   });
 
   it("loads the section, warns once, and the key then resolves to its text", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     const { dbm: _dbm, ...rest } = i18n.global.getLocaleMessage("en-us") as Record<string, unknown>;
     i18n.global.setLocaleMessage("en-us", rest as never);
 
@@ -37,8 +37,17 @@ describe("en-US section text used before its chunk loaded", () => {
     await vi.waitFor(() => expect(i18n.global.t("dbm.common.reload")).toBe("Refresh"));
   });
 
+  it("loads nothing when another language misses a key the en-US text already has", () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(i18n.global.t("alerts.header", {}, { locale: "de" })).toBe(
+      (enMessages as { alerts: { header: string } }).alerts.header,
+    );
+    expect(warn).not.toHaveBeenCalled();
+    expect(loadedLocaleSections.has("alerts")).toBe(false);
+  });
+
   it("does nothing for a key outside the split sections", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(i18n.global.t("noSuchSection.key")).toBe("noSuchSection.key");
     expect(warn).not.toHaveBeenCalled();
   });
