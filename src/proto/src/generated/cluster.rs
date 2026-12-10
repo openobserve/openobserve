@@ -1117,6 +1117,9 @@ pub struct SearchRequest {
     pub request: ::prost::alloc::vec::Vec<u8>,
     #[prost(string, repeated, tag = "6")]
     pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// run the partitioned search on the receiving querier
+    #[prost(bool, tag = "7")]
+    pub use_partition: bool,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
