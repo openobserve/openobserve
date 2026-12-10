@@ -540,9 +540,9 @@ import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
-import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderChip.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
+
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
@@ -552,6 +552,11 @@ import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
+
+// Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
+const StarterPackHeaderChip = defineAsyncComponent(
+  () => import("@/components/starterPacks/StarterPackHeaderChip.vue"),
+);
 
 export default defineComponent({
   name: "HeaderComponent",
