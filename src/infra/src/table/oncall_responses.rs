@@ -18,8 +18,9 @@
 use config::{
     ider,
     meta::oncall::{
-        Channel, ResolutionCause, ResponderRole, Response, ResponseEvent, ResponseEventKind,
-        ResponseState, SubjectRef, SubjectType, response::FIRST_LADDER_RUN,
+        Channel, HandoffSeen, Moved, ResolutionCause, ResponderRole, Response, ResponseEvent,
+        ResponseEventKind, ResponseState, SubjectRef, SubjectType, handoff_guard,
+        response::FIRST_LADDER_RUN,
     },
     utils::time::now_micros,
 };
@@ -37,6 +38,9 @@ use crate::{
 
 /// Subject ids per [team_pages_of] query, far below SQLite's and Postgres's bind limits.
 const PAGE_SUBJECTS_PER_QUERY: usize = 500;
+
+/// The handed-over row (`None` when nothing was written), or where a `seen`-guarded page moved to.
+pub type HandedOver = Result<Option<Response>, Moved<HandoffSeen>>;
 
 /// A record read only by the columns that make it a page, so a state this build cannot decode
 /// still counts and can still be named.
@@ -785,27 +789,30 @@ pub async fn set_priority(
 /// before is history the new team needs — which is why the run number moves
 /// instead. Without that, the first tick after the handoff finds every rung
 /// already sent and the receiving team is never paged at all.
+/// A `seen` the row no longer matches writes nothing and answers where the page is now. [strong]
 pub async fn reassign_team(
     org_id: &str,
     id: &str,
     to_team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, Some(to_team_id), None, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over(org_id, id, Some(to_team_id), None, seen, now).await
 }
 
 /// Hands a record to somebody on the same team, starting its ladder again. Same
 /// transfer semantics as [`reassign_team`], minus the team change: the recipient
 /// is paged from the first rung, and the page keeps climbing if they never
 /// answer. `None` when the record is gone or no longer on `team_id`, the team the
-/// recipient was checked against.
+/// recipient was checked against. `seen` guards it as in [`reassign_team`]. [strong]
 pub async fn restart_ladder(
     org_id: &str,
     id: &str,
     team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over_on(get_orm_client_rw().await, org_id, id, team_id, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over_on(get_orm_client_rw().await, org_id, id, team_id, seen, now).await
 }
 
 /// [`restart_ladder`] only while `acked_by` still holds the page; `None` when it was not restarted.
@@ -815,7 +822,11 @@ pub async fn restart_ladder_if_acked_by(
     acked_by: &str,
     now: i64,
 ) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, None, Some(acked_by), now).await
+    // Unguarded by `seen`, so the hand-over is never `Moved`.
+    Ok(hand_over(org_id, id, None, Some(acked_by), None, now)
+        .await?
+        .ok()
+        .flatten())
 }
 
 /// Re-runs an exhausted, unowned page only if its row is still as `seen`, else `None`. [strong]
@@ -985,14 +996,16 @@ async fn hand_over(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     hand_over_in(
         get_orm_client_rw().await,
         org_id,
         id,
         to_team_id,
         acked_by,
+        seen,
         now,
     )
     .await
@@ -1004,25 +1017,29 @@ async fn hand_over_in(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     loop {
         let Some(existing) = find_in(client, org_id, id).await? else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
         let written = write_hand_over(client, &existing, to_team_id, acked_by, now).await?;
         // Read back, not from the snapshot: after a lost race the answer is the closed record.
         let after = find_in(client, org_id, id).await?;
         if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
             if after.is_none() {
-                return Ok(None);
+                return Ok(Ok(None));
             }
             continue;
         }
         if acked_by.is_some() && written == 0 {
-            return Ok(None);
+            return Ok(Ok(None));
         }
-        return Ok(after.and_then(to_response));
+        return Ok(Ok(after.and_then(to_response)));
     }
 }
 
@@ -1031,22 +1048,39 @@ async fn hand_over_on(
     org_id: &str,
     id: &str,
     team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     loop {
         let Some(existing) = find_in(client, org_id, id).await? else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
+        // Before the team check: a page that moved team also moved run, and `Moved` says where.
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
         // A recipient checked against one team must not become rung zero of another team's run.
         if existing.team_id.as_deref() != Some(team_id) {
-            return Ok(None);
+            return Ok(Ok(None));
         }
         let written = write_hand_over(client, &existing, None, None, now).await?;
         let after = find_in(client, org_id, id).await?;
         if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
             continue;
         }
-        return Ok(after.and_then(to_response));
+        return Ok(Ok(after.and_then(to_response)));
+    }
+}
+
+/// Checked on every re-read, so a hand-off that lost the race is refused instead of re-applied.
+fn still_as_seen(
+    existing: &oncall_responses::Model,
+    seen: Option<&HandoffSeen>,
+) -> Result<(), Moved<HandoffSeen>> {
+    match (seen, to_response(existing.clone())) {
+        (Some(seen), Some(current)) => handoff_guard(seen, &current),
+        // A row this build cannot decode is never written by `write_hand_over` either.
+        (None, _) | (_, None) => Ok(()),
     }
 }
 
@@ -2273,10 +2307,18 @@ mod tests {
                 .insert(&db)
                 .await
                 .unwrap();
-            let restarted =
-                hand_over_in(&db, "default", id, None, Some("alice@example.com"), 2_000)
-                    .await
-                    .unwrap();
+            let restarted = hand_over_in(
+                &db,
+                "default",
+                id,
+                None,
+                Some("alice@example.com"),
+                None,
+                2_000,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             let stored = oncall_responses::Entity::find_by_id(id)
                 .one(&db)
                 .await
@@ -2530,16 +2572,19 @@ mod tests {
             ..model()
         };
         let db = table_with(asked.clone()).await;
-        hand_over_in(&db, "default", "resp_1", None, None, 5_000)
+        hand_over_in(&db, "default", "resp_1", None, None, None, 5_000)
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
-        hand_over_in(&db, "default", "resp_1", Some("team_1"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_1"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 7_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 7_000)
             .await
+            .unwrap()
             .unwrap();
         let moved = row_in(&db).await;
         assert_eq!(moved.team_id.as_deref(), Some("team_2"));
@@ -2558,15 +2603,17 @@ mod tests {
         };
         let db = table_with(asked.clone()).await;
         let stale = find_in(&db, "default", "resp_1").await.unwrap().unwrap();
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         let written = write_hand_over(&db, &stale, None, None, 7_000)
             .await
             .unwrap();
         assert_eq!(written, 0, "a write from a stale revision is refused");
-        let after = hand_over_in(&db, "default", "resp_1", None, None, 7_000)
+        let after = hand_over_in(&db, "default", "resp_1", None, None, None, 7_000)
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2583,21 +2630,71 @@ mod tests {
             ..model()
         };
         let db = table_with(checked_on_team_1).await;
-        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, 6_000)
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
             .await
+            .unwrap()
             .unwrap();
         let moved = row_in(&db).await;
-        let refused = hand_over_on(&db, "default", "resp_1", "team_1", 7_000)
+        let refused = hand_over_on(&db, "default", "resp_1", "team_1", None, 7_000)
             .await
+            .unwrap()
             .unwrap();
         assert!(refused.is_none(), "the recipient was checked on team_1");
         assert_eq!(row_in(&db).await, moved, "team_2's run is left untouched");
-        let restarted = hand_over_on(&db, "default", "resp_1", "team_2", 7_000)
+        let restarted = hand_over_on(&db, "default", "resp_1", "team_2", None, 7_000)
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(restarted.team_id.as_deref(), Some("team_2"));
         assert_eq!(restarted.ladder_anchor, Some(7_000));
+    }
+
+    /// A9-R5: a second hand-off with the first's `seen` is refused, and the first one stands.
+    #[tokio::test]
+    async fn test_a_second_hand_off_with_the_first_ones_seen_is_moved() {
+        let held = oncall_responses::Model {
+            state: ResponseState::Acknowledged.to_i32(),
+            acked_by: Some("ana@o2.ai".into()),
+            acked_at: Some(1_200),
+            ..model()
+        };
+        let seen = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN,
+            acked_by: Some("ANA@o2.ai".into()),
+        };
+        let now = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN + 1,
+            acked_by: None,
+        };
+        let db = table_with(held).await;
+        let first = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 5_000)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.current_run(), FIRST_LADDER_RUN + 1);
+        let moved = Moved {
+            seen: seen.clone(),
+            now: now.clone(),
+        };
+        let person = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 6_000)
+            .await
+            .unwrap();
+        assert_eq!(person, Err(moved.clone()), "person hand-off");
+        let team = hand_over_in(
+            &db,
+            "default",
+            "resp_1",
+            Some("team_2"),
+            None,
+            Some(&seen),
+            6_000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(team, Err(moved), "team hand-off");
+        assert_eq!(row_in(&db).await, first, "the first hand-off stands");
     }
 
     /// The firing prefix has to be `source#`, not a bare `source` - otherwise

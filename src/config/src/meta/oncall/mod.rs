@@ -20,6 +20,7 @@ pub mod chat;
 pub mod confidence;
 pub mod contact;
 pub mod device;
+pub mod guard;
 pub mod pairing;
 pub mod policy;
 pub mod preset;
@@ -58,6 +59,9 @@ pub use device::{
     DeviceView, PushDevice, REPLACED, RegisterNotice, RegisterPlan, RegisterRefusal,
     RegisterRequest, STALE_AFTER_MICROS, device_not_loud, device_reachable, open_payload_key,
     parse_register_request, register_plan, replacement_targets, seal_payload_key, signs_out_at,
+};
+pub use guard::{
+    EscalateSeen, HandoffSeen, Moved, PageMoved, escalate_guard, handoff_guard, handoff_guard_at,
 };
 pub use policy::{
     Admission, AfterRung, BREAKER_OPEN_MICROS, BREAKER_WINDOW_MICROS, CHANNEL_ORDER, Channel,
