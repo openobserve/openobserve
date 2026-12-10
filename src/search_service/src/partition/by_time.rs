@@ -37,9 +37,9 @@ const CELL_MICROS: i64 = 5 * MINUTE_MICROS;
 /// Where a row partition's result comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowsSource {
-    /// Adjacent cells the row cache knows hold no rows, oldest first, answered as one partition.
+    /// Adjacent cells the row cache holds, oldest first, read as one partition.
     Cached(Vec<[i64; 2]>),
-    /// Whole cells past the delay window: searched, then cached when empty.
+    /// Whole cells past the delay window: searched, then cached.
     Cell,
     /// Searched and never cached.
     Uncached,
@@ -101,7 +101,7 @@ pub(crate) async fn time_ordered_partitions(
         return (parts.iter().map(|part| part.range).collect(), None);
     };
 
-    // Ingestion takes rows this far in the past, and an empty cell must not hide them.
+    // Ingestion takes rows this far in the past, and a cached cell must not miss them.
     let limit = &get_config().limit;
     let settle = second_micros(limit.cache_delay_secs).max(limit.ingest_allowed_upto_micro);
     let cacheable_before = now_micros() - settle;
@@ -146,6 +146,8 @@ async fn rows_cache_lookup(
         planned,
         digest.as_deref(),
         ctx.sql_order_by == OrderBy::Desc,
+        // The context parses the SQL with no request size, so a limit here is the SQL's own.
+        sql.limit.max(0),
     )?;
 
     let (start, end) = sql.time_range;
@@ -154,7 +156,10 @@ async fn rows_cache_lookup(
         key.clear(start, end).await;
         Vec::new()
     } else {
-        key.cached_ranges((start, end), step).await
+        let retained_from =
+            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
+                .doc_time_min;
+        key.cached_ranges((start, end), retained_from, step).await
     };
     Some((key, cached))
 }
