@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { CancelledError, hashKey, mutationOptions, queryOptions } from "@tanstack/vue-query";
+import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import stream from "./stream";
 import type { StreamPageParams } from "./stream";
 import { streamKeys } from "./stream.querykeys";
@@ -24,24 +24,8 @@ export const STREAM_PROBE_PAGE = 20;
 export const streamNameListQuery = (org: string, type: string) =>
   queryOptions({
     queryKey: streamKeys.nameList(org, type),
-    queryFn: ({ client, queryKey }): Promise<any[]> => {
-      // `schema: false` deliberately — schemas are fetched per stream on demand.
-      const read = async () => (await stream.nameList(org, type, false)).data.list ?? [];
-      // The header's has-data probe and a page's list are separate entries for one request, so one asked while the other is in flight joins it.
-      const twinKey =
-        hashKey(queryKey) === hashKey(streamKeys.nameList(org, type))
-          ? streamKeys.hasDataProbe(org, type)
-          : streamKeys.nameList(org, type);
-      const cache = client.getQueryCache();
-      // An invalidated list (a stream was just created) may hold news the twin's read started too early to see.
-      if (cache.find({ queryKey, exact: true })?.state.isInvalidated) return read();
-      const twin = cache.find<any[]>({ queryKey: twinKey, exact: true });
-      if (twin?.state.fetchStatus !== "fetching" || !twin.promise) return read();
-      return twin.promise.catch((e) => {
-        if (e instanceof CancelledError) return read();
-        throw e;
-      });
-    },
+    // `schema: false` deliberately — schemas are fetched per stream on demand.
+    queryFn: async (): Promise<any[]> => (await stream.nameList(org, type, false)).data.list ?? [],
     staleTime: MEDIUM_STALE_TIME,
   });
 
