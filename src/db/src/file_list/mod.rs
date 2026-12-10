@@ -134,13 +134,15 @@ pub async fn cache_stats() -> Result<()> {
     #[cfg(feature = "enterprise")]
     {
         if get_o2_config().super_cluster.enabled {
-            if let Err(err) = super_cluster_cache_stats().await {
-                log::error!("super_cluster_cache_stats error: {err}")
+            match super_cluster_cache_stats().await {
+                Ok(()) => infra::cache::stats::mark_loaded(),
+                Err(err) => log::error!("super_cluster_cache_stats error: {err}"),
             }
         } else {
             // single cluster
-            if let Err(err) = single_cache_stats().await {
-                log::error!("single_cache_stats error: {err}")
+            match single_cache_stats().await {
+                Ok(()) => infra::cache::stats::mark_loaded(),
+                Err(err) => log::error!("single_cache_stats error: {err}"),
             }
         }
     }
@@ -148,8 +150,9 @@ pub async fn cache_stats() -> Result<()> {
     #[cfg(not(feature = "enterprise"))]
     {
         // single cluster
-        if let Err(err) = single_cache_stats().await {
-            log::error!("single_cache_stats error: {err}")
+        match single_cache_stats().await {
+            Ok(()) => infra::cache::stats::mark_loaded(),
+            Err(err) => log::error!("single_cache_stats error: {err}"),
         }
     }
 

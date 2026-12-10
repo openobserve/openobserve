@@ -1825,6 +1825,22 @@ describe("ServiceGraphNodeSidePanel", () => {
       ]);
     });
 
+    it("reads the semantic groups and the dimension analytics together", async () => {
+      vi.mocked(getDimensionAnalytics).mockClear();
+      givenGroups("service_k8s_namespace_name", "o2_service_version");
+      let answerGroups = (_: unknown) => {};
+      vi.mocked(getSemanticGroups).mockImplementationOnce(
+        () => new Promise((resolve) => (answerGroups = resolve)) as never,
+      );
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(getDimensionAnalytics).toHaveBeenCalledTimes(1);
+      answerGroups({ data: [] });
+      await flushPromises();
+      expect(wrapper.vm.availableResourceTabConfigs[0].groupField).toBe("o2_service_version");
+    });
+
     it("names the version breakdown tab apart from the Versions tab", async () => {
       givenGroups("service_k8s_namespace_name", "o2_service_version");
       wrapper = mountPanel();

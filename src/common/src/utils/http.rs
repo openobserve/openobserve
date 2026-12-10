@@ -145,11 +145,6 @@ pub fn get_is_ui_histogram_from_request(query: &HashMap<String, String>) -> bool
 }
 
 #[inline(always)]
-pub fn get_is_multi_stream_search_from_request(query: &HashMap<String, String>) -> bool {
-    get_key_as_bool(query, "is_multi_stream_search")
-}
-
-#[inline(always)]
 pub fn get_clear_cache_from_request(query: &HashMap<String, String>) -> bool {
     get_key_as_bool(query, "clear_cache")
 }
@@ -552,20 +547,6 @@ mod tests {
 
         let query = Query::<HashMap<String, String>>(Default::default());
         assert!(!get_is_ui_histogram_from_request(&query));
-    }
-
-    #[test]
-    fn test_get_is_multi_stream_search_from_request() {
-        let mut query = Query::<HashMap<String, String>>(Default::default());
-        query.insert("is_multi_stream_search".to_string(), "TRUE".to_string());
-        assert!(get_is_multi_stream_search_from_request(&query));
-
-        let mut query = Query::<HashMap<String, String>>(Default::default());
-        query.insert("is_multi_stream_search".to_string(), "false".to_string());
-        assert!(!get_is_multi_stream_search_from_request(&query));
-
-        let query = Query::<HashMap<String, String>>(Default::default());
-        assert!(!get_is_multi_stream_search_from_request(&query));
     }
 
     #[test]

@@ -48,13 +48,13 @@ export const DBM_SERVER_STREAM = "_o2_dbm_server";
 /**
  * Postgres blocking chains, from `pg_stat_activity` + `pg_blocking_pids()`.
  *
- * All Postgres `sqlquery` datasources carry `sslmode=require`, and they are
- * separate template literals — change one and not the others and the shipped
- * config has some receivers encrypted and some not. Downgrade path for a
- * server built without TLS: `sslmode=disable` (Postgres refuses a `require`
- * connection to a non-TLS server loudly, so this fails visibly rather than
- * silently going clear text). Upgrade: `verify-ca` / `verify-full`, which also
- * need `sslrootcert=` on the COLLECTOR host.
+ * All Postgres `sqlquery` datasources carry the same `{sslmode}` placeholder,
+ * filled once by `dbmConfig` — `require` on the exported constants and on the
+ * managed-cloud tabs, `disable` on the local tabs whose servers usually run
+ * without TLS (Postgres refuses a `require` connection to a non-TLS server
+ * loudly, so a wrong choice fails visibly rather than silently going clear
+ * text). Upgrade: `verify-ca` / `verify-full`, which also need `sslrootcert=`
+ * on the COLLECTOR host.
  *
  * This is a SAMPLER, not an event log: it lists who is waiting right now, so a
  * lock that comes and goes between two ticks is invisible. That is inherent to
@@ -63,7 +63,7 @@ export const DBM_SERVER_STREAM = "_o2_dbm_server";
  */
 const PG_BLOCKING_RECEIVER = `  sqlquery/pg_blocking:
     driver: postgres
-    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode=require"
+    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode={sslmode}"
     collection_interval: 10s
     # max_open_conn is SINGULAR. The plural max_open_conns is not a key
     # sqlqueryreceiver knows, and an unknown key here is silently ignored
@@ -758,7 +758,7 @@ const MSSQL_DEADLOG_RECEIVER = `  sqlquery/mssql_deadlocks:
  */
 const PG_TABLE_STATS_RECEIVER = `  sqlquery/pg_table_stats:
     driver: postgres
-    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode=require"
+    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode={sslmode}"
     # 300s, not 60s: pg_total_relation_size() walks the catalog and filesystem
     # metadata for every fork of every relation once per table per tick, so
     # cost is O(your schema).
@@ -830,7 +830,7 @@ const PG_TABLE_STATS_RECEIVER = `  sqlquery/pg_table_stats:
  */
 const PG_INDEX_STATS_RECEIVER = `  sqlquery/pg_index_stats:
     driver: postgres
-    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode=require"
+    datasource: "host={host} port={port} user=\${env:PGUSER} password=\${env:PGPASS} dbname={database} sslmode={sslmode}"
     # 300s, matching pg_table_stats and for the same reason: one
     # pg_relation_size() plus one pg_get_indexdef() per INDEX per tick.
     collection_interval: 300s
@@ -1072,7 +1072,7 @@ const PG_EVENTS_RECEIVER = `  postgresql/dbm_events:
     password: \${env:PGPASS}
     databases: [{database}]
     tls:
-      insecure: true
+      {pgtls}
     collection_interval: 10s
     query_sample_collection:
       max_rows_per_query: 1000
@@ -1218,9 +1218,15 @@ const MSSQL_EVENTS_RECEIVER = `  sqlserver/dbm_events:
       db.server.top_query: { enabled: true }`;
 
 /** Assemble the full DBM config for an engine. */
+interface DbmRecipe {
+  yaml: string;
+  name: string;
+  /** Tails the server's log file, which a managed cloud host never exposes — dropped when `logFile: false`. */
+  logFile?: boolean;
+}
+
 interface DbmRecipeSet {
-  receivers: string[];
-  names: string;
+  receivers: DbmRecipe[];
   /**
    * Receiver-native `db.server.query_sample` / `db.server.top_query` events.
    * Without this block on an engine, its Activity and Top queries tabs stay
@@ -1243,24 +1249,20 @@ const RECIPES: Record<"postgres" | "mysql" | "mariadb" | "mssql", DbmRecipeSet> 
   // reads all of them.
   postgres: {
     receivers: [
-      PG_BLOCKING_RECEIVER,
-      PG_DEADLOG_RECEIVER,
-      PG_TABLE_STATS_RECEIVER,
-      PG_INDEX_STATS_RECEIVER,
+      { yaml: PG_BLOCKING_RECEIVER, name: "sqlquery/pg_blocking" },
+      { yaml: PG_DEADLOG_RECEIVER, name: "filelog/pg_deadlocks", logFile: true },
+      { yaml: PG_TABLE_STATS_RECEIVER, name: "sqlquery/pg_table_stats" },
+      { yaml: PG_INDEX_STATS_RECEIVER, name: "sqlquery/pg_index_stats" },
     ],
-    names:
-      "sqlquery/pg_blocking, filelog/pg_deadlocks, sqlquery/pg_table_stats, sqlquery/pg_index_stats",
     events: { receiver: PG_EVENTS_RECEIVER, name: "postgresql/dbm_events" },
   },
   mysql: {
     receivers: [
-      MYSQL_BLOCKING_RECEIVER,
-      MYSQL_DEADLOG_RECEIVER,
-      MYSQL_TABLE_STATS_RECEIVER,
-      MYSQL_INDEX_STATS_RECEIVER,
+      { yaml: MYSQL_BLOCKING_RECEIVER, name: "sqlquery/mysql_locks" },
+      { yaml: MYSQL_DEADLOG_RECEIVER, name: "filelog/mysql_deadlocks", logFile: true },
+      { yaml: MYSQL_TABLE_STATS_RECEIVER, name: "sqlquery/mysql_table_stats" },
+      { yaml: MYSQL_INDEX_STATS_RECEIVER, name: "sqlquery/mysql_index_stats" },
     ],
-    names:
-      "sqlquery/mysql_locks, filelog/mysql_deadlocks, sqlquery/mysql_table_stats, sqlquery/mysql_index_stats",
     events: { receiver: MYSQL_EVENTS_RECEIVER, name: "mysql/dbm_events" },
   },
   // EVERY receiver is MariaDB-specific, even where the SQL is a copy of
@@ -1268,13 +1270,11 @@ const RECIPES: Record<"postgres" | "mysql" | "mariadb" | "mssql", DbmRecipeSet> 
   // came from, so sharing MySQL's receiver would file MariaDB rows under MySQL.
   mariadb: {
     receivers: [
-      MARIADB_BLOCKING_RECEIVER,
-      MARIADB_DEADLOG_RECEIVER,
-      MARIADB_TABLE_STATS_RECEIVER,
-      MARIADB_INDEX_STATS_RECEIVER,
+      { yaml: MARIADB_BLOCKING_RECEIVER, name: "sqlquery/mariadb_locks" },
+      { yaml: MARIADB_DEADLOG_RECEIVER, name: "filelog/mariadb_deadlocks", logFile: true },
+      { yaml: MARIADB_TABLE_STATS_RECEIVER, name: "sqlquery/mariadb_table_stats" },
+      { yaml: MARIADB_INDEX_STATS_RECEIVER, name: "sqlquery/mariadb_index_stats" },
     ],
-    names:
-      "sqlquery/mariadb_locks, filelog/mariadb_deadlocks, sqlquery/mariadb_table_stats, sqlquery/mariadb_index_stats",
     // The receiver is `mysql/dbm_events` because mysqlreceiver is the one that
     // speaks to MariaDB — the ENGINE FIX below is what stops that borrowing
     // from filing this server's rows under MySQL.
@@ -1284,21 +1284,49 @@ const RECIPES: Record<"postgres" | "mysql" | "mariadb" | "mssql", DbmRecipeSet> 
   },
   mssql: {
     receivers: [
-      MSSQL_BLOCKING_RECEIVER,
-      MSSQL_DEADLOG_RECEIVER,
-      MSSQL_TABLE_STATS_RECEIVER,
-      MSSQL_INDEX_STATS_RECEIVER,
+      { yaml: MSSQL_BLOCKING_RECEIVER, name: "sqlquery/mssql_blocking" },
+      { yaml: MSSQL_DEADLOG_RECEIVER, name: "sqlquery/mssql_deadlocks" },
+      { yaml: MSSQL_TABLE_STATS_RECEIVER, name: "sqlquery/mssql_table_stats" },
+      { yaml: MSSQL_INDEX_STATS_RECEIVER, name: "sqlquery/mssql_index_stats" },
     ],
-    names:
-      "sqlquery/mssql_blocking, sqlquery/mssql_deadlocks, sqlquery/mssql_table_stats, sqlquery/mssql_index_stats",
     // No engine fix: sqlserverreceiver stamps its own engine correctly.
     events: { receiver: MSSQL_EVENTS_RECEIVER, name: "sqlserver/dbm_events" },
   },
 };
 
-const dbmConfig = (engine: keyof typeof RECIPES) => {
-  const { receivers, names, events, eventsEngineFix } = RECIPES[engine];
-  const allReceivers = events ? [...receivers, events.receiver] : receivers;
+/** How a hosting tab specialises an engine's recipe set; the defaults reproduce the exported constants. */
+interface DbmConfigOptions {
+  /** Keep the log-file receivers (default true); false for hosts whose log a collector can never read. */
+  logFile?: boolean;
+  /** Postgres only: `sslmode` on every datasource, and the matching `tls:` block on the events receiver. */
+  sslmode?: "disable" | "require";
+  /** A metrics receiver to carry in the same file, with its own exporter and pipeline. */
+  metrics?: { receiver: string; name: string; exporter: string; exporterName: string };
+}
+
+const dbmConfig = (engine: keyof typeof RECIPES, opts: DbmConfigOptions = {}) => {
+  const { events, eventsEngineFix } = RECIPES[engine];
+  const recipes = RECIPES[engine].receivers.filter((r) => opts.logFile !== false || !r.logFile);
+  const names = recipes.map((r) => r.name).join(", ");
+  const sslmode = opts.sslmode ?? "require";
+  // The events receiver's `tls:` line follows the tab's sslmode: `require` keeps TLS and skips cert verification, since a cloud CA is rarely in the collector's trust store. The exported constants keep their historical plaintext line.
+  const pgtls =
+    opts.sslmode === "require"
+      ? "insecure: false\n      insecure_skip_verify: true"
+      : "insecure: true";
+  const allReceivers = [
+    ...(opts.metrics ? [opts.metrics.receiver] : []),
+    ...recipes.map((r) => r.yaml),
+    ...(events ? [events.receiver] : []),
+  ].map((yaml) => yaml.replaceAll("{sslmode}", sslmode).replaceAll("{pgtls}", pgtls));
+  const metricsExporter = opts.metrics ? `${opts.metrics.exporter}\n` : "";
+  const metricsPipeline = opts.metrics
+    ? `
+    metrics:
+      receivers: [${opts.metrics.name}]
+      processors: [memory_limiter, batch]
+      exporters: [${opts.metrics.exporterName}]`
+    : "";
 
   // Engine identity correction, for engines that borrow another engine's
   // receiver (MariaDB borrows mysqlreceiver). Both halves are generated from
@@ -1376,7 +1404,7 @@ processors:
     send_batch_size: 512
 
 exporters:
-  otlphttp/openobserve_dbm:
+${metricsExporter}  otlphttp/openobserve_dbm:
     logs_endpoint: {url}/api/{org}/v1/logs
     headers:
       Authorization: Basic {token}
@@ -1397,7 +1425,7 @@ exporters:
       max_elapsed_time: 300s
 
 service:
-  pipelines:
+  pipelines:${metricsPipeline}
     logs:
       receivers: [${names}]
       # memory_limiter FIRST — it back-pressures what is upstream of it, so
@@ -1525,7 +1553,7 @@ SHOW shared_preload_libraries; -- must include pg_stat_statements
 -- magnitude, and a wrong value looks identical to a right one on every page.
 -- current_setting(..., true) returns NULL instead of raising when auto_explain
 -- is not loaded -- the auto_explain step is OPTIONAL, and a plain SHOW would
--- ERROR on a server that skipped it. NULL here means "not loaded".
+-- ERROR on a server that skipped it. NULL here means not loaded.
 SELECT current_setting('auto_explain.log_min_duration', true) AS auto_explain_log_min_duration,
        -- 2s expected. 0 = a plan for EVERY statement.
        current_setting('auto_explain.sample_rate', true)      AS auto_explain_sample_rate;
@@ -1653,4 +1681,355 @@ export function dbmVerifyStep(
     completeOn: "copy",
     pills,
   };
+}
+
+/** One Postgres server parameter Database Monitoring depends on, rendered per hosting by the `pgParams*` helpers below. */
+export interface PgDbmParam {
+  name: string;
+  value: string;
+  /** false = recommended: the pages fill without it, with less detail. */
+  required: boolean;
+  /** Static parameter: Postgres must restart (RDS: pending-reboot) before it takes effect. */
+  restart: boolean;
+  /** Every managed platform (RDS 10+, Aurora, Cloud SQL, AlloyDB, Azure Flexible) preloads it already; setting it there would replace the operator's list. */
+  platformPreloaded?: boolean;
+  why: string;
+}
+
+/** The single source of truth for the server parameters; every rendering below reads from here. */
+export const PG_DBM_PARAMS: readonly PgDbmParam[] = [
+  {
+    name: "shared_preload_libraries",
+    value: "pg_stat_statements",
+    required: true,
+    restart: true,
+    platformPreloaded: true,
+    why: "server top queries read pg_stat_statements, which only works preloaded",
+  },
+  {
+    name: "track_activity_query_size",
+    value: "4096",
+    required: true,
+    restart: true,
+    why: "pg_stat_activity cuts query text at this size; the 1024 default truncates ORM statements before their WHERE",
+  },
+  {
+    name: "pg_stat_statements.track",
+    value: "all",
+    required: false,
+    restart: false,
+    why: "also counts statements run inside functions",
+  },
+  {
+    name: "pg_stat_statements.max",
+    value: "10000",
+    required: false,
+    restart: true,
+    why: "distinct statements kept before the least-used are evicted",
+  },
+  {
+    name: "track_io_timing",
+    value: "on",
+    required: false,
+    restart: false,
+    why: "block read and write time per query",
+  },
+];
+
+const pgParamTag = (p: PgDbmParam) =>
+  `${p.required ? "required" : "recommended"}, ${p.restart ? "restart" : "reload"}`;
+
+/** postgresql.conf lines; `preload: false` leaves shared_preload_libraries to a block that already carries it. */
+export function pgParamsConf(opts: { preload?: boolean } = {}): string {
+  return PG_DBM_PARAMS.filter(
+    (p) => opts.preload !== false || p.name !== "shared_preload_libraries",
+  )
+    .map((p) => {
+      const value = p.name === "shared_preload_libraries" ? `'${p.value}'` : p.value;
+      return `# ${pgParamTag(p)}: ${p.why}\n${p.name} = ${value}`;
+    })
+    .join("\n");
+}
+
+/** `-c name=value` flags for a `docker run … postgres` command or a compose `command:`. */
+export function pgParamsDockerFlags(): string {
+  return PG_DBM_PARAMS.map((p) => `  -c ${p.name}=${p.value}`).join(" \\\n");
+}
+
+/** RDS parameter groups spell booleans 0/1; every other value is passed through. */
+export const pgParamRdsValue = (p: PgDbmParam) =>
+  p.value === "on" ? "1" : p.value === "off" ? "0" : p.value;
+
+const PG_DBM_PLATFORM_PARAMS = PG_DBM_PARAMS.filter((p) => !p.platformPreloaded);
+
+/** The `--parameters` JSON for `aws rds modify-db-parameter-group` / `modify-db-cluster-parameter-group`. */
+export function pgParamsRdsJson(): string {
+  const items = PG_DBM_PLATFORM_PARAMS.map(
+    (p) =>
+      `  {"ParameterName": "${p.name}", "ParameterValue": "${pgParamRdsValue(p)}", "ApplyMethod": "${p.restart ? "pending-reboot" : "immediate"}"}`,
+  );
+  return `[\n${items.join(",\n")}\n]`;
+}
+
+/** The `--database-flags` value for `gcloud sql instances patch` / `gcloud alloydb instances update`. */
+export function pgParamsGcloudFlags(): string {
+  return PG_DBM_PLATFORM_PARAMS.map((p) => `${p.name}=${p.value}`).join(",");
+}
+
+/** Azure Flexible Server loads an extension only when `azure.extensions` lists it; it is Azure's own switch, not a Postgres parameter. */
+export const PG_DBM_AZURE_EXTENSIONS_PARAM = {
+  name: "azure.extensions",
+  value: "pg_stat_statements",
+};
+
+/** One `az postgres flexible-server parameter set` per parameter; `{azureRg}` / `{azureServer}` are card inputs. */
+export function pgParamsAzCommands(): string {
+  const set = (name: string, value: string) =>
+    `az postgres flexible-server parameter set -g {azureRg} -s {azureServer} --name ${name} --value ${value}`;
+  return [
+    ...PG_DBM_PLATFORM_PARAMS.map((p) => `# ${pgParamTag(p)}: ${p.why}\n${set(p.name, p.value)}`),
+    `# Azure loads an extension only when this list names it.\n${set(PG_DBM_AZURE_EXTENSIONS_PARAM.name, PG_DBM_AZURE_EXTENSIONS_PARAM.value)}`,
+  ].join("\n");
+}
+
+/** Published by o2-datasource's upload-azure-templates workflow; the Function App runs straight from the zip next to it (WEBSITE_RUN_FROM_PACKAGE). */
+export const AZURE_PG_LOGS_TEMPLATE_URL =
+  "https://openobserve-datasources-bucket.s3.amazonaws.com/datasource/cloud/azure/postgres-logs-to-openobserve.json";
+export const AZURE_PG_LOGS_PORTAL_URL = `https://portal.azure.com/#create/Microsoft.Template/uri/${encodeURIComponent(AZURE_PG_LOGS_TEMPLATE_URL)}`;
+export const AZURE_PG_LOGS_README_URL =
+  "https://github.com/openobserve/o2-datasource/tree/main/azure/azure_postgresql_flexible_server";
+
+/** Parameters the Azure log pipeline needs, in the order Azure accepts them: `auto_explain.*` exists only after the library is preloaded and the server restarted. */
+export const PG_AZURE_LOG_PARAMS: readonly { name: string; value: string; why: string }[] = [
+  { name: "auto_explain.log_format", value: "json", why: "text yields no plan document" },
+  { name: "auto_explain.log_analyze", value: "on", why: "real row counts and duration per plan" },
+  { name: "auto_explain.log_timing", value: "off", why: "per-node timing is the expensive part" },
+  {
+    name: "auto_explain.log_min_duration",
+    value: "1000",
+    why: "ms; lower logs more plans and more volume",
+  },
+  {
+    name: "log_min_duration_statement",
+    value: "1000",
+    why: "ms; every line is billed through Event Hub, start high",
+  },
+  { name: "log_lock_waits", value: "on", why: "lock waits and the deadlock DETAIL block" },
+  { name: "compute_query_id", value: "on", why: "joins log rows to the top-query vantage" },
+];
+
+/** Azure's `shared_preload_libraries` is additive and a restart gate, so the preload and restart go first; `{azureRg}` / `{azureServer}` are card inputs. */
+export function pgAzureLogParamsCommands(): string {
+  const set = (name: string, value: string) =>
+    `az postgres flexible-server parameter set -g {azureRg} -s {azureServer} --name ${name} --value ${value}`;
+  return [
+    "# Append auto_explain to the current list: replacing it would drop pg_stat_statements.",
+    `${set("shared_preload_libraries", '"$(az postgres flexible-server parameter show -g {azureRg} -s {azureServer} --name shared_preload_libraries --query value -o tsv),auto_explain"')}`,
+    "# The auto_explain.* parameters exist only once the library is loaded, so restart before setting them:",
+    "az postgres flexible-server restart -g {azureRg} -n {azureServer}",
+    ...PG_AZURE_LOG_PARAMS.map((p) => `# ${p.why}\n${set(p.name, p.value)}`),
+  ].join("\n");
+}
+
+/** `{url}` / `{org}` are the card's own substitutions; the server id is read back from Azure so the user types nothing twice. */
+export function azurePgLogsDeployCommand(): string {
+  return `az group create --name {azureLogsRg} --location {azureLocation}
+az deployment group create -g {azureLogsRg} --name o2-pgflex \\
+  --template-uri ${AZURE_PG_LOGS_TEMPLATE_URL} \\
+  --parameters \\
+    o2Endpoint={url} \\
+    o2Organization={org} \\
+    o2Username='<your OpenObserve login>' \\
+    o2Password='<its password, or a service-account token>' \\
+    postgresServerResourceIds="[\\"$(az postgres flexible-server show -g {azureRg} -n {azureServer} --query id -o tsv)\\"]"`;
+}
+
+/** pg_stat_statements is a CloudNativePG managed extension: any `pg_stat_statements.*` parameter makes the operator preload it and CREATE EXTENSION in every database. */
+export function pgParamsCnpgYaml(): string {
+  return `# spec.postgresql on your CloudNativePG Cluster resource. Setting a pg_stat_statements.* parameter
+# is what makes the operator add pg_stat_statements to shared_preload_libraries and create the
+# extension in every database; it reloads immediately and rolls a restart for the static ones.
+spec:
+  postgresql:
+    parameters:
+${PG_DBM_PLATFORM_PARAMS.map((p) => `      ${p.name}: "${p.value}"`).join("\n")}`;
+}
+
+/** The chart's own preload key defaults to `pgaudit`; `extendedConfiguration` is appended to the generated postgresql.conf. */
+export const BITNAMI_PRELOAD_VALUE = "pgaudit,pg_stat_statements";
+
+export function pgParamsBitnamiValues(): string {
+  return `# values.yaml for the bitnami/postgresql chart, then helm upgrade
+# (keeps the chart's default pgaudit; a bare pg_stat_statements would drop it)
+postgresqlSharedPreloadLibraries: "${BITNAMI_PRELOAD_VALUE}"
+primary:
+  extendedConfiguration: |
+${pgParamsConf({ preload: false })
+  .split("\n")
+  .map((line) => `    ${line}`)
+  .join("\n")}`;
+}
+
+/** The logging settings PG_DBM_LOGGING_CONF sets, as data, for the docker flags and the self-check. */
+export const PG_DBM_LOG_SETTINGS: readonly { name: string; value: string }[] = [
+  { name: "log_line_prefix", value: "%m [%p] %q%u@%d app=%a vxid=%v txid=%x line=%l " },
+  { name: "logging_collector", value: "on" },
+  { name: "log_destination", value: "stderr" },
+  { name: "deadlock_timeout", value: "500ms" },
+  { name: "log_lock_waits", value: "on" },
+  { name: "log_min_duration_statement", value: "100ms" },
+];
+
+/** The log settings as `-c` flags; the prefix is double-quoted because it ends in a space the shell would drop. */
+export function pgLogSettingsDockerFlags(): string {
+  return PG_DBM_LOG_SETTINGS.map((s) =>
+    s.name === "log_line_prefix" ? `  -c "${s.name}=${s.value}"` : `  -c ${s.name}=${s.value}`,
+  ).join(" \\\n");
+}
+
+/** Where a self-hosted server writes its log once `logging_collector` is on; every default log path on the card points here. */
+export const PG_DBM_LOG_DIRECTORY = "/var/log/postgresql";
+
+// logging_collector = on moves the log under the data directory, where no default path on the card would find it.
+export const PG_DBM_LOG_DIRECTORY_CONF = `# Keep the log where the collector's default path expects it. Debian/Ubuntu ship this
+# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 750 ${PG_DBM_LOG_DIRECTORY}
+log_directory = '${PG_DBM_LOG_DIRECTORY}'`;
+
+/** Everything a self-hosted postgresql.conf needs for the full Database Monitoring surface, in one block. */
+export const PG_DBM_SELF_HOSTED_CONF = `${pgParamsConf({ preload: false })}\n${PG_DBM_LOGGING_CONF}\n${PG_DBM_LOG_DIRECTORY_CONF}`;
+
+/** Postgres log directory under PGDATA when `logging_collector` is on with the default `log_directory`; the docker tab's log path. */
+export const PG_DOCKER_LOG_GLOB = "/var/lib/docker/volumes/pgdata/_data/log/postgresql-*.log";
+
+const pgCheckRow = (label: string, test: string, fix: string) =>
+  `SELECT '${label}' AS check, CASE WHEN ${test} THEN 'OK' ELSE 'FAIL: ${fix}' END AS result`;
+
+/** A base-unit `pg_settings` read: SHOW would answer `4kB`, which no comparison survives. */
+const pgSetting = (name: string) => `(SELECT setting FROM pg_settings WHERE name = '${name}')`;
+
+const pgCheckRows = (extra: string[] = []) =>
+  [
+    pgCheckRow(
+      "pg_stat_statements extension",
+      "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
+      "CREATE EXTENSION pg_stat_statements",
+    ),
+    pgCheckRow(
+      "pg_stat_statements preloaded",
+      `${pgSetting("shared_preload_libraries")} LIKE '%pg_stat_statements%'`,
+      "add it to shared_preload_libraries and restart",
+    ),
+    pgCheckRow(
+      "{user} can read other sessions",
+      "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{user}') THEN pg_has_role('{user}', 'pg_monitor', 'MEMBER') ELSE false END",
+      "GRANT pg_monitor TO {user} (and create the role first)",
+    ),
+    pgCheckRow(
+      "track_activity_query_size >= 4096",
+      `${pgSetting("track_activity_query_size")}::int >= 4096`,
+      "set track_activity_query_size = 4096 and restart",
+    ),
+    pgCheckRow(
+      "pg_stat_statements.track = all (recommended)",
+      `${pgSetting("pg_stat_statements.track")} = 'all'`,
+      "recommended only; set pg_stat_statements.track = all",
+    ),
+    pgCheckRow(
+      "track_io_timing = on (recommended)",
+      `${pgSetting("track_io_timing")} = 'on'`,
+      "recommended only; set track_io_timing = on",
+    ),
+    ...extra,
+  ].join("\nUNION ALL\n");
+
+/** Readiness self-check for the network signals; every row answers OK or names its fix. */
+export const PG_DBM_CHECK_SQL = `${pgCheckRows()};`;
+
+/** The same check plus the logging contract the deadlock parser depends on, then the volume settings from PG_DBM_LOGGING_VERIFY_SQL. */
+export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string {
+  const logDirectoryRow = opts.logDirectory
+    ? [
+        pgCheckRow(
+          `log_directory = ${opts.logDirectory}`,
+          `${pgSetting("log_directory")} = '${opts.logDirectory}'`,
+          `set log_directory = '${opts.logDirectory}' so the collector's log path is right`,
+        ),
+      ]
+    : [];
+  return `${pgCheckRows([
+    pgCheckRow(
+      "log_line_prefix matches the parser",
+      `${pgSetting("log_line_prefix")} = '${PG_DBM_LOG_SETTINGS[0].value}'`,
+      "set the exact log_line_prefix from the parameters step and restart",
+    ),
+    pgCheckRow(
+      "logging_collector = on",
+      `${pgSetting("logging_collector")} = 'on'`,
+      "set logging_collector = on and restart",
+    ),
+    pgCheckRow(
+      "log_min_duration_statement is set",
+      `${pgSetting("log_min_duration_statement")}::int >= 0`,
+      "-1 logs no statement; set 100ms",
+    ),
+    ...logDirectoryRow,
+  ])};
+-- Settings a plain SHOW reports: compare with the parameters step.
+SHOW deadlock_timeout;  -- 500ms
+SHOW log_lock_waits;    -- on
+SHOW log_min_duration_statement; -- 100ms (what governs the Slowest-calls page)
+${PG_DBM_LOGGING_VERIFY_SQL.slice(PG_DBM_LOGGING_VERIFY_SQL.indexOf("-- THE VOLUME CHECK"))}`;
+}
+
+/** The Docker tab's check: the container's own `log/` directory is right, so no log_directory row. */
+export const PG_DBM_CHECK_LOGGING_SQL = pgCheckLoggingSql();
+/** The self-hosted check adds the log_directory row, since the card's default log path depends on it. */
+export const PG_DBM_CHECK_SELF_HOSTED_SQL = pgCheckLoggingSql({
+  logDirectory: PG_DBM_LOG_DIRECTORY,
+});
+
+/** The Postgres metrics receiver, sharing the DBM credentials so one file runs on one pair of env vars. */
+const PG_METRICS_RECEIVER = `  postgresql:
+    endpoint: {host}:{port}
+    transport: tcp
+    username: \${env:PGUSER}
+    password: \${env:PGPASS}
+    databases:
+      - {database}
+    tls:
+      {pgtls}
+    connection_pool:
+      max_idle_time: 10m
+      max_lifetime: 0
+      max_idle: 2
+      max_open: 5`;
+
+const PG_METRICS_EXPORTER = `  otlphttp/openobserve:
+    endpoint: {url}/api/{org}
+    headers:
+      Authorization: Basic {token}
+      stream-name: default`;
+
+export interface PgDbmSetupOptions {
+  /** Card input that holds the endpoint; `{host}` in every recipe is renamed to it so each hosting tab keeps its own value. */
+  hostId: string;
+  /** Card input holding the log glob; omit to drop the log-file receiver (hosts whose log a collector cannot read). */
+  logPathId?: string;
+  sslmode: "disable" | "require";
+}
+
+/** One config.yaml for a Postgres hosting tab: metrics plus every Database Monitoring recipe the host can serve. */
+export function pgDbmSetupConfig(opts: PgDbmSetupOptions): string {
+  return dbmConfig("postgres", {
+    logFile: opts.logPathId !== undefined,
+    sslmode: opts.sslmode,
+    metrics: {
+      receiver: PG_METRICS_RECEIVER,
+      name: "postgresql",
+      exporter: PG_METRICS_EXPORTER,
+      exporterName: "otlphttp/openobserve",
+    },
+  })
+    .replaceAll("{host}", `{${opts.hostId}}`)
+    .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
 }

@@ -36,8 +36,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :variablesData="{}"
         :searchType="searchTypeForPanel"
         :is_ui_histogram="shouldUseHistogram"
+        :forceLoad="forceLoad"
         @result-metadata-update="handleChartDataUpdate"
         @series-data-update="handleSeriesDataUpdate"
+        @loading-state-change="handleLoadingChange"
+        @error="
+          (detail: { message?: string } | null) =>
+            detail?.message && emit('query-error', detail.message)
+        "
       />
     </div>
   </div>
@@ -53,9 +59,12 @@ import {
   reactive,
   onBeforeMount,
   onBeforeUnmount,
+  type PropType,
 } from "vue";
 import { isForecastHorizonValid } from "@/utils/alerts/forecastAlert";
 import { buildThresholdMarkLines, thresholdAxisBounds } from "@/utils/alerts/thresholdMarkLines";
+import { chartColor } from "@/utils/chartTheme";
+import { toZonedTime } from "date-fns-tz";
 import {
   cleanAggregationQuery,
   getDefaultDashboardPanelData,
@@ -69,6 +78,12 @@ import { promRulePreviewQuery } from "@/services/alerts.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { b64EncodeUnicode, smartDecodeVrlFunction } from "@/utils/zincutils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import useStreams from "@/composables/useStreams";
+import {
+  CARD_KIND,
+  getMetricDefaults,
+  normalizeDeclaredUnit,
+} from "@/utils/metrics/metricDefaults";
 
 let dashboardPanelData: any = null;
 
@@ -97,6 +112,36 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  // A page under review reads from before it opened to now, not the rule's own short window.
+  windowStartMicros: {
+    type: Number,
+    default: 0,
+  },
+  // Where that window ends, for a page read after it closed; 0 is now.
+  windowEndMicros: {
+    type: Number,
+    default: 0,
+  },
+  // The moment the page opened, drawn as a vertical line so the crossing reads against it.
+  eventAtMicros: {
+    type: Number,
+    default: 0,
+  },
+  // Overrides the inferred SQL chart type: a row count reads as bars, not a line between sparse points.
+  sqlChartType: {
+    type: String,
+    default: "",
+  },
+  // Names a SQL chart's series by column alias for its tooltip; any column left out is named by its alias. Null keeps them unnamed.
+  seriesLabels: {
+    type: Object as PropType<Record<string, string> | null>,
+    default: null,
+  },
+  // Loads without waiting to be scrolled into view, for a host that shows the chart as its main content.
+  forceLoad: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 // SQL tab's Multi Alert value-column dropdown (sql_simple_multi_alert_fe_prd.md
@@ -105,6 +150,12 @@ const props = defineProps({
 // lockstep with "the preview query firing", not on a different cadence.
 const emit = defineEmits<{
   (e: "schema-updated", payload: { projections: string[]; hasHaving: boolean }): void;
+  // After each successful load: true when the chart came back with no points, so a host can say so in its own words.
+  (e: "data-state", empty: boolean): void;
+  // The first streamed points reached the chart, so a host covering it can reveal the partial result.
+  (e: "data-progress"): void;
+  // The query failed to run, so a host that rewrote it can fall back to the original.
+  (e: "query-error", message: string): void;
 }>();
 
 // Strip axis labels from field config so ECharts doesn't render axis titles
@@ -136,7 +187,22 @@ const clearFieldLabels = (data: any) => {
 const applyThresholds = (critical: unknown, warning: unknown): void => {
   const markLines = buildThresholdMarkLines(critical, warning);
   const bounds = thresholdAxisBounds(markLines);
-  dashboardPanelData.data.config.mark_line = markLines;
+  dashboardPanelData.data.config.mark_line = props.eventAtMicros
+    ? [
+        ...markLines,
+        {
+          name: "Opened",
+          type: "xAxis",
+          // Shifted into the app timezone the same way the series' own timestamps are.
+          value: toZonedTime(
+            Math.floor(props.eventAtMicros / 1000),
+            store.state.timezone,
+          ).getTime(),
+          color: chartColor("--color-text-secondary"),
+          show_label: false,
+        },
+      ]
+    : markLines;
   dashboardPanelData.data.config.y_axis_min = bounds.y_axis_min;
   dashboardPanelData.data.config.y_axis_max = bounds.y_axis_max;
 };
@@ -166,10 +232,12 @@ onBeforeMount(() => {
   dashboardPanelData.data.queries[0].fields.stream = props.formData.stream_name;
   dashboardPanelData.data.queries[0].fields.stream_type = props.formData.stream_type;
   dashboardPanelData.data.queries[0].customQuery = true;
+  void applyMetricUnit();
 });
 
 const chartPanelRef = ref(null);
-const panelRendererRef = ref(null);
+// The renderer says "No Data" through this string once a load returned no points, and why a load failed.
+const panelRendererRef = ref<{ noData?: string; errorDetail?: { message?: string } } | null>(null);
 const chartData = ref({});
 const selectedTimeObj = ref({});
 const evaluationStatus = ref<{
@@ -179,6 +247,48 @@ const evaluationStatus = ref<{
 const { t } = useI18nTyped();
 
 const store = useStore();
+
+const { getStream } = useStreams(t);
+
+// A metrics stream declares its unit in metrics_meta; only a PromQL preview charts it as declared
+// (rates and counts are derived by getMetricDefaults), everything else keeps plain numbers.
+const applyMetricUnit = async () => {
+  const { stream_name: name, stream_type: type } = props.formData;
+  const tab = props.selectedTab;
+  let unit = "numbers";
+  let unitCustom: string | null = null;
+  if (type === "metrics" && name && tab === "promql") {
+    const stream = await getStream(name, type, false).catch(() => null);
+    if (
+      props.formData.stream_name !== name ||
+      props.formData.stream_type !== type ||
+      props.selectedTab !== tab
+    )
+      return;
+    const meta = stream?.metrics_meta;
+    const defaults = getMetricDefaults(name, meta?.metric_type, meta?.unit);
+    ({ o2Unit: unit, o2UnitCustom: unitCustom } = defaults);
+    const raw = typeof meta?.unit === "string" ? meta.unit.trim() : "";
+    if (raw && !normalizeDeclaredUnit(raw) && defaults.cardKind !== CARD_KIND.COUNTER_RATE) {
+      unit = "custom";
+      unitCustom = raw;
+    }
+  }
+  const config = dashboardPanelData.data.config;
+  config.unit = unit;
+  config.unit_custom = unitCustom;
+  // chartData is a clone taken earlier, so it needs the unit too.
+  const current = chartData.value as { config?: Record<string, unknown> };
+  if (current.config)
+    chartData.value = {
+      ...current,
+      config: { ...current.config, unit, unit_custom: unitCustom },
+    };
+};
+watch(
+  () => [props.formData.stream_name, props.formData.stream_type, props.selectedTab],
+  () => void applyMetricUnit(),
+);
 
 // Computed property to determine if histogram should be used
 // For SQL/custom with aggregations (GROUP BY), we should use histogram
@@ -243,6 +353,19 @@ const determineChartType = (extractedFields: {
 
   // Otherwise use table for best compatibility
   return "table";
+};
+
+// The axes stay unnamed while each series takes a name, because the renderer names a series by its alias once a label mode is set.
+const nameSeries = (data: {
+  config: Record<string, unknown>;
+  queries: { fields: { y: { alias: string; label: string }[] } }[];
+}) => {
+  const labels = props.seriesLabels;
+  if (!labels) return;
+  data.config.axis_label_mode = "hide";
+  data.queries[0].fields.y.forEach((f) => {
+    f.label = labels[f.alias] ?? "";
+  });
 };
 
 // Convert result schema to x, y, breakdown fields
@@ -470,7 +593,7 @@ const fetchQuerySchema = async () => {
       hasHaving: !!extractedFields.having,
     });
 
-    const chartType = determineChartType(extractedFields);
+    const chartType = props.sqlChartType || determineChartType(extractedFields);
     dashboardPanelData.data.type = chartType;
 
     // Convert schema to fields
@@ -513,8 +636,10 @@ const fetchQuerySchema = async () => {
       };
     }
 
-    chartData.value = cloneDeep(dashboardPanelData.data);
-    clearFieldLabels(chartData.value);
+    const next = cloneDeep(dashboardPanelData.data);
+    clearFieldLabels(next);
+    nameSeries(next);
+    chartData.value = next;
     selectedTimeObj.value = { ...dashboardPanelData.meta.dateTime };
 
     // Alert status evaluation happens via handleChartDataUpdate event from PanelSchemaRenderer
@@ -1206,7 +1331,23 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
 
 // Handle series data update event (PromQL only — every other mode is evaluated
 // from partition metadata in handleChartDataUpdate)
+const handleLoadingChange = async (loading: boolean) => {
+  if (loading) return;
+  // The renderer settles its no-data flag in the same tick it stops loading.
+  await nextTick();
+  // A failed load answers nothing: `query-error` reports it, and the host keeps waiting for a load that does.
+  const renderer = panelRendererRef.value;
+  if (renderer?.errorDetail?.message) return;
+  emit("data-state", !!renderer?.noData);
+};
+
 const handleSeriesDataUpdate = (seriesData: any) => {
+  const streamed = seriesData?.options?.series;
+  if (
+    Array.isArray(streamed) &&
+    streamed.some((s: { data?: unknown[] }) => (s?.data?.length ?? 0) > 0)
+  )
+    emit("data-progress");
   if (!props.formData.trigger_condition) return;
   if (props.selectedTab !== "promql") return;
 
@@ -1284,7 +1425,7 @@ const refreshData = () => {
 
   const relativeTime = props.formData.trigger_condition.period;
 
-  const endTime = new Date().getTime() * 1000;
+  const endTime = props.windowEndMicros > 0 ? props.windowEndMicros : new Date().getTime() * 1000;
   if (props.selectedTab === "promql" && props.formData.query_condition?.promql_rule_mode)
     void refreshRulePreview(endTime / 1_000_000);
   else rulePreviewGeneration++;
@@ -1303,7 +1444,10 @@ const refreshData = () => {
     new_relative_time = relativeTime;
   }
 
-  const startTime = endTime - new_relative_time * 60 * 1000000;
+  const startTime =
+    props.windowStartMicros > 0
+      ? props.windowStartMicros
+      : endTime - new_relative_time * 60 * 1000000;
 
   dashboardPanelData.meta.dateTime = {
     start_time: new Date(startTime),

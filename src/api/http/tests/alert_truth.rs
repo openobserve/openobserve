@@ -186,10 +186,10 @@ async fn cache_alert(alert_id: &str) {
         .await
         .unwrap()
         .unwrap();
-    common::infra::config::ALERTS
-        .write()
-        .await
-        .insert(db::alerts::alert::cache_alert_key("acme", alert_id), found);
+    common::infra::config::ALERTS.write().await.insert(
+        db::alerts::alert::cache_alert_key("acme", alert_id),
+        (found.0, std::sync::Arc::new(found.1)),
+    );
 }
 
 async fn mute(alert_id: &str, body: Value) -> config::meta::slack::MuteView {

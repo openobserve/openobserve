@@ -24,6 +24,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OSkeleton v-for="n in 5" :key="n" type="rect" class="h-9 w-full" />
     </div>
     <div
+      v-else-if="loadForbidden"
+      class="px-page-edge flex flex-col items-center gap-3 pt-3"
+      data-test="ai-toolset-form-forbidden"
+    >
+      <OEmptyState preset="no-access" />
+      <OButton variant="ghost" size="sm-action" data-test="ai-toolset-form-back" @click="close">
+        {{ t("assistant.toolsets.form.back") }}
+      </OButton>
+    </div>
+    <div
       v-else-if="isEdit && (!editId || record.isError.value)"
       class="px-page-edge flex flex-col items-start gap-3 pt-3"
       data-test="ai-toolset-form-load-error"
@@ -72,7 +82,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OFormSection>
             </OStep>
             <OStep :name="2" :title="t('aiToolset.configureStepTitle')" icon="compare-arrows">
-              <div class="flex flex-col gap-4">
+              <fieldset
+                :disabled="readOnly"
+                class="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+                data-test="ai-toolset-form-fields"
+              >
                 <p
                   v-if="needsRetype"
                   class="text-text-body text-sm"
@@ -291,7 +305,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("aiToolset.skillContent") }}
                     </h3>
                     <OButton
-                      v-if="!skillContent.trim()"
+                      v-if="!readOnly && !skillContent.trim()"
                       variant="ghost-primary"
                       size="xs"
                       data-test="ai-toolset-skill-template"
@@ -304,6 +318,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     editor-id="assistant-skill-content-editor"
                     class="rounded-default border-border-default min-h-80 w-full resize-y overflow-auto border"
                     language="markdown"
+                    :read-only="readOnly"
                     :query="skillContent"
                     @update:query="setSkill"
                   />
@@ -318,7 +333,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("aiToolset.skillContentLong", { chars: skillContent.length }) }}
                   </p>
                 </template>
-              </div>
+              </fieldset>
             </OStep>
           </OStepper>
         </div>
@@ -335,6 +350,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @save="continueToForm"
         @cancel="close"
       />
+      <div
+        v-else-if="readOnly"
+        class="px-page-edge border-border-default flex shrink-0 justify-end border-t py-2"
+      >
+        <OButton
+          variant="outline"
+          size="sm-action"
+          data-test="ai-toolset-view-close-btn"
+          @click="close"
+          >{{ t("common.close") }}</OButton
+        >
+      </div>
       <OSaveBar
         v-else
         mode="create"
@@ -391,6 +418,7 @@ import { useAssistantLeaveGuard, type LeaveGuard } from "@/composables/assistant
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -468,7 +496,7 @@ const PRESET_LOGOS: Record<string, string> = {
 
 const props = withDefaults(
   defineProps<{
-    mode?: "add" | "edit";
+    mode?: "add" | "edit" | "view";
     editId?: string;
     existing: ToolsetRow[];
     mergeSecrets: boolean;
@@ -486,10 +514,14 @@ const superCluster = !!useStore()?.state?.zoConfig?.super_cluster_enabled;
 const org = page.org.value;
 const orgName = page.orgName.value;
 // `?action=edit` without an id stays an edit that failed to load, never a create form.
-const isEdit = props.mode === "edit" || !!props.editId;
+const isEdit = props.mode !== "add" || !!props.editId;
+const readOnly = props.mode === "view";
 
 const record = useQuery(
   computed(() => ({ ...toolsetQuery(org, props.editId ?? ""), enabled: !!props.editId })),
+);
+const loadForbidden = computed(
+  () => (record.error.value as { response?: { status?: number } } | null)?.response?.status === 403,
 );
 const create = useMutation(() => createToolsetMutation(org));
 const update = useMutation(() => updateToolsetMutation(org));
@@ -654,10 +686,10 @@ watch(
     syncPresetParams();
     serverDraft = toolsetDraftOf(values.value);
     // After setup, which declares the draft below; the restore offer waits for no one.
-    if (!draftStarted) void nextTick().then(() => toolsetDraft.start());
+    if (!draftStarted && !readOnly) void nextTick().then(() => toolsetDraft.start());
     draftStarted = true;
-    // A saved toolset already has its credentials, so its tools load on open.
-    if (next.kind === "mcp" && next.mcp.url) {
+    // A saved toolset already has its credentials, so its tools load on open; listing needs edit rights.
+    if (!readOnly && next.kind === "mcp" && next.mcp.url) {
       await nextTick();
       void tools.discover();
     }
@@ -745,7 +777,7 @@ if (!isEdit) {
 
 const leaveGuard: LeaveGuard = {
   host: "settings",
-  isDirty: () => toolsetDraft.hasUnsavedChanges(),
+  isDirty: () => !readOnly && toolsetDraft.hasUnsavedChanges(),
   name: () =>
     t("assistant.toolsets.form.leaveName", {
       name: typedName.value || t("assistant.toolsets.form.newTitle"),
