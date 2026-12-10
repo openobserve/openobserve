@@ -160,7 +160,7 @@ export interface DbmRowMetrics {
   unmatchedReason: DbmUnmatchedReason | null;
 }
 
-export type DbmUnmatchedReason = "pooler" | "loopback" | "no-receiver" | "unreadable";
+export type DbmUnmatchedReason = "pooler" | "loopback" | "no-receiver" | "unreadable" | "ambiguous";
 
 const PG = "postgresql";
 const MYSQL = "mysql";
@@ -576,6 +576,51 @@ export const instanceIdentityKey = (
   return `${engine}${KEY_SEPARATOR}${resolved}`;
 };
 
+/** The address with its port kept, so two servers on one host stay two instances. */
+export const normalizeInstanceEndpoint = (value: string | null | undefined): string | null => {
+  const host = normalizeInstanceHost(value);
+  if (!host) return null;
+  const port = /^(?:\[[^\]]*\]|[^:]*):(\d+)$/.exec((value ?? "").trim())?.[1];
+  return port ? `${host.includes(":") ? `[${host}]` : host}:${port}` : host;
+};
+
+/** A receiver instance's key: engine plus endpoint, port included. */
+export const endpointIdentityKey = (
+  system: string | null | undefined,
+  endpoint: string | null | undefined,
+): string | null => {
+  const engine = (system ?? "").trim().toLowerCase();
+  const resolved = normalizeInstanceEndpoint(endpoint);
+  if (!engine || !resolved) return null;
+  return `${engine}${KEY_SEPARATOR}${resolved}`;
+};
+
+/**
+ * The receiver key an address names: its exact endpoint, else the one endpoint
+ * on that host. `ambiguous` when several ports share the host and the address
+ * carries none (a client span never does), since picking one would be a guess.
+ */
+export const findMetricKey = (
+  system: string | null | undefined,
+  instance: string | null | undefined,
+  keys: Iterable<string>,
+): string | null | "ambiguous" => {
+  const engine = metricSystemFor(system);
+  const exact = endpointIdentityKey(engine, instance);
+  const host = normalizeInstanceHost(instance);
+  if (!exact || !host) return null;
+  const sameHost: string[] = [];
+  for (const key of keys) {
+    if (key === exact) return key;
+    const parts = splitIdentityKey(key);
+    if (parts?.system === engine && normalizeInstanceHost(parts.host) === host) sameHost.push(key);
+  }
+  // An address with a port that matched no endpoint exactly names a different server.
+  if (exact !== `${engine}${KEY_SEPARATOR}${host}`) return null;
+  if (sameHost.length > 1) return "ambiguous";
+  return sameHost[0] ?? null;
+};
+
 /** Split a key back into its parts. The host may itself contain colons. */
 export const splitIdentityKey = (key: string): { system: string; host: string } | null => {
   const at = key.indexOf(KEY_SEPARATOR);
@@ -594,6 +639,13 @@ export const receiverHostOf = (row: DbmMetricRow, system: string): string | null
   if (!column) return null;
   const value = row[column];
   return typeof value === "string" ? normalizeInstanceHost(value) : null;
+};
+
+/** `receiverHostOf` with the port kept, so the fold can tell two servers on one host apart. */
+const receiverEndpointOf = (row: DbmMetricRow, system: string): string | null => {
+  const column = IDENTITY_COLUMNS[(system ?? "").trim().toLowerCase()];
+  const value = column ? row[column] : undefined;
+  return typeof value === "string" ? normalizeInstanceEndpoint(value) : null;
 };
 
 /**
@@ -660,7 +712,7 @@ export const foldMetricRows = (
 
   for (const row of rows) {
     if (spec.filter && String(row[spec.filter.column] ?? "") !== spec.filter.value) continue;
-    const key = instanceIdentityKey(spec.system, receiverHostOf(row, spec.system));
+    const key = endpointIdentityKey(spec.system, receiverEndpointOf(row, spec.system));
     if (!key) continue;
 
     const value = Number(row.value);
@@ -682,8 +734,16 @@ export const foldMetricRows = (
     samples.set(timestamp, value);
   }
 
+  // The bare host is the key wherever one endpoint holds it; only a shared host keeps its ports.
+  const endpointsPerHost = new Map<string, number>();
+  for (const key of byInstance.keys()) {
+    const host = hostKeyOf(key);
+    endpointsPerHost.set(host, (endpointsPerHost.get(host) ?? 0) + 1);
+  }
   const folded = new Map<string, DbmMetricSeries>();
-  for (const [key, series] of byInstance) {
+  for (const [endpointKey, series] of byInstance) {
+    const host = hostKeyOf(endpointKey);
+    const key = (endpointsPerHost.get(host) ?? 0) > 1 ? endpointKey : host;
     const perSeries = [...series.values()].map((samples) =>
       [...samples.entries()]
         .sort((a, b) => a[0] - b[0])
@@ -697,6 +757,12 @@ export const foldMetricRows = (
     });
   }
   return folded;
+};
+
+/** An endpoint key with its port dropped. */
+const hostKeyOf = (key: string): string => {
+  const parts = splitIdentityKey(key);
+  return (parts && instanceIdentityKey(parts.system, parts.host)) ?? key;
 };
 
 /**
@@ -917,6 +983,15 @@ const cacheHitPercentRatio = (percent: number | null | undefined): number | null
   return value >= 0 && value <= 100 ? value / 100 : null;
 };
 
+/** Fewer cache lookups than this in the window is an idle server, too few to judge a hit ratio. */
+export const MIN_CACHE_LOOKUPS = 1_000;
+
+/** The window's cache lookups: overlapping engines count them in `cacheHit`, disjoint ones split them. */
+const cacheLookupsOf = (system: string, set: DbmInstanceMetricSet): number => {
+  const hit = set.cacheHit?.latest ?? 0;
+  return cacheCountersOverlap(system) ? hit : hit + (set.cacheRead?.latest ?? 0);
+};
+
 /** The row-shaped view of one instance's metrics. */
 export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRowMetrics => {
   const lag = set.replicationLag?.latest;
@@ -926,7 +1001,9 @@ export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRow
     saturation: connectionSaturation(connections?.latest, connectionLimitOf(set)),
     cacheHitRatio:
       cacheHitPercentRatio(set.cacheHitPercent?.latest) ??
-      cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest),
+      (cacheLookupsOf(system, set) < MIN_CACHE_LOOKUPS
+        ? null
+        : cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest)),
     replicationLag:
       lag === null || lag === undefined ? null : { value: lag, unit: lagUnitFor(system) },
     deadlocks: set.deadlocks?.latest ?? null,
@@ -973,7 +1050,8 @@ export const resolveRowMetrics = (
   const failedStreams = context.failedStreams ?? [];
   // The ALIASED system: the fold keys every reading under the engine whose
   // receiver produced it, so a MariaDB row must look itself up under mysql.
-  const key = instanceIdentityKey(metricSystemFor(system), instance);
+  const key = findMetricKey(system, instance, metricsByKey.keys());
+  if (key === "ambiguous") return absentMetrics("unmatched", "ambiguous");
   const set = key ? metricsByKey.get(key) : undefined;
   if (set) return metricsForSet(system, set);
 

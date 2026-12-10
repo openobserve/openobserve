@@ -21,7 +21,8 @@ import {
   foldServerInstanceMetrics,
   type DbmMetricStreamReader,
 } from "./instanceMetricsRead";
-import { DBM_INSTANCE_METRICS, type DbmMetricRole } from "./instanceMetrics";
+import { DBM_INSTANCE_METRICS, MIN_CACHE_LOOKUPS, type DbmMetricRole } from "./instanceMetrics";
+import { healthIssues } from "./healthIssues";
 import { unionFleetRows } from "./fleetRows";
 
 const WINDOW = { startTime: 1_000_000, endTime: 2_000_000 };
@@ -723,10 +724,10 @@ describe("Oracle and ClickHouse instance health", () => {
     hit("connections", "clickhouse", "d4-ch", 3, 2_000),
     hit("connectionsExtra", "clickhouse", "d4-ch", 4, 1_000),
     hit("connectionsExtra", "clickhouse", "d4-ch", 5, 2_000),
-    hit("cacheHit", "clickhouse", "d4-ch", 100, 1_000),
-    hit("cacheHit", "clickhouse", "d4-ch", 400, 2_000),
-    hit("cacheRead", "clickhouse", "d4-ch", 10, 1_000),
-    hit("cacheRead", "clickhouse", "d4-ch", 110, 2_000),
+    hit("cacheHit", "clickhouse", "d4-ch", 1_000, 1_000),
+    hit("cacheHit", "clickhouse", "d4-ch", 4_000, 2_000),
+    hit("cacheRead", "clickhouse", "d4-ch", 100, 1_000),
+    hit("cacheRead", "clickhouse", "d4-ch", 1_100, 2_000),
   ];
 
   it("joins Oracle on host_name and ClickHouse on the scrape target", () => {
@@ -763,7 +764,7 @@ describe("Oracle and ClickHouse instance health", () => {
       { timestamp: 1_000, value: 6 },
       { timestamp: 2_000, value: 8 },
     ]);
-    expect(row.metrics?.cacheHitRatio).toBeCloseTo(300 / 400);
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(3_000 / 4_000);
   });
 
   it("keeps the native count when the HTTP gauge is missing", () => {
@@ -786,5 +787,169 @@ describe("Oracle and ClickHouse instance health", () => {
     const rows = unionFleetRows([traced], metricsByKey, { system: "oracle" });
     expect(rows).toHaveLength(1);
     expect(rows[0].metrics?.saturation.ratio).toBeCloseTo(0.25);
+  });
+});
+
+describe("cache hit on an idle server", () => {
+  const swept = [
+    {
+      stream: "clickhouseprofileevents_markcachehits",
+      role: "cacheHit",
+      system: "clickhouse",
+      cumulative: true,
+      aggregate: "single" as const,
+    },
+    {
+      stream: "clickhouseprofileevents_markcachemisses",
+      role: "cacheRead",
+      system: "clickhouse",
+      cumulative: true,
+      aggregate: "single" as const,
+    },
+    {
+      stream: "mysql_buffer_pool_operations",
+      role: "cacheHit",
+      system: "mysql",
+      cumulative: true,
+      aggregate: "sum" as const,
+    },
+    {
+      stream: "mysql_buffer_pool_operations",
+      role: "cacheRead",
+      system: "mysql",
+      cumulative: true,
+      aggregate: "sum" as const,
+    },
+  ];
+  const at = (role: string, system: string, instance: string, value: number, ts: number) => ({
+    role,
+    system,
+    instance,
+    series: null,
+    value,
+    _timestamp: ts,
+  });
+
+  it("states no ratio, and so raises no issue, for a restarted server's few hundred cold misses", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(
+      [
+        at("cacheHit", "clickhouse", "clickhouse.dbm4-clickhouse.svc:9363", 67_276, 1_000),
+        at("cacheHit", "clickhouse", "clickhouse.dbm4-clickhouse.svc:9363", 0, 2_000),
+        at("cacheRead", "clickhouse", "clickhouse.dbm4-clickhouse.svc:9363", 11_922, 1_000),
+        at("cacheRead", "clickhouse", "clickhouse.dbm4-clickhouse.svc:9363", 731, 2_000),
+      ],
+      swept,
+    );
+    const [row] = unionFleetRows([], metricsByKey, {});
+    expect(row.metrics?.cacheHitRatio).toBeNull();
+    expect(healthIssues(row.metrics!)).toEqual([]);
+  });
+
+  it("applies the same floor to an engine whose reads count every lookup", () => {
+    const quiet = foldServerInstanceMetrics(
+      [
+        at("cacheHit", "mysql", "my-1:3306", 1_000, 1_000),
+        at("cacheHit", "mysql", "my-1:3306", 1_050, 2_000),
+        at("cacheRead", "mysql", "my-1:3306", 10, 1_000),
+        at("cacheRead", "mysql", "my-1:3306", 40, 2_000),
+      ],
+      swept,
+    );
+    expect(unionFleetRows([], quiet.metricsByKey, {})[0].metrics?.cacheHitRatio).toBeNull();
+  });
+
+  it(`still warns once the window holds ${MIN_CACHE_LOOKUPS} lookups`, () => {
+    const { metricsByKey } = foldServerInstanceMetrics(
+      [
+        at("cacheHit", "clickhouse", "ch-1:9363", 0, 1_000),
+        at("cacheHit", "clickhouse", "ch-1:9363", 200, 2_000),
+        at("cacheRead", "clickhouse", "ch-1:9363", 0, 1_000),
+        at("cacheRead", "clickhouse", "ch-1:9363", 800, 2_000),
+      ],
+      swept,
+    );
+    const [row] = unionFleetRows([], metricsByKey, {});
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(0.2);
+    expect(healthIssues(row.metrics!).map((issue) => issue.id)).toEqual(["cache"]);
+  });
+});
+
+describe("two servers on one host", () => {
+  const swept = [
+    {
+      stream: "oracledb_processes_usage",
+      role: "connections",
+      system: "oracle",
+      cumulative: false,
+      aggregate: "single" as const,
+    },
+    {
+      stream: "mysql_threads",
+      role: "connections",
+      system: "mysql",
+      cumulative: false,
+      aggregate: "sum" as const,
+    },
+  ];
+  const at = (system: string, instance: string, value: number) => ({
+    role: "connections",
+    system,
+    instance,
+    series: null,
+    value,
+    _timestamp: 1_000,
+  });
+  const HITS = [
+    at("oracle", "host.docker.internal:11522", 40),
+    at("oracle", "host.docker.internal:11523", 70),
+    at("oracle", "localhost:11521", 50),
+    at("oracle", "127.0.0.1:11522", 60),
+    at("mysql", "host.docker.internal:13322", 5),
+    at("mysql", "mariadb-s2:13321", 6),
+  ];
+
+  it("keeps each port its own row, and a host alone on its port by the bare name", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, swept);
+    const rows = unionFleetRows([], metricsByKey, { system: "oracle" });
+    expect(rows.map((row) => [row.db_instance, row.metrics?.saturation.used])).toEqual([
+      ["127.0.0.1", 60],
+      ["host.docker.internal:11522", 40],
+      ["host.docker.internal:11523", 70],
+      ["localhost", 50],
+    ]);
+  });
+
+  it("leaves single-port MySQL hosts named exactly as before", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, swept);
+    expect([...metricsByKey.keys()].filter((key) => key.startsWith("mysql|")).sort()).toEqual([
+      "mysql|host.docker.internal",
+      "mysql|mariadb-s2",
+    ]);
+  });
+
+  it("does not pin a port-less client address to one of the servers sharing its host", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, swept);
+    const traced = {
+      db_system: "oracle",
+      db_instance: "host.docker.internal",
+      db_namespace: "",
+      calls: 1,
+      errors: 0,
+      total_time_ns: 1,
+    };
+    const rows = unionFleetRows([traced], metricsByKey, { system: "oracle" });
+    expect(rows[0].metrics?.unmatchedReason).toBe("ambiguous");
+    expect(rows.filter((row) => row.db_instance.startsWith("host.docker.internal:"))).toHaveLength(
+      2,
+    );
+  });
+
+  it("lets a server-vantage name with no port stand for nothing extra on a shared host", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, swept);
+    const rows = unionFleetRows([], metricsByKey, {
+      system: "oracle",
+      serverInstances: [{ db_system: "oracle", db_instance: "host.docker.internal" }],
+    });
+    expect(rows).toHaveLength(4);
   });
 });

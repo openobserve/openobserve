@@ -1190,8 +1190,8 @@ describe("mergeInstanceMetrics", () => {
       [
         "postgresql|pgprod-1",
         {
-          cacheHit: { latest: 90, series: [90], points: [{ timestamp: 1, value: 90 }] },
-          cacheRead: { latest: 10, series: [10], points: [{ timestamp: 1, value: 10 }] },
+          cacheHit: { latest: 9_000, series: [9_000], points: [{ timestamp: 1, value: 9_000 }] },
+          cacheRead: { latest: 1_000, series: [1_000], points: [{ timestamp: 1, value: 1_000 }] },
         },
       ],
     ]);

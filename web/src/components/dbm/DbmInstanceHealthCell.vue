@@ -295,6 +295,10 @@ const absence = computed<{ label: I18nText; hint: I18nText }>(() => {
       label: t("dbm.instanceMetrics.unmatched.loopback"),
       hint: t("dbm.instanceMetrics.unmatched.loopbackHint"),
     },
+    ambiguous: {
+      label: t("dbm.instanceMetrics.unmatched.ambiguous"),
+      hint: t("dbm.instanceMetrics.unmatched.ambiguousHint"),
+    },
     // "No metrics for this engine" said the same thing to a MySQL fleet
     // missing its receiver (a config step away from data) and to Redis (no
     // receiver recipe exists — nothing to add). One is an instruction, the

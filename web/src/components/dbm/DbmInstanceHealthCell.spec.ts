@@ -225,6 +225,12 @@ describe("DbmInstanceHealthCell", () => {
     expect(wrapper.attributes("data-test-unmatched")).toBe("no-receiver");
   });
 
+  it("says several servers share the host instead of blaming a pooler", () => {
+    const wrapper = mountWith({ ...absentMetrics("unmatched", "ambiguous"), engine: "oracle" });
+    const reason = wrapper.find('[data-test="dbm-instance-health-reason"]');
+    expect(reason.attributes("data-test-reason-label")).toBe("Several servers share this host");
+  });
+
   it.each(["mssql", "mongodb", "oracle", "clickhouse"])(
     "treats %s as a collected engine whose receiver is missing",
     (engine) => {

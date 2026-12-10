@@ -29940,7 +29940,9 @@
         "engineUnsupported": "Not collected for {engine}",
         "engineUnsupportedHint": "Instance metrics are collected for PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, Oracle and ClickHouse — no receiver is wired up for {engine} yet, so this column stays empty. That is a coverage note, not a health verdict.",
         "unreadable": "Instance metrics could not be read",
-        "unreadableHint": "The metrics streams exist but could not be read. This is usually a permission problem rather than anything wrong with the database."
+        "unreadableHint": "The metrics streams exist but could not be read. This is usually a permission problem rather than anything wrong with the database.",
+        "ambiguous": "Several servers share this host",
+        "ambiguousHint": "Your collector reports more than one server on this host, on different ports, and the address your application connected to carries no port. Each server has its own row with its health; this row cannot be tied to one of them."
       },
       "limitUnknownHint": "The connection count arrived but the limit did not, so no percentage can be shown. Check that the connection-limit metric is enabled on this collector.",
       "noReading": "No reading in this window",
