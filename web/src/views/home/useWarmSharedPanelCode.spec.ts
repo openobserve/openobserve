@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const loads = { psr: 0, odate: 0, failOdate: false };
+const loads = { psr: 0, odate: 0, echarts: 0, failOdate: false };
 vi.mock("@/components/AutoRefreshInterval.vue", () => ({ default: {} }));
 vi.mock("@/components/DateTimePickerDashboard.vue", () => ({ default: {} }));
 vi.mock("@/components/dashboards/tabs/AddTab.vue", () => ({ default: {} }));
@@ -39,6 +39,10 @@ const freshWarm = async () => {
     if (loads.failOdate) throw new Error("chunk failed");
     return { default: {} };
   });
+  vi.doMock("@/components/dashboards/panels/ChartRenderer.vue", () => {
+    loads.echarts++;
+    return { default: {} };
+  });
   return (await import("./useWarmSharedPanelCode")).warmSharedPanelCode;
 };
 
@@ -52,6 +56,7 @@ describe("warmSharedPanelCode", () => {
   beforeEach(() => {
     loads.psr = 0;
     loads.odate = 0;
+    loads.echarts = 0;
     loads.failOdate = false;
     idle = undefined;
     ric.mockClear();
@@ -68,11 +73,14 @@ describe("warmSharedPanelCode", () => {
     warm();
     await vi.dynamicImportSettled();
     expect(loads.psr).toBe(0);
+    expect(loads.echarts).toBe(0);
     expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 3000 });
     idle!();
     await vi.dynamicImportSettled();
     expect(loads.psr).toBe(1);
     expect(loads.odate).toBe(1);
+    // Metrics cards need the echarts chart renderer at once after a click from Home.
+    expect(loads.echarts).toBe(1);
   });
 
   it("runs once per app session", async () => {
@@ -88,6 +96,8 @@ describe("warmSharedPanelCode", () => {
     const warm = await freshWarm();
     warm();
     expect(ric).not.toHaveBeenCalled();
+    await vi.dynamicImportSettled();
+    expect(loads.echarts).toBe(0);
   });
 
   it("falls back to a timer when requestIdleCallback is missing", async () => {
