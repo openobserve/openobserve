@@ -136,6 +136,17 @@ describe("OSwitch", () => {
     expect(wrapper.find("button").attributes("aria-labelledby")).toBeUndefined();
   });
 
+  it("keeps aria-label as the name of a switch that has only a tooltip", () => {
+    wrapper = mount(OSwitch, {
+      attrs: { "aria-label": "Show VRL editor" },
+      slots: { tooltip: "<span>Show VRL editor</span>" },
+    });
+    const button = wrapper.find("button");
+    expect(button.attributes("aria-labelledby")).toBeUndefined();
+    expect(button.attributes("aria-label")).toBe("Show VRL editor");
+    expect(wrapper.find('[data-test$="-info"], .cursor-help').exists()).toBe(true);
+  });
+
   it("state text follows the value and is absent by default", async () => {
     const rows = [
       { props: { modelValue: true }, text: undefined },
