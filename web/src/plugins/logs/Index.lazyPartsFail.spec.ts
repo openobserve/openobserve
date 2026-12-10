@@ -26,8 +26,14 @@ vi.mock("@/stores", async () => {
 import router from "@/test/unit/helpers/router";
 import { createRouter, createMemoryHistory } from "vue-router";
 
+const chunk = vi.hoisted(() => ({ fail: true }));
+
 vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
-  throw new Error("chunk failed");
+  if (chunk.fail) throw new Error("chunk failed");
+  return {
+    __esModule: true,
+    default: { name: "FirstDataPanel", template: '<div data-test="first-data-loaded" />' },
+  };
 });
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => {
@@ -35,7 +41,14 @@ vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => {
 });
 
 vi.mock("@/components/alerts/AnomalyOriginBanner.vue", () => {
-  throw new Error("chunk failed");
+  if (chunk.fail) throw new Error("chunk failed");
+  return {
+    __esModule: true,
+    default: {
+      name: "AnomalyOriginBanner",
+      template: '<div class="banner-loaded" />',
+    },
+  };
 });
 
 vi.mock("@/composables/useLogs/usePatterns", () => ({
@@ -54,6 +67,7 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
   let wrapper: any;
 
   afterEach(() => {
+    chunk.fail = true;
     wrapper?.unmount();
     vi.restoreAllMocks();
   });
@@ -79,6 +93,18 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
       expect(errorHandler.mock.calls.some((c) => c[2] === "async component loader")).toBe(true),
     );
     expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
+
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="logs-first-data-load-error"]').exists()).toBe(true),
+    );
+    chunk.fail = false;
+    await wrapper
+      .get('[data-test="logs-first-data-load-error"] [data-test="o2-empty-state-action-retry"]')
+      .trigger("click");
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="first-data-loaded"]').exists()).toBe(true),
+    );
+    expect(wrapper.find('[data-test="logs-first-data-load-error"]').exists()).toBe(false);
   });
 
   it("reports a failed Visualize view to the app error handler and Search still works", async () => {
@@ -136,5 +162,15 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
       ).toBe(true),
     );
     expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
+
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="logs-anomaly-origin-load-error"]').exists()).toBe(true),
+    );
+    chunk.fail = false;
+    await wrapper
+      .get('[data-test="logs-anomaly-origin-load-error"] [data-test="o2-empty-state-action-retry"]')
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.find(".banner-loaded").exists()).toBe(true));
+    expect(wrapper.find('[data-test="logs-anomaly-origin-load-error"]').exists()).toBe(false);
   });
 });
