@@ -37,6 +37,8 @@ pub struct SearchInput {
     pub(crate) mode: SearchMode,
     /// The streams it may read unredacted; resolved once where the user request arrives.
     pub(crate) raw_streams: Option<RawStreams>,
+    /// The SQL calls a saved VRL function, so the result hits get flattened; set by the plan.
+    pub(crate) uses_zo_fn: bool,
 }
 
 impl SearchInput {
@@ -60,6 +62,7 @@ impl SearchInput {
             usage: Usage::Always,
             mode: SearchMode::Partitions,
             raw_streams: None,
+            uses_zo_fn: false,
         }
     }
 

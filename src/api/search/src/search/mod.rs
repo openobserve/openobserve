@@ -53,7 +53,6 @@ use search::{
 };
 use search_service::{input::SearchInput, query_range::get_max_query_range, search_by_partitions};
 use tracing::{Instrument, Span};
-use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 #[cfg(feature = "enterprise")]
 use utils::check_stream_permissions;
@@ -562,7 +561,7 @@ async fn build_search_request_per_field(
     };
 
     let decoded_sql = base64::decode_url(&req.sql).unwrap_or_default();
-    let mut query = config::meta::search::Query {
+    let query = config::meta::search::Query {
         sql: decoded_sql.clone(),
         size: req
             .size
@@ -580,16 +579,10 @@ async fn build_search_request_per_field(
             format!("WHERE {predicate}")
         }
         None if decoded_sql.is_empty() => String::new(),
-        None => {
-            query.uses_zo_fn = functions::get_all_transform_keys(org_id)
-                .await
-                .iter()
-                .any(|fn_name| decoded_sql.contains(&format!("{fn_name}(")));
-            match pickup_where(&decoded_sql).map_err(Error::other)? {
-                Some(v) => format!("WHERE {v}"),
-                None => String::new(),
-            }
-        }
+        None => match pickup_where(&decoded_sql).map_err(Error::other)? {
+            Some(v) => format!("WHERE {v}"),
+            None => String::new(),
+        },
     };
 
     let req = config::meta::search::Request {

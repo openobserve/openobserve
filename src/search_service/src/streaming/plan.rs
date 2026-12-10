@@ -63,7 +63,7 @@ impl SearchPlan {
 
         let transforms = get_all_transform_keys(&input.org_id).await;
         let sql = &input.req.query.sql;
-        input.req.query.uses_zo_fn |= transforms.iter().any(|f| sql.contains(&format!("{f}(")));
+        input.uses_zo_fn = transforms.iter().any(|f| sql.contains(&format!("{f}(")));
 
         resolve_input(input).await;
 

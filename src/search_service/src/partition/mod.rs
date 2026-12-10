@@ -90,7 +90,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
             total_secs,
             files.max_query_range,
         );
-        let planned = req.use_cache.then_some(req);
+        let planned = req.use_cache.then_some(input);
         let (parts, rows_cache) =
             time_ordered_partitions(trace_id, &ctx, planned, &raw_streams, step).await;
         return Ok(PartitionPlan::ByTime { parts, rows_cache });

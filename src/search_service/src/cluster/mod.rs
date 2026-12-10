@@ -125,7 +125,8 @@ pub(crate) async fn search(
     #[cfg(feature = "enterprise")]
     let req_clusters = in_req.clusters.clone();
 
-    let query: SearchQuery = in_req.query.clone().try_into()?;
+    let mut query: SearchQuery = in_req.query.clone().try_into()?;
+    query.uses_zo_fn = input.uses_zo_fn;
     let req_query = query.clone();
     let mut request = config::datafusion::request::Request::new(
         trace_id.clone(),
