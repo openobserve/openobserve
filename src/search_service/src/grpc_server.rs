@@ -41,8 +41,9 @@ use {
 use crate as SearchService;
 use crate::{
     input::{RangeLimit, SearchInput},
+    search, search_by_partitions, search_multi,
     searcher::Searcher,
-    streaming::collect::{self, FailOn, search_by_partitions},
+    streaming::collect::FailOn,
 };
 
 #[tonic::async_trait]
@@ -84,7 +85,7 @@ impl Search for Searcher {
         } else if req.use_partition {
             search_by_partitions(input).await
         } else {
-            collect::search(input).await
+            search(input).await
         };
 
         let ret = ret.map(|mut ret| {
@@ -145,8 +146,7 @@ impl Search for Searcher {
             );
         }
 
-        let ret =
-            collect::search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
+        let ret = search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
         search_reply(req.trace_id, ret)
     }
 

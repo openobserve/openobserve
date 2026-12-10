@@ -26,10 +26,10 @@ use tokio::sync::mpsc;
 
 use super::{
     EVENT_CHANNEL_SIZE,
-    multi::{QueryError, stream_multi_search},
-    stream_search,
+    multi::{QueryError, run_multi_search},
+    run_search,
 };
-use crate::input::{SearchInput, SearchMode};
+use crate::input::SearchInput;
 
 /// Which failed query fails a whole one-shot multi search; any other leaves it partial.
 #[derive(Clone, Copy, Debug)]
@@ -52,27 +52,10 @@ impl FailOn {
     }
 }
 
-/// The one-shot search: the whole window as one search, returned as that search shaped it.
-#[tracing::instrument(name = "service:search:collect:search", skip_all)]
-pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::Error> {
-    input.mode = SearchMode::WholeWindow;
-    collect_chunks(input).await
-}
-
-/// Entry point for `agent_options.mode = partition`: run the partitioned
-/// streaming search and return the folded single response.
-pub async fn search_by_partitions(
-    mut input: SearchInput,
-) -> Result<Response, infra::errors::Error> {
-    input.mode = SearchMode::FoldedPartitions;
-    collect_chunks(input).await
-}
-
-/// The one-shot multi search: the streaming multi search with every query over its whole window,
-/// folded into one `Response` whose hits keep one array per query with `per_query_response`.
-#[tracing::instrument(name = "service:search:collect:search_multi", skip_all)]
-pub async fn search_multi(
-    mut inputs: Vec<SearchInput>,
+/// Runs every query over its whole window and folds them into one `Response`, whose hits keep
+/// one array per query with `per_query_response`.
+pub(crate) async fn collect_multi(
+    inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
     fail_on: FailOn,
@@ -87,14 +70,11 @@ pub async fn search_multi(
     );
 
     let total_queries = inputs.len();
-    for input in &mut inputs {
-        input.mode = SearchMode::WholeWindow;
-    }
 
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let collect = collect_query_chunks(rx, total_queries, &trace_id);
     let (held, (responses, mut failures, cancelled)) =
-        futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
+        futures::join!(run_multi_search(inputs, tx, post_vrl), collect);
 
     // Held failures already name themselves in their query's post-search VRL page.
     let messages: Vec<String> = failures.iter().map(ToString::to_string).collect();
@@ -173,7 +153,7 @@ pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
 }
 
 /// Runs the search and collects the chunks it sends into one response.
-async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
+pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
     let collect = async move {
@@ -200,7 +180,7 @@ async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::E
         Ok(merged.unwrap_or_default())
     };
 
-    let (_, folded) = futures::join!(stream_search(input, tx), collect);
+    let (_, folded) = futures::join!(run_search(input, tx), collect);
     folded
 }
 

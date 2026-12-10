@@ -53,23 +53,6 @@ impl<'a> PartitionCache<'a> {
     }
 }
 
-pub async fn search_partition(
-    trace_id: &str,
-    org_id: &str,
-    user_id: Option<&str>,
-    stream_type: StreamType,
-    req: &search::SearchPartitionRequest,
-    use_cache: bool,
-) -> Result<search::SearchPartitionResponse, Error> {
-    let cache = if use_cache {
-        PartitionCache::Aggs
-    } else {
-        PartitionCache::Off
-    };
-    let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
-    Ok(resp)
-}
-
 /// Cuts a search's window into partitions; the row cache plan is set when the row cache cut it.
 #[tracing::instrument(name = "service:search_partition", skip(req, cache))]
 pub(crate) async fn plan_partitions(
@@ -168,7 +151,7 @@ pub async fn search_partition_multi(
     let mut total_rec = 0;
     let mut is_histogram_eligible = true;
     for query in &req.sql {
-        match search_partition(
+        match crate::search_partition(
             trace_id,
             org_id,
             Some(user_id),

@@ -18,7 +18,7 @@
 
 pub mod collect;
 mod emit;
-mod multi;
+pub(crate) mod multi;
 mod page;
 mod plan;
 mod progress;
@@ -51,10 +51,7 @@ use self::{
     progress::TimeProgress,
     sorting::sort_unordered_chunk,
 };
-pub use self::{
-    multi::{QueryError, stream_multi_search},
-    vrl::apply_result_array_vrl,
-};
+pub use self::{multi::QueryError, vrl::apply_result_array_vrl};
 use crate::{
     cache::rows::RowsCacheKey,
     cluster::{self, UsageReport, search_role},
@@ -398,10 +395,9 @@ impl<'a> PartitionedSearch<'a> {
     }
 }
 
-/// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
-/// On failure returns the error's HTTP status and message, for the caller's audit record.
-#[tracing::instrument(name = "service:search:stream_search", skip_all)]
-pub async fn stream_search(
+/// Runs one streaming search, sending its events on `sender`; on failure returns the error's
+/// HTTP status and message, for the caller's audit record.
+pub(crate) async fn run_search(
     mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Result<(), (u16, String)> {
@@ -514,8 +510,9 @@ mod tests {
     use super::{
         CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
         PartitionedSearch, SearchInput, SearchPlan, add_partial_error_message, apply_range_warning,
-        apply_row_cap, stream_search,
+        apply_row_cap,
     };
+    use crate::stream_search;
 
     #[test]
     fn test_apply_range_warning_marks_partial() {
