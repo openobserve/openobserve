@@ -19,7 +19,7 @@ use axum::response::Response;
 use config::{
     get_config,
     meta::{
-        search::{Request, StreamResponses, TimeOffset},
+        search::{Request, SearchEventType, StreamResponses, TimeOffset},
         stream::StreamType,
     },
     utils::json,
@@ -176,7 +176,7 @@ async fn run(
         stream_type,
         &build_partition_query(&stream_name),
         (start_time, end_time),
-        Some(config::meta::search::SearchEventType::UI),
+        Some(SearchEventType::UI),
     )
     .await
     {
