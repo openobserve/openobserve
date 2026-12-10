@@ -8636,9 +8636,9 @@
     "pgHostingAlloydbDesc": "Metrics, activity, top queries, blocked queries and table health work over the network. Deadlocks, slow-statement samples and executed plans need the server log file, which AlloyDB does not expose; estimated plans still appear.",
     "pgHostingAzureDesc": "The OpenTelemetry Collector reaches Flexible Server over the network for metrics, activity, top queries, blocked queries and table health. An optional ARM-template pipeline (Diagnostic Settings → Event Hub → Function, no collector involved) adds deadlocks, slow statements and executed plans from the server log.",
     "pgPrepareTitle": "Create the monitoring role",
-    "pgPrepareDesc": "One SQL block does it all: the role, `pg_monitor` so the collector can read other sessions' queries, and the `pg_stat_statements` extension that server top queries read. Run it as a superuser **in the database you will monitor** — the extension exists per database — in a SQL client, **not** your shell.",
-    "pgPrepareManagedDesc": "Connect as the admin login to the **primary** endpoint, in the database you will monitor, and run this once: it creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension that server top queries read (the extension exists per database).",
-    "pgPrepareK8sDesc": "Run it inside the primary pod, in the database you will monitor. It creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension that server top queries read (the extension exists per database).",
+    "pgPrepareDesc": "One SQL block does it all: the role, `pg_monitor` so the collector can read other sessions' queries, and the `pg_stat_statements` extension that server top queries read. Run it as a superuser **in the `postgres` database** — the collector reads server top queries there whatever database you monitor — in a SQL client, **not** your shell.",
+    "pgPrepareManagedDesc": "Connect as the admin login to the **primary** endpoint, in the `postgres` database, and run this once: it creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension there, where the collector reads server top queries whatever database you monitor.",
+    "pgPrepareK8sDesc": "Run it inside the primary pod, in the `postgres` database. It creates the role, grants `pg_monitor` so the collector can read other sessions' queries, and creates the `pg_stat_statements` extension there, where the collector reads server top queries whatever database you monitor.",
     "pgAzurePrepareNote": "Flexible Server on Postgres 16 and newer may refuse `GRANT pg_monitor`; grant `pg_read_all_settings` and `pg_read_all_stats` to the role instead. On the retired Single Server the login is `myuser{'@'}<server>`.",
     "pgParamsTitle": "Set the server parameters",
     "pgParamsSelfHostedDesc": "Add these to `postgresql.conf`, then **restart** Postgres (`sudo systemctl restart postgresql`; on Windows restart the postgresql service from Services or `pg_ctl restart -D <data directory>`). The first lines are what top queries and activity need; the logging lines are what fill the Deadlocks and Slowest-calls pages.",
@@ -8663,7 +8663,7 @@
     "pgTagline": "Metrics and Database Monitoring for PostgreSQL — activity, top queries, blocking, deadlocks and table health, collected by the OpenTelemetry Collector.",
     "pgUserLabel": "Monitoring role",
     "pgUserHelp": "Created here; every later command uses this name.",
-    "pgDatabaseHelp": "The database to monitor; the role and extension are created here (CREATE EXTENSION is per database).",
+    "pgDatabaseHelp": "The database the collector monitors. The role step and the check run in the `postgres` database instead: server top queries always read `pg_stat_statements` there.",
     "pgVerifyTableHealthPerInstance": "Table health is per instance; if two cards point at one server you will see its tables once.",
     "k8sPgNamespaceLabel": "Database namespace",
     "pgHostIdentityHelp": "Use the server's hostname (`hostname -f`) rather than `localhost` if you can: it is the instance name every page groups by, and `localhost` makes the SQL and log data land under a second instance.",
@@ -9006,6 +9006,37 @@
       "appQueriesTitle": "Monitor queries from your apps (optional)",
       "appQueriesDesc": "Applications instrumented with OpenTelemetry send a span for every Oracle call. OpenObserve normalizes those statements and lists them on the Databases and Queries pages, with their latency and errors.",
       "appQueriesNodeNote": "Needs node-oracledb 6.7 to 7.x: the OpenTelemetry instrumentation does not trace node-oracledb 26 yet. tracing.js records the SQL text, never bind values."
+    },
+    "dbCoverage": {
+      "appQueries": "App query monitoring (traces)",
+      "whyAppQueries": "From the {engine} spans your instrumented apps send as traces",
+      "whyNoAppQueries": "No {engine} query parser: its client spans group by operation only, without query text",
+      "whyNoServer": "Not collected for {engine}: OpenObserve has no server-side recipe for it"
+    },
+    "redis": {
+      "whyMetrics": "The redis receiver reads INFO: commands, memory, clients and keyspace"
+    },
+    "cassandra": {
+      "whyMetrics": "The JMX receiver: request latency, compactions, storage and the JVM"
+    },
+    "snowflake": {
+      "whyMetrics": "The snowflake receiver reads ACCOUNT_USAGE: credits, storage, logins and query counts per warehouse"
+    },
+    "aerospike": {
+      "whyMetrics": "The aerospike receiver: node and namespace statistics"
+    },
+    "zookeeper": {
+      "whyMetrics": "The zookeeper receiver reads mntr: latency, connections, znodes and watches"
+    },
+    "dynamodb": {
+      "whyNoMetrics": "This card streams item changes only; it reads no CloudWatch metrics",
+      "coverageLogs": "Item changes (logs)",
+      "whyLogs": "DynamoDB Streams records, delivered through Kinesis Data Firehose"
+    },
+    "databricks": {
+      "whyNoMetrics": "This card posts notebook records only; it reads no cluster or warehouse metrics",
+      "coverageLogs": "Notebook logs",
+      "whyLogs": "The records your notebook posts to the logs API"
     }
   },
   "dashboard": {

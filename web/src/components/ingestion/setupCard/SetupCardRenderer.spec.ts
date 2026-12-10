@@ -1478,6 +1478,38 @@ describe("SetupCardRenderer — hosting tabs", () => {
     expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(false);
   });
 
+  const CARD_COVERAGE = [
+    { id: "metrics", label: "Metrics", state: "yes" as const, why: "the receiver" },
+    { id: "activity", label: "Activity", state: "no" as const, why: "no server recipe" },
+  ];
+
+  it("renders a card-level coverage row on a card without hosting tabs", () => {
+    wrapper = mountCard({ ...HOSTED, hostings: undefined, coverage: CARD_COVERAGE });
+    expect(wrapper.find('[data-test="setup-card-hosting-tabs"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(true);
+    const chips = wrapper.findAll('[data-test^="setup-card-coverage-"]');
+    expect(chips.map((c) => c.attributes("data-state"))).toEqual(["yes", "no"]);
+    expect(chips.map((c) => c.text())).toEqual(["✓ Metrics", "✗ Activity"]);
+    expect(chips[1].attributes("title")).toBe("no server recipe");
+  });
+
+  it("shows only the hosting tab's row when a card also declares a card-level row", async () => {
+    wrapper = mountCard({ ...HOSTED, coverage: CARD_COVERAGE });
+    const rows = () => wrapper.findAll('[data-test="setup-card-coverage"]');
+    expect(rows()).toHaveLength(1);
+    expect(wrapper.find('[data-test="setup-card-coverage-deadlocks"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="setup-card-coverage-activity"]').exists()).toBe(false);
+
+    await pickHosting("rds");
+    expect(rows()).toHaveLength(1);
+    expect(wrapper.find('[data-test="setup-card-coverage-plans"]').exists()).toBe(true);
+  });
+
+  it("renders no row on a card without hosting tabs or a card-level row", () => {
+    wrapper = mountCard({ ...HOSTED, hostings: undefined });
+    expect(wrapper.find('[data-test="setup-card-coverage"]').exists()).toBe(false);
+  });
+
   it("opens on the first tab, shows its description, and filters steps by hosting and mode", async () => {
     wrapper = mountCard(HOSTED);
     const bar = wrapper.find('[data-test="setup-card-hosting-tabs"]');

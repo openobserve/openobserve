@@ -246,6 +246,46 @@ export const dbmCoverage = (
     };
   });
 
+type CoverageState = Omit<RichCardHostingCoverage, "id" | "labelKey" | "label">;
+
+/** What a card without hosting tabs collects for an engine that has no `_o2_dbm_server` recipe. */
+export interface DbCardCoverage {
+  engine: I18nText;
+  metrics: CoverageState;
+  /** Only for a card that ships a log pipeline. */
+  logs?: CoverageState & { labelKey: I18nKey };
+  /** Whether the backend has a client-span query dialect for this engine. */
+  appQueries: boolean;
+}
+
+const DB_SERVER_SIGNALS: DbmSignal[] = [
+  { id: "activity", labelKey: "dbmSources.pgCoverageActivity" },
+  { id: "top-queries", labelKey: "dbmSources.pgCoverageTopQueries" },
+  { id: "blocked-queries", labelKey: "dbmSources.pgCoverageBlockedQueries" },
+  { id: "deadlocks", labelKey: "dbmSources.pgCoverageDeadlocks" },
+  { id: "table-health", labelKey: "dbmSources.pgCoverageTableHealth" },
+];
+
+/** The card-level row: metrics, an optional logs chip, app queries, then every server-side signal as not collected. */
+export const dbCardCoverage = (t: TranslateFn, c: DbCardCoverage): RichCardHostingCoverage[] => {
+  const { engine } = c;
+  return [
+    { id: "metrics", labelKey: "dbmSources.pgCoverageMetrics", ...c.metrics },
+    ...(c.logs ? [{ id: "logs", ...c.logs }] : []),
+    {
+      id: "app-queries",
+      labelKey: "dbmSources.dbCoverage.appQueries",
+      ...(c.appQueries
+        ? { state: "yes" as const, why: t("dbmSources.dbCoverage.whyAppQueries", { engine }) }
+        : { state: "no" as const, why: t("dbmSources.dbCoverage.whyNoAppQueries", { engine }) }),
+    },
+    ...coverageChips(DB_SERVER_SIGNALS, () => ({
+      state: "no",
+      why: t("dbmSources.dbCoverage.whyNoServer", { engine }),
+    })),
+  ];
+};
+
 /** How a collector in Docker reaches the database: host networking for a loopback DB, the gateway alias for a published port. */
 export type CollectorNetwork = "host" | "gateway" | "none";
 

@@ -518,6 +518,8 @@ export interface RichCardContent {
    * step consider only the steps of the selected tab.
    */
   hostings?: RichCardHosting[];
+  /** The coverage chip row for a card without hosting tabs; a hosting's own row wins when both exist. */
+  coverage?: RichCardHostingCoverage[];
   /**
    * Card-level "where will the collector run?" picker. Its value IS the shared
    * variant selection of `machineGroup`, so grouped steps follow it and render
