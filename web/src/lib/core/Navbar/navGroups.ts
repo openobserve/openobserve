@@ -424,14 +424,6 @@ export const NAV_GROUPS: NavGroupDef[] = [
     placeAfter: "reliability",
     children: [
       { titleKey: "menu.index", icon: "window", name: "logstreams", requires: "streams" },
-      {
-        titleKey: "menu.telemetryAdvisor",
-        icon: "data-usage",
-        name: "telemetryAdvisor",
-        requires: "streams",
-        gate: "telemetryAdvisor",
-        activeOnRoutes: ["telemetryAdvisorSettings"],
-      },
       // Pipeline expands into its own tabbed sub-pages (same visibility rules).
       {
         titleKey: "function.streamPipeline",
@@ -467,6 +459,14 @@ export const NAV_GROUPS: NavGroupDef[] = [
         icon: "data-plus-line",
         name: "ingestion",
         requires: "ingestion",
+      },
+      {
+        titleKey: "menu.telemetryAdvisor",
+        icon: "data-usage",
+        name: "telemetryAdvisor",
+        requires: "streams",
+        gate: "telemetryAdvisor",
+        activeOnRoutes: ["telemetryAdvisorSettings"],
       },
       // Lit on the config editor too, which is its own route rather than a tab of /fleet.
       {
