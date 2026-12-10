@@ -190,6 +190,16 @@ pub async fn search(
     match res {
         Ok(mut res) => {
             res.set_took(start.elapsed().as_millis() as usize);
+            let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
+            http_report_metrics(
+                start,
+                org_id,
+                stream_type,
+                "200",
+                "_search",
+                &search_type.map(|t| t.to_string()).unwrap_or_default(),
+                &work_group,
+            );
             shape.apply(&mut res);
             if let Some(output_format) = output_format {
                 agent_format::apply_output_format(&mut res, output_format);

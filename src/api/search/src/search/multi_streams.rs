@@ -532,7 +532,7 @@ pub async fn search_multi_stream(
     // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
     // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
     let run = |tx| stream_multi_search(inputs, tx, post_vrl).map(|end| end.map(|_| Ok(())));
-    serve_stream_search(ctx, run, http_span, |_| {})
+    serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
 /// Splits a multi search into its queries and decodes and authorizes every one before any runs.

@@ -28,7 +28,6 @@ mod vrl;
 use std::time::Instant;
 
 use ::search::datafusion::physical_plan::streaming_aggs_exec;
-use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
@@ -42,7 +41,7 @@ use config::{
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use usage_reporting::{http_report_metrics, report_request_usage_stats};
+use usage_reporting::report_request_usage_stats;
 
 use self::{
     emit::Emitter,
@@ -312,7 +311,7 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Searches one partition and reports its HTTP metrics; the search writes its usage row.
+    /// Searches one partition; the search writes its usage row.
     async fn search_once(
         &self,
         trace_id: &str,
@@ -329,18 +328,6 @@ impl<'a> PartitionedSearch<'a> {
             self.usage_report(),
         )
         .await?;
-
-        let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
-        let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
-        http_report_metrics(
-            start,
-            &input.org_id,
-            input.stream_type,
-            "200",
-            "_search",
-            &search_type,
-            &work_group,
-        );
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());

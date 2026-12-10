@@ -36,6 +36,7 @@ use search_service::{
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
+use usage_reporting::http_report_metrics;
 
 use crate::search::{
     context::{self, Prepared, Refusal, SearchCtx},
@@ -130,8 +131,11 @@ pub async fn search_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
+    let metric = ("_search_stream", input.req.search_type);
     let run = |tx| stream_search(input, tx).map(Some);
-    serve_stream_search(ctx, run, http_span, move |results| shape.apply(results))
+    serve_stream_search(ctx, metric, run, http_span, move |results| {
+        shape.apply(results)
+    })
 }
 
 #[utoipa::path(
@@ -209,8 +213,9 @@ pub async fn values_stream(
         .take_if(|f| is_result_array_skip_vrl(f));
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
 
+    let metric = ("_values_stream", input.req.search_type);
     let run = |tx| stream_search(input, tx).map(Some);
-    serve_stream_search(ctx, run, http_span, move |results| {
+    serve_stream_search(ctx, metric, run, http_span, move |results| {
         reshape_values_page(results, &field, from);
 
         // A chunk the search cut short carries the partial notice; the range cut alone does not.
@@ -226,9 +231,11 @@ pub async fn values_stream(
     })
 }
 
-/// Runs a streaming search behind an SSE response; audits the outcome it ends with, if any.
+/// Runs a streaming search behind an SSE response; once it ends, reports one HTTP metric under
+/// `endpoint` (499 when the client left) and audits its outcome.
 pub(crate) fn serve_stream_search<E, F>(
     ctx: SearchCtx,
+    (endpoint, search_type): (&'static str, Option<SearchEventType>),
     run: impl FnOnce(mpsc::Sender<Result<StreamResponses, E>>) -> F,
     http_span: tracing::Span,
     shape: impl FnMut(&mut SearchResponse) + Send + 'static,
@@ -237,13 +244,30 @@ where
     E: StreamError,
     F: Future<Output = Option<Result<(), (u16, String)>>> + Send + 'static,
 {
+    let start = std::time::Instant::now();
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
     let search = run(tx).instrument(http_span);
 
-    // Audits after the run, also when the client left before it ended.
+    // Reports and audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
-        if let Some(outcome) = search.await {
+        let outcome = search.await;
+        let code = match &outcome {
+            Some(Ok(())) => 200,
+            Some(Err((status, _))) => *status,
+            None => 499,
+        };
+        let search_type = search_type.map(|t| t.to_string()).unwrap_or_default();
+        http_report_metrics(
+            start,
+            &ctx.org_id,
+            ctx.stream_type,
+            &code.to_string(),
+            endpoint,
+            &search_type,
+            "",
+        );
+        if let Some(outcome) = outcome {
             ctx.audit_outcome(outcome).await;
         }
     });
