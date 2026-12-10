@@ -626,7 +626,6 @@ pub const SYNTHETICS_RELOAD_CLASSES: &[(&str, SyntheticsReloadClass)] = &[
         "ZO_SYNTHETICS_MAX_INFLIGHT_PER_TICK",
         SyntheticsReloadClass::Hot,
     ),
-    ("ZO_SYNTHETICS_ENV_RANDOM_ID", SyntheticsReloadClass::Hot),
     // Were `HotViaLimits` while these lived in `o2_enterprise` and had to be
     // pushed across a seam into this crate. They are declared here now, so the
     // seam and its class are both gone and they are plainly `Hot`.
@@ -686,7 +685,6 @@ pub(crate) fn synthetics_restart_required_changes(
         orphan_detection_enabled: _,
         lease_batch_size: _,
         max_inflight_per_tick: _,
-        env_random_id: _,
     } = new;
 
     let mut changed = Vec::new();
@@ -1822,14 +1820,6 @@ pub struct Synthetics {
         help = "Cap on jobs the dispatcher leases across all pools in one 2s tick. Must be greater than 0."
     )]
     pub max_inflight_per_tick: i64,
-    /// On by default. Set false while super-cluster regions still run a release without the
-    /// same-name rival rule.
-    #[env_config(
-        name = "ZO_SYNTHETICS_ENV_RANDOM_ID",
-        default = true,
-        help = "Give each new synthetics environment a random id instead of one built from its name. Set false while any super-cluster region runs an older release."
-    )]
-    pub env_random_id: bool,
 }
 
 /// Feature 5 — SLO measurement (`alerts_2.md` §6b).
@@ -5962,7 +5952,6 @@ mod tests {
         "ZO_SYNTHETICS_ORPHAN_DETECTION_ENABLED",
         "ZO_SYNTHETICS_LEASE_BATCH_SIZE",
         "ZO_SYNTHETICS_MAX_INFLIGHT_PER_TICK",
-        "ZO_SYNTHETICS_ENV_RANDOM_ID",
     ];
 
     fn synthetics_names_in_class(class: SyntheticsReloadClass) -> Vec<&'static str> {
@@ -5982,8 +5971,8 @@ mod tests {
     fn synthetics_reload_classification_is_pinned() {
         assert_eq!(
             SYNTHETICS_RELOAD_CLASSES.len(),
-            20,
-            "Synthetics has 20 keys; every one needs a reload class"
+            19,
+            "Synthetics has 19 keys; every one needs a reload class"
         );
 
         let mut classified: Vec<&str> = SYNTHETICS_RELOAD_CLASSES
@@ -6012,7 +6001,6 @@ mod tests {
                 "ZO_SYNTHETICS_BROWSERS",
                 "ZO_SYNTHETICS_BROWSER_MAX_STEPS",
                 "ZO_SYNTHETICS_DEVICES",
-                "ZO_SYNTHETICS_ENV_RANDOM_ID",
                 "ZO_SYNTHETICS_INSTALL_SCRIPT_URL",
                 "ZO_SYNTHETICS_JOB_LEASE_SECS",
                 "ZO_SYNTHETICS_LAMBDA_BROWSER",

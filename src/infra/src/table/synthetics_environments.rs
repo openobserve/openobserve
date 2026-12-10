@@ -69,14 +69,10 @@ pub fn global_environment_id(org_id: &str) -> String {
     format!("{GLOBAL_ENVIRONMENT_NAME}_{org_id}")
 }
 
-/// The id for a new environment: random with `ZO_SYNTHETICS_ENV_RANDOM_ID`, else `{org_id}/{name}`.
-/// Both forms are opaque; rows keep the id they were made with.
-pub fn new_environment_id(org_id: &str, name: &str) -> String {
-    if config::get_config().synthetics.env_random_id {
-        config::ider::ksuid()
-    } else {
-        format!("{org_id}/{name}")
-    }
+/// The id for a new environment: a random KSUID, so a recreated name never reuses an old id.
+/// Rows made before this keep their `{org_id}/{name}` id; both forms are opaque.
+pub fn new_environment_id() -> String {
+    config::ider::ksuid()
 }
 
 pub async fn add<C: ConnectionTrait>(
@@ -396,16 +392,12 @@ mod tests {
     }
 
     #[test]
-    fn by_default_each_new_environment_gets_a_fresh_random_id() {
-        assert!(config::get_config().synthetics.env_random_id);
-        let first = new_environment_id("acme", "prod");
-        let second = new_environment_id("acme", "prod");
+    fn each_new_environment_gets_a_fresh_random_id() {
+        let first = new_environment_id();
+        let second = new_environment_id();
         assert_ne!(first, second);
-        assert!(!first.contains("prod"));
-        assert_ne!(
-            new_environment_id("acme", "global"),
-            global_environment_id("acme")
-        );
+        assert!(!first.contains('/'));
+        assert_ne!(new_environment_id(), global_environment_id("acme"));
         assert!(!global_environment_id("acme").contains('/'));
     }
 

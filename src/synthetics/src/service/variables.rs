@@ -282,7 +282,7 @@ pub async fn create_environment(
     let now = config::utils::time::now_micros();
     let name = req.name.trim().to_string();
     let record = SyntheticsEnvironmentRecord {
-        id: synthetics_environments::new_environment_id(org_id, &name),
+        id: synthetics_environments::new_environment_id(),
         org_id: org_id.to_string(),
         name,
         description: req.description,
@@ -1863,7 +1863,7 @@ fn duplicate_target(
     now: i64,
 ) -> SyntheticsEnvironmentRecord {
     SyntheticsEnvironmentRecord {
-        id: synthetics_environments::new_environment_id(&source.org_id, name),
+        id: synthetics_environments::new_environment_id(),
         org_id: source.org_id.clone(),
         name: name.to_string(),
         description: source.description.clone(),
@@ -2965,7 +2965,7 @@ mod tests {
                 .0;
         }
         let record = SyntheticsEnvironmentRecord {
-            id: synthetics_environments::new_environment_id(org, name),
+            id: synthetics_environments::new_environment_id(),
             org_id: org.into(),
             name: name.into(),
             description: String::new(),
