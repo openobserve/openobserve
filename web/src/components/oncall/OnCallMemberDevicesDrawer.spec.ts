@@ -23,6 +23,7 @@ import oncallService from "@/services/oncall";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import store from "@/test/unit/helpers/store";
 import type { DeviceView } from "@/ts/interfaces/oncall";
+import { MICROS_PER_DAY } from "@/ts/interfaces/oncall";
 
 vi.mock("@/services/oncall", () => ({
   default: { listMemberDevices: vi.fn(), deleteMemberDevice: vi.fn() },
@@ -95,6 +96,20 @@ describe("OnCallMemberDevicesDrawer", () => {
     expect(row).toContain("Rings for every page");
     expect(row).toContain("Signed out of the app");
     expect(wrapper.find('[data-test="oncall-device-test-i_1"]').exists()).toBe(false);
+  });
+
+  /// A8-R1: a stale phone says how long since it was seen; its status chip is unchanged.
+  it("says how long a stale phone has not been seen", async () => {
+    const lastSeen = Date.now() * 1000 - 34 * MICROS_PER_DAY - 1_000_000;
+    service.listMemberDevices.mockResolvedValue(
+      axiosReply({ devices: [{ ...DEVICE, stale: true, last_seen_at: lastSeen }] }),
+    );
+    const wrapper = await render();
+    const row = wrapper.find('[data-test="oncall-device"]').text();
+    expect(row).toContain("Not seen for 34 days");
+    expect(wrapper.find('[data-test="oncall-device-status-i_1"]').text()).toBe(
+      "Not verified: send a test and tap It rang",
+    );
   });
 
   it("reads nothing while closed", async () => {

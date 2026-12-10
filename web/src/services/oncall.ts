@@ -46,6 +46,7 @@ import type {
   PairingStatus,
   DeviceList,
   DeviceTestSent,
+  RelayStatus,
   CauseGroup,
   ResolutionCause,
   SubjectType,
@@ -911,6 +912,10 @@ const oncall = {
     http().post<DeviceTestSent>(
       `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}/test`,
     ),
+
+  /// Org admins only; anybody else gets 403.
+  getRelayStatus: ({ org_identifier }: { org_identifier: string }) =>
+    http().get<RelayStatus>(`/api/${org_identifier}/oncall/push/relay`),
 
   /// Org admins only; anybody else gets 403.
   listMemberDevices: ({

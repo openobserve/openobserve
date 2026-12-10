@@ -1438,6 +1438,7 @@ describe("OnCallMembers", () => {
       verified: 1,
       not_loud: 0,
       signed_out: 0,
+      stale: 0,
       signs_out_at: null,
       ...over,
     });
@@ -1474,6 +1475,7 @@ describe("OnCallMembers", () => {
     it.each([
       [summary({ not_loud: 1, signed_out: 1 }), "Reachable, not loud"],
       [summary({ signed_out: 1 }), "Signed out of the app"],
+      [summary({ stale: 1 }), "Not seen for 30+ days"],
       [summary({ signs_out_at: Date.now() * 1000 + 3 * DAY - 1000 }), "Signs out in 3 days"],
     ])("flags %o", async (push, line) => {
       const wrapper = renderPhones(push);

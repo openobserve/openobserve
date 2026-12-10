@@ -52,6 +52,15 @@ pub struct DeviceTestSent {
     pub relay_status: String,
 }
 
+/// The push relay's notices for org admins; each `null` while the relay reports none (MR-9, MR-10).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RelayStatus {
+    /// When push stops unless the licence is renewed, in microseconds.
+    pub push_stops_at: Option<i64>,
+    /// The relay's last refusal of this server's clock.
+    pub clock_skew: Option<infra::table::push_relay_registration::ClockSkew>,
+}
+
 /// Which pair of device routes a request came through.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,6 +429,40 @@ pub async fn delete_member_device(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/oncall/push/relay",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "GetOnCallPushRelayStatus",
+    summary = "The push relay's licence and clock notices, for org admins",
+    description = "Deployment-wide: every org's admins see the same notices.",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = RelayStatus),
+        (status = 403, description = "Not an org admin", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "get"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn get_relay_status(
+    Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        relay_status_for(&org_id, &user_email.user_id).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = org_id;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
 /// Answers a device list after the route's access check.
 #[cfg(feature = "enterprise")]
 async fn list(org_id: &str, caller: &str, owner: &str, route: DeviceRoute) -> Response {
@@ -598,6 +641,7 @@ async fn send_register_email(device: &PushDevice, notice: RegisterNotice) {
         RegisterNotice::Added => DeviceNotice::Added,
         RegisterNotice::RingThroughNever => DeviceNotice::RingThroughNever,
         RegisterNotice::CriticalAlertsOff => DeviceNotice::CriticalAlertsOff,
+        RegisterNotice::NotificationsOff => DeviceNotice::NotificationsOff,
     };
     let web_url = notify::web_root();
     let rendered =
@@ -679,6 +723,18 @@ async fn device_view(device: &PushDevice, now: i64) -> Result<DeviceView, infra:
         signs_out_at(session.as_ref(), now),
         now,
     ))
+}
+
+/// The relay notices for an org admin, 403 for anyone else; RBAC never changes it. [strong: reads]
+#[cfg(any(feature = "enterprise", test))]
+async fn relay_status_for(org_id: &str, caller: &str) -> Response {
+    if !openobserve_core::users::is_org_admin(org_id, caller).await {
+        return MetaHttpResponse::forbidden("Forbidden");
+    }
+    match infra::table::push_relay_registration::get().await {
+        Ok(row) => MetaHttpResponse::json(relay_status(row)),
+        Err(e) => super::internal_error("relay_status", &e),
+    }
 }
 
 /// Deletes the row and, when `ends`, the install's session here. [weak: a retry ends the session]
@@ -849,6 +905,15 @@ fn removal_actions(
         }));
     }
     actions
+}
+
+/// The notices a stored registration carries; none without one. [pure][no-fail]
+#[cfg(any(feature = "enterprise", test))]
+fn relay_status(row: Option<infra::table::push_relay_registration::Registration>) -> RelayStatus {
+    RelayStatus {
+        push_stops_at: row.as_ref().and_then(|r| r.push_stops_at),
+        clock_skew: row.and_then(|r| r.clock_skew),
+    }
 }
 
 #[cfg(test)]
@@ -1668,6 +1733,103 @@ pub(crate) mod tests {
         assert_ne!(first, after, "a new row gets a new one");
     }
 
+    /// A8-R10: no row reads as no notices; a row's notices pass through as stored.
+    #[test]
+    fn test_relay_status_is_the_rows_notices() {
+        use infra::table::push_relay_registration::{ClockSkew, Registration};
+
+        assert_eq!(
+            serde_json::to_value(relay_status(None)).unwrap(),
+            serde_json::json!({"push_stops_at": null, "clock_skew": null})
+        );
+        let row = Registration {
+            relay_url: "https://relay.test".into(),
+            installation_id: "inst".into(),
+            registered_at: 1,
+            instance_key_id: "key".into(),
+            license_id: "lic".into(),
+            push_stops_at: Some(90),
+            clock_skew: Some(ClockSkew { at: 7, secs: -45 }),
+        };
+        assert_eq!(
+            serde_json::to_value(relay_status(Some(row))).unwrap(),
+            serde_json::json!({"push_stops_at": 90, "clock_skew": {"at": 7, "secs": -45}})
+        );
+    }
+
+    /// Puts `email` in `org_id` with `role`, in the cache the role check reads first.
+    fn join(org_id: &str, email: &str, role: config::meta::user::UserRole) {
+        common::infra::config::USERS.insert(
+            email.to_string(),
+            infra::table::users::UserRecord {
+                email: email.to_string(),
+                first_name: "F".to_string(),
+                last_name: "L".to_string(),
+                password: "hash".to_string(),
+                salt: "salt".to_string(),
+                is_root: false,
+                password_ext: None,
+                user_type: config::meta::user::UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        common::infra::config::ORG_USERS.insert(
+            format!("{org_id}/{email}"),
+            infra::table::org_users::OrgUserRecord {
+                role,
+                token: "token".to_string(),
+                rum_token: None,
+                org_id: org_id.to_string(),
+                email: email.to_string(),
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+    }
+
+    /// A8-R10, Q6: an org admin reads the stored notices; a member is refused.
+    #[tokio::test]
+    async fn test_only_an_org_admin_reads_the_relay_notices() {
+        use config::meta::user::UserRole;
+        use infra::table::push_relay_registration::{self, ClockSkew, Registration};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_relay_{}", config::utils::time::now_micros());
+        let (admin, member) = (format!("admin_{org}@o2.ai"), format!("ana_{org}@o2.ai"));
+        join(&org, &admin, UserRole::Admin);
+        join(&org, &member, UserRole::User);
+        push_relay_registration::replace(&Registration {
+            relay_url: "https://relay.test".into(),
+            installation_id: "inst".into(),
+            registered_at: 1,
+            instance_key_id: "key".into(),
+            license_id: "lic".into(),
+            push_stops_at: Some(90),
+            clock_skew: Some(ClockSkew { at: 7, secs: 45 }),
+        })
+        .await
+        .unwrap();
+
+        let resp = relay_status_for(&org, &admin).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"push_stops_at": 90, "clock_skew": {"at": 7, "secs": 45}})
+        );
+        let resp = relay_status_for(&org, &member).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
     #[cfg(not(feature = "enterprise"))]
     async fn assert_not_supported(resp: Response) {
         assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
@@ -1713,6 +1875,12 @@ pub(crate) mod tests {
             "i_1".to_string(),
         ));
         assert_not_supported(delete_member_device(path).await).await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn test_get_relay_status_is_not_supported_without_enterprise() {
+        assert_not_supported(get_relay_status(Path("default".to_string())).await).await;
     }
 
     #[cfg(not(feature = "enterprise"))]

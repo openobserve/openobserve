@@ -679,6 +679,8 @@ export interface PushSummary {
   verified: number;
   not_loud: number;
   signed_out: number;
+  /** Reachable phones not seen for over 30 days. */
+  stale: number;
   /** Micros; the earliest sign-out among phones still signed in. */
   signs_out_at: number | null;
 }
@@ -719,6 +721,14 @@ export interface DeviceView {
 
 export interface DeviceList {
   devices: DeviceView[];
+}
+
+/** `GET /oncall/push/relay`: the relay's deployment-wide notices, for org admins. */
+export interface RelayStatus {
+  /** Micros; set while the push licence is in its grace period. */
+  push_stops_at: number | null;
+  /** Set while the relay refuses this server's clock; `at` is micros. */
+  clock_skew: { at: number; secs: number } | null;
 }
 
 /** `POST /oncall/my/devices/{install_id}/test`. */

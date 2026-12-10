@@ -2326,7 +2326,18 @@ export function signOutLine(
   return soonSignOut(signsOutAt, nowMicros, t);
 }
 
-/** A member's one phone flag: not loud, then signed out, then a sign-out within 14 days. [pure] */
+/** "Not seen for N days" on a stale phone, N in whole days; nothing otherwise. [pure] */
+export function staleLine(
+  view: Pick<DeviceView, "stale" | "last_seen_at">,
+  nowMicros: number,
+  t: TranslateFn,
+): I18nText | null {
+  if (!view.stale || view.last_seen_at == null) return null;
+  const days = Math.floor((nowMicros - view.last_seen_at) / MICROS_PER_DAY);
+  return t("oncall.deviceNotSeenFor", { n: days }, days);
+}
+
+/** A member's one phone flag: not loud, signed out, stale, then a sign-out within 14 days. [pure] */
 export function pushFlag(
   summary: PushSummary | undefined,
   nowMicros: number,
@@ -2335,6 +2346,7 @@ export function pushFlag(
   if (!summary) return null;
   if (summary.not_loud > 0) return t("oncall.deviceNotLoud");
   if (summary.signed_out > 0) return t("oncall.memberSignedOut");
+  if (summary.stale > 0) return t("oncall.memberStale");
   return summary.signs_out_at === null ? null : soonSignOut(summary.signs_out_at, nowMicros, t);
 }
 

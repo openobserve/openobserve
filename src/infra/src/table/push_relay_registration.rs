@@ -36,8 +36,9 @@ pub struct Registration {
 }
 
 /// The last clock skew the relay reported: when, and the relay clock minus this server's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 pub struct ClockSkew {
+    /// When the relay reported it, in microseconds.
     pub at: i64,
     pub secs: i64,
 }

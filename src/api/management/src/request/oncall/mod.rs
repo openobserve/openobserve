@@ -24,8 +24,8 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-// Used only inside #[cfg(feature = "enterprise")] handler bodies.
-#[cfg(feature = "enterprise")]
+// Used only inside enterprise handler bodies and `internal_error`, which tests reach.
+#[cfg(any(feature = "enterprise", test))]
 use axum::{http::StatusCode, response::IntoResponse};
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
@@ -609,7 +609,7 @@ pub struct PutTelephonyRequest {
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 /// The `sea-orm` text carries SQL fragments, and every endpoint here is open to the whole org.
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
     tracing::error!("[oncall] {context}: {e}");
     MetaHttpResponse::error(
