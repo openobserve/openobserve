@@ -24,7 +24,6 @@ use config::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
             QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
         },
-        cluster::RoleGroup,
         search::{SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
@@ -565,7 +564,6 @@ impl QueryConditionExt for QueryCondition {
                 stream_type,
                 None,
                 &req,
-                Some(RoleGroup::Background),
             )
             .instrument(eval_span)
             .await
@@ -610,17 +608,10 @@ impl QueryConditionExt for QueryCondition {
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
             // SearchService::search(&trace_id, org_id, stream_type, None, &req).await
-            SearchService::grpc_search::grpc_search(
-                &trace_id,
-                org_id,
-                stream_type,
-                None,
-                &req,
-                Some(RoleGroup::Background),
-            )
-            .instrument(eval_span)
-            .await
-            .and_then(|output| output.into_response())
+            SearchService::grpc_search::grpc_search(&trace_id, org_id, stream_type, None, &req)
+                .instrument(eval_span)
+                .await
+                .and_then(|output| output.into_response())
         };
 
         // Resp hits can be of two types -
@@ -926,16 +917,9 @@ async fn run_alert_count_query(
         agent_options: None,
         raw_streams: None,
     };
-    let resp = SearchService::grpc_search::grpc_search(
-        trace_id,
-        org_id,
-        stream_type,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())?;
+    let resp = SearchService::grpc_search::grpc_search(trace_id, org_id, stream_type, None, &req)
+        .await
+        .and_then(|output| output.into_response())?;
     alert_count(resp)
 }
 

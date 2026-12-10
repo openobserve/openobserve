@@ -31,6 +31,9 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
+/// Only code off a querier searches through here, and that is background work.
+const GROUP: Option<RoleGroup> = Some(RoleGroup::Background);
+
 /// What a querier hands back.
 #[derive(Debug)]
 pub enum GrpcOutput {
@@ -61,12 +64,11 @@ pub async fn grpc_search(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-    role_group: Option<RoleGroup>,
 ) -> Result<GrpcOutput, Error> {
-    let nodes = online_queriers(trace_id, role_group).await?;
+    let nodes = online_queriers(trace_id).await?;
     // the aggregation cache is per org, so the org spreads shared SQL across queriers
     let key = format!("{org_id}/{}", in_req.query.sql);
-    let hashed = cluster::get_node_from_consistent_hash(&key, &Role::Querier, role_group).await;
+    let hashed = cluster::get_node_from_consistent_hash(&key, &Role::Querier, GROUP).await;
     let node = hashed_node(&nodes, hashed.as_deref());
 
     let is_job = in_req.search_type == Some(SearchEventType::SearchJob);
@@ -90,20 +92,8 @@ pub async fn grpc_search_multi(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::MultiStreamRequest,
-    role_group: Option<RoleGroup>,
 ) -> Result<search::Response, Error> {
-    let mut nodes = cluster::get_cached_online_querier_nodes(role_group)
-        .await
-        .unwrap_or_default();
-    // sort nodes by node_id this will improve hit cache ratio
-    nodes.sort_by(|a, b| a.grpc_addr.cmp(&b.grpc_addr));
-    nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
-    if nodes.is_empty() {
-        log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
-            "no querier node online".to_string(),
-        )));
-    }
+    let nodes = online_queriers(trace_id).await?;
 
     let mut rng = StdRng::seed_from_u64(rand::random());
     let node = nodes.choose(&mut rng).unwrap().clone();
@@ -184,11 +174,8 @@ fn is_partitioned(in_req: &search::Request) -> bool {
         .is_some_and(|o| o.mode == AgentSearchMode::Partition)
 }
 
-async fn online_queriers(
-    trace_id: &str,
-    role_group: Option<RoleGroup>,
-) -> Result<Vec<Node>, Error> {
-    let mut nodes = cluster::get_cached_online_querier_nodes(role_group)
+async fn online_queriers(trace_id: &str) -> Result<Vec<Node>, Error> {
+    let mut nodes = cluster::get_cached_online_querier_nodes(GROUP)
         .await
         .unwrap_or_default();
     // sort nodes by node_id this will improve hit cache ratio

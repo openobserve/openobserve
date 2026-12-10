@@ -27,7 +27,6 @@ use config::{
     cluster::LOCAL_NODE,
     ider,
     meta::{
-        cluster::RoleGroup,
         search::{AgentOptions, AgentSearchMode, Query, Request},
         stream::{
             PartitionTimeLevel, StreamParams, StreamPartition, StreamSettings, StreamStats,
@@ -619,16 +618,9 @@ async fn search_streamed(
         mode: AgentSearchMode::Partition,
         ..Default::default()
     });
-    let resp = grpc_search(
-        trace_id,
-        org,
-        stream_type,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await?
-    .into_response()?;
+    let resp = grpc_search(trace_id, org, stream_type, None, &req)
+        .await?
+        .into_response()?;
     if resp.is_partial {
         return Err(InfraError::Message(format!(
             "partial streamed search: {}",

@@ -15,7 +15,6 @@
 
 use config::{
     meta::{
-        cluster::RoleGroup,
         search::{self, Response},
         stream::StreamType,
     },
@@ -130,7 +129,6 @@ async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
         StreamType::from(job.stream_type.as_str()),
         Some(job.user_id.clone()),
         &req,
-        Some(RoleGroup::Background),
     )
     .await?)
 }

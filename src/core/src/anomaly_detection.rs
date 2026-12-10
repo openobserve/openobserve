@@ -29,7 +29,6 @@ use chrono::Utc;
 #[cfg(feature = "enterprise")]
 use config::meta::{
     anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS},
-    cluster::RoleGroup,
     search::{AgentOptions, AgentSearchMode},
 };
 use config::{
@@ -3442,17 +3441,10 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let resp = grpc_search(
-        &trace_id,
-        org_id,
-        stream_type,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())
-    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
+    let resp = grpc_search(&trace_id, org_id, stream_type, None, &req)
+        .await
+        .and_then(|output| output.into_response())
+        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
         "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",

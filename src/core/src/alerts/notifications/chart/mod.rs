@@ -37,7 +37,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use config::meta::{cluster::RoleGroup, search as meta_search, stream::StreamType};
+use config::meta::{search as meta_search, stream::StreamType};
 use parking_lot::Mutex;
 use tokio::sync::{OnceCell, Semaphore, SemaphorePermit};
 
@@ -263,17 +263,11 @@ async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Optio
     };
 
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::grpc_search::grpc_search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())
-    .ok()?;
+    let resp =
+        search_service::grpc_search::grpc_search(&trace_id, org_id, StreamType::Logs, None, &req)
+            .await
+            .and_then(|output| output.into_response())
+            .ok()?;
 
     let mut points: Vec<(u64, f64)> = resp
         .hits
@@ -672,18 +666,14 @@ async fn fetch_anomaly_rows(
     };
     // The full search path, not a local one: in a super cluster the points live where the job ran.
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::grpc_search::grpc_search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())
-    .map_err(|e| log::warn!("[ALERT_CHART] {ANOMALY_STREAM} read failed for {anomaly_id}: {e}"))
-    .ok()?;
+    let resp =
+        search_service::grpc_search::grpc_search(&trace_id, org_id, StreamType::Logs, None, &req)
+            .await
+            .and_then(|output| output.into_response())
+            .map_err(|e| {
+                log::warn!("[ALERT_CHART] {ANOMALY_STREAM} read failed for {anomaly_id}: {e}")
+            })
+            .ok()?;
     Some(parse_series_hits(&resp.hits))
 }
 

@@ -42,12 +42,7 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{
-    cluster::LOCAL_NODE,
-    get_config,
-    meta::{cluster::RoleGroup, stream::StreamType},
-    utils::time::now_micros,
-};
+use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
@@ -1119,16 +1114,10 @@ async fn run_rollup_search(
 ) -> Result<Vec<Value>, anyhow::Error> {
     let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300, false);
     let trace_id = config::ider::generate();
-    let resp = search_service::grpc_search::grpc_search(
-        &trace_id,
-        org_id,
-        StreamType::Traces,
-        None,
-        &req,
-        Some(RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())?;
+    let resp =
+        search_service::grpc_search::grpc_search(&trace_id, org_id, StreamType::Traces, None, &req)
+            .await
+            .and_then(|output| output.into_response())?;
 
     // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")

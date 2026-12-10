@@ -235,16 +235,10 @@ async fn search_slices_page(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = crate::search::grpc_search::grpc_search(
-        &trace_id,
-        org,
-        StreamType::Logs,
-        None,
-        &req,
-        Some(config::meta::cluster::RoleGroup::Background),
-    )
-    .await
-    .and_then(|output| output.into_response())?;
+    let resp =
+        crate::search::grpc_search::grpc_search(&trace_id, org, StreamType::Logs, None, &req)
+            .await
+            .and_then(|output| output.into_response())?;
     if resp.is_partial {
         // A partial rebuild would write an under-count into the cache as if
         // it were authoritative — strictly worse than the drift it is meant

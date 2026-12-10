@@ -19,7 +19,7 @@ use config::{
     cluster::LOCAL_NODE,
     ider,
     meta::{
-        cluster::{NodeInfo, RoleGroup},
+        cluster::NodeInfo,
         search::{
             Query, Request as SearchRequest, RequestEncoding, SearchEventType, default_use_cache,
         },
@@ -95,7 +95,6 @@ pub async fn get_usage_as(
             StreamType::Logs,
             None,
             &req,
-            Some(RoleGroup::Background),
         )
         .await
         .and_then(|output| output.into_response())?

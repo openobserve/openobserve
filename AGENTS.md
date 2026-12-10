@@ -21,13 +21,12 @@
   - A job gated only on `LOCAL_NODE.is_scheduler()` runs in every region. If it must run in one
     region, it must read the election claim.
 - A querier always leads a search. Code already on a querier calls the local
-  `SearchService::search*`; code on any other node searches through the gRPC entry points in
-  `src/search_service/src/grpc_search.rs` (`grpc_search`, `grpc_search_multi`).
+  `SearchService::search*`; code on any other node (scheduler jobs included) searches through
+  `grpc_search` / `grpc_search_multi` in `src/search_service/src/grpc_search.rs`, which always pick
+  a Background querier.
   - An HTTP handler that runs a search needs its route in `QUERIER_ROUTES`
     (`src/config/src/router.rs`); the router sends any other route to an ingester. Add the route
     instead of calling `grpc_search` from the handler.
-  - Scheduler code (alerts, derived streams, reports, SLOs, anomaly detection, AutoObserve and
-    other scheduled jobs) uses `grpc_search*` with `RoleGroup::Background`, never the local search.
   - A job or `AgentSearchMode::Partition` request runs by partitions.
 - Search plans on leaders and followers never run with `target_partitions = 1` (the floor is 2),
   so do not design for it or flag it in review.
