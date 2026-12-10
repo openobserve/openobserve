@@ -23,7 +23,13 @@ use utoipa::ToSchema;
 
 use crate::{
     config::get_config,
-    meta::{search, slo::Slo, sql::OrderBy, stream::StreamType},
+    meta::{
+        function::{RESULT_ARRAY, decode_query_fn},
+        search,
+        slo::Slo,
+        sql::OrderBy,
+        stream::StreamType,
+    },
     utils::{base64, json},
 };
 
@@ -172,7 +178,7 @@ pub struct AgentOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSearchMode {
-    /// Current behavior: single search through the result cache path.
+    /// One search over the whole window.
     #[default]
     Default,
     /// Partitioned execution: the SSE-era backend partition loop scans
@@ -674,90 +680,6 @@ impl Response {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct SearchPartitionRequest {
-    pub sql: String,
-    pub start_time: i64,
-    pub end_time: i64,
-    #[serde(default)]
-    pub encoding: RequestEncoding,
-    #[serde(default)]
-    pub regions: Vec<String>,
-    #[serde(default)]
-    pub clusters: Vec<String>,
-    #[serde(default)]
-    pub query_fn: Option<String>,
-    #[serde(default)]
-    pub streaming_output: bool,
-    #[serde(default)]
-    pub histogram_interval: i64,
-    #[serde(default)]
-    pub search_type: Option<SearchEventType>,
-    #[serde(default)]
-    pub timezone: Option<String>,
-    /// Keys the streaming aggregation cache; resolved like [`Request::raw_streams`].
-    #[serde(skip)]
-    pub raw_streams: Option<RawStreams>,
-}
-
-impl SearchPartitionRequest {
-    #[inline]
-    pub fn decode(&mut self) -> Result<(), std::io::Error> {
-        match self.encoding {
-            RequestEncoding::Base64 => {
-                self.sql = match base64::decode_url(&self.sql) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return Err(e);
-                    }
-                };
-            }
-            RequestEncoding::Empty => {}
-        }
-        self.encoding = RequestEncoding::Empty;
-        Ok(())
-    }
-}
-
-impl From<&Request> for SearchPartitionRequest {
-    fn from(req: &Request) -> Self {
-        SearchPartitionRequest {
-            sql: req.query.sql.clone(),
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
-            encoding: req.encoding,
-            regions: req.regions.clone(),
-            clusters: req.clusters.clone(),
-            query_fn: req.query.query_fn.clone(),
-            streaming_output: req.query.streaming_output,
-            histogram_interval: req.query.histogram_interval,
-            search_type: req.search_type,
-            timezone: req.query.timezone.clone(),
-            raw_streams: req.raw_streams.clone(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
-pub struct SearchPartitionResponse {
-    pub trace_id: String,
-    pub file_num: usize,
-    pub records: usize,
-    pub original_size: usize,
-    pub compressed_size: usize,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub histogram_interval: Option<i64>, // seconds, for histogram
-    pub max_query_range: i64, // hours, for histogram
-    pub partitions: Vec<[i64; 2]>,
-    pub order_by: OrderBy,
-    pub limit: i64,
-    pub streaming_output: bool,
-    pub streaming_aggs: bool,
-    pub streaming_id: Option<String>,
-    #[serde(default)]
-    pub is_histogram_eligible: bool,
-}
-
 /// Request parameters for querying search history
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 pub struct SearchHistoryRequest {
@@ -1191,14 +1113,6 @@ impl SearchEventType {
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub struct ValuesEventContext {
-    pub field: String,
-    pub top_k: Option<i64>,
-    pub no_count: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 pub struct SearchEventContext {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub alert_key: Option<String>,
@@ -1321,38 +1235,6 @@ impl From<SearchEventContext> for proto::cluster_rpc::SearchEventContext {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct MultiSearchPartitionRequest {
-    pub sql: Vec<String>,
-    pub start_time: i64,
-    pub end_time: i64,
-    #[serde(default)]
-    pub encoding: RequestEncoding,
-    #[serde(default)]
-    pub regions: Vec<String>,
-    #[serde(default)]
-    pub clusters: Vec<String>,
-    #[serde(default)]
-    pub query_fn: Option<String>,
-    #[serde(default)]
-    pub streaming_output: bool,
-    #[serde(default)]
-    pub histogram_interval: i64,
-}
-
-impl MultiSearchPartitionRequest {
-    #[inline]
-    pub fn decode(&mut self) -> Result<(), std::io::Error> {
-        if self.encoding == RequestEncoding::Base64 {
-            for sql in self.sql.iter_mut() {
-                *sql = base64::decode_url(sql)?;
-            }
-        }
-        self.encoding = RequestEncoding::Empty;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct SqlQuery {
     pub sql: String,
     #[serde(default)]
@@ -1438,6 +1320,27 @@ where
 }
 
 impl MultiStreamRequest {
+    /// The queries, each with the VRL it runs on its own rows, and the `#ResultArray#` VRL that
+    /// a `per_query_response` request runs over every query's rows once all of them finish.
+    pub fn split_queries(&self) -> (Vec<Request>, Option<String>) {
+        let top_level_fn = self.query_fn.as_deref().and_then(decode_query_fn);
+        let post_vrl = top_level_fn
+            .clone()
+            .filter(|f| self.per_query_response && RESULT_ARRAY.is_match(f));
+        let mut queries = self.to_query_req();
+        for (req, sql) in queries.iter_mut().zip(&self.sql) {
+            if post_vrl.is_some() {
+                // An old-format query inherits the post VRL, which must not also run per query.
+                if sql.is_old_format {
+                    req.query.query_fn = None;
+                }
+            } else if req.query.query_fn.is_none() {
+                req.query.query_fn = top_level_fn.clone();
+            }
+        }
+        (queries, post_vrl)
+    }
+
     pub fn to_query_req(&self) -> Vec<Request> {
         let mut res = vec![];
         for query in &self.sql {
@@ -1914,6 +1817,9 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
+        /// The multi search query that failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        query_index: Option<usize>,
     },
     Done,
     Cancelled,
@@ -1946,6 +1852,7 @@ impl StreamResponses {
             code,
             message,
             error_detail,
+            query_index: None,
         }
     }
 
@@ -1968,7 +1875,7 @@ impl StreamResponses {
                 streaming_id,
             } => {
                 log::info!(
-                    "[HTTP2_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
+                    "[SEARCH_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
                     results.hits.len()
                 );
 
@@ -1980,7 +1887,7 @@ impl StreamResponses {
 
                 // Add a log message to show the chunk size being used
                 log::info!(
-                    "[HTTP2_STREAM] Using chunk size of {}MB from configuration",
+                    "[SEARCH_STREAM] Using chunk size of {}MB from configuration",
                     get_config().http_streaming.streaming_response_chunk_size
                 );
 
@@ -2153,10 +2060,6 @@ mod tests {
     fn a_request_body_cannot_ask_for_raw_values() {
         let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1},"raw_streams":["logs/t"]}"#;
         let req: Request = json::from_str(body).unwrap();
-        assert!(req.raw_streams.is_none());
-        let body =
-            r#"{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"raw_streams":["logs/t"]}"#;
-        let req: SearchPartitionRequest = json::from_str(body).unwrap();
         assert!(req.raw_streams.is_none());
 
         let resolved = Request {
@@ -2376,58 +2279,6 @@ mod tests {
         assert_eq!(took1.wait_in_queue, 15);
         assert_eq!(took1.idx_took, 35);
         assert_eq!(took1.search_took, 180);
-    }
-
-    #[test]
-    fn test_search_partition_request_decode() {
-        let mut req = SearchPartitionRequest {
-            sql: "c2VsZWN0ICogZnJvbSB0ZXN0".to_string(),
-            start_time: 0,
-            end_time: 1000,
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            query_fn: Some("fn1".to_string()),
-            streaming_output: false,
-            histogram_interval: 0,
-            search_type: None,
-            timezone: None,
-            raw_streams: None,
-        };
-
-        req.decode().unwrap();
-        assert_eq!(req.sql, "select * from test");
-        assert_eq!(req.encoding, RequestEncoding::Empty);
-    }
-
-    #[test]
-    fn test_search_partition_request_from_request() {
-        let request = Request {
-            query: Query {
-                sql: "SELECT * FROM test".to_string(),
-                start_time: 100,
-                end_time: 200,
-                query_fn: Some("test_fn".to_string()),
-                streaming_output: true,
-                histogram_interval: 3600,
-                ..Default::default()
-            },
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            ..Default::default()
-        };
-
-        let partition_req: SearchPartitionRequest = (&request).into();
-        assert_eq!(partition_req.sql, "SELECT * FROM test");
-        assert_eq!(partition_req.start_time, 100);
-        assert_eq!(partition_req.end_time, 200);
-        assert_eq!(partition_req.encoding, RequestEncoding::Base64);
-        assert_eq!(partition_req.regions, vec!["region1".to_string()]);
-        assert_eq!(partition_req.clusters, vec!["cluster1".to_string()]);
-        assert_eq!(partition_req.query_fn, Some("test_fn".to_string()));
-        assert!(partition_req.streaming_output);
-        assert_eq!(partition_req.histogram_interval, 3600);
     }
 
     #[test]
@@ -2987,6 +2838,41 @@ mod tests {
     }
 
     #[test]
+    fn split_queries_keeps_a_query_s_own_vrl_under_a_post_vrl() {
+        let query = |query_fn: Option<&str>, is_old_format| SqlQuery {
+            sql: "SELECT * FROM t".to_string(),
+            start_time: None,
+            end_time: None,
+            query_fn: query_fn.map(base64::encode_url),
+            is_old_format,
+        };
+        let request = MultiStreamRequest {
+            sql: vec![query(Some(".x = 1"), false), query(None, true)],
+            encoding: RequestEncoding::Empty,
+            timeout: 0,
+            from: 0,
+            size: 10,
+            start_time: 0,
+            end_time: 1,
+            quick_mode: false,
+            track_total_hits: false,
+            uses_zo_fn: false,
+            query_fn: Some(base64::encode_url("#ResultArray#\n.")),
+            use_index: true,
+            regions: vec![],
+            clusters: vec![],
+            search_type: None,
+            search_event_context: None,
+            per_query_response: true,
+        };
+
+        let (queries, post_vrl) = request.split_queries();
+        assert!(post_vrl.is_some());
+        assert_eq!(queries[0].query.query_fn.as_deref(), Some(".x = 1"));
+        assert_eq!(queries[1].query.query_fn, None);
+    }
+
+    #[test]
     fn test_time_offset() {
         let time_offset = TimeOffset {
             start_time: 100,
@@ -3015,18 +2901,6 @@ mod tests {
         assert_eq!(session.storage_type, StorageType::Memory);
         assert_eq!(session.work_group, Some("workgroup1".to_string()));
         assert_eq!(session.target_partitions, 4);
-    }
-
-    #[test]
-    fn test_values_event_context() {
-        let ctx = ValuesEventContext {
-            field: "test_field".to_string(),
-            top_k: Some(10),
-            no_count: true,
-        };
-        assert_eq!(ctx.top_k, Some(10));
-        assert!(ctx.no_count);
-        assert_eq!(ctx.field, "test_field");
     }
 
     #[test]
@@ -3109,33 +2983,6 @@ mod tests {
         assert_eq!(query.end_time, Some(200));
         assert_eq!(query.query_fn, Some("test_fn".to_string()));
         assert!(!query.is_old_format);
-    }
-
-    #[test]
-    fn test_multi_search_partition_request() {
-        let request = MultiSearchPartitionRequest {
-            sql: vec![
-                "SELECT * FROM table1".to_string(),
-                "SELECT * FROM table2".to_string(),
-            ],
-            start_time: 100,
-            end_time: 200,
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            query_fn: Some("test_fn".to_string()),
-            streaming_output: true,
-            histogram_interval: 3600,
-        };
-        assert_eq!(request.sql.len(), 2);
-        assert_eq!(request.start_time, 100);
-        assert_eq!(request.end_time, 200);
-        assert_eq!(request.encoding, RequestEncoding::Base64);
-        assert_eq!(request.regions.len(), 1);
-        assert_eq!(request.clusters.len(), 1);
-        assert_eq!(request.query_fn, Some("test_fn".to_string()));
-        assert!(request.streaming_output);
-        assert_eq!(request.histogram_interval, 3600);
     }
 
     #[test]
@@ -3445,15 +3292,6 @@ mod tests {
             serde_json::from_str::<SearchEventType>(r#""telemetry_advisor""#).unwrap(),
             t
         );
-    }
-
-    #[test]
-    fn test_values_event_context_serde_defaults() {
-        let json = r#"{"field":"myfield","no_count":false}"#;
-        let ctx: ValuesEventContext = serde_json::from_str(json).unwrap();
-        assert_eq!(ctx.field, "myfield");
-        assert!(ctx.top_k.is_none());
-        assert!(!ctx.no_count);
     }
 
     #[test]

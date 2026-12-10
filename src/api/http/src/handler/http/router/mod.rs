@@ -2174,13 +2174,12 @@ fn service_route_table() -> Router {
         // Search
         .route("/{org_id}/_search", post(search::search))
         .route("/{org_id}/query_functions", get(search::query_functions::list))
-        .route("/{org_id}/_search_partition", post(search::search_partition))
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
-        // HTTP/2 streaming
-        .route("/{org_id}/_search_stream", post(search::search_stream::search_http2_stream))
-        .route("/{org_id}/_values_stream", post(search::search_stream::values_http2_stream))
+        // Streaming search
+        .route("/{org_id}/_search_stream", post(search::search_stream::search_stream))
+        .route("/{org_id}/_values_stream", post(search::search_stream::values_stream))
 
         // Saved views
         .route("/{org_id}/savedviews", get(search::saved_view::get_views).post(search::saved_view::create_view))
@@ -3240,6 +3239,30 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::get_advisor_config).put(telemetry_advisor::update_advisor_config),
         )
         .route("/{org_id}/advisor/run", post(telemetry_advisor::run_advisor))
+        .route("/{org_id}/advisor/summary", get(telemetry_advisor::get_advisor_summary))
+        .route("/{org_id}/advisor/findings", get(telemetry_advisor::list_advisor_findings))
+        .route("/{org_id}/advisor/streams", get(telemetry_advisor::list_advisor_streams))
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage",
+            get(telemetry_advisor::get_advisor_stream_usage),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields",
+            get(telemetry_advisor::list_advisor_stream_fields),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
+            get(telemetry_advisor::list_advisor_value_fields),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
+            post(telemetry_advisor::analyse_advisor_stream),
+        )
+        .route(
+            "/{org_id}/advisor/ignores",
+            get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
+        )
+        .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -3284,7 +3307,6 @@ fn search_routes_with(llm_eval: bool) -> Router {
     let router = stream_routes
         .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
-        .route("/{org_id}/_search_partition_multi", post(search::multi_streams::_search_partition_multi))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
         .route("/v2/{org_id}/downtimes/values", post(downtimes::downtime_values))
@@ -7850,18 +7872,77 @@ mod tests {
         #[allow(unused_mut)]
         let mut expected = vec![
             "GET /v2/{org_id}/alerts",
+            "GET /v2/{org_id}/alerts/history",
             "GET /v2/{org_id}/alerts/incidents",
             "GET /v2/{org_id}/alerts/incidents/stats",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}",
+            "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs",
             "GET /v2/{org_id}/alerts/{alert_id}",
+            "GET /v2/{org_id}/alerts/{alert_id}/acks",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-references",
+            "GET /v2/{org_id}/alerts/{alert_id}/composite-timeline",
+            "GET /v2/{org_id}/downtimes",
+            "GET /v2/{org_id}/downtimes/{downtime_id}",
+            "GET /{org_id}/alerts/deduplication/semantic-groups",
+            "GET /{org_id}/dashboards",
+            "GET /{org_id}/dashboards/{dashboard_id}",
+            "GET /{org_id}/dashboards/{dashboard_id}/annotations",
+            "GET /{org_id}/db_monitoring/activity",
+            "GET /{org_id}/db_monitoring/blocking",
+            "GET /{org_id}/db_monitoring/databases",
+            "GET /{org_id}/db_monitoring/deadlocks",
+            "GET /{org_id}/db_monitoring/instance_metrics",
+            "GET /{org_id}/db_monitoring/instances",
+            "GET /{org_id}/db_monitoring/queries",
+            "GET /{org_id}/db_monitoring/query/endpoints",
+            "GET /{org_id}/db_monitoring/query/history",
+            "GET /{org_id}/db_monitoring/query/insights",
+            "GET /{org_id}/db_monitoring/samples",
+            "GET /{org_id}/db_monitoring/server_queries",
+            "GET /{org_id}/db_monitoring/server_samples",
+            "GET /{org_id}/db_monitoring/table_health",
             "GET /{org_id}/mcp",
+            "GET /{org_id}/pipelines",
+            "GET /{org_id}/pipelines/history",
+            "GET /{org_id}/pipelines/streams",
+            "GET /{org_id}/pipelines/{pipeline_id}",
+            "GET /{org_id}/prometheus/api/v1/format_query",
+            "GET /{org_id}/prometheus/api/v1/label/{label_name}/values",
+            "GET /{org_id}/prometheus/api/v1/labels",
+            "GET /{org_id}/prometheus/api/v1/metadata",
             "GET /{org_id}/prometheus/api/v1/query",
+            "GET /{org_id}/prometheus/api/v1/query_exemplars",
             "GET /{org_id}/prometheus/api/v1/query_range",
+            "GET /{org_id}/prometheus/api/v1/series",
+            "GET /{org_id}/query_functions",
+            "GET /{org_id}/service_streams/_analytics",
+            "GET /{org_id}/service_versions",
+            "GET /{org_id}/service_versions/_services",
+            "GET /{org_id}/service_versions/deploys",
+            "GET /{org_id}/service_versions/verdicts",
+            "GET /{org_id}/slos",
+            "GET /{org_id}/slos/{slo_id}",
+            "GET /{org_id}/slos/{slo_id}/groups",
             "GET /{org_id}/streams",
             "GET /{org_id}/streams/{stream_name}/schema",
+            "GET /{org_id}/synthetics",
+            "GET /{org_id}/synthetics/{id}/runs",
+            "GET /{org_id}/synthetics/{id}/runs/{run_id}",
             "GET /{org_id}/{stream_name}/_around",
             "GET /{org_id}/{stream_name}/_values",
+            "GET /{org_id}/{stream_name}/profiles/merge",
+            "GET /{org_id}/{stream_name}/profiles/meta",
+            "GET /{org_id}/{stream_name}/profiles/series",
+            "GET /{org_id}/{stream_name}/profiles/tag_values",
+            "GET /{org_id}/{stream_name}/traces/latest",
             "GET /{org_id}/{stream_name}/traces/latest_stream",
+            "GET /{org_id}/{stream_name}/traces/session",
+            "GET /{org_id}/{stream_name}/traces/session/details",
+            "GET /{org_id}/{stream_name}/traces/time_range",
+            "GET /{org_id}/{stream_name}/traces/user",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/dag",
+            "GET /{org_id}/{stream_name}/traces/{trace_id}/details",
+            "POST /{org_id}/_search",
             "POST /{org_id}/_search_multi_stream",
             "POST /{org_id}/_search_stream",
             "POST /{org_id}/mcp",
@@ -7870,6 +7951,24 @@ mod tests {
         ];
         #[cfg(feature = "enterprise")]
         expected.extend([
+            "GET /v2/{org_id}/alerts/history/summary",
+            "GET /v2/{org_id}/autoobserve/incidents",
+            "GET /v2/{org_id}/autoobserve/marks",
+            "GET /{org_id}/anomaly_detection",
+            "GET /{org_id}/anomaly_detection/history",
+            "GET /{org_id}/anomaly_detection/{config_id}",
+            "GET /{org_id}/fleet/audit",
+            "GET /{org_id}/fleet/collectors",
+            "GET /{org_id}/fleet/collectors/{id}",
+            "GET /{org_id}/fleet/fleets",
+            "GET /{org_id}/fleet/fleets/{fleet_id}",
+            "GET /{org_id}/fleet/pipelines",
+            "GET /{org_id}/fleet/rollouts",
+            "GET /{org_id}/fleet/rollouts/{id}",
+            "GET /{org_id}/fleet/summary",
+            "GET /{org_id}/service_streams",
+            "GET /{org_id}/service_streams/config/identity",
+            "GET /{org_id}/traces/service_graph/topology/current",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/consume",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/outcome",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/plan",
@@ -7892,7 +7991,7 @@ mod tests {
             (
                 "autoresolve",
                 in_autoresolve_scope,
-                "RESERVED_STREAM_SLOTS or ALERT_ID_LITERALS",
+                "RESERVED_STREAM_SLOTS or an *_ID_LITERALS list",
             ),
         ];
         for (scope, in_scope, fix) in cases {

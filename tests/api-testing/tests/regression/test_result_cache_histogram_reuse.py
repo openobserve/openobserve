@@ -1,7 +1,7 @@
 """Cached searches return only the buckets and rows the uncached query would (#16539, #16641, #16644, #16651, #16650).
 
 Since #17550 and #17609 histograms are cached only by the streaming aggregation cache, so they go through
-`_search_stream`; the result cache keeps time-ordered row queries.
+`_search_stream`; since #17631 row queries have no result cache, and their checks guard the plain search.
 """
 
 from __future__ import annotations
@@ -45,16 +45,6 @@ def _search(
     return body["hits"], body.get("result_cache_ratio", 0)
 
 
-def _wait_cached(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> None:
-    """Repeat a use_cache query until it is answered from the cache; the cache file is written after the response."""
-    wait_until(
-        lambda: _search(client, sql, start, end, True, **query)[1] > 0,
-        timeout=30,
-        interval=1,
-        msg=f"{sql} was never answered from the result cache",
-    )
-
-
 def _stream(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> list[dict[str, Any]]:
     """The final rows of one cached `_search_stream` call that the aggregation cache served."""
     body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1, **query}}
@@ -76,12 +66,16 @@ def _wait_streaming_aggs(client: OpenObserveClient, stream: str, start: int, end
     # The planner sizes the query from the file list, and a zero-cost query under two days skips the cache.
     flush = client.put("node/flush", prefix="")
     assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"
-    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
+    # A distinct alias keeps this probe's cache files apart from the queries under test.
+    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS probe_c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
 
     def planned() -> bool:
-        body = {"sql": sql, "start_time": start, "end_time": end, "streaming_output": True}
-        resp = client.post("_search_partition", params={"type": "logs"}, json=body)
-        return resp.status_code == 200 and resp.json().get("streaming_aggs") is True
+        body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1}}
+        params = {"type": "logs", "search_type": "ui", "use_cache": "false"}
+        resp = client.post("_search_stream", params=params, json=body)
+        if resp.status_code != 200:
+            return False
+        return any(d.get("streaming_aggs") for e, d in read_sse_frames(resp) if e == "search_response_metadata")
 
     wait_until(
         planned,
@@ -170,7 +164,6 @@ def test_cached_ascending_limit_query_returns_the_earlier_prefix(client: OpenObs
     later = (top - 2 * HOUR, top - HOUR)
     hits, _ = _search(client, sql, *later, True)
     assert [h["_timestamp"] for h in hits] == [top - 2 * HOUR + k * MINUTE for k in range(5)], hits
-    _wait_cached(client, sql, *later)
 
     earlier = (top - 3 * HOUR, top - HOUR)
     cached, _ = _search(client, sql, *earlier, True)

@@ -81,6 +81,21 @@ describe("withoutTimeBucket", () => {
 });
 
 describe("cleanAggregationQuery", () => {
+  it("drops a multi-alert ORDER BY on the double-quoted alert_agg_value", () => {
+    const query =
+      'SELECT svc, avg(latency) AS alert_agg_value, MIN(_timestamp) as zo_sql_min_time, MAX(_timestamp) AS zo_sql_max_time FROM "default" GROUP BY svc ORDER BY CASE WHEN "alert_agg_value" > 90 THEN 2 ELSE 0 END DESC';
+    const cleaned = cleanAggregationQuery(query);
+    expect(cleaned).not.toContain("alert_agg_value");
+    expect(cleaned).not.toMatch(/ORDER BY/i);
+    expect(cleaned).toContain("avg(latency) AS zo_sql_num");
+  });
+
+  it("keeps alert_agg_value inside a single-quoted value even when double-quoted there", () => {
+    const query =
+      'SELECT svc, avg(latency) AS alert_agg_value FROM "default" WHERE msg = \'"alert_agg_value"\' GROUP BY svc';
+    expect(cleanAggregationQuery(query)).toContain("'\"alert_agg_value\"'");
+  });
+
   it("drops the HAVING clause on a plain query", () => {
     const out = cleanAggregationQuery(
       "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_val FROM stream GROUP BY zo_sql_key HAVING zo_sql_val >= 10",

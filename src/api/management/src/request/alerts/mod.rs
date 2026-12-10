@@ -5172,7 +5172,7 @@ mod tests {
         let mut alert = Alert::default();
         alert.context_attributes = Some([(SIEM_ATTRIBUTE.into(), "true".into())].into());
         let key = db::alerts::alert::cache_alert_key(&org, &id);
-        let cached = (Default::default(), alert);
+        let cached = (Default::default(), std::sync::Arc::new(alert));
         common::infra::config::ALERTS
             .write()
             .await

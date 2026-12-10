@@ -315,6 +315,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </AlertSentenceRow>
             </AlertTierPlace>
+            <!-- Composite alerts store no runbook, so the field would save nothing there. -->
+            <AlertSentenceRow
+              v-if="!isComposite"
+              :label="t('alerts.runbookUrl')"
+              :info="t('alerts.runbookUrlTooltip')"
+              data-test="add-alert-runbook-url-row"
+            >
+              <OFormInput
+                name="runbook_url"
+                type="url"
+                :aria-label="t('alerts.runbookUrl')"
+                :placeholder="raw('https://')"
+                class="max-w-field-width-lg"
+                data-test="alert-runbook-url-input"
+                :validators="runbookValidators"
+                :listeners="runbookListeners"
+              />
+            </AlertSentenceRow>
           </Teleport>
         </div>
       </div>
@@ -362,6 +380,7 @@ import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
+import { runbookUrlError } from "@/components/alerts/AddAlert.schema";
 import AlertSettingsHelpDrawer from "@/components/alerts/AlertSettingsHelpDrawer.vue";
 import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
 import AlertTierPlace from "@/components/alerts/AlertTierPlace.vue";
@@ -376,6 +395,11 @@ export interface Variable {
   id: string;
   key: string;
   value: string;
+}
+
+interface RunbookFieldApi {
+  state: { meta: { isBlurred: boolean } };
+  validate: (_cause: "change") => unknown;
 }
 
 export default defineComponent({
@@ -490,9 +514,21 @@ export default defineComponent({
     const descriptionValue = form.useStore((s: any) => (s.values?.description ?? "") as string);
     const rowTemplateValue = form.useStore((s: any) => (s.values?.row_template ?? "") as string);
     const isForecastMode = form.useStore((s: any) => !!s.values?._ui?.forecast);
+    const isComposite = form.useStore(
+      (s: { values?: { is_real_time?: string } }) => s.values?.is_real_time === "composite",
+    );
     const rowTemplateTypeValue = form.useStore(
       (s: any) => (s.values?.row_template_type ?? "String") as string,
     );
+
+    // Checked once the field is left, then on every edit, with the same messages Save gives.
+    const runbookValidators = {
+      onChange: ({ value, fieldApi }: { value: unknown; fieldApi: RunbookFieldApi }) =>
+        fieldApi.state.meta.isBlurred ? (runbookUrlError(value, t) ?? undefined) : undefined,
+    };
+    const runbookListeners = {
+      onBlur: ({ fieldApi }: { fieldApi: RunbookFieldApi }) => fieldApi.validate("change"),
+    };
 
     const formattedTemplates = computed(() => props.templates.map((tpl: any) => tpl.name));
 
@@ -633,6 +669,7 @@ export default defineComponent({
       descriptionValue,
       rowTemplateValue,
       isForecastMode,
+      isComposite,
       rowTemplateTypeValue,
       formattedTemplates,
       rowTemplatePlaceholder,
@@ -644,6 +681,8 @@ export default defineComponent({
       previewFacts,
       previewExtra,
       onApplyTemplate,
+      runbookValidators,
+      runbookListeners,
     };
   },
 });

@@ -377,6 +377,37 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
+  describe("runbook URL", () => {
+    it("saves the trimmed link with the alert", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("runbook_url", "  https://wiki.example.com/runbooks/checkout ");
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1]).toMatchObject({
+        runbook_url: "https://wiki.example.com/runbooks/checkout",
+      });
+    });
+
+    it("blocks the save on a link the server would refuse", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("runbook_url", "wiki/runbooks/checkout");
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(form.state.isValid).toBe(false);
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+    });
+  });
+
   // The pre-save gates that are NOT schema rules — re-homed from the old
   // QueryConfig.validate() into useAlertForm.runImperativeQueryChecks (run at
   // the top of onSubmit, i.e. only after the composed schema passes). Same

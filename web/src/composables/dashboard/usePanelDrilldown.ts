@@ -945,6 +945,36 @@ export function usePanelDrilldown({
     return Array.isArray(from) && from.length > 1;
   };
 
+  // result_schema gives no WHERE for a CTE, subquery or set operation; only a plain SELECT's is kept.
+  const selectShape = async (sql: string): Promise<"plain" | "nested" | "unparsed"> => {
+    if (!parser) await importSqlParser();
+    const ast = parseSelectColumns(sql);
+    if (!ast) return "unparsed";
+    const from = ast.from;
+    const plain =
+      !ast.with &&
+      !ast._next &&
+      !ast.set_op &&
+      Array.isArray(from) &&
+      from.length === 1 &&
+      !from[0]?.expr;
+    return plain ? "plain" : "nested";
+  };
+
+  // A logs panel's WHERE comes from result_schema, which a failed lookup, a non-plain query or an unparsed SELECT leaves incomplete.
+  const logsPanelFilterDropped = async (queryIndex: number, resultIndex: number) => {
+    const sql = executedQuery(queryIndex, resultIndex);
+    if (!HAS_WHERE.test(sql)) return false;
+    await ensureDrilldownSchema(queryIndex, true, resultIndex);
+    if (schemaFailed) return true;
+    if (!panelSchema.value?.queries?.[queryIndex]?.customQuery) return false;
+    const shape = await selectShape(sql);
+    if (shape === "nested") return true;
+    // Without a parse the server's WHERE is trusted, as before the note existed.
+    if (shape === "unparsed") return !panelBaseWhere.value;
+    return topLevelWherePredicate(sql).count > 0 && !panelBaseWhere.value;
+  };
+
   // result_schema gives a panel WHERE for logs streams only; a metrics or traces panel's comes from its
   // own SQL, and only from one plain SELECT on one stream, where it names that stream's columns.
   const panelSqlWhere = async (
@@ -1060,7 +1090,11 @@ export function usePanelDrilldown({
     detail: licenseLocks.lockedReason(feature),
   });
 
-  const logsItem = (target: PointTarget, joinsStreams: boolean): PointExploreItem => {
+  const logsItem = (
+    target: PointTarget,
+    joinsStreams: boolean,
+    filterDropped: boolean,
+  ): PointExploreItem => {
     const availability = logsAvailability({
       queryType: panelSchema.value?.queryType,
       streamType: target.streamType,
@@ -1071,7 +1105,8 @@ export function usePanelDrilldown({
     });
     if (availability.kind === "locked") return lockedItem(availability.feature);
     if (availability.kind === "blocked") return hiddenItem;
-    return { state: "enabled", detail: pointDetail(target) };
+    const extra = filterDropped ? [t("panel.pointExplore.panelFilterNotApplied")] : [];
+    return { state: "enabled", detail: pointDetail(target, extra) };
   };
 
   const correlationEnabled = () =>
@@ -1321,7 +1356,7 @@ export function usePanelDrilldown({
     }
     const joinsStreams = !isPromql && (await queryJoinsStreams(queryIndex, resultIndex));
     if (request !== pointRequest) return false;
-    const logs = logsItem(target, joinsStreams);
+    const logs = logsItem(target, joinsStreams, false);
     const traces = tracesItem(target);
     // A metrics chart whose metric cannot be named has no stream to open.
     const metrics =
@@ -1344,7 +1379,18 @@ export function usePanelDrilldown({
       metricsTarget: metrics.state === "enabled" ? { stream: target.stream, ...direct } : null,
     };
     if (traces.state === "pending" || metrics.state === "pending") correlatePoint(request, target);
+    if (logs.state === "enabled" && !isPromql && !joinsStreams && target.streamType === "logs") {
+      noteDroppedFilter(request, target).catch(() => undefined);
+    }
     return true;
+  };
+
+  // The result_schema lookup runs after the menu has opened, so it never delays it.
+  const noteDroppedFilter = async (request: number, target: PointTarget) => {
+    const dropped = await logsPanelFilterDropped(target.queryIndex, target.resultIndex);
+    const explore = pointExplore.value;
+    if (!dropped || request !== pointRequest || !explore) return;
+    pointExplore.value = { ...explore, logs: logsItem(target, false, true) };
   };
 
   const onChartClick = async (params: any, ...args: any) => {
@@ -2034,9 +2080,11 @@ export function usePanelDrilldown({
   // Keyed by executed query string (not index) so identical queries share one fetch.
   const schemaCache = new Map<string, DrilldownSchema>();
   const schemaInFlight = new Map<string, Promise<void>>();
+  let schemaFailed = false;
 
   // Reflect a resolved schema onto the shared refs the consumers read.
-  const applyDrilldownSchema = (s: DrilldownSchema) => {
+  const applyDrilldownSchema = (s: DrilldownSchema, failed = false) => {
+    schemaFailed = failed;
     crossLinksData.value = s.crossLinks;
     panelBaseWhere.value = s.baseWhere;
     panelWhereByStream.value = s.whereByStream;
@@ -2117,7 +2165,7 @@ export function usePanelDrilldown({
         schemaCache.set(cacheKey, schema);
         applyDrilldownSchema(schema);
       } catch {
-        applyDrilldownSchema(EMPTY_SCHEMA);
+        applyDrilldownSchema(EMPTY_SCHEMA, true);
       } finally {
         schemaInFlight.delete(cacheKey);
       }
@@ -2177,6 +2225,8 @@ export function usePanelDrilldown({
     ensureDrilldownSchema,
   };
 }
+
+const HAS_WHERE = /\bwhere\b/i;
 
 const SIGNAL_PAGES = new Set(["logs", "metrics", "traces"]);
 

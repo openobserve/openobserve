@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import i18n from "@/locales";
 
 import AssistantCapabilityCards from "./AssistantCapabilityCards.vue";
+import { CAPABILITY_CARDS, STARTER_PACK_CARD } from "./welcomeContent";
 
 const LOCALES = import.meta.glob<{ aiAssistant: { capabilities: Record<string, Card> } }>(
   "@/locales/languages/*.json",
@@ -50,6 +51,24 @@ describe("AssistantCapabilityCards", () => {
     const descriptions = wrapper.findAll('[data-test="assistant-capability-description"]');
     expect(descriptions).toHaveLength(4);
     for (const node of descriptions) expect(node.classes()).toContain("line-clamp-3");
+  });
+
+  it("marks only the starter packs card as the best place to start, and names it in the select", async () => {
+    const wrapper = mount(AssistantCapabilityCards, {
+      props: { cards: [STARTER_PACK_CARD, ...CAPABILITY_CARDS] },
+      global: { plugins: [i18n] },
+    });
+    const badges = wrapper.findAll('[data-test="assistant-capability-badge"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].text()).toBe("Best place to start");
+    const starter = wrapper.get('[data-test="assistant-capability-starter"]');
+    expect(starter.text()).toContain("Set up starter packs");
+    await starter.trigger("click");
+    expect(wrapper.emitted("select")![0]).toEqual([
+      "Which starter packs fit my data, and what will each one create?",
+      undefined,
+      "starter",
+    ]);
   });
 
   it.each(Object.entries(LOCALES).map(([path, messages]) => [path.split("/").pop(), messages]))(

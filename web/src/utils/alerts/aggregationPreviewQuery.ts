@@ -178,6 +178,10 @@ export const cleanAggregationQuery = (query: string): string => {
   // that happens to spell one of these tokens isn't rewritten too.
   cleaned = replaceOutsideLiterals(cleaned, /\bzo_sql_val\b/g, "zo_sql_num");
   cleaned = replaceOutsideLiterals(cleaned, /\balert_agg_value\b/g, "zo_sql_num");
+  // Multi-alert SQL orders by the quoted identifier "alert_agg_value"; single-quoted values stay as is.
+  cleaned = cleaned.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, (m) =>
+    m === '"alert_agg_value"' || m === '"zo_sql_val"' ? '"zo_sql_num"' : m,
+  );
   // Ensure histogram(...) is aliased as zo_sql_key
   cleaned = cleaned.replace(/\bhistogram\s*\([^)]+\)(?:\s+[aA][sS]\s+\w+)?/g, (match) => {
     if (/\bas\s+zo_sql_key\b/i.test(match)) return match;

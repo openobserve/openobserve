@@ -337,9 +337,15 @@ export const usePanelSearchHandlers = ({
       });
     }
 
-    // set loading to false
     state.loading = false;
     state.isOperationCancelled = false;
+
+    // A stream cut before `[[DONE]]` holds only part of the result, so it must neither read as complete nor be cached.
+    if (response?.partial === true) {
+      state.isPartialData = true;
+      return;
+    }
+
     state.isPartialData = false;
     // save current state to cache
     // this is async task, which will be executed in background(await is not required)

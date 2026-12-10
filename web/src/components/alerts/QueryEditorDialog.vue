@@ -172,14 +172,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             (val) => (val ? restoreVrlEditor() : (sqlEditorMaximized = true))
                           "
                         >
-                          <OTooltip
-                            :delay="400"
-                            :content="
-                              sqlEditorMaximized
-                                ? t('alerts.queryEditor.showVrlEditor')
-                                : t('alerts.queryEditor.hideVrlEditor')
-                            "
-                          />
+                          <template #tooltip>
+                            <OTooltip
+                              :delay="400"
+                              :content="
+                                sqlEditorMaximized
+                                  ? t('alerts.queryEditor.showVrlEditor')
+                                  : t('alerts.queryEditor.hideVrlEditor')
+                              "
+                            />
+                          </template>
                         </OSwitch>
                         <OButton
                           data-test="alert-run-query-btn"

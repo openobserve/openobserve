@@ -250,6 +250,8 @@ export const defaultAlertValue: any = () => {
     // Empty means "route from the identity dimensions"; the payload layer
     // drops the key so alerts that never set a team serialize unchanged.
     oncall_team: "",
+    // Empty means no runbook; the payload layer drops the key.
+    runbook_url: "",
   };
 };
 

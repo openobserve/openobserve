@@ -131,8 +131,7 @@ impl QueryConditionExt for QueryCondition {
         if self.conditions.is_none() {
             return Ok(eval_results);
         }
-        let conditions = self.conditions.as_ref().unwrap();
-        if !conditions.evaluate(row).await {
+        if !realtime_matches(self, row) {
             return Ok(eval_results);
         }
         eval_results.data = Some(vec![row.to_owned()]);
@@ -1065,45 +1064,43 @@ impl ConditionListExt for ConditionList {
     }
 }
 
-#[async_trait]
+/// Evaluated per ingested record, so it never awaits.
 pub trait ConditionExt: Sync + Send + 'static {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool;
+    fn evaluate(&self, row: &Map<String, Value>) -> bool;
 }
 
-#[async_trait]
 impl ConditionExt for ConditionList {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool {
+    fn evaluate(&self, row: &Map<String, Value>) -> bool {
         match self {
             ConditionList::OrNode { or: conditions } => {
                 let mut eval = false;
                 for condition in conditions {
-                    eval = eval || condition.evaluate(row).await
+                    eval = eval || condition.evaluate(row)
                 }
                 eval
             }
             ConditionList::LegacyConditions(conditions) => {
                 let mut eval = true;
                 for condition in conditions {
-                    eval = eval && condition.evaluate(row).await
+                    eval = eval && condition.evaluate(row)
                 }
                 eval
             }
             ConditionList::AndNode { and: conditions } => {
                 let mut eval = true;
                 for condition in conditions {
-                    eval = eval && condition.evaluate(row).await
+                    eval = eval && condition.evaluate(row)
                 }
                 eval
             }
-            ConditionList::NotNode { not: conditions } => !conditions.evaluate(row).await,
-            ConditionList::EndCondition(condition) => condition.evaluate(row).await,
+            ConditionList::NotNode { not: conditions } => !conditions.evaluate(row),
+            ConditionList::EndCondition(condition) => condition.evaluate(row),
         }
     }
 }
 
-#[async_trait]
 impl ConditionExt for Condition {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool {
+    fn evaluate(&self, row: &Map<String, Value>) -> bool {
         // this is a special case introduced for draft workflows
         // ideal in other places FE does not allow empty cols,
         // but on BE we do not have specific restrictions, so when col is empty
@@ -1210,12 +1207,11 @@ impl ConditionExt for Condition {
 }
 
 // Trait implementations for AlertConditionParams to support both v1 and v2
-#[async_trait]
 impl ConditionExt for AlertConditionParams {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool {
+    fn evaluate(&self, row: &Map<String, Value>) -> bool {
         match self {
-            AlertConditionParams::V1(conditions) => conditions.evaluate(row).await,
-            AlertConditionParams::V2(conditions) => conditions.evaluate(row).await,
+            AlertConditionParams::V1(conditions) => conditions.evaluate(row),
+            AlertConditionParams::V2(conditions) => conditions.evaluate(row),
         }
     }
 }
@@ -1247,14 +1243,14 @@ impl ConditionListExt for AlertConditionParams {
 // Trait and implementation for ConditionGroup (V2 format)
 #[async_trait]
 pub trait ConditionGroupExt: Sync + Send + 'static {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool;
+    fn evaluate(&self, row: &Map<String, Value>) -> bool;
     async fn to_sql(&self, schema: &Schema) -> Result<String, anyhow::Error>;
 }
 
 #[async_trait]
 impl ConditionGroupExt for config::meta::alerts::ConditionGroup {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool {
-        evaluate_condition_items(&self.conditions, row).await
+    fn evaluate(&self, row: &Map<String, Value>) -> bool {
+        evaluate_condition_items(&self.conditions, row)
     }
 
     async fn to_sql(&self, schema: &Schema) -> Result<String, anyhow::Error> {
@@ -1296,26 +1292,49 @@ impl ConditionGroupExt for config::meta::alerts::ConditionGroup {
 // Trait implementation for ConditionItem
 #[async_trait]
 impl ConditionGroupExt for config::meta::alerts::ConditionItem {
-    async fn evaluate(&self, row: &Map<String, Value>) -> bool {
+    fn evaluate(&self, row: &Map<String, Value>) -> bool {
         match self {
-            config::meta::alerts::ConditionItem::Condition(v) => {
-                evaluate_condition(
-                    row,
-                    &v.column,
-                    &v.operator,
-                    &v.value,
-                    v.in_memory_case_insensitive(),
-                )
-                .await
-            }
+            config::meta::alerts::ConditionItem::Condition(v) => evaluate_condition(
+                row,
+                &v.column,
+                &v.operator,
+                &v.value,
+                v.in_memory_case_insensitive(),
+            ),
             config::meta::alerts::ConditionItem::Group { conditions, .. } => {
-                evaluate_condition_items(conditions, row).await
+                evaluate_condition_items(conditions, row)
             }
         }
     }
 
     async fn to_sql(&self, schema: &Schema) -> Result<String, anyhow::Error> {
         condition_item_to_sql(self, schema).await
+    }
+}
+
+fn list_columns(list: &ConditionList, columns: &mut Vec<String>) {
+    match list {
+        ConditionList::OrNode { or: lists } | ConditionList::AndNode { and: lists } => {
+            for list in lists {
+                list_columns(list, columns);
+            }
+        }
+        ConditionList::NotNode { not } => list_columns(not, columns),
+        ConditionList::LegacyConditions(conditions) => {
+            columns.extend(conditions.iter().map(|c| c.column.clone()));
+        }
+        ConditionList::EndCondition(condition) => columns.push(condition.column.clone()),
+    }
+}
+
+fn item_columns(items: &[config::meta::alerts::ConditionItem], columns: &mut Vec<String>) {
+    for item in items {
+        match item {
+            config::meta::alerts::ConditionItem::Condition(v) => columns.push(v.column.clone()),
+            config::meta::alerts::ConditionItem::Group { conditions, .. } => {
+                item_columns(conditions, columns);
+            }
+        }
     }
 }
 
@@ -1332,7 +1351,7 @@ impl ConditionGroupExt for config::meta::alerts::ConditionItem {
 /// - result = eval(A)
 /// - result = result AND eval(B)  // Apply A's operator
 /// - result = result OR eval(C)   // Apply B's operator
-async fn evaluate_condition_items(
+fn evaluate_condition_items(
     items: &[config::meta::alerts::ConditionItem],
     row: &Map<String, Value>,
 ) -> bool {
@@ -1348,7 +1367,7 @@ async fn evaluate_condition_items(
     let mut operators = Vec::new();
 
     for (i, item) in items.iter().enumerate() {
-        results.push(item.evaluate(row).await);
+        results.push(item.evaluate(row));
         if i > 0 {
             operators.push(item.logical_operator());
         }
@@ -1419,7 +1438,7 @@ fn resolve_column<'a>(row: &'a Map<String, Value>, column: &str) -> Option<&'a V
 }
 
 /// Evaluates a single condition against a record
-async fn evaluate_condition(
+fn evaluate_condition(
     row: &Map<String, Value>,
     column: &str,
     operator: &Operator,
@@ -1570,6 +1589,40 @@ async fn condition_item_to_sql(
             nested_group.to_sql(schema).await
         }
     }
+}
+
+/// Whether one record matches a realtime alert's conditions; no conditions never match. [pure]
+pub fn realtime_matches(query_condition: &QueryCondition, row: &Map<String, Value>) -> bool {
+    query_condition
+        .conditions
+        .as_ref()
+        .is_some_and(|conditions| conditions.evaluate(row))
+}
+
+/// The columns a realtime alert's conditions read, so a record view holds only those. [pure]
+pub fn realtime_condition_columns(query_condition: &QueryCondition) -> Vec<String> {
+    let mut columns = Vec::new();
+    match &query_condition.conditions {
+        Some(AlertConditionParams::V1(list)) => list_columns(list, &mut columns),
+        Some(AlertConditionParams::V2(group)) => item_columns(&group.conditions, &mut columns),
+        None => {}
+    }
+    columns.sort_unstable();
+    columns.dedup();
+    columns
+}
+
+/// The keys `resolve_column` tries for `column` on a flat record, in its order. [pure]
+pub fn flat_record_keys(column: &str) -> Vec<String> {
+    let segments: Vec<&str> = column.split(['.', '_']).filter(|s| !s.is_empty()).collect();
+    let mut keys = vec![column.to_string()];
+    if segments.len() >= 2 {
+        let joined = segments.join("_");
+        if joined != column {
+            keys.push(joined);
+        }
+    }
+    keys
 }
 
 pub async fn build_sql(
@@ -2525,9 +2578,7 @@ mod tests {
             "kubernetes_host": "test2",
             "log": "request id : camelcase"
         });
-        let result = condition_group
-            .evaluate(test_data_fail.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data_fail.as_object().unwrap());
         assert!(
             !result,
             "Should NOT pass: kubernetes_docker_id doesn't match, and kubernetes_container_image doesn't match"
@@ -2539,9 +2590,7 @@ mod tests {
             "kubernetes_container_image": "anything",
             "kubernetes_host": "anything"
         });
-        let result = condition_group
-            .evaluate(test_data_pass1.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data_pass1.as_object().unwrap());
         assert!(
             result,
             "Should pass: first condition matches (kubernetes_docker_id = 'test')"
@@ -2553,9 +2602,7 @@ mod tests {
             "kubernetes_container_image": "test",
             "kubernetes_host": "test2"
         });
-        let result = condition_group
-            .evaluate(test_data_pass2.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data_pass2.as_object().unwrap());
         assert!(
             result,
             "Should pass: nested group matches (kubernetes_container_image = 'test' AND kubernetes_host = 'test2')"
@@ -2567,9 +2614,7 @@ mod tests {
             "kubernetes_container_image": "test",
             "kubernetes_host": "wrong_host"
         });
-        let result = condition_group
-            .evaluate(test_data_fail2.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data_fail2.as_object().unwrap());
         assert!(
             !result,
             "Should NOT pass: only kubernetes_container_image matches, but kubernetes_host doesn't"
@@ -2630,9 +2675,7 @@ mod tests {
             "kubernetes_host": "test2"
         });
 
-        let result = condition_group
-            .evaluate(test_data.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data.as_object().unwrap());
 
         // Evaluation: kubernetes_docker_id = 'test' OR (kubernetes_container_image = 'test' AND
         // kubernetes_host = 'test2') = FALSE OR (FALSE AND TRUE)
@@ -2749,9 +2792,7 @@ mod tests {
             "kubernetes_host": "test2"
         });
 
-        let result = condition_group
-            .evaluate(test_data_fail.as_object().unwrap())
-            .await;
+        let result = condition_group.evaluate(test_data_fail.as_object().unwrap());
 
         // With the fix:
         // - Between Item0 and Group: use Group's operator = OR
@@ -2782,9 +2823,7 @@ mod tests {
             "kubernetes_host": "wrong"
         });
 
-        let result2 = condition_group
-            .evaluate(test_data_docker_id_matches.as_object().unwrap())
-            .await;
+        let result2 = condition_group.evaluate(test_data_docker_id_matches.as_object().unwrap());
 
         println!("\nTest with docker_id matching:");
         println!("Test data: {:?}", test_data_docker_id_matches);
@@ -2877,7 +2916,7 @@ mod tests {
         // = TRUE OR FALSE = TRUE ✓
         let test1 = json!({"A": "match", "B": "no", "C": "no", "D": "no", "E": "no", "F": "no"});
         assert!(
-            condition_group.evaluate(test1.as_object().unwrap()).await,
+            condition_group.evaluate(test1.as_object().unwrap()),
             "Should PASS: A matches, and there's OR before the group"
         );
 
@@ -2891,7 +2930,7 @@ mod tests {
         let test2 =
             json!({"A": "no", "B": "no", "C": "no", "D": "match", "E": "match", "F": "match"});
         assert!(
-            condition_group.evaluate(test2.as_object().unwrap()).await,
+            condition_group.evaluate(test2.as_object().unwrap()),
             "Should PASS: Inner nested group (D AND E) matches, plus F matches"
         );
 
@@ -2905,7 +2944,7 @@ mod tests {
         let test3 =
             json!({"A": "no", "B": "match", "C": "match", "D": "no", "E": "no", "F": "match"});
         assert!(
-            condition_group.evaluate(test3.as_object().unwrap()).await,
+            condition_group.evaluate(test3.as_object().unwrap()),
             "Should PASS: B AND C match, plus F matches"
         );
 
@@ -2918,7 +2957,7 @@ mod tests {
         // = FALSE OR FALSE = FALSE ✓
         let test4 = json!({"A": "no", "B": "no", "C": "no", "D": "no", "E": "no", "F": "match"});
         assert!(
-            !condition_group.evaluate(test4.as_object().unwrap()).await,
+            !condition_group.evaluate(test4.as_object().unwrap()),
             "Should FAIL: Only F matches, but the OR part fails"
         );
 
@@ -2936,13 +2975,13 @@ mod tests {
         let null_val = json!({"err": null});
         let present = json!({"err": "boom"});
 
-        assert!(is_null.evaluate(missing.as_object().unwrap()).await);
-        assert!(is_null.evaluate(null_val.as_object().unwrap()).await);
-        assert!(!is_null.evaluate(present.as_object().unwrap()).await);
+        assert!(is_null.evaluate(missing.as_object().unwrap()));
+        assert!(is_null.evaluate(null_val.as_object().unwrap()));
+        assert!(!is_null.evaluate(present.as_object().unwrap()));
 
-        assert!(!is_not_null.evaluate(missing.as_object().unwrap()).await);
-        assert!(!is_not_null.evaluate(null_val.as_object().unwrap()).await);
-        assert!(is_not_null.evaluate(present.as_object().unwrap()).await);
+        assert!(!is_not_null.evaluate(missing.as_object().unwrap()));
+        assert!(!is_not_null.evaluate(null_val.as_object().unwrap()));
+        assert!(is_not_null.evaluate(present.as_object().unwrap()));
     }
 
     #[tokio::test]
@@ -2958,17 +2997,17 @@ mod tests {
         let present = json!({"input": "hello"});
         let number = json!({"input": 0});
 
-        assert!(is_empty.evaluate(missing.as_object().unwrap()).await);
-        assert!(is_empty.evaluate(null_val.as_object().unwrap()).await);
-        assert!(is_empty.evaluate(empty_str.as_object().unwrap()).await);
-        assert!(!is_empty.evaluate(present.as_object().unwrap()).await);
-        assert!(!is_empty.evaluate(number.as_object().unwrap()).await);
+        assert!(is_empty.evaluate(missing.as_object().unwrap()));
+        assert!(is_empty.evaluate(null_val.as_object().unwrap()));
+        assert!(is_empty.evaluate(empty_str.as_object().unwrap()));
+        assert!(!is_empty.evaluate(present.as_object().unwrap()));
+        assert!(!is_empty.evaluate(number.as_object().unwrap()));
 
-        assert!(!is_not_empty.evaluate(missing.as_object().unwrap()).await);
-        assert!(!is_not_empty.evaluate(null_val.as_object().unwrap()).await);
-        assert!(!is_not_empty.evaluate(empty_str.as_object().unwrap()).await);
-        assert!(is_not_empty.evaluate(present.as_object().unwrap()).await);
-        assert!(is_not_empty.evaluate(number.as_object().unwrap()).await);
+        assert!(!is_not_empty.evaluate(missing.as_object().unwrap()));
+        assert!(!is_not_empty.evaluate(null_val.as_object().unwrap()));
+        assert!(!is_not_empty.evaluate(empty_str.as_object().unwrap()));
+        assert!(is_not_empty.evaluate(present.as_object().unwrap()));
+        assert!(is_not_empty.evaluate(number.as_object().unwrap()));
     }
 
     #[tokio::test]
@@ -2994,9 +3033,9 @@ mod tests {
             "((\"input\" IS NULL OR \"input\" = ''))"
         );
         let empty_str = json!({"input": ""});
-        assert!(group.evaluate(empty_str.as_object().unwrap()).await);
+        assert!(group.evaluate(empty_str.as_object().unwrap()));
         let present = json!({"input": "x"});
-        assert!(!group.evaluate(present.as_object().unwrap()).await);
+        assert!(!group.evaluate(present.as_object().unwrap()));
     }
 
     #[tokio::test]
@@ -3019,9 +3058,9 @@ mod tests {
 
         assert_eq!(group.to_sql(&schema).await.unwrap(), "(\"err\" IS NULL)");
         let empty = json!({});
-        assert!(group.evaluate(empty.as_object().unwrap()).await);
+        assert!(group.evaluate(empty.as_object().unwrap()));
         let present = json!({"err": "x"});
-        assert!(!group.evaluate(present.as_object().unwrap()).await);
+        assert!(!group.evaluate(present.as_object().unwrap()));
     }
 
     // ── build_expr sync unit tests ───────────────────────────────────────────
@@ -3575,26 +3614,20 @@ mod tests {
             _ => unreachable!(),
         };
 
-        assert!(
-            evaluate_condition(
-                &row,
-                "meta_alert_count",
-                &Operator::EqualTo,
-                &Value::from(50),
-                false
-            )
-            .await
-        );
-        assert!(
-            !evaluate_condition(
-                &row,
-                "meta_alert_count",
-                &Operator::EqualTo,
-                &Value::from(51),
-                false
-            )
-            .await
-        );
+        assert!(evaluate_condition(
+            &row,
+            "meta_alert_count",
+            &Operator::EqualTo,
+            &Value::from(50),
+            false
+        ));
+        assert!(!evaluate_condition(
+            &row,
+            "meta_alert_count",
+            &Operator::EqualTo,
+            &Value::from(51),
+            false
+        ));
     }
 
     // The branch builder saves thresholds as strings ("500"), so a numeric field must
@@ -3613,8 +3646,7 @@ mod tests {
                 &Operator::GreaterThan,
                 &Value::from("500"),
                 false
-            )
-            .await,
+            ),
             "700 > \"500\" must hold numerically"
         );
         assert!(
@@ -3624,8 +3656,7 @@ mod tests {
                 &Operator::GreaterThan,
                 &Value::from("900"),
                 false
-            )
-            .await,
+            ),
             "700 > \"900\" must be false"
         );
     }
@@ -3637,19 +3668,20 @@ mod tests {
             _ => unreachable!(),
         };
 
-        assert!(
-            evaluate_condition(
-                &row,
-                "meta_alert_name",
-                &Operator::IsNotNull,
-                &Value::Null,
-                false
-            )
-            .await
-        );
-        assert!(
-            evaluate_condition(&row, "meta_absent", &Operator::IsNull, &Value::Null, false).await
-        );
+        assert!(evaluate_condition(
+            &row,
+            "meta_alert_name",
+            &Operator::IsNotNull,
+            &Value::Null,
+            false
+        ));
+        assert!(evaluate_condition(
+            &row,
+            "meta_absent",
+            &Operator::IsNull,
+            &Value::Null,
+            false
+        ));
     }
 
     #[tokio::test]
@@ -3787,9 +3819,9 @@ mod tests {
         ];
         for (op, value, sensitive) in lower_matches {
             let legacy = make_legacy_ic_cond("level", op, value.clone());
-            assert_eq!(legacy.evaluate(row).await, sensitive, "V1 legacy {op:?}");
+            assert_eq!(legacy.evaluate(row), sensitive, "V1 legacy {op:?}");
             assert_eq!(
-                make_ci_cond("level", op, value.clone()).evaluate(row).await,
+                make_ci_cond("level", op, value.clone()).evaluate(row),
                 !sensitive,
                 "V1 case_insensitive {op:?}"
             );
@@ -3802,7 +3834,7 @@ mod tests {
                     "conditions": {"filterType": "group", "logicalOperator": "AND", "conditions": [leaf]}
                 }))
                 .unwrap();
-                assert_eq!(v2.evaluate(row).await, expected, "V2 {flag} {op:?}");
+                assert_eq!(v2.evaluate(row), expected, "V2 {flag} {op:?}");
             }
         }
     }
@@ -3863,10 +3895,10 @@ mod tests {
         );
         let row = json!({"level": "error"});
         // Main: the V1 in-memory evaluator ignores ignore_case, the V2 one honours it.
-        assert!(!v1.evaluate(row.as_object().unwrap()).await);
-        assert!(v2.evaluate(row.as_object().unwrap()).await);
+        assert!(!v1.evaluate(row.as_object().unwrap()));
+        assert!(v2.evaluate(row.as_object().unwrap()));
         let row = json!({"level": "debug"});
-        assert!(!v2.evaluate(row.as_object().unwrap()).await);
+        assert!(!v2.evaluate(row.as_object().unwrap()));
     }
 
     #[tokio::test]
@@ -3890,10 +3922,7 @@ mod tests {
             v2.to_sql(&schema).await.unwrap(),
             r#"(str_match_ignore_case("level", 'Err'))"#
         );
-        assert!(
-            v2.evaluate(json!({"level": "ERROR"}).as_object().unwrap())
-                .await
-        );
+        assert!(v2.evaluate(json!({"level": "ERROR"}).as_object().unwrap()));
     }
 
     #[test]
@@ -4209,7 +4238,7 @@ mod tests {
                     if let Some(text) = text {
                         row.insert("c".to_string(), json!(text));
                     }
-                    if evaluate_condition(&row, "c", &op, &json!(pattern), ic).await {
+                    if evaluate_condition(&row, "c", &op, &json!(pattern), ic) {
                         expected.push(text.map(str::to_string));
                     }
                 }
@@ -4225,7 +4254,7 @@ mod tests {
         let row = json!({"level": "Error", "code": 503, "ok": false, "path": "/api/v1/users"});
         let row = row.as_object().unwrap();
         let eval = |column: &'static str, op: Operator, value: Value, ic: bool| async move {
-            evaluate_condition(row, column, &op, &value, ic).await
+            evaluate_condition(row, column, &op, &value, ic)
         };
         assert!(eval("level", Operator::In, json!(["Error", "warn"]), false).await);
         assert!(!eval("level", Operator::In, json!(["error"]), false).await);
@@ -4255,11 +4284,11 @@ mod tests {
             Operator::ReNotMatch,
         ] {
             assert!(
-                !evaluate_condition(row, "absent", &op, &json!(["a"]), false).await,
+                !evaluate_condition(row, "absent", &op, &json!(["a"]), false),
                 "{op:?}"
             );
             assert!(
-                !evaluate_condition(row, "absent", &op, &json!("a"), false).await,
+                !evaluate_condition(row, "absent", &op, &json!("a"), false),
                 "{op:?}"
             );
         }
@@ -4272,19 +4301,19 @@ mod tests {
         let row = json!({"level": "ERROR"});
         let row = row.as_object().unwrap();
         let cond = make_cond("level", Operator::EqualTo, json!("error"));
-        assert!(!cond.evaluate(row).await);
+        assert!(!cond.evaluate(row));
         let cond = make_legacy_ic_cond("level", Operator::EqualTo, json!("error"));
-        assert!(!cond.evaluate(row).await);
+        assert!(!cond.evaluate(row));
         let cond = make_legacy_ic_cond("level", Operator::StartsWith, json!("err"));
-        assert!(!cond.evaluate(row).await);
+        assert!(!cond.evaluate(row));
         let cond = make_ci_cond("level", Operator::EqualTo, json!("error"));
-        assert!(cond.evaluate(row).await);
+        assert!(cond.evaluate(row));
         let cond = make_ci_cond("level", Operator::Contains, json!("RR"));
-        assert!(cond.evaluate(row).await);
+        assert!(cond.evaluate(row));
         let cond = make_cond("level", Operator::In, json!(["WARN", "ERROR"]));
-        assert!(cond.evaluate(row).await);
+        assert!(cond.evaluate(row));
         let cond = make_ci_cond("level", Operator::ReMatch, json!("^err"));
-        assert!(cond.evaluate(row).await);
+        assert!(cond.evaluate(row));
     }
 
     #[tokio::test]
@@ -4326,10 +4355,10 @@ mod tests {
             r#"("level" NOT LIKE '%debug%' OR "code" != 200)"#
         );
         let row = json!({"level": "warning", "code": 503});
-        assert!(v1.evaluate(row.as_object().unwrap()).await);
-        assert!(v2.evaluate(row.as_object().unwrap()).await);
+        assert!(v1.evaluate(row.as_object().unwrap()));
+        assert!(v2.evaluate(row.as_object().unwrap()));
         let row = json!({"level": "debug", "code": 200});
-        assert!(!v1.evaluate(row.as_object().unwrap()).await);
-        assert!(!v2.evaluate(row.as_object().unwrap()).await);
+        assert!(!v1.evaluate(row.as_object().unwrap()));
+        assert!(!v2.evaluate(row.as_object().unwrap()));
     }
 }

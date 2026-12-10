@@ -52,6 +52,7 @@ use openobserve_core::alerts::{
     alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
     scheduler::{LastRun, last_run},
 };
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -920,10 +921,11 @@ async fn search_at(
         ..Default::default()
     };
     let trace_id = ider::generate();
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        search_service::search(&trace_id, org_id, StreamType::Logs, None, &request),
+        search_service::search(input),
     )
     .await
 }
@@ -1375,7 +1377,7 @@ mod tests {
     #[test]
     fn digests_stay_gated_while_search_is_blocked() {
         // OTLP ingest accepts customer writes here, so it must never join the allowlist
-        assert!(!search_service::is_operational_stream(DIGEST_STREAM));
+        assert!(!search_service::gate::is_operational_stream(DIGEST_STREAM));
     }
 
     fn schema(columns: &[&str]) -> Schema {
@@ -1847,8 +1849,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let outside =
-            search_service::search("p5b-probe", "ops", StreamType::Logs, None, &request).await;
+        let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
+        let outside = search_service::search(input).await;
         assert!(
             matches!(
                 outside,
@@ -1913,7 +1915,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str| serde_json::json!({"kind": "finding", "alert_id": id});
@@ -1954,7 +1956,7 @@ mod tests {
             };
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (folder, alert),
+                (folder, std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str, rule: &str| serde_json::json!({"kind": "finding", "rule_id": rule, "alert_id": id});
@@ -2024,7 +2026,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});
@@ -2081,7 +2083,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});

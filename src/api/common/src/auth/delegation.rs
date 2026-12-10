@@ -100,7 +100,21 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "rca_runs",
     "tags",
 ];
+/// Router literals that axum hands to their own routes instead of the `{pipeline_id}` slot.
+const PIPELINE_ID_LITERALS: &[&str] = &["backfill", "bulk", "history", "streams"];
+/// Router literals that axum hands to their own routes instead of the synthetic `{id}` slot.
+const SYNTHETIC_ID_LITERALS: &[&str] = &[
+    "agent",
+    "agent-setup",
+    "agent-tokens",
+    "environments",
+    "jobs",
+    "locations",
+    "variables",
+];
 const ALERT_ID: Seg = Id(ALERT_ID_LITERALS);
+const PIPELINE_ID: Seg = Id(PIPELINE_ID_LITERALS);
+const SYNTHETIC_ID: Seg = Id(SYNTHETIC_ID_LITERALS);
 const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const GET_POST: &[&str] = &["GET", "POST"];
@@ -211,20 +225,114 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
 #[rustfmt::skip]
 const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
+    v1(&[Param, Lit("_search")], POST),
     v1(&[Param, Lit("_search_stream")], POST),
     v1(&[Param, Lit("_search_multi_stream")], POST),
-    v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
+    v1(&[Param, Lit("query_functions")], GET),
     v1(&[Param, Lit("streams")], GET),
     v1(&[Param, Lit("streams"), Param, Lit("schema")], GET),
     v1(&[Param, Stream, Lit("_values")], GET),
     v1(&[Param, Stream, Lit("_around")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("latest")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("session")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("session"), Lit("details")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("user")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("time_range")], GET),
+    v1(&[Param, Stream, Lit("traces"), Param, Lit("details")], GET),
+    v1(&[Param, Stream, Lit("traces"), Param, Lit("dag")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("meta")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("tag_values")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("series")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("merge")], GET),
     v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query")], GET_POST),
     v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query_range")], GET_POST),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query_exemplars")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("format_query")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("metadata")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("series")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("labels")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("label"), Param, Lit("values")], GET),
     v2(&[Param, Lit("alerts")], GET),
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("acks")], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("composite-references")], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("composite-timeline")], GET),
+    // `history` is an ALERT_ID literal, so its routes are named here.
+    v2(&[Param, Lit("alerts"), Lit("history")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("alerts"), Lit("history"), Lit("summary")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("rca"), Lit("runs")], GET),
+    v1(&[Param, Lit("alerts"), Lit("deduplication"), Lit("semantic-groups")], GET),
+    v2(&[Param, Lit("downtimes")], GET),
+    v2(&[Param, Lit("downtimes"), Param], GET),
+    v1(&[Param, Lit("dashboards")], GET),
+    v1(&[Param, Lit("dashboards"), Param], GET),
+    v1(&[Param, Lit("dashboards"), Param, Lit("annotations")], GET),
+    v1(&[Param, Lit("slos")], GET),
+    v1(&[Param, Lit("slos"), Param], GET),
+    v1(&[Param, Lit("slos"), Param, Lit("groups")], GET),
+    v1(&[Param, Lit("synthetics")], GET),
+    v1(&[Param, Lit("synthetics"), SYNTHETIC_ID, Lit("runs")], GET),
+    v1(&[Param, Lit("synthetics"), SYNTHETIC_ID, Lit("runs"), Param], GET),
+    v1(&[Param, Lit("pipelines")], GET),
+    v1(&[Param, Lit("pipelines"), PIPELINE_ID], GET),
+    v1(&[Param, Lit("pipelines"), Lit("history")], GET),
+    v1(&[Param, Lit("pipelines"), Lit("streams")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("activity")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("blocking")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("databases")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("deadlocks")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("instance_metrics")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("instances")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("queries")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("endpoints")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("history")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("insights")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("samples")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("server_queries")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("server_samples")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("table_health")], GET),
+    v1(&[Param, Lit("service_streams"), Lit("_analytics")], GET),
+    v1(&[Param, Lit("service_versions")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("deploys")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("verdicts")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("_services")], GET),
     v1(&[Param, Lit("mcp")], GET_POST),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("service_streams")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("service_streams"), Lit("config"), Lit("identity")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("traces"), Lit("service_graph"), Lit("topology"), Lit("current")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("anomaly_detection")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("anomaly_detection"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("collectors")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("collectors"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("fleets")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("fleets"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("rollouts")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("rollouts"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("summary")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("pipelines")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("audit")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoobserve"), Lit("marks")], GET),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("plan")], POST),
     #[cfg(feature = "enterprise")]

@@ -13,14 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import TelemetryCorrelationDashboard from "./TelemetryCorrelationDashboard.vue";
 import CorrelationEventHeader from "./CorrelationEventHeader.vue";
 import store from "@/test/unit/helpers/store";
-import { useMetricsCorrelationDashboard } from "@/composables/useMetricsCorrelationDashboard";
+import {
+  metricWhereConditions,
+  useMetricsCorrelationDashboard,
+} from "@/composables/useMetricsCorrelationDashboard";
 import { nextTick } from "vue";
+import { groupMetricsByCategory } from "@/utils/metrics/metricGrouping";
 
 const mockFetchQueryDataWithHttpStream = vi.fn();
 const mockCancelStreamQueryBasedOnRequestId = vi.fn();
@@ -30,6 +34,21 @@ vi.mock("@/composables/useStreamingSearch", () => ({
     fetchQueryDataWithHttpStream: mockFetchQueryDataWithHttpStream,
     cancelStreamQueryBasedOnRequestId: mockCancelStreamQueryBasedOnRequestId,
   }),
+}));
+
+const mockResolveTraceLocationsBulk = vi.fn();
+const mockCancelTraceLocator = vi.fn();
+const mockGetStreams = vi.fn();
+
+vi.mock("@/composables/rum/useCorrelatedTracesStream", () => ({
+  default: () => ({
+    resolveTraceLocationsBulk: mockResolveTraceLocationsBulk,
+    cancel: mockCancelTraceLocator,
+  }),
+}));
+
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStreams: mockGetStreams }),
 }));
 
 // Mock composables
@@ -49,7 +68,11 @@ vi.mock("@/composables/useTraces", () => ({
 vi.mock("@/composables/useMetricsCorrelationDashboard", () => ({
   metricWhereConditions: vi.fn(() => ""),
   useMetricsCorrelationDashboard: vi.fn(() => ({
-    generateDashboard: vi.fn(() => ({ title: "Test Dashboard", panels: [] })),
+    generateDashboard: vi.fn(() => ({
+      title: "Test Dashboard",
+      panels: [],
+      tabs: [{ panels: [{ id: "panel" }] }],
+    })),
     generateLogsDashboard: vi.fn(() => ({ title: "Logs Dashboard", panels: [] })),
   })),
 }));
@@ -96,16 +119,6 @@ vi.mock("@/services/stream", async (importOriginal) => {
   });
 });
 
-vi.mock("@/services/search", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), {
-    default: {
-      search: vi.fn(() => Promise.resolve({ data: { hits: [], total: 0, took: 0 } })),
-      get_traces: vi.fn(() => Promise.resolve({ data: { hits: [], total: 0 } })),
-    },
-  });
-});
-
 vi.mock("@/utils/zincutils", async (importOriginal) => {
   const actual = (await importOriginal()) as any;
   return {
@@ -130,6 +143,14 @@ vi.mock("@/plugins/traces/components/TracesSearchResultList.vue", () => ({
   },
 }));
 
+vi.mock("./CorrelationAlertChart.vue", () => ({
+  default: {
+    name: "CorrelationAlertChart",
+    emits: ["empty"],
+    template: "<div data-test='alert-chart'></div>",
+  },
+}));
+
 vi.mock("@/views/Dashboards/RenderDashboardCharts.vue", () => ({
   default: {
     name: "RenderDashboardCharts",
@@ -143,6 +164,10 @@ const mockTranslations = {
   "correlation.allNoDataTitle": "No metric has data in this scope",
   "correlation.allNoDataScope": "{scope}, {window}",
   "correlation.allNoDataAction": "Show metrics without data",
+  "correlation.alertQueryFailed": "Couldn't load {stream}",
+  "correlation.alertQueryFailedMore": "Couldn't load {stream} and {count} more",
+  "correlation.alertQueryFailedIn": "The query of {alerts} in the {group} tab failed: {error}",
+  "metrics.groups.memory": "Memory",
   "correlation.correlatedStreamsFor": "Correlated Streams - {service}",
   "correlation.noMetricStreamsFor": "No metric streams found for this {kind}",
   "correlation.filters": "Filters",
@@ -299,6 +324,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       startTime: SOURCE_TS - FIVE_MIN_US,
       endTime: SOURCE_TS + FIVE_MIN_US,
     },
+    servedTimeRange: { startTime: SOURCE_TS - FIVE_MIN_US, endTime: SOURCE_TS + FIVE_MIN_US },
     mode: "embedded-tabs" as const,
     externalActiveTab: "logs",
   };
@@ -494,6 +520,26 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.text()).toMatch(new RegExp(`(^|\\D)${footer}`));
     },
   );
+
+  it.each([
+    { alert: "k8s_node_cpu_time", tab: "nodes" },
+    { alert: "k8s_pod_cpu_time", tab: "pods" },
+    { alert: undefined, tab: "pods" },
+  ])("opens on the $tab tab when the alert watches $alert", async ({ alert, tab }) => {
+    const alertRef = { id: "a1", name: "CPU high", query_type: "promql" };
+    wrapper = createWrapper({
+      externalActiveTab: "metrics",
+      matchedSetId: "k8s",
+      metricStreams: ["k8s_pod_cpu_time", "k8s_node_cpu_time"].map((stream_name) => ({
+        stream_name,
+        stream_type: "metrics",
+        filters: {},
+        ...(stream_name === alert ? { alerts: [alertRef] } : {}),
+      })),
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeOuterTab).toBe(tab);
+  });
 
   describe("unstableDimensionKeys computed", () => {
     it("should contain keys from additionalDimensions", () => {
@@ -832,7 +878,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
 
     it("should return empty array when traceStreams is empty", async () => {
       wrapper = createWrapper({ traceStreams: [] });
-      const result = await wrapper.vm.fetchTracesByDimensions();
+      const result = await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
       expect(result).toEqual([]);
     });
 
@@ -847,7 +893,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       // The metric existence probes share the endpoint; only the traces read counts here.
       const traceCalls = mockFetchQueryDataWithHttpStream.mock.calls.filter(
@@ -876,7 +922,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       // Identifiers and values are escaped via buildSqlCondition (F2/F38)
@@ -900,7 +946,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       expect(callArg.queryReq.filter).toContain(
@@ -924,7 +970,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       expect(callArg.queryReq.filter).toBe("\"service\" = 'a'' OR 1=1 --'");
@@ -941,7 +987,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
       });
 
-      const result = await wrapper.vm.fetchTracesByDimensions();
+      const result = await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       expect(Array.isArray(result)).toBe(true);
       expect(result).toHaveLength(1);
@@ -961,9 +1007,9 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       });
 
       // First call — sets currentTracesStreamTraceId
-      wrapper.vm.fetchTracesByDimensions();
+      wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
       // Second call — should cancel first before starting
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledOnce();
     });
@@ -1155,6 +1201,299 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       wrapper.vm.openTraceInNewWindow("t1");
       expect(open).not.toHaveBeenCalled();
       open.mockRestore();
+    });
+  });
+
+  describe("loadCorrelatedTraces by the record's trace id", () => {
+    const TRACE_ID = "01a250bd061b79628139f3e77b253d38";
+    const WITH_ID = { body: `query done [trace_id ${TRACE_ID}]` };
+    const UUID_ID = "550e8400-e29b-41d4-a716-446655440000";
+    const SPAN = { span_id: "s1", trace_id: TRACE_ID, start_time: 1e18 };
+    // A time-sorted latest_stream stops at the newest partition holding the trace (LATER);
+    // a duration-sorted one summarises the whole window (WHOLE) for a trace in two partitions.
+    const LATER = { trace_id: "any", start_time: 1e18, end_time: 1e18 + 1e9 };
+    const WHOLE = { trace_id: "any", start_time: 1e18 - 6e10, end_time: 1e18 + 1e9 };
+
+    // `holds` lists the streams whose latest_stream and span reads find the trace.
+    const serveStreams = (
+      holds: string[],
+      {
+        spansFail = false,
+        boundsPartial = false,
+        boundsCut = false,
+        twoPartitions = false,
+        spansPartial = undefined as "empty" | "with rows" | undefined,
+      } = {},
+    ) =>
+      mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) => {
+        const req = payload.queryReq;
+        const partial = {
+          type: "search_response_metadata",
+          content: { results: { hits: [], is_partial: true } },
+        };
+        if (payload.type === "traces" && req.filter?.startsWith("trace_id=")) {
+          if (boundsPartial) handlers.data(payload, partial);
+          if (holds.includes(req.stream_name)) {
+            const hit = twoPartitions && req.sort_by === "duration" ? WHOLE : LATER;
+            handlers.data(payload, { content: { results: { hits: [hit] } } });
+          }
+          if (boundsCut) return handlers.complete(payload, { type: "end", partial: true });
+        } else if (payload.type === "search" && payload.pageType === "traces") {
+          if (spansFail) return handlers.error(payload, new Error("span read failed"));
+          if (spansPartial) handlers.data(payload, partial);
+          const stream = /FROM "([^"]+)"/.exec(req.query.sql)?.[1] ?? "";
+          if (holds.includes(stream) && spansPartial !== "empty") {
+            handlers.data(payload, {
+              type: "search_response_hits",
+              content: { results: { hits: [SPAN] } },
+            });
+          }
+        }
+        handlers.complete();
+      });
+
+    const locate = (stream: string | null, failed = false) =>
+      mockResolveTraceLocationsBulk.mockImplementation(
+        async (ids: string[], _s: number, _e: number, outcome: any) => {
+          if (outcome) outcome.failed = failed;
+          return stream ? { [ids[0]]: { stream } } : {};
+        },
+      );
+
+    const streamingCalls = (type: string) =>
+      mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0])
+        .filter((p: any) => p.type === type && (type === "traces" || p.pageType === "traces"));
+
+    beforeEach(() => {
+      mockFetchQueryDataWithHttpStream.mockReset();
+      mockResolveTraceLocationsBulk.mockReset();
+      mockGetStreams.mockReset();
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "otel" }] });
+    });
+
+    it.each([
+      {
+        name: "no correlated stream: reads the trace from the stream the locator finds",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "the correlated stream holds the id: it is read first, without the locator",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: ["traces", "otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "traces", error: false, locator: false },
+      },
+      {
+        name: "the correlated stream misses: a fresh search finds the trace in another stream",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "a UUID id is searched in the spelling it was extracted in",
+        traceId: UUID_ID,
+        traceStreams: [],
+        record: { trace_id: UUID_ID },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "an id padded with whitespace is trimmed before every search",
+        traceStreams: [],
+        record: { trace_id: ` ${TRACE_ID}\t` },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "found nowhere: falls back to the dimension list and its empty state",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        want: { mode: "dimension-based", stream: null, error: false, locator: true },
+      },
+      {
+        name: "a failed lookup shows the error state, not an empty one",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        locatorFails: true,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "a failed span read shows the error state, not an empty one",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansFail: true,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "an incomplete bounds read that found nothing shows the error state, not the dimension list",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        boundsPartial: true,
+        want: { mode: "direct", stream: null, error: true, locator: false },
+      },
+      {
+        name: "an incomplete span read that found nothing shows the error state, not the dimension list",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansPartial: "empty" as const,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "an incomplete span read that found spans shows them with the partial warning",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansPartial: "with rows" as const,
+        want: { mode: "direct", stream: "otel", error: false, locator: true, partial: true },
+      },
+      {
+        name: "incomplete bounds with a hit show the trace with the partial warning",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        boundsPartial: true,
+        want: { mode: "direct", stream: "otel", error: false, locator: true, partial: true },
+      },
+      {
+        name: "a trace in two partitions reads spans over its whole-window bounds",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        twoPartitions: true,
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "a bounds read cut short that found nothing shows the error state",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        boundsCut: true,
+        want: { mode: "direct", stream: null, error: true, locator: false },
+      },
+      {
+        name: "no trace id in the record: dimension list, no lookup",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: { body: "no id here" },
+        holds: ["otel"],
+        located: "otel",
+        want: { mode: "dimension-based", stream: null, error: false, locator: false },
+      },
+    ])("$name", async (row) => {
+      const id = row.traceId ?? TRACE_ID;
+      serveStreams(row.holds, row);
+      locate(row.located, row.locatorFails);
+      wrapper = createWrapper({
+        externalActiveTab: "traces",
+        traceStreams: row.traceStreams,
+        availableDimensions: row.record,
+      });
+      await flushPromises();
+
+      const vm = wrapper.vm;
+      expect(vm.tracesLoading).toBe(false);
+      expect(vm.traceCorrelationMode).toBe(row.want.mode);
+      expect(Boolean(vm.tracesError)).toBe(row.want.error);
+      expect(vm.foundTraceStream).toBe(row.want.stream);
+      expect(mockResolveTraceLocationsBulk).toHaveBeenCalledTimes(row.want.locator ? 1 : 0);
+      if (row.want.locator) {
+        // Exact: no cached or guessed stream stands in for a search of this window.
+        const [ids, , , , , options] = mockResolveTraceLocationsBulk.mock.calls[0];
+        expect([ids, options]).toEqual([[id], { exact: true }]);
+      }
+      const details = wrapper.findComponent({ name: "TraceDetails" });
+      if (row.want.stream) {
+        expect(vm.traceSpanList).toEqual([SPAN]);
+        expect(details.attributes("stream-name-prop")).toBe(row.want.stream);
+        expect(details.attributes("partial-prop")).toBe(String(Boolean(row.want.partial)));
+        // Bounds come from latest_stream and spans from _search_stream, never the one-shot APIs.
+        const lookup = streamingCalls("traces").find(
+          (p: any) => p.queryReq.stream_name === row.want.stream,
+        );
+        expect(lookup.queryReq).toMatchObject({ filter: `trace_id='${id}'`, size: 1 });
+        const spans = streamingCalls("search").map((p: any) => p.queryReq.query);
+        expect(spans.map((q: any) => q.sql)).toContain(
+          `SELECT * FROM "${row.want.stream}" WHERE trace_id = '${id}' ORDER BY start_time`,
+        );
+        const bounds = row.twoPartitions ? WHOLE : LATER;
+        expect([spans.at(-1).start_time, spans.at(-1).end_time]).toEqual([
+          Math.floor(bounds.start_time / 1000) - 10000,
+          Math.ceil(bounds.end_time / 1000) + 10000,
+        ]);
+      } else {
+        expect(details.exists()).toBe(false);
+      }
+      const emptyState = wrapper.find('[data-test="correlation-no-traces-state"]');
+      expect(emptyState.exists()).toBe(row.want.mode === "dimension-based");
+    });
+
+    it("drops the older load's answer when a newer load starts first", async () => {
+      serveStreams(["first", "second"]);
+      let answerFirst: (found: Record<string, { stream: string }>) => void = () => {};
+      mockResolveTraceLocationsBulk
+        .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+        .mockImplementationOnce(async (ids: string[]) => ({ [ids[0]]: { stream: "second" } }));
+      wrapper = createWrapper({ traceStreams: [], availableDimensions: WITH_ID });
+      await flushPromises();
+
+      const older = wrapper.vm.loadCorrelatedTraces();
+      await flushPromises();
+      await wrapper.vm.loadCorrelatedTraces();
+      answerFirst({ [TRACE_ID]: { stream: "first" } });
+      await older;
+      await flushPromises();
+
+      expect(wrapper.vm.foundTraceStream).toBe("second");
+      expect(wrapper.vm.tracesLoading).toBe(false);
+      expect(wrapper.vm.tracesError).toBeNull();
+      const readStreams = streamingCalls("traces").map((p: any) => p.queryReq.stream_name);
+      expect(readStreams).not.toContain("first");
+
+      // A restart also cancels a dimension search the older load left running.
+      const served = mockFetchQueryDataWithHttpStream.getMockImplementation()!;
+      mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) =>
+        payload.type === "traces" && !payload.queryReq.filter?.startsWith("trace_id=")
+          ? undefined
+          : served(payload, handlers),
+      );
+      locate("second");
+      await wrapper.setProps({
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        availableDimensions: { body: "no id here" },
+      });
+      void wrapper.vm.loadCorrelatedTraces();
+      await flushPromises();
+      const dimensionSearch = streamingCalls("traces").at(-1);
+      expect(dimensionSearch.queryReq.filter).not.toMatch(/^trace_id=/);
+      await wrapper.setProps({ availableDimensions: WITH_ID });
+      await flushPromises();
+      expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledWith(
+        expect.objectContaining({ trace_id: dimensionSearch.traceId }),
+      );
+      expect(wrapper.vm.foundTraceStream).toBe("second");
     });
   });
 
@@ -1441,6 +1780,229 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.noDataStreamNames.has("cpu_usage")).toBe(false);
       expect(selectedNames()).toContain("cpu_usage");
     });
+
+    const alertRef = { id: "a1", name: "CPU high", query_type: "promql", query: "cpu > 90" };
+    const alerting = (stream: any) => ({ ...stream, alerts: [alertRef] });
+
+    it.each([
+      {
+        check: "a probe",
+        streams: [mockMetricStreams[0], mockMetricStreams[1], alerting(mockMetricStreams[2])],
+        props: {},
+        noData: ["cpu_usage"],
+      },
+      {
+        check: "the served answer",
+        streams: [
+          { ...mockMetricStreams[0], has_data: true },
+          { ...mockMetricStreams[1], has_data: false },
+          { ...alerting(mockMetricStreams[2]), has_data: false },
+        ],
+        props: { trustServerDataCheck: true },
+        noData: ["memory_usage"],
+      },
+    ])(
+      "ticks the alert stream first and keeps it ticked when $check finds no data",
+      async ({ streams, props, noData }) => {
+        answerProbes(() => "empty");
+        wrapper = createWrapper({ externalActiveTab: "metrics", metricStreams: streams, ...props });
+        await flushPromises();
+
+        expect(wrapper.vm.selectedMetricStreams[0].stream_name).toBe("disk_io");
+        expect([...wrapper.vm.noDataStreamNames].sort()).toEqual(noData);
+        const probed = mockFetchQueryDataWithHttpStream.mock.calls
+          .map((c: any[]) => c[0]?.queryReq?.query?.sql ?? "")
+          .filter((q: string) => q.startsWith("SELECT _timestamp"));
+        expect(probed.filter((q: string) => q.includes("disk_io"))).toEqual([]);
+        if (props.trustServerDataCheck) expect(probed).toEqual([]);
+
+        answerProbes(() => "rows");
+        await wrapper.setProps({
+          timeRange: { startTime: SOURCE_TS - 2 * FIVE_MIN_US, endTime: SOURCE_TS + FIVE_MIN_US },
+        });
+        await flushPromises();
+        expect(wrapper.vm.noDataStreamNames.size).toBe(0);
+
+        await wrapper.setProps({ metricStreams: streams.map((s: any) => ({ ...s })) });
+        await flushPromises();
+        expect(wrapper.vm.noDataStreamNames.size).toBe(0);
+      },
+    );
+
+    it("notes a group whose automatic picks all had no data, until the user changes the picks", async () => {
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        metricGroupDefinitions: [{ id: "infra", labelKey: "metrics.groups.compute", icon: "cpu" }],
+        metricStreams: [
+          { ...alerting(mockMetricStreams[2]), has_data: true },
+          { ...mockMetricStreams[0], has_data: false },
+          { ...mockMetricStreams[1], has_data: false },
+        ],
+      });
+      await flushPromises();
+      const note = () => wrapper.find('[data-test="telemetry-correlation-group-no-data"]');
+      expect(wrapper.find('[data-test="telemetry-correlation-all-no-data"]').exists()).toBe(false);
+      expect(wrapper.findAll('[data-test="alert-chart"]')).toHaveLength(1);
+      expect(note().exists()).toBe(true);
+
+      wrapper.vm.toggleMetricStream(mockMetricStreams[0]);
+      wrapper.vm.toggleMetricStream(mockMetricStreams[0]);
+      await flushPromises();
+      expect(note().exists()).toBe(false);
+    });
+
+    it("widens the note's scope by dropping the last chip, and asks again under it", async () => {
+      const { useServiceCorrelation } = await import("@/composables/useServiceCorrelation");
+      const { ref } = await import("vue");
+      vi.mocked(useServiceCorrelation).mockReturnValueOnce({
+        semanticGroups: ref([
+          { id: "k8s-namespace", display: "K8s Namespace", fields: ["k8s_namespace_name"] },
+          { id: "k8s-deployment", display: "K8s Deployment", fields: ["k8s_deployment_name"] },
+        ]),
+        loadSemanticGroups: vi.fn(),
+      } as any);
+      const actual = await vi.importActual<any>("@/composables/useMetricsCorrelationDashboard");
+      vi.mocked(metricWhereConditions).mockImplementation(actual.metricWhereConditions);
+      onTestFinished(() => vi.mocked(metricWhereConditions).mockImplementation(() => ""));
+      const schema = {
+        metrics_meta: {},
+        schema: [{ name: "k8s_namespace_name" }, { name: "k8s_deployment_name" }],
+      };
+      const cached = store.state.streams.metrics;
+      store.state.streams.metrics = { cpu_usage: schema, disk_io: schema };
+      onTestFinished(() => void (store.state.streams.metrics = cached));
+      answerProbes(() => "rows");
+      const filters = { k8s_namespace_name: "shop", k8s_deployment_name: "cart" };
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        matchedDimensions: { "k8s-namespace": "shop", "k8s-deployment": "cart" },
+        additionalDimensions: {},
+        chipDimensions: filters,
+        trustServerDataCheck: true,
+        metricGroupDefinitions: [{ id: "infra", labelKey: "metrics.groups.compute", icon: "cpu" }],
+        metricStreams: [
+          { ...alerting(mockMetricStreams[2]), filters, has_data: true },
+          { ...mockMetricStreams[0], filters, has_data: false },
+        ],
+      });
+      await flushPromises();
+      const widen = () => wrapper.find('[data-test="telemetry-correlation-group-no-data-widen"]');
+      const chips = () => wrapper.vm.activeChips.map((chip: any) => chip.key);
+      expect(chips()).toEqual(["k8s_namespace_name", "k8s_deployment_name"]);
+      // A pick shown first under another outer tab was never on screen, so no check hid it.
+      wrapper.vm.autoHiddenStreams.clear();
+
+      await widen().trigger("click");
+      await flushPromises();
+      const probed = mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0]?.queryReq?.query?.sql ?? "")
+        .filter((q: string) => q.startsWith("SELECT _timestamp"));
+      expect(chips()).toEqual(["k8s_namespace_name"]);
+      expect(probed).toHaveLength(1);
+      expect(probed[0]).toContain("cpu_usage");
+      expect(probed[0]).not.toContain("cart");
+      expect(selectedNames()).toEqual(["cpu_usage", "disk_io"]);
+      expect(wrapper.vm.activeAlertCharts[0].stream.filters).toEqual({
+        k8s_namespace_name: "shop",
+      });
+      expect(wrapper.find('[data-test="telemetry-correlation-group-no-data"]').exists()).toBe(
+        false,
+      );
+
+      wrapper.vm.pendingDimensions["k8s-namespace"] = "checkout";
+      wrapper.vm.applyDimensionChanges();
+      await flushPromises();
+      expect(wrapper.vm.activeAlertCharts[0].stream.filters).toEqual({
+        k8s_namespace_name: "checkout",
+      });
+    });
+
+    it.each([
+      { charts: "memory found nothing", cpuError: "", memoryError: "", failed: "" },
+      {
+        charts: "memory failed",
+        cpuError: "",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage",
+      },
+      {
+        charts: "memory failed, then the user picks None",
+        cpuError: "",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage",
+        none: true,
+      },
+      {
+        charts: "both failed",
+        cpuError: "timeout",
+        memoryError: "unknown label",
+        failed: "Couldn't load memory_usage and 1 more",
+      },
+    ])(
+      "calls the whole tab empty only when every alert chart found nothing, else names a hidden failure ($charts)",
+      async ({ cpuError, memoryError, failed, none }: any) => {
+        const original = vi.mocked(groupMetricsByCategory).getMockImplementation()!;
+        onTestFinished(() => {
+          vi.mocked(groupMetricsByCategory).mockImplementation(original);
+        });
+        vi.mocked(groupMetricsByCategory).mockImplementation((streams: any[]) => {
+          const cpu = streams.filter((st) => st.stream_name === "cpu_usage");
+          const rest = streams.filter((st) => st.stream_name !== "cpu_usage");
+          return { byGroup: { compute: cpu, memory: rest }, groups: [] } as any;
+        });
+        wrapper = createWrapper({
+          externalActiveTab: "metrics",
+          metricGroupDefinitions: [
+            { id: "compute", labelKey: "metrics.groups.compute", icon: "cpu" },
+            { id: "memory", labelKey: "metrics.groups.memory", icon: "memory" },
+          ],
+          metricStreams: [
+            { ...alerting(mockMetricStreams[0]), has_data: false },
+            { ...alerting(mockMetricStreams[1]), has_data: false },
+            { ...mockMetricStreams[2], has_data: false },
+          ],
+        });
+        await flushPromises();
+        const whole = () => wrapper.find('[data-test="telemetry-correlation-all-no-data"]');
+        const chart = (stream: string) =>
+          wrapper
+            .findAllComponents({ name: "CorrelationAlertChart" })
+            .find((c: any) => c.vm.$attrs.stream?.stream_name === stream);
+        const hidden = (stream: string) => !!chart(stream).element.closest(".hidden");
+        expect(whole().exists()).toBe(false);
+        expect([hidden("cpu_usage"), hidden("memory_usage")]).toEqual([false, true]);
+
+        const failure = () => wrapper.find('[data-test="telemetry-correlation-alert-failed"]');
+        chart("cpu_usage").vm.$emit("empty", !cpuError, cpuError);
+        await flushPromises();
+        expect(whole().exists()).toBe(false);
+
+        chart("memory_usage").vm.$emit("empty", !memoryError, memoryError);
+        await flushPromises();
+        expect(whole().exists()).toBe(!failed);
+        expect(failure().exists()).toBe(!!failed);
+        if (!failed) return;
+        expect(failure().text()).toContain(failed);
+        expect(failure().text()).toContain(
+          "The query of CPU high in the Memory tab failed: unknown label",
+        );
+
+        expect(chart("memory_usage")).toBeUndefined();
+        if (none) {
+          for (const s of [...wrapper.vm.selectedMetricStreams]) wrapper.vm.toggleMetricStream(s);
+          await flushPromises();
+          expect([failure().exists(), whole().exists()]).toEqual([false, false]);
+          expect(wrapper.text()).toContain("No metrics");
+          return;
+        }
+        await failure()
+          .get('[data-test="telemetry-correlation-alert-failed-retry"]')
+          .trigger("click");
+        await flushPromises();
+        expect(failure().exists()).toBe(false);
+        expect(hidden("memory_usage")).toBe(true);
+      },
+    );
 
     it("shows the every-metric-empty state, whose action expands the group", async () => {
       wrapper = createWrapper({

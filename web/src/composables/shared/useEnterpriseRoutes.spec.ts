@@ -149,6 +149,15 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(iamRoute.path).toBe("iam");
     });
 
+    it("redirects the IAM root to Users in the route record, keeping the query", () => {
+      const routes = useEnterpriseRoutes();
+      const iamRoute = routes.find((route: any) => route.name === "iam");
+      expect(iamRoute.redirect({ query: { org_identifier: "o1" } })).toEqual({
+        name: "users",
+        query: { org_identifier: "o1" },
+      });
+    });
+
     // Test 8: Should have iam route component
     it("should have iam route component", () => {
       const routes = useEnterpriseRoutes();
@@ -736,11 +745,14 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(find(useEnterpriseRoutes(), name).meta.licenseFeature).toBe(feature);
     });
 
-    it("registers the investigate page at /investigate, lazy, with its menu title", () => {
+    it("sends /investigate to Home's AI tab with the SRE agent picked, keeping the org", () => {
       const route = find(useEnterpriseRoutes(), "autoInvestigate");
       expect(route.path).toBe("investigate");
-      expect(route.component).toBeTypeOf("function");
       expect(route.meta.titleKey).toBe("menu.autoInvestigate");
+      expect(route.redirect({ query: { org_identifier: "default" } })).toEqual({
+        name: "home",
+        query: { org_identifier: "default", tab: "ai", agent: "sre" },
+      });
     });
 
     it.each(["users", "serviceAccounts", "organizations", "ingestionTokens"])(
@@ -754,7 +766,6 @@ describe("useEnterpriseRoutes.ts", () => {
       ["workflows", { workflows_enabled: false }],
       ["onCallTeams", { oncall_enabled: false }],
       ["incidentList", {}],
-      ["autoInvestigate", {}],
       ["roles", { rbac_enabled: true }],
       ["synthetics", { synthetics_enabled: false }],
       ["syntheticsTokens", { synthetics_enabled: false }],
@@ -834,7 +845,7 @@ describe("useEnterpriseRoutes.ts", () => {
   describe("Route Structure Validation", () => {
     // Test 50: Should have valid route structure for all basic routes
     it("should have valid route structure for all basic routes", () => {
-      const routes = useEnterpriseRoutes();
+      const routes = useEnterpriseRoutes().filter((route: any) => !route.redirect);
       routes.forEach((route: any) => {
         expect(route).toHaveProperty("path");
         expect(route).toHaveProperty("name");

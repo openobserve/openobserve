@@ -268,7 +268,7 @@ function dismiss() {
   editor.onEscape();
 }
 
-/** Focus left the bar, e.g. for Run query: a half-built chip is applied so the run uses it. */
+/** Focus or a press left the bar, e.g. for Run query: a half-built chip is applied so the run uses it. */
 function onLeave() {
   editor.commitPending();
   close();
@@ -434,7 +434,7 @@ const draftOperator = computed(() => {
     @press="onPress"
     @escape="onEscape"
     @dismiss="dismiss"
-    @close="close"
+    @close="onLeave"
     @leave="onLeave"
     @activate="onActivate"
   >

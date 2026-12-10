@@ -32,6 +32,19 @@ HEAD /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
+GET /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
+PUT /api/{org_id}/advisor/config | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/findings | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/ignores | backend of the Telemetry Advisor UI, not a public API
+DELETE /api/{org_id}/advisor/ignores/{ignore_id} | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
+POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/summary | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/billings/new_user_attribution | browser-only marketing beacon
 GET /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 POST /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED

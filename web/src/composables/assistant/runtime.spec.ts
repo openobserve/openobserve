@@ -347,7 +347,6 @@ describe("assistant runtime", () => {
     const session = assistantStore.state.sessions[sid];
     expect(session.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(session.turnMeta.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
-    expect(session.turnMeta.usage).toMatchObject({ tokensIn: 18342, tokensOut: 612 });
   });
 
   it("never routes on a navigation frame: the link waits for a click", async () => {

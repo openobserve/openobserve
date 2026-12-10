@@ -34,6 +34,7 @@ use config::meta::{
     synthetics::SyntheticListItem,
 };
 use openobserve_synthetics::RESULTS_STREAM;
+use search_service::input::{RangeLimit, SearchInput};
 use serde_json::Value;
 
 const LOOKBACK_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -111,16 +112,9 @@ async fn latest_result_per_check(
         ..Default::default()
     };
 
-    let resp = search_service::cache::search(
-        &config::ider::uuid(),
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(config::ider::uuid(), org_id, StreamType::Logs, req)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await;
 
@@ -167,7 +161,7 @@ mod tests {
     #[test]
     fn synthetics_results_stays_gated_while_search_is_blocked() {
         // customers can ingest into this name, so it must never join the operational allowlist
-        assert!(!search_service::is_operational_stream(
+        assert!(!search_service::gate::is_operational_stream(
             openobserve_synthetics::RESULTS_STREAM
         ));
     }

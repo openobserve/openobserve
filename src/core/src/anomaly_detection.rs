@@ -2348,7 +2348,7 @@ async fn checked_template(org_id: &str, name: Option<&str>) -> Result<Option<Str
 
 /// A destination that does not resolve would drop every notification without a word.
 async fn checked_destinations(org_id: &str, names: &[String]) -> Result<()> {
-    crate::alerts::alert::validate_template_and_destinations(org_id, None, names)
+    crate::alerts::alert::validate_template_and_destinations(org_id, None, None, names)
         .await
         .map_err(|e| validation_error(anyhow::anyhow!(e)))
 }
@@ -3434,20 +3434,19 @@ pub async fn execute_anomaly_query(
     let size = anomaly_search_size(metadata.as_ref(), start_time, end_time);
     let value_column = metadata.and_then(|m| m.value_column);
     let trace_id = config::ider::generate_trace_id();
-    let mut req = anomaly_search_request(query_sql, start_time, end_time, size);
-    let streams = config::meta::sql::resolve_stream_names(query_sql)
-        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] invalid SQL: {e}"))?;
-    let resp = search_service::streaming::collect::search_partition_mode(
+    let req = anomaly_search_request(query_sql, start_time, end_time, size);
+    let stream_type = StreamType::from(stream_type);
+    let timeout_secs = config::get_config()
+        .limit
+        .query_timeout
+        .saturating_mul(10)
+        .max(3600);
+    let resp = search_service::grpc_search::grpc_search_partitioned(
         &trace_id,
         org_id,
-        "",
-        &mut req,
-        StreamType::from(stream_type),
-        streams,
-        None,
-        String::new(),
-        tracing::Span::current(),
-        false,
+        stream_type,
+        &req,
+        timeout_secs,
     )
     .await
     .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;

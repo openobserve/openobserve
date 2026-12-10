@@ -403,6 +403,7 @@ export const pointGroupScope = (
   const x: any[] = fields.x ?? [];
   const breakdown: any[] = fields.breakdown ?? [];
   const pairs: [any, unknown][] = [];
+  let unfiltered = false;
   if (family === "heatmap") {
     pairs.push([fields.y?.[0], click.heatmapRow]);
     if (click.heatmapColumn !== undefined) pairs.push([x[0], click.heatmapColumn]);
@@ -424,10 +425,10 @@ export const pointGroupScope = (
               : undefined;
       // The aggregate of every series past the top N is not a value of the field.
       const isOthers = breakdown.includes(field) && label === OTHERS_BREAKDOWN_VALUE;
-      if (!isOthers) pairs.push([field, label]);
+      if (isOthers) unfiltered = true;
+      else pairs.push([field, label]);
     });
   }
-  let unfiltered = false;
   const filters = pairs.flatMap(([field, label]): FieldFilter[] => {
     if (!field || label === undefined) return [];
     // A bucketed heatmap row is a range's lower bound, not a value of the field.

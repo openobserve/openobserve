@@ -51,7 +51,7 @@ use promql::utils::absent_label_rejects_all;
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
-use search_service;
+use search_service::{self, input::SearchInput};
 
 use super::{
     columnar, ingest,
@@ -185,7 +185,7 @@ pub async fn remote_write(
     let mut stream_pipeline_inputs: HashMap<String, Vec<(json::Value, i64)>> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let decoded = config::utils::snappy::decode_raw_snappy(&body, cfg.limit.req_payload_limit)
@@ -937,7 +937,8 @@ pub async fn get_series(
     };
 
     let req = metadata_search_request(sql, start, end);
-    let series = match search_service::search("", org_id, StreamType::Metrics, None, &req).await {
+    let input = SearchInput::internal("", org_id, StreamType::Metrics, req);
+    let series = match search_service::search(input).await {
         Err(err) => {
             log::error!("search series error: org_id: {org_id}, error: {err}");
             return Err(err);
@@ -1098,7 +1099,8 @@ pub async fn get_label_values(
     let sql = metadata_sql(&metric_name, &[&label_name], &schema, selector.as_ref());
 
     let req = metadata_search_request(sql, start, end);
-    let mut label_values = match search_service::search("", org_id, stream_type, None, &req).await {
+    let input = SearchInput::internal("", org_id, stream_type, req);
+    let mut label_values = match search_service::search(input).await {
         Ok(resp) => resp
             .hits
             .iter()

@@ -2936,7 +2936,7 @@ pub(crate) async fn downtime_decision_except(
         return None;
     }
     let alert_id = alert.id.as_ref()?.to_string();
-    let identity = downtime_identity(alert, &[]).await;
+    let identity = definition_identity(alert).await;
     muted_in_every_group(&identity, |dims| {
         crate::alerts::downtimes::active_for_alert_except(
             &alert.org_id,
@@ -2960,6 +2960,22 @@ async fn downtime_identity(
         Some(slo_id) => vec![slo_dimensions(&alert.org_id, slo_id).await],
         None => downtime_identities(alert, rows).await,
     }
+}
+
+/// [downtime_identity] with no rows: the stored definition alone, so no service-discovery search.
+#[cfg(feature = "enterprise")]
+async fn definition_identity(
+    alert: &config::meta::alerts::alert::Alert,
+) -> Vec<HashMap<String, String>> {
+    if let Some(slo_id) = identity_slo(alert) {
+        return vec![slo_dimensions(&alert.org_id, slo_id).await];
+    }
+    let semantic_groups =
+        crate::db::system_settings::get_semantic_field_groups(&alert.org_id).await;
+    identities_by_key(alert, &[], &semantic_groups)
+        .into_iter()
+        .map(|(_, dims)| dims)
+        .collect()
 }
 
 /// Every group's downtimes merged when each group has one; else `dispatch_per_group` decides.

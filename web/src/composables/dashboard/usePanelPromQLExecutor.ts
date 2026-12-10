@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { markRaw } from "vue";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
@@ -23,6 +24,7 @@ import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
 import { parseSearchError } from "@/utils/query/searchError";
 import { gt } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
+import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
   formulaInputs,
   isFormulaQuery,
@@ -153,6 +155,10 @@ export const usePanelPromQLExecutor = (ctx: {
       const queryResults: any[] = [];
       const queryMetadata: any[] = [];
       const completedQueries = new Set<number>(); // Track completed streams
+      // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
+      let anyStreamCutShort = false;
+      // A failed stream leaves its series out, so the panel must not be cached as whole.
+      let anyStreamFailed = false;
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -332,6 +338,8 @@ export const usePanelPromQLExecutor = (ctx: {
 
               // Get series limit from config
               const maxSeries = promqlSeriesCap(panelSchema.value?.type, store.state?.zoConfig);
+              const firedSeries: Record<string, string>[] | undefined =
+                panelSchema.value?.config?.fired_series;
 
               const isShifted = queryIndex !== panelQueryIndex;
               // Create chunk processor for efficient metric merging
@@ -341,6 +349,7 @@ export const usePanelPromQLExecutor = (ctx: {
                 keepFirst: isShifted
                   ? () => (queryResults[panelQueryIndex]?.result ?? []).map((m: any) => m?.metric)
                   : undefined,
+                prefer: firedSeries ? firedMatcher(firedSeries) : undefined,
               });
               chunkProcessors[queryIndex] = chunkProcessor;
 
@@ -387,6 +396,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   removeTraceId(traceId);
                   return;
                 }
+                anyStreamFailed = true;
                 // Mark this query as completed (even with error)
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -407,15 +417,16 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
                 }
               };
 
-              const handlePromQLComplete = () => {
+              const handlePromQLComplete = (_payload: unknown, end?: StreamEnd) => {
                 if (isSuperseded()) {
                   removeTraceId(traceId);
                   return;
                 }
+                if (end?.partial === true) anyStreamCutShort = true;
                 // Mark this query as completed
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);
@@ -462,10 +473,9 @@ export const usePanelPromQLExecutor = (ctx: {
                 if (completedQueries.size === totalStreams) {
                   state.loading = false;
                   state.isOperationCancelled = false;
-                  state.isPartialData = false;
+                  state.isPartialData = anyStreamCutShort;
 
-                  // Save to cache after all queries complete
-                  saveCurrentStateToCache();
+                  if (!anyStreamCutShort && !anyStreamFailed) saveCurrentStateToCache();
                 }
               };
 

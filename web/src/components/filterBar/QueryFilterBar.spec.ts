@@ -1300,6 +1300,40 @@ describe("a half-built filter when focus leaves the bar (e.g. the Run query butt
     expect(sql(state)).toBe("level IN ('error', 'custom')");
   });
 
+  describe("when the press lands outside while the value list is open", () => {
+    const pressLandsOutside = async () => {
+      wrapper!.findComponent({ name: "OChipInput" }).vm.$emit("close");
+      await flushPromises();
+    };
+
+    it("applies ticked is-any-of values", async () => {
+      const state = mountBar();
+      await openBar();
+      await clickRow("level");
+      await clickRow("in");
+      await vi.waitFor(() => expect(rowKeys()).toContain("warn"));
+      await clickRow("error");
+      await clickRow("warn");
+
+      await pressLandsOutside();
+
+      expect(sql(state)).toBe("level IN ('error', 'warn')");
+    });
+
+    it("applies a typed value that was not confirmed with Enter", async () => {
+      const state = mountBar();
+      await openBar();
+      await type("level");
+      await press("Enter");
+      await press("Enter");
+      await type("error");
+
+      await pressLandsOutside();
+
+      expect(sql(state)).toBe("level = 'error'");
+    });
+  });
+
   it("reverts a half-typed edit of an existing chip when focus leaves", async () => {
     const state = mountBar({ modelValue: parseSqlFilter("level = 'error' AND status = 1")! });
     await editPart("level", "value");

@@ -13,91 +13,46 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import {
+  useRouter,
+  type RouteLocationNormalizedLoaded,
+  type RouteLocationRaw,
+  type Router,
+} from "vue-router";
 
-/**
- * Composable for prefetching route modules on hover
- * This improves perceived performance by loading route components before navigation
- */
+const resolveFollowingRedirects = (router: Router, path: string) => {
+  let route = router.resolve(path);
+  // A redirect record (IAM, Settings) renders its target child, so that child's chunk is what the click needs.
+  for (let hops = 0; hops < 3; hops++) {
+    const redirect = route.matched[route.matched.length - 1]?.redirect;
+    if (!redirect) break;
+    const from = route as unknown as RouteLocationNormalizedLoaded;
+    const target = typeof redirect === "function" ? redirect(from, from) : redirect;
+    route = router.resolve(target as RouteLocationRaw);
+  }
+  return route;
+};
+
+// A lazy record holds its loader until vue-router swaps in the loaded component.
+const loadChunk = (c: unknown) => (typeof c === "function" && !("displayName" in c) ? c() : c);
+
+/** Loads the chunks a route will render, read from the router itself so it never drifts from the route table. */
 export default function useRoutePrefetch() {
-  // Track which routes have already been prefetched to avoid redundant loads
-  const prefetchedRoutes = ref<Set<string>>(new Set());
+  const router = useRouter();
 
-  /**
-   * Route to module path mapping
-   * Maps the route path to the corresponding lazy-loaded component import
-   */
-  const routeModuleMap: Record<string, () => Promise<any>> = {
-    "/": () => import("@/views/HomeView.vue"),
-    "/logs": () => {
-      return Promise.all([
-        import("@/plugins/logs/Index.vue"),
-        import("@/plugins/logs/SearchResult.vue"),
-      ]);
-    },
-    "/metrics": () => import("@/plugins/metrics/explorer/MetricsExplorer.vue"),
-    "/traces": () => import("@/plugins/traces/Index.vue"),
-    "/rum": () => import("@/views/RUM/RealUserMonitoring.vue"),
-    "/product-analytics": () => import("@/views/RUM/AppAnalytics.vue"),
-    "/dashboards": () => import("@/views/Dashboards/Dashboards.vue"),
-    "/streams": () => import("@/views/StreamExplorer.vue"),
-    "/alerts": () => import("@/views/AppAlerts.vue"),
-    "/ingestion": () => import("@/views/Ingestion.vue"),
-    "/iam": () => import("@/views/IdentityAccessManagement.vue"),
-    "/reports": () => import("@/components/reports/ReportList.vue"),
-    "/settings": () => import("@/components/settings/index.vue"),
-  };
-
-  /**
-   * Prefetch a route's module by path
-   * @param routePath - The route path to prefetch (e.g., "/logs", "/metrics")
-   */
-  const prefetchRoute = async (routePath: string) => {
-    // Skip if already prefetched
-    if (prefetchedRoutes.value.has(routePath)) {
-      return;
-    }
-
-    // Get the module loader for this route
-    const moduleLoader = routeModuleMap[routePath];
-
-    if (moduleLoader) {
-      // Mark as being prefetched
-      prefetchedRoutes.value.add(routePath);
-
-      // Trigger the dynamic import asynchronously without blocking
-      // The browser will cache this module, making subsequent navigation instant
-      moduleLoader().catch(() => {
-        // If prefetch fails, remove from cache so it can be retried
-        prefetchedRoutes.value.delete(routePath);
-      });
+  const prefetchRoute = (path: string): Promise<unknown> => {
+    try {
+      const { matched } = resolveFollowingRedirects(router, path);
+      return Promise.allSettled(
+        matched.flatMap((r) => [
+          loadChunk(r.components?.default),
+          ...(r.meta.prefetch ?? []).map((load) => load()),
+        ]),
+      );
+    } catch {
+      return Promise.resolve();
     }
   };
 
-  /**
-   * Prefetch multiple routes at once
-   * @param routePaths - Array of route paths to prefetch
-   */
-  const prefetchRoutes = async (routePaths: string[]) => {
-    const promises = routePaths
-      .filter((path) => !prefetchedRoutes.value.has(path))
-      .map((path) => prefetchRoute(path));
-
-    await Promise.allSettled(promises);
-  };
-
-  /**
-   * Reset the prefetch cache
-   * Useful for testing or if you need to force re-prefetch
-   */
-  const resetPrefetchCache = () => {
-    prefetchedRoutes.value.clear();
-  };
-
-  return {
-    prefetchRoute,
-    prefetchRoutes,
-    prefetchedRoutes: prefetchedRoutes.value,
-    resetPrefetchCache,
-  };
+  return { prefetchRoute };
 }

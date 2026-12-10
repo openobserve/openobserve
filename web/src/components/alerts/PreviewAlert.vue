@@ -20,7 +20,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="relative flex h-full flex-col"
     :class="rangeTarget === undefined && 'border-border-default border'"
   >
-    <Teleport v-if="rangeTarget !== null" :to="rangeTarget ?? 'body'" :disabled="!rangeTarget">
+    <!-- A host that fixes the window (a page under review) has no range to pick. -->
+    <Teleport
+      v-if="rangeTarget !== null && !windowStartMicros"
+      :to="rangeTarget ?? 'body'"
+      :disabled="!rangeTarget"
+    >
       <!-- Test it answers for 24 h whatever the range, so the range hides but keeps its room. -->
       <div
         :class="[
@@ -81,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :variablesData="{}"
         :searchType="searchTypeForPanel"
         :is_ui_histogram="shouldUseHistogram"
+        :forceLoad="forceLoad"
         @result-metadata-update="handleChartDataUpdate"
         @series-data-update="onSeriesData"
         @error="onPreviewError"
@@ -194,6 +200,8 @@ import { buildThresholdMarkLines, thresholdAxisBounds } from "@/utils/alerts/thr
 import { seriesValueRange, type ValueRange } from "@/utils/alerts/ratioThreshold";
 import { keyToMs } from "@/utils/alerts/alertBacktest";
 import { previewCaption } from "@/utils/alerts/previewCaption";
+import { chartColor } from "@/utils/chartTheme";
+import { toZonedTime } from "date-fns-tz";
 import {
   CONDITION_GAP_KEYS,
   conditionGap,
@@ -290,6 +298,36 @@ const props = defineProps({
     type: Object as PropType<HTMLElement | null>,
     default: undefined,
   },
+  // A page under review reads from before it opened to now, not the rule's own short window.
+  windowStartMicros: {
+    type: Number,
+    default: 0,
+  },
+  // Where that window ends, for a page read after it closed; 0 is now.
+  windowEndMicros: {
+    type: Number,
+    default: 0,
+  },
+  // The moment the page opened, drawn as a vertical line so the crossing reads against it.
+  eventAtMicros: {
+    type: Number,
+    default: 0,
+  },
+  // Overrides the inferred SQL chart type: a row count reads as bars, not a line between sparse points.
+  sqlChartType: {
+    type: String,
+    default: "",
+  },
+  // Names a SQL chart's series by column alias for its tooltip; any column left out is named by its alias. Null keeps them unnamed.
+  seriesLabels: {
+    type: Object as PropType<Record<string, string> | null>,
+    default: null,
+  },
+  // Loads without waiting to be scrolled into view, for a host that shows the chart as its main content.
+  forceLoad: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 // SQL tab's Multi Alert value-column dropdown (sql_simple_multi_alert_fe_prd.md
@@ -300,6 +338,12 @@ const emit = defineEmits<{
   (e: "schema-updated", payload: { projections: string[]; hasHaving: boolean }): void;
   (e: "value-range", range: ValueRange | null): void;
   (e: "test-open", open: boolean): void;
+  // After each successful load: true when the chart came back with no points, so a host can say so in its own words.
+  (e: "data-state", empty: boolean): void;
+  // The first streamed points reached the chart, so a host covering it can reveal the partial result.
+  (e: "data-progress"): void;
+  // The query failed to run, so a host that rewrote it can fall back to the original.
+  (e: "query-error", message: string): void;
 }>();
 
 // Strip axis labels from field config so ECharts doesn't render axis titles
@@ -380,7 +424,22 @@ const applyThresholds = (): void => {
     ["count", "total_events"].includes(props.formData.query_condition?.aggregation?.function);
   dashboardPanelData.data.config.decimals =
     props.selectedTab === "custom" && counts ? 0 : undefined;
-  dashboardPanelData.data.config.mark_line = markLines;
+  dashboardPanelData.data.config.mark_line = props.eventAtMicros
+    ? [
+        ...markLines,
+        {
+          name: "Opened",
+          type: "xAxis",
+          // Shifted into the app timezone the same way the series' own timestamps are.
+          value: toZonedTime(
+            Math.floor(props.eventAtMicros / 1000),
+            store.state.timezone,
+          ).getTime(),
+          color: chartColor("--color-text-secondary"),
+          show_label: false,
+        },
+      ]
+    : markLines;
   dashboardPanelData.data.config.y_axis_min = bounds.y_axis_min;
   dashboardPanelData.data.config.y_axis_max = bounds.y_axis_max;
 };
@@ -418,7 +477,8 @@ onBeforeMount(() => {
 });
 
 const chartPanelRef = ref(null);
-const panelRendererRef = ref(null);
+// The renderer says "No Data" through this string once a load returned no points, and why a load failed.
+const panelRendererRef = ref<{ noData?: string; errorDetail?: { message?: string } } | null>(null);
 const chartData = ref<Record<string, any> | null>({});
 const selectedTimeObj = ref({});
 const evaluationStatus = ref<{
@@ -448,11 +508,16 @@ const settledPreviewError = ref<{ message?: string; code?: string | number } | n
 let previewLoading = false;
 const onPreviewError = (error: { message?: string; code?: string | number } | null) => {
   previewError.value = error;
+  if (error?.message) emit("query-error", error.message);
   if (error?.message || !previewLoading) settledPreviewError.value = error;
 };
 // A streamed result arrives in parts; its counts and verdict are written once, from the settled part.
 let unsettledSeries: unknown = null;
 const onSeriesData = (seriesData: unknown) => {
+  const streamed = (seriesData as { options?: { series?: { data?: unknown[] }[] } } | null)?.options
+    ?.series;
+  if (Array.isArray(streamed) && streamed.some((s) => (s?.data?.length ?? 0) > 0))
+    emit("data-progress");
   if (previewLoading) {
     unsettledSeries = seriesData;
     return;
@@ -471,9 +536,16 @@ const onPreviewLoading = (loading: boolean) => {
   }
   if (!loading) settledPreviewError.value = previewError.value;
   filterDrewNothing.value =
-    !loading &&
-    props.selectedTab === "custom" &&
-    (panelRendererRef.value as { noData?: string } | null)?.noData === "No Data";
+    !loading && props.selectedTab === "custom" && panelRendererRef.value?.noData === "No Data";
+  if (!loading) void reportDataState();
+};
+// After each successful load, says whether the chart came back empty; a failed load reports through query-error.
+const reportDataState = async () => {
+  // The renderer settles its no-data flag in the same tick it stops loading.
+  await nextTick();
+  const renderer = panelRendererRef.value;
+  if (renderer?.errorDetail?.message) return;
+  emit("data-state", !!renderer?.noData);
 };
 // Only a 4xx message is about the query; anything else says the data could not be loaded.
 const shownChartError = computed(() => {
@@ -538,8 +610,10 @@ const testFolder = computed(() => {
   const folder = route?.query?.folder;
   return typeof folder === "string" && folder ? folder : "default";
 });
+// A page under review is no rule being written, so there is nothing to dry-run.
 const testable = computed(
   () =>
+    !props.windowStartMicros &&
     !!props.formData.stream_name &&
     props.selectedTab !== "slo" &&
     props.formData.is_real_time !== "composite" &&
@@ -855,6 +929,19 @@ const determineChartType = (extractedFields: {
   return "table";
 };
 
+// The axes stay unnamed while each series takes a name, because the renderer names a series by its alias once a label mode is set.
+const nameSeries = (data: {
+  config: Record<string, unknown>;
+  queries: { fields: { y: { alias: string; label: string }[] } }[];
+}) => {
+  const labels = props.seriesLabels;
+  if (!labels) return;
+  data.config.axis_label_mode = "hide";
+  data.queries[0].fields.y.forEach((f) => {
+    f.label = labels[f.alias] ?? "";
+  });
+};
+
 // Convert result schema to x, y, breakdown fields
 const convertSchemaToFields = (
   extractedFields: {
@@ -1071,7 +1158,9 @@ const fetchQuerySchema = async () => {
 
     // A per-group chart draws the one column the alert judges per window, on the threshold's scale.
     const judged = String(props.formData.query_condition?.aggregation?.having?.column ?? "");
-    const chartType = groupChart ? "line" : determineChartType(extractedFields);
+    const chartType = groupChart
+      ? "line"
+      : props.sqlChartType || determineChartType(extractedFields);
     dashboardPanelData.data.type = chartType;
 
     // Convert schema to fields
@@ -1120,8 +1209,10 @@ const fetchQuerySchema = async () => {
       };
     }
 
-    chartData.value = cloneDeep(dashboardPanelData.data);
-    clearFieldLabels(chartData.value);
+    const next = cloneDeep(dashboardPanelData.data);
+    clearFieldLabels(next);
+    nameSeries(next);
+    chartData.value = next;
     selectedTimeObj.value = { ...dashboardPanelData.meta.dateTime };
 
     // Alert status evaluation happens via handleChartDataUpdate event from PanelSchemaRenderer
@@ -2234,6 +2325,8 @@ const refreshData = () => {
     new_relative_time,
     verdictNeedsOwnSearch() && alertWindowMinutes(),
     props.selectedTab === "promql" && promqlCheckStepSeconds(new_relative_time),
+    props.windowStartMicros,
+    props.windowEndMicros,
   ]);
   if (runKey === lastRunKey) return;
   lastRunKey = runKey;
@@ -2243,7 +2336,7 @@ const refreshData = () => {
     props.selectedTab === "promql" ? promqlCheckStepSeconds(new_relative_time) : 0;
   chartStepSeconds = stepSeconds;
   const stepMicros = stepSeconds * 1_000_000;
-  const now = new Date().getTime() * 1000;
+  const now = props.windowEndMicros > 0 ? props.windowEndMicros : new Date().getTime() * 1000;
   const endTime = stepMicros ? Math.floor(now / stepMicros) * stepMicros : now;
   promqlEndSeconds = endTime / 1_000_000;
   dashboardPanelData.data.config.step_value = stepSeconds ? `${stepSeconds}s` : "0";
@@ -2253,7 +2346,10 @@ const refreshData = () => {
     void refreshRulePreview(endTime / 1_000_000);
   else rulePreviewGeneration++;
 
-  const startTime = endTime - new_relative_time * 60 * 1000000;
+  const startTime =
+    props.windowStartMicros > 0
+      ? props.windowStartMicros
+      : endTime - new_relative_time * 60 * 1000000;
   verdictWindowStartMs =
     endTime / 1000 - (Number(props.formData.trigger_condition?.period) || 0) * 60_000;
 

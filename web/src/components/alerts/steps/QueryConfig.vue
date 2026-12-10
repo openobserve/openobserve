@@ -206,7 +206,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             data-test="alert-vrl-toggle"
                             @update:model-value="onVrlSwitch"
                           >
-                            <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                            <template #tooltip>
+                              <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                            </template>
                           </OSwitch>
                         </div>
                       </div>
@@ -337,7 +339,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             data-test="alert-vrl-toggle"
                             @update:model-value="onVrlSwitch"
                           >
-                            <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                            <template #tooltip>
+                              <OTooltip :content="t('alerts.form.editor.vrlHelp')" />
+                            </template>
                           </OSwitch>
                         </div>
                       </div>

@@ -537,7 +537,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await page.locator(editor).first().click();
       await page.keyboard.type("jk");
       await expect(page.locator(logs.logDetailDialog)).toBeHidden();
-      await page.keyboard.press("Control+a");
+      await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Backspace");
 
       const before = searches.hits().length;

@@ -28,6 +28,7 @@ use openobserve_core::authz::{
     },
 };
 use openobserve_core::http::map_error_to_http_response;
+use search_service::input::{RangeLimit, SearchInput};
 
 // The models these pull in are named only from enterprise-gated bodies, so the
 // glob is genuinely unused on OSS. Keep the import (enterprise needs it) and
@@ -389,49 +390,6 @@ pub(crate) fn build_stats_sql_projected(
 /// Row `E` covers `[E - w, E)`, so it lies in `[start, end)` iff `E ∈ (start, end]`.
 pub(crate) fn stats_read_range(start_time: i64, end_time: i64) -> (i64, i64) {
     (start_time.saturating_add(1), end_time.saturating_add(1))
-}
-
-/// How a stats read may use the result cache, which never re-reads below a cached end.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum StatsCachePlan {
-    Uncached,
-    Cached,
-    /// `(start, cut]` is final and cached; `(cut, end]` may still gain rows.
-    Split(i64),
-}
-
-pub(crate) fn plan_stats_cache(
-    start_time: i64,
-    end_time: i64,
-    settled: Option<i64>,
-) -> StatsCachePlan {
-    match settled {
-        Some(cut) if cut >= end_time => StatsCachePlan::Cached,
-        Some(cut) if cut > start_time => StatsCachePlan::Split(cut),
-        _ => StatsCachePlan::Uncached,
-    }
-}
-
-/// The offset every live stream has rolled up through; a deleted stream's key is never removed.
-pub(crate) fn stats_settled(
-    offsets: &std::collections::HashMap<String, (i64, String)>,
-    live_streams: &[String],
-    unclaimed_eligible: bool,
-) -> Option<i64> {
-    if unclaimed_eligible {
-        return None;
-    }
-    live_streams
-        .iter()
-        .filter_map(|s| offsets.get(s).map(|o| o.0))
-        .min()
-}
-
-/// Two halves each carry the LIMIT, so re-apply it to keep the single read's cap.
-pub(crate) fn merge_stats_rows(mut cached: Vec<Value>, fresh: Vec<Value>) -> Vec<Value> {
-    cached.extend(fresh);
-    cached.truncate(STATS_READ_SIZE);
-    cached
 }
 
 /// The subset of `wanted` columns actually present on the `_o2_db_stats`
@@ -880,8 +838,8 @@ async fn compute_tail(
     // them concurrently rather than back to back.
     // Uncached: the SQL omits `tail_start`, so a cached tail re-adds windows rolled up since.
     let (rank_rows, totals_rows) = tokio::join!(
-        rollup::run_dbm_search(org_id, None, rank_sql, tail_start, tail_end, false),
-        rollup::run_dbm_search(org_id, None, totals_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, rank_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, totals_sql, tail_start, tail_end, false),
     );
     match (rank_rows, totals_rows) {
         (Ok(rank), Ok(totals)) => {
@@ -940,45 +898,25 @@ pub(super) async fn run_stats_search(
     if !infra::schema::exists(org_id, StreamType::Logs, O2_DB_STATS_STREAM).await {
         return Ok(Vec::new());
     }
-    let settled = stats_settled_offset(org_id).await;
-    match plan_stats_cache(start_time, end_time, settled) {
-        StatsCachePlan::Uncached => {
-            stats_search_once(org_id, user_id, sql, start_time, end_time, false).await
-        }
-        StatsCachePlan::Cached => {
-            stats_search_once(org_id, user_id, sql, start_time, end_time, true).await
-        }
-        StatsCachePlan::Split(cut) => {
-            let (cached, fresh) = tokio::join!(
-                stats_search_once(org_id, user_id, sql.clone(), start_time, cut, true),
-                stats_search_once(org_id, user_id, sql, cut, end_time, false)
-            );
-            Ok(merge_stats_rows(cached?, fresh?))
-        }
-    }
+
+    let (lo, hi) = stats_read_range(start_time, end_time);
+    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30, false);
+
+    // The caller's identity carries the role-derived query-range limit and the attribution of
+    // every search task and audit record; it does NOT authorize (see `can_read_stream`).
+    let trace_id = config::ider::generate();
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
+    .await?;
+    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
 }
 
-/// `None` (nothing cacheable) on a meta read error or while an eligible stream has no offset yet.
-async fn stats_settled_offset(org_id: &str) -> Option<i64> {
-    let offsets = db::db_monitoring::list_offsets(org_id).await.ok()?;
-    let live = db::schema::list_streams_from_cache(org_id, StreamType::Traces).await;
-    let mut unclaimed_eligible = false;
-    for stream in live.iter().filter(|s| !offsets.contains_key(*s)) {
-        unclaimed_eligible =
-            match infra::schema::get_cache(org_id, stream, StreamType::Traces).await {
-                Ok(schema) => {
-                    openobserve_core::db_monitoring::stream_supports_db_monitoring(schema.schema())
-                }
-                Err(_) => true,
-            };
-        if unclaimed_eligible {
-            break;
-        }
-    }
-    stats_settled(&offsets, &live, unclaimed_eligible)
-}
-
-async fn stats_search_once(
+/// Run a read over a trace stream, as the live tail and the per-query reads do.
+pub(super) async fn run_trace_search(
     org_id: &str,
     user_id: Option<&str>,
     sql: String,
@@ -986,37 +924,24 @@ async fn stats_search_once(
     end_time: i64,
     use_cache: bool,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    // The window is carried ENTIRELY by the payload — no stats SQL string spells
-    // a `_timestamp` bound — and it is shifted to `(start, end]` here, at the one
-    // chokepoint every stats read passes through, so no call site can forget.
-    let (lo, hi) = stats_read_range(start_time, end_time);
-    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30, use_cache);
-    // The caller's identity is carried into the search, not dropped. It does NOT
-    // authorize the read — `search_service` performs no permission check; that is
-    // the handler's job (see `can_read_stream`). What it does carry is the
-    // role-derived query-range limit (`get_settings_max_query_range`) and the
-    // attribution every search task, cancellation and audit record is keyed on.
-    // `None` is reserved for the background rollup writer, which has no user.
+    let req = rollup::dbm_search_request(
+        sql,
+        start_time,
+        end_time,
+        rollup::SEARCH_SIZE as i64,
+        300,
+        use_cache,
+    );
+
+    // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
     let trace_id = config::ider::generate();
-    // Through the CACHE wrapper, not the bare planner: `search_service::search`
-    // only stores `use_cache` on the request and never consults the cache —
-    // the caching lives in `search_service::cache::search`
-    // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
-    // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
-    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
-    openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, "db_monitoring trace read")
 }
 
 // ─── Shared handler plumbing ─────────────────────────────────────────────────
@@ -1840,8 +1765,6 @@ pub(super) async fn run_events_search(
     if !infra::schema::exists(org_id, StreamType::Logs, stream).await {
         return Ok(Vec::new());
     }
-    // Cached, for the same reason as `run_stats_search`: the window is the
-    // caller's, so repeated views of one window share one answer.
     let req =
         rollup::dbm_search_request(sql, start_time, end_time, STATS_READ_SIZE as i64, 30, true);
     // The caller's identity is carried into the search — see `run_stats_search`
@@ -1849,21 +1772,10 @@ pub(super) async fn run_events_search(
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    // Through the CACHE wrapper, not the bare planner: `search_service::search`
-    // only stores `use_cache` on the request and never consults the cache —
-    // the caching lives in `search_service::cache::search`
-    // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
-    // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
@@ -2823,164 +2735,6 @@ mod tests {
             .await;
         let blocking = read_blocking_body("default", "a@a.com", &app_logs(), false, None).await;
         assert_stream_rejected(blocking.expect_err("blocking must 400 on a non-DBM stream")).await;
-    }
-
-    // A cached tail overlapping a since-rolled-up window would count that window twice.
-    #[test]
-    fn live_tail_searches_bypass_the_result_cache() {
-        let src = dbm_prod_source();
-        let start = src.find("async fn compute_tail(").expect("compute_tail");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        let calls: Vec<&str> = body
-            .match_indices("rollup::run_dbm_search(")
-            .map(|(i, _)| {
-                let call = &body[i..];
-                &call[..call
-                    .find("),")
-                    .or_else(|| call.find(");"))
-                    .expect("call end")]
-            })
-            .collect();
-        assert_eq!(calls.len(), 2, "rank + totals tail searches");
-        for call in calls {
-            assert!(
-                call.trim_end()
-                    .trim_end_matches(',')
-                    .rsplit(',')
-                    .next()
-                    .map(str::trim)
-                    == Some("false"),
-                "the live tail must not use the result cache: {call}"
-            );
-        }
-    }
-
-    // The cacher resumes after a cached end, so a row landing below it is never read.
-    #[test]
-    fn a_stats_range_cached_before_its_window_landed_never_rereads_it() {
-        let (w, delay) = (900_000_000_i64, 300_000_000_i64);
-        let e = 1_700_000_900_000_000_i64;
-        let (lo, t1) = (e - 4 * w, e + delay + 100_000_000);
-        let meta = infra::cache::meta::ResultCacheMeta {
-            start_time: lo,
-            end_time: t1 - delay,
-            is_descending: false,
-        };
-        let t2 = e + delay + w;
-        let mut deltas = Vec::new();
-        search_service::cache::cacher::calculate_deltas(&meta, lo, t2 + 1, &mut deltas);
-        assert!(meta.end_time >= e, "row E falls inside the cached segment");
-        assert!(
-            deltas.iter().all(|d| d.delta_start_time > e),
-            "no delta re-reads row E: {deltas:?}"
-        );
-    }
-
-    #[test]
-    fn stats_cache_plan_caches_only_below_the_settled_offset() {
-        let (w, e) = (900_000_000_i64, 1_700_000_900_000_000_i64);
-        let start = e - 4 * w;
-        assert_eq!(plan_stats_cache(start, e, None), StatsCachePlan::Uncached);
-        assert_eq!(
-            plan_stats_cache(start, e, Some(start)),
-            StatsCachePlan::Uncached
-        );
-        assert_eq!(plan_stats_cache(start, e, Some(e)), StatsCachePlan::Cached);
-        assert_eq!(
-            plan_stats_cache(start, e, Some(e + w)),
-            StatsCachePlan::Cached
-        );
-        assert_eq!(
-            plan_stats_cache(start, e, Some(e - w)),
-            StatsCachePlan::Split(e - w)
-        );
-        // A row stamped exactly at the cut is read by exactly one half.
-        let cut = e - w;
-        let (_, cached_hi) = stats_read_range(start, cut);
-        let (fresh_lo, _) = stats_read_range(cut, e);
-        assert_eq!(cached_hi, fresh_lo, "halves are contiguous and disjoint");
-        assert!(cut < cached_hi, "row at the cut is in the cached half");
-    }
-
-    #[test]
-    fn stats_settled_counts_only_live_streams() {
-        let (w, e) = (900_000_000_i64, 1_700_000_900_000_000_i64);
-        let offsets: std::collections::HashMap<String, (i64, String)> = [
-            ("a".to_string(), (e, String::new())),
-            ("b".to_string(), (e + w, "n".to_string())),
-            ("gone".to_string(), (e - 100 * w, String::new())),
-        ]
-        .into();
-        let live = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b"]), false),
-            Some(e),
-            "a deleted stream's frozen offset must not pin the cut"
-        );
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b", "gone"]), false),
-            Some(e - 100 * w)
-        );
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b"]), true),
-            None,
-            "an eligible stream not yet claimed may land its first window anywhere"
-        );
-        assert_eq!(stats_settled(&offsets, &live(&[]), false), None);
-        let claimed: std::collections::HashMap<String, (i64, String)> =
-            [("a".to_string(), (0, "n".to_string()))].into();
-        assert_eq!(
-            plan_stats_cache(e - w, e, stats_settled(&claimed, &live(&["a"]), false)),
-            StatsCachePlan::Uncached,
-            "claimed but not yet advanced"
-        );
-    }
-
-    #[test]
-    fn merged_stats_halves_keep_the_single_read_cap() {
-        let rows = |n: usize| vec![json!({}); n];
-        assert_eq!(merge_stats_rows(rows(3), rows(2)).len(), 5);
-        assert_eq!(
-            merge_stats_rows(rows(STATS_READ_SIZE), rows(7)).len(),
-            STATS_READ_SIZE
-        );
-    }
-
-    #[test]
-    fn stats_reads_cache_only_rolled_up_ranges() {
-        let src = dbm_prod_source();
-        let start = src
-            .find("async fn run_stats_search(")
-            .expect("run_stats_search");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        for needle in [
-            "stats_settled_offset(",
-            "plan_stats_cache(",
-            "merge_stats_rows(",
-        ] {
-            assert!(
-                body.contains(needle),
-                "the stats read must split the cache at the rollup offset: {needle}"
-            );
-        }
-        assert!(
-            !body.contains("STATS_READ_SIZE as i64, 30, true)"),
-            "an unconditional cached stats read undercounts windows written after caching"
-        );
-    }
-
-    #[test]
-    fn stats_settled_offset_reads_the_cached_schema_without_cloning_it() {
-        let src = dbm_prod_source();
-        let start = src
-            .find("async fn stats_settled_offset(")
-            .expect("stats_settled_offset");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        assert!(body.contains("infra::schema::get_cache("));
-        assert!(
-            !body.contains("infra::schema::get("),
-            "every stats read would deep-clone each unclaimed stream's schema"
-        );
     }
 
     /// A role granting the `db_monitoring` MODULE
@@ -4467,15 +4221,15 @@ mod tests {
         );
     }
 
-    /// Every `crate::search::search` in this module hands its response to the
+    /// Every `search_service::search` in this module hands its response to the
     /// guard. Discovered, not listed: a NEW read added with a bare `Ok(resp.hits)`
     /// is exactly the drift this must catch.
     #[test]
     fn test_every_dbm_search_routes_through_the_partial_guard() {
-        // EVERY read module, not just this one. `rollup::run_dbm_search` is a
-        // third read harness — it feeds the live tail, the sparklines, the
-        // endpoints endpoint AND the rollup WRITER, where a partial read does
-        // not merely render a wrong page but persists wrong aggregates.
+        // EVERY read module, not just this one. `run_trace_search` is a
+        // third read harness — it feeds the live tail, the sparklines and the
+        // endpoints endpoint; the rollup WRITER's `run_rollup_search`, where a
+        // partial read persists wrong aggregates, is in the core corpus.
         // The DBM read layer enters as its PRODUCTION corpus (all three of
         // models/service/handler, test tails already stripped per layer); the
         // two core modules are still whole files, so each is stripped here.
@@ -4494,13 +4248,12 @@ mod tests {
                 )),
             ),
         ];
-        // BOTH entrypoints count. A DBM read reaches the search layer either
-        // through the bare planner (`crate::search::search`) or through the
-        // result-cache wrapper (`search_service::cache::search`) — the latter is
-        // what a cached read must use, because the planner never consults the
-        // cache. A partial response is equally possible through either, so
-        // discovering only one would let a whole family of reads skip this guard.
-        let entrypoints = ["crate::search::search(", "search_service::cache::search("];
+        // A DBM read reaches the search layer through any of these, and each can return a
+        // partial response.
+        let entrypoints = [
+            "search_service::search(",
+            "search_service::grpc_search::grpc_search(",
+        ];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
@@ -4523,16 +4276,13 @@ mod tests {
                 );
             }
         }
-        // FIVE: the stats harness, the events harness, the METRICS harness
-        // (`run_metrics_search`, the instance-health sweep), and the rollup
-        // harness — the last spelling the call TWICE, once through the cache
-        // wrapper (reads) and once through the bare planner (the rollup writer,
-        // which must not cache). Every branch consumes a response; all guarded.
+        // FIVE: the stats, events, metrics and trace read harnesses, and the rollup
+        // writer's gRPC search. Every one consumes a response; all guarded.
         assert_eq!(
             total, 5,
-            "expected the stats, events and metrics harnesses plus the rollup \
-             harness's cached/uncached pair; found {total} — a new search was \
-             added, and it must decide what it does with a partial response"
+            "expected the stats, events, metrics and trace harnesses plus the rollup \
+             writer's search; found {total} — a new search was added, and it must \
+             decide what it does with a partial response"
         );
     }
 

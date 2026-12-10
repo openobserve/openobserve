@@ -45,7 +45,7 @@ use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
+use search_service::input::{RangeLimit, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -406,16 +406,9 @@ async fn search_index_window(
         raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = SearchService::cache::search(
-        &internal_trace_id,
-        org_id,
-        StreamType::Metadata,
-        None,
-        &request,
-        String::new(),
-        false,
-        None,
-        false,
+    let search = search_service::search(
+        SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)
+            .with_range_limit(RangeLimit::Skip),
     );
     match tokio::time::timeout(remaining, search).await {
         Ok(response) => response
@@ -1291,7 +1284,7 @@ pub(crate) async fn check_stream_permission(
 ) -> std::result::Result<(), Response> {
     #[cfg(feature = "enterprise")]
     if let Err(e) =
-        search_service::check_search_allowed(org_id, Some((stream_name, StreamType::Traces)))
+        search_service::gate::check_search_allowed(org_id, Some((stream_name, StreamType::Traces)))
     {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
@@ -1608,7 +1601,7 @@ pub async fn get_org_trace_time_range(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if let Err(e) = search_service::check_search_allowed(&org_id, None) {
+    if let Err(e) = search_service::gate::check_search_allowed(&org_id, None) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
     let request = match parse_lookup_request(&params) {

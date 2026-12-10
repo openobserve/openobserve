@@ -34,6 +34,7 @@ use o2_enterprise::enterprise::{
     oncall::routing::normalize_value,
     service_streams::{meta::ServiceMetadata, storage::ServiceStorage},
 };
+use search_service::input::SearchInput;
 
 use super::{
     DowntimeError,
@@ -723,7 +724,8 @@ async fn run_search(
         raw_streams: None,
     };
     let trace_id = config::ider::generate();
-    let resp = crate::search::search(&trace_id, org, query.stream_type, None, &req).await?;
+    let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
+    let resp = search_service::search(input).await?;
     Ok((resp.hits, resp.is_partial))
 }
 
@@ -854,6 +856,7 @@ mod tests {
                     filter_spellings: HashMap::new(),
                     filter_aliases: HashMap::new(),
                     has_data: None,
+                    alerts: vec![],
                 }]),
                 ..Default::default()
             },

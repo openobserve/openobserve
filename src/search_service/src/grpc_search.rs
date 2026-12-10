@@ -31,8 +31,6 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-use crate::server_internal_error;
-
 /// What a querier hands back for a search job.
 #[derive(Debug)]
 pub enum JobOutput {
@@ -98,6 +96,25 @@ pub async fn grpc_search_job(
     job_output(response)
 }
 
+/// Runs the partitioned search with a random Background querier as its leader, so the
+/// aggregation cache of its plan lives there; `timeout` bounds the whole search.
+#[tracing::instrument(name = "service:search:grpc_search_partitioned", skip_all)]
+pub async fn grpc_search_partitioned(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    in_req: &search::Request,
+    timeout: u64,
+) -> Result<search::Response, Error> {
+    let nodes = online_queriers(trace_id, Some(RoleGroup::Background)).await?;
+    let mut rng = StdRng::seed_from_u64(rand::random());
+    let node = nodes.choose(&mut rng).unwrap().clone();
+    let mut request = search_request(trace_id, org_id, stream_type, None, in_req)?;
+    request.use_partition = true;
+    let response = send_search_request(request, node, timeout).await?;
+    Ok(json::from_slice::<search::Response>(&response.response)?)
+}
+
 #[tracing::instrument(name = "service:search:grpc_search_multi", skip_all)]
 pub async fn grpc_search_multi(
     trace_id: &str,
@@ -115,7 +132,9 @@ pub async fn grpc_search_multi(
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     if nodes.is_empty() {
         log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(server_internal_error("no querier node online"));
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+            "no querier node online".to_string(),
+        )));
     }
 
     let mut rng = StdRng::seed_from_u64(rand::random());
@@ -143,6 +162,7 @@ pub async fn grpc_search_multi(
                 user_id: user_id.clone(),
                 request: req,
                 raw_streams: Vec::new(),
+                use_partition: false,
             });
             let node = Arc::new(node) as _;
             let timeout = in_req.timeout as u64;
@@ -201,7 +221,9 @@ async fn online_queriers(
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     if nodes.is_empty() {
         log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(server_internal_error("no querier node online"));
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+            "no querier node online".to_string(),
+        )));
     }
     Ok(nodes)
 }
@@ -246,7 +268,33 @@ async fn send_search(
     node: Node,
     timeout: u64,
 ) -> Result<proto::cluster_rpc::SearchResponse, Error> {
-    // make cluster request
+    let request = search_request(trace_id, org_id, stream_type, user_id, in_req)?;
+    send_search_request(request, node, timeout).await
+}
+
+fn search_request(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    in_req: &search::Request,
+) -> Result<proto::cluster_rpc::SearchRequest, Error> {
+    Ok(proto::cluster_rpc::SearchRequest {
+        trace_id: trace_id.to_string(),
+        org_id: org_id.to_string(),
+        stream_type: stream_type.as_str().to_string(),
+        user_id,
+        request: json::to_vec(in_req)?,
+        raw_streams: raw_streams_of(in_req.raw_streams.as_ref()),
+        use_partition: false,
+    })
+}
+
+async fn send_search_request(
+    request: proto::cluster_rpc::SearchRequest,
+    node: Node,
+    timeout: u64,
+) -> Result<proto::cluster_rpc::SearchResponse, Error> {
     let node_addr = node.grpc_addr.clone();
     let grpc_span = info_span!(
         "service:search:cluster:grpc_search",
@@ -254,21 +302,10 @@ async fn send_search(
         node_addr = node_addr.as_str(),
     );
 
-    let trace_id = trace_id.to_string();
-    let org_id = org_id.to_string();
-    let stream_type = stream_type.as_str();
-    let in_req = in_req.clone();
+    let trace_id = request.trace_id.clone();
     // The caller owns the RPC so cancelling a usage check also cancels its search.
     async move {
-        let req = bytes::Bytes::from(json::to_string(&in_req)?).to_vec();
-        let mut request = tonic::Request::new(proto::cluster_rpc::SearchRequest {
-            trace_id: trace_id.to_string(),
-            org_id: org_id.to_string(),
-            stream_type: stream_type.to_string(),
-            user_id: user_id.clone(),
-            request: req,
-            raw_streams: raw_streams_of(in_req.raw_streams.as_ref()),
-        });
+        let mut request = tonic::Request::new(request);
         let node = Arc::new(node) as _;
         let mut client = make_grpc_search_client(&trace_id, &mut request, &node, timeout).await?;
         let response = match client.search(request).await {
