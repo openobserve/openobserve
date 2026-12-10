@@ -60,7 +60,6 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     "/properties/validate",
     // Request body (Request struct) — internal tracking fields
     "/properties/request_body/properties/encoding",
-    "/properties/request_body/properties/clear_cache",
     "/properties/request_body/properties/search_type",
     "/properties/request_body/properties/search_event_context",
     // Query object (Query struct) — internal performance / streaming fields
@@ -554,7 +553,6 @@ mod tests {
                         // Request struct fields
                         "search_type": {"type": "string"},
                         "search_event_context": {"type": "object"},
-                        "clear_cache": {"type": "boolean"},
                         // Query struct (nested)
                         "query": {
                             "type": "object",
@@ -585,10 +583,6 @@ mod tests {
         assert!(
             rb.get("search_event_context").is_none(),
             "search_event_context should be removed"
-        );
-        assert!(
-            rb.get("clear_cache").is_none(),
-            "clear_cache should be removed"
         );
         assert!(
             rb.get("search_type").is_none(),

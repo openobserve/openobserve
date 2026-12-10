@@ -97,6 +97,8 @@ pub mod utils;
         ("org_id" = String, Path, description = "Organization name"),
         ("type" = Option<String>, Query, description = "Stream type. one of: logs, metrics, traces. Defaults to logs."),
         ("is_ui_histogram" = Option<bool>, Query, description = "Whether to return histogram data for UI (default: false)"),
+        ("use_cache" = Option<bool>, Query, description = "Read and write the search caches (default: true)"),
+        ("clear_cache" = Option<bool>, Query, description = "Drop the cached results of this query and search again (default: false)"),
         ("validate" = Option<bool>, Query, description = "Validate query fields against stream schema and User-Defined Schema (UDS). When enabled, returns error if queried fields are not in schema or not allowed by UDS (default: false)"),
     ),
     request_body(content = inline(Request), description = "Search query", content_type = "application/json", example = json!({

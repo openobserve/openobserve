@@ -77,13 +77,18 @@ pub struct Request {
     pub search_type: Option<SearchEventType>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub search_event_context: Option<SearchEventContext>,
+    /// HTTP entries take this from the `use_cache` URL param; the body carries it for gRPC and
+    /// jobs.
     #[serde(default = "default_use_cache")]
+    #[schema(ignore)]
     pub use_cache: bool,
     /// Set to false to skip the inverted index for this query.
     #[serde(default = "default_use_index")]
     #[schema(default = true)]
     pub use_index: bool,
+    /// HTTP entries take this from the `clear_cache` URL param, like `use_cache`.
     #[serde(default)]
+    #[schema(ignore)]
     pub clear_cache: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub local_mode: Option<bool>,
