@@ -232,10 +232,13 @@ pub(crate) async fn incident_entries(
     incident_id: &str,
     groups: &[FieldAlias],
 ) -> Result<Vec<StreamInfo>, axum::response::Response> {
+    use openobserve_core::authz::unavailable::require_permission;
+
     use crate::{common::meta::http::HttpResponse as MetaHttpResponse, request::security};
-    if !security::incidents_allowed(org_id, user_id, "GET").await {
-        return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
-    }
+    require_permission(
+        security::try_incidents_allowed(org_id, user_id, "GET").await,
+        "Unauthorized Access",
+    )?;
     let incident = match openobserve_core::alerts::incidents::get_incident_for_reader(
         org_id,
         incident_id,

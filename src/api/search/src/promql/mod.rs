@@ -35,7 +35,11 @@ use openobserve_core::{auth::UserEmail, metrics};
 use promql_parser::parser;
 use promql_service as core_promql;
 #[cfg(feature = "enterprise")]
-use {config::meta::stream::StreamType, o2_openfga::meta::mapping::OFGA_MODELS};
+use {
+    config::meta::stream::StreamType,
+    o2_openfga::meta::mapping::OFGA_MODELS,
+    openobserve_core::authz::unavailable::{self, AuthzUnavailable},
+};
 
 use crate::{
     common::{
@@ -1123,8 +1127,7 @@ async fn labels(
             .and_then(metrics::prom::try_into_metric_name)
         {
             Some(metric) => check_metric_permissions(org_id, _user_email, [metric]).await,
-            None => (!reads_all_metrics(org_id, _user_email).await)
-                .then(|| MetaHttpResponse::forbidden("Unauthorized Access")),
+            None => require_all_metrics(org_id, _user_email).await.err(),
         };
         if let Some(res) = denied {
             return res;
@@ -1234,8 +1237,8 @@ pub async fn label_values(
             }
         }
         None => {
-            if !reads_all_metrics(&org_id, &_user_email.user_id).await {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            if let Err(res) = require_all_metrics(&org_id, &_user_email.user_id).await {
+                return res;
             }
             MetricGrants::All
         }
@@ -1528,7 +1531,11 @@ async fn check_metric_permissions(
     user_id: &str,
     names: impl IntoIterator<Item = String>,
 ) -> Option<Response> {
+    let mut checked = HashSet::new();
     for name in names {
+        if !checked.insert(name.clone()) {
+            continue;
+        }
         if let Some(res) = openobserve_core::authz::check_stream_permissions(
             &name,
             org_id,
@@ -1555,17 +1562,17 @@ fn series_metric_names(selector: Option<&parser::VectorSelector>) -> Vec<String>
 
 /// A Check, not `org_wide_readable`, so an unreachable OpenFGA still admits offline-access roles.
 #[cfg(feature = "enterprise")]
-async fn reads_all_metrics(org_id: &str, user_id: &str) -> bool {
+async fn reads_all_metrics(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
     use openobserve_core::auth::AuthExtractor;
 
     if db::user::is_root_user(user_id) {
-        return true;
+        return Ok(true);
     }
     let Some(user) = db::org_users::get_cached_user_org(org_id, user_id) else {
-        return false;
+        return Ok(false);
     };
     // `use_all_org` rewrites the org id in the object to `_all_{org}`
-    openobserve_core::authz::check_permissions(
+    openobserve_core::authz::try_check_permissions(
         user_id,
         AuthExtractor {
             auth: "".to_string(),
@@ -1585,11 +1592,27 @@ async fn reads_all_metrics(org_id: &str, user_id: &str) -> bool {
     .await
 }
 
+/// [`reads_all_metrics`] as a handler answer: 403 when denied, 503 when OpenFGA cannot answer.
+#[cfg(feature = "enterprise")]
+async fn require_all_metrics(org_id: &str, user_id: &str) -> Result<(), Response> {
+    unavailable::require_permission(
+        reads_all_metrics(org_id, user_id).await,
+        "Unauthorized Access",
+    )
+}
+
 /// Ignores `list_only_permitted`: this list is the only gate on the metric names a caller sees.
 #[cfg(feature = "enterprise")]
 async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Response> {
-    if reads_all_metrics(org_id, user_id).await {
-        return Ok(MetricGrants::All);
+    match reads_all_metrics(org_id, user_id).await {
+        Ok(true) => return Ok(MetricGrants::All),
+        Ok(false) => {}
+        Err(err) => {
+            return Err(unavailable::unavailable_response(
+                unavailable::SITE_PERMISSION_CHECK,
+                err,
+            ));
+        }
     }
     if db::org_users::get_cached_user_org(org_id, user_id).is_none() {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
@@ -1602,7 +1625,7 @@ async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Resp
             MetricGrants::All => Err(MetaHttpResponse::forbidden("Unauthorized Access")),
             grants => Ok(grants),
         },
-        Err(e) => Err(MetaHttpResponse::forbidden(e.to_string())),
+        Err(e) => Err(unavailable::list_error_response(&e)),
     }
 }
 
@@ -2456,6 +2479,122 @@ mod tests {
         ];
         for (i, response) in responses.into_iter().enumerate() {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "handler #{i}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn metric_discovery_answers_503_when_openfga_cannot_answer() {
+        use common::infra::config::{ORG_USERS, USERS};
+        use config::meta::user::{UserRole, UserType};
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        const CHILD: &str = "O2_PROMQL_AUTHZ_OUTAGE_CHILD";
+        // The OpenFGA switch is read once per process, so only a child can turn it on.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "promql::tests::metric_discovery_answers_503_when_openfga_cannot_answer",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("O2_OPENFGA_ENABLED", "true")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let user = "svc-promql-outage@example.com";
+        USERS.insert(
+            user.to_string(),
+            UserRecord {
+                email: user.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: false,
+                password_ext: None,
+                user_type: UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        ORG_USERS.insert(
+            format!("default/{user}"),
+            OrgUserRecord {
+                email: user.to_string(),
+                org_id: "default".to_string(),
+                role: UserRole::ServiceAccount,
+                token: String::new(),
+                rum_token: None,
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+        let headers = || {
+            Headers(UserEmail {
+                user_id: user.to_owned(),
+            })
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let responses = runtime.block_on(async {
+            [
+                labels_get(
+                    Path("default".to_owned()),
+                    Query(config::meta::promql::RequestLabels {
+                        matcher: None,
+                        start: None,
+                        end: None,
+                    }),
+                    headers(),
+                )
+                .await,
+                label_values(
+                    Path(("default".to_owned(), "__name__".to_owned())),
+                    Query(config::meta::promql::RequestLabelValues {
+                        matcher: None,
+                        start: None,
+                        end: None,
+                    }),
+                    headers(),
+                )
+                .await,
+                metadata(
+                    Path("default".to_owned()),
+                    Query(config::meta::promql::RequestMetadata {
+                        limit: None,
+                        metric: None,
+                    }),
+                    headers(),
+                )
+                .await,
+            ]
+        });
+        for (i, response) in responses.into_iter().enumerate() {
+            assert_eq!(
+                response.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "handler #{i}"
+            );
+            assert_eq!(
+                response.headers()["x-o2-authz"],
+                "unavailable",
+                "handler #{i}"
+            );
         }
     }
 

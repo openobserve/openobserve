@@ -101,6 +101,8 @@ pub enum DowntimeError {
         message: String,
         retry_after_secs: i64,
     },
+    /// OpenFGA could not answer a permission check; a 503, never a refusal.
+    Unavailable(crate::authz::unavailable::AuthzUnavailable),
 }
 
 impl std::fmt::Display for DowntimeError {
@@ -112,6 +114,7 @@ impl std::fmt::Display for DowntimeError {
                 f.write_str(m)
             }
             Self::RateLimited { message, .. } => f.write_str(message),
+            Self::Unavailable(err) => write!(f, "{err}"),
         }
     }
 }
@@ -126,7 +129,16 @@ impl From<infra::errors::Error> for DowntimeError {
 
 impl From<anyhow::Error> for DowntimeError {
     fn from(e: anyhow::Error) -> Self {
-        Self::Internal(e.to_string())
+        match crate::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => Self::Unavailable(outage),
+            None => Self::Internal(e.to_string()),
+        }
+    }
+}
+
+impl From<crate::authz::unavailable::AuthzUnavailable> for DowntimeError {
+    fn from(err: crate::authz::unavailable::AuthzUnavailable) -> Self {
+        Self::Unavailable(err)
     }
 }
 
@@ -180,7 +192,7 @@ pub async fn list(
         .filter(|row| !folders.contains(&row.folder_id))
         .map(|row| (row.id.clone(), row.folder_id.clone()))
         .collect();
-    let granted = access::individually_readable(org, user_id, outside).await;
+    let granted = access::individually_readable(org, user_id, outside).await?;
     let items = rows
         .iter()
         .filter(|row| folders.contains(&row.folder_id) || granted.contains(&row.id))
@@ -478,13 +490,13 @@ pub async fn extend(
         });
     }
     let new_end = extended_end(window.end, req, now)?;
-    if !crate::auth::check_folder_write_permissions(
+    if !crate::auth::try_check_folder_write_permissions(
         org,
         user_id,
         "downtime_folders",
         &before.folder_id,
     )
-    .await
+    .await?
     {
         return Err(DowntimeError::Forbidden(
             "Extending a recurring downtime creates a new one, and you cannot create downtimes in its folder."
@@ -665,16 +677,21 @@ pub async fn banners_for_org(
 }
 
 /// The downtime folders the user may LIST; the folder list route lets every caller through.
-pub async fn listable_folders(org: &str, user_id: &str, folders: Vec<Folder>) -> Vec<Folder> {
+/// An OpenFGA outage fails the whole list rather than hiding folders.
+pub async fn listable_folders(
+    org: &str,
+    user_id: &str,
+    folders: Vec<Folder>,
+) -> Result<Vec<Folder>, DowntimeError> {
     let ids = folders
         .iter()
         .map(|f| f.folder_id.clone())
         .collect::<Vec<_>>();
-    let allowed = access::retain_listable_folders(org, user_id, ids).await;
-    folders
+    let allowed = access::retain_listable_folders(org, user_id, ids).await?;
+    Ok(folders
         .into_iter()
         .filter(|f| allowed.contains(&f.folder_id))
-        .collect()
+        .collect())
 }
 
 /// Replicated rows answer this, so every region sees that a follow-up continues `parent`'s window.
@@ -3195,11 +3212,32 @@ mod tests {
                 allow_static_token: false,
             },
         );
-        let kept =
-            listable_folders("acme", root, vec![folder("default"), folder("payments")]).await;
+        let kept = listable_folders("acme", root, vec![folder("default"), folder("payments")])
+            .await
+            .unwrap();
         let ids: Vec<_> = kept.iter().map(|f| f.folder_id.as_str()).collect();
         assert_eq!(ids, ["default", "payments"]);
-        assert!(listable_folders("acme", root, vec![]).await.is_empty());
+        assert!(
+            listable_folders("acme", root, vec![])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_list_outage_carried_by_anyhow_is_unavailable_not_internal() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        assert!(matches!(
+            DowntimeError::from(anyhow::Error::new(outage)),
+            DowntimeError::Unavailable(got) if got == outage
+        ));
+        assert!(matches!(
+            DowntimeError::from(anyhow::anyhow!("db down")),
+            DowntimeError::Internal(_)
+        ));
     }
 
     #[test]

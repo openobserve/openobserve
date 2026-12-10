@@ -45,7 +45,7 @@ use infra::table::{
 };
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::try_check_permissions;
 use openobserve_core::{auth::UserEmail, self_reporting::triggers_schema as trigger_stream};
 use search_service::{self as SearchService, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
@@ -55,10 +55,7 @@ use utoipa::ToSchema;
 use crate::{
     common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id},
     request::{OutboundOutcome, OutboundTarget, with_outbound_audit},
-    service::{
-        auth::check_folder_write_permissions,
-        workflows::{self, InputMap, TriggerWorkflowError},
-    },
+    service::workflows::{self, InputMap, TriggerWorkflowError},
 };
 
 /// Bounded because a move runs one OpenFGA check per id before authorizing anything.
@@ -313,10 +310,17 @@ pub async fn save_workflow(
     let folder = workflows::normalize_folder_slug(query.get("folder").map(|s| s.as_str()));
 
     // Drafts are folder-scoped too, so the same check gates both branches.
-    if !check_folder_write_permissions(&org_id, &user_email.user_id, "workflow_folder", folder)
-        .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "workflow_folder",
+            folder,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     if !is_draft {
@@ -410,7 +414,7 @@ pub async fn list_workflows(
     {
         Ok(list) => list,
         Err(e) => {
-            return common::meta::http::HttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     };
     // Get List of allowed objects ends
@@ -569,7 +573,7 @@ pub async fn move_workflows(
     #[cfg(feature = "enterprise")]
     {
         let checks = body.workflow_ids.iter().map(|id| {
-            check_permissions(
+            try_check_permissions(
                 id,
                 &org_id,
                 &user_email.user_id,
@@ -581,20 +585,28 @@ pub async fn move_workflows(
                 false,
             )
         });
-        if !futures::future::join_all(checks).await.iter().all(|ok| *ok) {
-            return MetaHttpResponse::forbidden("Forbidden");
+        let answer = futures::future::join_all(checks)
+            .await
+            .into_iter()
+            .try_fold(true, |all, answer| answer.map(|allowed| all && allowed));
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Forbidden")
+        {
+            return res;
         }
     }
 
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "workflow_folder",
-        &body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "workflow_folder",
+            &body.dst_folder_id,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
 
     match workflows::move_workflows(&org_id, &body.workflow_ids, &body.dst_folder_id).await {
@@ -1371,10 +1383,18 @@ pub async fn promote_draft(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty());
     if let Some(folder) = folder
-        && !check_folder_write_permissions(&org_id, &user_email.user_id, "workflow_folder", folder)
-            .await
+        && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            openobserve_core::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "workflow_folder",
+                folder,
+            )
+            .await,
+            "Unauthorized Access",
+        )
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
 
     let draft = match workflows::get_draft_by_id(&org_id, &id).await {
@@ -1395,15 +1415,17 @@ pub async fn promote_draft(
             .await
             .ok()
             .flatten();
-        if !check_folder_write_permissions(
-            &org_id,
-            &user_email.user_id,
-            "workflow_folder",
-            workflows::normalize_folder_slug(own.as_deref()),
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            openobserve_core::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "workflow_folder",
+                workflows::normalize_folder_slug(own.as_deref()),
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
     }
 

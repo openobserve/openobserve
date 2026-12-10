@@ -29,7 +29,10 @@ use common::meta::organization::{
 use config::utils::time::now_micros;
 use o2_enterprise::enterprise::ai::client::{PolicyGrant, TurnPolicy};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -143,7 +146,11 @@ pub async fn get_settings(
         return error::permission_denied("Unauthorized Access");
     }
     let settings = org_ai(&org_id).await;
-    if !is_settings_admin(&org_id, &user_id).await {
+    let admin = match is_settings_admin(&org_id, &user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    if !admin {
         return Json(MemberSettingsView {
             enabled: settings.enabled,
         })
@@ -186,7 +193,11 @@ pub async fn put_settings(
         Err(response) => return response,
     };
     let user_id = user_email.user_id;
-    if !is_settings_admin(&org_id, &user_id).await {
+    let admin = match is_settings_admin(&org_id, &user_id).await {
+        Ok(admin) => admin,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    if !admin {
         return error::permission_denied(
             "Only organization administrators can change the Autobot settings",
         );
@@ -323,9 +334,9 @@ fn view(org_id: &str, settings: &OrgAiSettings) -> SettingsView {
 }
 
 /// The real authorizer's decision on the settings `PUT`, and the org-admin rule on top of it.
-async fn is_settings_admin(org_id: &str, user_id: &str) -> bool {
-    capabilities::is_org_admin(org_id, user_id).await
-        && capabilities::may(org_id, user_id, &["ai", "settings"], "PUT").await
+async fn is_settings_admin(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    Ok(capabilities::is_org_admin(org_id, user_id).await
+        && capabilities::try_may(org_id, user_id, &["ai", "settings"], "PUT").await?)
 }
 
 fn validate(update: &SettingsUpdate, deployment: Deployment) -> Result<(), &'static str> {

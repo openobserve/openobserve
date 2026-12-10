@@ -147,10 +147,15 @@ pub async fn events(
     let mut orgs = vec![org_id];
     for org in extra {
         // The path org passed the middleware; each added one must pass the list route's check.
-        if super::capabilities::may(&org, &user_email, &["ai", "chats"], "GET").await {
-            orgs.push(org);
-        } else {
-            refused.push(org);
+        match super::capabilities::try_may(&org, &user_email, &["ai", "chats"], "GET").await {
+            Ok(true) => orgs.push(org),
+            Ok(false) => refused.push(org),
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
         }
     }
     let auth_handle = super::chats::login_key(in_req.headers())

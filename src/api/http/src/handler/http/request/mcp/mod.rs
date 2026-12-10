@@ -25,7 +25,10 @@ use futures_util::StreamExt;
 use openobserve_api_common::auth::delegation::DelegatedCaller;
 #[cfg(feature = "enterprise")]
 use openobserve_core::mcp_oauth::o2_oauth_on;
-use openobserve_core::mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, may_write_tools};
+use openobserve_core::{
+    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
+    mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, try_may_write_tools},
+};
 use openobserve_mcp::{
     MCP_PROTOCOL_VERSION_MODERN, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCPRequest, ToolAccess,
     decode_mcp_header_value, handle_mcp_request, handle_mcp_request_stream,
@@ -60,12 +63,13 @@ enum Caller {
 }
 
 /// The tools `/mcp` lets this request reach; only a person's permission is read, once.
+/// An OpenFGA outage is a 503, never a read-only tool list.
 async fn tool_access(
     org_id: &str,
     headers: &HeaderMap,
     grant: Option<&Extension<McpCaller>>,
     run: Option<&Extension<DelegatedCaller>>,
-) -> ToolAccess {
+) -> Result<ToolAccess, Response> {
     let caller = match (grant, run) {
         (Some(Extension(grant)), _) if grant.access == ACCESS_READ => Caller::ReadOnlyGrant,
         (Some(_), _) => Caller::Grant,
@@ -75,11 +79,13 @@ async fn tool_access(
     let may_write = match caller {
         Caller::Member | Caller::Grant => {
             let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
-            may_write_tools(org_id, user_id.unwrap_or_default()).await
+            try_may_write_tools(org_id, user_id.unwrap_or_default())
+                .await
+                .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))?
         }
         Caller::Run | Caller::ReadOnlyGrant => None,
     };
-    access_for(caller, may_write)
+    Ok(access_for(caller, may_write))
 }
 
 /// A run token reads only, whatever the agent in front lets through; a person writes only with
@@ -349,7 +355,10 @@ pub async fn handle_mcp_post(
     >,
     Json(mcp_request): Json<MCPRequest>,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     #[cfg(feature = "enterprise")]
     let audited = called_tool(&mcp_request).and_then(|tool| {
         use openobserve_core::mcp_oauth::audit;
@@ -551,7 +560,10 @@ pub async fn handle_mcp_get(
     run: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     // Extract auth token from Authorization header
     let auth_token = headers
         .get(header::AUTHORIZATION)

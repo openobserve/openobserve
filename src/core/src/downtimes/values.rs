@@ -39,6 +39,7 @@ use super::{
     DowntimeError,
     matching::{Inventory, Item, Visibility},
 };
+use crate::authz::unavailable::AuthzUnavailable;
 
 /// The suggestion list stops here, and the search runs only while fewer values are known.
 pub const MAX_VALUES: usize = 50;
@@ -133,7 +134,7 @@ pub async fn values(
     let visibility = super::access::visibility(org, user_id, candidates).await?;
     let records = registry_records(org, &pairs).await?;
     let mut known = inventory_values(&inventory, &visibility, &req.key, &pairs);
-    let readable = searchable_records(org, user_id, &records).await;
+    let readable = searchable_records(org, user_id, &records).await?;
     known.extend(registry_values(&readable, &req.key, &pairs));
     let may_search = !is_priority(org, &req.key).await?;
     let plan = SearchPlan {
@@ -145,12 +146,23 @@ pub async fn values(
         rows_per_stream: VALUES_ROWS_PER_STREAM,
     };
     let (records, groups) = (&records, &groups);
+    // The search runs only when `answer` needs it; its outage fails the request, not a partial.
+    let outage = std::sync::OnceLock::new();
+    let outage_seen = &outage;
     let search = move || async move {
         let streams = stream_columns(org, groups, &plan).await;
         let queries = stream_queries(records, groups, &streams, &plan);
-        search_values(org, user_id, queries, &plan).await
+        search_values(org, user_id, queries, &plan)
+            .await
+            .unwrap_or_else(|err| {
+                let _ = outage_seen.set(err);
+                (vec![], true)
+            })
     };
     let mut response = answer(&prefix, known, may_search, search).await;
+    if let Some(err) = outage.get() {
+        return Err(DowntimeError::Unavailable(*err));
+    }
     if req.key == "service" {
         crate::service_identity::display_feed::ensure(org).await;
         let keys = response.values.iter().map(|v| v.value.clone());
@@ -302,7 +314,7 @@ pub async fn searchable_records(
     org: &str,
     user_id: &str,
     records: &[ServiceMetadata],
-) -> Vec<ServiceMetadata> {
+) -> Result<Vec<ServiceMetadata>, AuthzUnavailable> {
     let (org, user_id) = (org.to_string(), user_id.to_string());
     readable_records(records, move |stream_type, stream| {
         let (org, user_id) = (org.clone(), user_id.clone());
@@ -312,13 +324,14 @@ pub async fn searchable_records(
 }
 
 /// A record is kept only when `may_read` allows each of its streams; a plain `Fn` keeps it `Send`.
+/// An outage on any stream fails the whole answer instead of dropping the record.
 pub async fn readable_records<F, Fut>(
     records: &[ServiceMetadata],
     may_read: F,
-) -> Vec<ServiceMetadata>
+) -> Result<Vec<ServiceMetadata>, AuthzUnavailable>
 where
     F: Fn(StreamType, String) -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let mut allowed: HashMap<(StreamType, String), bool> = HashMap::new();
     let mut kept = Vec::new();
@@ -330,7 +343,7 @@ where
             let may = match allowed.get(&key) {
                 Some(may) => *may,
                 None => {
-                    let may = may_read(key.0, key.1.clone()).await;
+                    let may = may_read(key.0, key.1.clone()).await?;
                     allowed.insert(key, may);
                     may
                 }
@@ -341,7 +354,7 @@ where
             kept.push(record.clone());
         }
     }
-    kept
+    Ok(kept)
 }
 
 /// Every log, metric and trace stream of the org, with the group fields it carries.
@@ -428,20 +441,19 @@ pub fn stream_queries(
 }
 
 /// Skips streams the caller may not search, since their values would leak; true when incomplete.
+/// An outage on any stream check fails the whole search instead of skipping the stream.
 pub async fn search_values(
     org: &str,
     user_id: &str,
     queries: Vec<StreamQuery>,
     plan: &SearchPlan<'_>,
-) -> (Vec<Found>, bool) {
+) -> Result<(Vec<Found>, bool), AuthzUnavailable> {
+    let queries = searchable_queries(org, user_id, queries).await?;
     let end = config::utils::time::now_micros();
     let start = end - plan.window_micros;
     let timeout_secs = plan.deadline.as_secs().max(1) as i64;
     let rows = plan.rows_per_stream;
-    run_parallel(queries, plan.deadline, move |query| async move {
-        if !may_search(org, user_id, query.stream_type, &query.stream).await {
-            return (vec![], false);
-        }
+    let found = run_parallel(queries, plan.deadline, move |query| async move {
         match run_search(org, &query, start, end, rows, timeout_secs).await {
             Ok((hits, partial)) => (
                 hits.iter()
@@ -459,7 +471,27 @@ pub async fn search_values(
             }
         }
     })
-    .await
+    .await;
+    Ok(found)
+}
+
+/// The queries whose stream the caller may search, in their order.
+async fn searchable_queries(
+    org: &str,
+    user_id: &str,
+    queries: Vec<StreamQuery>,
+) -> Result<Vec<StreamQuery>, AuthzUnavailable> {
+    let checked: Vec<Result<Option<StreamQuery>, AuthzUnavailable>> =
+        futures::stream::iter(queries)
+            .map(|query| async move {
+                let allowed = may_search(org, user_id, query.stream_type, &query.stream).await?;
+                Ok(allowed.then_some(query))
+            })
+            .buffered(MAX_SEARCH_STREAMS)
+            .collect()
+            .await;
+    let checked = checked.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(checked.into_iter().flatten().collect())
 }
 
 /// Runs the queries ten at a time and keeps what answered before the deadline; true if incomplete.
@@ -676,20 +708,24 @@ fn stream_query(
     })
 }
 
-async fn may_search(org: &str, user_id: &str, stream_type: StreamType, stream: &str) -> bool {
-    let denied = crate::authz::check_stream_permissions(
+async fn may_search(
+    org: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<bool, AuthzUnavailable> {
+    let allowed = crate::authz::try_check_stream_permissions(
         stream,
         org,
         user_id,
         &stream_type,
         crate::authz::StreamPermissionResourceType::Search,
     )
-    .await
-    .is_some();
-    if denied {
+    .await?;
+    if !allowed {
         log::debug!("[DOWNTIMES] values: {user_id} may not search {stream_type}/{stream}; skipped");
     }
-    !denied
+    Ok(allowed)
 }
 
 async fn run_search(
@@ -1000,7 +1036,9 @@ mod tests {
             )])),
         };
         let records = vec![record("payments-api", "node-2", 2, "app_logs", &[])];
-        let readable = readable_records(&records, |_, _| async { false }).await;
+        let readable = readable_records(&records, |_, _| async { Ok(false) })
+            .await
+            .unwrap();
         let mut known = inventory_values(&inventory, &visibility, "host", &[]);
         known.extend(registry_values(&readable, "host", &[]));
         let resp = answer("", known, false, no_search).await;
@@ -1339,5 +1377,30 @@ mod tests {
                 ("nats", Some("nats")),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_stream_fails_the_records_instead_of_dropping_one() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let records = vec![
+            record("payments-api", "node-1", 1, "app_logs", &[]),
+            record("payments-api", "node-2", 2, "down_logs", &[]),
+        ];
+        let got = readable_records(&records, |_, stream: String| async move {
+            if stream == "down_logs" {
+                Err(AuthzUnavailable::from(UnavailableReason::Timeout))
+            } else {
+                Ok(true)
+            }
+        })
+        .await;
+        assert_eq!(got.unwrap_err().reason, UnavailableReason::Timeout);
+        let denied = readable_records(&records, |_, stream: String| async move {
+            Ok(stream != "down_logs")
+        })
+        .await
+        .unwrap();
+        assert_eq!(denied.len(), 1, "a deny still drops only its record");
     }
 }

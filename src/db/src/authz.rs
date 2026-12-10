@@ -14,6 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use common::meta::authz::Authz;
+#[cfg(feature = "enterprise")]
+use o2_openfga::authorizer::{authz::ListObjectsFailure, decision::Unavailable};
 
 #[cfg(feature = "enterprise")]
 pub async fn set_ownership(org_id: &str, obj_type: &str, obj: Authz) {
@@ -140,6 +142,7 @@ pub async fn list_objects_for_user(
 }
 
 /// [`list_objects_for_user`] whatever `list_only_permitted` says, for lists that carry secrets.
+/// An OpenFGA outage stays downcastable to `Unavailable` (see [`outage_of`]); a refusal does not.
 #[cfg(feature = "enterprise")]
 pub async fn list_permitted_objects(
     org_id: &str,
@@ -157,7 +160,7 @@ pub async fn list_permitted_objects(
         .flatten()
         .map(|user| user.role.to_string())
         .unwrap_or_default();
-    let objects = o2_openfga::authorizer::authz::list_objects(
+    let objects = o2_openfga::authorizer::authz::try_list_objects(
         user_id,
         permission,
         object_type,
@@ -165,11 +168,20 @@ pub async fn list_permitted_objects(
         &role,
     )
     .await
-    .map_err(|_| anyhow::anyhow!("Unauthorized Access"))?;
+    .map_err(|err| match err {
+        ListObjectsFailure::Unavailable(unavailable) => anyhow::Error::new(unavailable),
+        ListObjectsFailure::Rejected(_) => anyhow::anyhow!("Unauthorized Access"),
+    })?;
     log::debug!(
         "list_permitted_objects for user {user_id} from {org_id} org returns: {objects:#?}"
     );
     Ok(Some(objects))
+}
+
+/// The OpenFGA outage a [`list_permitted_objects`] error carries; `None` is a refusal (403).
+#[cfg(feature = "enterprise")]
+pub fn outage_of(err: &anyhow::Error) -> Option<Unavailable> {
+    err.downcast_ref::<Unavailable>().copied()
 }
 
 /// Folders of the OpenFGA `folder_type` the user may list, whatever `list_only_permitted` says;
@@ -249,6 +261,14 @@ mod tests {
                 "{objects:?}"
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_only_a_list_outage_is_an_outage() {
+        let outage = anyhow::Error::new(Unavailable::Timeout);
+        assert_eq!(outage_of(&outage), Some(Unavailable::Timeout));
+        assert_eq!(outage_of(&anyhow::anyhow!("Unauthorized Access")), None);
     }
 
     #[cfg(feature = "enterprise")]

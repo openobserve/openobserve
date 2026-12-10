@@ -28,6 +28,10 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
+};
+#[cfg(feature = "enterprise")]
 use {
     super::models::RangeQuery,
     axum::extract::Query,
@@ -54,8 +58,12 @@ fn licensed() -> bool {
 
 /// Whether the caller holds `incidents` `method` (LIST or GET); everyone does when OpenFGA is off.
 #[cfg(feature = "enterprise")]
-async fn incidents_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
-    openobserve_core::auth::check_permissions(
+async fn incidents_allowed(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
+    openobserve_core::auth::try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -131,7 +139,10 @@ pub async fn get_overview(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(overview(&CorePort, &org_id, &q).await)
 }
 
@@ -480,7 +491,10 @@ pub async fn get_tenants(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(tenants(&CorePort, &org_id, &q).await)
 }
 
@@ -526,7 +540,10 @@ pub async fn get_tenant(
         return unauthorized_response();
     }
     let mut q = service_query(&q);
-    q.hide_incidents = !incidents_allowed(&org_id, &user.user_id, "LIST").await;
+    q.hide_incidents = match incidents_allowed(&org_id, &user.user_id, "LIST").await {
+        Ok(allowed) => !allowed,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     respond(tenant_detail(&CorePort, &org_id, &q, &tenant_id).await)
 }
 
@@ -564,8 +581,12 @@ pub async fn get_incident_impact(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
 ) -> HttpResponse {
-    if !licensed() || !incidents_allowed(&org_id, &user.user_id, "GET").await {
+    if !licensed() {
         return unauthorized_response();
+    }
+    let answer = incidents_allowed(&org_id, &user.user_id, "GET").await;
+    if let Err(res) = require_permission(answer, "Unauthorized Access") {
+        return res;
     }
     respond(incident_impact(&CorePort, &org_id, &incident_id).await)
 }

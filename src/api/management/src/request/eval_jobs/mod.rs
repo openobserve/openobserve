@@ -74,7 +74,7 @@ pub async fn list_eval_jobs(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     };
     #[cfg(not(feature = "enterprise"))]

@@ -26,7 +26,10 @@ use futures::{StreamExt, stream};
 use infra::{db::get_orm_client_ro, errors::Error as InfraError};
 use o2_openfga::{authorizer::authz::list_objects, meta::mapping::OFGA_MODELS};
 use openobserve_core::{
-    alerts::alert, auth::check_permissions, background_access::rbac_enforced, users,
+    alerts::alert,
+    authz::unavailable::{AuthzUnavailable, list_unavailable},
+    background_access::rbac_enforced,
+    users,
 };
 use svix_ksuid::Ksuid;
 
@@ -73,10 +76,50 @@ impl AlertGrants {
     }
 }
 
+/// Why a reader's alert visibility was not resolved; an outage is never a narrower view.
+#[derive(Debug)]
+pub(crate) enum VisibilityError {
+    Infra(InfraError),
+    Unavailable(AuthzUnavailable),
+}
+
+impl VisibilityError {
+    /// An `anyhow` error whose outage stays downcastable through `list_unavailable`.
+    pub(crate) fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::Infra(e) => anyhow::Error::new(e),
+            Self::Unavailable(e) => anyhow::Error::new(e),
+        }
+    }
+}
+
+impl std::fmt::Display for VisibilityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Infra(e) => e.fmt(f),
+            Self::Unavailable(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for VisibilityError {}
+
+impl From<InfraError> for VisibilityError {
+    fn from(e: InfraError) -> Self {
+        Self::Infra(e)
+    }
+}
+
+impl From<AuthzUnavailable> for VisibilityError {
+    fn from(e: AuthzUnavailable) -> Self {
+        Self::Unavailable(e)
+    }
+}
+
 /// The permission and alert reads a subject filter makes; tests count them.
 pub(crate) trait AlertAuthority {
-    async fn org_wide(&self, resource: &'static str) -> bool;
-    async fn grants(&self) -> AlertGrants;
+    async fn org_wide(&self, resource: &'static str) -> Result<bool, AuthzUnavailable>;
+    async fn grants(&self) -> Result<AlertGrants, AuthzUnavailable>;
     /// Each existing alert's folder id; a missing alert is absent.
     async fn folders_of(&self, alert_ids: Vec<String>) -> HashMap<String, String>;
     /// Every alert of the org with its folder id, for a probe too large to name its alerts.
@@ -89,33 +132,42 @@ pub(crate) struct LiveAuthority<'a> {
 }
 
 impl LiveAuthority<'_> {
-    /// A failed listing grants nothing, as a failed per-alert check denies.
-    async fn listed(&self, permission: &str, resource: &str, role: &str) -> Vec<String> {
+    /// A refused listing grants nothing; an outage is `Err`, never an empty grant set.
+    async fn listed(
+        &self,
+        permission: &str,
+        resource: &str,
+        role: &str,
+    ) -> Result<Vec<String>, AuthzUnavailable> {
         let object_type = OFGA_MODELS.get(resource).map_or(resource, |m| m.key);
-        list_objects(self.user_id, permission, object_type, self.org_id, role)
-            .await
-            .unwrap_or_else(|e| {
-                log::warn!("autoobserve: listing {object_type} grants failed: {e}");
-                Vec::new()
-            })
+        match list_objects(self.user_id, permission, object_type, self.org_id, role).await {
+            Ok(objects) => Ok(objects),
+            Err(e) => match list_unavailable(&e) {
+                Some(outage) => Err(outage),
+                None => {
+                    log::warn!("autoobserve: listing {object_type} grants failed: {e}");
+                    Ok(Vec::new())
+                }
+            },
+        }
     }
 }
 
 impl AlertAuthority for LiveAuthority<'_> {
-    async fn org_wide(&self, resource: &'static str) -> bool {
-        org_wide_allows(self.org_id, self.user_id, resource, "GET").await
+    async fn org_wide(&self, resource: &'static str) -> Result<bool, AuthzUnavailable> {
+        try_org_wide_allows(self.org_id, self.user_id, resource, "GET").await
     }
 
-    async fn grants(&self) -> AlertGrants {
+    async fn grants(&self) -> Result<AlertGrants, AuthzUnavailable> {
         let Some(user) = users::get_user(Some(self.org_id), self.user_id).await else {
-            return AlertGrants::default();
+            return Ok(AlertGrants::default());
         };
         let role = user.role.to_string();
         let (folders, alerts) = tokio::join!(
             self.listed("GET", "alert_folders", &role),
             self.listed("GET_INDIVIDUAL_FROM_ROLE", "alerts", &role),
         );
-        AlertGrants::from_objects(self.org_id, folders, alerts)
+        Ok(AlertGrants::from_objects(self.org_id, folders?, alerts?))
     }
 
     async fn folders_of(&self, alert_ids: Vec<String>) -> HashMap<String, String> {
@@ -163,16 +215,16 @@ pub(crate) struct Probe {
 pub(crate) async fn alert_visibility<A, P, F>(
     auth: &A,
     probe: P,
-) -> Result<AlertVisibility, InfraError>
+) -> Result<AlertVisibility, VisibilityError>
 where
     A: AlertAuthority,
     P: FnOnce() -> F,
     F: Future<Output = Result<Probe, InfraError>>,
 {
-    if auth.org_wide("alerts").await {
+    if auth.org_wide("alerts").await? {
         return Ok(AlertVisibility::Org);
     }
-    let grants = auth.grants().await;
+    let grants = auth.grants().await?;
     if grants.every_folder {
         return Ok(AlertVisibility::AnyAlert);
     }
@@ -200,7 +252,7 @@ pub(crate) async fn live_visibility<P, F>(
     org_id: &str,
     user_id: &str,
     probe: P,
-) -> Result<AlertVisibility, InfraError>
+) -> Result<AlertVisibility, VisibilityError>
 where
     P: FnOnce() -> F,
     F: Future<Output = Result<Probe, InfraError>>,
@@ -211,13 +263,14 @@ where
     alert_visibility(&LiveAuthority { org_id, user_id }, probe).await
 }
 
-pub(crate) async fn org_wide_allows(
+/// Whether `method` on `resource` is granted org-wide; an OpenFGA outage is `Err`, never a deny.
+pub(crate) async fn try_org_wide_allows(
     org_id: &str,
     user_id: &str,
     resource: &str,
     method: &str,
-) -> bool {
-    check_permissions(
+) -> Result<bool, AuthzUnavailable> {
+    openobserve_core::auth::try_check_permissions(
         org_id, org_id, user_id, resource, method, None, true, false, false,
     )
     .await
@@ -265,22 +318,29 @@ pub(crate) mod tests {
         pub(crate) folder_reads: AtomicUsize,
         pub(crate) alerts_read: AtomicUsize,
         pub(crate) org_folder_reads: AtomicUsize,
+        /// OpenFGA is down for the grant listing, so `grants` answers an outage.
+        pub(crate) grants_unavailable: bool,
     }
 
     impl AlertAuthority for CountingAuthority {
-        async fn org_wide(&self, resource: &'static str) -> bool {
+        async fn org_wide(&self, resource: &'static str) -> Result<bool, AuthzUnavailable> {
             self.org_wide_calls.fetch_add(1, Ordering::SeqCst);
-            self.org_wide.get(resource).copied().unwrap_or(false)
+            Ok(self.org_wide.get(resource).copied().unwrap_or(false))
         }
 
-        async fn grants(&self) -> AlertGrants {
+        async fn grants(&self) -> Result<AlertGrants, AuthzUnavailable> {
             self.grant_calls.fetch_add(1, Ordering::SeqCst);
+            if self.grants_unavailable {
+                return Err(
+                    openobserve_core::authz::unavailable::UnavailableReason::Timeout.into(),
+                );
+            }
             let (folders, alerts): (Vec<String>, Vec<String>) = self
                 .grants
                 .iter()
                 .cloned()
                 .partition(|g| g.starts_with("afolder:"));
-            AlertGrants::from_objects("o", folders, alerts)
+            Ok(AlertGrants::from_objects("o", folders, alerts))
         }
 
         async fn folders_of(&self, alert_ids: Vec<String>) -> HashMap<String, String> {
@@ -419,6 +479,17 @@ pub(crate) mod tests {
         assert_eq!(visibility, only(&["a10001"]));
         assert_eq!(auth.org_folder_reads.load(Ordering::SeqCst), 1);
         assert_eq!(auth.folder_reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_grant_listing_outage_is_an_error_never_a_narrower_view() {
+        let auth = CountingAuthority {
+            grants: vec!["afolder:ops".into()],
+            grants_unavailable: true,
+            ..Default::default()
+        };
+        let visibility = alert_visibility(&auth, never_probed()).await;
+        assert!(matches!(visibility, Err(VisibilityError::Unavailable(_))));
     }
 
     #[tokio::test]

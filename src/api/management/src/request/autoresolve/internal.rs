@@ -36,7 +36,7 @@ use openobserve_core::autoresolve::{
     plan::{PlanError, accept_outcome, accept_plan},
 };
 
-use super::{autoresolve_error, disabled, failed, parse_internal_body, refusal, status_of};
+use super::{autoresolve_error, db_failed, disabled, parse_internal_body, refusal, status_of};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const REFUSED_MESSAGE: &str = "This route needs the run's token and the internal secret.";
@@ -269,7 +269,7 @@ fn refused(headers: &HeaderMap, caller: Option<&DelegatedCaller>, run: &str) -> 
 
 fn plan_error(e: PlanError) -> Response {
     match e {
-        PlanError::Db(e) => failed("plan or outcome intake", e),
+        PlanError::Db(e) => db_failed("plan or outcome intake", &e),
         e => refusal(status_of(e.status()), e),
     }
 }

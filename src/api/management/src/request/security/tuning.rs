@@ -29,12 +29,15 @@ use o2_enterprise::enterprise::security::{
     },
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{SITE_PERMISSION_CHECK, require_permission, unavailable_response},
+};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
 use utoipa::ToSchema;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Most detections one "suppress similar" covers.
@@ -129,8 +132,11 @@ pub async fn list_exceptions(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     let now = now_micros();
     let tuning = match read_tuning(&org_id).await {
@@ -191,8 +197,11 @@ pub async fn create_exception(
     Json(input): Json<NewException>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Exceptions need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Exceptions need the Security write permission",
+    ) {
+        return res;
     }
     let columns = match detection_columns(&org_id, &alert_id).await {
         Ok(columns) => columns,
@@ -277,8 +286,11 @@ pub async fn update_exception(
     Json(input): Json<NewException>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Exceptions need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Exceptions need the Security write permission",
+    ) {
+        return res;
     }
     let columns = match detection_columns(&org_id, &alert_id).await {
         Ok(columns) => columns,
@@ -356,10 +368,11 @@ pub async fn delete_exception(
     Path((org_id, alert_id, exception_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Removing an exception needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Removing an exception needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {
@@ -400,8 +413,11 @@ pub async fn list_allowlists(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     match read_tuning(&org_id).await {
         Ok(tuning) => MetaHttpResponse::json(AllowListsResponse {
@@ -442,8 +458,11 @@ pub async fn put_allowlist(
     Json(input): Json<AllowListInput>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Allowlists need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Allowlists need the Security write permission",
+    ) {
+        return res;
     }
     let list = match input.into_list(&list_id, &user_id, now_micros()) {
         Ok(list) => list,
@@ -499,10 +518,11 @@ pub async fn delete_allowlist(
     Path((org_id, list_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Removing an allowlist needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Removing an allowlist needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {
@@ -550,8 +570,11 @@ pub async fn list_suppressions(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     let now = now_micros();
     match read_tuning(&org_id).await {
@@ -596,13 +619,26 @@ pub async fn create_suppression(
     Json(req): Json<NewSuppression>,
 ) -> Response {
     let user_id = user_email.user_id;
-    let author = security_allowed(&org_id, &user_id, "POST").await;
-    let triage = author || security_allowed(&org_id, &user_id, "PUT").await;
-    if !triage {
-        return MetaHttpResponse::forbidden("Suppressions need the Security triage permission");
+    let author = match try_security_allowed(&org_id, &user_id, "POST").await {
+        Ok(author) => author,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    let triage = if author {
+        Ok(true)
+    } else {
+        try_security_allowed(&org_id, &user_id, "PUT").await
+    };
+    if let Err(res) = require_permission(triage, "Suppressions need the Security triage permission")
+    {
+        return res;
     }
-    if req.close_case && !security_allowed(&org_id, &user_id, "PUT").await {
-        return MetaHttpResponse::forbidden(super::case_refusal("PUT"));
+    if req.close_case
+        && let Err(res) = require_permission(
+            try_security_allowed(&org_id, &user_id, "PUT").await,
+            super::case_refusal("PUT"),
+        )
+    {
+        return res;
     }
     if let Some(refusal) = scope_refusal(&req, author) {
         return MetaHttpResponse::forbidden(refusal);
@@ -657,10 +693,11 @@ pub async fn delete_suppression(
     Path((org_id, suppression_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Ending a suppression needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Ending a suppression needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {

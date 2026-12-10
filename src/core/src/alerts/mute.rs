@@ -65,6 +65,7 @@ impl From<ack::AckError> for MuteError {
     fn from(e: ack::AckError) -> Self {
         match e {
             ack::AckError::Refused(refusal) => Self::Refused(refusal),
+            ack::AckError::Unavailable(err) => Self::Downtime(DowntimeError::Unavailable(err)),
             e => Self::Downtime(DowntimeError::Internal(format!("{e:?}"))),
         }
     }
@@ -464,7 +465,9 @@ async fn authorize_folder(
     let Some(folder) = named_folder(req) else {
         return Ok(());
     };
-    if crate::auth::check_folder_write_permissions(org_id, actor, "downtime_folders", folder).await
+    if crate::auth::try_check_folder_write_permissions(org_id, actor, "downtime_folders", folder)
+        .await
+        .map_err(DowntimeError::Unavailable)?
     {
         return Ok(());
     }

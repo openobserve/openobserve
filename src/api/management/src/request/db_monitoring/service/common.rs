@@ -83,7 +83,7 @@ pub(super) const fn stream_read_decision(module_grant: bool, stream_grant: bool)
 /// a caller-supplied `stream` parameter, so without this check any org member
 /// could read any trace or logs stream in the org through DBM.
 ///
-/// Delegates to [`openobserve_core::auth::check_permissions`], which resolves the caller's
+/// Delegates to [`openobserve_core::auth::try_check_permissions`], which resolves the caller's
 /// role from the DB, maps the stream type through `OFGA_MODELS`, and returns
 /// `true` for root users.
 ///
@@ -104,14 +104,14 @@ pub(super) async fn can_read_stream(
     user_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-) -> bool {
+) -> Result<bool, HttpResponse> {
     #[cfg(feature = "enterprise")]
     {
         // With OFGA off there is no authorization model to consult, so the
         // org-level posture stands: the deployment has expressed no per-stream
         // policy for this check to enforce.
         if !get_openfga_config().enabled {
-            return true;
+            return Ok(true);
         }
 
         // The module grant first. `db_monitoring` is an org-level resource with
@@ -133,22 +133,24 @@ pub(super) async fn can_read_stream(
         // dead". It projects only `_timestamp` and the kind column and reduces
         // them to counts, so no field value reaches the wire, and
         // `validate_server_stream` pins `?stream=` to the DBM streams first.
-        if module_grant(org_id, user_id).await {
-            return stream_read_decision(true, false);
+        let outage = |e| authz_unavailable_response(e);
+        if module_grant(org_id, user_id).await.map_err(outage)? {
+            return Ok(stream_read_decision(true, false));
         }
 
         let wanted = vec![stream_name.to_string()];
-        return stream_read_decision(
+        return Ok(stream_read_decision(
             false,
             !stream_grants(org_id, user_id, wanted, stream_type)
                 .await
+                .map_err(outage)?
                 .is_empty(),
-        );
+        ));
     }
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id, stream_name, stream_type);
-        true
+        Ok(true)
     }
 }
 
@@ -964,7 +966,8 @@ pub(super) async fn involved_streams(
     rollup_rows: &[&[Value]],
 ) -> Result<Option<Vec<String>>, HttpResponse> {
     if let Some(s) = stream_param {
-        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client)).await
+        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client))
+            .await?
         {
             Ok(Some(vec![s.clone()]))
         } else {
@@ -1013,29 +1016,30 @@ pub(super) async fn involved_streams(
 }
 
 /// The `streams` a stream grant lets the user read, by the same Check a search of them uses.
+/// An OpenFGA outage is `Err`, never a narrower list.
 #[cfg(feature = "enterprise")]
 async fn stream_grants(
     org_id: &str,
     user_id: &str,
     streams: Vec<String>,
     stream_type: StreamType,
-) -> Vec<String> {
+) -> Result<Vec<String>, AuthzUnavailable> {
     let wanted = streams.iter().map(|s| (stream_type, s.clone())).collect();
     let Some(readable) =
-        openobserve_core::authz::readable_org_streams(user_id, org_id, wanted).await
+        openobserve_core::authz::try_readable_org_streams(user_id, org_id, wanted).await?
     else {
-        return streams;
+        return Ok(streams);
     };
-    streams
+    Ok(streams
         .into_iter()
         .filter(|s| readable.contains(&(stream_type, s.clone())))
-        .collect()
+        .collect())
 }
 
 /// `db_monitoring:_all_{org}`, the module toggle of the role editor.
 #[cfg(feature = "enterprise")]
-async fn module_grant(org_id: &str, user_id: &str) -> bool {
-    check_permissions(
+async fn module_grant(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -2114,14 +2118,17 @@ pub(crate) struct DbmServerPrologue {
 /// [`present_dbm_columns`] on why a flattened schema error lies): it only
 /// declines to share, never absorbs.
 pub(super) async fn server_prologue(org_id: &str, user_id: &str) -> Option<DbmServerPrologue> {
-    if !can_read_stream(
-        org_id,
-        user_id,
-        DBM_SERVER_STREAM,
-        required_stream_for(DbmVantage::Server),
-    )
-    .await
-    {
+    // An outage declines to share too; each slice's own gate then answers the 503.
+    if !matches!(
+        can_read_stream(
+            org_id,
+            user_id,
+            DBM_SERVER_STREAM,
+            required_stream_for(DbmVantage::Server),
+        )
+        .await,
+        Ok(true)
+    ) {
         return None;
     }
     match present_dbm_columns(org_id, DBM_SERVER_STREAM).await {
@@ -2807,7 +2814,7 @@ mod tests {
             .expect("module_grant must exist");
         let end = src[at..].find("\n}\n").map(|o| at + o).expect("fn end");
         let args = &src[at..end];
-        assert!(args.contains("check_permissions("));
+        assert!(args.contains("try_check_permissions("));
         assert!(
             args.contains("\"db_monitoring\""),
             "module_grant must ask OFGA about the `db_monitoring` module \
@@ -2839,9 +2846,13 @@ mod tests {
             },
         );
         let all: Vec<String> = ["s0", "s1", "s2"].map(str::to_string).to_vec();
-        let got = stream_grants(&org, &single, all.clone(), StreamType::Traces).await;
+        let got = stream_grants(&org, &single, all.clone(), StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(got, vec!["s1".to_string()]);
-        let one = stream_grants(&org, &single, vec!["s1".into()], StreamType::Traces).await;
+        let one = stream_grants(&org, &single, vec!["s1".into()], StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(one, vec!["s1".to_string()]);
         let calls = checker.calls(&single);
         assert_eq!(calls.streams, 4);
@@ -2854,15 +2865,32 @@ mod tests {
         let wide = format!("wide_{}", config::ider::ksuid());
         checker.grant_read_all(&wide, &org, StreamType::Traces);
         assert_eq!(
-            stream_grants(&org, &wide, all.clone(), StreamType::Traces).await,
+            stream_grants(&org, &wide, all.clone(), StreamType::Traces)
+                .await
+                .unwrap(),
             all
         );
-        let one = stream_grants(&org, &wide, vec!["s2".into()], StreamType::Traces).await;
+        let one = stream_grants(&org, &wide, vec!["s2".into()], StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(
             one,
             vec!["s2".to_string()],
             "a type-wide grant opens a lone stream"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn stream_grants_answers_an_outage_instead_of_an_empty_list() {
+        use openobserve_core::authz::{fake_checker, list::UnavailableReason};
+
+        let checker = fake_checker();
+        let org = format!("dbm_{}", config::ider::ksuid());
+        let user = format!("down_{}", config::ider::ksuid());
+        checker.fail_object_check_once(&user, UnavailableReason::Timeout);
+        let got = stream_grants(&org, &user, vec!["s1".into()], StreamType::Traces).await;
+        assert!(got.is_err(), "{got:?}");
     }
 
     /// On OSS there is no OFGA to consult, so `can_read_stream` must pass
@@ -2878,17 +2906,23 @@ mod tests {
     #[tokio::test]
     async fn can_read_stream_is_permissive_on_oss() {
         assert!(
-            can_read_stream(
-                "org",
-                "someone@example.com",
-                "any_stream",
-                StreamType::Traces
-            )
-            .await,
+            matches!(
+                can_read_stream(
+                    "org",
+                    "someone@example.com",
+                    "any_stream",
+                    StreamType::Traces
+                )
+                .await,
+                Ok(true)
+            ),
             "OSS builds must not deny DBM reads"
         );
         assert!(
-            can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+            matches!(
+                can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+                Ok(true)
+            ),
             "even an empty user resolves permissively on OSS"
         );
     }

@@ -54,6 +54,17 @@ fn failed(context: &str, e: impl std::fmt::Display) -> Response {
     refusal(StatusCode::INTERNAL_SERVER_ERROR, FAILED_MESSAGE)
 }
 
+/// [`failed`], or a 503 when the error is an OpenFGA outage the caller can retry.
+fn db_failed(context: &str, e: &anyhow::Error) -> Response {
+    match openobserve_core::authz::unavailable::list_unavailable(e) {
+        Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            outage,
+        ),
+        None => failed(context, e),
+    }
+}
+
 fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
     let status = match &e {
         AutoResolveError::NotEnabled | AutoResolveError::IncidentNotFound => StatusCode::NOT_FOUND,
@@ -67,7 +78,7 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
             StatusCode::SERVICE_UNAVAILABLE
         }
         AutoResolveError::Connections(_) => StatusCode::BAD_REQUEST,
-        AutoResolveError::Db(_) => return failed(context, e),
+        AutoResolveError::Db(err) => return db_failed(context, err),
     };
     match e {
         AutoResolveError::Connections(e) => connection_refusal(context, e),
@@ -79,7 +90,7 @@ fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
 fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
     let message = e.to_string();
     let connection = match e {
-        ConnectionRefusal::Db(e) => return failed(context, e),
+        ConnectionRefusal::Db(e) => return db_failed(context, &e),
         ConnectionRefusal::NotMcp { connection } => {
             json!({ "id": connection.id, "name": connection.name })
         }

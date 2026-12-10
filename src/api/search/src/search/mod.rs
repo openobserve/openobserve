@@ -47,6 +47,10 @@ use hashbrown::HashMap;
 use http::HeaderMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, SITE_PERMISSION_CHECK, SITE_STREAM_CHECK, unavailable_response,
+};
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
@@ -908,6 +912,14 @@ pub(crate) fn query_fn_layers(query_fn: &str) -> Vec<String> {
     layers
 }
 
+/// A permission response that reports an OpenFGA outage, which is not audited as a refusal.
+#[cfg(feature = "enterprise")]
+pub(crate) fn is_authz_outage(res: &Response) -> bool {
+    res.headers()
+        .get("x-o2-authz")
+        .is_some_and(|value| value == "unavailable")
+}
+
 /// Refuses `query_fns` when any of their layers reads an enrichment table the caller may not read.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn check_query_fn_permissions(
@@ -938,7 +950,7 @@ pub(crate) async fn can_clear_cache(
     user_id: &str,
     stream_type: StreamType,
     stream_names: &[String],
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     use o2_openfga::meta::mapping::{RESULT_LOGS_CACHE_KEY, is_cache_rbac_enabled};
 
     let (permission_type, method) = if stream_type == StreamType::Logs && is_cache_rbac_enabled() {
@@ -947,7 +959,7 @@ pub(crate) async fn can_clear_cache(
         (stream_type.as_str(), "PUT")
     };
     for stream_name in stream_names {
-        if !openobserve_core::auth::check_permissions(
+        if !openobserve_core::auth::try_check_permissions(
             stream_name,
             org_id,
             user_id,
@@ -958,12 +970,12 @@ pub(crate) async fn can_clear_cache(
             false,
             true,
         )
-        .await
+        .await?
         {
-            return false;
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 /// Answered before any permission, so no handler streams, queues or swallows the refusal.
@@ -1007,22 +1019,24 @@ pub(crate) async fn security_scope_admits(
     stream_type: StreamType,
     permission_resource_type: StreamPermissionResourceType,
     query: &HashMap<String, String>,
-) -> bool {
+) -> Result<bool, Response> {
     if !crate::common::utils::http::get_security_scope_from_request(query)
         || !openobserve_core::security::security_licensed()
     {
-        return false;
+        return Ok(false);
     }
     let Ok(streams) = resolve_typed_stream_names(sql, stream_type) else {
-        return false;
+        return Ok(false);
     };
     for (stream, stream_type) in streams {
         if stream_type == StreamType::Logs
-            && openobserve_core::security::security_source_readable(org_id, user_id, &stream).await
+            && openobserve_core::security::try_security_source_readable(org_id, user_id, &stream)
+                .await
+                .map_err(|outage| unavailable_response(SITE_PERMISSION_CHECK, outage))?
         {
             continue;
         }
-        if check_stream_permissions(
+        match openobserve_core::authz::try_check_stream_permissions(
             &stream,
             org_id,
             user_id,
@@ -1030,12 +1044,13 @@ pub(crate) async fn security_scope_admits(
             permission_resource_type,
         )
         .await
-        .is_some()
         {
-            return false;
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(outage) => return Err(unavailable_response(SITE_STREAM_CHECK, outage)),
         }
     }
-    true
+    Ok(true)
 }
 
 #[utoipa::path(
@@ -2131,6 +2146,21 @@ mod tests {
             call.contains("stream_resource_type"),
             "an Insights search must not fall back to the Search permission"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_security_scope_answers_an_authz_outage_instead_of_refusing() {
+        let text = include_str!("mod.rs");
+        let start = text
+            .find("pub(crate) async fn security_scope_admits(")
+            .expect("security_scope_admits");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("fn end")];
+        assert!(body.contains("try_check_stream_permissions("));
+        assert!(body.contains("try_security_source_readable("));
+        assert!(body.contains("Err(outage) => return Err(unavailable_response("));
+        assert!(!body.contains(".is_some()"));
     }
 
     fn schema() -> Schema {

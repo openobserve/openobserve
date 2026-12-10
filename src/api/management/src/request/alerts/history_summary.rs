@@ -154,10 +154,19 @@ pub async fn get_alert_history_summary(
         };
         predicates.push(siem_rows.to_string());
     }
-    if let Some(siem_rows) = siem_rows.as_deref()
-        && !crate::request::security::security_allowed(&org_id, &user_email.user_id, "GET").await
-    {
-        predicates.push(format!("NOT {siem_rows}"));
+    if let Some(siem_rows) = siem_rows.as_deref() {
+        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => predicates.push(format!("NOT {siem_rows}")),
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
     }
 
     let id_predicate = ids.as_deref().map(alert_ids_predicate);

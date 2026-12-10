@@ -23,7 +23,7 @@ use config::meta::destinations::TemplateKind;
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{UserEmail, check_permissions};
+use openobserve_core::auth::{UserEmail, try_check_permissions};
 use openobserve_core::{
     alerts::{
         notifications::preview::{PreviewError, PreviewRequest, preview},
@@ -286,7 +286,7 @@ pub async fn list_templates(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -387,7 +387,7 @@ pub async fn delete_template_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             name,
             &org_id,
             &user_id,
@@ -398,9 +398,11 @@ pub async fn delete_template_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 

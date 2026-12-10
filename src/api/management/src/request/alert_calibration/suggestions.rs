@@ -21,8 +21,9 @@ use o2_enterprise::enterprise::alert_calibration_rules::{
     context::DestinationCandidate,
     no_destination::{ADVICE_ADD_DESTINATION, destination_suggestion},
 };
-use openobserve_core::alerts::alert_calibration::{
-    live_destination_candidates, usable_destination_names,
+use openobserve_core::{
+    alerts::alert_calibration::{live_destination_candidates, usable_destination_names},
+    authz::unavailable::{AuthzUnavailable, list_unavailable},
 };
 use serde_json::{Map, Value};
 
@@ -43,14 +44,15 @@ pub(super) async fn offer_destination_suggestions(
     user_id: &str,
     visibility: &AlertVisibility,
     rows: &mut [Value],
-) {
+) -> Result<(), AuthzUnavailable> {
     let marked = marked_alerts(rows);
     let offers = if marked.is_empty() {
         HashMap::new()
     } else {
-        live_offers(org_id, user_id, visibility, &marked).await
+        live_offers(org_id, user_id, visibility, &marked).await?
     };
     answer_marks(rows, &offers);
+    Ok(())
 }
 
 /// Keeps each candidate the reader can pick and whose supporting alerts its grants all cover.
@@ -59,16 +61,16 @@ pub(super) async fn reader_offers<A: AlertAuthority>(
     visibility: &AlertVisibility,
     candidates: HashMap<String, DestinationCandidate>,
     usable: Option<&BTreeSet<String>>,
-) -> HashMap<String, DestinationCandidate> {
+) -> Result<HashMap<String, DestinationCandidate>, AuthzUnavailable> {
     let Some(usable) = usable else {
-        return HashMap::new();
+        return Ok(HashMap::new());
     };
     let mut offers: HashMap<String, DestinationCandidate> = candidates
         .into_iter()
         .filter(|(_, candidate)| usable.contains(&candidate.name))
         .collect();
     if offers.is_empty() || !matches!(visibility, AlertVisibility::Only(_)) {
-        return offers;
+        return Ok(offers);
     }
     // A supporting alert seldom has a record in the run, so the probe's ids cannot decide it.
     let support: BTreeSet<String> = offers
@@ -79,6 +81,7 @@ pub(super) async fn reader_offers<A: AlertAuthority>(
         auth.grants(),
         auth.folders_of(support.into_iter().collect())
     );
+    let grants = grants?;
     offers.retain(|_, candidate| {
         candidate.supporting_alert_ids.iter().all(|id| {
             folders
@@ -86,7 +89,7 @@ pub(super) async fn reader_offers<A: AlertAuthority>(
                 .is_some_and(|folder| grants.allows(id, folder))
         })
     });
-    offers
+    Ok(offers)
 }
 
 /// Offered: Apply goes first and the candidate columns are served; otherwise the plain advice.
@@ -110,27 +113,31 @@ async fn live_offers(
     user_id: &str,
     visibility: &AlertVisibility,
     marked: &BTreeSet<String>,
-) -> HashMap<String, DestinationCandidate> {
+) -> Result<HashMap<String, DestinationCandidate>, AuthzUnavailable> {
     let candidates = match live_destination_candidates(org_id, marked).await {
-        Ok(candidates) if candidates.is_empty() => return candidates,
+        Ok(candidates) if candidates.is_empty() => return Ok(candidates),
         Ok(candidates) => candidates,
         Err(e) => {
             log::warn!(
                 "[alert_calibration] could not read folder destinations for org={org_id}, so \
                  none is suggested: {e}"
             );
-            return HashMap::new();
+            return Ok(HashMap::new());
         }
     };
-    let usable = usable_destination_names(org_id, user_id)
-        .await
-        .inspect_err(|e| {
+    let usable = match usable_destination_names(org_id, user_id).await {
+        Ok(usable) => Some(usable),
+        Err(e) => {
+            if let Some(outage) = list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!(
                 "[alert_calibration] could not list the reader's destinations for org={org_id}, \
                  so no destination is suggested: {e}"
-            )
-        })
-        .ok();
+            );
+            None
+        }
+    };
     let auth = LiveAuthority { org_id, user_id };
     reader_offers(&auth, visibility, candidates, usable.as_ref()).await
 }
@@ -325,7 +332,8 @@ mod tests {
                 pager(&["b1", "b2"]),
                 usable.as_ref(),
             )
-            .await;
+            .await
+            .unwrap();
             assert!(offers.is_empty(), "{usable:?}");
             assert_plain(&answered(marked_row(), &offers));
         }
@@ -339,11 +347,17 @@ mod tests {
         let probed = AlertVisibility::Only(set(&["a1"]));
         let offered = |auth: CountingAuthority, support: &'static [&'static str]| {
             let (probed, pick) = (probed.clone(), pick.clone());
-            async move { reader_offers(&auth, &probed, pager(support), Some(&pick)).await }
+            async move {
+                reader_offers(&auth, &probed, pager(support), Some(&pick))
+                    .await
+                    .unwrap()
+            }
         };
         // b1 and b2 wrote no record this run, so only their folder grant can admit them.
         let auth = folder_scoped(&["afolder:ops"]);
-        let kept = reader_offers(&auth, &probed, pager(&["b1", "b2"]), Some(&pick)).await;
+        let kept = reader_offers(&auth, &probed, pager(&["b1", "b2"]), Some(&pick))
+            .await
+            .unwrap();
         assert_offered(&answered(marked_row(), &kept), 2);
         assert_eq!(auth.grant_calls.load(Ordering::SeqCst), 1);
         assert_eq!(auth.folder_reads.load(Ordering::SeqCst), 1);
@@ -358,11 +372,24 @@ mod tests {
 
         for visibility in [AlertVisibility::AnyAlert, AlertVisibility::Org] {
             let auth = folder_scoped(&[]);
-            let offers =
-                reader_offers(&auth, &visibility, pager(&["c1", "gone"]), Some(&pick)).await;
+            let offers = reader_offers(&auth, &visibility, pager(&["c1", "gone"]), Some(&pick))
+                .await
+                .unwrap();
             assert_offered(&answered(marked_row(), &offers), 2);
             assert_eq!(auth.grant_calls.load(Ordering::SeqCst), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn a_grant_outage_fails_the_offer_instead_of_withholding_it() {
+        let auth = CountingAuthority {
+            grants_unavailable: true,
+            ..folder_scoped(&["afolder:ops"])
+        };
+        let probed = AlertVisibility::Only(set(&["a1"]));
+        let pick = set(&["ops-pager"]);
+        let offers = reader_offers(&auth, &probed, pager(&["b1"]), Some(&pick)).await;
+        assert!(offers.is_err());
     }
 
     #[test]

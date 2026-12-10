@@ -23,9 +23,15 @@ use axum::{
 // generation)
 pub use config::meta::session::{AssumeServiceAccountRequest, AssumeServiceAccountResponse};
 #[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::assume_service_account::AssumeError;
+#[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::{AuthExtractor, UserEmail};
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response,
+};
 
 #[cfg(feature = "enterprise")]
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -247,7 +253,13 @@ pub async fn assume_service_account(Path(_org_id): Path<String>) -> Response {
 
 /// Maps the enterprise error's `BADREQUEST:` / `FORBIDDEN:` / `INTERNAL:` prefix to a status.
 #[cfg(feature = "enterprise")]
-fn assume_error_response(e: &str) -> Response {
+fn assume_error_response(e: &AssumeError) -> Response {
+    let e = match e {
+        AssumeError::Unavailable(err) => {
+            return unavailable_response(SITE_PERMISSION_CHECK, AuthzUnavailable::from(*err));
+        }
+        AssumeError::Refused(message) => message.as_str(),
+    };
     if let Some(msg) = e.strip_prefix("BADREQUEST:") {
         MetaHttpResponse::bad_request(msg)
     } else if let Some(msg) = e.strip_prefix("FORBIDDEN:") {
@@ -277,7 +289,25 @@ mod tests {
                 StatusCode::FORBIDDEN,
             ),
         ] {
-            assert_eq!(assume_error_response(error).status(), status, "{error}");
+            let error = AssumeError::Refused(error.to_string());
+            assert_eq!(assume_error_response(&error).status(), status, "{error}");
         }
+    }
+
+    #[test]
+    fn an_outage_answers_503_and_a_permission_refusal_stays_403() {
+        use o2_openfga::authorizer::decision::Unavailable;
+
+        let outage = assume_error_response(&AssumeError::Unavailable(Unavailable::Timeout));
+        assert_eq!(outage.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(outage.headers()["x-o2-authz"], "unavailable");
+        assert_eq!(outage.headers()[axum::http::header::RETRY_AFTER], "3");
+        let denied = AssumeError::Refused(
+            "Service account does not have permission to assume this account".to_string(),
+        );
+        assert_eq!(
+            assume_error_response(&denied).status(),
+            StatusCode::FORBIDDEN
+        );
     }
 }

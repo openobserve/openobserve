@@ -133,7 +133,7 @@ pub(crate) async fn read_samples_body(
             stream,
             required_stream_for(DbmVantage::Client),
         )
-        .await
+        .await?
     {
         return Err(unauthorized_response());
     }

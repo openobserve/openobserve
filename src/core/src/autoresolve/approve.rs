@@ -249,20 +249,21 @@ impl ApproverFacts for LiveApproverFacts {
     async fn holds(&self, org: &str, email: &str, connection_id: &str) -> anyhow::Result<bool> {
         // No org role: the offline rule then never lets a non-admin through while OpenFGA is down.
         let object = connection_object(connection_id);
-        let allowed = o2_openfga::authorizer::authz::is_allowed(
+        // An outage is an `Err`, so the caller fails closed and can retry.
+        let allowed = o2_openfga::authorizer::authz::try_is_allowed(
             org, email, "PUT", &object, "", "", false, false, true,
         )
-        .await;
+        .await?;
         Ok(allowed)
     }
 
     async fn has_module_access(&self, org: &str, email: &str) -> anyhow::Result<bool> {
         let object = module_object(org);
         for permission in MODULE_PERMISSIONS {
-            let allowed = o2_openfga::authorizer::authz::is_allowed(
+            let allowed = o2_openfga::authorizer::authz::try_is_allowed(
                 org, email, permission, &object, "", "", false, false, false,
             )
-            .await;
+            .await?;
             if !allowed {
                 return Ok(false);
             }
@@ -272,10 +273,10 @@ impl ApproverFacts for LiveApproverFacts {
 
     async fn may_edit_module(&self, org: &str, email: &str) -> anyhow::Result<bool> {
         let object = module_object(org);
-        Ok(o2_openfga::authorizer::authz::is_allowed(
+        Ok(o2_openfga::authorizer::authz::try_is_allowed(
             org, email, "PUT", &object, "", "", false, false, false,
         )
-        .await)
+        .await?)
     }
 
     async fn holders(&self, org: &str, connection_ids: &[String]) -> anyhow::Result<Holders> {

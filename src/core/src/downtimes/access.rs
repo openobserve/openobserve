@@ -31,7 +31,7 @@ use super::{
     DowntimeError,
     matching::{Inventory, Matches, Visibility},
 };
-use crate::auth::check_permissions;
+use crate::{auth::try_check_permissions, authz::unavailable::AuthzUnavailable};
 
 const MAX_CONCURRENT_CHECKS: usize = 16;
 
@@ -57,7 +57,7 @@ pub async fn authorize_row(
     row: &Downtime,
     method: &str,
 ) -> Result<(), DowntimeError> {
-    if check_permissions(
+    if try_check_permissions(
         &row.id,
         org,
         user_id,
@@ -68,7 +68,7 @@ pub async fn authorize_row(
         true,
         false,
     )
-    .await
+    .await?
     {
         Ok(())
     } else {
@@ -105,7 +105,7 @@ pub async fn visibility(
     Ok(readable_candidates(candidates, |module, id, folder_id| {
         can_read(org, user_id, module, id, folder_id)
     })
-    .await)
+    .await?)
 }
 
 pub async fn match_visibility(
@@ -120,7 +120,7 @@ pub async fn match_visibility(
     Ok(readable_matches(matches, output, |module, id, folder_id| {
         can_read(org, user_id, module, id, folder_id)
     })
-    .await)
+    .await?)
 }
 
 /// The downtime folders the user may list; the list route is org-level, so each folder is checked.
@@ -129,27 +129,28 @@ pub async fn listable_downtime_folders(
     user_id: &str,
 ) -> Result<HashSet<String>, DowntimeError> {
     let candidates = listable_folders(org, user_id, FolderType::Downtimes).await?;
-    Ok(retain_listable_folders(org, user_id, candidates).await)
+    Ok(retain_listable_folders(org, user_id, candidates).await?)
 }
 
 /// Of rows outside the listable folders, those granted one by one; one OpenFGA ListObjects call.
+/// An OpenFGA outage fails the list rather than hiding the granted rows.
 pub async fn individually_readable(
     org: &str,
     user_id: &str,
     rows: Vec<(String, String)>,
-) -> HashSet<String> {
+) -> Result<HashSet<String>, DowntimeError> {
     if rows.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
     let ofga_type = get_ofga_type("downtimes");
     match crate::authz::list_objects_for_user(org, user_id, "GET_INDIVIDUAL_FROM_ROLE", &ofga_type)
         .await
     {
-        Ok(Some(objects)) => granted_ids(&ofga_type, org, &objects, rows),
+        Ok(Some(objects)) => Ok(granted_ids(&ofga_type, org, &objects, rows)),
         // No list filtering configured: the per-row check the GET route runs decides.
         Ok(None) => {
             let checks = bounded_checks(rows, |(id, folder_id)| async move {
-                check_permissions(
+                try_check_permissions(
                     &id,
                     org,
                     user_id,
@@ -161,25 +162,29 @@ pub async fn individually_readable(
                     false,
                 )
                 .await
-                .then_some(id)
+                .map(|allowed| allowed.then_some(id))
             });
-            checks.await.into_iter().flatten().collect()
+            let granted = checks.await.into_iter().collect::<Result<Vec<_>, _>>()?;
+            Ok(granted.into_iter().flatten().collect())
         }
-        Err(e) => {
-            log::warn!("[downtimes] individual grants of {user_id} in {org} unreadable: {e}");
-            HashSet::new()
-        }
+        Err(e) => match crate::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => Err(DowntimeError::Unavailable(outage)),
+            None => {
+                log::warn!("[downtimes] individual grants of {user_id} in {org} unreadable: {e}");
+                Ok(HashSet::new())
+            }
+        },
     }
 }
 
-/// Keeps the downtime folders the user may LIST, each checked on its own.
+/// Keeps the downtime folders the user may LIST, each checked on its own; an outage is `Err`.
 pub async fn retain_listable_folders(
     org: &str,
     user_id: &str,
     folder_ids: impl IntoIterator<Item = String>,
-) -> HashSet<String> {
+) -> Result<HashSet<String>, AuthzUnavailable> {
     let checks = bounded_checks(folder_ids, |folder_id| async move {
-        check_permissions(
+        try_check_permissions(
             &folder_id,
             org,
             user_id,
@@ -191,9 +196,10 @@ pub async fn retain_listable_folders(
             true,
         )
         .await
-        .then_some(folder_id)
+        .map(|allowed| allowed.then_some(folder_id))
     });
-    checks.await.into_iter().flatten().collect()
+    let listable = checks.await.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(listable.into_iter().flatten().collect())
 }
 
 /// Moves the folder tuple; writing a tuple that exists fails, so an unchanged folder is skipped.
@@ -218,8 +224,14 @@ where
         .await
 }
 
-async fn can_read(org: &str, user_id: &str, module: TargetModule, id: &str, folder: &str) -> bool {
-    check_permissions(
+async fn can_read(
+    org: &str,
+    user_id: &str,
+    module: TargetModule,
+    id: &str,
+    folder: &str,
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         id,
         org,
         user_id,
@@ -233,14 +245,15 @@ async fn can_read(org: &str, user_id: &str, module: TargetModule, id: &str, fold
     .await
 }
 
+/// An outage on any checked entry fails the whole answer instead of hiding the entry.
 async fn readable_matches<'a, F, Fut>(
     matches: &'a Matches,
     output: MatchOutput,
     check: F,
-) -> Visibility
+) -> Result<Visibility, AuthzUnavailable>
 where
     F: Fn(TargetModule, &'a str, &'a str) -> Fut + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>> + Send,
 {
     let mut checked = HashMap::new();
     for (module, list) in matches.output_lists(matches!(output, MatchOutput::Preview)) {
@@ -254,15 +267,16 @@ where
                 async move {
                     let permitted = match cached {
                         Some(permitted) => permitted,
-                        None => check(module, id, &item.folder_id).await,
+                        None => check(module, id, &item.folder_id).await?,
                     };
-                    (id, permitted)
+                    Ok::<_, AuthzUnavailable>((id, permitted))
                 }
             }))
             // Ordered completion keeps the first readable entries when checks finish out of order.
             .buffered(MAX_CONCURRENT_CHECKS)
             .boxed();
-            while let Some((id, permitted)) = checks.next().await {
+            while let Some(answer) = checks.next().await {
+                let (id, permitted) = answer?;
                 results.push((id, permitted));
                 found += usize::from(permitted);
                 if found == output.cap() {
@@ -282,18 +296,19 @@ where
             readable.entry(module).or_default().insert(id.to_string());
         }
     }
-    Visibility {
+    Ok(Visibility {
         readable: Some(readable),
-    }
+    })
 }
 
+/// An outage on any candidate fails the whole answer instead of hiding the candidate.
 async fn readable_candidates<'a, F, Fut>(
     candidates: Vec<(TargetModule, &'a str, &'a str)>,
     check: F,
-) -> Visibility
+) -> Result<Visibility, AuthzUnavailable>
 where
     F: Fn(TargetModule, &'a str, &'a str) -> Fut + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>> + Send,
 {
     let mut seen = HashSet::new();
     let mut checks = stream::iter(
@@ -302,20 +317,24 @@ where
             .filter(|(module, id, _)| seen.insert((*module, *id)))
             .map(|(module, id, folder)| {
                 let permitted = check(module, id, folder);
-                async move { permitted.await.then_some((module, id.to_string())) }
+                async move {
+                    permitted
+                        .await
+                        .map(|allowed| allowed.then_some((module, id.to_string())))
+                }
             }),
     )
     .buffer_unordered(16)
     .boxed();
     let mut readable = std::collections::HashMap::<_, HashSet<_>>::new();
     while let Some(result) = checks.next().await {
-        if let Some((module, id)) = result {
+        if let Some((module, id)) = result? {
             readable.entry(module).or_default().insert(id);
         }
     }
-    Visibility {
+    Ok(Visibility {
         readable: Some(readable),
-    }
+    })
 }
 
 async fn listable_folders(
@@ -325,7 +344,10 @@ async fn listable_folders(
 ) -> Result<HashSet<String>, DowntimeError> {
     Ok(db::folders::list_folders(org, Some(user_id), folder_type)
         .await
-        .map_err(|e| DowntimeError::Internal(e.to_string()))?
+        .map_err(|e| match e {
+            db::folders::FolderError::AuthzUnavailable(err) => DowntimeError::from(err),
+            e => DowntimeError::Internal(e.to_string()),
+        })?
         .into_iter()
         .map(|f| f.folder_id)
         .collect())
@@ -343,10 +365,10 @@ async fn check_target_folders(
     let TargetFolders::Some { folder_ids } = &target.folders else {
         // All needs the role-wide LIST grant on every folder of the module.
         let all = format!("_all_{org}");
-        if check_permissions(
+        if try_check_permissions(
             &all, org, user_id, ofga_type, "LIST", None, false, false, false,
         )
-        .await
+        .await?
         {
             return Ok(());
         }
@@ -359,10 +381,10 @@ async fn check_target_folders(
                 module_label(target.module)
             )));
         }
-        if !check_permissions(
+        if !try_check_permissions(
             folder_id, org, user_id, ofga_type, "LIST", None, false, false, true,
         )
-        .await
+        .await?
         {
             return Err(DowntimeError::Forbidden(format!(
                 "You cannot list folder {folder_id}, so you cannot silence it."
@@ -393,7 +415,7 @@ async fn check_target_ids(
                 "{id} is not in the chosen folders. Choose its folder or remove it."
             )));
         }
-        if !check_permissions(
+        if !try_check_permissions(
             id,
             org,
             user_id,
@@ -404,7 +426,7 @@ async fn check_target_ids(
             true,
             false,
         )
-        .await
+        .await?
         {
             return Err(DowntimeError::Forbidden(format!(
                 "You cannot read {id}, so you cannot mute it."
@@ -597,9 +619,10 @@ mod tests {
                     "alerts"
                 }
             );
-            std::future::ready(folder == "readable" || id == "individual")
+            std::future::ready(Ok(folder == "readable" || id == "individual"))
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(checks.load(Ordering::SeqCst), 12);
         let preview = to_preview(&matches, &visibility);
         assert_eq!(
@@ -670,10 +693,11 @@ mod tests {
                 peak.fetch_max(count, Ordering::SeqCst);
                 tokio::task::yield_now().await;
                 active.fetch_sub(1, Ordering::SeqCst);
-                module == TargetModule::Slos
+                Ok(module == TargetModule::Slos)
             }
         })
-        .await;
+        .await
+        .unwrap();
         assert!(peak.load(Ordering::SeqCst) > 1);
         assert!(peak.load(Ordering::SeqCst) <= 16);
         assert!(visibility.sees(TargetModule::Slos, "individual"));
@@ -686,9 +710,10 @@ mod tests {
     async fn an_unrestricted_authorizer_keeps_all_inventory_items_visible() {
         let inventory = visibility_inventory();
         let visibility = readable_candidates(inventory_candidates(&inventory), |_, _, _| {
-            std::future::ready(true)
+            std::future::ready(Ok(true))
         })
-        .await;
+        .await
+        .unwrap();
         for module in [
             TargetModule::Alerts,
             TargetModule::AnomalyDetections,
@@ -751,9 +776,10 @@ mod tests {
             assert_eq!(folder, "parent");
             let prefix = id.split_once(':').unwrap().0;
             *calls.lock().unwrap().entry(prefix.to_string()).or_default() += 1;
-            std::future::ready(true)
+            std::future::ready(Ok(true))
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.lock().unwrap().len(), 8);
         for calls in calls.lock().unwrap().values() {
             assert!((50..=65).contains(calls), "preview callback count: {calls}");
@@ -781,9 +807,10 @@ mod tests {
         let visibility = readable_matches(&matches, MatchOutput::Detail, |_, id, _| {
             let prefix = id.split_once(':').unwrap().0;
             *calls.lock().unwrap().entry(prefix.to_string()).or_default() += 1;
-            std::future::ready(true)
+            std::future::ready(Ok(true))
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.lock().unwrap().len(), 5);
         for calls in calls.lock().unwrap().values() {
             assert!(
@@ -816,9 +843,10 @@ mod tests {
         let visibility = readable_matches(&matches, MatchOutput::Preview, |module, id, _| {
             calls.fetch_add(1, Ordering::SeqCst);
             let index: usize = id.split_once(':').unwrap().1.parse().unwrap();
-            std::future::ready(module == TargetModule::Alerts && index >= 9_000)
+            std::future::ready(Ok(module == TargetModule::Alerts && index >= 9_000))
         })
-        .await;
+        .await
+        .unwrap();
         let preview = super::super::matching::to_preview(&matches, &visibility);
         assert_eq!(preview.alerts.len(), 50);
         assert_eq!(preview.alerts[0].id, "alerts:9000");
@@ -857,10 +885,11 @@ mod tests {
                     tokio::task::yield_now().await;
                 }
                 completed.lock().unwrap().push((module, index));
-                module == TargetModule::Alerts && (index == 0 || index % 2 == 1)
+                Ok(module == TargetModule::Alerts && (index == 0 || index % 2 == 1))
             }
         })
-        .await;
+        .await
+        .unwrap();
         let preview = super::super::matching::to_preview(&matches, &visibility);
         let expected: Vec<_> = std::iter::once(0)
             .chain((1..200).step_by(2))
@@ -889,9 +918,10 @@ mod tests {
         let visibility = readable_matches(&matches, MatchOutput::Preview, |_, id, _| {
             let (prefix, index) = id.split_once(':').unwrap();
             let index: usize = index.parse().unwrap();
-            std::future::ready(prefix != "fire" || index >= 100)
+            std::future::ready(Ok(prefix != "fire" || index >= 100))
         })
-        .await;
+        .await
+        .unwrap();
         let preview = super::super::matching::to_preview(&matches, &visibility);
         assert_eq!(preview.alerts.len(), 50);
         assert_eq!(preview.resolved_at_fire_time.len(), 50);
@@ -911,9 +941,10 @@ mod tests {
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let visibility = readable_matches(&matches, MatchOutput::Detail, |_, _, _| {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::future::ready(true)
+            std::future::ready(Ok(true))
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         let affected = super::super::affected(&matches, &visibility);
         assert!(affected.alerts.is_empty());
@@ -938,9 +969,10 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let visibility = readable_candidates(inventory_candidates(&inventory), |_, id, _| {
             calls.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(id.parse::<usize>().unwrap() % 2 == 0)
+            std::future::ready(Ok(id.parse::<usize>().unwrap() % 2 == 0))
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 10_000);
         let values = super::super::values::inventory_values(&inventory, &visibility, "host", &[]);
         assert_eq!(values.len(), 1);
@@ -1005,5 +1037,32 @@ mod tests {
         let other_org = ["downtime:_all_other".to_string()];
         assert!(granted_ids("downtime", "acme", &other_org, rows()).is_empty());
         assert!(granted_ids("downtime", "acme", &[], rows()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_entry_fails_the_visibility_instead_of_hiding_it() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let inventory = visibility_inventory();
+        let outage = AuthzUnavailable::from(UnavailableReason::Transport);
+        let candidates = readable_candidates(inventory_candidates(&inventory), |_, id, _| {
+            std::future::ready(if id == "individual" {
+                Err(outage)
+            } else {
+                Ok(true)
+            })
+        })
+        .await;
+        assert_eq!(candidates.unwrap_err(), outage);
+        let matches = volume_matches(3);
+        let matched = readable_matches(&matches, MatchOutput::Detail, |_, id, _| {
+            std::future::ready(if id.ends_with(":1") {
+                Err(outage)
+            } else {
+                Ok(true)
+            })
+        })
+        .await;
+        assert_eq!(matched.unwrap_err(), outage);
     }
 }

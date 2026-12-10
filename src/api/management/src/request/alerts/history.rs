@@ -352,7 +352,7 @@ pub async fn get_alert_history(
             else {
                 return MetaHttpResponse::forbidden("Unauthorized Access");
             };
-            if !openobserve_core::auth::check_permissions(
+            let answer = openobserve_core::auth::try_check_permissions(
                 anomaly_id,
                 &org_id,
                 &user_email.user_id,
@@ -363,11 +363,12 @@ pub async fn get_alert_history(
                 true,
                 false,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden(format!(
-                    "Access denied to anomaly config '{anomaly_id}'"
-                ));
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                &format!("Access denied to anomaly config '{anomaly_id}'"),
+            ) {
+                return res;
             }
         }
 
@@ -595,7 +596,7 @@ pub async fn get_alert_history(
             // Same check as the alert's own GET route: a grant on the folder or on
             // `alert:{folder}/{id}` both open its history.
             let folder_id = _folder_id.clone().unwrap_or_default();
-            if !openobserve_core::auth::check_permissions(
+            let answer = openobserve_core::auth::try_check_permissions(
                 &alert_id.to_string(),
                 &org_id,
                 user_id,
@@ -606,9 +607,12 @@ pub async fn get_alert_history(
                 true,
                 false,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden(format!("Access denied to alert '{alert_id}'"));
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                &format!("Access denied to alert '{alert_id}'"),
+            ) {
+                return res;
             }
             None
         } else {
@@ -622,8 +626,19 @@ pub async fn get_alert_history(
     // Composites publish with module = "composite" and share the ordinary
     // alert outcome vocabulary, so include them in the same history read.
     // Anomaly detections are the `alerts` resource, so the alert check above already gates them.
-    let synthetics_readable =
-        query.downtime_id.is_some() && reads_every_synthetic(&org_id, &user_email.user_id).await;
+    let synthetics_readable = if query.downtime_id.is_some() {
+        match reads_every_synthetic(&org_id, &user_email.user_id).await {
+            Ok(readable) => readable,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
+    } else {
+        false
+    };
     let modules = history_modules(query.downtime_id.is_some(), synthetics_readable);
     let triggers_schema = match read_triggers_schema(&org_id).await {
         Ok(schema) => schema,
@@ -698,10 +713,19 @@ pub async fn get_alert_history(
     }
     // If permitted_alert_ids is None, user has access to all alerts
     // No additional filter needed in WHERE clause
-    if let Some(siem_rows) = siem_rows.as_deref()
-        && !crate::request::security::security_allowed(&org_id, &user_email.user_id, "GET").await
-    {
-        where_clause.push_str(&format!(" AND NOT {siem_rows}"));
+    if let Some(siem_rows) = siem_rows.as_deref() {
+        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => where_clause.push_str(&format!(" AND NOT {siem_rows}")),
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
     }
     if let Some(raw) = query.outcome.as_deref() {
         match outcome_predicate(raw) {
@@ -943,9 +967,12 @@ fn history_modules(by_downtime: bool, synthetics_readable: bool) -> String {
 
 /// Synthetics runs carry no per-check filter here, so only an org-wide synthetics read sees them.
 #[cfg(feature = "enterprise")]
-async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
+async fn reads_every_synthetic(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     if db::user::is_root_user(user_id) || !o2_openfga::config::get_config().enabled {
-        return true;
+        return Ok(true);
     }
     let object_type = o2_openfga::meta::mapping::OFGA_MODELS
         .get("synthetics")
@@ -960,15 +987,18 @@ async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
     {
         Ok(listed) => listed,
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!("synthetics read of {user_id} in {org_id} unreadable: {e}");
-            return false;
+            return Ok(false);
         }
     };
     every_synthetic_readable(
         listed.as_deref(),
         &format!("{object_type}:_all_{org_id}"),
         async || {
-            openobserve_core::auth::check_permissions(
+            openobserve_core::auth::try_check_permissions(
                 org_id,
                 org_id,
                 user_id,
@@ -986,8 +1016,11 @@ async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn reads_every_synthetic(_org_id: &str, _user_id: &str) -> bool {
-    true
+async fn reads_every_synthetic(
+    _org_id: &str,
+    _user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// `None` from ListObjects means no list filtering, not a grant, so the org-wide check decides.
@@ -995,10 +1028,13 @@ async fn reads_every_synthetic(_org_id: &str, _user_id: &str) -> bool {
 async fn every_synthetic_readable(
     listed: Option<&[String]>,
     all_key: &str,
-    org_wide_grant: impl AsyncFnOnce() -> bool,
-) -> bool {
+    org_wide_grant: impl AsyncFnOnce() -> Result<
+        bool,
+        openobserve_core::authz::unavailable::AuthzUnavailable,
+    >,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     match listed {
-        Some(permitted) => permitted.iter().any(|object| object == all_key),
+        Some(permitted) => Ok(permitted.iter().any(|object| object == all_key)),
         None => org_wide_grant().await,
     }
 }
@@ -1295,7 +1331,7 @@ pub(crate) async fn readable_alert_ids(
         .map_or("alerts", |model| model.key);
     let listed = db::authz::list_permitted_objects(org_id, user_id, "GET", object_type)
         .await
-        .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+        .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     let Some(listed) =
         listed.and_then(|objects| ListedAlerts::parse(&objects, object_type, org_id))
     else {
@@ -2037,12 +2073,34 @@ mod tests {
     #[tokio::test]
     async fn unfiltered_listing_is_not_a_synthetics_grant() {
         let all = "synthetics:_all_acme";
-        assert!(!every_synthetic_readable(None, all, async || false).await);
-        assert!(every_synthetic_readable(None, all, async || true).await);
+        assert_eq!(
+            every_synthetic_readable(None, all, async || Ok(false)).await,
+            Ok(false)
+        );
+        assert_eq!(
+            every_synthetic_readable(None, all, async || Ok(true)).await,
+            Ok(true)
+        );
         let listed = [all.to_string()];
-        assert!(every_synthetic_readable(Some(&listed), all, async || false).await);
+        assert_eq!(
+            every_synthetic_readable(Some(&listed), all, async || Ok(false)).await,
+            Ok(true)
+        );
         let one = ["synthetics:c1".to_string()];
-        assert!(!every_synthetic_readable(Some(&one), all, async || true).await);
+        assert_eq!(
+            every_synthetic_readable(Some(&one), all, async || Ok(true)).await,
+            Ok(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_outage_of_the_org_wide_synthetics_check_is_not_a_deny() {
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let got =
+            every_synthetic_readable(None, "synthetics:_all_acme", async || Err(outage)).await;
+        assert_eq!(got, Err(outage));
     }
 
     #[test]

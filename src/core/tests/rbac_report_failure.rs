@@ -22,7 +22,7 @@ use o2_enterprise::enterprise::license::{
 };
 use openobserve_core::{
     auth::AuthExtractor,
-    authz::{check_permissions, rbac_enforced},
+    authz::{check_permissions, rbac_enforced, try_check_permissions},
     background_access,
 };
 
@@ -82,6 +82,15 @@ async fn rbac_stays_enforced_when_usage_reporting_fails() {
         )
         .await
     );
+    // An unreachable OpenFGA is an outage or a deny, never an allow.
+    let answer = try_check_permissions(
+        "viewer@rbac.test",
+        viewer_read.clone(),
+        UserRole::Viewer,
+        false,
+    )
+    .await;
+    assert!(!matches!(answer, Ok(true)), "{answer:?}");
 
     for active in [true, false] {
         let grace = report_grace_license(now, active);

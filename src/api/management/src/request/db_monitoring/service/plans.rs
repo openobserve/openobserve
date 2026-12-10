@@ -369,7 +369,7 @@ pub(crate) async fn read_plans_body(
             stream,
             required_stream_for(DbmVantage::Server),
         )
-        .await
+        .await?
         {
             return Err(unauthorized_response());
         }

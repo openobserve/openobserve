@@ -48,9 +48,12 @@ use o2_enterprise::enterprise::{
     },
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::alerts::{
-    alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
-    scheduler::{LastRun, last_run},
+use openobserve_core::{
+    alerts::{
+        alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
+        scheduler::{LastRun, last_run},
+    },
+    authz::unavailable::{AuthzUnavailable, SITE_LIST_OBJECTS, unavailable_response},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,7 +68,7 @@ use super::{
     },
 };
 use crate::{
-    request::alert_grants::{AlertVisibility, Probe, live_visibility},
+    request::alert_grants::{AlertVisibility, Probe, VisibilityError, live_visibility},
     service::auth::UserEmail,
 };
 
@@ -555,7 +558,7 @@ pub(crate) async fn latest_alert_findings(
     reader: Option<&str>,
     since: i64,
     now: i64,
-) -> Result<Option<DigestRun>, InfraError> {
+) -> Result<Option<DigestRun>, VisibilityError> {
     let schema = alert_schema(org_id).await?;
     let search = |sql, from, size| search_at(org_id, sql, (since, now + 1), from, size);
     let Some((mut run, every)) = alert_findings_with(&schema, search).await? else {
@@ -572,7 +575,11 @@ pub(crate) async fn latest_alert_findings(
 }
 
 /// The reader's destination change on each no-destination finding, as the dashboard offers it.
-pub(crate) async fn offer_reader_changes(org_id: &str, user_id: &str, records: &mut [Value]) {
+pub(crate) async fn offer_reader_changes(
+    org_id: &str,
+    user_id: &str,
+    records: &mut [Value],
+) -> Result<(), AuthzUnavailable> {
     let ids: Vec<String> = records
         .iter()
         .filter(|hit| hit.get("rule_id").and_then(Value::as_str) == Some(NO_DESTINATION_RULE))
@@ -580,17 +587,21 @@ pub(crate) async fn offer_reader_changes(org_id: &str, user_id: &str, records: &
         .map(str::to_string)
         .collect();
     if ids.is_empty() {
-        return;
+        return Ok(());
     }
     let probe = Probe { ids, full: false };
     match live_visibility(org_id, user_id, || ready(Ok(probe))).await {
         Ok(visibility) => {
             offer_destination_suggestions(org_id, user_id, &visibility, records).await
         }
-        Err(e) => log::warn!(
-            "[alert_calibration] could not read alert grants for org={org_id}, so no change is \
-             offered on AutoObserve: {e}"
-        ),
+        Err(VisibilityError::Unavailable(e)) => Err(e),
+        Err(VisibilityError::Infra(e)) => {
+            log::warn!(
+                "[alert_calibration] could not read alert grants for org={org_id}, so no change \
+                 is offered on AutoObserve: {e}"
+            );
+            Ok(())
+        }
     }
 }
 
@@ -613,7 +624,7 @@ pub(crate) async fn finding_change(
     user_id: &str,
     finding_id: &str,
     now: i64,
-) -> Result<Option<SuggestedChange>, InfraError> {
+) -> Result<Option<SuggestedChange>, VisibilityError> {
     let Some(hit) = finding_hit(org_id, finding_id, now).await? else {
         return Ok(None);
     };
@@ -633,7 +644,7 @@ pub(crate) async fn finding_change(
     };
     let visibility = live_visibility(org_id, user_id, || ready(Ok(probe))).await?;
     let mut rows = [hit];
-    offer_destination_suggestions(org_id, user_id, &visibility, &mut rows).await;
+    offer_destination_suggestions(org_id, user_id, &visibility, &mut rows).await?;
     Ok(change_of(&rows[0]))
 }
 
@@ -795,6 +806,19 @@ fn admissible(start_time: i64, end_time: i64) -> Result<(), Response> {
     validate_time_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)
 }
 
+/// A 503 for an OpenFGA outage, else the 500 a failed probe answers.
+pub(crate) fn visibility_error_response(org_id: &str, e: VisibilityError) -> Response {
+    match e {
+        VisibilityError::Unavailable(e) => unavailable_response(SITE_LIST_OBJECTS, e),
+        VisibilityError::Infra(e) => {
+            log::error!(
+                "[alert_calibration] could not resolve alert visibility for org={org_id}: {e}"
+            );
+            MetaHttpResponse::internal_error(e)
+        }
+    }
+}
+
 /// The probe reads the range the read itself searches, so it names every alert the read could.
 async fn visibility_of(
     org_id: &str,
@@ -806,12 +830,7 @@ async fn visibility_of(
     let search = |sql| search_response(org_id, sql, start_time, end_time, PROBE_CAP as i64);
     live_visibility(org_id, user_id, || probe(window, search))
         .await
-        .map_err(|e| {
-            log::error!(
-                "[alert_calibration] could not resolve alert visibility for org={org_id}: {e}"
-            );
-            MetaHttpResponse::internal_error(e)
-        })
+        .map_err(|e| visibility_error_response(org_id, e))
 }
 
 async fn digest_columns(org_id: &str) -> Result<SumColumns, Response> {
@@ -1134,7 +1153,9 @@ async fn with_suggestions(
     if let Err(e) = restamp_finding_counts(org_id, visibility, &mut hits).await {
         log::warn!("[alert_calibration] org={org_id}: run counts keep their hidden findings: {e}");
     }
-    offer_destination_suggestions(org_id, user_id, visibility, &mut hits).await;
+    if let Err(e) = offer_destination_suggestions(org_id, user_id, visibility, &mut hits).await {
+        return Err(unavailable_response(SITE_LIST_OBJECTS, e));
+    }
     if let Err(e) = keep_offers(org_id, user_id, &hits).await {
         log::error!("[alert_calibration] keeping the offers for org={org_id} failed: {e}");
         return Err(MetaHttpResponse::internal_error(e));

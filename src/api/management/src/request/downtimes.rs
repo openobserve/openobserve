@@ -118,15 +118,17 @@ pub async fn create_downtime(
         if req.folder_id.is_empty() {
             req.folder_id = config::meta::folder::DEFAULT_FOLDER.to_string();
         }
-        if !crate::service::auth::check_folder_write_permissions(
-            &org_id,
-            &user_email.user_id,
-            "downtime_folders",
-            &req.folder_id,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("You cannot create downtimes in this folder.");
+        if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            crate::service::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "downtime_folders",
+                &req.folder_id,
+            )
+            .await,
+            "You cannot create downtimes in this folder.",
+        ) {
+            return res;
         }
         match openobserve_core::downtimes::create(&org_id, &user_email.user_id, req).await {
             Ok(downtime) => created(downtime.id),
@@ -521,15 +523,17 @@ pub async fn move_downtimes(
         if req.dst_folder_id.is_empty() {
             req.dst_folder_id = config::meta::folder::DEFAULT_FOLDER.to_string();
         }
-        if !crate::service::auth::check_folder_write_permissions(
-            &org_id,
-            &user_email.user_id,
-            "downtime_folders",
-            &req.dst_folder_id,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("You cannot move downtimes into this folder.");
+        if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            crate::service::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "downtime_folders",
+                &req.dst_folder_id,
+            )
+            .await,
+            "You cannot move downtimes into this folder.",
+        ) {
+            return res;
         }
         match openobserve_core::downtimes::move_to_folder(&org_id, &user_email.user_id, &req).await
         {
@@ -640,6 +644,12 @@ pub(crate) fn error_response(e: openobserve_core::downtimes::DowntimeError) -> R
         DowntimeError::Internal(m) => {
             log::error!("[DOWNTIMES] {m}");
             MetaHttpResponse::internal_error("Something went wrong, see the server log")
+        }
+        DowntimeError::Unavailable(e) => {
+            openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                e,
+            )
         }
     }
 }
@@ -834,5 +844,18 @@ mod tests {
         let body = String::from_utf8_lossy(&body);
         assert!(!body.contains("database"), "{body}");
         assert!(body.contains("see the server log"), "{body}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_outage_answers_503_and_a_refusal_stays_403() {
+        use openobserve_core::{authz::unavailable::UnavailableReason, downtimes::DowntimeError};
+        let outage = error_response(DowntimeError::Unavailable(
+            UnavailableReason::Timeout.into(),
+        ));
+        assert_eq!(outage.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(outage.headers()["x-o2-authz"], "unavailable");
+        let refused = error_response(DowntimeError::Forbidden("no".to_string()));
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     }
 }

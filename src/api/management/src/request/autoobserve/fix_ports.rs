@@ -45,12 +45,15 @@ use o2_enterprise::enterprise::{
     },
     downtimes::schedule,
 };
-use openobserve_core::alerts::{
-    ack::{self, AckError, Act},
-    alert::{self, AlertError},
-    alert_calibration::applied::{self, LiveAlerts},
-    destinations,
-    mute::{self, MuteError},
+use openobserve_core::{
+    alerts::{
+        ack::{self, AckError, Act},
+        alert::{self, AlertError},
+        alert_calibration::applied::{self, LiveAlerts},
+        destinations,
+        mute::{self, MuteError},
+    },
+    authz::list::AuthzLatch,
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -286,21 +289,47 @@ impl FixPort for LiveFixPort {
 }
 
 /// Snoozing is the mute route's own rule; a security detection also needs Security (D-C3).
-pub async fn may_snooze(org_id: &str, user_id: &str, alert_id: &str) -> Permission {
+/// An OpenFGA outage is latched for the route's 503 and answered as a refusal meanwhile.
+pub async fn may_snooze(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    latch: &AuthzLatch,
+) -> Permission {
     let Ok(target) = ack::resolve_target(org_id, alert_id).await else {
         return Permission::Denied(RefusalReason::Folder);
     };
-    if ack::authorize(&target, user_id, Act::Mute).await.is_err() {
-        return Permission::Denied(RefusalReason::Folder);
+    match ack::authorize(&target, user_id, Act::Mute).await {
+        Ok(_) => {}
+        Err(AckError::Unavailable(err)) => {
+            latch.record(err);
+            return Permission::Denied(RefusalReason::Folder);
+        }
+        Err(_) => return Permission::Denied(RefusalReason::Folder),
     }
-    security_permission(org_id, user_id, alert_id).await
+    security_permission(org_id, user_id, alert_id, latch).await
 }
 
-pub async fn security_permission(org_id: &str, user_id: &str, alert_id: &str) -> Permission {
-    let detection = security::is_siem_alert(org_id, alert_id).await;
-    match security::guard_siem(org_id, user_id, "POST", detection).await {
-        Ok(()) => Permission::Allowed,
-        Err(_) => Permission::Denied(RefusalReason::Security),
+/// `security::guard_siem` for a detection, with an OpenFGA outage latched instead of refused.
+pub async fn security_permission(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    latch: &AuthzLatch,
+) -> Permission {
+    if !security::is_siem_alert(org_id, alert_id).await {
+        return Permission::Allowed;
+    }
+    match security::try_security_allowed(org_id, user_id, "POST").await {
+        Ok(true) => {
+            o2_enterprise::enterprise::security::audit::mark();
+            Permission::Allowed
+        }
+        Ok(false) => Permission::Denied(RefusalReason::Security),
+        Err(err) => {
+            latch.record(err);
+            Permission::Denied(RefusalReason::Security)
+        }
     }
 }
 

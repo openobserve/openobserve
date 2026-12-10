@@ -29,7 +29,7 @@ use config::meta::{
 use db::scheduler;
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{check_folder_write_permissions, check_permissions};
+use openobserve_core::auth::try_check_permissions;
 #[cfg(feature = "enterprise")]
 use openobserve_core::background_access::{ReportRefusal, guard_report, rbac_enforced};
 use openobserve_core::{
@@ -255,7 +255,7 @@ pub async fn list_reports(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -412,7 +412,7 @@ pub async fn delete_report_bulk(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -423,9 +423,11 @@ pub async fn delete_report_bulk(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -685,7 +687,7 @@ pub async fn list_reports_v2(
         .await
         {
             Ok(list) => _permitted = list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     }
 
@@ -819,7 +821,7 @@ pub async fn update_report_v2(
             Ok((folder, _)) => folder.folder_id,
             Err(e) => return e.into(),
         };
-        if !check_permissions(
+        let answer = try_check_permissions(
             &report_id,
             &org_id,
             &user_id,
@@ -830,9 +832,11 @@ pub async fn update_report_v2(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -911,7 +915,7 @@ pub async fn delete_report_bulk_v2(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -922,9 +926,11 @@ pub async fn delete_report_bulk_v2(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -1090,7 +1096,7 @@ pub async fn move_reports(
             Ok((folder, _)) => folder.folder_id,
             Err(e) => return e.into(),
         };
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -1101,17 +1107,26 @@ pub async fn move_reports(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(&org_id, &_user_id, "report_folders", &req.dst_folder_id)
-        .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &_user_id,
+            "report_folders",
+            &req.dst_folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     match reports::move_to_folder(&org_id, &req.report_ids, &req.dst_folder_id).await {

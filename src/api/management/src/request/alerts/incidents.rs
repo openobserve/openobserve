@@ -135,7 +135,7 @@ pub async fn create_incident(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !openobserve_core::auth::check_permissions(
+        let answer = openobserve_core::auth::try_check_permissions(
             &org,
             &org,
             &user.user_id,
@@ -146,9 +146,11 @@ pub async fn create_incident(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
         if request.title.trim().is_empty()
             || request.service.trim().is_empty()
@@ -294,7 +296,13 @@ pub async fn get_incident(
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => match openobserve_core::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ),
+            None => MetaHttpResponse::internal_error(e),
+        },
     }
 }
 
@@ -1403,9 +1411,22 @@ pub async fn steer_incident_rca_run(
     };
 
     // OpenFGA middleware and RCA feature flags both gate writes.
-    if !crate::request::ai::chat::can_run_incident_rca(&org_id, &user_email.user_id, &incident_id)
-        .await
+    let can_run = match crate::request::ai::chat::try_can_run_incident_rca(
+        &org_id,
+        &user_email.user_id,
+        &incident_id,
+    )
+    .await
     {
+        Ok(can_run) => can_run,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
+    if !can_run {
         return match infra::table::alert_incidents::get(&org_id, &incident_id).await {
             Ok(None) => MetaHttpResponse::not_found("Incident not found"),
             Err(e) => MetaHttpResponse::internal_error(e),
@@ -1477,9 +1498,21 @@ pub async fn get_incident_rca_steering(
         return resp;
     }
 
-    let can_steer =
-        crate::request::ai::chat::can_run_incident_rca(&org_id, &user_email.user_id, &incident_id)
-            .await;
+    let can_steer = match crate::request::ai::chat::try_can_run_incident_rca(
+        &org_id,
+        &user_email.user_id,
+        &incident_id,
+    )
+    .await
+    {
+        Ok(can_steer) => can_steer,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
     match rca_steering::steering_view(&org_id, &incident_id, &run_id, can_steer).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => steer_error_response(&e, "Failed to read the steering messages"),
@@ -1901,12 +1934,21 @@ pub async fn get_incident_rca_live_stream(
                     Ok(show) => show,
                     Err(e) => return MetaHttpResponse::internal_error(e),
                 };
-            let can_steer = crate::request::ai::chat::can_run_incident_rca(
+            let can_steer = match crate::request::ai::chat::try_can_run_incident_rca(
                 &org_id,
                 &user_email.user_id,
                 &incident_id,
             )
-            .await;
+            .await
+            {
+                Ok(can_steer) => can_steer,
+                Err(err) => {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        err,
+                    );
+                }
+            };
             (show_tool_io, can_steer)
         }
         None => (false, false),

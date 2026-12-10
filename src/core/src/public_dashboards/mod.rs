@@ -1249,19 +1249,26 @@ pub async fn authorize_query(
 ) -> Result<Vec<(StreamType, String)>, NotAvailableReason> {
     #[cfg(feature = "enterprise")]
     {
-        use crate::authz::check_cipher_key_permissions;
         // An unreadable query can't be proven safe, so it is withheld rather than run.
         let streams = query_streams(query_type, text, target.0)
             .map_err(|_| NotAvailableReason::Unauthorized)?;
         let typed: Vec<(StreamType, String)> = streams.into_iter().map(|(s, t)| (t, s)).collect();
-        let cipher_denied = query_type != "promql"
-            && check_cipher_key_permissions(org, user_id, text)
-                .await
-                .is_some();
-        if cipher_denied || !streams_allowed(org, user_id, typed.iter()).await {
-            return Err(probe.refusal(org, user_id).await);
+        let answer = match cipher_keys_allowed(org, user_id, query_type, text).await {
+            Ok(true) => streams_allowed(org, user_id, typed.iter()).await,
+            other => other,
+        };
+        match answer {
+            Ok(true) => Ok(typed),
+            Ok(false) => Err(probe.refusal(org, user_id).await),
+            // An outage fails this build; it never withholds the panel as denied.
+            Err(err) => {
+                crate::authz::unavailable::unavailable(
+                    crate::authz::unavailable::SITE_STREAM_CHECK,
+                    err,
+                );
+                Err(NotAvailableReason::BuildError)
+            }
         }
-        Ok(typed)
     }
     #[cfg(not(feature = "enterprise"))]
     Ok(typed_sources(query_type, text, target))
@@ -1276,8 +1283,17 @@ pub async fn authorize_tables(
     probe: &AuthorizerProbe,
 ) -> Result<(), NotAvailableReason> {
     #[cfg(feature = "enterprise")]
-    if !tables_allowed(org, user_id, tables).await {
-        return Err(probe.refusal(org, user_id).await);
+    match tables_allowed(org, user_id, tables).await {
+        Ok(true) => {}
+        Ok(false) => return Err(probe.refusal(org, user_id).await),
+        // An outage fails this build; it never withholds the panel as denied.
+        Err(err) => {
+            crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                err,
+            );
+            return Err(NotAvailableReason::BuildError);
+        }
     }
     Ok(())
 }
@@ -1298,10 +1314,10 @@ pub async fn authorize_manifest(
                 .iter()
                 .flat_map(|d| d.sources.iter()),
         );
-        let denied = !streams_allowed(org, user_id, streams).await
-            || !tables_allowed(org, user_id, &panel.enrichment_tables).await
-            || !crate::authz::denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
-                .await
+        let denied = !streams_allowed(org, user_id, streams).await?
+            || !tables_allowed(org, user_id, &panel.enrichment_tables).await?
+            || !crate::authz::try_denied_named_cipher_keys(org, user_id, &panel.cipher_keys)
+                .await?
                 .is_empty();
         if denied {
             probe.answers(org, user_id).await?;
@@ -1551,8 +1567,9 @@ async fn authorize_variable_edit(
     }
     crate::authz::authorize_query_sources(user_id, &sources)
         .await
-        .map_err(|denied| {
-            Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into()
+        .map_err(|denied| match denied.outage() {
+            Some(err) => anyhow::Error::new(err),
+            None => Forbidden(crate::authz::stream_access_message(&link.org_id, &denied)).into(),
         })
 }
 
@@ -2616,34 +2633,61 @@ fn parse_frozen_vars(json: Option<&str>) -> BTreeMap<String, serde_json::Value> 
         .unwrap_or_default()
 }
 
-/// Whether `user` may search every one of `streams`.
+/// Whether `user` may search every one of `streams`; an OpenFGA outage is `Err`.
 #[cfg(feature = "enterprise")]
 async fn streams_allowed<'a>(
     org: &str,
     user_id: &str,
     streams: impl Iterator<Item = &'a (StreamType, String)>,
-) -> bool {
-    use crate::authz::{StreamPermissionResourceType, check_stream_permissions};
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    use crate::authz::{StreamPermissionResourceType, try_check_stream_permissions};
     for (stream_type, stream) in streams {
-        let denied = check_stream_permissions(
+        let allowed = try_check_stream_permissions(
             stream,
             org,
             user_id,
             stream_type,
             StreamPermissionResourceType::Search,
         )
-        .await
-        .is_some();
-        if denied {
-            return false;
+        .await?;
+        if !allowed {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
-/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads.
+/// Whether `user` may read every cipher key a SQL query names; one that does not parse is denied.
 #[cfg(feature = "enterprise")]
-async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -> bool {
+async fn cipher_keys_allowed(
+    org: &str,
+    user_id: &str,
+    query_type: &str,
+    text: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if query_type == "promql" {
+        return Ok(true);
+    }
+    let Ok(mut keys) = ::search::sql::visitor::cipher_key::get_cipher_key_names(text) else {
+        return Ok(false);
+    };
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(
+        crate::authz::try_denied_named_cipher_keys(org, user_id, &keys)
+            .await?
+            .is_empty(),
+    )
+}
+
+/// Whether `user` may read every enrichment table of the link's `org` that a VRL reads; an
+/// OpenFGA outage with no refusal is `Err`.
+#[cfg(feature = "enterprise")]
+async fn tables_allowed(
+    org: &str,
+    user_id: &str,
+    tables: &[(String, String)],
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
     use crate::authz::QuerySource;
     // Another org's table is the default-org fallback, which the live search reads unchecked too.
     let sources: Vec<QuerySource> = tables
@@ -2655,10 +2699,13 @@ async fn tables_allowed(org: &str, user_id: &str, tables: &[(String, String)]) -
             name: name.clone(),
         })
         .collect();
-    sources.is_empty()
-        || crate::authz::authorize_query_sources(user_id, &sources)
-            .await
-            .is_ok()
+    if sources.is_empty() {
+        return Ok(true);
+    }
+    match crate::authz::authorize_query_sources(user_id, &sources).await {
+        Ok(()) => Ok(true),
+        Err(denied) => denied.outage().map_or(Ok(false), Err),
+    }
 }
 
 /// Confirms a denial through calls that return errors, which the permission check folds into false.

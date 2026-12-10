@@ -42,8 +42,14 @@ pub fn enabled() -> bool {
 }
 
 /// Fleet routes bypass route permissions, so this is the only fleet RBAC check.
-pub async fn fleet_allowed(org_id: &str, user_id: &str, fleet: &str, verb: &str) -> bool {
-    crate::auth::check_permissions(
+/// An OpenFGA outage is `Err`.
+pub async fn try_fleet_allowed(
+    org_id: &str,
+    user_id: &str,
+    fleet: &str,
+    verb: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    crate::auth::try_check_permissions(
         fleet, org_id, user_id, FLEETS, verb, None, false, false, true,
     )
     .await
@@ -84,6 +90,7 @@ pub async fn list_audit(
 }
 
 /// The check `/prometheus/api/v1/query` makes per metric stream; a refused query is `None`.
+/// An OpenFGA outage is an `Err` that downcasts to `AuthzUnavailable`.
 async fn instant(
     org_id: &str,
     user_id: &str,
@@ -92,7 +99,7 @@ async fn instant(
     at_us: i64,
 ) -> Result<Option<Vec<InstantValue>>, anyhow::Error> {
     for metric in &metrics {
-        if !readable(org_id, user_id, metric).await {
+        if !readable(org_id, user_id, metric).await? {
             return Ok(None);
         }
     }
@@ -123,8 +130,12 @@ async fn instant(
     }
 }
 
-async fn readable(org_id: &str, user_id: &str, metric: &str) -> bool {
-    crate::auth::check_permissions(
+async fn readable(
+    org_id: &str,
+    user_id: &str,
+    metric: &str,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    crate::auth::try_check_permissions(
         &crate::auth::into_ofga_supported_format(metric),
         org_id,
         user_id,

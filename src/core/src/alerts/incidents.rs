@@ -39,6 +39,8 @@ use config::{
 };
 use infra::table::alert_incidents::CaseLink;
 
+use crate::authz::unavailable::AuthzUnavailable;
+
 /// What `extract_service_name` returns when it finds no service.
 ///
 /// Named because it is a sentinel and not a name. Routing must refuse it: an
@@ -6837,7 +6839,10 @@ pub async fn get_incident_with_triggers(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
+    incident_with_alerts(org_id, incident_id, false, |_, _| {
+        std::future::ready(Ok(true))
+    })
+    .await
 }
 
 /// [get_incident_with_alerts] without the RCA runs and related cases: the same alerts the user
@@ -6860,49 +6865,62 @@ pub async fn get_incident_for_reader(
 
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
 #[cfg(feature = "enterprise")]
-async fn can_read_alert(org_id: &str, user_id: &str, alert_id: &str, folder_id: &str) -> bool {
-    !o2_openfga::config::get_config().enabled
-        || crate::auth::check_permissions(
-            alert_id,
-            org_id,
-            user_id,
-            "alerts",
-            "GET",
-            Some(folder_id),
-            false,
-            true,
-            false,
-        )
-        .await
+async fn can_read_alert(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    folder_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    if !o2_openfga::config::get_config().enabled {
+        return Ok(true);
+    }
+    crate::auth::try_check_permissions(
+        alert_id,
+        org_id,
+        user_id,
+        "alerts",
+        "GET",
+        Some(folder_id),
+        false,
+        true,
+        false,
+    )
+    .await
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn can_read_alert(_org_id: &str, _user_id: &str, _alert_id: &str, _folder_id: &str) -> bool {
-    true
+async fn can_read_alert(
+    _org_id: &str,
+    _user_id: &str,
+    _alert_id: &str,
+    _folder_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// The alerts, given as `(alert_id, folder_id, alert)`, and composites that `can_read` allows.
+/// An outage on any definition fails the whole answer instead of hiding the definition.
 async fn readable_definitions<F>(
     alerts: Vec<(String, String, Alert)>,
     composites: Vec<CompositeAlertSummary>,
     can_read: impl Fn(String, String) -> F,
-) -> (Vec<Alert>, Vec<CompositeAlertSummary>)
+) -> Result<(Vec<Alert>, Vec<CompositeAlertSummary>), AuthzUnavailable>
 where
-    F: Future<Output = bool>,
+    F: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let mut readable_alerts = Vec::with_capacity(alerts.len());
     for (alert_id, folder_id, alert) in alerts {
-        if can_read(alert_id, folder_id).await {
+        if can_read(alert_id, folder_id).await? {
             readable_alerts.push(alert);
         }
     }
     let mut readable_composites = Vec::with_capacity(composites.len());
     for composite in composites {
-        if can_read(composite.id.clone(), composite.folder_id.clone()).await {
+        if can_read(composite.id.clone(), composite.folder_id.clone()).await? {
             readable_composites.push(composite);
         }
     }
-    (readable_alerts, readable_composites)
+    Ok((readable_alerts, readable_composites))
 }
 
 /// `detail` adds the RCA runs and, for a security case, its related cases.
@@ -6913,7 +6931,7 @@ async fn incident_with_alerts<F>(
     can_read: impl Fn(String, String) -> F,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error>
 where
-    F: Future<Output = bool>,
+    F: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
         Some(i) => i,
@@ -7096,7 +7114,8 @@ where
             }
         }
     }
-    let (alerts, composite_alerts) = readable_definitions(alerts, composite_alerts, can_read).await;
+    let (alerts, composite_alerts) =
+        readable_definitions(alerts, composite_alerts, can_read).await?;
     let older_case = if detail && security_case {
         explain_case(&mut incident_data, &incident_alerts).await?
     } else {
@@ -8474,6 +8493,7 @@ async fn through_the_one_ack(
         // A resolved incident has nothing to acknowledge; the answer is the incident as it stands.
         Ok(()) | Err(AckError::Conflict(_)) => {}
         Err(AckError::NotFound) => anyhow::bail!("Incident not found"),
+        Err(AckError::Unavailable(err)) => return Err(err.into()),
         Err(e) => anyhow::bail!("could not change the ack of {incident_id}: {e:?}"),
     }
     let model = infra::table::alert_incidents::get(org_id, incident_id)
@@ -16381,7 +16401,8 @@ mod tests {
                 .unwrap();
             for (id, other) in [(&whole, &own), (&own, &whole)] {
                 let row = listed.iter().find(|case| case.id == *id).unwrap();
-                let read = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+                let read =
+                    incident_with_alerts(&org, id, true, |_, _| std::future::ready(Ok(true)));
                 let read = read.await.unwrap().unwrap().incident;
                 for (shown, incident) in [("list", row), ("detail", &read)] {
                     assert!(incident.linked_ids.is_empty(), "{level} {shown}");
@@ -16815,7 +16836,7 @@ mod tests {
             .unwrap();
         assert_eq!(total as usize, table.len());
         for (row, id, origin, gone, older) in table {
-            let detail = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+            let detail = incident_with_alerts(&org, id, true, |_, _| std::future::ready(Ok(true)));
             let detail = detail.await.unwrap().unwrap();
             let listed = listed.iter().find(|i| i.id == *id).unwrap();
             for (read, incident) in [("list", listed), ("detail", &detail.incident)] {
@@ -17343,14 +17364,36 @@ mod tests {
         ];
 
         let (alerts, composites) = readable_definitions(alerts, composites, |id, folder| {
-            std::future::ready(id != "denied" && folder != "closed")
+            std::future::ready(Ok(id != "denied" && folder != "closed"))
         })
-        .await;
+        .await
+        .unwrap();
 
         let names: Vec<_> = alerts.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["allowed"]);
         let ids: Vec<_> = composites.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["c_allowed"]);
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_definition_fails_the_detail_instead_of_hiding_it() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let alert = |name: &str| {
+            let mut alert = Alert::default();
+            alert.name = name.to_string();
+            alert
+        };
+        let alerts = vec![
+            ("allowed".to_string(), "open".to_string(), alert("allowed")),
+            ("down".to_string(), "open".to_string(), alert("down")),
+        ];
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let got = readable_definitions(alerts, vec![], |id, _| {
+            std::future::ready(if id == "down" { Err(outage) } else { Ok(true) })
+        })
+        .await;
+        assert_eq!(got.unwrap_err(), outage);
     }
 
     #[test]

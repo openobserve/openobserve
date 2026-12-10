@@ -1063,25 +1063,43 @@ fn keeps_default_agent(stored_agent_type: Option<&str>) -> bool {
 /// own grant.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_id: &str) -> bool {
+    try_can_run_incident_rca(org_id, user_id, incident_id)
+        .await
+        .unwrap_or_else(|err| {
+            openobserve_core::authz::unavailable::unavailable(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+            false
+        })
+}
+
+/// [`can_run_incident_rca`] that answers an OpenFGA outage on any of its checks as `Err`.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn try_can_run_incident_rca(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     let incidents = &get_o2_config().incidents;
     if !incidents.enabled || !incidents.rca_enabled {
-        return false;
+        return Ok(false);
     }
     match infra::table::alert_incidents::get(org_id, incident_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return false,
+        Ok(None) => return Ok(false),
         Err(e) => {
             log::error!("[org_id:{org_id}] failed to load incident for AI chat: {e}");
-            return false;
+            return Ok(false);
         }
     }
     let Some(route) = incident_rca_route(org_id, incident_id) else {
-        return false;
+        return Ok(false);
     };
     let Some((object_type, object_id)) = route.o2_type.split_once(':') else {
-        return false;
+        return Ok(false);
     };
-    let route_allowed = openobserve_core::auth::check_permissions(
+    let route_allowed = openobserve_core::auth::try_check_permissions(
         object_id,
         &route.org_id,
         user_id,
@@ -1092,18 +1110,22 @@ pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_i
         route.use_self_context,
         route.use_self_parent,
     )
-    .await;
-    // The route only checks a read; the RCA handler's own rule decides who may start a run.
-    route_allowed
-        && crate::request::security::guard_case_or_incidents(
-            org_id,
-            user_id,
-            incident_id,
-            "PUT",
-            "POST",
-        )
-        .await
-        .is_ok()
+    .await?;
+    if !route_allowed {
+        return Ok(false);
+    }
+    // The RCA handler's own rule (`guard_case_or_incidents` PUT/POST); an outage stays `Err`.
+    use crate::request::security::{
+        incident_touches_siem, try_incidents_allowed, try_security_allowed,
+    };
+    if !incident_touches_siem(org_id, incident_id).await {
+        return try_incidents_allowed(org_id, user_id, "POST").await;
+    }
+    let allowed = try_security_allowed(org_id, user_id, "PUT").await?;
+    if allowed {
+        o2_enterprise::enterprise::security::audit::mark();
+    }
+    Ok(allowed)
 }
 
 #[cfg(feature = "enterprise")]

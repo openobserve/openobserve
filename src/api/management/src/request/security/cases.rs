@@ -28,12 +28,12 @@ use o2_enterprise::enterprise::security::{
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{guard_siem_case, security_allowed};
+use super::{guard_siem_case, try_security_allowed};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const MAX_LOOKUP_IDS: usize = 500;
@@ -192,8 +192,11 @@ pub async fn update_case_settings(
     if let Err(msg) = settings.validate() {
         return MetaHttpResponse::bad_request(msg);
     }
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden("Case settings need the Security admin permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Case settings need the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match db::organization::update_org_setting(&org_id, move |data| {
@@ -455,10 +458,11 @@ pub async fn escalate_case(
     } else {
         "POST"
     };
-    if !super::incidents_allowed(&org_id, &user_id, method).await {
-        return MetaHttpResponse::forbidden(
-            "Escalating a case needs the incidents write permission",
-        );
+    if let Err(res) = require_permission(
+        super::try_incidents_allowed(&org_id, &user_id, method).await,
+        "Escalating a case needs the incidents write permission",
+    ) {
+        return res;
     }
     audit::mark();
     let to = match req.incident_id.as_deref() {
