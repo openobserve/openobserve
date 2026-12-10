@@ -3436,13 +3436,17 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let deadline_secs = config::get_config().limit.anomaly_search_deadline_secs;
+    let timeout_secs = config::get_config()
+        .limit
+        .query_timeout
+        .saturating_mul(10)
+        .max(3600);
     let resp = search_service::grpc_search::grpc_search_partitioned(
         &trace_id,
         org_id,
         stream_type,
         &req,
-        deadline_secs,
+        timeout_secs,
     )
     .await
     .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
