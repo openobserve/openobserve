@@ -314,7 +314,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Result<Response, infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
-        let mut res = SearchService::search_with_usage(
+        let mut res = SearchService::search(
             trace_id,
             &input.org_id,
             input.stream_type,

@@ -298,7 +298,7 @@ async fn get_cardinality(
     };
 
     let trace_id = config::ider::generate_trace_id();
-    let resp = searchService::search_with_usage(
+    let resp = searchService::search(
         &trace_id,
         org_id,
         stream_type,

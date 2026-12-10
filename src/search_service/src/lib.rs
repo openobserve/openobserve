@@ -160,7 +160,7 @@ impl<'a> PartitionCache<'a> {
 }
 
 #[tracing::instrument(name = "service:search:enter", skip_all)]
-pub(crate) async fn search_with_usage(
+pub(crate) async fn search(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
