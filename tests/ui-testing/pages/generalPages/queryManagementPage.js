@@ -110,7 +110,7 @@ export class QueryManagementPage {
 
   async expectEnterpriseLockedPage() {
     await expect(this.enterpriseLockedPage).toBeVisible({ timeout: 15000 });
-    await expect(this.page).toHaveURL(/enterprise-locked\?feature=queryManagement/);
+    await expect(this.page).toHaveURL(/(enterprise-|settings\/)?locked\?feature=queryManagement/);
   }
 
   async stubRunningQueries(org, queries) {

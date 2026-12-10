@@ -17,7 +17,7 @@ test.describe('Edition Features Documentation Validation', () => {
   test('ENT - validate edition dialog and feature documentation links', {
     tag: ['@editionFeatures', '@all', '@enterprise'],
   }, async ({ page }) => {
-    test.setTimeout(360000); // 21 external link navigations
+    test.setTimeout(360000); // 8 sampled feature pages plus hero links
 
     // Asserts the no-license dialog variant ("Get Free License") — the CI/dev
     // enterprise environment runs without a license. A licensed environment
@@ -25,6 +25,7 @@ test.describe('Edition Features Documentation Validation', () => {
     await pm.editionFeaturesPage.validateEditionDialog({
       buttonLabel: 'Edition: Enterprise',
       features: ENTERPRISE_FEATURES,
+      featuresLocked: false,
       hero: {
         heroTitle: 'Enterprise Features',
         badgePattern: /Free up to \d+GB \/ day/,
@@ -41,7 +42,7 @@ test.describe('Edition Features Documentation Validation', () => {
           expectedPath: HERO_LINKS.license_guide.expectedPath,
         },
       ],
-    });
+    }, () => navigateToBase(page));
 
     testLogger.info('Enterprise edition features validation completed');
   });

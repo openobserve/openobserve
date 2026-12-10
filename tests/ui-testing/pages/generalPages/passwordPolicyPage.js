@@ -89,7 +89,7 @@ export class PasswordPolicyPage {
     }
     // Skip only on a confirmed OSS build: the gated route redirected to the enterprise-locked page.
     if (
-      this.page.url().includes("enterprise-locked?feature=passwordPolicy") &&
+      this.page.url().includes("locked?feature=passwordPolicy") &&
       (await visibleWithin('[data-test="enterprise-feature-locked"]'))
     ) {
       return false;

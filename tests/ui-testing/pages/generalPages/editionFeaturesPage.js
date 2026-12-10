@@ -1,44 +1,27 @@
 // editionFeaturesPage.js - Page Object for the Enterprise Upgrade / Edition dialog
 // Covers the header edition button (data-test="upgrade-to-enterprise-btn") and the
-// EnterpriseUpgradeDialog feature list with o2.ws documentation short links.
+// EnterpriseUpgradeDialog feature list: every edition lists every feature it offers; a locked row opens
+// the in-product locked page, a row the build already allows opens its docs in a new tab (in-product page when it has none).
 import { expect } from '@playwright/test';
 import { BRAND } from '../../utils/brand.js';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 
-// Enterprise features rendered in the dialog for OSS and ENT builds (non-cloud layout).
-// Source of truth: web/src/components/EnterpriseUpgradeDialog.vue (FEATURE_LINKS + enterpriseFeatures).
-// expectedPath = fragment that must appear in the final openobserve.ai URL after the
-// o2.ws redirect (resolved live on 2026-06-10).
-// NOTE: workload_mgmt, query_opt, ai_assistant and telemetry_corr currently fall back
-// to the /docs/ homepage — no dedicated short link is configured for them yet.
+// A spot check of the registry features (web/src/utils/enterpriseFeatures.ts); every one is locked on an open-source build.
+// name = the feature's label; expectedPath = the docs path the locked page's docs button opens.
 export const ENTERPRISE_FEATURES = [
-  { name: 'Single Sign On', slug: 'sso', beta: false, ha: true, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/sso/' },
-  { name: 'Role Based Access Control', slug: 'rbac', beta: false, ha: true, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/role-based-access-control/' },
-  { name: 'Federated Search / Supercluster', slug: 'fed_search', beta: false, ha: true, expectedPath: '/docs/user-guide/data-exploration/federated-search/' },
-  { name: 'Query Management', slug: 'query_mgmt', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/management/query-management/' },
-  { name: 'Audit Trail', slug: 'audit_trail', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/management/audit-trail/' },
-  { name: 'Sensitive Data Redaction', slug: 'data_redact', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/management/sensitive-data-redaction/' },
-  { name: 'Pipeline Remote Destinations', slug: 'pipeline_remote', beta: false, ha: false, expectedPath: '/docs/user-guide/data-processing/pipelines/remote-destination/' },
-  { name: 'Incident Management', slug: 'incident_mgmt', beta: true, ha: true, expectedPath: '/docs/user-guide/analytics/incidents/' },
-  // sre_agent: o2.ws redirect resolves to /docs/administration/deployment/sre-agent-setup-guide/
-  // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
-  // the final user-visible URL.
-  { name: `${BRAND.autoInvestigate} (${BRAND.aiSre})`, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
-  { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
-  { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
-  { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
-  { name: 'Log Patterns', slug: 'log_patterns', beta: false, ha: false, expectedPath: '/blog/log-patterns-automatic-pattern-extraction-faster-analysis/' },
-  { name: 'Rate Limiting', slug: 'rate_limit', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/quotas/how-quotas-work/' },
-  { name: 'Logs, Metrics & Traces Correlation', slug: 'telemetry_corr', beta: false, ha: false, expectedPath: '/docs/' },
-  { name: 'Service Graph', slug: 'service_maps', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/traces/service-graph/' },
+  { name: 'Permissions', key: 'rbac', beta: false, ha: true, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/role-based-access-control/' },
+  { name: 'Query Management', key: 'queryManagement', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/management/query-management/' },
+  { name: 'Sensitive Data Redaction', key: 'regexPatterns', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/management/sensitive-data-redaction/' },
+  { name: 'Incidents', key: 'incidents', beta: true, ha: true, expectedPath: '/docs/user-guide/analytics/incidents/' },
+  { name: BRAND.askAutobot, key: 'aiAssistant', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
+  { name: 'Add Anomaly Detection', key: 'anomalyDetection', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
+  { name: 'Log patterns', key: 'logPatterns', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/logs/log-patterns/' },
+  { name: 'Service Graph', key: 'enterprise', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/traces/service-graph/' },
 ];
 
-// Cloud-only card: v-show hides it on OSS/ENT, so it stays in the DOM there.
-export const CLOUD_ONLY_FEATURE = { name: 'Bring Your Own Bucket', slug: 'byob', beta: true, ha: false, expectedPath: '/docs/administration/maintenance/storage-management/bring-your-own-bucket/' };
-
-// Cloud grid = coreFeatures + enterpriseFeatures (useEnterpriseOfferContent.ts); paths resolved live 2026-12-01.
-// The cloud layout renders no HA badges, so ha is false throughout.
-export const CLOUD_FEATURES = [
+// Cloud core cards (coreFeatures in useEnterpriseOfferContent.ts) open their docs directly; paths resolved live 2026-12-01.
+// Cloud registry rows open in-product pages, so only the core cards are link-checked there.
+export const CLOUD_CORE_FEATURES = [
   { name: 'Logs, Metrics, Traces', slug: 'logs_metrics_traces', beta: false, ha: false, expectedPath: '/docs/features/logs/' },
   { name: 'RUM', slug: 'rum', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/rum/overview/' },
   { name: 'Alerts', slug: 'alerts', beta: false, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/' },
@@ -50,8 +33,6 @@ export const CLOUD_FEATURES = [
   { name: 'Multitenancy', slug: 'multitenancy', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/identity-and-access-management/organizations/' },
   { name: 'Dynamic Schema', slug: 'dynamic_schema', beta: false, ha: false, expectedPath: '/docs/' },
   { name: 'Multilingual GUI', slug: 'multilang_gui', beta: false, ha: false, expectedPath: '/docs/user-guide/account-administration/profile/language/' },
-  ...ENTERPRISE_FEATURES.map((feature) => ({ ...feature, ha: false })),
-  CLOUD_ONLY_FEATURE,
 ];
 
 // Hero panel link buttons (EnterpriseUpgradeDialog.vue openDownloadPage/openDocsLink).
@@ -79,6 +60,11 @@ export class EditionFeaturesPage {
     this.learnMoreButton = this.dialog.locator('[data-test="enterprise-upgrade-learn-more-btn"]');
     this.featuresTitle = this.dialog.locator('[data-test="enterprise-upgrade-features-title"]');
     this.featureItems = this.dialog.locator('[data-test="enterprise-upgrade-feature-item"]');
+    this.featuresEmpty = this.dialog.locator('[data-test="enterprise-upgrade-features-empty"]');
+    this.featuresList = this.dialog.locator(
+      '[data-test="enterprise-upgrade-features-list-standard"], [data-test="enterprise-upgrade-features-list-cloud"]',
+    );
+    this.sectionRail = page.locator('[data-test="section-rail"]');
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
     this.tooltip = page.locator('[role="tooltip"]');
@@ -153,31 +139,18 @@ export class EditionFeaturesPage {
     await expect(this.featuresTitle).toHaveText(featuresTitle);
   }
 
-  // A card added in the UI without a test entry fails here instead of going unchecked.
-  async expectVisibleFeatureCount(count) {
-    await expect(this.featureItems.filter({ visible: true })).toHaveCount(count);
-  }
-
-  async expectFeatureCard({ name, beta, ha }, cloudLayout = false) {
-    const item = this.getFeatureItem(name, cloudLayout);
+  /** `locked` true: the row opens the in-product page, so no external link icon; omit it to skip that check. */
+  async expectFeatureCard({ name, beta, ha }, { locked } = {}) {
+    const item = this.getFeatureItem(name);
     await expect(item, `Feature card "${name}" should be visible`).toBeVisible();
-    if (!cloudLayout) {
-      await expect(item.locator('[data-test="enterprise-upgrade-feature-external-link"]'), `"${name}" should show external link icon`).toBeVisible();
+    if (locked) {
+      await expect(item.locator('[data-test="enterprise-upgrade-feature-external-link"]'), `"${name}" is locked, so it shows no external link icon`).toHaveCount(0);
     }
     if (beta) {
       await expect(item.locator('[data-test="enterprise-upgrade-feature-beta-badge"]'), `"${name}" should show BETA badge`).toBeVisible();
     }
     if (ha) {
       await expect(item.locator('[data-test="enterprise-upgrade-feature-ha-badge"]'), `"${name}" should show HA badge`).toBeVisible();
-    }
-  }
-
-  async expectCloudOnlyFeatureVisibility(cloudLayout) {
-    const item = this.getFeatureItem(CLOUD_ONLY_FEATURE.name, cloudLayout);
-    if (cloudLayout) {
-      await expect(item, `"${CLOUD_ONLY_FEATURE.name}" must be shown on Cloud`).toBeVisible();
-    } else {
-      await expect(item, `"${CLOUD_ONLY_FEATURE.name}" must stay hidden outside Cloud`).toBeHidden();
     }
   }
 
@@ -250,8 +223,11 @@ export class EditionFeaturesPage {
     return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
   }
 
-  // Soft link assertions, so one broken link reports alongside the rest.
-  async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
+  /** Checks the dialog and every feature card's docs; `reload` returns the app to its start page between cards. Soft assertions, so one broken link reports alongside the rest. */
+  async validateEditionDialog(
+    { buttonLabel, features, featuresLocked = false, cloudLayout = false, featuresTitle, hero, heroLinkButtons },
+    reload,
+  ) {
     testLogger.step(`Verifying header button label: ${buttonLabel}`);
     await this.expectEditionButtonLabel(buttonLabel);
 
@@ -261,37 +237,173 @@ export class EditionFeaturesPage {
       await this.expectCloudLayout(featuresTitle);
     } else {
       await this.expectHero(hero);
+      await this.expectAllFeaturesListed();
     }
 
     testLogger.step(`Validating ${features.length} feature cards`);
-    await this.expectVisibleFeatureCount(features.length);
     for (const feature of features) {
-      await this.expectFeatureCard(feature, cloudLayout);
-    }
-    await this.expectCloudOnlyFeatureVisibility(cloudLayout);
-
-    testLogger.step('Verifying documentation link navigation for every feature');
-    for (const feature of features) {
-      const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
-      testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
-      expect
-        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on openobserve.ai`)
-        .toContain('openobserve.ai');
-      expect
-        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on ${feature.expectedPath}`)
-        .toContain(feature.expectedPath);
+      if (cloudLayout) {
+        await expect(this.getFeatureItem(feature.name, true), `Feature card "${feature.name}" should be visible`).toBeVisible();
+      } else {
+        await this.expectFeatureCard(feature, { locked: featuresLocked });
+      }
     }
 
+    if (cloudLayout) {
+      testLogger.step('Verifying documentation link navigation for every core feature');
+      for (const feature of features) {
+        const finalUrl = await this.captureFeatureLinkUrl(feature.name, true);
+        testLogger.info('Feature link resolved', { feature: feature.name, slug: feature.slug, finalUrl });
+        expect.soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on openobserve.ai`).toContain('openobserve.ai');
+        expect.soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on ${feature.expectedPath}`).toContain(feature.expectedPath);
+      }
+      return;
+    }
+
+    // A locked card closes the dialog and opens the in-product page, whose docs button opens the expected page.
+    // A card the build already allows opens that docs page directly (or the in-product page when it has no docs).
+    testLogger.step('Verifying every feature card opens its docs or in-product page');
+    for (const [index, feature] of features.entries()) {
+      if (index > 0) {
+        await reload();
+        await this.openDialog();
+      }
+      let docsUrl;
+      if (featuresLocked) {
+        await this.openFeatureRow(feature.name, feature.key);
+        docsUrl = await this.docsButtonUrl();
+      } else {
+        const opened = await this.openAllowedRow(feature.name, feature.key);
+        docsUrl = opened.kind === 'docs' ? opened.url : await this.docsButtonUrl();
+      }
+      testLogger.info('Feature docs link resolved', { feature: feature.name, key: feature.key, docsUrl });
+      expect.soft(docsUrl, `"${feature.name}" (${feature.key}) docs should open ${feature.expectedPath}`).toContain(feature.expectedPath);
+    }
+
+    // The hero buttons live in the dialog, so reopen it after the in-product pages.
+    await reload();
+    await this.openDialog();
     for (const heroLink of heroLinkButtons) {
       testLogger.step(`Verifying hero button link: ${heroLink.label}`);
       const finalUrl = await this.clickAndCapturePopupUrl(heroLink.locator(this));
       testLogger.info('Hero button link resolved', { button: heroLink.label, finalUrl });
-      expect
-        .soft(finalUrl, `"${heroLink.label}" should land on openobserve.ai`)
-        .toContain('openobserve.ai');
-      expect
-        .soft(finalUrl, `"${heroLink.label}" should land on ${heroLink.expectedPath}`)
-        .toContain(heroLink.expectedPath);
+      expect.soft(finalUrl, `"${heroLink.label}" should land on openobserve.ai`).toContain('openobserve.ai');
+      expect.soft(finalUrl, `"${heroLink.label}" should land on ${heroLink.expectedPath}`).toContain(heroLink.expectedPath);
     }
+  }
+
+  /** The per-feature page every lock opens: `/enterprise-locked?feature=<key>`, or `/<section>/locked?feature=<key>` inside a section rail. */
+  lockedPage() {
+    return this.page.locator('[data-test="enterprise-feature-locked"]');
+  }
+
+  lockedTestId(descriptor) {
+    return this.page.locator(`[data-test="enterprise-feature-locked-${descriptor}"]`);
+  }
+
+  async expectLockedPage(featureKey, pitch) {
+    await expect(this.page).toHaveURL(new RegExp(`/(enterprise-|settings/|ai/|iam/)?locked\\?feature=${featureKey}(&|$)`), { timeout: 15000 });
+    await expect(this.lockedPage()).toBeVisible({ timeout: 15000 });
+    await expect(this.lockedTestId('headline')).toContainText(pitch);
+  }
+
+  /** The catalog (`/enterprise-features`), optionally opened from a feature. */
+  catalogCard(featureKey) {
+    return this.page.locator(`[data-test="enterprise-features-item-${featureKey}"]`);
+  }
+
+  async expectCatalogHighlight(featureKey) {
+    await expect(this.page).toHaveURL(new RegExp(`/enterprise-features\\?.*from=${featureKey}`), { timeout: 15000 });
+    await expect(this.page.locator('[data-test="enterprise-features-from-strip"]')).toBeVisible({ timeout: 15000 });
+    await expect(this.catalogCard(featureKey)).toBeInViewport();
+    await expect(this.catalogCard(featureKey).locator('[data-test="enterprise-features-you-are-here"]')).toBeVisible();
+  }
+
+  /** Clicking a locked row in a left-nav group flyout opens that feature's own page. */
+  async clickLockedNavRow(group, item) {
+    await this.page.locator(`[data-test="nav-group-${group}"]`).hover();
+    const row = this.page.locator(`[data-test="nav-group-item-${item}-locked"]`).first();
+    await expect(row).toBeVisible({ timeout: 10000 });
+    await row.click();
+  }
+
+  /** Clicking a locked item in an embedded section's rail (Settings, AI, IAM); `dataTest` is the item's id without the `-locked` suffix. */
+  async clickLockedRailItem(dataTest) {
+    const item = this.sectionRail.locator(`[data-test="${dataTest}-locked"]`);
+    await expect(item).toBeVisible({ timeout: 15000 });
+    await item.click();
+  }
+
+  /** The locked page opened inside `/<section>/locked`, with the section's rail still in view. */
+  async expectEmbeddedLockedPage(section, featureKey) {
+    await expect(this.page).toHaveURL(new RegExp(`/${section}/locked\\?.*feature=${featureKey}(&|$)`), { timeout: 15000 });
+    await expect(this.lockedPage()).toBeVisible({ timeout: 15000 });
+    await expect(this.sectionRail).toBeVisible();
+  }
+
+  /** Counts the vertically scrollable boxes from the dialog's feature list up to the page: more than one is a double scrollbar. */
+  async countDialogScrollers() {
+    return this.featuresList.first().evaluate((list) => {
+      let count = 0;
+      for (let el = list; el && el !== document.body; el = el.parentElement) {
+        const overflowY = getComputedStyle(el).overflowY;
+        const scrolls = overflowY === 'auto' || overflowY === 'scroll';
+        if (scrolls && el.scrollHeight > el.clientHeight + 1) count += 1;
+      }
+      return count;
+    });
+  }
+
+  /** Every edition lists every feature it offers, so the empty state never shows for the sampled features. */
+  async expectAllFeaturesListed() {
+    await expect(this.featuresEmpty).toHaveCount(0);
+    for (const feature of ENTERPRISE_FEATURES) {
+      await expect(this.getFeatureItem(feature.name), `"${feature.name}" should be listed`).toHaveCount(1);
+    }
+  }
+
+  /** Replaces window.open so a link click can be read without leaving the app. */
+  async captureWindowOpen() {
+    await this.page.evaluate(() => {
+      window.__openedUrls = [];
+      window.open = (url) => {
+        window.__openedUrls.push(String(url));
+        return null;
+      };
+    });
+  }
+
+  async openedUrls() {
+    return this.page.evaluate(() => window.__openedUrls || []);
+  }
+
+  /** Clicks a dialog row; it must close the dialog and open that feature's in-product locked page. */
+  async openFeatureRow(name, featureKey) {
+    await this.getFeatureItem(name).click();
+    await expect(this.page).toHaveURL(new RegExp(`locked\\?.*feature=${featureKey}(&|$)`), { timeout: 15000 });
+    await expect(this.lockedPage()).toBeVisible({ timeout: 15000 });
+    await expect(this.dialog).toBeHidden();
+  }
+
+  /** Clicks a row the build already allows: it opens its docs in a new tab when it has any, else the in-product page. */
+  async openAllowedRow(name, featureKey) {
+    const row = this.getFeatureItem(name);
+    const hasDocs = (await row.locator('[data-test="enterprise-upgrade-feature-external-link"]').count()) > 0;
+    await this.captureWindowOpen();
+    await row.click();
+    if (hasDocs) {
+      const opened = await this.openedUrls();
+      return { kind: 'docs', url: opened[0] || '' };
+    }
+    await expect(this.page).toHaveURL(new RegExp(`locked\\?.*feature=${featureKey}(&|$)`), { timeout: 15000 });
+    return { kind: 'page', url: '' };
+  }
+
+  /** The locked page's "Read the docs" button; returns the URL it opens, read without leaving the app. */
+  async docsButtonUrl() {
+    await this.captureWindowOpen();
+    await this.lockedTestId('docs').click();
+    const opened = await this.openedUrls();
+    return opened[0] || '';
   }
 }

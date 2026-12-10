@@ -210,7 +210,8 @@
       "oss-enterprise-url-upgrade-screen-16461.spec.js",
       "oss-locked-feature-hover-16805.spec.js",
       "org-switcher-ent1898-long-name-keeps-id.spec.js",
-      "datetime-3782-relative-range-clamp-msg.spec.js"
+      "datetime-3782-relative-range-clamp-msg.spec.js",
+      "enterprise-locked-feature-pages-17233.spec.js"
     ],
     "disabled": []
   },

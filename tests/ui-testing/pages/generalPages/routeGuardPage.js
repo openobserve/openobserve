@@ -10,11 +10,12 @@ export class RouteGuardPage {
         this.enterpriseLockedPage = page.locator('[data-test="enterprise-feature-locked"]');
     }
 
-    /** Navigate to an app route under /web, carrying the org identifier. */
+    /** Navigate to an app route under /web, carrying the org identifier; a route that already has a query gets it appended. */
     async gotoAppRoute(routePath, orgIdentifier) {
         const org = orgIdentifier || process.env.ORGNAME || 'default';
         const base = process.env.ZO_BASE_URL.replace(/\/$/, '');
-        await this.page.goto(`${base}/web/${routePath}?org_identifier=${org}`);
+        const separator = routePath.includes('?') ? '&' : '?';
+        await this.page.goto(`${base}/web/${routePath}${separator}org_identifier=${org}`);
         await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     }
 
@@ -42,7 +43,7 @@ export class RouteGuardPage {
 
     /** The shared upgrade screen for `featureKey`, showing that feature's own pitch. */
     async expectEnterpriseLocked(featureKey, pitch) {
-        await expect(this.page).toHaveURL(new RegExp(`/enterprise-locked\\?feature=${featureKey}(&|$)`), { timeout: 15000 });
+        await expect(this.page).toHaveURL(new RegExp(`/(enterprise-|settings/|ai/|iam/)?locked\\?feature=${featureKey}(&|$)`), { timeout: 15000 });
         await expect(this.enterpriseLockedPage).toBeVisible({ timeout: 15000 });
         await expect(this.enterpriseLockedPage).toContainText(pitch);
     }
