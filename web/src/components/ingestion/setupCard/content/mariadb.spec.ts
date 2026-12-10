@@ -393,3 +393,23 @@ describe("the metrics receiver enables replica lag", () => {
     }
   });
 });
+
+// Verified on the rig: without the prep line mysql:8.4 aborts on a root-owned log volume, and mariadb:11.4's 2750 directory hides the log from uid 10001.
+describe("the Docker tab readies the error-log volume before the server starts", () => {
+  it("prepares mariadblog for mysqld and a collector that is not root, then starts mariadb:11.4", () => {
+    const lines = step("docker", "params").code!.raw.split("\n");
+    const prep = lines.findIndex((l) =>
+      l.startsWith("docker run --rm -v mariadblog:/var/log/mysql "),
+    );
+    const server = lines.findIndex((l) => l.startsWith("docker run -d "));
+    expect(prep).toBeGreaterThanOrEqual(0);
+    expect(prep).toBeLessThan(server);
+    expect(lines[prep]).toContain("--entrypoint sh mariadb:11.4 ");
+    expect(lines[prep]).toContain("install -d -o mysql -g mysql -m 755 /var/log/mysql");
+    expect(lines[prep]).toContain("chmod 644 /var/log/mysql/error.log");
+    for (const tab of TABS) {
+      const run = variant(step(tab, "run"), "docker").code.raw;
+      expect(run).not.toContain("--user");
+    }
+  });
+});

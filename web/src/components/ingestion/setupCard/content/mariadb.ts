@@ -53,6 +53,7 @@ import {
   mariadbParamsBitnamiValues,
   mariadbParamsCnf,
   mariadbParamsDockerFlags,
+  mysqlDockerLogVolumePrep,
   mariadbParamsRdsJson,
 } from "./dbmShared";
 import {
@@ -256,7 +257,9 @@ function hostings(t: TranslateFn): MariadbHosting[] {
       checkSql: mariadbCheckSql({ log: true, event: false }),
       params: {
         descriptionKey: "dbmSources.mariadb.paramsDockerDesc",
-        code: bash(`# The flags below go after the image name; recreate the container so they apply.
+        code: bash(`# Once, first: the image's /var/log/mysql is 2750, which a collector that is not root cannot list.
+${mysqlDockerLogVolumePrep("mariadblog", "mariadb:11.4")}
+# The flags below go after the image name; recreate the container so they apply.
 docker run -d --name mariadb --restart unless-stopped -p 3306:3306 \\
   -e MARIADB_ROOT_PASSWORD='change-me' \\
   -v mariadbdata:/var/lib/mysql -v mariadblog:/var/log/mysql \\

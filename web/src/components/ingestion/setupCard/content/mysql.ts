@@ -48,6 +48,7 @@ import {
   mysqlParamsAzCommands,
   mysqlParamsBitnamiValues,
   mysqlParamsCnf,
+  mysqlDockerLogVolumePrep,
   mysqlParamsDockerFlags,
   mysqlParamsGcloudFlags,
   mysqlParamsRdsJson,
@@ -275,7 +276,9 @@ function hostings(t: TranslateFn): MysqlHosting[] {
       checkSql: mysqlCheckSql({ log: true, event: false }),
       params: {
         descriptionKey: "dbmSources.mysql.paramsDockerDesc",
-        code: bash(`# The flags below go after the image name; recreate the container so they apply.
+        code: bash(`# Once, first: the image has no /var/log/mysql, so a new volume is root-owned and mysqld aborts; the collector is not root either.
+${mysqlDockerLogVolumePrep("mysqllog", "mysql:8.4")}
+# The flags below go after the image name; recreate the container so they apply.
 docker run -d --name mysql --restart unless-stopped -p 3306:3306 \\
   -e MYSQL_ROOT_PASSWORD='change-me' \\
   -v mysqldata:/var/lib/mysql -v mysqllog:/var/log/mysql \\

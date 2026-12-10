@@ -1549,6 +1549,12 @@ export const MYSQL_DBM_CONSUMERS: readonly { name: string; level: "required" | "
 export const MYSQL_DBM_LOG_DIR = "/var/log/mysql";
 export const MYSQL_DBM_LOG_FILE = `${MYSQL_DBM_LOG_DIR}/error.log`;
 
+/** One-shot `docker run` that readies the error-log volume: writable by mysqld, readable by a collector that is not root. */
+export function mysqlDockerLogVolumePrep(volume: string, image: string): string {
+  // A pre-created file keeps the volume non-empty, so Docker never re-copies the image's own (MariaDB: 2750) directory over it.
+  return `docker run --rm -v ${volume}:${MYSQL_DBM_LOG_DIR} --entrypoint sh ${image} -c 'install -d -o mysql -g mysql -m 755 ${MYSQL_DBM_LOG_DIR} && touch ${MYSQL_DBM_LOG_FILE} && chown mysql:mysql ${MYSQL_DBM_LOG_FILE} && chmod 644 ${MYSQL_DBM_LOG_FILE}'`;
+}
+
 const mysqlParamTag = (p: MysqlDbmParam) =>
   `${p.level}${p.restart ? ", restart" : ""}${p.scope === "log" ? ", Deadlocks page" : ""}`;
 
