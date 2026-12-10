@@ -417,7 +417,6 @@ export class EditionFeaturesPage {
     return opened[0] || '';
   }
 
-  /** The stored opt-out value, or null when the flag is not set. */
   async hideFlag() {
     return this.page.evaluate((key) => localStorage.getItem(key), HIDE_FEATURES_KEY);
   }
@@ -435,7 +434,6 @@ export class EditionFeaturesPage {
     await expect(this.page.locator('[data-test="nav-group-traces"]')).toBeVisible({ timeout: 30000 });
   }
 
-  /** Turns the opt-out on from the upgrade dialog: the dialog closes and the header button goes. */
   async hideFromDialog() {
     await this.openDialog();
     await this.hideFeaturesSwitch.click();

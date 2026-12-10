@@ -259,8 +259,8 @@ import {
   checkFeatureAccess,
   buildFeatureGateContext,
   isHidingEnterpriseFeatures,
+  withoutLockedFeatures,
 } from "@/utils/enterpriseFeatures";
-import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import AppHeader from "../components/Header.vue";
 import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";

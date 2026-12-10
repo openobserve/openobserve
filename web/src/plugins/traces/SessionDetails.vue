@@ -54,7 +54,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <template #actions>
         <template v-if="canAnnotateContext">
-          <OTooltip v-if="aiObsLock.locked.value" :content="aiObsLock.lockedReason.value">
+          <OTooltip
+            v-if="aiObsLock.locked.value && !hidingEnterprise"
+            :content="aiObsLock.lockedReason.value"
+          >
             <span class="inline-flex">
               <OButton
                 variant="outline"
@@ -91,7 +94,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </template>
         <OTooltip
-          v-if="aiObsLock.locked.value && evaluateContextReady"
+          v-if="aiObsLock.locked.value && !hidingEnterprise && evaluateContextReady"
           :content="aiObsLock.lockedReason.value"
         >
           <span class="inline-flex">
@@ -1120,6 +1123,7 @@ import LLMCacheChip from "./LLMCacheChip.vue";
 import config from "@/aws-exports";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 
 import { splitNumberWithUnit, splitDuration } from "./llmInsightsDashboard.utils";
@@ -1224,6 +1228,7 @@ const canAnnotateContext = computed(() => {
 // Observability's review Queues, so it shares that gate.
 const queuesAccess = useLockedAffordance("queues");
 const aiObsLock = useLicenseLock("ai_observability");
+const hidingEnterprise = useHidingEnterpriseFeatures();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
 // Pages load newest first; offset keeps turn numbers stable when older turns load.

@@ -383,7 +383,6 @@ export default defineComponent({
     const transformTypeOptions = computed(() => {
       const editingJsFunction = String((props.modelValue as any)?.transType ?? "0") === "1";
       const jsUnlocked = isJsAllowed.value || editingJsFunction;
-      // The locked JS option only opens the upgrade dialog, so opting out of upsells drops it.
       if (!jsUnlocked && isHidingEnterpriseFeatures(buildFeatureGateContext())) {
         return [{ label: t("function.vrl"), value: "0" }];
       }

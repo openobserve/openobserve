@@ -121,7 +121,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
-import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -150,8 +150,8 @@ const props = defineProps<{
   dataTestPrefix?: string;
 }>();
 
-// Store-free so the picker needs no Vuex; the opt-out is device-wide, not per-org.
-const hidingEnterprise = computed(() => isHidingEnterpriseFeatures(buildFeatureGateContext()));
+// Store-free: the hide switch is browser-wide, so the picker needs no Vuex.
+const hidingEnterprise = useHidingEnterpriseFeatures();
 const showWorkflowsLocked = computed(() => !!props.workflowsLocked && !hidingEnterprise.value);
 
 const emit = defineEmits<{

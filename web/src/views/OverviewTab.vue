@@ -867,7 +867,6 @@ const alertsLock = useLicenseLock("alerts");
 const alertsLocked = alertsLock.locked;
 const { locked: incidentsFeatureLocked, lockedReason: incidentsLockedReason } =
   useLicenseLock("incidents");
-// An edition lock is an upsell, so it vanishes once the user opts out of Enterprise upsells.
 const incidentsEditionLocked = computed(
   () => !incidentsAccess.value.allowed && incidentsAccess.value.visible,
 );

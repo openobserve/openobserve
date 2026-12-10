@@ -237,7 +237,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :model-value="!enterpriseHidden"
               :aria-label="t('enterpriseFeature.showFeatures')"
               data-test="settings-show-enterprise-features"
-              @update:model-value="(value) => setEnterpriseHidden(value !== true)"
+              @update:model-value="onEnterpriseSwitch"
             />
           </OSettingRow>
         </OFormSection>
@@ -525,6 +525,18 @@ export default defineComponent({
     const { hidden: enterpriseHidden, setHidden: setEnterpriseHidden } =
       useHideEnterpriseFeatures();
     const isOpenSource = config.isEnterprise !== "true" && config.isCloud !== "true";
+    function onEnterpriseSwitch(value: unknown) {
+      const hide = value !== true;
+      setEnterpriseHidden(hide);
+      toast({
+        variant: "info",
+        message: t(
+          hide
+            ? "toastMessages.enterpriseFeatures.nowHidden"
+            : "toastMessages.enterpriseFeatures.nowShown",
+        ),
+      });
+    }
     function onLockedBrandingClick(event: MouseEvent) {
       event.preventDefault();
       event.stopPropagation();
@@ -1358,7 +1370,7 @@ export default defineComponent({
       customBrandingAccess,
       onLockedBrandingClick,
       enterpriseHidden,
-      setEnterpriseHidden,
+      onEnterpriseSwitch,
       isOpenSource,
     };
   },

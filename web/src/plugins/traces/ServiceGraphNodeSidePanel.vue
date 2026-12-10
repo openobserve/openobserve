@@ -1031,6 +1031,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
@@ -2537,13 +2538,16 @@ export default defineComponent({
     const { locked: aiObsLocked, lockedReason: aiObsLockedReason } =
       useLicenseLock("ai_observability");
     const behaviorLocked = computed(() => aiObsLocked.value || !agentBehaviorAccess.value.allowed);
+    const hidingEnterprise = useHidingEnterpriseFeatures();
     const showBehaviorTab = computed(
       () =>
-        isAgentBehaviorContext.value && (aiObsLocked.value || agentBehaviorAccess.value.allowed),
+        isAgentBehaviorContext.value &&
+        ((aiObsLocked.value && !hidingEnterprise.value) || agentBehaviorAccess.value.allowed),
     );
     const behaviorTabShown = computed(
       () =>
-        isAgentBehaviorContext.value && (aiObsLocked.value || agentBehaviorAccess.value.visible),
+        isAgentBehaviorContext.value &&
+        ((aiObsLocked.value && !hidingEnterprise.value) || agentBehaviorAccess.value.visible),
     );
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 

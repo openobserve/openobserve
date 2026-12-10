@@ -7511,10 +7511,11 @@
       "correlation": "Correlation",
       "scheduledSearch": "Scheduled search"
     },
-    "hideOnDevice": "Hide Enterprise features on this device",
-    "hideOnDeviceHelp": "Removes locks and upgrade prompts from this browser. Turn it back on in Settings > General.",
+    "hideOnDevice": "Hide Enterprise features in this browser",
+    "hideOnDeviceHelp": "Removes locks and upgrade prompts from this browser. To undo, use Show Enterprise features in General Settings or on the About page.",
     "showFeatures": "Show Enterprise features",
-    "showFeaturesHelp": "Locked Enterprise features and upgrade prompts appear in this browser."
+    "showFeaturesHelp": "Locked Enterprise features and upgrade prompts appear in this browser.",
+    "showFeaturesAgainHelp": "Show locked Enterprise features and upgrade prompts in this browser again."
   },
   "errorInsights": {
     "title": "Insights",
@@ -27417,6 +27418,12 @@
       "notQuickMute": "This mute was set on the Downtimes page. Change it there.",
       "muteChangedOpen": "This mute changed. Open the downtime.",
       "noPermissionToEnd": "You do not have permission to end this mute."
+    },
+    "enterpriseFeatures": {
+      "hiddenToast": "Enterprise features are hidden. You can show them again from General Settings or the About page.",
+      "nowShown": "Enterprise features are now shown in this browser.",
+      "nowHidden": "Enterprise features are now hidden in this browser.",
+      "undoHide": "Undo"
     }
   },
   "cipherKeys": {

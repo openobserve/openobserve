@@ -88,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              affordance when it can't apply is cleaner (ui-architect empty-affordance
              rule). The tooltip explains the concept when the entry IS available. -->
         <OTooltip
-          v-if="aiObsLock.locked.value && !compareMode"
+          v-if="aiObsLock.locked.value && !hidingEnterprise && !compareMode"
           :content="aiObsLock.lockedReason.value"
         >
           <span class="inline-flex">
@@ -684,7 +684,8 @@ import { useVersionCompare } from "./composables/useVersionCompare";
 import analytics from "@/services/product_analytics";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 
 const { t } = useI18nTyped();
 const { getStreams } = useStreams(t);
@@ -811,12 +812,10 @@ const loadInFlight = ref(false);
 // shared `genAiAgentMapping` registry entry (also used by SessionsList.vue
 // and the Settings Gen AI Agent Mapping tab) so a future backend flag only
 // has to change in one place (see enterpriseFeatures.ts).
-const genAiAgentMappingAccess = checkFeatureAccess(
-  "genAiAgentMapping",
-  buildFeatureGateContext(store.state.zoConfig),
-);
+const genAiAgentMappingAccess = useLockedAffordance("genAiAgentMapping");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 const aiObsLock = useLicenseLock("ai_observability");
+const hidingEnterprise = useHidingEnterpriseFeatures();
 // The mode the user asked for (URL `type`/`agent`, else the remembered toggle),
 // or null when the agents list decides: Agent when the window has agents,
 // Stream when it has none (see loadInsights). OSS has no agent-mapping API and a
@@ -824,7 +823,7 @@ const aiObsLock = useLicenseLock("ai_observability");
 // is resolved the panels stay unmounted, so they mount once, with the final
 // mode, and no query is started and then cancelled by a mode flip.
 const explicitMode =
-  genAiAgentMappingAccess.allowed && !aiObsLock.locked.value
+  genAiAgentMappingAccess.value.allowed && !aiObsLock.locked.value
     ? explicitScopeMode(urlScope)
     : "stream";
 const filterMode = ref<ScopeMode>(explicitMode ?? "stream");
@@ -906,7 +905,7 @@ async function loadReleaseVersions() {
   const mine = ++releaseVersionSeq;
   const orgId = store.state.selectedOrganization?.identifier;
   if (
-    !genAiAgentMappingAccess.allowed ||
+    !genAiAgentMappingAccess.value.allowed ||
     filterMode.value !== "agent" ||
     !orgId ||
     !selectedAgentName.value
@@ -1709,7 +1708,7 @@ async function loadInsights(
     // "No agent identity found" banner — one request per window.
     resolvingScope++;
     try {
-      if (genAiAgentMappingAccess.allowed && availableStreams.value.length > 0) {
+      if (genAiAgentMappingAccess.value.allowed && availableStreams.value.length > 0) {
         const agentsLoad = loadAgents(start, end, force);
         // Explicit Stream queries need no agent identity. Counts and the
         // instrumentation banner can settle after the panels start loading.

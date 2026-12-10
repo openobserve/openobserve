@@ -24,6 +24,7 @@ import llmPromptsService from "@/services/llm-prompts.service";
 import onlineEvalsService from "@/services/online-evals.service";
 import { byTest } from "@/test/unit/helpers/draftDom";
 import { fillField } from "@/test/unit/helpers/fillField";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import PromptEditorPage from "./PromptEditorPage.vue";
 
 vi.mock("@/services/llm-prompts.service", () => ({
@@ -38,7 +39,8 @@ vi.mock("@/services/llm-prompts.service", () => ({
 vi.mock("@/services/online-evals.service", () => ({
   default: { providers: { list: vi.fn() } },
 }));
-vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "true", isCloud: "false" } }));
+const mockConfig = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
+vi.mock("@/aws-exports", () => ({ default: mockConfig }));
 
 interface FormApi {
   setFieldValue: (field: string, value: unknown) => void;
@@ -121,6 +123,42 @@ describe("PromptEditorPage with online evaluations gate", () => {
     await mountEditor(true);
 
     expect(onlineEvalsService.providers.list).toHaveBeenCalledWith("test-org");
+    expect(byTest("prompt-editor-test-btn")).not.toBeNull();
+  });
+});
+
+describe("PromptEditorPage Playground button with Enterprise upsells hidden", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.clearAllMocks();
+    useHideEnterpriseFeatures().setHidden(false);
+    mockConfig.isEnterprise = "false";
+    vi.mocked(llmPromptsService.match).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    useHideEnterpriseFeatures().setHidden(false);
+    mockConfig.isEnterprise = "true";
+  });
+
+  it("keeps the Playground button on OSS while the switch is off", async () => {
+    await mountEditor(false);
+    expect(byTest("prompt-editor-test-btn")).not.toBeNull();
+  });
+
+  it("hides the Playground button on OSS while the switch is on", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    await mountEditor(false);
+    expect(byTest("prompt-editor-test-btn")).toBeNull();
+  });
+
+  it("keeps the Playground button on Enterprise while the switch is on", async () => {
+    mockConfig.isEnterprise = "true";
+    useHideEnterpriseFeatures().setHidden(true);
+    await mountEditor(true);
     expect(byTest("prompt-editor-test-btn")).not.toBeNull();
   });
 });

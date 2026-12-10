@@ -104,6 +104,12 @@ describe("SearchBar — hiding Enterprise features", () => {
     expect(document.querySelector(dt("search-scheduler-create-new-btn"))).not.toBeNull();
   });
 
+  it("keeps the locked Patterns toggle on pure Cloud with the flag off", async () => {
+    (config as any).isCloud = "true";
+    const w = await mountSearchBar(1600);
+    expect(w.find(dt("logs-patterns-toggle")).exists()).toBe(true);
+  });
+
   it("drops the builder's locked AI button on OSS only when hidden", async () => {
     localStorage.setItem("o2.logs.queryInput", "builder");
     const w = await mountSearchBar();

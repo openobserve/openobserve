@@ -17,8 +17,7 @@ import { computed, type ComputedRef } from "vue";
 import { useStore } from "vuex";
 
 import config from "@/aws-exports";
-import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
+import { buildFeatureGateContext, withoutLockedFeatures } from "@/utils/enterpriseFeatures";
 
 import { GATE_PREDICATES } from "./navGroups";
 import type { NavGateContext } from "./ONavbar.types";

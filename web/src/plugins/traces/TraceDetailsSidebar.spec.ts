@@ -3231,16 +3231,27 @@ describe("TraceDetailsSidebar — hiding Enterprise features", () => {
   const LOGS_TAB = '[data-test="trace-details-sidebar-tabs-correlated-logs"]';
   const METRICS_TAB = '[data-test="trace-details-sidebar-tabs-correlated-metrics"]';
   const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
 
   beforeEach(() => {
     localStorage.clear();
     useHideEnterpriseFeatures().setHidden(false);
     config.isEnterprise = "false";
+    config.isCloud = "false";
   });
 
   afterEach(() => {
     useHideEnterpriseFeatures().setHidden(false);
     config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+  });
+
+  it("keeps the locked correlation tabs on pure Cloud with the flag off", () => {
+    config.isCloud = "true";
+    const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
+    expect(w.find(LOGS_TAB).exists()).toBe(true);
+    expect(w.find(METRICS_TAB).exists()).toBe(true);
+    w.unmount();
   });
 
   it("shows the locked correlation tabs on OSS when not hidden", () => {

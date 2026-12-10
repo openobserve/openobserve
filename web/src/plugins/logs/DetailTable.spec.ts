@@ -1420,6 +1420,14 @@ describe("DetailTable Component", () => {
         expect(names()).toEqual(["json", "table"]);
       });
 
+      it("keeps the locked correlated tabs on pure Cloud with the flag off", async () => {
+        (config as any).isCloud = "true";
+        await mountFooter({ initialTab: "json" });
+        expect(names()).toEqual(
+          expect.arrayContaining(["correlated-logs", "correlated-metrics", "correlated-traces"]),
+        );
+      });
+
       it("keeps the correlated tabs on an enterprise build even when the flag is set", async () => {
         useHideEnterpriseFeatures().setHidden(true);
         (config as any).isEnterprise = "true";

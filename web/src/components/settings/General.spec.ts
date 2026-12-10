@@ -18,6 +18,7 @@ import { describe, expect, it, beforeEach, vi, afterEach, onTestFinished } from 
 import General from "./General.vue";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import i18n from "@/locales";
+import enUS from "@/locales/languages/en-US.json";
 import { nextTick } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 
@@ -684,6 +685,10 @@ describe("General", () => {
         false,
       );
       expect(wrapper.find(SWITCH).exists()).toBe(true);
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "info",
+        message: enUS.toastMessages.enterpriseFeatures.nowHidden,
+      });
     });
 
     it("brings the locked branding section back when turned on again", async () => {
@@ -694,6 +699,10 @@ describe("General", () => {
       await nextTick();
       expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
       expect(wrapper.find("#enterpriseFeature").exists()).toBe(true);
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "info",
+        message: enUS.toastMessages.enterpriseFeatures.nowShown,
+      });
     });
 
     it.each([

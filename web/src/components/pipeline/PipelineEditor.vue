@@ -492,7 +492,6 @@ const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );
 
-// Edition check via the registry; OSS gets the locked button and upgrade dialog unless it opted out.
 const aiAccess = useLockedAffordance("aiAssistant");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -690,22 +689,27 @@ const pipelinesRoute = () => ({
 const goToPipelines = () => router.push(pipelinesRoute());
 
 onBeforeMount(() => {
-  // Self-hosted-only (cloudOffers: false) — a pure-Cloud build reports
-  // `visible: false` so the node stays entirely absent there, matching
-  // today's real behavior; OSS gets it LOCKED instead of omitted so the
-  // capability is discoverable while building a pipeline.
-  if (pipelineDestinationsAccess.value.visible) {
-    nodeTypes.push({
-      label: t("pipeline.remoteNode"),
-      subtype: "remote_stream",
-      io_type: "output",
-      icon: "img:" + externalOutputImage,
-      tooltip: t("pipeline.destinationExternalTooltip"),
-      isSectionHeader: false,
-      locked: !pipelineDestinationsAccess.value.allowed,
-      lockedMessage: pipelineDestinationsAccess.value.message,
-    });
-  }
+  // Self-hosted-only: pure Cloud and an OSS user who hid upsells get no node; plain OSS gets it locked.
+  watch(
+    pipelineDestinationsAccess,
+    (access) => {
+      const palette: any[] = pipelineObj.nodeTypes;
+      const at = palette.findIndex((n: any) => n.subtype === "remote_stream");
+      if (at !== -1) palette.splice(at, 1);
+      if (!access.visible) return;
+      palette.push({
+        label: t("pipeline.remoteNode"),
+        subtype: "remote_stream",
+        io_type: "output",
+        icon: "img:" + externalOutputImage,
+        tooltip: t("pipeline.destinationExternalTooltip"),
+        isSectionHeader: false,
+        locked: !access.allowed,
+        lockedMessage: access.message,
+      });
+    },
+    { immediate: true },
+  );
   const route = router.currentRoute.value;
   if (editPipelineId) {
     pipelineLoaded = getPipeline();

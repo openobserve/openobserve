@@ -219,6 +219,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import SessionsList from "./SessionsList.vue";
 import AgentScopeCascade from "@/enterprise/components/AIObservability/AgentScopeCascade.vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { queryClient } from "@/composables/query/queryClient";
 import { SCOPE_MODE_CHOICE_LS_KEY } from "@/enterprise/composables/useAgentScope";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
@@ -947,6 +948,7 @@ describe("SessionsList — row click", () => {
 
 describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true')", () => {
   afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
     // Every other describe block in this file assumes enterprise mode (see
     // the module-level @/aws-exports mock) — restore it so later tests aren't
     // affected by mutating the shared mock object here.
@@ -961,6 +963,15 @@ describe("SessionsList — OSS builds (neither isEnterprise nor isCloud is 'true
     const agentItem = wrapper.find("[data-test='sessions-list-filter-mode-agent']");
     expect(agentItem.exists()).toBe(true);
     expect(agentItem.attributes("icon-right")).toBe("lock");
+  });
+
+  it("drops the locked Agent item when the switch flips after mount", async () => {
+    config.isEnterprise = "false";
+    const wrapper = await mountComponent();
+    expect(wrapper.find("[data-test='sessions-list-filter-mode-agent']").exists()).toBe(true);
+    useHideEnterpriseFeatures().setHidden(true);
+    await flushPromises();
+    expect(wrapper.find("[data-test='sessions-list-filter-mode']").exists()).toBe(false);
   });
 
   it("forces Stream mode even when the URL asks for Agent mode", async () => {

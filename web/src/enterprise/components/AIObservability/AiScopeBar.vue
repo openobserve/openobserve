@@ -145,7 +145,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import StreamAgentCountBadge from "@/components/shared/StreamAgentCountBadge.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import AgentScopeCascade from "./AgentScopeCascade.vue";
 
 type FilterMode = "stream" | "agent";
@@ -275,8 +275,7 @@ const activeStreamModel = computed({
 
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 const aiObsLock = useLicenseLock("ai_observability");
-// The locked Agent toggle only advertises Enterprise, so opting out drops the whole toggle.
-const hidingEnterprise = computed(() => isHidingEnterpriseFeatures(buildFeatureGateContext()));
+const hidingEnterprise = useHidingEnterpriseFeatures();
 
 // OToggleGroup is controlled (`:model-value`), so refusing to emit the mode
 // change here is what keeps the locked Agent toggle from actually switching —

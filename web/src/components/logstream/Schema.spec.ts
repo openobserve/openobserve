@@ -2666,6 +2666,13 @@ describe("Schema Component Tests", () => {
       expect(w.text()).not.toContain("SDR");
     });
 
+    it("keeps the locked SDR column on pure Cloud with the flag off", async () => {
+      (config as any).isCloud = "true";
+      await mountSchema();
+      expect(w.find(ACTION).exists()).toBe(true);
+      expect(w.text()).toContain("SDR");
+    });
+
     it("keeps the SDR column on an enterprise build even when the flag is set", async () => {
       useHideEnterpriseFeatures().setHidden(true);
       (config as any).isEnterprise = "true";

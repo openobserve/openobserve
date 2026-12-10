@@ -310,6 +310,7 @@ import onlineEvalsService from "@/services/online-evals.service";
 import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { hidesOnlineEvalEntries } from "@/composables/shared/useOnlineEvalsGate";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import {
   createPromptMutation,
   createPromptVersionMutation,
@@ -378,8 +379,12 @@ const typeOptions = [
   { label: t("aiObservability.promptManagement.chat"), value: "chat" },
 ];
 const enterpriseMode = config.isEnterprise === "true" || config.isCloud === "true";
-/** Playground is hidden only when the server reports online evaluations off. */
-const playgroundAvailable = computed(() => !hidesOnlineEvalEntries(store.state.zoConfig));
+/** Playground is hidden when the server reports online evaluations off, or on OSS with upsells hidden. */
+const playgroundAvailable = computed(
+  () =>
+    !hidesOnlineEvalEntries(store.state.zoConfig) &&
+    !isHidingEnterpriseFeatures(buildFeatureGateContext()),
+);
 /** The providers API exists only on enterprise builds with online evaluations on. */
 const providersAvailable = computed(() => enterpriseMode && playgroundAvailable.value);
 const form = useOForm<PromptEditorForm>({

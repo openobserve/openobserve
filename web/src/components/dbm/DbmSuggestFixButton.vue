@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   QueryErrorState, so every AI entry point in the app reads as the same control.
 -->
 <template>
-  <OTooltip v-if="aiLock.locked.value" :content="aiLock.lockedReason.value">
+  <OTooltip v-if="aiLock.locked.value && !hidingEnterprise" :content="aiLock.lockedReason.value">
     <span class="inline-flex shrink-0">
       <OButton
         variant="ghost"
@@ -67,6 +67,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import type { ButtonSize } from "@/lib/core/Button/OButton.types";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import type { I18nText } from "@/types/i18n";
 
 withDefaults(
@@ -84,6 +85,7 @@ const emit = defineEmits<{ (e: "click"): void }>();
 
 const store = useStore();
 const aiLock = useLicenseLock("ai_assistant");
+const hidingEnterprise = useHidingEnterpriseFeatures();
 
 const aiEnabled = computed(
   () => config.isEnterprise == "true" && Boolean(store.state.zoConfig?.ai_enabled),

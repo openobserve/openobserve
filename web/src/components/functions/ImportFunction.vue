@@ -322,10 +322,8 @@ export default defineComponent({
         store.state.selectedOrganization?.identifier === "_meta",
     );
 
-    // JavaScript always appears in the dropdown — selectable (not hidden,
-    // not disabled) in builds that don't unlock it, same as the Add form's
-    // toggle; picking it opens the upgrade dialog instead (see updateTransType).
-    // Opting out of upsells drops it, since picking it only opens the upgrade dialog.
+    // A non-entitled build still lists JavaScript so picking it opens the upgrade dialog
+    // (see updateTransType); that upsell is skipped when the user hid Enterprise features.
     const transTypeOptions = computed(() =>
       !isJsAllowed.value && isHidingEnterpriseFeatures(buildFeatureGateContext())
         ? [{ label: t("function.vrl"), value: "0" }]

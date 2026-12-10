@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -25,7 +25,11 @@ import {
 import type { StatusPageListItem } from "@/services/status_pages";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import StatusPagesList from "./StatusPagesList.vue";
+
+const mockConfig = vi.hoisted(() => ({ isEnterprise: "false", isCloud: "false" }));
+vi.mock("@/aws-exports", () => ({ default: mockConfig }));
 
 const scope = (entityId: string): EditorDraftScope => ({
   kind: "status_page",
@@ -77,5 +81,54 @@ describe("StatusPagesList draft dots", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="status-pages-sp1-draft-dot"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="status-pages-sp2-draft-dot"]').exists()).toBe(true);
+  });
+});
+
+describe("StatusPagesList locked row-menu items", () => {
+  const LOCKED = ["post-update", "view-updates", "domains"];
+  const itemStub = { template: "<div><slot /><slot name='icon-right' /></div>" };
+  const mountList = () =>
+    mount(StatusPagesList, {
+      props: { pages: [page("sp1", "Public")] },
+      global: {
+        plugins: [i18n, store],
+        stubs: {
+          ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
+          ODropdownItem: itemStub,
+          ODropdownSeparator: true,
+        },
+      },
+    });
+  const has = (w: VueWrapper, name: string) =>
+    w.find(`[data-test="status-pages-${name}-item-sp1"]`).exists();
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    mockConfig.isEnterprise = "false";
+    mockConfig.isCloud = "false";
+  });
+  afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+  it("keeps the locked items on OSS while the switch is off", () => {
+    const w = mountList();
+    LOCKED.forEach((name) => expect(has(w, name)).toBe(true));
+    expect(w.find('[data-test="status-pages-post-update-lock-sp1"]').exists()).toBe(true);
+  });
+
+  it("drops the three locked items on OSS while the switch is on", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const w = mountList();
+    LOCKED.forEach((name) => expect(has(w, name)).toBe(false));
+    expect(has(w, "copy-url")).toBe(true);
+    expect(has(w, "delete")).toBe(true);
+  });
+
+  it("leaves the items live on Enterprise while the switch is on", () => {
+    mockConfig.isEnterprise = "true";
+    useHideEnterpriseFeatures().setHidden(true);
+    const w = mountList();
+    LOCKED.forEach((name) => expect(has(w, name)).toBe(true));
+    expect(w.find('[data-test="status-pages-post-update-lock-sp1"]').exists()).toBe(false);
   });
 });

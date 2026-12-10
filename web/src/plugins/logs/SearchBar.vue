@@ -132,7 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
 
             <OToggleGroupItem
-              v-if="patternsAccess.visible"
+              v-if="!hidingEnterprise"
               data-test="logs-patterns-toggle"
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
@@ -1880,7 +1880,11 @@ import searchService from "@/services/search";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  useHidingEnterpriseFeatures,
+} from "@/utils/enterpriseFeatures";
 // Unified QueryEditor for main query editor (with built-in AI bar)
 const UnifiedQueryEditor = defineAsyncComponent(() => import("@/components/QueryEditor.vue"));
 const RECENT_SEARCHES_LAYERS =
@@ -2217,6 +2221,7 @@ export default defineComponent({
 
     // Log-pattern mining ("Patterns" toggle) — shown locked (not hidden) in
     // builds that don't unlock it, with the shared nav/settings tooltip.
+    const hidingEnterprise = useHidingEnterpriseFeatures();
     const patternsAccess = computed(() =>
       checkFeatureAccess("logPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -5608,6 +5613,7 @@ export default defineComponent({
       loadSavedView,
       config,
       patternsAccess,
+      hidingEnterprise,
       isNonLogsStream,
       scheduledSearchAccess,
       openUpgradeDialog,

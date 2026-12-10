@@ -78,9 +78,9 @@ import {
   checkFeatureAccess,
   buildFeatureGateContext,
   cipherKeysEnabled,
+  withoutLockedFeatures,
 } from "@/utils/enterpriseFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
-import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";

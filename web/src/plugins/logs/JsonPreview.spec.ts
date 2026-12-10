@@ -1490,6 +1490,28 @@ describe("JsonPreview — hiding Enterprise features", () => {
     w.unmount();
   });
 
+  it("offers the selection regex entry on OSS when not hidden and drops it when hidden", async () => {
+    const shown = await mountPreview();
+    (shown.vm as any).showMenu = true;
+    await shown.vm.$nextTick();
+    expect(shown.find('[data-test="ai-entry-regex-field-ask-menu"]').exists()).toBe(true);
+    shown.unmount();
+
+    useHideEnterpriseFeatures().setHidden(true);
+    const hidden = await mountPreview();
+    (hidden.vm as any).showMenu = true;
+    await hidden.vm.$nextTick();
+    expect(hidden.find('[data-test="ai-entry-regex-field-ask-menu"]').exists()).toBe(false);
+    hidden.unmount();
+  });
+
+  it("keeps the locked View Related button on pure Cloud with the flag off", async () => {
+    (config as any).isCloud = "true";
+    const w = await mountPreview();
+    expect(w.find(RELATED_BTN).exists()).toBe(true);
+    w.unmount();
+  });
+
   it("keeps the regex item on an enterprise build even when the flag is set", async () => {
     useHideEnterpriseFeatures().setHidden(true);
     (config as any).isEnterprise = "true";

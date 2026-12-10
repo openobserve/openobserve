@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { computed, type ComputedRef } from "vue";
 import config from "@/aws-exports";
 import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
@@ -916,9 +917,25 @@ export function featureKeysInCategory(category: FeatureCategory): FeatureKey[] {
   return ALL_FEATURE_KEYS.filter((k) => FEATURE_GATES[k].category === category);
 }
 
-/** True on an OSS build whose user chose to hide every Enterprise upsell on this device. */
+/** True on an OSS build whose user chose to hide every Enterprise upsell in this browser. */
 export function isHidingEnterpriseFeatures(context: FeatureGateContext): boolean {
   return useHideEnterpriseFeatures().hidden.value && !context.isEnterprise && !context.isCloud;
+}
+
+/** Reactive opt-out only, unlike `access.visible`, which is also false for features pure Cloud never offers. */
+export function useHidingEnterpriseFeatures(): ComputedRef<boolean> {
+  return computed(() => isHidingEnterpriseFeatures(buildFeatureGateContext()));
+}
+
+/** Reads a locked license state as hidden while OSS upsells are hidden; pages keep the raw map. */
+export function withoutLockedFeatures(
+  features: FeatureStates | undefined,
+  context: FeatureGateContext,
+): FeatureStates | undefined {
+  if (!features || !isHidingEnterpriseFeatures(context)) return features;
+  return Object.fromEntries(
+    Object.entries(features).map(([key, state]) => [key, state === "locked" ? "hidden" : state]),
+  );
 }
 
 export interface FeatureAccess {

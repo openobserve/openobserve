@@ -55,4 +55,50 @@ describe("useHideEnterpriseFeatures", () => {
     expect(hidden.value).toBe(true);
     spy.mockRestore();
   });
+
+  it("follows a change made in another tab", async () => {
+    const { useHideEnterpriseFeatures } = await load();
+    const { hidden } = useHideEnterpriseFeatures();
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "o2_hide_enterprise_features",
+        newValue: "true",
+        storageArea: localStorage,
+      }),
+    );
+    expect(hidden.value).toBe(true);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "o2_hide_enterprise_features",
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+    expect(hidden.value).toBe(false);
+  });
+
+  it("resets when another tab clears all storage", async () => {
+    localStorage.setItem("o2_hide_enterprise_features", "true");
+    const { useHideEnterpriseFeatures } = await load();
+    const { hidden } = useHideEnterpriseFeatures();
+    window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+    expect(hidden.value).toBe(false);
+  });
+
+  it("ignores a sessionStorage clear", async () => {
+    localStorage.setItem("o2_hide_enterprise_features", "true");
+    const { useHideEnterpriseFeatures } = await load();
+    const { hidden } = useHideEnterpriseFeatures();
+    window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: sessionStorage }));
+    expect(hidden.value).toBe(true);
+  });
+
+  it("ignores storage events for other keys", async () => {
+    const { useHideEnterpriseFeatures } = await load();
+    const { hidden } = useHideEnterpriseFeatures();
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "other", newValue: "true", storageArea: localStorage }),
+    );
+    expect(hidden.value).toBe(false);
+  });
 });

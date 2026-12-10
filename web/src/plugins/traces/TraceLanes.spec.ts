@@ -13,10 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const findRelatedTelemetry = vi.fn();
 const search = vi.fn();
@@ -83,12 +85,25 @@ const mountLanes = (spanList = spans()) =>
   });
 
 describe("TraceLanes", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+
   beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
     correlationAccess = { allowed: true, visible: true };
     findRelatedTelemetry.mockReset();
     search.mockReset();
     metricsQueryRange.mockReset();
     metricsQuery.mockReset();
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    (config as any).isEnterprise = originalIsEnterprise;
+    (config as any).isCloud = originalIsCloud;
   });
 
   it("shows the locked upsell row when correlation is locked but visible", async () => {
@@ -98,7 +113,16 @@ describe("TraceLanes", () => {
     expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
   });
 
+  it("keeps the locked upsell row on pure Cloud with the flag off", async () => {
+    (config as any).isCloud = "true";
+    correlationAccess = { allowed: false, visible: false };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
+  });
+
   it("renders nothing when correlation is locked and hidden by the user", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
     correlationAccess = { allowed: false, visible: false };
     const wrapper = mountLanes();
     await flushPromises();

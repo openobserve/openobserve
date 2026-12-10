@@ -246,7 +246,7 @@
       :initial-version="routeVersion"
       :initial-tab="detailTab"
       :protected-labels="protectedLabels"
-      :show-playground="!hidesOnlineEvalEntries(store.state.zoConfig)"
+      :show-playground="playgroundAvailable"
       @update:open="closeDetail"
       @updated="replacePrompt"
       @edit="openEditorForVersion"
@@ -352,6 +352,7 @@ import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import { hidesOnlineEvalEntries } from "@/composables/shared/useOnlineEvalsGate";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 
 const store = useStore();
 const { t } = useI18nTyped();
@@ -713,6 +714,12 @@ async function archive(prompt: Prompt) {
     });
   }
 }
+
+const playgroundAvailable = computed(
+  () =>
+    !hidesOnlineEvalEntries(store.state.zoConfig) &&
+    !isHidingEnterpriseFeatures(buildFeatureGateContext()),
+);
 
 function openPlayground(version: PromptVersion) {
   const prompt = selectedPrompt.value;

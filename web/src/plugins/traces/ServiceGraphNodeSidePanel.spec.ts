@@ -3324,4 +3324,29 @@ describe("ServiceGraphNodeSidePanel — hiding Enterprise features", () => {
     panel?.unmount();
     expect((await mountServicePanel()).find(VERSIONS_TAB).exists()).toBe(true);
   });
+
+  describe("with the license map locking AI Observability", () => {
+    beforeEach(() => {
+      store.state.zoConfig.features = { ai_observability: "locked" };
+    });
+
+    afterEach(() => {
+      delete store.state.zoConfig.features;
+    });
+
+    it("shows the license-locked Behavior tab when not hidden", async () => {
+      expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(true);
+    });
+
+    it("drops the license-locked Behavior tab on OSS when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(false);
+    });
+
+    it("keeps the license-locked Behavior tab on an Enterprise build when the flag is set", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      config.isEnterprise = "true";
+      expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(true);
+    });
+  });
 });

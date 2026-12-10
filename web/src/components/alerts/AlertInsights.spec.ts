@@ -469,6 +469,12 @@ describe("AlertInsights - hide Enterprise features", () => {
     tabs.forEach((sel) => expect(w.find(sel).exists()).toBe(true));
   });
 
+  it("keeps the locked tabs on pure Cloud with the opt-out off", async () => {
+    (config as any).isCloud = "true";
+    const w = await mountComp();
+    tabs.forEach((sel) => expect(w.find(sel).exists()).toBe(true));
+  });
+
   it("leaves Cloud exactly as it was with the opt-out on", async () => {
     (config as any).isCloud = "true";
     const before = await mountComp();

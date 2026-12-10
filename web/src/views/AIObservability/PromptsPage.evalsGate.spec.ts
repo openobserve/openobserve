@@ -20,6 +20,7 @@ import { createStore } from "vuex";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { queryClient } from "@/composables/query/queryClient";
 import llmPromptsService from "@/services/llm-prompts.service";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import PromptsPage from "./PromptsPage.vue";
 import PromptDetailDrawer from "./PromptDetailDrawer.vue";
 
@@ -30,7 +31,8 @@ vi.mock("@/utils/commons", () => ({ getFoldersListByType: vi.fn(async () => []) 
 vi.mock("@/composables/useConfirmDialog", () => ({
   useConfirmDialog: () => ({ confirm: vi.fn(async () => true) }),
 }));
-vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "true", isCloud: "false" } }));
+const mockConfig = vi.hoisted(() => ({ isEnterprise: "true", isCloud: "false" }));
+vi.mock("@/aws-exports", () => ({ default: mockConfig }));
 
 const store = createStore({
   state: {
@@ -97,5 +99,43 @@ describe("PromptsPage Playground entry with online evaluations gate", () => {
     store.state.zoConfig = { version: "v1", online_evals_enabled: false };
     await flushPromises();
     expect(playgroundShown()).toBe(false);
+  });
+});
+
+describe("PromptsPage Playground entry with Enterprise upsells hidden", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    mockConfig.isEnterprise = "false";
+    vi.mocked(llmPromptsService.list).mockResolvedValue([]);
+    vi.mocked(llmPromptsService.getSettings).mockResolvedValue({
+      protectedLabels: ["production"],
+    } as never);
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    useHideEnterpriseFeatures().setHidden(false);
+    mockConfig.isEnterprise = "true";
+  });
+
+  it("keeps the Playground action on OSS while the switch is off", async () => {
+    await mountPage(false);
+    expect(playgroundShown()).toBe(true);
+  });
+
+  it("hides the Playground action on OSS while the switch is on", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    await mountPage(false);
+    expect(playgroundShown()).toBe(false);
+  });
+
+  it("keeps the Playground action on Enterprise while the switch is on", async () => {
+    mockConfig.isEnterprise = "true";
+    useHideEnterpriseFeatures().setHidden(true);
+    await mountPage(true);
+    expect(playgroundShown()).toBe(true);
   });
 });

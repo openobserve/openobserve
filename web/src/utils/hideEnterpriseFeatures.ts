@@ -27,6 +27,15 @@ function readStored(): boolean {
 
 const hidden = ref(readStored());
 
+// Another tab flipping the switch must not leave this one stale until reload.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event: StorageEvent) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key === null) hidden.value = false;
+    else if (event.key === STORAGE_KEY) hidden.value = event.newValue === "true";
+  });
+}
+
 /** Reactive, so any computed that reads it re-evaluates when the user flips the switch. */
 export function useHideEnterpriseFeatures() {
   return {

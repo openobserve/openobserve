@@ -208,6 +208,7 @@ enableAutoUnmount(afterEach);
 /** Mount the dashboard with default props that satisfy the loadInsights guard. */
 function mountDashboard(
   propsOverrides: Partial<{ streamName: string; startTime: number; endTime: number }> = {},
+  provide: Record<string, unknown> = {},
 ) {
   return mount(LLMInsightsDashboard, {
     props: {
@@ -217,6 +218,7 @@ function mountDashboard(
       ...propsOverrides,
     },
     global: {
+      provide,
       stubs: {
         // Children — all stubbed so we don't try to render echarts /
         // sparkline math during dashboard-level tests.
@@ -894,11 +896,61 @@ describe("LLMInsightsDashboard — hiding Enterprise features", () => {
     expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(false);
   });
 
+  it("drops the locked entries when the switch flips after mount", async () => {
+    const wrapper = await mountLoaded();
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
+    useHideEnterpriseFeatures().setHidden(true);
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-compare-locked']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(false);
+  });
+
   it("ignores the flag on a cloud build", async () => {
     useHideEnterpriseFeatures().setHidden(true);
     config.isCloud = "true";
     const wrapper = await mountLoaded();
     expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
+  });
+
+  describe("with the license map locking AI Observability", () => {
+    // The license lock reads the real vuex injection, which the file-level useStore mock does not reach.
+    const mountLocked = async () => {
+      const wrapper = mountDashboard(
+        {},
+        {
+          store: {
+            state: {
+              ...mockStoreState,
+              zoConfig: { features: { ai_observability: "locked", ai_assistant: "locked" } },
+            },
+          },
+        },
+      );
+      await (wrapper.vm as any).refresh();
+      await flushPromises();
+      return wrapper;
+    };
+
+    it("shows the license-locked Compare button when not hidden", async () => {
+      const wrapper = await mountLocked();
+      expect(wrapper.find("[data-test='llm-insights-compare-license-locked']").exists()).toBe(true);
+    });
+
+    it("drops the license-locked Compare button on OSS when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = await mountLocked();
+      expect(wrapper.find("[data-test='llm-insights-compare-license-locked']").exists()).toBe(
+        false,
+      );
+      expect(wrapper.find("[data-test='llm-insights-compare-locked']").exists()).toBe(false);
+    });
+
+    it("keeps the license-locked Compare button on an Enterprise build when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      config.isEnterprise = "true";
+      const wrapper = await mountLocked();
+      expect(wrapper.find("[data-test='llm-insights-compare-license-locked']").exists()).toBe(true);
+    });
   });
 });
 

@@ -20,6 +20,8 @@ vi.mock("@/aws-exports", () => ({
 }));
 
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
+import type { FeatureStates } from "@/utils/featureGate";
 import enLocale from "@/locales/languages/en-US.json";
 import {
   lockedMessage,
@@ -31,6 +33,11 @@ import {
   featureBlogUrl,
   FEATURE_BLOG_BASE_URL,
   getFeatureContent,
+  isHidingEnterpriseFeatures,
+  useHidingEnterpriseFeatures,
+  withoutLockedFeatures,
+  lockedFeatureKeys,
+  featureLockedLocation,
 } from "@/utils/enterpriseFeatures";
 
 describe("enterpriseFeatures", () => {
@@ -287,5 +294,136 @@ describe("cipherKeysEnabled", () => {
   it("is off on a pure cloud build even when /config says true", () => {
     config.isCloud = "true";
     expect(cipherKeysEnabled({ cipher_keys_enabled: true })).toBe(false);
+  });
+});
+
+describe("hiding Enterprise features", () => {
+  const edition = (isEnterprise: boolean, isCloud: boolean) => {
+    config.isEnterprise = String(isEnterprise);
+    config.isCloud = String(isCloud);
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    edition(false, false);
+    useHideEnterpriseFeatures().setHidden(false);
+  });
+
+  it.each([
+    ["OSS, flag off", false, false, false, false, true],
+    ["OSS, flag on", true, false, false, false, false],
+    ["Enterprise, flag on", true, true, false, true, true],
+    ["Cloud, flag on", true, false, true, true, true],
+  ])(
+    "checkFeatureAccess(workflows) on %s",
+    (_name, hidden, isEnterprise, isCloud, allowed, visible) => {
+      useHideEnterpriseFeatures().setHidden(hidden);
+      edition(isEnterprise, isCloud);
+      const access = checkFeatureAccess("workflows", buildFeatureGateContext());
+      expect(access.allowed).toBe(allowed);
+      expect(access.visible).toBe(visible);
+      expect(access.message).toBe(
+        allowed || !visible ? "" : enLocale.enterpriseFeature.pitch.workflows,
+      );
+    },
+  );
+
+  it("keeps an enterprise-only key unlocked on Enterprise with the flag on", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    edition(true, false);
+    expect(checkFeatureAccess("cipherKeys", buildFeatureGateContext())).toMatchObject({
+      allowed: true,
+      visible: true,
+    });
+  });
+
+  it("hides an enterprise-only key on OSS with the flag on, locks it with the flag off", () => {
+    expect(checkFeatureAccess("cipherKeys", buildFeatureGateContext())).toMatchObject({
+      allowed: false,
+      visible: true,
+    });
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(checkFeatureAccess("cipherKeys", buildFeatureGateContext())).toMatchObject({
+      allowed: false,
+      visible: false,
+      message: "",
+    });
+  });
+
+  it("leaves a pure cloud build as it was, hidden or not", () => {
+    edition(false, true);
+    const before = checkFeatureAccess("cipherKeys", buildFeatureGateContext());
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(checkFeatureAccess("cipherKeys", buildFeatureGateContext())).toEqual(before);
+    expect(before).toMatchObject({ allowed: false, visible: false });
+  });
+
+  it.each([
+    ["OSS, flag off", false, false, false, false],
+    ["OSS, flag on", true, false, false, true],
+    ["Enterprise, flag on", true, true, false, false],
+    ["Cloud, flag on", true, false, true, false],
+  ])("isHidingEnterpriseFeatures on %s", (_name, hidden, isEnterprise, isCloud, expected) => {
+    useHideEnterpriseFeatures().setHidden(hidden);
+    edition(isEnterprise, isCloud);
+    expect(isHidingEnterpriseFeatures(buildFeatureGateContext())).toBe(expected);
+  });
+
+  it.each([
+    ["OSS, flag off", false, false, false, false],
+    ["OSS, flag on", true, false, false, true],
+    ["pure Cloud, flag off", false, false, true, false],
+    ["pure Cloud, flag on", true, false, true, false],
+  ])("useHidingEnterpriseFeatures on %s", (_name, hidden, isEnterprise, isCloud, expected) => {
+    useHideEnterpriseFeatures().setHidden(hidden);
+    edition(isEnterprise, isCloud);
+    expect(useHidingEnterpriseFeatures().value).toBe(expected);
+  });
+
+  it("lockedFeatureKeys lists the locked features until the flag is on, then none", () => {
+    expect(lockedFeatureKeys(buildFeatureGateContext())).toContain("workflows");
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(lockedFeatureKeys(buildFeatureGateContext())).toEqual([]);
+  });
+
+  it("featureLockedLocation is unchanged by the flag", () => {
+    const off = featureLockedLocation("workflows", { query: { org_identifier: "o" } });
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(featureLockedLocation("workflows", { query: { org_identifier: "o" } })).toEqual(off);
+    expect(off).toMatchObject({ name: "enterpriseFeatureLocked", query: { feature: "workflows" } });
+  });
+});
+
+describe("withoutLockedFeatures", () => {
+  const oss = { isEnterprise: false, isCloud: false, rbac: true };
+  const features: FeatureStates = { alerts: "locked", logs: "enabled", rum: "hidden" };
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+  });
+
+  it("returns the map untouched when the switch is off", () => {
+    expect(withoutLockedFeatures(features, oss)).toBe(features);
+  });
+
+  it("turns locked into hidden on OSS when the switch is on", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(withoutLockedFeatures(features, oss)).toEqual({
+      alerts: "hidden",
+      logs: "enabled",
+      rum: "hidden",
+    });
+  });
+
+  it("leaves Enterprise and Cloud untouched", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(withoutLockedFeatures(features, { ...oss, isEnterprise: true })).toBe(features);
+    expect(withoutLockedFeatures(features, { ...oss, isCloud: true })).toBe(features);
+  });
+
+  it("passes an absent map through", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    expect(withoutLockedFeatures(undefined, oss)).toBeUndefined();
   });
 });

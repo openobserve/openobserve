@@ -638,6 +638,7 @@ import { useDbmQueryDetailHop } from "@/composables/dbm/useDbmQueryDetailHop";
 import { useDbmTracePresence } from "@/composables/dbm/useDbmTracePresence";
 import useStreams from "@/composables/useStreams";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { tabCountProps } from "@/composables/dbm/useDbmTabCounts";
 import { useDbmListPage } from "@/composables/dbm/useDbmListPage";
 import { useDbmOwnFilterSync } from "@/composables/dbm/useDbmScopeFilters";
@@ -695,6 +696,7 @@ const route = useRoute();
 const router = useRouter();
 
 const aiLock = useLicenseLock("ai_assistant");
+const hidingEnterprise = useHidingEnterpriseFeatures();
 
 // The shared list-page spine: scope from the URL, the request-sequence guard,
 // the shell's badge snapshot, refresh/date-change handlers and the load
@@ -1940,7 +1942,7 @@ const rowActions = computed<OTableRowAction[]>(() => {
     action("copy", "content-copy", t("dbm.queries.actions.copy")),
     action("alert", "notifications-active", t("dbm.common.createAlert")),
     // Locked when the license lacks it; otherwise the fix is its own door beside the row actions.
-    ...(aiLock.locked.value
+    ...(aiLock.locked.value && !hidingEnterprise.value
       ? [
           {
             ...action("ai", "brain-circuit", t("dbm.ai.rowSuggestFix")),

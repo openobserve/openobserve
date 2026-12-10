@@ -806,7 +806,6 @@ export default defineComponent({
         size: 136,
       },
     ];
-    // The Roles column only upsells RBAC when it is locked, so opting out drops it.
     const columns = computed(() =>
       rbacAccess.value.visible ? allColumns : allColumns.filter((col) => col.id !== "roles"),
     );

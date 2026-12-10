@@ -309,7 +309,6 @@ describe("PipelineEditor", () => {
     });
   });
 
-  // ─────────────────────────────────────────────────────────────────────────────
   describe("Enterprise gating — opt-out", () => {
     const { setHidden } = useHideEnterpriseFeatures();
     const aiButton = () => document.querySelector('[data-test="menu-link-ai-item"]');
@@ -359,6 +358,20 @@ describe("PipelineEditor", () => {
       });
       expect(hiddenPipelineObj.nodeTypes.some((n) => n.subtype === "remote_stream")).toBe(false);
       second.unmount();
+    });
+
+    it("adds and removes the Remote Destination node as the switch flips with the editor open", async () => {
+      const hasRemote = () => mockPipelineObj.nodeTypes.some((n) => n.subtype === "remote_stream");
+      expect(hasRemote()).toBe(true);
+      setHidden(true);
+      await nextTick();
+      expect(hasRemote()).toBe(false);
+      setHidden(false);
+      await nextTick();
+      expect(hasRemote()).toBe(true);
+      expect(mockPipelineObj.nodeTypes.filter((n) => n.subtype === "remote_stream")).toHaveLength(
+        1,
+      );
     });
 
     it("keeps the unlocked Remote Destination node on Enterprise with the opt-out on", () => {

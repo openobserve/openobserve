@@ -459,7 +459,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <FeatureComparisonTable />
         </div>
-        <div v-else-if="enterpriseHidden" class="mb-5 flex justify-center">
+        <div v-else-if="enterpriseHidden" class="mb-5 flex flex-col items-center gap-1">
+          <p
+            class="text-text-secondary m-0 text-sm"
+            data-test="about-show-enterprise-features-help"
+          >
+            {{ t("enterpriseFeature.showFeaturesAgainHelp") }}
+          </p>
           <OButton
             variant="ghost-primary"
             size="sm"
@@ -485,7 +491,7 @@ import licenseServer from "@/services/license_server";
 import FeatureComparisonTable from "@/components/about/FeatureComparisonTable.vue";
 import LicenseFeatures from "@/components/settings/LicenseFeatures.vue";
 import { useLicensePage } from "@/composables/useLicensePage";
-import { isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { effectiveLimitGb, FREE_LIMIT_GB, licenseRequestUrl } from "@/utils/featureGate";
 import { quotaPercent } from "@/utils/licenseWaivers";
@@ -518,13 +524,7 @@ export default defineComponent({
     const licenseData = ref<any>(null);
     const loadingLicense = ref(false);
     const { setHidden: setEnterpriseHidden } = useHideEnterpriseFeatures();
-    const enterpriseHidden = computed(() =>
-      isHidingEnterpriseFeatures({
-        isEnterprise: config.isEnterprise == "true",
-        isCloud: config.isCloud == "true",
-        rbac: true,
-      }),
-    );
+    const enterpriseHidden = useHidingEnterpriseFeatures();
 
     const limitGb = computed(() =>
       licenseData.value ? effectiveLimitGb(licenseData.value) : null,

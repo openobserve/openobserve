@@ -647,6 +647,43 @@ describe("Header Component", () => {
       aiWrapper.unmount();
     });
 
+    describe("Hide Enterprise features", () => {
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+      afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+      const lockedOss = { ai_enabled: false, features: { ai_assistant: "locked" } };
+
+      it("drops the assistant button on OSS when hiding is on", async () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        const aiWrapper = aiWrapperFor(lockedOss, "false");
+        await aiWrapper.vm.$nextTick();
+        expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(false);
+        expect(aiWrapper.find('[data-test="menu-link-ai-locked"]').exists()).toBe(false);
+        aiWrapper.unmount();
+      });
+
+      it("keeps the assistant button on OSS when hiding is off", async () => {
+        const aiWrapper = aiWrapperFor(lockedOss, "false");
+        await aiWrapper.vm.$nextTick();
+        expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(true);
+        aiWrapper.unmount();
+      });
+
+      it("keeps the assistant button on Enterprise when hiding is on", async () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        const aiWrapper = aiWrapperFor({
+          ai_enabled: true,
+          features: { ai_assistant: "enabled" },
+        });
+        await aiWrapper.vm.$nextTick();
+        expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(true);
+        aiWrapper.unmount();
+      });
+    });
+
     it("shows no AI button when the menu hides the assistant while AI is on", async () => {
       const aiWrapper = aiWrapperFor({ ai_enabled: true, features: { ai_assistant: "hidden" } });
       await aiWrapper.vm.$nextTick();

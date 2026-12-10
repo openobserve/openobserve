@@ -416,7 +416,6 @@ const allSections = computed<Section[]>(() => [
   },
 ]);
 
-// The locked tabs are upsells; with OSS upsells hidden they are dropped, not dimmed.
 const sections = computed(() =>
   isHidingEnterpriseFeatures(buildFeatureGateContext())
     ? allSections.value.filter((s) => !s.disabled)

@@ -24,6 +24,7 @@ import { MISC_GROUP_ID } from "@/utils/metrics/prefixGrouping";
 import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
 import { PreviewCancelledError } from "@/composables/metrics/useMetricsPreviewQueue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { clearAnnouncements } from "@/lib/feedback/RegionStatus/announcer";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
 
@@ -816,6 +817,34 @@ describe("MetricDetailView", () => {
         expect(document.querySelector('[data-test="metrics-detail-drilldown-menu"]')).toBeNull();
         expect(drilldownApi.getIdentityConfig).not.toHaveBeenCalled();
         expect(drilldownApi.correlate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("with Enterprise upsells hidden", () => {
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+      afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+      it("keeps the locked button on OSS while the switch is off", () => {
+        (config as any).isEnterprise = "false";
+        wrapper = mountView();
+        expect(button().exists()).toBe(true);
+      });
+
+      it("drops the button on OSS while the switch is on", () => {
+        (config as any).isEnterprise = "false";
+        useHideEnterpriseFeatures().setHidden(true);
+        wrapper = mountView();
+        expect(button().exists()).toBe(false);
+      });
+
+      it("leaves the drilldown button on an Enterprise build while the switch is on", () => {
+        (config as any).isEnterprise = "true";
+        useHideEnterpriseFeatures().setHidden(true);
+        wrapper = mountView();
+        expect(button().exists()).toBe(true);
       });
     });
 

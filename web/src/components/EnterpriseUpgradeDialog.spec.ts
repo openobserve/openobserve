@@ -857,6 +857,35 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(events![events!.length - 1]).toEqual([false]);
     });
 
+    it("tells the user how to undo it when turned on", async () => {
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      expect(mockNotify).toHaveBeenCalledTimes(1);
+      expect(mockNotify.mock.calls[0][0]).toMatchObject({
+        variant: "info",
+        message: enUS.toastMessages.enterpriseFeatures.hiddenToast,
+      });
+    });
+
+    it("offers an Undo action that turns the features back on", async () => {
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      const { action } = mockNotify.mock.calls[0][0];
+      expect(action.label).toBe(enUS.toastMessages.enterpriseFeatures.undoHide);
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(true);
+      action.handler();
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
+    });
+
+    it("is not offered again once the features are already hidden", () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH).exists()).toBe(false);
+      expect(wrapper.find('[data-test="enterprise-upgrade-hide-features-row"]').exists()).toBe(
+        false,
+      );
+    });
+
     it.each([
       ["Enterprise", "true", "false"],
       ["Cloud", "true", "true"],

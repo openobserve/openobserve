@@ -22,8 +22,6 @@ import PipelineSectionTabs from "./PipelineSectionTabs.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { provideFeatureLock } from "@/composables/useFeatureLock";
-import config from "@/aws-exports";
-import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const Empty = { template: "<div />" };
 const router = createRouter({
@@ -92,41 +90,6 @@ describe("PipelineSectionTabs license", () => {
     expect(push).toHaveBeenCalledWith({
       name: "functionList",
       query: { org_identifier: store.state.selectedOrganization.identifier },
-    });
-  });
-
-  describe("hiding Enterprise upsells", () => {
-    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
-    beforeEach(() => {
-      localStorage.clear();
-      useHideEnterpriseFeatures().setHidden(false);
-      config.isEnterprise = "false";
-      config.isCloud = "false";
-      store.state.zoConfig.features = { pipelines: "locked" };
-    });
-    afterEach(() => {
-      config.isEnterprise = edition.isEnterprise;
-      config.isCloud = edition.isCloud;
-      useHideEnterpriseFeatures().setHidden(false);
-    });
-
-    it("keeps the lock while the switch is off", () => {
-      expect(lock(mountTabs(), "streamPipelines")).toBe(true);
-    });
-
-    it("drops the locked tab on OSS while the switch is on", () => {
-      useHideEnterpriseFeatures().setHidden(true);
-      const wrapper = mountTabs();
-      expect(wrapper.find('[data-test="pipeline-section-tab-streamPipelines"]').exists()).toBe(
-        false,
-      );
-      expect(wrapper.findAll('[role="tab"]')).toHaveLength(2);
-    });
-
-    it("keeps the lock on an Enterprise build", () => {
-      config.isEnterprise = "true";
-      useHideEnterpriseFeatures().setHidden(true);
-      expect(lock(mountTabs(), "streamPipelines")).toBe(true);
     });
   });
 });

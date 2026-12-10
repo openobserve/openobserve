@@ -585,6 +585,9 @@ describe("About", () => {
       const wrapper = await mountAbout();
       expect(wrapper.find(TABLE).exists()).toBe(true);
       expect(wrapper.find(SHOW).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain(
+        i18n.global.t("enterpriseFeature.showFeaturesAgainHelp"),
+      );
     });
 
     it("swaps the comparison for a show link on OSS when hiding is on, keeping the license info", async () => {
@@ -593,6 +596,7 @@ describe("About", () => {
       expect(wrapper.find(TABLE).exists()).toBe(false);
       expect(wrapper.find(SHOW).exists()).toBe(true);
       expect(wrapper.text()).toContain(i18n.global.t("about.license_info"));
+      expect(wrapper.text()).toContain(i18n.global.t("enterpriseFeature.showFeaturesAgainHelp"));
     });
 
     it("brings the comparison back when the link is used", async () => {

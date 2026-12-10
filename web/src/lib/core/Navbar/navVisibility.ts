@@ -4,7 +4,6 @@ import { featureState } from "@/utils/featureGate";
 import {
   checkFeatureAccess,
   isFeatureKey,
-  isHidingEnterpriseFeatures,
   type FeatureGateContext,
 } from "@/utils/enterpriseFeatures";
 
@@ -24,7 +23,6 @@ export function visibleNavChildren(
       }
       const license = child.feature ? featureState(context.features, child.feature) : "enabled";
       if (license === "hidden") return [];
-      if (license === "locked" && isHidingEnterpriseFeatures(featureContext)) return [];
       if (license === "locked") return [{ ...child, locked: false, licenseLocked: true }];
       return !child.gate || isGateOpen(context, child.gate) ? [{ ...child, locked: false }] : [];
     });

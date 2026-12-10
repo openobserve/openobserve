@@ -70,7 +70,6 @@ import config from "@/aws-exports";
 import { useRouter, useRoute, RouterView } from "vue-router";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
 
 const store = useStore();
@@ -133,15 +132,14 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
   const gateContext = buildFeatureGateContext(store.state.zoConfig);
   const rbacAccess = checkFeatureAccess("rbac", gateContext);
   const rateLimitAccess = checkFeatureAccess("rateLimiting", gateContext);
-  const features = withoutLockedFeatures(store.state.zoConfig?.features, gateContext);
-  const rbacLicense = featureState(features, "rbac");
+  const rbacLicense = featureState(store.state.zoConfig?.features, "rbac");
   const syntheticsLicense = menuState(
-    features,
+    store.state.zoConfig?.features,
     "synthetics",
     store.state.zoConfig?.synthetics_enabled !== false,
   );
-  const mcpLicense = featureState(features, "mcp");
-  const ratelimitLicense = featureState(features, "ratelimit");
+  const mcpLicense = featureState(store.state.zoConfig?.features, "mcp");
+  const ratelimitLicense = featureState(store.state.zoConfig?.features, "ratelimit");
 
   const groups: SectionHubGroup[] = [
     {

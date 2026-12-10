@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- Uses the sidebar's correlation service, so it is locked without that license. -->
 <template>
   <div
-    v-if="!access.allowed && access.visible"
+    v-if="!access.allowed && !hidingEnterprise"
     class="border-border-default flex h-7 shrink-0 items-center border-t text-xs"
     data-test="trace-lanes-locked"
   >
@@ -128,6 +128,7 @@ import searchService from "@/services/search";
 import type { StreamInfo } from "@/services/service_streams";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import {
   buildStreamFilterCondition,
@@ -203,6 +204,7 @@ const POD_LABEL: Record<PodState, I18nKey> = {
 const { t } = useI18nTyped();
 const store = useStore();
 const access = useLockedAffordance("correlation");
+const hidingEnterprise = useHidingEnterpriseFeatures();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 const { findRelatedTelemetry } = useServiceCorrelation();
 

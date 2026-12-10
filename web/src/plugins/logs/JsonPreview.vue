@@ -40,7 +40,7 @@
         </span>
       </OTooltip>
       <OButton
-        v-else-if="showViewRelatedBtn && correlationAccess.visible"
+        v-else-if="showViewRelatedBtn && !hidingEnterprise"
         size="xs"
         variant="outline"
         class="me-2 mb-1.5"
@@ -187,7 +187,7 @@
           />
           <!-- Without the assistant the field still opens the regex editor with its value to test. -->
           <ODropdownItem
-            v-else-if="regexPatternsAccess.visible"
+            v-else-if="!hidingEnterprise"
             data-test="redirect-to-regex-pattern-btn"
             @select.stop="regexHandoff(String(key), value[key])"
           >
@@ -240,6 +240,7 @@
           {{ t("logs.jsonPreview.copy") }}
         </div>
         <div
+          v-if="!hidingEnterprise"
           class="hover:bg-dropdown-item-hover-bg flex cursor-pointer items-center px-3 py-1.5 [transition:background-color_0.2s]"
           data-test="ai-entry-regex-field-ask-menu"
           @click="handoffSelection()"
@@ -294,7 +295,11 @@ import {
 import config from "@/aws-exports";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  useHidingEnterpriseFeatures,
+} from "@/utils/enterpriseFeatures";
 import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
 import ChunkedContent from "@/components/logs/ChunkedContent.vue";
 import { searchState } from "@/composables/useLogs/searchState";
@@ -572,6 +577,7 @@ export default {
     const correlationAccess = computed(() =>
       checkFeatureAccess("correlation", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const hidingEnterprise = useHidingEnterpriseFeatures();
     // Same locked-visible treatment for the per-field "Send to AI Chat" and
     // "Create regex pattern" menu items below — `ai_enabled` is a separate
     // runtime toggle layered on top (hide, not lock) for the AI item only.
@@ -969,6 +975,7 @@ export default {
       showViewRelatedBtn,
       correlationLicense,
       correlationAccess,
+      hidingEnterprise,
       aiAssistantAccess,
       regexPatternsAccess,
       queryEditorRef,

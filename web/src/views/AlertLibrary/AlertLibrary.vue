@@ -440,7 +440,6 @@ const packVerdicts = shallowRef<Map<string, boolean> | null>(null);
 let matchRun = 0;
 const editionAnomalyAccess = useAnomalyLibraryAccess();
 const anomalyUpsell = useLockedAffordance("anomalyDetection");
-// Opted out of Enterprise upsells: anomaly entries an edition locks disappear instead of showing locked.
 const anomalyAccess = computed<AnomalyLibraryAccess>(() =>
   editionAnomalyAccess.value === "locked" && !anomalyUpsell.value.visible
     ? "hidden"

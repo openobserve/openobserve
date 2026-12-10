@@ -325,6 +325,66 @@ describe("SessionDetails — hiding Enterprise features", () => {
   });
 });
 
+describe("SessionDetails — license-locked AI Observability actions", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+  const annotateBtn = '[data-test="session-detail-annotate-btn"]';
+  const evaluateBtn = '[data-test="session-detail-evaluate-btn"]';
+
+  // The license lock reads the real vuex injection, which the file-level useStore mock does not reach.
+  const mountLocked = async () => {
+    const wrapper = mount(SessionDetails, {
+      global: {
+        stubs: globalStubs,
+        provide: {
+          store: {
+            state: {
+              selectedOrganization: { identifier: "test-org" },
+              zoConfig: { features: { ai_observability: "locked", ai_assistant: "locked" } },
+            },
+          },
+        },
+      },
+    });
+    await flushPromises();
+    await flushPromises();
+    return wrapper;
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+  });
+
+  it("shows the locked Evaluate button when not hidden", async () => {
+    const wrapper = await mountLocked();
+    expect(wrapper.find(evaluateBtn).exists()).toBe(true);
+  });
+
+  it("drops the locked Evaluate and Annotate buttons on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const wrapper = await mountLocked();
+    expect(wrapper.find(evaluateBtn).exists()).toBe(false);
+    expect(wrapper.find(annotateBtn).exists()).toBe(false);
+  });
+
+  it("keeps the locked buttons on an Enterprise build when the flag is set", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isEnterprise = "true";
+    const wrapper = await mountLocked();
+    expect(wrapper.find(evaluateBtn).exists()).toBe(true);
+    expect(wrapper.find(annotateBtn).exists()).toBe(true);
+  });
+});
+
 describe("SessionDetails — loading state", () => {
   it("shows loading skeleton while fetch is in progress", async () => {
     // fetchSession never resolves during this test

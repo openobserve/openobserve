@@ -232,6 +232,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import config from "@/aws-exports";
 import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import EnterpriseOfferFeatureGrid from "@/components/EnterpriseOfferFeatureGrid.vue";
 import { useEnterpriseOfferContent } from "@/composables/useEnterpriseOfferContent";
 import { FREE_LIMIT_GB } from "@/utils/featureGate";
@@ -270,13 +271,22 @@ export default defineComponent({
       emit("update:modelValue", false);
     };
 
-    // Only an unlicensed OSS build has upsells to opt out of.
+    const { hidden, setHidden } = useHideEnterpriseFeatures();
+    // Only an unlicensed OSS build that has not opted out yet has upsells to hide.
     const canHideFeatures = computed(
-      () => config.isEnterprise !== "true" && config.isCloud !== "true",
+      () => config.isEnterprise !== "true" && config.isCloud !== "true" && !hidden.value,
     );
     const onHideFeatures = (value: unknown) => {
       if (value !== true) return;
-      useHideEnterpriseFeatures().setHidden(true);
+      setHidden(true);
+      toast({
+        message: t("toastMessages.enterpriseFeatures.hiddenToast"),
+        variant: "info",
+        action: {
+          label: t("toastMessages.enterpriseFeatures.undoHide"),
+          handler: () => setHidden(false),
+        },
+      });
       showDialog.value = false;
       onDialogHide();
     };

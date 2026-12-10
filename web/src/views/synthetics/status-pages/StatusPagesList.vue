@@ -169,6 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
 
             <ODropdownItem
+              v-if="!hideLockedItems"
               :disabled="!advancedEnabled"
               :data-test="`status-pages-post-update-item-${(row as any).id}`"
               @select="emit('post-update', row)"
@@ -193,6 +194,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
 
             <ODropdownItem
+              v-if="!hideLockedItems"
               :disabled="!advancedEnabled"
               :data-test="`status-pages-view-updates-item-${(row as any).id}`"
               @select="emit('view-updates', row)"
@@ -224,6 +226,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
 
             <ODropdownItem
+              v-if="!hideLockedItems"
               :disabled="!advancedEnabled"
               :data-test="`status-pages-domains-item-${(row as any).id}`"
               @select="emit('manage-domains', row)"
@@ -299,6 +302,7 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { copyToClipboard } from "@/utils/clipboard";
+import { useHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import type { StatusPageListItem } from "@/services/status_pages";
 import { healthBadge, visibilityBadge, publicStatusPageUrl } from "./statusPageBadges";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
@@ -337,6 +341,9 @@ const pageDrafts = useEditorDraftIds("status_page");
  * itself (`router/index.ts`), rather than the runtime `build_type` signal.
  */
 const advancedEnabled = computed(() => config.isCloud === "true" || config.isEnterprise === "true");
+
+const hidingEnterprise = useHidingEnterpriseFeatures();
+const hideLockedItems = computed(() => !advancedEnabled.value && hidingEnterprise.value);
 
 const filteredPages = computed(() => {
   const q = search.value.trim().toLowerCase();

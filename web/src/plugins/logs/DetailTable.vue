@@ -760,7 +760,11 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  useHidingEnterpriseFeatures,
+} from "@/utils/enterpriseFeatures";
 import OShortcut from "@/lib/core/Shortcut/OShortcut.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import LogLineLinkPopover from "@/plugins/logs/LogLineLinkPopover.vue";
@@ -984,6 +988,7 @@ export default defineComponent({
     const correlationAccess = computed(() =>
       checkFeatureAccess("correlation", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const hidingEnterprise = useHidingEnterpriseFeatures();
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     const { locked: correlationLicenseLocked, lockedReason: correlationLockedReason } =
       useLicenseLock("correlation");
@@ -1269,7 +1274,7 @@ export default defineComponent({
           dataTest: "log-detail-table-tab",
         },
       ];
-      if (serviceStreamsEnabled.value && correlationAccess.value.visible) {
+      if (serviceStreamsEnabled.value && !hidingEnterprise.value) {
         const locked = !correlationAccess.value.allowed || correlationLicenseLocked.value;
         tabs.push(
           {

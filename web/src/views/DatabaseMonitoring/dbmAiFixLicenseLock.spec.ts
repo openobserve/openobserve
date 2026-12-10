@@ -30,7 +30,7 @@ describe("DBM Suggest fix without the ai_assistant license", () => {
     const source = read("QueriesPage.vue");
     const at = source.indexOf("const rowActions = computed");
     const block = source.slice(at, source.indexOf("]);", at));
-    expect(block).toMatch(/\.\.\.\(aiLock\.locked\.value\s*\?/);
+    expect(block).toMatch(/\.\.\.\(aiLock\.locked\.value\s*&&\s*!hidingEnterprise\.value\s*\?/);
     expect(block).toContain('t("dbm.ai.rowSuggestFix")');
     expect(block).toContain("disabled: () => aiLock.lockedReason.value");
   });

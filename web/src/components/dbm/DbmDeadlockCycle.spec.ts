@@ -14,10 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
 
+import config from "@/aws-exports";
 import i18n from "@/locales";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { raw } from "@/types/i18n";
 
 import DbmDeadlockCycle from "./DbmDeadlockCycle.vue";
@@ -62,5 +64,45 @@ describe("DbmDeadlockCycle fix button", () => {
     await flushPromises();
     expect(enabled.find('[data-test="dbm-deadlock-cycle-ask-ai-locked"]').exists()).toBe(false);
     expect(enabled.find('[data-test="ai-entry-dbm-finding-fix"]').exists()).toBe(true);
+  });
+
+  describe("hiding Enterprise features", () => {
+    const originalIsEnterprise = config.isEnterprise;
+    const originalIsCloud = config.isCloud;
+    const lockedButton = '[data-test="dbm-deadlock-cycle-ask-ai-locked"]';
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+    });
+
+    afterEach(() => {
+      useHideEnterpriseFeatures().setHidden(false);
+      config.isEnterprise = originalIsEnterprise;
+      config.isCloud = originalIsCloud;
+    });
+
+    it("keeps the locked Suggest fix button on OSS when not hidden", async () => {
+      const wrapper = mountCycle({ ai_assistant: "locked" });
+      await flushPromises();
+      expect(wrapper.find(lockedButton).exists()).toBe(true);
+    });
+
+    it("drops the locked Suggest fix button on OSS when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = mountCycle({ ai_assistant: "locked" });
+      await flushPromises();
+      expect(wrapper.find(lockedButton).exists()).toBe(false);
+    });
+
+    it("keeps the locked Suggest fix button on an Enterprise build when the flag is set", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      config.isEnterprise = "true";
+      const wrapper = mountCycle({ ai_assistant: "locked" });
+      await flushPromises();
+      expect(wrapper.find(lockedButton).exists()).toBe(true);
+    });
   });
 });

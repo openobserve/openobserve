@@ -310,7 +310,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </ODropdown>
           <!-- A disabled button fires no pointer events, so the span is the tooltip's hover target. -->
-          <OTooltip v-else :content="drilldownBlockedReason" max-width="22.5rem">
+          <OTooltip
+            v-else-if="!hideDrilldownUpsell"
+            :content="drilldownBlockedReason"
+            max-width="22.5rem"
+          >
             <span class="inline-flex">
               <OButton
                 variant="outline"
@@ -739,6 +743,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { useMetricDrilldown } from "@/composables/metrics/useMetricDrilldown";
 import { useLicenseLock, useLicenseLocks } from "@/composables/useFeatureLock";
 import { streamTypeFeature } from "@/utils/featureGate";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildPrefillFromPanel } from "@/utils/alerts/prefill/fromPanel";
@@ -1086,6 +1091,11 @@ export default defineComponent({
       if (state === "pending") return t("metrics.explorer.detail.drilldown.checking");
       return t("metrics.explorer.detail.drilldown.forbidden");
     });
+    const hideDrilldownUpsell = computed(
+      () =>
+        drilldown.availability.value === "oss" &&
+        isHidingEnterpriseFeatures(buildFeatureGateContext()),
+    );
     const onDrilldownOpen = (open: boolean) => {
       if (open) drilldown.open();
     };
@@ -1551,6 +1561,7 @@ export default defineComponent({
       drilldownPlaceNote,
       noStreamText,
       drilldownBlockedReason,
+      hideDrilldownUpsell,
       isSignalLocked,
       signalLockedReason,
       onDrilldownOpen,

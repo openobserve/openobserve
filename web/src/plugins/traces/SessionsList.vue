@@ -305,7 +305,7 @@ import { buildAgentSessionFilter } from "./llmAgentFilter";
 import { splitNumberWithUnit, splitDuration } from "./llmInsightsDashboard.utils";
 import LLMCostCell from "./LLMCostCell.vue";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 
 interface Props {
   streamName: string;
@@ -384,10 +384,7 @@ const VERSION_LS_KEY = "sessionsList_versionFilter";
 // shared `genAiAgentMapping` registry entry (also used by
 // LLMInsightsDashboard.vue and the Settings Gen AI Agent Mapping tab) so a
 // future backend flag only has to change in one place (see enterpriseFeatures.ts).
-const genAiAgentMappingAccess = checkFeatureAccess(
-  "genAiAgentMapping",
-  buildFeatureGateContext(store.state.zoConfig),
-);
+const genAiAgentMappingAccess = useLockedAffordance("genAiAgentMapping");
 // The mode the user asked for (URL `type`/`agent`, else the remembered toggle),
 // or null when the agents list decides: Agent when the window has agents,
 // Stream when it has none (see loadSessions). OSS has no agent-mapping API, so
@@ -407,7 +404,7 @@ function claimAgentsForOrg(org: string) {
   agentsOrg.value = org;
 }
 claimAgentsForOrg(currentOrg());
-const explicitMode = genAiAgentMappingAccess.allowed ? explicitScopeMode(urlScope) : "stream";
+const explicitMode = genAiAgentMappingAccess.value.allowed ? explicitScopeMode(urlScope) : "stream";
 const agentsDecided = agentsLoaded.value && !agentsError.value;
 const filterMode = ref<ScopeMode>(
   explicitMode ?? (agentsDecided ? resolveScopeMode(null, agents.value.length) : "stream"),
@@ -801,7 +798,7 @@ async function loadSessions(
   claimAgentsForOrg(orgId);
   resolvingScope++;
   try {
-    if (genAiAgentMappingAccess.allowed && availableStreams.value.length > 0) {
+    if (genAiAgentMappingAccess.value.allowed && availableStreams.value.length > 0) {
       const agentsLoad = loadAgents(start, end, forceAgents);
       // Explicit Stream queries need no agent identity. Counts and the
       // instrumentation banner can settle after the sessions start loading.

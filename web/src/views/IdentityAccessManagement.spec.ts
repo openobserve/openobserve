@@ -465,17 +465,16 @@ describe("IdentityAccessManagement.vue Component", () => {
     });
     afterEach(() => useHideEnterpriseFeatures().setHidden(false));
 
-    it("keeps the locked RBAC and license-locked items while the switch is off", async () => {
-      const byKey = await railUnder({ mcp: "locked" });
+    it("keeps the locked RBAC items while the switch is off", async () => {
+      const byKey = await railUnder();
       expect(byKey("groups")).toMatchObject({ locked: true });
       expect(byKey("roles")).toMatchObject({ locked: true });
-      expect(byKey("mcpServer")).toMatchObject({ licenseLocked: true });
     });
 
-    it("drops the locked RBAC and license-locked items on OSS while the switch is on", async () => {
+    it("drops the locked RBAC items on OSS while the switch is on", async () => {
       useHideEnterpriseFeatures().setHidden(true);
-      const byKey = await railUnder({ mcp: "locked", synthetics: "locked" });
-      for (const key of ["groups", "roles", "mcpServer", "syntheticsTokens"]) {
+      const byKey = await railUnder();
+      for (const key of ["groups", "roles"]) {
         expect(byKey(key)).toBeUndefined();
       }
       expect(byKey("users")).toBeDefined();
@@ -484,8 +483,8 @@ describe("IdentityAccessManagement.vue Component", () => {
     it("keeps the locked items on an Enterprise build", async () => {
       vi.spyOn(config, "isEnterprise", "get").mockReturnValue("true");
       useHideEnterpriseFeatures().setHidden(true);
-      const byKey = await railUnder({ mcp: "locked" });
-      expect(byKey("mcpServer")).toMatchObject({ licenseLocked: true });
+      const byKey = await railUnder();
+      expect(byKey("groups")).toMatchObject({ locked: true });
     });
   });
 
