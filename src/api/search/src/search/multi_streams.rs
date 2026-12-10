@@ -629,7 +629,7 @@ pub async fn search_multi_stream(
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {}] Received HTTP/2 multi-stream request for org_id: {}",
+        "[SEARCH_STREAM_MULTI trace_id {}] Received multi-stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );

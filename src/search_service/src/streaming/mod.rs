@@ -167,7 +167,7 @@ impl<'a> PartitionedSearch<'a> {
                 .collect(),
         };
         log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
+            "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
         );
 
@@ -211,7 +211,7 @@ impl<'a> PartitionedSearch<'a> {
                     "{}",
                     search_inspector_fields(
                         format!(
-                            "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
+                            "[SEARCH_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
                         ),
                         SearchInspectorFieldsBuilder::new()
                             .trace_id(trace_id.to_string())
@@ -398,7 +398,7 @@ impl<'a> PartitionedSearch<'a> {
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
-#[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
+#[tracing::instrument(name = "service:search:stream_search", skip_all)]
 pub async fn stream_search(
     mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
@@ -406,7 +406,7 @@ pub async fn stream_search(
     let start = Instant::now();
     let trace_id = input.trace_id.clone();
     log::debug!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
+        "[SEARCH_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
         input.org_id
     );
 
@@ -415,7 +415,7 @@ pub async fn stream_search(
     let plan = match SearchPlan::build(&mut input).await {
         Ok(plan) => plan,
         Err(e) => {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
+            log::error!("[SEARCH_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
             return Err(emit.fail(e).await);
         }
     };
@@ -436,7 +436,7 @@ pub async fn stream_search(
         "{}",
         search_inspector_fields(
             format!(
-                "[HTTP2_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
+                "[SEARCH_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
             ),
             SearchInspectorFieldsBuilder::new()
                 .trace_id(trace_id.to_string())

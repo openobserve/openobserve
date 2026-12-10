@@ -1711,7 +1711,7 @@ mod tests {
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "pub async fn search_stream(",
                 "prepare_search(",
             ),
             (
@@ -1731,7 +1731,7 @@ mod tests {
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn values_http2_stream(",
+                "pub async fn values_stream(",
                 "prepare_values(",
             ),
         ] {
@@ -1959,7 +1959,7 @@ mod tests {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
         use super::*;
-        use crate::search::{multi_streams, search_stream, search_stream::values_http2_stream};
+        use crate::search::{multi_streams, search_stream, search_stream::values_stream};
 
         const ORG: &str = "qf2_org";
         // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`
@@ -2087,7 +2087,7 @@ mod tests {
                 "fields": ["k"], "no_count": false, "vrl_fn": twice(VRL), "start_time": 1,
                 "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
             });
-            let resp = values_http2_stream(
+            let resp = values_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),
@@ -2143,7 +2143,7 @@ mod tests {
                     "agent_options": agent_options
                 })
             };
-            let resp = search_stream::search_http2_stream(
+            let resp = search_stream::search_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),
@@ -2172,7 +2172,7 @@ mod tests {
                 "fields": ["k"], "no_count": false, "vrl_fn": thrice(VRL), "start_time": 1,
                 "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
             });
-            let resp = values_http2_stream(
+            let resp = values_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),

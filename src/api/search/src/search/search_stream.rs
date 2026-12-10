@@ -103,7 +103,7 @@ impl StreamError for QueryError {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn search_http2_stream(
+pub async fn search_stream(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     Headers(user_email): Headers<UserEmail>,
@@ -116,7 +116,7 @@ pub async fn search_http2_stream(
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM trace_id {}] Received HTTP/2 stream request at handler for org_id: {}",
+        "[SEARCH_STREAM trace_id {}] Received stream request at handler for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -162,7 +162,7 @@ pub async fn search_http2_stream(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn values_http2_stream(
+pub async fn values_stream(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     Headers(user_email): Headers<UserEmail>,
@@ -176,7 +176,7 @@ pub async fn values_http2_stream(
             Err(refusal) => return refusal.response,
         };
     log::debug!(
-        "[HTTP2_STREAM trace_id {}] Received values HTTP/2 stream request for org_id: {}",
+        "[SEARCH_STREAM trace_id {}] Received values stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -275,7 +275,7 @@ fn sse_response<E: StreamError>(
                 if err.ends_stream() {
                     guard.mark_finished();
                 }
-                log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
+                log::error!("[SEARCH_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 err.event()
             }
         };
@@ -367,7 +367,7 @@ mod tests {
                 "end_time": 2,
             }
         });
-        let resp = super::search_http2_stream(
+        let resp = super::search_stream(
             Path("default".to_string()),
             Query(HashMap::new()),
             caller(),
@@ -401,7 +401,7 @@ mod tests {
             "stream_type": "logs",
             "sql": "",
         });
-        let resp = super::values_http2_stream(
+        let resp = super::values_stream(
             Path("default".to_string()),
             Query(HashMap::new()),
             caller(),
