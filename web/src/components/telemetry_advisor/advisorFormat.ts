@@ -25,14 +25,39 @@ export interface LiveGroup {
   other: boolean;
 }
 
-/** Reads the GROUP BY rows the live endpoints send; a null key is a row without the field. */
+/** Groups a live search reads at most; a page that reaches it may leave some out. */
+export const READ_CAP = 10_000;
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** The GROUP BY a live panel runs over one stream; `errors` adds the error spans of traces. */
+export function groupSql(stream: string, column: string, errors: boolean): string {
+  const errorSum = errors
+    ? ", SUM(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS zo_sql_errors"
+    : "";
+  return `SELECT ${quote(column)} AS zo_sql_key, COUNT(*) AS zo_sql_num${errorSum} FROM ${quote(stream)} GROUP BY zo_sql_key ORDER BY zo_sql_num DESC LIMIT ${READ_CAP}`;
+}
+
+/** Reads the GROUP BY rows; a null key is a row without the field. */
 export const toGroups = (hits: Record<string, unknown>[]): LiveGroup[] =>
   hits.map((hit) => ({
     key: hit.zo_sql_key == null ? null : String(hit.zo_sql_key),
     count: Number(hit.zo_sql_num ?? 0),
     errors: Number(hit.zo_sql_errors ?? 0),
-    other: hit.other === true,
+    other: false,
   }));
+
+/** The `keep` largest groups and one `other` row summing the rest, so the rows still add up. */
+export function keepTop(groups: LiveGroup[], keep: number): LiveGroup[] {
+  const sorted = [...groups].sort((a, b) => b.count - a.count);
+  const rest = sorted.splice(keep);
+  if (!rest.length) return sorted;
+  const other = rest.reduce(
+    (sum, g) => ({ ...sum, count: sum.count + g.count, errors: sum.errors + g.errors }),
+    { key: null, count: 0, errors: 0, other: true } as LiveGroup,
+  );
+  return [...sorted, other];
+}
 
 /** One point per UTC day of the window, oldest first; a day with no row is a zero, not a gap. */
 export function dailySeries(

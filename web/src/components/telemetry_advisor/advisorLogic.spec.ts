@@ -19,7 +19,7 @@ import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
 vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
-import { dailySeries, formatShare, groupTotal, toGroups } from "./advisorFormat";
+import { dailySeries, formatShare, groupSql, groupTotal, keepTop, toGroups } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
   openBreakdown,
@@ -75,18 +75,29 @@ describe("runNotices", () => {
 });
 
 describe("live search groups", () => {
-  it("keeps the other row, a null value and the error counts", () => {
+  it("reads a null value and the error counts, then keeps the largest and sums the rest", () => {
     const groups = toGroups([
       { zo_sql_key: "api", zo_sql_num: 5, zo_sql_errors: 1 },
       { zo_sql_key: null, zo_sql_num: 2 },
-      { zo_sql_key: null, zo_sql_num: 3, zo_sql_errors: 2, other: true },
+      { zo_sql_key: "db", zo_sql_num: 3, zo_sql_errors: 2 },
     ]);
-    expect(groups).toEqual([
+    expect(groups[1]).toEqual({ key: null, count: 2, errors: 0, other: false });
+    const top = keepTop(groups, 1);
+    expect(top).toEqual([
       { key: "api", count: 5, errors: 1, other: false },
-      { key: null, count: 2, errors: 0, other: false },
-      { key: null, count: 3, errors: 2, other: true },
+      { key: null, count: 5, errors: 2, other: true },
     ]);
-    expect(groupTotal(groups)).toBe(10);
+    expect(groupTotal(top)).toBe(10);
+    expect(keepTop(groups, 5)).toHaveLength(3);
+  });
+
+  it("quotes the stream and field and counts error spans only when asked", () => {
+    expect(groupSql('a"b', "level", false)).toBe(
+      'SELECT "level" AS zo_sql_key, COUNT(*) AS zo_sql_num FROM "a""b" GROUP BY zo_sql_key ORDER BY zo_sql_num DESC LIMIT 10000',
+    );
+    expect(groupSql("t", "service_name", true)).toContain(
+      "SUM(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS zo_sql_errors",
+    );
   });
 });
 

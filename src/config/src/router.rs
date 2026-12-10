@@ -19,7 +19,7 @@ const QUERIER_ROUTES: [(&str, usize); 52] = [
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
     ("summary", 2),              // /api/{org_id}/summary
-    ("advisor", 2),              // /api/{org_id}/advisor/..., two of which run searches
+    ("advisor", 2),              // /api/{org_id}/advisor/..., whose reads search its streams
     ("overview", 2),             // /api/{org_id}/overview
     ("organizations", 1),        // /api/organizations
     ("settings", 2),             // /api/{org_id}/settings/...

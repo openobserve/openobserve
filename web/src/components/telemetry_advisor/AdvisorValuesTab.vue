@@ -156,14 +156,11 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatCount } from "@/utils/formatters";
-import {
-  liveSearchPath,
-  type AdvisorStreamType,
-  type FieldStats,
-} from "@/services/telemetry_advisor";
+import { type AdvisorStreamType, type FieldStats } from "@/services/telemetry_advisor";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import {
   useAdvisorLiveSearch,
+  valuesSearch,
   type LiveGroup,
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
@@ -190,7 +187,7 @@ const selected = ref("");
 
 const pick = (field: string) => {
   selected.value = field;
-  live.run(liveSearchPath.values(props.streamType, props.stream, field));
+  live.run(valuesSearch(props.stream, field));
 };
 watch(
   valueFields,

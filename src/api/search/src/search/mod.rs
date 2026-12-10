@@ -80,7 +80,6 @@ pub mod saved_view;
 pub mod search_inspector;
 pub mod search_job;
 pub mod search_stream;
-pub mod telemetry_advisor;
 pub mod utils;
 
 #[utoipa::path(

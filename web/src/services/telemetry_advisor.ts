@@ -314,13 +314,6 @@ const telemetryAdvisor = {
     http().delete(`${base(org)}/ignores/${encodeURIComponent(id)}`),
 };
 
-/** Paths of the two live searches under `/api/{org}`, read through `useHttpStreaming`. */
-export const liveSearchPath = {
-  values: (type: AdvisorStreamType, stream: string, field: string) =>
-    `/advisor/streams/${type}/${encodeURIComponent(stream)}/values?field=${encodeURIComponent(field)}`,
-  traceVolume: (stream: string) => `/advisor/traces/${encodeURIComponent(stream)}/volume`,
-};
-
 export const httpStatus = (error: unknown): number | undefined =>
   (error as { response?: { status?: number }; status?: number })?.response?.status ??
   (error as { status?: number })?.status;

@@ -3262,11 +3262,6 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
         )
         .route("/{org_id}/advisor/ignores/{ignore_id}", delete(telemetry_advisor::restore_advisor_finding))
-        .route(
-            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/values",
-            get(search::telemetry_advisor::advisor_field_values),
-        )
-        .route("/{org_id}/advisor/traces/{stream_name}/volume", get(search::telemetry_advisor::advisor_trace_volume))
 }
 
 /// Security case, triage and detection tuning routes.

@@ -108,8 +108,8 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatBytes, formatCount } from "@/utils/formatters";
-import { liveSearchPath } from "@/services/telemetry_advisor";
 import {
+  traceVolumeSearch,
   useAdvisorLiveSearch,
   type LiveGroup,
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
@@ -120,7 +120,7 @@ const props = defineProps<{ stream: string; bytesPerDay: number | null }>();
 const { t } = useI18nTyped();
 const orgId = useOrgId();
 const live = useAdvisorLiveSearch(() => orgId.value);
-const run = () => live.run(liveSearchPath.traceVolume(props.stream));
+const run = () => live.run(traceVolumeSearch(props.stream));
 onMounted(run);
 
 const total = computed(() => groupTotal(live.groups.value));
