@@ -16,11 +16,16 @@
 // The build keeps only the first screen's en-US keys in the entry and loads every other key in a
 // section chunk that the modules naming it import (scripts/localeSplitPlugin.ts). A key that is in
 // neither shows as its raw path, e.g. "alerts.header", so these scans walk the real source tree.
-import { describe, it, expect } from "vitest";
-import { globSync, mkdtempSync, readFileSync } from "node:fs";
+import { describe, it, expect, vi } from "vitest";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { computeLocaleSplit, eagerSourceFiles, linkTargets } from "../../scripts/localeSplitPlugin";
+import {
+  computeLocaleSplit,
+  eagerSourceFiles,
+  linkTargets,
+  localeSplitPlugin,
+} from "../../scripts/localeSplitPlugin";
 
 type Messages = Record<string, unknown>;
 
@@ -153,6 +158,32 @@ describe("en-US text split at build time", () => {
     expect(() =>
       computeLocaleSplit(bare, { a: { x: "Open @.lower:{'b.gone'}" }, b: { y: "Y" } }, []),
     ).toThrow("a: a.x -> b.gone");
+  });
+
+  it("serves the new text after an en-US.json edit on the dev server, and reloads every module", () => {
+    const root = mkdtempSync(join(tmpdir(), "locale-split-dev-"));
+    const enFile = join(root, "src/locales/languages/en-US.json");
+    mkdirSync(join(root, "src/locales/languages"), { recursive: true });
+    writeFileSync(enFile, JSON.stringify({ a: { x: "Old" } }));
+    const [load] = localeSplitPlugin({ preloaded: [], inject: true }) as any[];
+    load.configResolved({ root });
+    const ctx = { addWatchFile: vi.fn() };
+    const section = "\0virtual:locale-section/a";
+    expect(load.load.call(ctx, section)).toContain("Old");
+
+    writeFileSync(enFile, JSON.stringify({ a: { x: "New" } }));
+    const server = { moduleGraph: { invalidateAll: vi.fn() }, ws: { send: vi.fn() } };
+    expect(load.handleHotUpdate({ file: enFile, server, modules: [] })).toEqual([]);
+    expect(server.moduleGraph.invalidateAll).toHaveBeenCalled();
+    expect(server.ws.send).toHaveBeenCalledWith({ type: "full-reload" });
+    expect(load.load.call(ctx, section)).toContain("New");
+    expect(load.load.call(ctx, `${enFile}?split`)).toBe("{}");
+
+    // Another file's edit leaves the split alone.
+    expect(load.handleHotUpdate({ file: join(root, "src/main.ts"), server, modules: [] })).toBe(
+      undefined,
+    );
+    expect(server.moduleGraph.invalidateAll).toHaveBeenCalledTimes(1);
   });
 
   it("uses the same preloaded blocks in vite.config.ts as main.ts loads before the first render", () => {
