@@ -36,9 +36,7 @@ impl QueryCache for QueryCacheServerImpl {
                 "cache path must start with an org id and must not contain '.' or '..' segments",
             ));
         }
-        let deleted = delete::delete_cache(&req.path, req.ts, None, None)
-            .await
-            .is_ok();
+        let deleted = delete::delete_cache(&req.path, req.ts).await.is_ok();
 
         Ok(Response::new(DeleteResultCacheResponse { deleted }))
     }
