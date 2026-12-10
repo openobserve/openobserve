@@ -838,8 +838,8 @@ async fn compute_tail(
     // them concurrently rather than back to back.
     // Uncached: the SQL omits `tail_start`, so a cached tail re-adds windows rolled up since.
     let (rank_rows, totals_rows) = tokio::join!(
-        rollup::run_dbm_search(org_id, None, rank_sql, tail_start, tail_end, false),
-        rollup::run_dbm_search(org_id, None, totals_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, rank_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, totals_sql, tail_start, tail_end, false),
     );
     match (rank_rows, totals_rows) {
         (Ok(rank), Ok(totals)) => {
@@ -913,6 +913,35 @@ pub(super) async fn run_stats_search(
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
+}
+
+/// Run a read over a trace stream, as the live tail and the per-query reads do.
+pub(super) async fn run_trace_search(
+    org_id: &str,
+    user_id: Option<&str>,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+    use_cache: bool,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let req = rollup::dbm_search_request(
+        sql,
+        start_time,
+        end_time,
+        rollup::SEARCH_SIZE as i64,
+        300,
+        use_cache,
+    );
+
+    // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
+    let trace_id = config::ider::generate();
+    let resp = search_service::streaming::collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
+    .await?;
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, "db_monitoring trace read")
 }
 
 // ─── Shared handler plumbing ─────────────────────────────────────────────────
@@ -4197,10 +4226,10 @@ mod tests {
     /// is exactly the drift this must catch.
     #[test]
     fn test_every_dbm_search_routes_through_the_partial_guard() {
-        // EVERY read module, not just this one. `rollup::run_dbm_search` is a
-        // third read harness — it feeds the live tail, the sparklines, the
-        // endpoints endpoint AND the rollup WRITER, where a partial read does
-        // not merely render a wrong page but persists wrong aggregates.
+        // EVERY read module, not just this one. `run_trace_search` is a
+        // third read harness — it feeds the live tail, the sparklines and the
+        // endpoints endpoint; the rollup WRITER's `run_rollup_search`, where a
+        // partial read persists wrong aggregates, is in the core corpus.
         // The DBM read layer enters as its PRODUCTION corpus (all three of
         // models/service/handler, test tails already stripped per layer); the
         // two core modules are still whole files, so each is stripped here.
@@ -4219,11 +4248,12 @@ mod tests {
                 )),
             ),
         ];
-        // A DBM read reaches the search layer through either entrypoint, and either can return
-        // a partial response.
+        // A DBM read reaches the search layer through any of these, and each can return a
+        // partial response.
         let entrypoints = [
             "crate::search::search(",
             "search_service::streaming::collect::search(",
+            "search_service::grpc_search::grpc_search(",
         ];
         let mut total = 0;
         for (name, src) in modules {
@@ -4247,16 +4277,13 @@ mod tests {
                 );
             }
         }
-        // FIVE: the stats harness, the events harness, the METRICS harness
-        // (`run_metrics_search`, the instance-health sweep), and the rollup
-        // harness — the last spelling the call TWICE, once through the cache
-        // wrapper (reads) and once through the bare planner (the rollup writer,
-        // which must not cache). Every branch consumes a response; all guarded.
+        // FIVE: the stats, events, metrics and trace read harnesses, and the rollup
+        // writer's gRPC search. Every one consumes a response; all guarded.
         assert_eq!(
             total, 5,
-            "expected the stats, events and metrics harnesses plus the rollup \
-             harness's cached/uncached pair; found {total} — a new search was \
-             added, and it must decide what it does with a partial response"
+            "expected the stats, events, metrics and trace harnesses plus the rollup \
+             writer's search; found {total} — a new search was added, and it must \
+             decide what it does with a partial response"
         );
     }
 

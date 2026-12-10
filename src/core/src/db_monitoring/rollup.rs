@@ -51,7 +51,6 @@ use config::{
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::input::{RangeLimit, SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -263,7 +262,7 @@ struct RecentIngestedTraceStream {
 // **No builder here spells a `_timestamp` bound**, and none elsewhere in DBM
 // does either (`build_stats_sql` in the api-management read layer included).
 // The window travels in the request payload: every string here is executed
-// through [`run_dbm_search`], which puts `(start_time, end_time)` on
+// through `run_rollup_search` or a read-API harness, which puts `(start_time, end_time)` on
 // `config::meta::search::Query`, and the planner pushes that down as a physical
 // `_timestamp >= start AND _timestamp < end` FilterExec attached to EACH scan
 // (`search/src/datafusion/datasource/helpers.rs`) — per table alias, so even
@@ -1109,54 +1108,6 @@ pub fn dbm_search_request(
         agent_options: None,
         raw_streams: None,
     }
-}
-
-/// Runs one DBM read-API query on this querier; the live tail runs the rollup's bounded
-/// two-stage SQL over the un-rolled-up span tail (design D4).
-pub async fn run_dbm_search(
-    org_id: &str,
-    user_id: Option<&str>,
-    sql: String,
-    start_time: i64,
-    end_time: i64,
-    use_cache: bool,
-) -> Result<Vec<Value>, anyhow::Error> {
-    // `user_id` does NOT authorize the read — the search layer performs no
-    // permission check; that is the handler's job. It carries the role-derived
-    // query-range limit and the attribution every search task, cancellation and
-    // audit record is keyed on. `None` is for the two callers with no user to
-    // name: the uncached live tail, and the shared/cached delta, whose one
-    // computation answers every viewer of that window.
-
-    let req = dbm_search_request(
-        sql,
-        start_time,
-        end_time,
-        SEARCH_SIZE as i64,
-        300,
-        use_cache,
-    );
-
-    let trace_id = config::ider::generate();
-    let resp = if use_cache {
-        search_service::streaming::collect::search(
-            SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
-                .with_user_id(user_id)
-                .with_range_limit(RangeLimit::Skip),
-        )
-        .await?
-    } else {
-        crate::search::search(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            user_id.map(str::to_string),
-            &req,
-        )
-        .await?
-    };
-    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
-    super::hits_or_partial_error(resp, "db_monitoring rollup")
 }
 
 /// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.
