@@ -32,15 +32,13 @@ use config::{
     cluster::LOCAL_NODE,
     meta::{
         search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response,
-            SearchPartitionRequest, StreamResponses,
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
         },
         self_reporting::usage::{RequestStats, UsageType},
     },
     utils::time::now_micros,
 };
 use tokio::sync::mpsc;
-use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
 use self::{
@@ -60,7 +58,7 @@ use crate::{
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
-        self, PartitionCache,
+        self, PartitionPlan,
         by_time::{RowsPartition, RowsSource},
     },
 };
@@ -120,53 +118,31 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
 
-        // The partitions only depend on the SQL; the VRL runs on each partition's rows.
-        let partition_req = SearchPartitionRequest {
-            query_fn: None,
-            streaming_output: true,
-            ..(&req).into()
-        };
-        let cache = if req.use_cache {
-            PartitionCache::AggsAndRows(&req)
-        } else {
-            PartitionCache::Off
-        };
-        let (partition_resp, rows_plan) = partition::plan_partitions(
-            trace_id,
-            &input.org_id,
-            input.user_id.as_deref(),
-            input.stream_type,
-            &partition_req,
-            cache,
-        )
-        .instrument(tracing::info_span!(
-            "src::service::search::stream_execution::get_partitions"
-        ))
-        .await?;
+        let plan = partition::plan_partitions(input).await?;
 
-        self.streaming_id = partition_resp
-            .streaming_id
-            .filter(|_| partition_resp.streaming_aggs);
+        let uncached = |range| RowsPartition {
+            range,
+            source: RowsSource::Uncached,
+        };
+        let partitions = match plan {
+            PartitionPlan::Whole => vec![uncached([req.query.start_time, req.query.end_time])],
+            PartitionPlan::ByTime { parts, rows_cache } => {
+                self.rows_cache = rows_cache;
+                parts
+            }
+            PartitionPlan::Aggregate {
+                streaming_id,
+                partitions,
+            } => {
+                self.streaming_id = Some(streaming_id);
+                partitions.into_iter().map(uncached).collect()
+            }
+        };
         let streaming_aggs = self.streaming_id.is_some();
         if streaming_aggs {
             req.query.streaming_output = true;
             req.query.streaming_id = self.streaming_id.clone();
         }
-
-        let partitions = match rows_plan {
-            Some(plan) => {
-                self.rows_cache = Some(plan.key);
-                plan.parts
-            }
-            None => partition_resp
-                .partitions
-                .into_iter()
-                .map(|range| RowsPartition {
-                    range,
-                    source: RowsSource::Uncached,
-                })
-                .collect(),
-        };
         log::info!(
             "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
