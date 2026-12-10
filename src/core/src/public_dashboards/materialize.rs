@@ -138,6 +138,14 @@ pub enum Class {
     Denied,
     Structural,
     Transient,
+    /// The authorizer did not answer; the whole build fails rather than serving fresh panels.
+    Unavailable,
+}
+
+impl Class {
+    fn failed(self) -> bool {
+        matches!(self, Self::Transient | Self::Unavailable)
+    }
 }
 
 /// One panel's result, its provenance and how it ended.
@@ -399,8 +407,9 @@ pub fn assemble(
         .panels
         .iter()
         .any(|p| matches!(p.class, Class::Fresh | Class::Partial | Class::Truncated));
-    let transient = run.panels.iter().any(|p| p.class == Class::Transient);
-    if transient && !ran {
+    let transient = run.panels.iter().any(|p| p.class.failed());
+    let outage = run.panels.iter().any(|p| p.class == Class::Unavailable);
+    if outage || (transient && !ran) {
         return whole_failure(
             &live, window, &run, prior, retainable, now, eff_secs, jitter,
         );
@@ -443,7 +452,7 @@ pub fn assemble(
             }
             Class::Truncated => p.manifest.outcome = PanelOutcome::Truncated,
             Class::Fresh => p.manifest.outcome = PanelOutcome::Fresh,
-            Class::Transient => {
+            Class::Transient | Class::Unavailable => {
                 header.incomplete_count += 1;
                 let old = prior_panels.and_then(|b| b.get(&p.id));
                 let old_manifest = prior.and_then(|pr| pr.stored.manifest.panels.get(&p.id));
@@ -791,10 +800,7 @@ fn whole_failure(
     }
     let body = prior.and_then(|p| p.body.clone()).map(|mut body| {
         for (id, old) in &mut body.panels {
-            let failed = run
-                .panels
-                .iter()
-                .find(|p| p.id == *id && p.class == Class::Transient);
+            let failed = run.panels.iter().find(|p| p.id == *id && p.class.failed());
             let kept = failed.and_then(|p| {
                 retain(
                     Some(&*old),
@@ -822,7 +828,7 @@ fn whole_failure(
         Some(b) => summarize(&mut header, &b.panels),
         None => header.built_at = None,
     }
-    let failed = run.panels.iter().filter(|p| p.class == Class::Transient);
+    let failed = run.panels.iter().filter(|p| p.class.failed());
     header.incomplete_count = u16::try_from(failed.count()).unwrap_or(u16::MAX);
     fail(&mut header, live, now, eff_secs, jitter, first_error(run));
     header.published_by = live.published_by.clone();
@@ -839,7 +845,7 @@ fn first_error(run: &Run) -> Option<String> {
     let of = |transient: bool| {
         run.panels
             .iter()
-            .filter(|p| (p.class == Class::Transient) == transient)
+            .filter(|p| p.class.failed() == transient)
             .find_map(|p| p.error.clone())
     };
     of(true).or_else(|| of(false))
@@ -918,7 +924,7 @@ async fn retainable(
     let Some(prior) = prior else {
         return out;
     };
-    for p in run.panels.iter().filter(|p| p.class == Class::Transient) {
+    for p in run.panels.iter().filter(|p| p.class.failed()) {
         let Some(m) = prior.stored.manifest.panels.get(&p.id) else {
             continue;
         };
@@ -1589,7 +1595,7 @@ pub(super) mod tests {
             Class::Structural => {
                 PanelRun::not_available(&id, class, NotAvailableReason::Unsupported, manifest, None)
             }
-            Class::Transient => PanelRun::not_available(
+            Class::Transient | Class::Unavailable => PanelRun::not_available(
                 &id,
                 class,
                 NotAvailableReason::BuildError,
@@ -2911,6 +2917,32 @@ pub(super) mod tests {
                 reason: NotAvailableReason::TooManyPanels
             }
         );
+    }
+
+    #[test]
+    fn an_authorizer_outage_on_one_panel_fails_the_whole_build_not_partial() {
+        let panel = |id: &str, class| {
+            let manifest = ManifestPanel {
+                intent: "i".into(),
+                ..Default::default()
+            };
+            PanelRun::not_available(id, class, NotAvailableReason::BuildError, manifest, None)
+        };
+        let live = || Live {
+            dashboard_updated_at: 1,
+            link_rev: 1,
+            settings_rev: 0,
+            published_by: String::new(),
+        };
+        let kind = |failed| {
+            let run = Run {
+                panels: vec![panel("p1", Class::Fresh), panel("p2", failed)],
+                ..Default::default()
+            };
+            assemble(live(), (0, 1), run, None, &BTreeSet::new(), 5, 0, 300, 0.0).kind
+        };
+        assert_eq!(kind(Class::Unavailable), BuildKind::Failed);
+        assert_eq!(kind(Class::Transient), BuildKind::Partial);
     }
 
     #[tokio::test]

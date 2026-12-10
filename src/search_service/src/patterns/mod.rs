@@ -78,7 +78,7 @@ pub async fn extract(
         Some(user_id),
         &mut req,
     )
-    .await;
+    .await?;
 
     let requested = (req.query.start_time, req.query.end_time);
     let max_query_range =

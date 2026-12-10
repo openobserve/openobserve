@@ -47,9 +47,7 @@ use openobserve_core::{
 use svix_ksuid::Ksuid;
 #[cfg(feature = "enterprise")]
 use {
-    openobserve_core::auth::{
-        check_permissions, try_check_folder_write_permissions, try_check_permissions,
-    },
+    openobserve_core::auth::{try_check_folder_write_permissions, try_check_permissions},
     openobserve_core::authz::unavailable::{
         AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
     },
@@ -2983,7 +2981,8 @@ async fn readable_parent_snapshot(
     org_id: &str,
     user_id: &str,
     parents: Vec<(String, String, String)>,
-) -> (Vec<serde_json::Value>, usize) {
+) -> Result<(Vec<serde_json::Value>, usize), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     #[cfg(not(feature = "enterprise"))]
     let _ = (org_id, user_id);
     let mut references = Vec::new();
@@ -2994,15 +2993,12 @@ async fn readable_parent_snapshot(
     #[cfg(feature = "enterprise")]
     let hidden_siem = {
         let ids: Vec<&str> = parents.iter().map(|(id, ..)| id.as_str()).collect();
-        // The 409 already refuses the request, so an outage only counts every parent as hidden.
-        security::hidden_siem_among(org_id, user_id, &ids)
-            .await
-            .unwrap_or_else(|_| ids.iter().map(|id| id.to_string()).collect())
+        security::hidden_siem_among(org_id, user_id, &ids).await?
     };
     for (alert_id, name, folder_id) in parents {
         #[cfg(feature = "enterprise")]
         if hidden_siem.contains(&alert_id)
-            || !check_permissions(
+            || !try_check_permissions(
                 &alert_id,
                 org_id,
                 user_id,
@@ -3013,7 +3009,7 @@ async fn readable_parent_snapshot(
                 true,
                 false,
             )
-            .await
+            .await?
         {
             hidden += 1;
             continue;
@@ -3024,7 +3020,7 @@ async fn readable_parent_snapshot(
             "folder_id": folder_id,
         }));
     }
-    (references, hidden)
+    Ok((references, hidden))
 }
 
 async fn reference_conflict_response(
@@ -3033,7 +3029,15 @@ async fn reference_conflict_response(
     parents: Vec<(String, String, String)>,
 ) -> Response {
     let (references, hidden_reference_count) =
-        readable_parent_snapshot(org_id, user_id, parents).await;
+        match readable_parent_snapshot(org_id, user_id, parents).await {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
     (
         StatusCode::CONFLICT,
         Json(serde_json::json!({
@@ -3131,7 +3135,7 @@ pub async fn delete_alert_bulk(
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
                 Err(AlertError::AlertReferencedByComposites { parents }) => {
-                    let (references, hidden_reference_count) = readable_parent_snapshot(
+                    let snapshot = readable_parent_snapshot(
                         &org_id,
                         &_user_id,
                         parents
@@ -3140,6 +3144,15 @@ pub async fn delete_alert_bulk(
                             .collect(),
                     )
                     .await;
+                    let (references, hidden_reference_count) = match snapshot {
+                        Ok(snapshot) => snapshot,
+                        Err(err) => {
+                            return openobserve_core::authz::unavailable::unavailable_response(
+                                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                                err,
+                            );
+                        }
+                    };
                     conflicts.push(serde_json::json!({
                         "alert_id": id,
                         "code": "child_referenced",
@@ -3169,7 +3182,7 @@ pub async fn delete_alert_bulk(
                         parents,
                     ),
                 ) => {
-                    let (references, hidden_reference_count) = readable_parent_snapshot(
+                    let snapshot = readable_parent_snapshot(
                         &org_id,
                         &_user_id,
                         parents
@@ -3178,6 +3191,15 @@ pub async fn delete_alert_bulk(
                             .collect(),
                     )
                     .await;
+                    let (references, hidden_reference_count) = match snapshot {
+                        Ok(snapshot) => snapshot,
+                        Err(err) => {
+                            return openobserve_core::authz::unavailable::unavailable_response(
+                                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                                err,
+                            );
+                        }
+                    };
                     conflicts.push(serde_json::json!({
                         "alert_id": id,
                         "code": "child_referenced",

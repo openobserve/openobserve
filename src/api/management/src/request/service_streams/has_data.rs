@@ -173,7 +173,8 @@ impl LiveProbe<'_> {
             sql,
             Some(self.user_id),
         )
-        .await;
+        .await
+        .ok()?;
         let req = SearchRequest {
             query: SearchQuery {
                 sql: sql.to_string(),

@@ -121,7 +121,7 @@ pub struct LiveSpec {
     pub run_id: Option<String>,
     /// The org setting `ai_rca_thread_tool_output`, read once at connect.
     pub show_tool_io: bool,
-    /// `can_run_incident_rca` for the user, evaluated once at connect.
+    /// `try_can_run_incident_rca` for the user, evaluated once at connect.
     pub can_steer: bool,
 }
 
