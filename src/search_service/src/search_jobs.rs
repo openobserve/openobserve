@@ -119,18 +119,15 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
 async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
-    req.raw_streams = Some(job_raw_streams(job, &req).await);
+    let raw_streams = job_raw_streams(job, &req).await;
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
-    Ok(grpc_search(
-        &job.trace_id,
-        &job.org_id,
-        StreamType::from(job.stream_type.as_str()),
-        Some(job.user_id.clone()),
-        &req,
-    )
-    .await?)
+    let stream_type = StreamType::from(job.stream_type.as_str());
+    let input = SearchInput::internal(&job.trace_id, &job.org_id, stream_type, req)
+        .with_user_id(Some(&job.user_id))
+        .with_raw_streams(raw_streams);
+    Ok(grpc_search(input).await?)
 }
 
 /// Marks the job done, writing the result first when an older querier returned it inline.

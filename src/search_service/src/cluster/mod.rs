@@ -25,7 +25,6 @@ use config::{
         search,
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
-        stream::StreamType,
     },
     utils::time::now_micros,
 };
@@ -41,6 +40,7 @@ use usage_reporting::report_request_usage_stats;
 use crate::{
     LeaderInfo, SEARCH_SERVER,
     datafusion::physical_plan::streaming_aggs_exec,
+    input::SearchInput,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
     sql::Sql,
@@ -88,14 +88,14 @@ pub(crate) struct StreamingAggs<'a> {
 
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
+    input: &SearchInput,
     trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
     in_req: &search::Request,
     streaming: Option<StreamingAggs<'_>>,
     usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
+    let (org_id, stream_type) = (input.org_id.as_str(), input.stream_type);
+    let user_id = input.user_id.clone();
     let start = std::time::Instant::now();
     let started_at = now_micros();
 
@@ -150,7 +150,7 @@ pub(crate) async fn search(
     request.set_use_cache(in_req.use_cache);
     request.set_use_index(in_req.use_index);
     request.set_analyze_profile(in_req.query.analyze_profile);
-    let raw_streams = match &in_req.raw_streams {
+    let raw_streams = match &input.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => {
             crate::raw_streams::resolve_and_audit(

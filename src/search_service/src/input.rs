@@ -13,7 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{dashboards::usage_report::DashboardInfo, search::Request, stream::StreamType};
+use config::meta::{
+    dashboards::usage_report::DashboardInfo,
+    search::{RawStreams, Request},
+    stream::StreamType,
+};
 
 /// One search: who runs it, its request, and how the engine runs it.
 pub struct SearchInput {
@@ -31,6 +35,8 @@ pub struct SearchInput {
     pub(crate) usage: Usage,
     /// Set by the engine entry the search goes through.
     pub(crate) mode: SearchMode,
+    /// The streams it may read unredacted; resolved once where the user request arrives.
+    pub(crate) raw_streams: Option<RawStreams>,
 }
 
 impl SearchInput {
@@ -53,6 +59,7 @@ impl SearchInput {
             fallback_order_by_col: None,
             usage: Usage::Always,
             mode: SearchMode::Partitions,
+            raw_streams: None,
         }
     }
 
@@ -84,6 +91,12 @@ impl SearchInput {
 
     pub fn with_dashboard_info(mut self, dashboard_info: Option<DashboardInfo>) -> Self {
         self.dashboard_info = dashboard_info;
+        self
+    }
+
+    /// Skips resolving the raw streams, for a caller that already did or must redact all.
+    pub fn with_raw_streams(mut self, raw_streams: RawStreams) -> Self {
+        self.raw_streams = Some(raw_streams);
         self
     }
 

@@ -178,12 +178,12 @@ impl LiveProbe<'_> {
             Some(self.user_id),
         )
         .await;
-        let mut req = SearchRequest::new(sql, start_time, end_time)
+        let req = SearchRequest::new(sql, start_time, end_time)
             .size(size as i64)
             .timeout(BUDGET.as_secs().max(1) as i64);
-        req.raw_streams = Some(raw_streams);
         let input = SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
-            .with_user_id(Some(self.user_id));
+            .with_user_id(Some(self.user_id))
+            .with_raw_streams(raw_streams);
         let res = search_service::search(input).await.ok()?;
         Some((res.hits, res.is_partial))
     }

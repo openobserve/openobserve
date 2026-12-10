@@ -69,12 +69,12 @@ pub async fn get_usage_as(
     };
 
     let trace_id = ider::ksuid();
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
     let resp = if LOCAL_NODE.is_querier() {
-        let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
         SearchService::search(input).await?
     } else {
         // Off a querier this is a background job, so a Background querier leads it.
-        grpc_search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+        grpc_search(input)
             .await
             .and_then(|output| output.into_response())?
     };

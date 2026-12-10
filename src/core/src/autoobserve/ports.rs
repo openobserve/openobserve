@@ -618,7 +618,7 @@ async fn search_streamed(
         mode: AgentSearchMode::Partition,
         ..Default::default()
     });
-    let resp = grpc_search(trace_id, org, stream_type, None, &req)
+    let resp = grpc_search(SearchInput::internal(trace_id, org, stream_type, req))
         .await?
         .into_response()?;
     if resp.is_partial {

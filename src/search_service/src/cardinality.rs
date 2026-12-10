@@ -17,13 +17,14 @@ use std::sync::LazyLock as Lazy;
 
 use config::{
     RwHashMap,
+    ider::generate_trace_id,
     meta::{search::Request, stream::StreamType},
     utils::time::now_micros,
 };
 use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 
-use crate as searchService;
+use crate::{self as searchService, input::SearchInput};
 
 /// This module is used to check the cardinality for one or multiple fields in a stream.
 ///
@@ -289,14 +290,12 @@ async fn get_cardinality(
     );
 
     let req = Request::new(sql, query_time - CACHE_EXPIRATION_MICROS, query_time);
+    let input = SearchInput::internal(generate_trace_id(), org_id, stream_type, req);
 
-    let trace_id = config::ider::generate_trace_id();
     let resp = searchService::cluster::search(
-        &trace_id,
-        org_id,
-        stream_type,
-        None,
-        &req,
+        &input,
+        &input.trace_id,
+        &input.req,
         None,
         searchService::cluster::UsageReport::ByType,
     )

@@ -68,7 +68,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         PartitionMode::AggCache(fields) => Some(fields),
     };
 
-    let raw_streams = match &req.raw_streams {
+    let raw_streams = match &input.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => {
             crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await

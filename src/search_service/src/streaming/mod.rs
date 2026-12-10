@@ -299,16 +299,7 @@ impl<'a> PartitionedSearch<'a> {
             .streaming_id
             .as_deref()
             .map(|id| StreamingAggs { id, slice_only });
-        let mut res = cluster::search(
-            trace_id,
-            &input.org_id,
-            input.stream_type,
-            input.user_id.clone(),
-            req,
-            streaming,
-            self.usage_report(),
-        )
-        .await?;
+        let mut res = cluster::search(input, trace_id, req, streaming, self.usage_report()).await?;
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());

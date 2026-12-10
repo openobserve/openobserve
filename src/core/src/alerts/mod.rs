@@ -39,7 +39,10 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
-    search::grpc_search::{grpc_search, grpc_search_multi},
+    search::{
+        grpc_search::{grpc_search, grpc_search_multi},
+        input::SearchInput,
+    },
     service::setup_tracing_with_trace_id,
 };
 
@@ -589,7 +592,7 @@ impl QueryConditionExt for QueryCondition {
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
             // SearchService::search(&trace_id, org_id, stream_type, None, &req).await
-            grpc_search(&trace_id, org_id, stream_type, None, &req)
+            grpc_search(SearchInput::internal(&trace_id, org_id, stream_type, req))
                 .instrument(eval_span)
                 .await
                 .and_then(|output| output.into_response())
@@ -882,7 +885,7 @@ async fn run_alert_count_query(
         search_event_context,
         ..Request::new(sql, start_time, end_time).size(1)
     };
-    let resp = grpc_search(trace_id, org_id, stream_type, None, &req)
+    let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
     alert_count(resp)

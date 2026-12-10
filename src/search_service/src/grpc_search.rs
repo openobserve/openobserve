@@ -31,6 +31,8 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
+use crate::input::SearchInput;
+
 /// What a querier hands back.
 #[derive(Debug)]
 pub enum GrpcOutput {
@@ -55,23 +57,18 @@ impl GrpcOutput {
 /// Runs the search on the querier its org and SQL hash to, so the leader holding the aggregation
 /// cache stays the same across runs. A job or `AgentSearchMode::Partition` runs by partitions.
 #[tracing::instrument(name = "service:search:grpc_search", skip_all)]
-pub async fn grpc_search(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-) -> Result<GrpcOutput, Error> {
-    let nodes = online_queriers(trace_id).await?;
+pub async fn grpc_search(input: SearchInput) -> Result<GrpcOutput, Error> {
+    let in_req = &input.req;
+    let nodes = online_queriers(&input.trace_id).await?;
     // the aggregation cache is per org, so the org spreads shared SQL across queriers
-    let key = format!("{org_id}/{}", in_req.query.sql);
+    let key = format!("{}/{}", input.org_id, in_req.query.sql);
     let hashed =
         cluster::get_node_from_consistent_hash(&key, &Role::Querier, Some(RoleGroup::Background))
             .await;
     let node = hashed_node(&nodes, hashed.as_deref());
 
     let is_job = in_req.search_type == Some(SearchEventType::SearchJob);
-    let mut request = search_request(trace_id, org_id, stream_type, user_id, in_req)?;
+    let mut request = search_request(&input)?;
     request.use_partition = !is_job && is_partitioned(in_req);
     // `timeout` bounds each partition of a job; the whole job only ends with its retention
     let timeout = if is_job {
@@ -199,20 +196,14 @@ fn grpc_output(response: proto::cluster_rpc::SearchResponse) -> Result<GrpcOutpu
     }
 }
 
-fn search_request(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-) -> Result<proto::cluster_rpc::SearchRequest, Error> {
+fn search_request(input: &SearchInput) -> Result<proto::cluster_rpc::SearchRequest, Error> {
     Ok(proto::cluster_rpc::SearchRequest {
-        trace_id: trace_id.to_string(),
-        org_id: org_id.to_string(),
-        stream_type: stream_type.as_str().to_string(),
-        user_id,
-        request: json::to_vec(in_req)?,
-        raw_streams: raw_streams_of(in_req.raw_streams.as_ref()),
+        trace_id: input.trace_id.clone(),
+        org_id: input.org_id.clone(),
+        stream_type: input.stream_type.as_str().to_string(),
+        user_id: input.user_id.clone(),
+        request: json::to_vec(&input.req)?,
+        raw_streams: raw_streams_of(input.raw_streams.as_ref()),
         use_partition: false,
     })
 }

@@ -256,14 +256,11 @@ impl PanelSearch for SearchEngine {
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String> {
         // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
-        let req = search::Request {
-            raw_streams: Some(search::RawStreams::default()),
-            ..req.clone()
-        };
         search_service::search(
-            SearchInput::new(trace_id, org, stream_type, req)
+            SearchInput::new(trace_id, org, stream_type, req.clone())
                 .with_user_id(Some(user))
-                .with_dashboard_info(info),
+                .with_dashboard_info(info)
+                .with_raw_streams(search::RawStreams::default()),
         )
         .await
         .map_err(|e| e.to_string())

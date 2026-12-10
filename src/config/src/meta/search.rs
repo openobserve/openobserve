@@ -94,9 +94,6 @@ pub struct Request {
     pub local_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub agent_options: Option<AgentOptions>,
-    /// Resolved once where the user request arrives; never read from a request body.
-    #[serde(skip)]
-    pub raw_streams: Option<RawStreams>,
 }
 
 impl Default for Request {
@@ -114,7 +111,6 @@ impl Default for Request {
             clear_cache: false,
             local_mode: None,
             agent_options: None,
-            raw_streams: None,
         }
     }
 }
@@ -783,7 +779,6 @@ impl SearchHistoryRequest {
             clear_cache: false,
             local_mode: None,
             agent_options: None,
-            raw_streams: None,
         };
         Ok(search_req)
     }
@@ -1414,7 +1409,6 @@ impl MultiStreamRequest {
                 clear_cache: false,
                 local_mode: None,
                 agent_options: None,
-                raw_streams: None,
             });
         }
         res
@@ -2090,19 +2084,6 @@ mod tests {
         assert_eq!(a.took, 2000);
         assert_eq!(a.took_detail.total, 2000);
         assert_eq!(a.took_detail.wait_in_queue, 30);
-    }
-
-    #[test]
-    fn a_request_body_cannot_ask_for_raw_values() {
-        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1},"raw_streams":["logs/t"]}"#;
-        let req: Request = json::from_str(body).unwrap();
-        assert!(req.raw_streams.is_none());
-
-        let resolved = Request {
-            raw_streams: Some(RawStreams::from(vec!["logs/t".to_string()])),
-            ..Default::default()
-        };
-        assert!(!json::to_string(&resolved).unwrap().contains("raw_streams"));
     }
 
     #[test]

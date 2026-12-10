@@ -53,7 +53,7 @@ use super::{
     },
     query::{SLICE_ALIAS, SliQueryPlan, VALUE_ALIAS, group_key, plan},
 };
-use crate::search::grpc_search::grpc_search;
+use crate::search::{grpc_search::grpc_search, input::SearchInput};
 
 /// What one pass did, for logging and for the `triggers` usage record.
 #[derive(Debug, Clone, PartialEq)]
@@ -811,7 +811,7 @@ async fn search(
         .size(100_000)
         .timeout(300);
     let trace_id = config::ider::generate_trace_id();
-    let resp = grpc_search(&trace_id, org, stream_type, None, &req)
+    let resp = grpc_search(SearchInput::internal(&trace_id, org, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
     // A partial response would silently under-count, which reads as a dip in

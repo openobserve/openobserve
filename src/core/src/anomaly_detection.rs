@@ -45,7 +45,7 @@ use infra::{
 };
 use sea_orm::{IntoActiveModel, Set};
 #[cfg(feature = "enterprise")]
-use search_service::grpc_search::grpc_search;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3440,7 +3440,7 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let resp = grpc_search(&trace_id, org_id, stream_type, None, &req)
+    let resp = grpc_search(SearchInput::internal(&trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())
         .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
@@ -3491,7 +3491,8 @@ fn anomaly_search_request(query_sql: &str, start_time: i64, end_time: i64, size:
         ..Request::new(query_sql, start_time, end_time)
             .size(size)
             .timeout(timeout)
-            // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
+            // Untagged, this multi-day training scan routes to the interactive nodes serving the
+            // UI.
             .search_type(SearchEventType::DerivedStream)
     }
 }

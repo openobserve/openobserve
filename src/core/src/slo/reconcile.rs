@@ -40,7 +40,7 @@ use config::{
 use infra::{db::get_orm_client_rw, table::slo as slo_table};
 use sea_orm::ConnectionTrait;
 
-use crate::search::grpc_search::grpc_search;
+use crate::search::{grpc_search::grpc_search, input::SearchInput};
 
 /// What a measured slice meets; a time-slice or alert `0 / 0` row nobody corrected is a tombstone.
 pub const MEASURED_SQL: &str = "(total > 0 OR corrected_by <> '')";
@@ -224,7 +224,7 @@ async fn search_slices_page(
         .size(size)
         .timeout(300);
     let trace_id = config::ider::generate_trace_id();
-    let resp = grpc_search(&trace_id, org, StreamType::Logs, None, &req)
+    let resp = grpc_search(SearchInput::internal(&trace_id, org, StreamType::Logs, req))
         .await
         .and_then(|output| output.into_response())?;
     if resp.is_partial {
