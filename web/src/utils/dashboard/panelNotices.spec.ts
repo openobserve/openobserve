@@ -55,3 +55,21 @@ describe("buildPanelNotices on a box plot from raw values", () => {
     );
   });
 });
+
+describe("buildPanelNotices on a host map with unmapped text", () => {
+  it("titles its own notice and counts the cells", () => {
+    const notices = buildPanelNotices({ hostmapNotice: { unmappedText: 2 } }, gt);
+    expect(notices.map((notice) => notice.id)).toEqual(["unmapped-text"]);
+    const [notice] = notices;
+    expect(String(notice.title)).toBe("Unmapped text values");
+    expect(String(notice.chipLabel)).toBe("2 unmapped values");
+    expect(String(notice.body)).toBe(
+      "Value field must be numeric or mapped: 2 cells have text with no value mapping.",
+    );
+  });
+
+  it("shows nothing when every text value is mapped", () => {
+    expect(buildPanelNotices({ hostmapNotice: { unmappedText: 0 } }, gt)).toEqual([]);
+    expect(buildPanelNotices({ hostmapNotice: null }, gt)).toEqual([]);
+  });
+});

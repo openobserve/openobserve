@@ -622,6 +622,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @funnel-notice-update="handleFunnelNoticeUpdate"
         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
         @boxplot-notice-update="handleBoxplotNoticeUpdate"
+        @hostmap-notice-update="handleHostmapNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -1099,6 +1100,7 @@ export default defineComponent({
       funnelNotice,
       flameGraphNotice,
       boxplotNotice,
+      hostmapNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1110,6 +1112,7 @@ export default defineComponent({
       handleFunnelNoticeUpdate,
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
+      handleHostmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1208,6 +1211,7 @@ export default defineComponent({
         !!flameGraphNotice.value?.ignoredQueries ||
         (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
         (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
+        !!hostmapNotice.value?.unmappedText ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1802,6 +1806,7 @@ export default defineComponent({
       handleFunnelNoticeUpdate,
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
+      handleHostmapNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

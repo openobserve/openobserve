@@ -32,9 +32,12 @@ import {
 import { normalizeThresholds, resolveStepValues, stepColorFor } from "./thresholds";
 import { STATE_TIMELINE_ROW_ZOOM_IDS } from "./convertStateTimelineData";
 import { BG_SWATCHES, TEXT_SWATCHES } from "@/composables/dashboard/useColumnFormatting";
+import { summarizePanelDiagnostics } from "./panelDiagnostics";
 
 /** Fallback for the server's max_dashboard_hostmap_cells. */
 export const HOSTMAP_MAX_CELLS = 5000;
+/** Samples per PromQL series: a cell keeps one reduced value, so the payload must not grow with the range. */
+export const HOSTMAP_MAX_POINTS = 30;
 export const HOSTMAP_MAX_GROUP_LEVELS = 2;
 export const HOSTMAP_REDUCTIONS = ["last", "avg", "min", "max"] as const;
 /** A numeric Value field starts as its max, the reading a hot cell needs; a count says nothing per entity. */
@@ -120,6 +123,11 @@ export interface HostmapFrame {
   path: string[];
   worst: number | null;
   depth: number;
+}
+
+/** What the panel header reports about a host map: how many cells hold text no mapping colours. */
+export interface HostmapNotice {
+  unmappedText: number;
 }
 
 export interface HostmapLayout {
@@ -337,17 +345,61 @@ export const middleTruncate = (text: string, max: number): string => {
   return `${text.slice(0, max - 1 - tail)}…${text.slice(text.length - tail)}`;
 };
 
-/** The text and font size that fit a width: a smaller font first, then a middle cut. */
+/** How many leading and trailing characters every sibling name shares. */
+export interface HostmapAffixes {
+  prefix: number;
+  suffix: number;
+}
+
+const NO_AFFIXES: HostmapAffixes = { prefix: 0, suffix: 0 };
+const NAME_SEPARATOR = /[^\p{L}\p{N}]/u;
+
+/** The start and end all sibling names share, cut back to whole tokens: ip-10-1-101-137.x and ip-10-1-102-209.x share ip-10-1- and .x. */
+export const sharedAffixes = (names: string[]): HostmapAffixes => {
+  const distinct = [...new Set(names)];
+  if (distinct.length < 2) return NO_AFFIXES;
+  const [first] = distinct;
+  const shortest = Math.min(...distinct.map((name) => name.length));
+  const fromEnd = (name: string, index: number) => name[name.length - 1 - index];
+  let prefix = 0;
+  while (prefix < shortest && distinct.every((name) => name[prefix] === first[prefix])) prefix++;
+  while (prefix > 0 && !NAME_SEPARATOR.test(first[prefix - 1])) prefix--;
+  let suffix = 0;
+  while (
+    suffix < shortest - prefix &&
+    distinct.every((name) => fromEnd(name, suffix) === fromEnd(first, suffix))
+  ) {
+    suffix++;
+  }
+  while (suffix > 0 && !NAME_SEPARATOR.test(fromEnd(first, suffix - 1))) suffix--;
+  return { prefix, suffix };
+};
+
+/** The text and font size that fit a width: a smaller font first, then only the part siblings differ in, then a middle cut. */
 export const fitHostmapLabel = (
   text: string,
   width: number,
   sizes: number[] = TITLE_FONT_SIZES,
+  affixes: HostmapAffixes = NO_AFFIXES,
 ): { text: string; fontSize: number } => {
-  for (const fontSize of sizes) {
-    if (text.length * fontSize * CHAR_WIDTH <= width) return { text, fontSize };
-  }
+  const fitting = (label: string) =>
+    sizes.find((fontSize) => label.length * fontSize * CHAR_WIDTH <= width);
+  const full = fitting(text);
+  if (full !== undefined) return { text, fontSize: full };
+  const core = text.slice(affixes.prefix, Math.max(affixes.prefix, text.length - affixes.suffix));
+  const trail = affixes.suffix ? "…" : "";
   const fontSize = sizes[sizes.length - 1];
-  return { text: middleTruncate(text, Math.floor(width / (fontSize * CHAR_WIDTH))), fontSize };
+  const max = Math.floor(width / (fontSize * CHAR_WIDTH));
+  const room = max - 1 - trail.length;
+  // A cut through the shared start or end would leave sibling labels identical.
+  if (core && core.length < text.length && room >= 2) {
+    const short = `${affixes.prefix ? "…" : ""}${core}${trail}`;
+    const shortSize = fitting(short);
+    if (shortSize !== undefined) return { text: short, fontSize: shortSize };
+    // Names tend to differ most at the end of what is left, like a node number.
+    return { text: `…${core.slice(core.length - room)}${trail}`, fontSize };
+  }
+  return { text: middleTruncate(text, max), fontSize };
 };
 
 /** Counts the cells that share a name inside one group, so a tooltip can say so. */
@@ -831,13 +883,15 @@ export const hostmapEntityColumn = (panelSchema: any): string | undefined => {
   return x ? hostmapFieldColumn(x) : undefined;
 };
 
-const capNotice = (shown: number, total: number) =>
-  total > shown
-    ? gt("dashboard.utils.hostmapCellCap", {
-        shown: addCommasToNumber(shown),
-        total: addCommasToNumber(total),
-      })
-    : "";
+/** The most cells a host map draws; SQL panels also request this many rows plus one to tell a cut. */
+export const hostmapCellCap = (zoConfig: any): number =>
+  Math.max(1, Number(zoConfig?.max_dashboard_hostmap_cells) || HOSTMAP_MAX_CELLS);
+
+const capNotice = (shown: number, total: number, sourceCapped: boolean) => {
+  const counts = { shown: addCommasToNumber(shown), total: addCommasToNumber(total) };
+  if (sourceCapped) return gt("dashboard.utils.hostmapCellCapAtLeast", counts);
+  return total > shown ? gt("dashboard.utils.hostmapCellCap", counts) : "";
+};
 
 /** Converts SQL rows or PromQL series into a host map: one coloured cell per entity, framed by group. */
 export const convertHostmapData = (
@@ -846,6 +900,7 @@ export const convertHostmapData = (
   store: any,
   metadata?: any,
   chartPanelRef?: any,
+  resultMetaData?: any,
 ) => {
   if (!Array.isArray(data) || !panelSchema) return { options: null };
   const config = panelSchema.config ?? {};
@@ -864,10 +919,7 @@ export const convertHostmapData = (
     HOSTMAP_MAX_GROUP_LEVELS,
     entities.reduce((most, entity) => Math.max(most, entity.groups.length), 0),
   );
-  const cap = Math.max(
-    1,
-    Number(store?.state?.zoConfig?.max_dashboard_hostmap_cells) || HOSTMAP_MAX_CELLS,
-  );
+  const cap = hostmapCellCap(store?.state?.zoConfig);
   const fullTree = buildHostmapTree(
     entities,
     levels,
@@ -876,6 +928,12 @@ export const convertHostmapData = (
   );
   const tree = entities.length > cap ? capHostmapTree(fullTree, cap) : fullTree;
   const cells = flattenHostmapTree(tree);
+  const leavesOf = (node: HostmapGroup): HostmapGroup[] =>
+    node.children.length ? node.children.flatMap(leavesOf) : [node];
+  const cellAffixes = leavesOf(tree).flatMap((leaf) => {
+    const affixes = sharedAffixes(leaf.cells.map((cell) => cell.name));
+    return leaf.cells.map(() => affixes);
+  });
 
   const shape: HostmapShape = config.hostmap_cell_shape === "hexagon" ? "hexagon" : "square";
   const cellLabel: HostmapCellLabel = ["name", "value"].includes(config.hostmap_cell_label)
@@ -897,7 +955,7 @@ export const convertHostmapData = (
   const noDataBorder = chartColor("--color-border-strong");
   const cellBorder = chartColor("--color-border-subtle");
 
-  // A text value with no mapping cannot be coloured; when every cell is one, the field is wrong.
+  // A text value with no mapping cannot be coloured; it has a value, so it is not counted as no data.
   const unmapped = (cell: HostmapEntity, fill: string | null) =>
     cell.value === null && cell.text !== undefined && fill === null;
   // A mapping's text colour reads on a custom background only; a swatch or text-coloured fill takes a contrast colour.
@@ -927,7 +985,8 @@ export const convertHostmapData = (
           : ownTextColor(mapping, fill) || getContrastColor(fill, heading, CONTRAST_THRESHOLD),
     };
   });
-  if (items.every((item) => item.unmappedText)) {
+  const unmappedCount = items.filter((item) => item.unmappedText).length;
+  if (unmappedCount === items.length) {
     throw new Error(gt("dashboard.utils.hostmapValueNotNumeric"));
   }
 
@@ -936,8 +995,9 @@ export const convertHostmapData = (
     showLegend && !entries.length && numbers.length
       ? scaleStops(colors.colorCfg, colors.min, colors.max)
       : null;
-  const hasNoData = items.some((item) => item.fill === null);
-  const legendRoom = showLegend && (entries.length || stops || hasNoData) ? LEGEND_ROOM : 0;
+  const hasNoData = items.some((item) => item.fill === null && !item.unmappedText);
+  const legendRoom =
+    showLegend && (entries.length || stops || hasNoData || unmappedCount) ? LEGEND_ROOM : 0;
 
   const panelWidth = chartPanelRef?.value?.offsetWidth ?? 0;
   const panelHeight = chartPanelRef?.value?.offsetHeight ?? 0;
@@ -976,8 +1036,10 @@ export const convertHostmapData = (
     const { dx, dy } = originOf(api);
     const cx = dx + box.x + box.size / 2;
     const cy = dy + box.y + (shape === "hexagon" ? (box.size * HEX_HEIGHT) / 2 : box.size / 2);
-    const style =
-      item.fill === null
+    // Unmapped text has a value, so it keeps a solid border and only no data is dashed.
+    const style = item.unmappedText
+      ? { fill: noDataFill, stroke: noDataBorder, lineWidth: 1 }
+      : item.fill === null
         ? { fill: noDataFill, stroke: noDataBorder, lineWidth: 1, lineDash: [2, 2] }
         : { fill: item.fill, stroke: cellBorder, lineWidth: 0.5 };
     const emphasis = { style: { stroke: heading, lineWidth: 2 } };
@@ -1000,6 +1062,7 @@ export const convertHostmapData = (
       cellLabel === "name" ? item.name : item.text,
       inner - 4,
       CELL_FONT_SIZES.filter((size) => size <= inner / 2),
+      cellLabel === "name" ? cellAffixes[params.dataIndex] : undefined,
     );
     return {
       type: "group",
@@ -1027,6 +1090,16 @@ export const convertHostmapData = (
     worst === null ? null : colors.styleOf(worst, undefined, "").fill;
   const groupName = (group: string) =>
     group === "" ? gt("dashboard.utils.hostmapNoGroup") : group;
+  const frameAffixes = new Map<string, HostmapAffixes>();
+  const collectAffixes = (node: HostmapGroup) => {
+    if (!node.children.length) return;
+    frameAffixes.set(
+      JSON.stringify(node.path),
+      sharedAffixes(node.children.map((child) => groupName(child.name))),
+    );
+    node.children.forEach(collectAffixes);
+  };
+  collectAffixes(tree);
   const renderFrame = (params: any, api: any) => {
     const frame = layoutFor(api.getWidth(), api.getHeight()).frames[params.dataIndex];
     if (!frame) return null;
@@ -1039,6 +1112,8 @@ export const convertHostmapData = (
     const title = fitHostmapLabel(
       groupName(frame.title),
       Math.max(0, fx + frame.width - FRAME_PAD - 2 - textLeft),
+      TITLE_FONT_SIZES,
+      frameAffixes.get(JSON.stringify(frame.path.slice(0, -1))),
     );
     return {
       type: "group",
@@ -1145,6 +1220,16 @@ export const convertHostmapData = (
     renderItem: () => null,
     itemStyle: { color },
   }));
+  if (showLegend && unmappedCount) {
+    legendSeries.push({
+      type: "custom",
+      coordinateSystem: "none",
+      name: gt("dashboard.utils.hostmapUnmappedText"),
+      data: [],
+      renderItem: () => null,
+      itemStyle: { color: noDataFill, borderColor: noDataBorder, borderWidth: 1 },
+    });
+  }
   if (showLegend && hasNoData) {
     legendSeries.push({
       type: "custom",
@@ -1294,11 +1379,17 @@ export const convertHostmapData = (
       : entities.length;
   const total = Math.max(seriesTotal, entities.length);
   const shown = cells.length;
-  const notice = capNotice(shown, total);
+  // The extra row the request asks for, or the server's own row limit, means more entities exist than arrived.
+  const sourceCapped =
+    !isPromQL &&
+    (data.some((rows: unknown) => Array.isArray(rows) && rows.length === cap + 1) ||
+      summarizePanelDiagnostics({ resultMetaData }).rowsCapped);
+  const notice = capNotice(shown, total, sourceCapped);
   return {
     options,
     extras: {
       panelId: panelSchema.id,
+      hostmapNotice: unmappedCount ? { unmappedText: unmappedCount } : null,
       // The renderer treats these dataZoom ids as row scrolling, never as a time range.
       ...(scrolled ? { rowScroll: true } : {}),
       ...(notice

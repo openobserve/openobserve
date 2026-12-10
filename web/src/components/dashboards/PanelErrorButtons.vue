@@ -263,6 +263,7 @@ import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
+import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
 import {
   buildPanelNotices,
   seriesTotalBoundOf,
@@ -330,6 +331,10 @@ export default defineComponent({
     },
     boxplotNotice: {
       type: Object as PropType<BoxplotNotice | null>,
+      default: null,
+    },
+    hostmapNotice: {
+      type: Object as PropType<HostmapNotice | null>,
       default: null,
     },
     serverPartial: {
@@ -419,6 +424,7 @@ export default defineComponent({
           funnelNotice: props.funnelNotice,
           flameGraphNotice: props.flameGraphNotice,
           boxplotNotice: props.boxplotNotice,
+          hostmapNotice: props.hostmapNotice,
           serverPartial: props.serverPartial,
           partialReasons: props.serverPartialReasons,
           interrupted: props.isPartialData && !props.isPanelLoading,

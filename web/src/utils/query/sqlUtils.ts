@@ -414,6 +414,41 @@ function reconstructCaseExpression(caseExpr: any, sqlParser: any): string {
   }
 }
 
+interface GroupByKey {
+  type?: string;
+  value?: unknown;
+  column?: string | { expr?: { value?: unknown } };
+}
+
+interface SelectedField {
+  column: string;
+  alias: string;
+  aggregationFunction: string | null;
+}
+
+/** The SELECT names of a parsed query's GROUP BY keys, in GROUP BY order; keys no SELECT column carries are dropped. */
+export function extractGroupByAliases(
+  parsedAst: { groupby?: GroupByKey[] | { columns?: GroupByKey[] | null } | null } | null,
+  fields: SelectedField[],
+): string[] {
+  const groupBy = parsedAst?.groupby;
+  const keys = (Array.isArray(groupBy) ? groupBy : groupBy?.columns) ?? [];
+  const aliases: string[] = [];
+  keys.forEach((key) => {
+    let field: SelectedField | undefined;
+    if (key?.type === "number" && typeof key.value === "number") {
+      field = fields[key.value - 1];
+    } else if (key?.type === "column_ref") {
+      const name = typeof key.column === "string" ? key.column : key.column?.expr?.value;
+      field =
+        fields.find((it) => it.alias === name) ??
+        fields.find((it) => it.column === name && it.aggregationFunction === null);
+    }
+    if (field?.alias && !aliases.includes(field.alias)) aliases.push(field.alias);
+  });
+  return aliases;
+}
+
 // Function to extract field names, aliases, aggregation functions, and stream aliases
 export function extractFields(parsedAst: any, timeField: string, sqlParser?: any) {
   let fields = parsedAst.columns.map((column: any) => {

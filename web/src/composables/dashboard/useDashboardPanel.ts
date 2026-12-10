@@ -18,7 +18,12 @@ import type { TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
 import useNotifications from "../useNotifications";
 import { b64EncodeUnicode, isStreamingEnabled } from "@/utils/zincutils";
-import { extractFields, getStreamNameFromQuery } from "@/utils/query/sqlUtils";
+import {
+  extractFields,
+  extractGroupByAliases,
+  getStreamNameFromQuery,
+} from "@/utils/query/sqlUtils";
+import { HOSTMAP_MAX_GROUP_LEVELS } from "@/utils/dashboard/convertHostmapData";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { validatePanel } from "@/utils/dashboard/panelValidation";
 import { CUSTOM_QUERY_CHART_TYPES } from "@/utils/dashboard/constants";
@@ -790,6 +795,31 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     }
   };
 
+  // A custom host map query names its entity and groups only in GROUP BY, and without them the map has no cells.
+  const fillHostmapGroupingFromQuery = (
+    queryFields: Parameters<typeof extractGroupByAliases>[1],
+  ) => {
+    const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+    if (
+      dashboardPanelData.data.type !== "hostmap" ||
+      !query?.customQuery ||
+      query.fields?.x?.length
+    ) {
+      return;
+    }
+    const valueAliases = new Set(
+      (query.fields?.y ?? []).map((it: { alias?: string }) => it?.alias),
+    );
+    const [entity, ...groups] = extractGroupByAliases(
+      dashboardPanelData.meta.parsedQuery,
+      queryFields,
+    ).filter((name) => !valueAliases.has(name));
+    if (!entity) return;
+    addXAxisItem({ name: entity });
+    if (query.fields.breakdown?.length) return;
+    groups.slice(0, HOSTMAP_MAX_GROUP_LEVELS).forEach((name) => addBreakDownAxisItem({ name }));
+  };
+
   // this updates the fields when you switch from the auto to custom
   const updateXYFieldsOnCustomQueryChange = (oldCustomQueryFields: any) => {
     // Create a copy of the old custom query fields array
@@ -1229,6 +1259,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
 
         // update the existing x and y axis fields
         updateXYFieldsOnCustomQueryChange(oldCustomQueryFields);
+        if (Array.isArray(fields)) fillHostmapGroupingFromQuery(fields);
       } else if (!shouldSkipCustomQueryFields) {
         dashboardPanelData.meta.errors.queryErrors.push(t("dashboard.invalidColumns"));
       }

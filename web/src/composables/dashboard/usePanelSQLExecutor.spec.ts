@@ -1061,6 +1061,56 @@ describe("usePanelSQLExecutor", () => {
     });
   });
 
+  describe("host map row limit", () => {
+    const query = (sql: string, time_shift: { offSet: string }[] = []) => ({
+      query: sql,
+      vrlFunctionQuery: "",
+      fields: { stream: "logs", stream_type: "logs", x: [{ alias: "host" }] },
+      config: { time_shift },
+    });
+    const sizesFor = async (
+      type: string,
+      queries: ReturnType<typeof query>[],
+      zoConfig: Record<string, unknown> = {},
+    ) => {
+      const panelSchema = makePanelSchema(queries);
+      Object.assign(panelSchema.value, { type });
+      const { ctx, store, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      Object.assign(store.state.zoConfig, zoConfig);
+      const executor = usePanelSQLExecutor(ctx);
+      await (queries.length > 1
+        ? executor.executeMultiSQL(0, 300_000_000, null)
+        : executor.executeSQL(0, 300_000_000, null));
+      return fetchQueryDataWithHttpStream.mock.calls.map(
+        ([payload]: [{ queryReq: { query: { size: number } } }]) => payload.queryReq.query.size,
+      );
+    };
+
+    it("asks one row past the cell cap so the server default limit cannot cut it first", async () => {
+      expect(await sizesFor("hostmap", [query("SELECT host FROM logs")])).toEqual([5001]);
+    });
+
+    it("follows max_dashboard_hostmap_cells", async () => {
+      const sizes = await sizesFor("hostmap", [query("SELECT host FROM logs")], {
+        max_dashboard_hostmap_cells: 8000,
+      });
+      expect(sizes).toEqual([8001]);
+    });
+
+    it("applies on the time-shift and multi-query paths", async () => {
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs", [{ offSet: "1d" }])]),
+      ).toEqual([5001]);
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs"), query("SELECT host FROM m")]),
+      ).toEqual([5001]);
+    });
+
+    it("leaves other panel types on the server default", async () => {
+      expect(await sizesFor("bar", [query("SELECT host FROM logs")])).toEqual([-1]);
+    });
+  });
+
   describe("getRegionClusterParams integration", () => {
     it("spreads region cluster params into queryReq for simple queries", async () => {
       const { ctx, fetchQueryDataWithHttpStream } = makeCtx({

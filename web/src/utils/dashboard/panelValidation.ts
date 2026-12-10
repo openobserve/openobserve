@@ -391,6 +391,33 @@ const validateFunction = (t: TranslateFn, funcConfig: any, fieldPath: string, er
   });
 };
 
+const validateHostmapFieldCounts = (
+  t: TranslateFn,
+  fields: { x?: unknown[]; y?: unknown[]; breakdown?: unknown[] },
+  errors: string[],
+  xAxisLabel: string,
+  yAxisLabel: string,
+  pageKey: string,
+) => {
+  if (fields?.y?.length !== 1) {
+    const errorMsg =
+      pageKey === "logs"
+        ? t("dashboard.utils.unableToExtractValueField")
+        : t("dashboard.utils.addOneFieldFor", { label: yAxisLabel });
+    errors.push(errorMsg);
+  }
+  if (fields?.x?.length !== 1) {
+    const errorMsg =
+      pageKey === "logs"
+        ? t("dashboard.utils.unableToExtractGroupingField")
+        : t("dashboard.utils.addOneFieldFor", { label: xAxisLabel });
+    errors.push(errorMsg);
+  }
+  if ((fields?.breakdown?.length ?? 0) > HOSTMAP_MAX_GROUP_LEVELS) {
+    errors.push(t("dashboard.utils.hostmapTooManyGroups", { count: HOSTMAP_MAX_GROUP_LEVELS }));
+  }
+};
+
 /**
  * Shared validation logic for panel field configuration based on chart type
  *
@@ -651,23 +678,7 @@ const validateChartFieldsConfiguration = (
     }
 
     case "hostmap": {
-      if (fields?.y?.length !== 1) {
-        const errorMsg =
-          pageKey === "logs"
-            ? t("dashboard.utils.unableToExtractValueField")
-            : t("dashboard.utils.addOneFieldFor", { label: yAxisLabel });
-        errors.push(errorMsg);
-      }
-      if (fields?.x?.length !== 1) {
-        const errorMsg =
-          pageKey === "logs"
-            ? t("dashboard.utils.unableToExtractGroupingField")
-            : t("dashboard.utils.addOneFieldFor", { label: xAxisLabel });
-        errors.push(errorMsg);
-      }
-      if ((fields?.breakdown?.length ?? 0) > HOSTMAP_MAX_GROUP_LEVELS) {
-        errors.push(t("dashboard.utils.hostmapTooManyGroups", { count: HOSTMAP_MAX_GROUP_LEVELS }));
-      }
+      validateHostmapFieldCounts(t, fields, errors, xAxisLabel, yAxisLabel, pageKey);
       break;
     }
     case "stacked":
@@ -815,20 +826,28 @@ export const validateSQLPanelFields = (
   pageKey?: string,
 ) => {
   const isPromQLMode = panelData?.queryType === "promql";
-  if (
-    !isPromQLMode &&
-    !panelData?.queries?.[queryIndex]?.customQuery &&
-    isFieldsValidationRequired
-  ) {
+  if (isPromQLMode || !isFieldsValidationRequired) return;
+  const query = panelData?.queries?.[queryIndex];
+  if (!query?.customQuery) {
     // Validate fields configuration based on chart type
     validateChartFieldsConfiguration(
       t,
       panelData?.type,
-      panelData?.queries?.[queryIndex]?.fields ?? {},
+      query?.fields ?? {},
       errors,
       currentXLabel,
       currentYLabel,
       pageKey,
+    );
+  } else if (panelData?.type === "hostmap") {
+    // A host map has no cells without its entity, so a custom query must map its fields too.
+    validateHostmapFieldCounts(
+      t,
+      query.fields ?? {},
+      errors,
+      currentXLabel,
+      currentYLabel,
+      pageKey ?? "dashboard",
     );
   }
 };
@@ -1596,14 +1615,18 @@ export const validatePanel = (
         ? t("panel.firstColumn")
         : panelData?.data?.type === "h-bar"
           ? t("panel.yAxisShort")
-          : t("panel.xAxisShort");
+          : panelData?.data?.type === "hostmap"
+            ? t("panel.hostmapEntity")
+            : t("panel.xAxisShort");
 
     const currentYLabel =
       panelData?.data?.type === "table"
         ? t("panel.otherColumn")
         : panelData?.data?.type === "h-bar"
           ? t("panel.xAxisShort")
-          : t("panel.yAxisShort");
+          : panelData?.data?.type === "hostmap"
+            ? t("panel.hostmapValue")
+            : t("panel.yAxisShort");
 
     // Validate panel fields based on chart type for all queries
     const queries = panelData?.data?.queries ?? [];

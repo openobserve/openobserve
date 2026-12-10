@@ -389,6 +389,79 @@ describe("validateSQLPanelFields — host map field rules", () => {
   });
 });
 
+describe("validatePanel on a host map", () => {
+  const field = (alias: string) => ({
+    alias,
+    column: alias,
+    label: alias,
+    type: "raw",
+    rawQuery: alias,
+  });
+  const run = (fields: any, customQuery: boolean) => {
+    const errors: string[] = [];
+    validatePanel(
+      gt,
+      {
+        data: {
+          type: "hostmap",
+          queryType: "sql",
+          config: {},
+          queries: [
+            {
+              customQuery,
+              query: "SELECT 1",
+              fields: { x: [], y: [], breakdown: [], z: [], ...fields },
+            },
+          ],
+        },
+        layout: { currentQueryIndex: 0 },
+      },
+      errors,
+      true,
+      [],
+      "dashboard",
+      { state: { zoConfig: {} } },
+      () => true,
+    );
+    return errors;
+  };
+
+  it.each([false, true])("asks for the Entity by name (custom query: %s)", (customQuery) => {
+    expect(run({ y: [field("y_axis_1")] }, customQuery)).toEqual(["Add one field for the Entity"]);
+  });
+
+  it("asks for the Value by name", () => {
+    expect(run({ x: [field("x_axis_1")] }, true)).toEqual(["Add one field for the Value"]);
+  });
+
+  it("accepts a custom query with an entity, a value and two groups", () => {
+    expect(
+      run(
+        {
+          x: [field("x_axis_1")],
+          y: [field("y_axis_1")],
+          breakdown: [field("breakdown_1"), field("breakdown_2")],
+        },
+        true,
+      ),
+    ).toEqual([]);
+  });
+
+  it("still skips field mapping for other custom query charts", () => {
+    const errors: string[] = [];
+    validateSQLPanelFields(
+      gt,
+      { type: "bar", queryType: "sql", queries: [{ customQuery: true, fields: { x: [], y: [] } }] },
+      0,
+      "X",
+      "Y",
+      errors,
+      true,
+    );
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("validatePanel on a PromQL formula", () => {
   const run = (queries: any[]) => {
     const errors: string[] = [];

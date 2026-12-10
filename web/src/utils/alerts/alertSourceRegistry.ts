@@ -50,6 +50,8 @@ export interface AlertSourceDefinition {
   metaSettings?: boolean;
   /** Its query holds the condition and its own window, so the dialog asks no Alert on and names no time range. */
   conditionInQuery?: boolean;
+  /** Cancel on the alert form returns to the page the alert was started from. */
+  returnsToSource?: boolean;
 }
 
 export const DEFAULT_ALERT_SOURCE: AlertSourceDefinition = {
@@ -100,6 +102,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     showQueryPreview: true,
     pickQueryOnly: true,
     aggregationIsSeed: true,
+    returnsToSource: true,
   },
   explorer: {
     id: "explorer",

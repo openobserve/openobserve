@@ -43,7 +43,7 @@ import { useAnnotations } from "./useAnnotations";
 import { deployMarkerScope } from "./deployMarkerScope";
 import useHttpStreamingSearch from "../useStreamingSearch";
 import { checkIfConfigChangeRequiredApiCallOrNot } from "@/utils/dashboard/checkConfigChangeApiCall";
-import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
+import { promqlErrorMessage, usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { usePanelSQLExecutor } from "./usePanelSQLExecutor";
 import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
@@ -674,7 +674,7 @@ export const usePanelDataLoader = (
         const parsed = parseSearchError(error);
 
         state.errorDetail = {
-          message: parsed.message,
+          message: promqlErrorMessage(error, parsed.message),
           // `parseSearchError` already folds the HTTP status into `code`.
           code: parsed.code ?? "",
         };
