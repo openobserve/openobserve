@@ -27,7 +27,11 @@ use std::{
 use anyhow::Result;
 use chrono::Utc;
 #[cfg(feature = "enterprise")]
-use config::meta::anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS};
+use config::meta::{
+    anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS},
+    cluster::RoleGroup,
+    search::{AgentOptions, AgentSearchMode},
+};
 use config::{
     meta::{
         folder::{DEFAULT_FOLDER, FolderType},
@@ -42,6 +46,8 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
+#[cfg(feature = "enterprise")]
+use search_service::grpc_search::grpc_search;
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3436,13 +3442,13 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let resp = search_service::grpc_search::grpc_search(
+    let resp = grpc_search(
         &trace_id,
         org_id,
         stream_type,
         None,
         &req,
-        Some(config::meta::cluster::RoleGroup::Background),
+        Some(RoleGroup::Background),
     )
     .await
     .and_then(|output| output.into_response())
@@ -3513,8 +3519,8 @@ fn anomaly_search_request(
         use_index: true,
         clear_cache: false,
         local_mode: None,
-        agent_options: Some(config::meta::search::AgentOptions {
-            mode: config::meta::search::AgentSearchMode::Partition,
+        agent_options: Some(AgentOptions {
+            mode: AgentSearchMode::Partition,
             ..Default::default()
         }),
         raw_streams: None,

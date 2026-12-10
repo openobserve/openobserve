@@ -50,7 +50,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::input::SearchInput;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -619,7 +619,7 @@ async fn search_streamed(
         mode: AgentSearchMode::Partition,
         ..Default::default()
     });
-    let resp = search_service::grpc_search::grpc_search(
+    let resp = grpc_search(
         trace_id,
         org,
         stream_type,

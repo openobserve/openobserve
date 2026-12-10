@@ -18,7 +18,7 @@ use std::sync::Arc;
 use config::{
     meta::{
         cluster::{Node, Role, RoleGroup},
-        search,
+        search::{self, AgentSearchMode, SearchEventType},
         stream::StreamType,
     },
     utils::json,
@@ -69,7 +69,7 @@ pub async fn grpc_search(
     let hashed = cluster::get_node_from_consistent_hash(&key, &Role::Querier, role_group).await;
     let node = hashed_node(&nodes, hashed.as_deref());
 
-    let is_job = in_req.search_type == Some(search::SearchEventType::SearchJob);
+    let is_job = in_req.search_type == Some(SearchEventType::SearchJob);
     let mut request = search_request(trace_id, org_id, stream_type, user_id, in_req)?;
     request.use_partition = !is_job && is_partitioned(in_req);
     // `timeout` bounds each partition of a job; the whole job only ends with its retention
@@ -181,7 +181,7 @@ fn is_partitioned(in_req: &search::Request) -> bool {
     in_req
         .agent_options
         .as_ref()
-        .is_some_and(|o| o.mode == search::AgentSearchMode::Partition)
+        .is_some_and(|o| o.mode == AgentSearchMode::Partition)
 }
 
 async fn online_queriers(
@@ -324,7 +324,7 @@ mod tests {
         assert!(!is_partitioned(&req));
 
         req.agent_options = Some(search::AgentOptions {
-            mode: search::AgentSearchMode::Partition,
+            mode: AgentSearchMode::Partition,
             ..Default::default()
         });
         assert!(is_partitioned(&req));
