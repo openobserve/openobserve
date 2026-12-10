@@ -2028,9 +2028,12 @@ describe("OTable", () => {
           props: { data: makeRows(3), columns: makeColumns() },
           slots: { "cell-hover-actions": `<span class="hover-act">A</span>` },
         });
+        vi.useFakeTimers();
         await wrapper
           .find('[data-test="o2-table-cell-id"]')
           .trigger("mouseenter", { clientX, clientY: 999 });
+        vi.advanceTimersByTime(150);
+        vi.useRealTimers();
         await nextTick();
         await nextTick();
         await nextTick();

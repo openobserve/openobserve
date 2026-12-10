@@ -400,7 +400,39 @@ function onCellActionsEnter(event: MouseEvent) {
   cellActionsBelow.value = false;
   openedByKeyboard = false;
   cellActionsBeside.value = false;
-  cellActionsCtx?.setActiveCell(props.cell.id);
+  cellActionsCtx?.hoverCell(props.cell.id);
+}
+// A scroll cancels the pending open without a new mouseenter, so the next pointer move re-arms it.
+function onCellMove(event: MouseEvent) {
+  if (!hasCellActions.value || isCellActionActive.value) return;
+  cellActionsPointerX.value = event.clientX ?? 0;
+  cellActionsX.value = cellActionsPointerX.value;
+  cellActionsCtx?.resumeHoverCell(props.cell.id);
+}
+// The toolbar is teleported to <body>, so a wheel over it would never reach the table's scroller.
+function onCellActionsWheel(event: WheelEvent) {
+  if (event.ctrlKey) return;
+  const el = cellActionsCtx?.scrollEl();
+  // Shift+wheel on a vertical-only mouse means scroll sideways.
+  const sideways = event.shiftKey && event.deltaX === 0;
+  const dx = sideways ? event.deltaY : event.deltaX;
+  const dy = sideways ? 0 : event.deltaY;
+  const canScroll = (delta: number, pos: number, view: number, size: number) =>
+    delta < 0 ? pos > 0 : delta > 0 && Math.ceil(pos + view) < size;
+  if (
+    !el ||
+    !(
+      canScroll(dy, el.scrollTop, el.clientHeight, el.scrollHeight) ||
+      canScroll(dx, el.scrollLeft, el.clientWidth, el.scrollWidth)
+    )
+  ) {
+    // At the table's edge the wheel belongs to the page; drop the bar so the next one reaches it.
+    cellActionsCtx?.setActiveCell(null);
+    return;
+  }
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1;
+  el.scrollBy({ left: dx * unit, top: dy * unit });
 }
 function onCellActionsLeave() {
   // Keyboard focus inside the cell or its toolbar keeps it open when the pointer drifts away.
@@ -764,6 +796,7 @@ function leaveTable(event: KeyboardEvent): void {
     @contextmenu="handleContextMenu"
     @mouseenter="onCellEnter"
     @mouseleave="onCellLeave"
+    @mousemove="onCellMove"
     @focusin="onCellFocusIn"
     @focusout="onCellFocusOut"
     @keydown="onCellKeydown"
@@ -910,6 +943,7 @@ function leaveTable(event: KeyboardEvent): void {
         :data-test="`o2-table-cell-hover-actions-${cell.column.id}`"
         @mouseenter="onCellActionsHoverEnter"
         @mouseleave="onCellActionsLeave"
+        @wheel="onCellActionsWheel"
         @keydown="onToolbarKeydown"
         @focusout="onCellFocusOut"
       >

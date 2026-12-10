@@ -54,6 +54,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+// Pointer hover opens the toolbar only after the pointer rests on the cell for 150ms.
+function hoverAndRest(td: Element, clientX = 10, clientY = 10) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    td.dispatchEvent(new MouseEvent("mouseenter", { clientX, clientY }));
+    vi.advanceTimersByTime(150);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("OTableBodyCell default render", () => {
   it("is byte-identical without focusToolbar (snapshot taken before the prop existed)", async () => {
     const table = render();
@@ -328,7 +339,7 @@ describe("OTableBodyCell hover toolbar lifecycle", () => {
     await flushPromises();
   };
   const hover = async (td: Element) => {
-    td.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    hoverAndRest(td);
     await flushPromises();
   };
   // The action closes the toolbar through the slot's `close`, as the Logs Add to chat does.
@@ -401,14 +412,54 @@ describe("OTableBodyCell hover toolbar lifecycle", () => {
     });
     wrapper = mount(Host, { attachTo: document.body });
     await flushPromises();
-    document
-      .querySelector("tbody td")!
-      .dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    hoverAndRest(document.querySelector("tbody td")!);
     await flushPromises();
     expect(toolbar()).not.toBeNull();
 
     shown.value = false;
     await nextTick();
+    await flushPromises();
+    expect(toolbar()).toBeNull();
+  });
+  it("does not open a pending toolbar after a kept-alive page is left mid-rest", async () => {
+    const shown = ref(true);
+    const Host = defineComponent({
+      setup: () => () =>
+        h(KeepAlive, null, [
+          shown.value
+            ? h(
+                OTable,
+                {
+                  key: "table",
+                  columns,
+                  data: rows,
+                  rowKey: "id",
+                  pagination: "none",
+                  sorting: "none",
+                },
+                {
+                  "cell-hover-actions": () =>
+                    h("button", { type: "button", "data-test": "act" }, "act"),
+                },
+              )
+            : h("div", { key: "other" }),
+        ]),
+    });
+    wrapper = mount(Host, { attachTo: document.body });
+    await flushPromises();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      document.querySelector("tbody td")!.dispatchEvent(new MouseEvent("mouseenter"));
+      vi.advanceTimersByTime(50);
+      shown.value = false;
+      await nextTick();
+      vi.advanceTimersByTime(500);
+      shown.value = true;
+      await nextTick();
+      vi.advanceTimersByTime(500);
+    } finally {
+      vi.useRealTimers();
+    }
     await flushPromises();
     expect(toolbar()).toBeNull();
   });
@@ -434,9 +485,7 @@ describe("OTableBodyCell hover toolbar under the sticky header", () => {
     try {
       render(props);
       await flushPromises();
-      document
-        .querySelector("tbody td")!
-        .dispatchEvent(new MouseEvent("mouseenter", { clientX: 250, clientY: 110 }));
+      hoverAndRest(document.querySelector("tbody td")!, 250, 110);
       await flushPromises();
       return toolbar()!;
     } finally {
@@ -459,5 +508,199 @@ describe("OTableBodyCell hover toolbar under the sticky header", () => {
     expect(bar.querySelector('[data-test^="o2-table-cell-hover-arrow-"]')?.className).toContain(
       "hidden",
     );
+  });
+});
+
+describe("OTableBodyCell hover toolbar while scrolling", () => {
+  const toolbar = () => document.body.querySelector<HTMLElement>(".o2-table-cell-hover-actions");
+  const firstCell = () => document.querySelector<HTMLElement>("tbody td")!;
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const renderClosingActions = () => {
+    wrapper = mount(OTable, {
+      props: { columns, data: rows, rowKey: "id", pagination: "none", sorting: "none" },
+      slots: {
+        "cell-hover-actions": ({ close }: { close: () => void }) =>
+          h("button", { type: "button", "data-test": "act", onClick: close }, "act"),
+      },
+      attachTo: document.body,
+    });
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("opens only after the pointer rests on the cell for 150ms", async () => {
+    render();
+    await flushPromises();
+    fakeTimers();
+    firstCell().dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(149);
+    await flushPromises();
+    expect(toolbar()).toBeNull();
+    vi.advanceTimersByTime(1);
+    await flushPromises();
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("still opens when an unrelated element scrolls during the delay", async () => {
+    render();
+    await flushPromises();
+    fakeTimers();
+    const other = document.body.appendChild(document.createElement("div"));
+    firstCell().dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(100);
+    other.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(50);
+    await flushPromises();
+    other.remove();
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("never opens on a cell that a scroll slid under the pointer", async () => {
+    render();
+    await flushPromises();
+    fakeTimers();
+    firstCell().dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(100);
+    document
+      .querySelector('[data-test="o2-table-scroll-container"]')!
+      .dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar()).toBeNull();
+
+    // Once the scroll stops, the next pointer move over the cell arms the delay again.
+    firstCell().dispatchEvent(new MouseEvent("mousemove", { clientX: 12, clientY: 10 }));
+    vi.advanceTimersByTime(150);
+    await flushPromises();
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("does not reopen on a pointer move after an action closed it", async () => {
+    renderClosingActions();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    fakeTimers();
+    toolbar()!.querySelector<HTMLElement>('[data-test="act"]')!.click();
+    vi.advanceTimersByTime(200);
+    firstCell().dispatchEvent(new MouseEvent("mousemove", { clientX: 12, clientY: 10 }));
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar()).toBeNull();
+  });
+
+  it("keeps the toolbar open when the pointer moves from the cell into it", async () => {
+    render();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    fakeTimers();
+    firstCell().dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(60);
+    toolbar()!.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("scrolls the table when the wheel turns over the toolbar", async () => {
+    render();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-test="o2-table-scroll-container"]',
+    )!;
+    const scrollBy = vi.fn();
+    scroller.scrollBy = scrollBy as unknown as typeof scroller.scrollBy;
+    Object.defineProperties(scroller, {
+      scrollTop: { value: 100, configurable: true },
+      clientHeight: { value: 200, configurable: true },
+      scrollHeight: { value: 1000, configurable: true },
+    });
+
+    const pixels = new WheelEvent("wheel", { deltaY: -300, cancelable: true });
+    toolbar()!.dispatchEvent(pixels);
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 0, top: -300 });
+    expect(pixels.defaultPrevented).toBe(true);
+
+    toolbar()!.dispatchEvent(new WheelEvent("wheel", { deltaY: 3, deltaMode: 1 }));
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 0, top: 48 });
+  });
+
+  it.each([
+    { name: "a pinch-zoom", init: { deltaY: 50, ctrlKey: true }, top: 100, closes: false },
+    { name: "a wheel up at the top", init: { deltaY: -50 }, top: 0, closes: true },
+    { name: "a wheel down at the bottom", init: { deltaY: 50 }, top: 800, closes: true },
+  ])("leaves $name over the toolbar to the page", async ({ init, top, closes }) => {
+    render();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-test="o2-table-scroll-container"]',
+    )!;
+    const scrollBy = vi.fn();
+    scroller.scrollBy = scrollBy as unknown as typeof scroller.scrollBy;
+    Object.defineProperties(scroller, {
+      scrollTop: { value: top, configurable: true },
+      clientHeight: { value: 200, configurable: true },
+      scrollHeight: { value: 1000, configurable: true },
+    });
+    fakeTimers();
+    const wheel = new WheelEvent("wheel", { ...init, cancelable: true });
+    toolbar()!.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(scrollBy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar() === null).toBe(closes);
+  });
+
+  it("scrolls the table sideways on Shift+wheel over the toolbar", async () => {
+    render();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-test="o2-table-scroll-container"]',
+    )!;
+    const scrollBy = vi.fn();
+    scroller.scrollBy = scrollBy as unknown as typeof scroller.scrollBy;
+    // At the bottom: only the horizontal can-scroll check can accept the wheel.
+    Object.defineProperties(scroller, {
+      scrollTop: { value: 800, configurable: true },
+      clientHeight: { value: 200, configurable: true },
+      scrollHeight: { value: 1000, configurable: true },
+      scrollLeft: { value: 0, configurable: true },
+      clientWidth: { value: 200, configurable: true },
+      scrollWidth: { value: 1000, configurable: true },
+    });
+    const wheel = new WheelEvent("wheel", { deltaY: 50, shiftKey: true, cancelable: true });
+    toolbar()!.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 50, top: 0 });
+  });
+
+  it("leaves the wheel to the page when the table cannot scroll", async () => {
+    render();
+    await flushPromises();
+    hoverAndRest(firstCell());
+    await flushPromises();
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-test="o2-table-scroll-container"]',
+    )!;
+    const scrollBy = vi.fn();
+    scroller.scrollBy = scrollBy as unknown as typeof scroller.scrollBy;
+    fakeTimers();
+    const wheel = new WheelEvent("wheel", { deltaY: 50, cancelable: true });
+    toolbar()!.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(scrollBy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    await flushPromises();
+    expect(toolbar()).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import {
   inject,
   nextTick,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   provide,
   readonly,
@@ -434,7 +435,40 @@ const hoveredCellKey = ref<string | null>(null);
 // Hover actions act on the row under them, so they wait for fresh rows and come back for the cell still hovered.
 const activeCellKey = computed(() => (staleDimmed.value ? null : hoveredCellKey.value));
 let cellActionTimer: ReturnType<typeof setTimeout> | null = null;
+let cellOpenTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingCellKey: string | null = null;
+// The cell a scroll stopped from opening; the pointer's next move over it may try again.
+let scrolledPastCellKey: string | null = null;
+function onPendingScroll(event: Event): void {
+  const el = props.scrollEl ?? scrollContainerRef.value;
+  const target = event.target;
+  // Only a scroll that moves this table's rows slides cells under the pointer; contains() includes el itself.
+  if (target !== window && !(el && target instanceof Node && target.contains(el))) return;
+  scrolledPastCellKey = pendingCellKey;
+  cancelPendingCell();
+}
+function cancelPendingCell(): void {
+  window.removeEventListener("scroll", onPendingScroll, true);
+  pendingCellKey = null;
+  if (cellOpenTimer) clearTimeout(cellOpenTimer);
+  cellOpenTimer = null;
+}
+// A scroll slides cells under a still pointer, so only a pointer resting on a cell opens its bar.
+function hoverCell(key: string): void {
+  if (key === hoveredCellKey.value) return setActiveCell(key);
+  if (key === pendingCellKey) return;
+  cancelPendingCell();
+  scrolledPastCellKey = null;
+  pendingCellKey = key;
+  window.addEventListener("scroll", onPendingScroll, { capture: true, passive: true });
+  cellOpenTimer = setTimeout(() => setActiveCell(key), 150);
+}
+function resumeHoverCell(key: string): void {
+  if (key === scrolledPastCellKey) hoverCell(key);
+}
 function setActiveCell(key: string | null): void {
+  if (key !== null) scrolledPastCellKey = null;
+  cancelPendingCell();
   if (cellActionTimer) {
     clearTimeout(cellActionTimer);
     cellActionTimer = null;
@@ -450,7 +484,13 @@ function setActiveCell(key: string | null): void {
   }
 }
 onBeforeUnmount(() => {
+  cancelPendingCell();
   if (cellActionTimer) clearTimeout(cellActionTimer);
+});
+// A kept-alive page left mid-rest must not open the bar on return, when the pointer is elsewhere.
+onDeactivated(() => {
+  cancelPendingCell();
+  scrolledPastCellKey = null;
 });
 const focusFallback = ref<string | null>(null);
 let focusRefreshQueued = false;
@@ -474,6 +514,9 @@ provide(OTableFocusToolbarKey, {
 provide(OTableCellActionsKey, {
   activeCellKey,
   setActiveCell,
+  hoverCell,
+  resumeHoverCell,
+  scrollEl: () => props.scrollEl ?? scrollContainerRef.value,
   enabled: computed(() => !!slots["cell-hover-actions"]),
   inRow: computed(() => !!props.cellActionsInRow),
 });
