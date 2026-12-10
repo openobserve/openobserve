@@ -3268,6 +3268,20 @@ describe("MetricsExplorer wiring", () => {
       expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
     });
 
+    it("tries the pane again when a same-mode remount follows a failed chunk", async () => {
+      lazyVisualize.fail = true;
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
+
+      lazyVisualize.fail = false;
+      (wrapper.vm as any).visualizeMount += 1;
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+    });
+
     it("reports a failed pane chunk to the app error handler and Explore keeps working", async () => {
       lazyVisualize.fail = true;
       const errorHandler = vi.fn();
