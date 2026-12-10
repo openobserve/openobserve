@@ -130,6 +130,7 @@ export interface StreamView {
   history_days: number;
   object_refs: number;
   open_findings: number;
+  open_by_kind: Partial<Record<FindingKind, number>>;
   unused: boolean;
   unused_gate?: UnusedGate | null;
 }

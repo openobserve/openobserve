@@ -40234,6 +40234,7 @@
       "searchMetric": "Search metric",
       "notQueried": "Not queried",
       "openCount": "{count} open | {count} open",
+      "openLine": "{kind}: {count}, on {tab}",
       "empty": "No streams match"
     },
     "detail": {

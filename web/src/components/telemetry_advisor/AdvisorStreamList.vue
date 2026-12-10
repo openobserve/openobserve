@@ -100,11 +100,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span v-else class="text-text-muted">{{ raw("—") }}</span>
       </template>
       <template #cell-open="{ row }">
-        <OTag v-if="row.open_findings > 0" variant="blue-soft">
-          {{
-            t("telemetryAdvisor.streams.openCount", { count: row.open_findings }, row.open_findings)
-          }}
-        </OTag>
+        <OTooltip v-if="row.open_findings > 0" side="left">
+          <RouterLink
+            :to="openLocation(row)"
+            class="inline-flex"
+            :data-test="`telemetry-advisor-open-${row.stream_name}`"
+          >
+            <OTag variant="blue-soft" class="cursor-pointer">
+              {{
+                t(
+                  "telemetryAdvisor.streams.openCount",
+                  { count: row.open_findings },
+                  row.open_findings,
+                )
+              }}
+            </OTag>
+          </RouterLink>
+          <template #content>
+            <span class="flex flex-col gap-1">
+              <span
+                v-for="line in openBreakdown(row.open_by_kind, row.stream_type)"
+                :key="line.kind"
+              >
+                {{
+                  t("telemetryAdvisor.streams.openLine", {
+                    kind: t(`telemetryAdvisor.kind.${line.kind}`),
+                    count: line.count,
+                    tab: t(`telemetryAdvisor.sub.${line.sub}`),
+                  })
+                }}
+              </span>
+            </span>
+          </template>
+        </OTooltip>
         <span v-else class="text-text-muted">{{ raw("—") }}</span>
       </template>
       <template #empty>
@@ -126,6 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
@@ -147,7 +176,7 @@ import {
   type StreamView,
 } from "@/services/telemetry_advisor";
 import { advisorStreamsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
-import { streamLocation } from "./advisorRoute";
+import { openBreakdown, streamLocation } from "./advisorRoute";
 import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
@@ -256,6 +285,14 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
     sortable: true,
   },
 ]);
+
+const openLocation = (row: StreamView) =>
+  streamLocation(
+    orgId.value,
+    row.stream_type,
+    row.stream_name,
+    openBreakdown(row.open_by_kind, row.stream_type)[0]?.sub,
+  );
 
 const onFilter = (value: unknown) => {
   unused.value = value === "unused";

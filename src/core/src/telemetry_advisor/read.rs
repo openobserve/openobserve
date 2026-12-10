@@ -164,6 +164,8 @@ pub struct StreamView {
     #[serde(flatten)]
     pub volume: StreamVolume,
     pub open_findings: usize,
+    /// Open judgments by kind, so a list can say what its count is made of.
+    pub open_by_kind: BTreeMap<String, usize>,
     pub unused: bool,
 }
 
@@ -563,13 +565,13 @@ pub fn stream_views(
     readable: &Option<StreamSet>,
     params: &StreamParams,
 ) -> Vec<StreamView> {
-    let mut findings: HashMap<(StreamType, &str), (usize, bool)> = HashMap::new();
+    let mut findings: HashMap<(StreamType, &str), BTreeMap<String, usize>> = HashMap::new();
     for view in open {
-        let entry = findings
+        *findings
             .entry((view.stream_type, view.stream_name.as_str()))
-            .or_default();
-        entry.0 += 1;
-        entry.1 |= view.finding.kind == FindingKind::UnusedStream;
+            .or_default()
+            .entry(view.finding.kind.as_str().to_string())
+            .or_default() += 1;
     }
     let needle = params.q.as_deref().map(str::to_lowercase);
     let mut views: Vec<StreamView> = rows
@@ -577,16 +579,17 @@ pub fn stream_views(
         .filter_map(|row| {
             let head: RowHead = serde_json::from_value(row.clone()).ok()?;
             let volume: StreamVolume = serde_json::from_value(row.clone()).ok()?;
-            let (open_findings, unused) = findings
+            let open_by_kind = findings
                 .get(&(head.stream_type, head.stream_name.as_str()))
-                .copied()
+                .cloned()
                 .unwrap_or_default();
             Some(StreamView {
                 stream_type: head.stream_type,
                 stream_name: head.stream_name,
                 volume,
-                open_findings,
-                unused,
+                open_findings: open_by_kind.values().sum(),
+                unused: open_by_kind.contains_key(FindingKind::UnusedStream.as_str()),
+                open_by_kind,
             })
         })
         .filter(|view| can_read(readable, view.stream_type, &view.stream_name))
@@ -939,6 +942,10 @@ mod tests {
         let names: Vec<&str> = views.iter().map(|v| v.stream_name.as_str()).collect();
         assert_eq!(names, vec!["web", "app"]);
         assert!(views[1].unused && views[1].open_findings == 1);
+        assert_eq!(
+            views[1].open_by_kind,
+            BTreeMap::from([("unused_stream".to_string(), 1)])
+        );
         let unused = StreamParams {
             unused: Some(true),
             ..Default::default()

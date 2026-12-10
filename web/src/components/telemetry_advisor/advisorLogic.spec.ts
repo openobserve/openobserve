@@ -22,6 +22,7 @@ import { runNotices } from "./advisorStatus";
 import { dailySeries, formatShare, groupTotal, toGroups } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
+  openBreakdown,
   patternWhere,
   streamSettingsLocation,
   subTabFor,
@@ -228,5 +229,15 @@ describe("useAdvisorSort", () => {
     expect([sortBy.value, sortOrder.value]).toEqual(["volume", "desc"]);
     onSortChange({ column: "name", order: "asc" });
     expect([sortBy.value, sortOrder.value, page.value]).toEqual(["name", "asc", 1]);
+  });
+});
+
+describe("openBreakdown", () => {
+  it("lists kinds most first, each with the tab that shows it", () => {
+    expect(openBreakdown({ sensitive_field: 2, unused_field: 8, index_add: 1 }, "logs")).toEqual([
+      { kind: "unused_field", count: 8, sub: "fields" },
+      { kind: "sensitive_field", count: 2, sub: "sensitive" },
+      { kind: "index_add", count: 1, sub: "index" },
+    ]);
   });
 });

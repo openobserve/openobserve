@@ -55,6 +55,17 @@ export function subTabFor(kind: FindingKind, type: AdvisorStreamType): StreamSub
   }
 }
 
+/** A stream's open judgments by kind, most first, each with the sub-tab that lists it. */
+export function openBreakdown(
+  byKind: Partial<Record<FindingKind, number>>,
+  type: AdvisorStreamType,
+): { kind: FindingKind; count: number; sub: StreamSubTab }[] {
+  return (Object.entries(byKind) as [FindingKind, number][])
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => ({ kind, count, sub: subTabFor(kind, type) }))
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
+}
+
 export function advisorLocation(
   org: string,
   query: { tab?: AdvisorTab; stream?: string; sub?: StreamSubTab } = {},
