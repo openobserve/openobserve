@@ -30,6 +30,7 @@ use arrow::{
     datatypes::DataType,
 };
 use arrow_schema::Schema;
+use bytes::Bytes;
 use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE,
@@ -43,6 +44,7 @@ use config::{
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
+use datafusion::parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
 use o2_enterprise::enterprise::service_identity::signals::{
     mappers::{self, WindowCtx},
     sql::{RUM_STREAM, normalise_page},
@@ -112,10 +114,6 @@ static LOADED: AtomicBool = AtomicBool::new(false);
 // When this node last listed the taken records.
 static CHECKED: AtomicI64 = AtomicI64::new(0);
 static SENDER_CUTOVER: AtomicI64 = AtomicI64::new(0);
-// When each pending segment first failed to count or decode, and whether its counts were
-// discarded, until it leaves the WAL.
-static COUNT_FAILURES: LazyLock<Mutex<HashMap<String, (i64, bool)>>> =
-    LazyLock::new(Default::default);
 static STAGED_BYTES: LazyLock<prometheus::IntCounter> = LazyLock::new(|| {
     prometheus::register_int_counter!(
         "o2_service_signals_staged_bytes_total",
@@ -234,33 +232,14 @@ impl FileCounts {
         columns.into_iter().map(str::to_string).collect()
     }
 
-    /// Drops a partly counted file's counts, counted, so its commit adds nothing.
-    pub fn discard(&self) {
-        let mut pending = self.0.lock().expect("service signals pending counts");
-        let held = std::mem::take(&mut pending.held);
-        pending.room.release(held);
-        // At least one, so a file that failed before its first cell still shows as a drop.
-        let over_budget = std::mem::take(&mut pending.partials).cells().max(1) as u64;
-        let org = pending.org.clone();
-        pending.dropped.note(
-            &org,
-            Drops {
-                capped: 0,
-                over_budget,
-            },
-        );
-    }
-
-    /// For a failed `segment` that cannot be uploaded: past `budget` µs its counts are discarded
-    /// and counted, once until it leaves the WAL; `true` that one time.
-    pub fn discard_once_past_budget(&self, segment: &str, budget: i64) -> bool {
-        self.discard_once_past_budget_in(
-            &mut COUNT_FAILURES
-                .lock()
-                .expect("service signals count failures"),
-            (segment, now_micros(), budget),
-            &STAGED,
-        )
+    /// Counts a file uploaded as it is, decoding only [`Self::columns`]. A file that does not
+    /// decode goes up uncounted: its counts are dropped and counted, so its commit adds nothing.
+    pub fn observe_file(&self, data: &[u8]) -> anyhow::Result<()> {
+        let counted = self.observe_projected(data);
+        if counted.is_err() {
+            self.discard();
+        }
+        counted
     }
 
     /// The merged file is in the file list, so its counts join the node's buffer.
@@ -283,22 +262,31 @@ impl FileCounts {
         room.commit(&mut staged, partials, held).count();
     }
 
-    fn discard_once_past_budget_in(
-        &self,
-        failures: &mut HashMap<String, (i64, bool)>,
-        (segment, now, budget): (&str, i64, i64),
-        staged: &Mutex<Partials>,
-    ) -> bool {
-        let Some((since, discarded)) = failures.get_mut(segment) else {
-            return false;
-        };
-        if now - *since < budget || std::mem::replace(discarded, true) {
-            return false;
+    fn observe_projected(&self, data: &[u8]) -> anyhow::Result<()> {
+        let file = ParquetRecordBatchReaderBuilder::try_new(Bytes::copy_from_slice(data))?;
+        let columns = self.columns();
+        let mask =
+            ProjectionMask::columns(file.parquet_schema(), columns.iter().map(String::as_str));
+        for batch in file.with_projection(mask).build()? {
+            self.observe(&batch?);
         }
-        self.discard();
-        // The commit adds nothing; it only counts the drop.
-        self.clone().commit_into(staged);
-        true
+        Ok(())
+    }
+
+    fn discard(&self) {
+        let mut pending = self.0.lock().expect("service signals pending counts");
+        let held = std::mem::take(&mut pending.held);
+        pending.room.release(held);
+        // At least one, so a file that failed before its first cell still shows as a drop.
+        let over_budget = std::mem::take(&mut pending.partials).cells().max(1) as u64;
+        let org = pending.org.clone();
+        pending.dropped.note(
+            &org,
+            Drops {
+                capped: 0,
+                over_budget,
+            },
+        );
     }
 }
 
@@ -534,35 +522,6 @@ pub async fn mark_started() {
         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
         wait = (wait * 2).min(60);
     }
-}
-
-/// Records that `segment` failed to count or decode; returns how long it has failed, in µs.
-pub fn count_failed(segment: &str) -> i64 {
-    count_failed_in(
-        &mut COUNT_FAILURES
-            .lock()
-            .expect("service signals count failures"),
-        segment,
-        now_micros(),
-    )
-}
-
-/// Whether `segment` failed to count and waits for another try.
-pub fn counting_waits(segment: &str) -> bool {
-    COUNT_FAILURES
-        .lock()
-        .expect("service signals count failures")
-        .contains_key(segment)
-}
-
-/// The segments left the WAL; only that forgets a failure, so a waiting segment stays alone.
-pub fn forget_count_failures(segments: impl Iterator<Item = String>) {
-    forget_in(
-        &mut COUNT_FAILURES
-            .lock()
-            .expect("service signals count failures"),
-        segments,
-    );
 }
 
 /// Writes the node's committed counts to the staging stream and queues their RUM versions; each
@@ -983,22 +942,6 @@ async fn queue_rum_versions(partials: &Partials) {
         if !observations.is_empty() {
             db::service_versions::queue_observations(org, observations);
         }
-    }
-}
-
-fn count_failed_in(failures: &mut HashMap<String, (i64, bool)>, segment: &str, now: i64) -> i64 {
-    now - failures
-        .entry(segment.to_string())
-        .or_insert((now, false))
-        .0
-}
-
-fn forget_in(failures: &mut HashMap<String, (i64, bool)>, segments: impl Iterator<Item = String>) {
-    if failures.is_empty() {
-        return;
-    }
-    for segment in segments {
-        failures.remove(&segment);
     }
 }
 
@@ -2077,51 +2020,19 @@ mod tests {
         assert_eq!((refused.total(), took), (0, plain));
         let refused = grown.absorb_within(latency, &mut budget);
         assert_eq!((refused.total(), grown.bytes()), (1, plain));
-        // A failing segment is timed from its first failure; only leaving the WAL forgets it.
-        let (t0, budget) = (W, 600 * SECOND_MICRO_SECS);
-        let mut failures = HashMap::from([("pending@0".to_string(), (t0 - 3 * budget, false))]);
-        let failing: Vec<i64> = [t0, t0 + budget]
-            .into_iter()
-            .map(|now| count_failed_in(&mut failures, "pack@0", now))
-            .collect();
-        assert_eq!(failing, [0, budget]);
-        assert!(
-            failures.contains_key("pending@0"),
-            "a pending segment is never pruned"
-        );
-        forget_in(&mut failures, ["pack@0".to_string()].into_iter());
-        assert_eq!(failures.keys().collect::<Vec<_>>(), ["pending@0"]);
+        // A segment that does not decode for counting goes up as it is: its commit adds nothing
+        // and counts one drop.
         let org = "count-failed-org";
         let before = super::super::writer::dropped(org, KIND_STAGE_DROPPED);
         let uncounted = Mutex::new(Partials::default());
-        let partly = counts(org, &unbounded());
-        partly.observe(&data);
-        let cells = partly.0.lock().unwrap().partials.cells() as u64;
-        partly.discard();
-        partly.commit_into(&uncounted);
+        let segment = counts(org, &unbounded());
+        assert!(segment.observe_file(b"not parquet").is_err());
+        segment.commit_into(&uncounted);
         assert!(uncounted.into_inner().unwrap().is_empty());
-        assert_eq!(
-            super::super::writer::dropped(org, KIND_STAGE_DROPPED) - before,
-            cells
-        );
-        // A segment with no upload path drops its counts once, and only past its budget.
-        let before = super::super::writer::dropped(org, KIND_STAGE_DROPPED);
-        let stuck = counts(org, &unbounded());
-        let nothing = Mutex::new(Partials::default());
-        count_failed_in(&mut failures, "hash@0", t0);
-        let discarded: Vec<bool> = [t0 + budget - 1, t0 + budget, t0 + 3 * budget]
-            .into_iter()
-            .map(|now| {
-                stuck.discard_once_past_budget_in(&mut failures, ("hash@0", now, budget), &nothing)
-            })
-            .collect();
-        assert_eq!(discarded, [false, true, false]);
         assert_eq!(
             super::super::writer::dropped(org, KIND_STAGE_DROPPED) - before,
             1
         );
-        assert!(nothing.into_inner().unwrap().is_empty());
-        assert!(failures.contains_key("hash@0"), "it stays isolated");
     }
 
     /// What one staging write does with its rows.
