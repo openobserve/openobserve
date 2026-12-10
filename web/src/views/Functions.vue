@@ -179,6 +179,7 @@ import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import config from "@/aws-exports";
+import { pipelineObj } from "@/plugins/pipelines/useDnD";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 
@@ -226,7 +227,10 @@ export default defineComponent({
     // ── Level 3 detail crumb ────────────────────────────────────────────────
     const detailLabels: Record<string, () => I18nText> = {
       pipelineEditor: () => {
-        const name = router.currentRoute.value.query.name as string;
+        const { id, name: queryName } = router.currentRoute.value.query;
+        // The saved copy, not the live one the name field edits on every keystroke; a stale one from another id must not show.
+        const loaded = pipelineObj.pipelineWithoutChange as { pipeline_id?: string; name?: string };
+        const name = (loaded?.pipeline_id === id && loaded?.name) || (queryName as string);
         return name ? raw(name) : t("pipeline.editPipeline");
       },
       createPipeline: () => t("pipeline.addPipeline"),
