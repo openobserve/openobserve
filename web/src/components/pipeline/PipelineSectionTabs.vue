@@ -74,6 +74,8 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import { featureState } from "@/utils/featureGate";
+import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -116,7 +118,13 @@ const sections = computed<Section[]>(() => {
   const hideStreamPipelines = store.state.zoConfig?.custom_hide_menus
     ?.split(",")
     .includes("pipelines");
-  const pipelines = featureState(store.state.zoConfig?.features, "pipelines");
+  const pipelines = featureState(
+    withoutLockedFeatures(
+      store.state.zoConfig?.features,
+      buildFeatureGateContext(store.state.zoConfig),
+    ),
+    "pipelines",
+  );
   return [
     {
       key: "streamPipelines",

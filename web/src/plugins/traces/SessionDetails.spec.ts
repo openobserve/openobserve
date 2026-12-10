@@ -123,9 +123,11 @@ vi.mock("./llmInsightsDashboard.utils", () => ({
 
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import SessionDetails from "./SessionDetails.vue";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -283,6 +285,45 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+describe("SessionDetails — hiding Enterprise features", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+  const annotateBtn = '[data-test="session-detail-annotate-btn"]';
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+  });
+
+  it("shows the locked Annotate stand-in on OSS when not hidden", async () => {
+    const wrapper = await mountComponent();
+    expect(wrapper.find(annotateBtn).exists()).toBe(true);
+  });
+
+  it("drops the locked Annotate stand-in on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const wrapper = await mountComponent();
+    expect(wrapper.find(annotateBtn).exists()).toBe(false);
+  });
+
+  it("keeps the Annotate control on a cloud build even when the flag is set", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isCloud = "true";
+    const wrapper = await mountComponent();
+    await vi.waitFor(() =>
+      expect(wrapper.findComponent({ name: "TraceAnnotateMenu" }).exists()).toBe(true),
+    );
+  });
+});
 
 describe("SessionDetails — loading state", () => {
   it("shows loading skeleton while fetch is in progress", async () => {

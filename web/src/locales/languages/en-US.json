@@ -7510,7 +7510,11 @@
       "logPatterns": "Log patterns",
       "correlation": "Correlation",
       "scheduledSearch": "Scheduled search"
-    }
+    },
+    "hideOnDevice": "Hide Enterprise features on this device",
+    "hideOnDeviceHelp": "Removes locks and upgrade prompts from this browser. Turn it back on in Settings > General.",
+    "showFeatures": "Show Enterprise features",
+    "showFeaturesHelp": "Locked Enterprise features and upgrade prompts appear in this browser."
   },
   "errorInsights": {
     "title": "Insights",
@@ -18416,7 +18420,8 @@
       "logoSaved": "Saved",
       "logoNotSaved": "Not saved",
       "logoDimensions": "{width} × {height} px",
-      "logoDarkHelp": "Shown in dark mode. PNG, JPG, GIF or BMP, up to 150 × 30 px."
+      "logoDarkHelp": "Shown in dark mode. PNG, JPG, GIF or BMP, up to 150 × 30 px.",
+      "enterpriseTitle": "Enterprise features"
     },
     "modelPricingEditor": {
       "copySuffix": " (Copy)"

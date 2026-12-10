@@ -22,6 +22,7 @@ import { createI18n } from "vue-i18n";
 // @ts-ignore
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const {
   mockToast,
@@ -2612,6 +2613,64 @@ describe("Schema Component Tests", () => {
       const action = w.find('[data-test="schema-field-message-pattern-action"]');
       expect(action.exists()).toBe(true);
       expect(action.text().trim()).toBe(label);
+    });
+  });
+
+  describe("hiding Enterprise features", () => {
+    const originalIsEnterprise = (config as any).isEnterprise;
+    const originalIsCloud = (config as any).isCloud;
+    const ACTION = '[data-test="schema-field-message-pattern-action"]';
+    let w: any;
+
+    const mountSchema = async () => {
+      mockGetStream.mockResolvedValue({
+        name: "test-stream",
+        stream_type: "logs",
+        stats: {},
+        schema: [{ name: "message", type: "Utf8" }],
+        settings: { full_text_search_keys: [], index_fields: [], bloom_filter_fields: [] },
+        pattern_associations: [],
+      });
+      w = mount(LogStream, {
+        props: { open: true, modelValue: { name: "test-stream", stream_type: "logs", schema: [] } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+    });
+
+    afterEach(() => {
+      w?.unmount();
+      useHideEnterpriseFeatures().setHidden(false);
+      (config as any).isEnterprise = originalIsEnterprise;
+      (config as any).isCloud = originalIsCloud;
+    });
+
+    it("shows the locked SDR column on OSS when not hidden", async () => {
+      await mountSchema();
+      expect(w.find(ACTION).exists()).toBe(true);
+      expect(w.text()).toContain("SDR");
+    });
+
+    it("drops the SDR column on OSS when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      await mountSchema();
+      expect(w.find(ACTION).exists()).toBe(false);
+      expect(w.text()).not.toContain("SDR");
+    });
+
+    it("keeps the SDR column on an enterprise build even when the flag is set", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      (config as any).isEnterprise = "true";
+      await mountSchema();
+      expect(w.find(ACTION).exists()).toBe(true);
     });
   });
 

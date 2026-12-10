@@ -108,6 +108,7 @@ import TraceDetailsSidebar from "@/plugins/traces/TraceDetailsSidebar.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import useTraceDetails from "@/composables/traces/useTraceDetails";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
 import { queryClient } from "@/composables/query/queryClient";
@@ -3222,6 +3223,48 @@ describe("TraceDetailsSidebar — correlation license lock", () => {
       start: mockSpan.start_time / 1000 - 300_000_000,
       end: Math.floor(mockSpan.end_time / 1000) + 300_000_000,
     });
+    w.unmount();
+  });
+});
+
+describe("TraceDetailsSidebar — hiding Enterprise features", () => {
+  const LOGS_TAB = '[data-test="trace-details-sidebar-tabs-correlated-logs"]';
+  const METRICS_TAB = '[data-test="trace-details-sidebar-tabs-correlated-metrics"]';
+  const originalIsEnterprise = config.isEnterprise;
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+  });
+
+  it("shows the locked correlation tabs on OSS when not hidden", () => {
+    const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
+    expect(w.find(LOGS_TAB).exists()).toBe(true);
+    expect(w.find(LOGS_TAB).attributes("suffix-icon")).toBe("lock");
+    expect(w.find(METRICS_TAB).exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("drops the locked correlation tabs on OSS when hidden", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
+    expect(w.find(LOGS_TAB).exists()).toBe(false);
+    expect(w.find(METRICS_TAB).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("keeps the correlation tabs on an enterprise build even when the flag is set", () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isEnterprise = "true";
+    const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
+    expect(w.find(LOGS_TAB).exists()).toBe(true);
+    expect(w.find(LOGS_TAB).attributes("suffix-icon")).toBeUndefined();
     w.unmount();
   });
 });

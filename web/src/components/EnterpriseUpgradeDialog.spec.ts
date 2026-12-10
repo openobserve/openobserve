@@ -72,6 +72,7 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import EnterpriseUpgradeDialog from "@/components/EnterpriseUpgradeDialog.vue";
 import enUS from "@/locales/languages/en-US.json";
 import {
@@ -196,6 +197,9 @@ beforeEach(() => {
   mockGetLicense.mockReset();
   mockRouterPush.mockReset();
   mockNotify.mockReset();
+
+  localStorage.clear();
+  useHideEnterpriseFeatures().setHidden(false);
 
   openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
 });
@@ -829,6 +833,39 @@ describe("EnterpriseUpgradeDialog", () => {
       (wrapper.vm as any).showDialog = true;
       await nextTick();
       expect(wrapper.emitted("update:modelValue")).toBeFalsy();
+    });
+  });
+
+  describe("Hide Enterprise features switch", () => {
+    const SWITCH = '[data-test="enterprise-upgrade-hide-features"]';
+
+    it("is offered on an Open Source build, off by default", () => {
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH).exists()).toBe(true);
+      expect(wrapper.text()).toContain(enUS.enterpriseFeature.hideOnDevice);
+      expect(wrapper.text()).toContain(enUS.enterpriseFeature.hideOnDeviceHelp);
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
+    });
+
+    it("hides the features and closes the dialog when turned on", async () => {
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(true);
+      expect(localStorage.getItem("o2_hide_enterprise_features")).toBe("true");
+      expect((wrapper.vm as any).showDialog).toBe(false);
+      const events = wrapper.emitted("update:modelValue");
+      expect(events![events!.length - 1]).toEqual([false]);
+    });
+
+    it.each([
+      ["Enterprise", "true", "false"],
+      ["Cloud", "true", "true"],
+    ])("is not offered on %s", (_name, isEnterprise, isCloud) => {
+      (config as any).isEnterprise = isEnterprise;
+      (config as any).isCloud = isCloud;
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain(enUS.enterpriseFeature.hideOnDevice);
     });
   });
 

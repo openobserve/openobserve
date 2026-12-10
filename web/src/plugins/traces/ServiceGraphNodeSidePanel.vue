@@ -418,7 +418,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                    locked without an Enterprise/Cloud edition. See Agent
                    Signals design §4b. -->
             <OTab
-              v-if="isAgentBehaviorContext"
+              v-if="behaviorTabShown"
               name="behavior"
               :label="t('aiObservability.behavior.node.tabLabel')"
               :suffix-icon="behaviorLocked ? 'lock' : undefined"
@@ -444,7 +444,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="service-graph-node-panel-tab-metrics"
             />
             <OTab
-              v-if="!isInferred"
+              v-if="!isInferred && versionsTabShown"
               name="versions"
               :suffix-icon="!versionsEnabled ? 'lock' : undefined"
               data-test="svcver-versions-tab"
@@ -1031,6 +1031,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { defineComponent, computed, ref, watch, defineAsyncComponent, type PropType } from "vue";
@@ -1660,6 +1661,8 @@ export default defineComponent({
     const versionPanel = useServicePanelRoute();
     const routeOwnsNode = computed(() => versionPanel.owns(props.selectedNode));
     const versionsEnabled = config.isEnterprise === "true" || config.isCloud === "true";
+    const { hidden: hideEnterpriseFeatures } = useHideEnterpriseFeatures();
+    const versionsTabShown = computed(() => versionsEnabled || !hideEnterpriseFeatures.value);
     const compareDrawer = useVersionCompareDrawer();
     const markerQuery = useQuery(
       computed(() => ({
@@ -2537,6 +2540,10 @@ export default defineComponent({
     const showBehaviorTab = computed(
       () =>
         isAgentBehaviorContext.value && (aiObsLocked.value || agentBehaviorAccess.value.allowed),
+    );
+    const behaviorTabShown = computed(
+      () =>
+        isAgentBehaviorContext.value && (aiObsLocked.value || agentBehaviorAccess.value.visible),
     );
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -3680,6 +3687,8 @@ export default defineComponent({
       isGenAiNode,
       isAgentBehaviorContext,
       behaviorLocked,
+      behaviorTabShown,
+      versionsTabShown,
       aiObsLocked,
       aiObsLockedReason,
       onTabChange,

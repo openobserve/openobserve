@@ -7,6 +7,7 @@ import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import ONavGroup from "./ONavGroup.vue";
 import buildConfig from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import type { SubnavChild } from "./ONavbar.types";
 import { NAV_GROUPS } from "./navGroups";
 import { AIM_IDLE, aim } from "./hoverIntent";
@@ -568,6 +569,49 @@ describe("ONavGroup", () => {
       // The whole wrapper element is gone — not merely an empty flyout.
       expect(wrapper.find('[data-test="nav-group-infra"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="tile"]').exists()).toBe(false);
+    });
+
+    describe("a group of only Enterprise-locked children", () => {
+      const mountLockedOnly = () =>
+        mount(ONavGroup, {
+          props: {
+            groupKey: "locked-only",
+            title: "Locked only",
+            icon: "dns",
+            children: [
+              { titleKey: "menu.serviceGraph", icon: "share", name: "home", gate: "enterprise" },
+            ] as SubnavChild[],
+          },
+          global: {
+            plugins: [
+              createRouter({
+                history: createMemoryHistory(),
+                routes: [{ path: "/", name: "home", component: { template: "<div />" } }],
+              }),
+              makeGatedStore(true),
+              i18n,
+            ],
+            stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
+          },
+        });
+
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+      afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+      it("keeps the tile with its lock while the switch is off", () => {
+        wrapper = mountLockedOnly();
+        expect(wrapper.find('[data-test="nav-group-locked-only"]').exists()).toBe(true);
+      });
+
+      it("renders no tile, and no empty title, once the switch hides the upsell", () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        wrapper = mountLockedOnly();
+        expect(wrapper.find('[data-test="nav-group-locked-only"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="tile"]').exists()).toBe(false);
+      });
     });
 
     it("renders no tile when every child's route is missing from the build", async () => {
@@ -1689,9 +1733,12 @@ describe("ONavGroup", () => {
   describe("license feature state of a child", () => {
     beforeEach(() => {
       buildConfig.isEnterprise = "true";
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
     });
     afterEach(() => {
       buildConfig.isEnterprise = "false";
+      useHideEnterpriseFeatures().setHidden(false);
     });
 
     const workflowsChild: SubnavChild = {
@@ -1771,6 +1818,25 @@ describe("ONavGroup", () => {
       expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(false);
       expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
         false,
+      );
+    });
+
+    it("drops a locked child on OSS while Enterprise upsells are hidden", async () => {
+      buildConfig.isEnterprise = "false";
+      useHideEnterpriseFeatures().setHidden(true);
+      await mountWithFeature("locked");
+      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+        false,
+      );
+      expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(false);
+      expect(flyout().find('[data-test="nav-group-item-logstreams"]').exists()).toBe(true);
+    });
+
+    it("keeps a locked child on Enterprise even with the switch on", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      await mountWithFeature("locked");
+      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+        true,
       );
     });
 

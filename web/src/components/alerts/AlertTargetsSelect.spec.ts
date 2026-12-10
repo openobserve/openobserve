@@ -20,11 +20,13 @@
 // the normalized option list it receives.
 
 import { mount } from "@vue/test-utils";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import AlertTargetsSelect from "./AlertTargetsSelect.vue";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const OSelectStub = {
   name: "OSelect",
@@ -518,5 +520,60 @@ describe("AlertTargetsSelect", () => {
       expect(wrapper.emitted("update:destinations")!.at(-1)).toEqual([["slack"]]);
       expect(wrapper.emitted("update:workflows")!.at(-1)).toEqual([["wf-1"]]);
     });
+  });
+});
+
+describe("AlertTargetsSelect - hide Enterprise features", () => {
+  const { setHidden } = useHideEnterpriseFeatures();
+  const lockedProps = {
+    destinationOptions: ["slack"],
+    workflowOptions: [{ label: "Escalate", value: "wf-1" }],
+    workflowsEnabled: false,
+    workflowsLocked: true,
+  };
+  const btn = (wrapper: any) => wrapper.find('[data-test="create-workflow-btn"]');
+  const editions = config as any;
+  let edition: { isEnterprise: unknown; isCloud: unknown };
+
+  beforeEach(() => {
+    edition = { isEnterprise: editions.isEnterprise, isCloud: editions.isCloud };
+    editions.isEnterprise = "false";
+    editions.isCloud = "false";
+    localStorage.clear();
+    setHidden(false);
+  });
+
+  afterEach(() => {
+    editions.isEnterprise = edition.isEnterprise;
+    editions.isCloud = edition.isCloud;
+    setHidden(false);
+  });
+
+  it("keeps the locked workflows group and button when the opt-out is off", () => {
+    const wrapper = createWrapper(lockedProps);
+    expect(btn(wrapper).exists()).toBe(true);
+    expect(select(wrapper).props("options")).toContainEqual({ header: true, label: "Workflows" });
+  });
+
+  it("drops the locked button and the Workflows header on OSS when the opt-out is on", () => {
+    setHidden(true);
+    const wrapper = createWrapper(lockedProps);
+    expect(btn(wrapper).exists()).toBe(false);
+    expect(select(wrapper).props("options")).toEqual([{ label: "slack", value: "dest:slack" }]);
+  });
+
+  it("keeps the locked group on Enterprise with the opt-out on", () => {
+    setHidden(true);
+    editions.isEnterprise = "true";
+    const wrapper = createWrapper(lockedProps);
+    expect(btn(wrapper).exists()).toBe(true);
+    expect(select(wrapper).props("options")).toContainEqual({ header: true, label: "Workflows" });
+  });
+
+  it("keeps the locked group on Cloud with the opt-out on", () => {
+    setHidden(true);
+    editions.isCloud = "true";
+    const wrapper = createWrapper(lockedProps);
+    expect(btn(wrapper).exists()).toBe(true);
   });
 });

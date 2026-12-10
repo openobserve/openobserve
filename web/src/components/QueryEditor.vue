@@ -335,7 +335,8 @@ const aiAccess = computed(() =>
   checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
 );
 const aiFeatureVisible = computed(
-  () => !aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled),
+  () =>
+    aiAccess.value.visible && (!aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled)),
 );
 const aiFeatureEnabled = computed(() => aiFeatureVisible.value && aiAccess.value.allowed);
 

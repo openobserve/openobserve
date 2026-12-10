@@ -80,6 +80,7 @@ import {
   cipherKeysEnabled,
 } from "@/utils/enterpriseFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
@@ -244,6 +245,7 @@ export default defineComponent({
       const meta = isMetaOrg.value;
       const featureGateCtx = buildFeatureGateContext(store.state.zoConfig);
       const z = store.state.zoConfig;
+      const features = withoutLockedFeatures(z?.features, featureGateCtx);
 
       // Computed once per key, not per call site: `checkFeatureAccess` already
       // folds the "Cloud never offers this" distinction into `.visible`, so
@@ -260,19 +262,15 @@ export default defineComponent({
       const nodesAccess = checkFeatureAccess("nodes", featureGateCtx);
       const licenseAccess = checkFeatureAccess("license", featureGateCtx);
       // A locked license keeps the entry even where its runtime flag is off, so the lock stays discoverable.
-      const syntheticsLicense = menuState(
-        z?.features,
-        "synthetics",
-        z?.synthetics_enabled !== false,
-      );
+      const syntheticsLicense = menuState(features, "synthetics", z?.synthetics_enabled !== false);
       const correlationLicense = menuState(
-        z?.features,
+        features,
         "correlation",
         z?.service_streams_enabled !== false,
       );
-      const queryManagementLicense = featureState(z?.features, "query_management");
-      const aiToolsetsLicense = featureState(z?.features, "ai_toolsets");
-      const aiAssistantLicense = featureState(z?.features, "ai_assistant");
+      const queryManagementLicense = featureState(features, "query_management");
+      const aiToolsetsLicense = featureState(features, "ai_toolsets");
+      const aiAssistantLicense = featureState(features, "ai_assistant");
       // Toolsets and memory run inside the assistant, so either license closes both pages.
       const aiToolsetsVisible =
         aiToolsetsLicense !== "hidden" &&
@@ -280,9 +278,9 @@ export default defineComponent({
         aiToolsetsAccess.visible;
       const aiToolsetsLicenseLocked =
         aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
-      const byobLicense = featureState(z?.features, "byob");
-      const oncallLicense = menuState(z?.features, "oncall", z?.oncall_enabled !== false);
-      const alertsLocked = featureState(z?.features, "alerts") === "locked";
+      const byobLicense = featureState(features, "byob");
+      const oncallLicense = menuState(features, "oncall", z?.oncall_enabled !== false);
+      const alertsLocked = featureState(features, "alerts") === "locked";
 
       const items: (SectionHubItem & { group: string })[] = [
         {

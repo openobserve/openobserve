@@ -54,7 +54,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       agent-skeleton
       :show-agent-toggle="genAiAgentMappingAccess.allowed"
       :agent-toggle-locked-message="
-        !genAiAgentMappingAccess.allowed ? genAiAgentMappingAccess.message : undefined
+        !genAiAgentMappingAccess.allowed && genAiAgentMappingAccess.visible
+          ? genAiAgentMappingAccess.message
+          : undefined
       "
       :show-version="!compareMode"
       :labels="{
@@ -119,7 +121,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              real agent-version data) is never meaningful here — show the
              entry locked instead of hiding it, same treatment as the Agent
              toggle above. -->
-        <template v-else-if="!genAiAgentMappingAccess.allowed && !compareMode">
+        <template
+          v-else-if="
+            !genAiAgentMappingAccess.allowed && genAiAgentMappingAccess.visible && !compareMode
+          "
+        >
           <OButton
             variant="outline"
             size="sm"

@@ -184,7 +184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                    locked edition gets a stand-in button that opens the
                    upgrade dialog instead. -->
               <OButton
-                v-else
+                v-else-if="queuesAccess.visible"
                 variant="outline"
                 size="icon-xs"
                 :aria-label="t('aiObservability.traceActions.annotate.button')"
@@ -197,7 +197,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <OButton
-              v-if="canAnnotateContext"
+              v-if="canAnnotateContext && queuesAccess.visible"
               data-test="trace-details-dataset-trace-btn"
               variant="outline"
               size="icon-xs"

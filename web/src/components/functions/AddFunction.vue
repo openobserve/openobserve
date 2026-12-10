@@ -202,6 +202,7 @@ import {
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import analytics from "../../services/product_analytics";
 import TestFunction from "@/components/functions/TestFunction.vue";
 import FunctionsToolbar from "@/components/functions/FunctionsToolbar.vue";
@@ -382,6 +383,10 @@ export default defineComponent({
     const transformTypeOptions = computed(() => {
       const editingJsFunction = String((props.modelValue as any)?.transType ?? "0") === "1";
       const jsUnlocked = isJsAllowed.value || editingJsFunction;
+      // The locked JS option only opens the upgrade dialog, so opting out of upsells drops it.
+      if (!jsUnlocked && isHidingEnterpriseFeatures(buildFeatureGateContext())) {
+        return [{ label: t("function.vrl"), value: "0" }];
+      }
       return [
         { label: t("function.vrl"), value: "0" },
         { label: raw("JavaScript"), value: "1", disabled: !jsUnlocked },

@@ -21,6 +21,7 @@ import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
 import config from "@/aws-exports";
 import licenseServer from "@/services/license_server";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // Mock getImageURL
 vi.mock("@/utils/zincutils", () => ({
@@ -554,6 +555,72 @@ describe("About", () => {
         false,
       );
       expect(wrapper.find('[data-test="settings-license-features-missing"]').exists()).toBe(true);
+    });
+  });
+
+  describe("Hide Enterprise features", () => {
+    const TABLE = '[data-test="feature-comparison-table-edition-card"]';
+    const SHOW = '[data-test="about-show-enterprise-features"]';
+    const originalIsEnterprise = config.isEnterprise;
+    const originalIsCloud = config.isCloud;
+
+    const mountAbout = async () => {
+      const wrapper = mount(About, { global: { plugins: [i18n, store, router] } });
+      await flushPromises();
+      return wrapper;
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+    });
+
+    afterEach(() => {
+      config.isEnterprise = originalIsEnterprise;
+      config.isCloud = originalIsCloud;
+      useHideEnterpriseFeatures().setHidden(false);
+    });
+
+    it("shows the edition comparison on OSS by default", async () => {
+      const wrapper = await mountAbout();
+      expect(wrapper.find(TABLE).exists()).toBe(true);
+      expect(wrapper.find(SHOW).exists()).toBe(false);
+    });
+
+    it("swaps the comparison for a show link on OSS when hiding is on, keeping the license info", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = await mountAbout();
+      expect(wrapper.find(TABLE).exists()).toBe(false);
+      expect(wrapper.find(SHOW).exists()).toBe(true);
+      expect(wrapper.text()).toContain(i18n.global.t("about.license_info"));
+    });
+
+    it("brings the comparison back when the link is used", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = await mountAbout();
+      await wrapper.find(SHOW).trigger("click");
+      await flushPromises();
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
+      expect(wrapper.find(TABLE).exists()).toBe(true);
+    });
+
+    it("leaves the comparison on an Enterprise build even when the flag is set", async () => {
+      config.isEnterprise = "true";
+      useHideEnterpriseFeatures().setHidden(true);
+      vi.mocked(licenseServer.get_license).mockResolvedValue({
+        data: licenseResponse(),
+      } as never);
+      const wrapper = await mountAbout();
+      expect(wrapper.find(TABLE).exists()).toBe(true);
+      expect(wrapper.find(SHOW).exists()).toBe(false);
+    });
+
+    it("shows no comparison and no link on Cloud", async () => {
+      config.isCloud = "true";
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = await mountAbout();
+      expect(wrapper.find(TABLE).exists()).toBe(false);
+      expect(wrapper.find(SHOW).exists()).toBe(false);
     });
   });
 });

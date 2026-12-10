@@ -94,6 +94,7 @@ import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDi
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { confirmLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { applyThemeColors } from "@/utils/theme";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const mockOrganizations = organizations as any;
 const mockSettingsService = settingsService as any;
@@ -645,6 +646,64 @@ describe("General", () => {
       expect(
         wrapper.find('[data-test="setting_ent_custom_logo_img_file_upload_locked"]').exists(),
       ).toBe(false);
+    });
+  });
+
+  describe("Hide Enterprise features", () => {
+    const originalIsEnterprise = config.isEnterprise;
+    const originalIsCloud = config.isCloud;
+    const SWITCH = '[data-test="settings-show-enterprise-features"]';
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+      mockStore.state.zoConfig.meta_org = "test-org";
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+    });
+
+    afterEach(() => {
+      config.isEnterprise = originalIsEnterprise;
+      config.isCloud = originalIsCloud;
+      useHideEnterpriseFeatures().setHidden(false);
+    });
+
+    it("offers the switch on OSS, on by default", () => {
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH).exists()).toBe(true);
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(true);
+    });
+
+    it("hides the locked branding section and keeps the switch when turned off", async () => {
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      await nextTick();
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(true);
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(false);
+      expect(wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]').exists()).toBe(
+        false,
+      );
+      expect(wrapper.find(SWITCH).exists()).toBe(true);
+    });
+
+    it("brings the locked branding section back when turned on again", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = createWrapper();
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(false);
+      await wrapper.find(SWITCH).trigger("click");
+      await nextTick();
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(true);
+    });
+
+    it.each([
+      ["Enterprise", "true", "false"],
+      ["Cloud", "true", "true"],
+    ])("has no switch on %s", (_name, isEnterprise, isCloud) => {
+      config.isEnterprise = isEnterprise;
+      config.isCloud = isCloud;
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH).exists()).toBe(false);
     });
   });
 

@@ -1528,6 +1528,7 @@ import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { featureLockedLocation } from "@/utils/enterpriseFeatures";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import FolderList from "../common/sidebar/FolderList.vue";
 
 import MoveAcrossFolders from "../common/sidebar/MoveAcrossFolders.vue";
@@ -1943,11 +1944,13 @@ export default defineComponent({
     );
     const { locked: anomalyLicenseLocked, lockedReason: anomalyLockedReason } =
       useLicenseLock("anomaly_detection");
+    const anomalyAccess = useLockedAffordance("anomalyDetection");
     const anomalyDetectionTabVisible = computed(
       () =>
-        !anomalyDetectionEntitled.value ||
-        store.state.zoConfig.anomaly_detection_enabled === true ||
-        anomalyLicenseLocked.value,
+        anomalyAccess.value.visible &&
+        (!anomalyDetectionEntitled.value ||
+          store.state.zoConfig.anomaly_detection_enabled === true ||
+          anomalyLicenseLocked.value),
     );
     const isAnomalyDetectionEnabled = computed(
       () =>

@@ -98,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </span>
     </OTooltip>
-    <template v-else-if="workflowsLocked">
+    <template v-else-if="showWorkflowsLocked">
       <OButton
         data-test="create-workflow-btn"
         variant="outline"
@@ -121,6 +121,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -148,6 +149,10 @@ const props = defineProps<{
   /** Prepended to every data-test, so two pickers on one form stay distinct. */
   dataTestPrefix?: string;
 }>();
+
+// Store-free so the picker needs no Vuex; the opt-out is device-wide, not per-org.
+const hidingEnterprise = computed(() => isHidingEnterpriseFeatures(buildFeatureGateContext()));
+const showWorkflowsLocked = computed(() => !!props.workflowsLocked && !hidingEnterprise.value);
 
 const emit = defineEmits<{
   (e: "update:destinations", value: string[]): void;
@@ -245,7 +250,7 @@ const unlistedWorkflows = () =>
 const options = computed(() => {
   const dests = toTagged(props.destinationOptions, DEST);
   const missingDests = missingOptions(props.destinations, dests, DEST);
-  if (!props.workflowsEnabled && !props.workflowsLocked) {
+  if (!props.workflowsEnabled && !showWorkflowsLocked.value) {
     return [...dests, ...missingDests, ...unlistedWorkflows()];
   }
   const workflowsHeader = { header: true, label: t("alerts.alertSettings.targetsWorkflowsGroup") };

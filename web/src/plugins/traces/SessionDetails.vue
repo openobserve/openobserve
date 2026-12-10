@@ -80,7 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                locked edition gets a stand-in button that opens the upgrade
                dialog instead. -->
           <OButton
-            v-else
+            v-else-if="queuesAccess.visible"
             variant="outline"
             size="sm"
             data-test="session-detail-annotate-btn"

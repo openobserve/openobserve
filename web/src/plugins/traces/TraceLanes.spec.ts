@@ -31,8 +31,9 @@ vi.mock("vuex", () => ({
     },
   }),
 }));
+let correlationAccess = { allowed: true, visible: true };
 vi.mock("@/composables/useLockedAffordance", () => ({
-  useLockedAffordance: () => computed(() => ({ allowed: true })),
+  useLockedAffordance: () => computed(() => correlationAccess),
 }));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
   useEnterpriseUpgradeDialog: () => ({ open: vi.fn() }),
@@ -83,10 +84,27 @@ const mountLanes = (spanList = spans()) =>
 
 describe("TraceLanes", () => {
   beforeEach(() => {
+    correlationAccess = { allowed: true, visible: true };
     findRelatedTelemetry.mockReset();
     search.mockReset();
     metricsQueryRange.mockReset();
     metricsQuery.mockReset();
+  });
+
+  it("shows the locked upsell row when correlation is locked but visible", async () => {
+    correlationAccess = { allowed: false, visible: true };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
+  });
+
+  it("renders nothing when correlation is locked and hidden by the user", async () => {
+    correlationAccess = { allowed: false, visible: false };
+    const wrapper = mountLanes();
+    await flushPromises();
+    expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-lanes"]').exists()).toBe(false);
+    expect(findRelatedTelemetry).not.toHaveBeenCalled();
   });
 
   it("says so in one row when nothing correlates", async () => {

@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @update:open="(v) => !v && onDialogHide()"
   >
     <div
-      class="enterprise-dialog-v3 relative -mx-(--spacing-dialog-content-px) -my-(--spacing-dialog-content-py) overflow-hidden"
+      class="enterprise-dialog-v3 relative -mx-(--spacing-dialog-content-px) -my-(--spacing-dialog-content-py) flex max-h-[90vh] flex-col overflow-hidden"
     >
       <!-- Close Button -->
       <div class="text-text-secondary hover:text-text-body absolute top-4 right-4 z-100">
@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="dialog-split-layout flex max-h-[90vh] max-[56.25rem]:flex-col"
+        class="dialog-split-layout flex min-h-0 flex-1 max-[56.25rem]:flex-col"
         :class="{ 'cloud-layout': dialogConfig.isCloudLayout }"
       >
         <!-- Left Panel - Hero Section (hidden for Cloud) -->
@@ -200,6 +200,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-feature="openFeaturePage"
         />
       </div>
+
+      <div
+        v-if="canHideFeatures"
+        class="border-border-default bg-surface-base flex shrink-0 flex-col gap-1 border-t px-6 py-3"
+        data-test="enterprise-upgrade-hide-features-row"
+      >
+        <OSwitch
+          :model-value="false"
+          :label="t('enterpriseFeature.hideOnDevice')"
+          aria-describedby="enterprise-upgrade-hide-features-help"
+          data-test="enterprise-upgrade-hide-features"
+          @update:model-value="onHideFeatures"
+        />
+        <p id="enterprise-upgrade-hide-features-help" class="text-text-secondary text-xs">
+          {{ t("enterpriseFeature.hideOnDeviceHelp") }}
+        </p>
+      </div>
     </div>
   </ODialog>
 </template>
@@ -212,6 +229,9 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import EnterpriseOfferFeatureGrid from "@/components/EnterpriseOfferFeatureGrid.vue";
 import { useEnterpriseOfferContent } from "@/composables/useEnterpriseOfferContent";
 import { FREE_LIMIT_GB } from "@/utils/featureGate";
@@ -229,6 +249,7 @@ export default defineComponent({
     OButton,
     ODialog,
     OSkeleton,
+    OSwitch,
     EnterpriseOfferFeatureGrid,
   },
   props: {
@@ -247,6 +268,17 @@ export default defineComponent({
 
     const onDialogHide = () => {
       emit("update:modelValue", false);
+    };
+
+    // Only an unlicensed OSS build has upsells to opt out of.
+    const canHideFeatures = computed(
+      () => config.isEnterprise !== "true" && config.isCloud !== "true",
+    );
+    const onHideFeatures = (value: unknown) => {
+      if (value !== true) return;
+      useHideEnterpriseFeatures().setHidden(true);
+      showDialog.value = false;
+      onDialogHide();
     };
 
     const {
@@ -320,6 +352,8 @@ export default defineComponent({
       coreFeatures,
       enterpriseFeatures,
       onDialogHide,
+      canHideFeatures,
+      onHideFeatures,
       openDownloadPage,
       openDocsLink,
       contactSales,

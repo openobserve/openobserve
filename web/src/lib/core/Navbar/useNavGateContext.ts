@@ -17,6 +17,8 @@ import { computed, type ComputedRef } from "vue";
 import { useStore } from "vuex";
 
 import config from "@/aws-exports";
+import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 
 import { GATE_PREDICATES } from "./navGroups";
 import type { NavGateContext } from "./ONavbar.types";
@@ -89,7 +91,7 @@ export function useNavGateContext(): ComputedRef<NavGateContext> {
       fleetEnabled: z.fleet_enabled !== false,
       autoresolveEnabled: z.autoresolve_enabled === true,
       hiddenMenus,
-      features: z.features ?? {},
+      features: withoutLockedFeatures(z.features, buildFeatureGateContext(z)) ?? {},
     };
   });
 }

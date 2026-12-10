@@ -255,7 +255,12 @@ import {
   routeLockedFeature,
   type FeatureState,
 } from "@/utils/featureGate";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  isHidingEnterpriseFeatures,
+} from "@/utils/enterpriseFeatures";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import AppHeader from "../components/Header.vue";
 import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
@@ -551,6 +556,13 @@ export default defineComponent({
     const isEnterpriseOrCloud = config.isEnterprise == "true" || config.isCloud == "true";
     // Locked and hidden come from the license `features` map; the enabled path keeps the legacy flag for older backends.
     const features = computed(() => store.state.zoConfig?.features);
+    // The rail reads this map so hidden upsells vanish; `features` stays raw for the locked page.
+    const navFeatures = computed(() =>
+      withoutLockedFeatures(features.value, buildFeatureGateContext(store.state.zoConfig)),
+    );
+    const hidingUpsells = computed(() =>
+      isHidingEnterpriseFeatures(buildFeatureGateContext(store.state.zoConfig)),
+    );
     // `route.meta` merges every matched record, so a gated parent locks its child pages too.
     const lockedFeature = computed(() =>
       routeLockedFeature(
@@ -570,7 +582,7 @@ export default defineComponent({
 
     // Monitor needs no flag or (on OSS) license; the eval sections gate on `online_evals_enabled` themselves.
     const aiObservabilityMenuState = computed<FeatureState>(() =>
-      isEnterpriseOrCloud ? featureState(features.value, "ai_observability") : "enabled",
+      isEnterpriseOrCloud ? featureState(navFeatures.value, "ai_observability") : "enabled",
     );
 
     // Backend `/config` flag `synthetics_enabled` — `ZO_SYNTHETICS_ENABLED`, and
@@ -1074,12 +1086,13 @@ export default defineComponent({
       const existingIndex = linksList.value.findIndex((link) => link.name === name);
       const access = checkFeatureAccess(featureKey, buildFeatureGateContext(store.state.zoConfig));
       // The license map applies once the edition allows the feature; a locked license also turns its runtime flag off.
-      const license = access.allowed ? featureState(features.value, featureKey) : "enabled";
+      const license = access.allowed ? featureState(navFeatures.value, featureKey) : "enabled";
       const locked = !access.allowed;
       // The real page renders locked, so a license lock keeps the entry navigable.
       const licenseLocked = license === "locked";
       const lockedMessage = access.message;
-      const shouldShow = license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const shouldShow =
+        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
 
       if (!shouldShow) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
@@ -1144,7 +1157,7 @@ export default defineComponent({
     // Absorbed into the Reliability flyout (navGroups.ts), which places it after Incidents.
     const downtimesMenuState = computed<FeatureState>(() =>
       isEnterpriseOrCloud
-        ? menuState(features.value, "alerts", store.state.zoConfig?.downtimes_enabled === true)
+        ? menuState(navFeatures.value, "alerts", store.state.zoConfig?.downtimes_enabled === true)
         : "hidden",
     );
     const updateDowntimesMenu = () => {
@@ -1182,8 +1195,12 @@ export default defineComponent({
 
     // If `/config` resolves after this component mounted (or the state flips),
     // keep the menu in sync — same contract as the other flag-driven entries.
-    watch([isIncidentsEnabled, features], () => updateIncidentsMenu(), { immediate: false });
-    watch([isWorkflowsEnabled, features], () => updateWorkflowsMenu(), { immediate: false });
+    watch([isIncidentsEnabled, navFeatures, hidingUpsells], () => updateIncidentsMenu(), {
+      immediate: false,
+    });
+    watch([isWorkflowsEnabled, navFeatures, hidingUpsells], () => updateWorkflowsMenu(), {
+      immediate: false,
+    });
     const splitterModel = ref(100);
     const selectedLanguage: any = langList.find((l) => l.code == getLocale()) || langList[0];
 
@@ -1215,7 +1232,7 @@ export default defineComponent({
 
     // A locked license keeps the entry even with the runtime flag off, so the lock stays discoverable.
     const syntheticsMenuState = computed<FeatureState>(() =>
-      menuState(features.value, "synthetics", isSyntheticsEnabled.value),
+      menuState(navFeatures.value, "synthetics", isSyntheticsEnabled.value),
     );
     const updateSyntheticMenu = () => {
       syncFeatureLink(
@@ -1241,7 +1258,7 @@ export default defineComponent({
     });
 
     const profilesMenuState = computed<FeatureState>(() =>
-      menuState(features.value, "continuous_profiling", isProfilingEnabled.value),
+      menuState(navFeatures.value, "continuous_profiling", isProfilingEnabled.value),
     );
     const updateProfilesMenu = () => {
       syncFeatureLink(
@@ -1277,13 +1294,13 @@ export default defineComponent({
       linksList.value = linksList.value.flatMap((link) => {
         const key = LICENSED_LINKS[link.name];
         if (!key) return [link];
-        const state = featureState(features.value, key);
+        const state = featureState(navFeatures.value, key);
         if (state === "hidden") return [];
         const { licenseLocked: _, ...rest } = link;
         return [state === "locked" ? { ...rest, licenseLocked: true } : rest];
       });
     };
-    watch(features, () => applyLicenseStates(), { immediate: false });
+    watch(navFeatures, () => applyLicenseStates(), { immediate: false });
 
     // On-call's Pages/Teams/Routing entries live entirely inside the
     // `reliability` flyout (navGroups.ts), gated there by `gate: "oncall"`.

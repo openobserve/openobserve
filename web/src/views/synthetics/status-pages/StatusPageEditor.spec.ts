@@ -92,6 +92,7 @@ import StatusPageEditor from "./StatusPageEditor.vue";
 import StatusPagePreview from "./StatusPagePreview.vue";
 import type { StatusPageDomain } from "@/services/status_pages";
 import { builtInView, proxyView } from "@/test/unit/helpers/statusPageDomains";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // ── Stubs ──────────────────────────────────────────────────────────────────
 
@@ -372,6 +373,64 @@ describe("StatusPageEditor", () => {
 
       const logo = wrapper.find('[data-test="status-page-logo-preview"]');
       expect(logo.attributes("src")).toBe("data:image/svg+xml;base64,PHN2ZyB4bWxucz0i");
+    });
+  });
+
+  describe("branding images with the Enterprise opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    const logo = '[data-test="status-page-logo-field"]';
+    const favicon = '[data-test="status-page-favicon-field"]';
+
+    beforeEach(() => {
+      localStorage.clear();
+      setHidden(false);
+      mockConfig.isCloud = "false";
+      mockConfig.isEnterprise = "false";
+    });
+
+    afterEach(() => setHidden(false));
+
+    it("keeps the locked logo and favicon pickers on OSS when the opt-out is off", async () => {
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(wrapper.find(logo).exists()).toBe(true);
+      expect(wrapper.find(favicon).exists()).toBe(true);
+    });
+
+    it("drops the locked pickers on OSS when the opt-out is on", async () => {
+      setHidden(true);
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(wrapper.find(logo).exists()).toBe(false);
+      expect(wrapper.find(favicon).exists()).toBe(false);
+      expect(wrapper.find('[data-test="status-page-accent-color"]').exists()).toBe(true);
+    });
+
+    it("keeps a picker that already holds an image so it can be cleared", async () => {
+      setHidden(true);
+      mockGet.mockResolvedValue({ data: { ...pageFixture(), logo_img: "AAAA" } });
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(wrapper.find(logo).exists()).toBe(true);
+      expect(wrapper.find(favicon).exists()).toBe(false);
+    });
+
+    it("keeps the pickers on Enterprise with the opt-out on", async () => {
+      setHidden(true);
+      mockConfig.isEnterprise = "true";
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(wrapper.find(logo).exists()).toBe(true);
+      expect(wrapper.find(favicon).exists()).toBe(true);
+    });
+
+    it("keeps the pickers on Cloud with the opt-out on", async () => {
+      setHidden(true);
+      mockConfig.isCloud = "true";
+      wrapper = makeWrapper();
+      await flushPromises();
+      expect(wrapper.find(logo).exists()).toBe(true);
+      expect(wrapper.find(favicon).exists()).toBe(true);
     });
   });
 

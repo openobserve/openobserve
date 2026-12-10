@@ -56,6 +56,7 @@ import store from "@/test/unit/helpers/store";
 import service_accounts from "@/services/service_accounts";
 import config from "@/aws-exports";
 import { queryClient } from "@/composables/query/queryClient";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -1386,6 +1387,94 @@ describe("ServiceAccountsList Component", () => {
       wrapper.vm.serviceAccountRoles = { "svc@example.com": ["editor", "viewer"] };
       expect(wrapper.vm.serviceAccountRolesText("svc@example.com")).toBe("editor, viewer");
       expect(wrapper.vm.serviceAccountRolesText("unknown@example.com")).toBe("—");
+    });
+  });
+
+  describe("Enterprise opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    let extra;
+
+    const mountWith = (isEnterprise) => {
+      config.isEnterprise = isEnterprise;
+      extra = mount(ServiceAccountsList, {
+        global: {
+          plugins: [[{ platform }], [i18n]],
+          provide: { [routerKey]: mockRouter, store, platform },
+          mocks: { $router: mockRouter, $route: mockRouter.currentRoute.value },
+          stubs: {
+            "router-link": true,
+            "router-view": true,
+            AddServiceAccount: true,
+            Pagination: true,
+            NoData: true,
+            ODialog: {
+              name: "ODialog",
+              template: '<div class="o-dialog-stub" v-if="open"><slot /></div>',
+              props: ["open", "persistent", "size", "title", "subTitle", "showClose", "width"],
+              emits: ["update:open"],
+            },
+          },
+        },
+      });
+      return extra;
+    };
+    const nextStep = () => extra.find('[data-test="service-accounts-list-token-next-step"]');
+    const hasRolesColumn = () => extra.vm.columns.some((c) => c.id === "roles");
+
+    beforeEach(() => {
+      localStorage.clear();
+      setHidden(false);
+    });
+
+    afterEach(() => {
+      extra?.unmount();
+      extra = null;
+      config.isEnterprise = "true";
+      setHidden(false);
+    });
+
+    it("keeps the locked Roles column and quick-add links on OSS when the opt-out is off", async () => {
+      mountWith("false");
+      extra.vm.revealToken("tok", "svc@example.com", {
+        assigned: { roles: [], groups: [] },
+        failed: { roles: [], groups: [] },
+      });
+      await nextTick();
+      expect(hasRolesColumn()).toBe(true);
+      expect(nextStep().exists()).toBe(true);
+      expect(extra.find('[data-test="service-accounts-list-token-add-to-role"]').exists()).toBe(
+        true,
+      );
+    });
+
+    it("drops the Roles column and the quick-add links on OSS when the opt-out is on", async () => {
+      setHidden(true);
+      mountWith("false");
+      extra.vm.revealToken("tok", "svc@example.com", {
+        assigned: { roles: [], groups: [] },
+        failed: { roles: [], groups: [] },
+      });
+      await nextTick();
+      expect(hasRolesColumn()).toBe(false);
+      expect(nextStep().exists()).toBe(false);
+      expect(extra.find('[data-test="service-accounts-list-token-add-to-role"]').exists()).toBe(
+        false,
+      );
+      expect(extra.find('[data-test="service-accounts-list-token-add-to-group"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it("keeps the Roles column and links on Enterprise with the opt-out on", async () => {
+      setHidden(true);
+      mountWith("true");
+      extra.vm.revealToken("tok", "svc@example.com", {
+        assigned: { roles: [], groups: [] },
+        failed: { roles: [], groups: [] },
+      });
+      await nextTick();
+      expect(hasRolesColumn()).toBe(true);
+      expect(nextStep().exists()).toBe(true);
     });
   });
 

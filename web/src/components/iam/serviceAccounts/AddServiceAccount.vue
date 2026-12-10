@@ -67,11 +67,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Access grants happen in the same flow. Roles/groups are locked
              (not hidden) when rbac isn't allowed — see rbacAccess — so OSS
-             shows what it's missing instead of pretending it doesn't exist.
+             shows what it's missing, unless the user opted out of Enterprise upsells.
              Both pickers are optional; assignments are applied after the
              account is created, and failures surface in the token-reveal
              screen without blocking it. -->
-        <template v-if="!beingUpdated && rbacState !== 'hidden'">
+        <template v-if="!beingUpdated && rbacState !== 'hidden' && rbacAccess.visible">
           <!-- RBAC not allowed: the select would write to form state and the
                button would open AddRole on click, so a locked click is caught
                on this wrapper BEFORE it reaches either — removing `disabled`
@@ -158,7 +158,6 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import AddRole from "@/components/iam/roles/AddRole.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
-import service_accounts from "@/services/service_accounts";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { updateRole, updateGroup } from "@/services/iam";

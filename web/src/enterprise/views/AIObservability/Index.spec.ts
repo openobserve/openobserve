@@ -164,6 +164,7 @@ beforeAll(() => import("./Index.vue"), 30_000);
 
 beforeEach(() => {
   vi.resetModules();
+  localStorage.clear();
   mockPush.mockClear();
   mockIsEnterprise = "false";
   mockIsCloud = "false";
@@ -436,6 +437,41 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
 
   it("keeps every section, locked, on OSS — the edition gate applies there, not the flag", async () => {
     mockIsEnterprise = "false";
+    const wrapper = await mountShell();
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
+  });
+});
+
+// The switch is read from localStorage when its module loads, so each test sets it before mounting.
+describe("AIObservabilityShell — hiding Enterprise upsells", () => {
+  const hideUpsells = () => localStorage.setItem("o2_hide_enterprise_features", "true");
+
+  it("keeps every locked item while the switch is off", async () => {
+    const wrapper = await mountShell();
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
+  });
+
+  it("drops every locked item, the Playground foot and the Tools menu on OSS while the switch is on", async () => {
+    hideUpsells();
+    const wrapper = await mountShell();
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(["llmInsights", "sessions", "costUsage"]);
+    expect(groupsOf(wrapper).map((g) => g.label)).toEqual(["aiObservability.sections.monitor"]);
+    expect(wrapper.find('[data-test="ai-rail-tools"]').exists()).toBe(false);
+    expect((wrapper.vm as any).$.setupState.footerItem ?? undefined).toBeUndefined();
+  });
+
+  it("keeps every item on an Enterprise build", async () => {
+    hideUpsells();
+    mockIsEnterprise = "true";
+    mockState.zoConfig = { version: "v1", online_evals_enabled: true };
+    const wrapper = await mountShell();
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
+  });
+
+  it("keeps every item on a Cloud build", async () => {
+    hideUpsells();
+    mockIsCloud = "true";
+    mockState.zoConfig = { version: "v1", online_evals_enabled: true };
     const wrapper = await mountShell();
     expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
   });

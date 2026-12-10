@@ -1950,7 +1950,7 @@ export default defineComponent({
       return filtered;
     };
 
-    const columns: OTableColumnDef<any>[] = [
+    const baseColumns: OTableColumnDef<any>[] = [
       {
         id: "name",
         header: t("logStream.propertyName"),
@@ -1983,20 +1983,27 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      // SDR column — shown locked (not hidden) in builds that don't unlock
-      // the regex-pattern association feature; see sdrAccess.
-      {
-        id: "patterns",
-        header: raw("SDR"),
-        accessorKey: "patterns",
-        sortable: false,
-        size: COL.template,
-        meta: {
-          align: "left",
-          headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
-        },
-      },
     ];
+
+    // SDR column: locked when the build lacks it, dropped when upsells are hidden.
+    const columns = computed<OTableColumnDef<any>[]>(() => [
+      ...baseColumns,
+      ...(sdrAccess.value.visible
+        ? [
+            {
+              id: "patterns",
+              header: raw("SDR"),
+              accessorKey: "patterns",
+              sortable: false,
+              size: COL.template,
+              meta: {
+                align: "left" as const,
+                headerTooltip: sdrAccess.value.allowed ? undefined : sdrAccess.value.message,
+              },
+            },
+          ]
+        : []),
+    ]);
 
     const redBtnColumns: OTableColumnDef<any>[] = [
       {

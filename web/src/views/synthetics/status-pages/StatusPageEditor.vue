@@ -121,6 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="status-page-branding-row"
                   >
                     <StatusPageImageField
+                      v-if="showImageField(previewValues.logo_img)"
                       :label="t('statusPages.fields.logo')"
                       :clear-label="
                         usingOrgLogoDefault
@@ -141,6 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     />
 
                     <StatusPageImageField
+                      v-if="showImageField(previewValues.favicon_img)"
                       :label="t('statusPages.fields.favicon')"
                       :clear-label="t('statusPages.fields.faviconRemove')"
                       :image="previewValues.favicon_img"
@@ -358,6 +360,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import type { FileValue } from "@/lib/forms/File/OFile.types";
 import StatusPagePreview from "./StatusPagePreview.vue";
 import StatusPageImageField from "./StatusPageImageField.vue";
@@ -420,6 +423,11 @@ const orgIdentifier = computed<string>(
 // Same build check as StatusPagesList's notices and custom domain actions.
 const advancedEnabled = computed(() => config.isCloud === "true" || config.isEnterprise === "true");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
+// A locked picker only upsells, so opting out drops it unless an image is already saved to clear.
+const hidingEnterprise = computed(() =>
+  isHidingEnterpriseFeatures(buildFeatureGateContext((store.state as any).zoConfig)),
+);
+const showImageField = (image: unknown) => !hidingEnterprise.value || !!image;
 
 // Self-hosted enterprise only, never cloud: the org-wide logo (Settings →
 // General) is an on-prem-org concept, so defaulting/overriding a status

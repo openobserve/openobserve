@@ -22,6 +22,7 @@ import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import Header from "@/components/Header.vue";
 import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderChip.vue";
 import * as cookies from "@/utils/cookies";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { chartColor } from "@/utils/chartTheme";
 import { loadPackCatalog } from "@/composables/starterPacks/usePackCatalog";
 import starterPacksService from "@/services/starter_packs";
@@ -518,6 +519,44 @@ describe("Header Component", () => {
       expect(quotaWarning.exists()).toBe(false);
 
       quotaWrapper.unmount();
+    });
+  });
+
+  describe("Hide Enterprise features", () => {
+    const UPGRADE_BTN = '[data-test="upgrade-to-enterprise-btn"]';
+    const upgradeBtnFor = async (configOverrides: Record<string, string>) => {
+      const header = createWrapper({ mountType: "mount", configOverrides });
+      await header.vm.$nextTick();
+      return header;
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+    });
+    afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+    it("shows the upgrade button on OSS by default", async () => {
+      const header = await upgradeBtnFor({});
+      expect(header.find(UPGRADE_BTN).exists()).toBe(true);
+      header.unmount();
+    });
+
+    it("drops the upgrade button on OSS when hiding is on", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const header = await upgradeBtnFor({});
+      expect(header.find(UPGRADE_BTN).exists()).toBe(false);
+      header.unmount();
+    });
+
+    it.each([
+      ["Enterprise", { isEnterprise: "true", isCloud: "false" }],
+      ["Cloud", { isEnterprise: "true", isCloud: "true" }],
+    ])("keeps the edition badge on %s when the flag is on", async (_name, configOverrides) => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const header = await upgradeBtnFor(configOverrides);
+      expect(header.find(UPGRADE_BTN).exists()).toBe(true);
+      header.unmount();
     });
   });
 

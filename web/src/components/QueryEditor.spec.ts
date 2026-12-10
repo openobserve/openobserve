@@ -51,6 +51,7 @@ vi.mock("@/aws-exports", () => ({
 // Component import must come after all vi.mock() declarations.
 import QueryEditor from "./QueryEditor.vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // ── CodeQueryEditor stub ─────────────────────────────────────────────────────
 
@@ -629,5 +630,49 @@ describe("QueryEditor", () => {
       wrapper = mountQueryEditor({ fullTextSearch: false });
       expect(wrapper.findComponent(codeQueryEditorStub).props("fullTextSearch")).toBe(false);
     });
+  });
+});
+
+describe("QueryEditor — hiding Enterprise features", () => {
+  let wrapper: VueWrapper;
+  const AI_BTN = '[data-test="query-editor-ai-toggle-btn"]';
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+    store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: false });
+  });
+
+  it("shows the locked AI toggle on OSS when not hidden", async () => {
+    wrapper = mountQueryEditor();
+    await nextTick();
+    expect(wrapper.find(AI_BTN).exists()).toBe(true);
+  });
+
+  it("drops the locked AI toggle on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    wrapper = mountQueryEditor();
+    await nextTick();
+    expect(wrapper.find(AI_BTN).exists()).toBe(false);
+  });
+
+  it("keeps the AI toggle on an enterprise build even when the flag is set", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isEnterprise = "true";
+    store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
+    wrapper = mountQueryEditor();
+    await nextTick();
+    expect(wrapper.find(AI_BTN).exists()).toBe(true);
   });
 });

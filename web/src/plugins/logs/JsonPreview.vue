@@ -40,7 +40,7 @@
         </span>
       </OTooltip>
       <OButton
-        v-else-if="showViewRelatedBtn"
+        v-else-if="showViewRelatedBtn && correlationAccess.visible"
         size="xs"
         variant="outline"
         class="me-2 mb-1.5"
@@ -187,7 +187,7 @@
           />
           <!-- Without the assistant the field still opens the regex editor with its value to test. -->
           <ODropdownItem
-            v-else
+            v-else-if="regexPatternsAccess.visible"
             data-test="redirect-to-regex-pattern-btn"
             @select.stop="regexHandoff(String(key), value[key])"
           >

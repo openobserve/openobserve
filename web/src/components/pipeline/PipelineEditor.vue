@@ -149,7 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <OButton
-        v-if="!aiAccess.allowed"
+        v-if="aiAccess.visible && !aiAccess.allowed"
         variant="ai-subtle"
         size="icon-toolbar"
         @click="openUpgradeDialog"
@@ -166,7 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </OButton>
       <AiEntryButton
-        v-else
+        v-else-if="aiAccess.allowed"
         appearance="toggle"
         verb="ask"
         entry-kind="editor_toggle"
@@ -492,7 +492,7 @@ const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );
 
-// Edition check via the registry; OSS gets the locked button and upgrade dialog.
+// Edition check via the registry; OSS gets the locked button and upgrade dialog unless it opted out.
 const aiAccess = useLockedAffordance("aiAssistant");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 

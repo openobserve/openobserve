@@ -14,13 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, ref, watch } from "vue";
 import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
 
 import ImportFunction from "@/components/functions/ImportFunction.vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { queryClient } from "@/composables/query/queryClient";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import i18n from "@/locales";
@@ -578,6 +579,48 @@ describe("ImportFunction", () => {
       const options = wrapper.vm.transTypeOptions;
       expect(options.map((o: any) => o.value)).toEqual(["0", "1"]);
       expect(wrapper.vm.isJsAllowed).toBe(true);
+    });
+
+    describe("with the Enterprise opt-out", () => {
+      const { setHidden } = useHideEnterpriseFeatures();
+      const optionValues = async () => {
+        const wrapper = mountScreen();
+        await flushPromises();
+        return wrapper.vm.transTypeOptions.map((o: any) => o.value);
+      };
+
+      beforeEach(() => {
+        localStorage.clear();
+        setHidden(false);
+        (config as any).isEnterprise = "false";
+        (config as any).isCloud = "false";
+      });
+
+      afterEach(() => {
+        setHidden(false);
+        (config as any).isCloud = "false";
+      });
+
+      it("keeps the JavaScript option when the opt-out is off", async () => {
+        expect(await optionValues()).toEqual(["0", "1"]);
+      });
+
+      it("OSS: drops the locked JavaScript option when the opt-out is on", async () => {
+        setHidden(true);
+        expect(await optionValues()).toEqual(["0"]);
+      });
+
+      it("enterprise keeps the JavaScript option with the opt-out on", async () => {
+        setHidden(true);
+        (config as any).isEnterprise = "true";
+        expect(await optionValues()).toEqual(["0", "1"]);
+      });
+
+      it("cloud keeps the JavaScript option with the opt-out on", async () => {
+        setHidden(true);
+        (config as any).isCloud = "true";
+        expect(await optionValues()).toEqual(["0", "1"]);
+      });
     });
 
     it("picking the locked JavaScript option opens the upgrade dialog instead of selecting it", async () => {

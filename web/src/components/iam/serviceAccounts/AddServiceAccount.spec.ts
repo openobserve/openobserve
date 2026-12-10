@@ -27,6 +27,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 vi.mock("@/services/service_accounts", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -257,6 +259,62 @@ describe("AddServiceAccount", () => {
       expect(getGroups).not.toHaveBeenCalled();
       w.unmount();
       store.state.zoConfig = saved;
+    });
+  });
+
+  describe("Enterprise opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    const originalEdition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+    const pickers = [
+      "iam-add-service-account-roles-select",
+      "iam-add-service-account-groups-select",
+      "iam-add-service-account-create-role-btn",
+    ];
+    let other: VueWrapper<any> | null = null;
+    const mountOther = () => {
+      other = mountComp();
+      return other;
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      setHidden(false);
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+    });
+
+    afterEach(() => {
+      other?.unmount();
+      other = null;
+      (config as any).isEnterprise = originalEdition.isEnterprise;
+      (config as any).isCloud = originalEdition.isCloud;
+      setHidden(false);
+    });
+
+    it("keeps the locked pickers on OSS when the opt-out is off", () => {
+      const w = mountOther();
+      pickers.forEach((id) => expect(w.find(`[data-test="${id}"]`).exists()).toBe(true));
+    });
+
+    it("drops the locked pickers on OSS when the opt-out is on", () => {
+      setHidden(true);
+      const w = mountOther();
+      pickers.forEach((id) => expect(w.find(`[data-test="${id}"]`).exists()).toBe(false));
+      expect(getNameInput(w).exists()).toBe(true);
+    });
+
+    it("keeps the pickers on Enterprise with the opt-out on", () => {
+      setHidden(true);
+      (config as any).isEnterprise = "true";
+      const w = mountOther();
+      pickers.forEach((id) => expect(w.find(`[data-test="${id}"]`).exists()).toBe(true));
+    });
+
+    it("keeps the pickers on Cloud with the opt-out on", () => {
+      setHidden(true);
+      (config as any).isCloud = "true";
+      const w = mountOther();
+      pickers.forEach((id) => expect(w.find(`[data-test="${id}"]`).exists()).toBe(true));
     });
   });
 

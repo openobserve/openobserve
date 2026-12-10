@@ -3,6 +3,8 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import JsonPreview from "@/plugins/logs/JsonPreview.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { nextTick } from "vue";
 import {
   COPY_CONFIRM_MS,
@@ -1423,5 +1425,76 @@ describe("JsonPreview in-place copy", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("JsonPreview — hiding Enterprise features", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+  const REGEX_ITEM = '[data-test="redirect-to-regex-pattern-btn"]';
+  const RELATED_BTN = '[data-test="log-correlation-btn"]';
+
+  const mountPreview = async () => {
+    store.state.zoConfig = { ai_enabled: true, service_streams_enabled: true };
+    const slotted = { template: "<div><slot /></div>" };
+    const w = mount(JsonPreview, {
+      props: { value: { a: 1 }, mode: "sidebar", streamName: "test-stream" },
+      global: {
+        plugins: [i18n],
+        provide: { store },
+        stubs: {
+          AppTabs: true,
+          CodeQueryEditor: true,
+          ODropdown: slotted,
+          ODropdownItem: slotted,
+          OButton: { template: '<button v-bind="$attrs"><slot /></button>' },
+          OIcon: true,
+          OTooltip: true,
+          LogsHighLighting: true,
+          ChunkedContent: true,
+          EqualIcon: true,
+          NotEqualIcon: true,
+        },
+      },
+    });
+    await flushPromises();
+    return w;
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    (config as any).isEnterprise = originalIsEnterprise;
+    (config as any).isCloud = originalIsCloud;
+    store.state.zoConfig = { ai_enabled: true };
+  });
+
+  it("shows the locked regex item and View Related on OSS when not hidden", async () => {
+    const w = await mountPreview();
+    expect(w.find(REGEX_ITEM).exists()).toBe(true);
+    expect(w.find(RELATED_BTN).exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("drops the locked regex item and View Related on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const w = await mountPreview();
+    expect(w.find(REGEX_ITEM).exists()).toBe(false);
+    expect(w.find(RELATED_BTN).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("keeps the regex item on an enterprise build even when the flag is set", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    (config as any).isEnterprise = "true";
+    const w = await mountPreview();
+    expect(w.find(REGEX_ITEM).exists()).toBe(true);
+    w.unmount();
   });
 });

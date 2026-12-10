@@ -231,6 +231,7 @@ import { useMutation } from "@tanstack/vue-query";
 
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import config from "@/aws-exports";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -324,10 +325,15 @@ export default defineComponent({
     // JavaScript always appears in the dropdown — selectable (not hidden,
     // not disabled) in builds that don't unlock it, same as the Add form's
     // toggle; picking it opens the upgrade dialog instead (see updateTransType).
-    const transTypeOptions = computed(() => [
-      { label: t("function.vrl"), value: "0" },
-      { label: raw("JavaScript"), value: "1" },
-    ]);
+    // Opting out of upsells drops it, since picking it only opens the upgrade dialog.
+    const transTypeOptions = computed(() =>
+      !isJsAllowed.value && isHidingEnterpriseFeatures(buildFeatureGateContext())
+        ? [{ label: t("function.vrl"), value: "0" }]
+        : [
+            { label: t("function.vrl"), value: "0" },
+            { label: raw("JavaScript"), value: "1" },
+          ],
+    );
 
     // Set at each call site, so one declared mutation covers both create and override.
     const isOverride = ref(false);

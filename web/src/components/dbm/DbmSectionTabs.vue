@@ -115,6 +115,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { buildFeatureGateContext, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
 import { badgeCount, countVantage, type DbmCountClaim } from "@/utils/dbm/format";
 import {
   DBM_ORIGIN_QUERY_KEY,
@@ -327,7 +328,7 @@ const carriedQuery = computed(() => {
   return rest;
 });
 
-const sections = computed<Section[]>(() => [
+const allSections = computed<Section[]>(() => [
   {
     key: "overview",
     label: t("dbm.page.tabs.overview"),
@@ -414,6 +415,13 @@ const sections = computed<Section[]>(() => [
     disabled: !isEnterprise.value,
   },
 ]);
+
+// The locked tabs are upsells; with OSS upsells hidden they are dropped, not dimmed.
+const sections = computed(() =>
+  isHidingEnterpriseFeatures(buildFeatureGateContext())
+    ? allSections.value.filter((s) => !s.disabled)
+    : allSections.value,
+);
 
 const navigate = (key: string | number) => {
   if (key === activeTab.value) return;

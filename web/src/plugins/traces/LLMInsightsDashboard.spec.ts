@@ -187,6 +187,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 // The KPI cache is a module singleton (survives remounts in the app); clear it
 // between tests so a warmed entry from one mount doesn't suppress the fetch in
@@ -852,6 +853,51 @@ describe("LLMInsightsDashboard — OSS builds (neither isEnterprise nor isCloud 
     const wrapper = mountDashboard();
     await (wrapper.vm as any).refresh();
     await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
+  });
+});
+
+describe("LLMInsightsDashboard — hiding Enterprise features", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  afterEach(() => {
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+  });
+
+  const mountLoaded = async () => {
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh();
+    await flushPromises();
+    return wrapper;
+  };
+
+  it("keeps the locked Compare entry and the Agent toggle on OSS when not hidden", async () => {
+    const wrapper = await mountLoaded();
+    expect(wrapper.find("[data-test='llm-insights-compare-locked']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
+  });
+
+  it("drops the locked Compare entry and the locked Agent toggle on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    const wrapper = await mountLoaded();
+    expect(wrapper.find("[data-test='llm-insights-compare-locked']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(false);
+  });
+
+  it("ignores the flag on a cloud build", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isCloud = "true";
+    const wrapper = await mountLoaded();
     expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
   });
 });

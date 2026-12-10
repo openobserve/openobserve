@@ -20,6 +20,7 @@ import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
 import buildFlags from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import {
   fullConfigLoad,
   markFullConfigFailed,
@@ -533,6 +534,58 @@ describe("SettingsIndex", () => {
       expect(regexItem?.visible).not.toBe(false);
       expect(pipelineItem?.locked).toBe(true);
       expect(regexItem?.locked).toBe(true);
+    });
+
+    describe("hiding Enterprise upsells", () => {
+      const setEdition = async (isEnterprise: string, isCloud: string) => {
+        const config = (await import("@/aws-exports")).default;
+        vi.mocked(config).isEnterprise = isEnterprise;
+        vi.mocked(config).isCloud = isCloud;
+      };
+      const keysUnder = (zoConfig: Record<string, unknown> = {}) => {
+        mockStore.state.zoConfig = { service_streams_enabled: true, ...zoConfig } as any;
+        return getAllItems(createWrapper())
+          .filter((i: any) => i.visible !== false)
+          .map((i: any) => i.key);
+      };
+      const LOCKED_KEYS = [
+        "pipeline_destinations",
+        "regex_patterns",
+        "queryManagement",
+        "license",
+        "storageSettings",
+      ];
+
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+      afterEach(async () => {
+        useHideEnterpriseFeatures().setHidden(false);
+        await setEdition("true", "true");
+      });
+
+      it("keeps the locked items while the switch is off", async () => {
+        await setEdition("false", "false");
+        const keys = keysUnder({ features: { synthetics: "locked" } });
+        for (const key of [...LOCKED_KEYS, "synthetics_locations"]) expect(keys).toContain(key);
+      });
+
+      it("drops every Enterprise-locked and license-locked item on OSS while the switch is on", async () => {
+        await setEdition("false", "false");
+        useHideEnterpriseFeatures().setHidden(true);
+        const keys = keysUnder({ features: { synthetics: "locked", byob: "locked" } });
+        for (const key of [...LOCKED_KEYS, "synthetics_locations"]) expect(keys).not.toContain(key);
+        expect(keys).toContain("general");
+      });
+
+      it("keeps the items on an Enterprise build", async () => {
+        await setEdition("true", "false");
+        useHideEnterpriseFeatures().setHidden(true);
+        const keys = keysUnder({ features: { synthetics: "locked" } });
+        expect(keys).toContain("synthetics_locations");
+        expect(keys).toContain("license");
+      });
     });
 
     // Cloud never offers this batch at all — not even locked — because a

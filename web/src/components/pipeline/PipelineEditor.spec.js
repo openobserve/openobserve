@@ -14,16 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import PipelineEditor from "./PipelineEditor.vue";
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { reactive } from "vue";
+import { nextTick, reactive } from "vue";
 import useDnD from "@/plugins/pipelines/useDnD";
 import pipelineService from "@/services/pipelines";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
+import config from "@/aws-exports";
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: vi.fn(() => vi.fn()),
@@ -304,6 +306,92 @@ describe("PipelineEditor", () => {
       expect(remoteNode).toBeTruthy();
       expect(remoteNode.locked).toBe(true);
       expect(remoteNode.lockedMessage).toBeTruthy();
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  describe("Enterprise gating — opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    const aiButton = () => document.querySelector('[data-test="menu-link-ai-item"]');
+
+    beforeEach(() => {
+      localStorage.clear();
+      setHidden(false);
+    });
+
+    afterEach(() => setHidden(false));
+
+    it("keeps the locked AI button and Remote Destination node when the opt-out is off", () => {
+      expect(aiButton()).not.toBeNull();
+      expect(mockPipelineObj.nodeTypes.some((n) => n.subtype === "remote_stream")).toBe(true);
+    });
+
+    it("drops the locked AI button, and no assistant door appears, on OSS with the opt-out on", async () => {
+      setHidden(true);
+      await nextTick();
+      expect(aiButton()).toBeNull();
+      expect(document.querySelector('[data-test="ai-entry-json-editor-ask"]')).toBeNull();
+    });
+
+    it("leaves the Remote Destination node out of the palette on OSS with the opt-out on", () => {
+      setHidden(true);
+      const hiddenPipelineObj = buildMockPipelineObj();
+      mockPipelineObj = hiddenPipelineObj;
+      const second = mount(PipelineEditor, {
+        attachTo: document.body,
+        global: {
+          provide: { store },
+          plugins: [i18n, router],
+          stubs: {
+            ODrawer: ODrawerStub,
+            PipelineFlow: true,
+            QueryForm: true,
+            ConditionForm: true,
+            AssociateFunction: true,
+            StreamNode: true,
+            ExternalDestination: true,
+            ConfirmDialog: true,
+            "confirm-dialog": true,
+            OTooltip: true,
+            Teleport: false,
+          },
+        },
+      });
+      expect(hiddenPipelineObj.nodeTypes.some((n) => n.subtype === "remote_stream")).toBe(false);
+      second.unmount();
+    });
+
+    it("keeps the unlocked Remote Destination node on Enterprise with the opt-out on", () => {
+      const originalEnterprise = config.isEnterprise;
+      config.isEnterprise = "true";
+      setHidden(true);
+      const enterprisePipelineObj = buildMockPipelineObj();
+      mockPipelineObj = enterprisePipelineObj;
+      const second = mount(PipelineEditor, {
+        attachTo: document.body,
+        global: {
+          provide: { store },
+          plugins: [i18n, router],
+          stubs: {
+            ODrawer: ODrawerStub,
+            PipelineFlow: true,
+            QueryForm: true,
+            ConditionForm: true,
+            AssociateFunction: true,
+            StreamNode: true,
+            ExternalDestination: true,
+            ConfirmDialog: true,
+            "confirm-dialog": true,
+            OTooltip: true,
+            Teleport: false,
+          },
+        },
+      });
+      const remote = enterprisePipelineObj.nodeTypes.find((n) => n.subtype === "remote_stream");
+      config.isEnterprise = originalEnterprise;
+      second.unmount();
+      expect(remote).toBeTruthy();
+      expect(remote.locked).toBe(false);
     });
   });
 

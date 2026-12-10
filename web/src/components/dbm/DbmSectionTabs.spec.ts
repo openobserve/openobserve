@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineComponent, h, ref } from "vue";
 
@@ -24,6 +24,7 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 
 import { DBM_ORIGIN_QUERY_KEY } from "@/utils/dbm/queryDetailOrigin";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 import DbmSectionTabs from "./DbmSectionTabs.vue";
 
@@ -473,6 +474,34 @@ describe("DbmSectionTabs", () => {
         "dbm-section-tab-blocked",
         "dbm-section-tab-tableHealth",
       ]);
+    });
+
+    describe("with Enterprise upsells hidden", () => {
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+      afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+      it("keeps the three locked tabs while the switch is off", () => {
+        mockConfig.isEnterprise = "false";
+        expect(tabsOf(mountAt("dbmDatabases"))).toHaveLength(8);
+      });
+
+      it("drops the three locked tabs on OSS while the switch is on", () => {
+        mockConfig.isEnterprise = "false";
+        useHideEnterpriseFeatures().setHidden(true);
+        const wrapper = mountAt("dbmDatabases");
+        expect(tabsOf(wrapper)).toHaveLength(5);
+        expect(disabledKeys(wrapper)).toHaveLength(0);
+        expect(wrapper.find("[data-test^='dbm-section-tab-lock-']").exists()).toBe(false);
+      });
+
+      it("leaves every tab live on an enterprise build", () => {
+        mockConfig.isEnterprise = "true";
+        useHideEnterpriseFeatures().setHidden(true);
+        expect(tabsOf(mountAt("dbmDatabases"))).toHaveLength(8);
+      });
     });
 
     it("leaves every tab enabled on an enterprise build", () => {

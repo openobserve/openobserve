@@ -1,8 +1,10 @@
 // Copyright 2026 OpenObserve Inc.
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mount } from "@vue/test-utils";
 import AiScopeBar from "./AiScopeBar.vue";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // Lightweight stubs for the O2 library primitives so the spec asserts the
 // scope-bar's OWN wiring (which child renders in which mode, data-test values,
@@ -258,5 +260,53 @@ describe("AiScopeBar", () => {
       const w = mountBar({ showAgentToggle: false, filterMode: "agent", activeStream: "" });
       expect(w.find('[data-test="sessions-list-stream-count"]').exists()).toBe(false);
     });
+  });
+});
+
+describe("AiScopeBar - hide Enterprise features", () => {
+  const { setHidden } = useHideEnterpriseFeatures();
+  const lockedProps = {
+    showAgentToggle: false,
+    filterMode: "stream" as const,
+    activeStream: "s1",
+    agentToggleLockedMessage: "Agent mode needs Enterprise",
+  };
+  const original = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+  const toggle = '[data-test="sessions-list-filter-mode"]';
+
+  beforeEach(() => {
+    localStorage.clear();
+    setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
+  });
+
+  afterEach(() => {
+    setHidden(false);
+    (config as any).isEnterprise = original.isEnterprise;
+    (config as any).isCloud = original.isCloud;
+  });
+
+  it("keeps the locked Agent toggle when the opt-out is off", () => {
+    expect(mountBar(lockedProps).find(toggle).exists()).toBe(true);
+  });
+
+  it("drops the whole locked toggle on OSS when the opt-out is on, keeping the stream picker", () => {
+    setHidden(true);
+    const w = mountBar(lockedProps);
+    expect(w.find(toggle).exists()).toBe(false);
+    expect(w.find('[data-test="sessions-list-stream-selector"]').exists()).toBe(true);
+  });
+
+  it("keeps the locked toggle on Enterprise with the opt-out on", () => {
+    setHidden(true);
+    (config as any).isEnterprise = "true";
+    expect(mountBar(lockedProps).find(toggle).exists()).toBe(true);
+  });
+
+  it("keeps the locked toggle on Cloud with the opt-out on", () => {
+    setHidden(true);
+    (config as any).isCloud = "true";
+    expect(mountBar(lockedProps).find(toggle).exists()).toBe(true);
   });
 });

@@ -215,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- the upsell sits below the alerts grid so it never outranks live alert state -->
     <section
-      v-if="!incidentsAccess.allowed || incidentsLicenseLocked"
+      v-if="incidentsEditionLocked || incidentsLicenseLocked"
       data-test="overview-incidents-locked"
     >
       <div class="mb-2 flex min-h-8 items-center justify-between gap-2 ps-1">
@@ -482,7 +482,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- Locked: Services shares the Incidents gate, and its data comes from traces, so a license without traces locks it too. -->
       <section
-        v-else-if="!incidentsAccess.allowed || servicesLicenseLocked"
+        v-else-if="incidentsEditionLocked || servicesLicenseLocked"
         data-test="overview-services-locked"
       >
         <div class="mb-2 flex min-h-8 items-center justify-between gap-2 ps-1">
@@ -867,6 +867,10 @@ const alertsLock = useLicenseLock("alerts");
 const alertsLocked = alertsLock.locked;
 const { locked: incidentsFeatureLocked, lockedReason: incidentsLockedReason } =
   useLicenseLock("incidents");
+// An edition lock is an upsell, so it vanishes once the user opts out of Enterprise upsells.
+const incidentsEditionLocked = computed(
+  () => !incidentsAccess.value.allowed && incidentsAccess.value.visible,
+);
 const incidentsLicenseLocked = computed(
   () => incidentsAccess.value.allowed && incidentsFeatureLocked.value,
 );

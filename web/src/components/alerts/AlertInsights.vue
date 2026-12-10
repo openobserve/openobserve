@@ -62,12 +62,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="tab-overview"
         />
         <OTab
+          v-if="insightsAccess.visible"
           name="frequency"
           :label="t('alerts.insights.tabs.frequency')"
           data-test="tab-frequency"
           :suffix-icon="!insightsAccess.allowed ? 'lock' : undefined"
         />
         <OTab
+          v-if="insightsAccess.visible"
           name="correlation"
           :label="t('alerts.insights.tabs.correlation')"
           data-test="tab-correlation"
@@ -276,8 +278,8 @@ const store = useStore();
 const { t } = useI18nTyped();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
-// Frequency/Correlation tabs — shown locked (not hidden) in builds that
-// don't unlock it.
+// Frequency/Correlation tabs — shown locked in builds that don't unlock it,
+// hidden when the user opted out of Enterprise upsells.
 const insightsAccess = computed(() =>
   checkFeatureAccess("alertInsights", buildFeatureGateContext(store.state.zoConfig)),
 );

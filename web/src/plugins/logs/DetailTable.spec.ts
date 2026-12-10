@@ -20,6 +20,7 @@ import { nextTick } from "vue";
 
 import DetailTable from "@/plugins/logs/DetailTable.vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -1387,6 +1388,44 @@ describe("DetailTable Component", () => {
       await flushPromises();
       expect(wrapper.vm.tab).toBe("json");
       expect(wrapper.emitted("update:tab")?.flat()).not.toContain("correlated-logs");
+    });
+
+    describe("hiding Enterprise features", () => {
+      const originalIsEnterprise = config.isEnterprise;
+      const originalIsCloud = config.isCloud;
+      const names = () => wrapper.vm.tabOrder.map((t: any) => t.name);
+
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+        (config as any).isEnterprise = "false";
+        (config as any).isCloud = "false";
+      });
+      afterEach(() => {
+        useHideEnterpriseFeatures().setHidden(false);
+        (config as any).isEnterprise = originalIsEnterprise;
+        (config as any).isCloud = originalIsCloud;
+      });
+
+      it("lists the locked correlated tabs on OSS when not hidden", async () => {
+        await mountFooter({ initialTab: "json" });
+        expect(names()).toEqual(
+          expect.arrayContaining(["correlated-logs", "correlated-metrics", "correlated-traces"]),
+        );
+      });
+
+      it("drops the locked correlated tabs on OSS when hidden", async () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        await mountFooter({ initialTab: "json" });
+        expect(names()).toEqual(["json", "table"]);
+      });
+
+      it("keeps the correlated tabs on an enterprise build even when the flag is set", async () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        (config as any).isEnterprise = "true";
+        await mountFooter({ initialTab: "json" });
+        expect(names()).toContain("correlated-logs");
+      });
     });
   });
 });

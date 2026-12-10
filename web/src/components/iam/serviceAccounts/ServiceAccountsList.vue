@@ -402,7 +402,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </p>
           </div>
 
-          <div v-else class="mt-4">
+          <div v-else-if="rbacAccess.visible" class="mt-4">
             <div data-test="service-accounts-list-token-next-step" class="flex items-start gap-2">
               <OIcon name="warning" size="sm" class="text-status-warning-text mt-0.5" />
               <span class="text-text-secondary text-xs">{{ tokenNextStepHint }}</span>
@@ -739,7 +739,7 @@ export default defineComponent({
       loadServiceAccountRoles();
     });
 
-    const columns: OTableColumnDef[] = [
+    const allColumns: OTableColumnDef[] = [
       {
         id: "email",
         header: t("serviceAccounts.list.col.identifier"),
@@ -806,6 +806,10 @@ export default defineComponent({
         size: 136,
       },
     ];
+    // The Roles column only upsells RBAC when it is locked, so opting out drops it.
+    const columns = computed(() =>
+      rbacAccess.value.visible ? allColumns : allColumns.filter((col) => col.id !== "roles"),
+    );
     const isSystemRow = (row: any): boolean => !!row.is_system;
     const rowActions: OTableRowAction[] = [
       {

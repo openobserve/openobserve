@@ -129,6 +129,7 @@ import overviewService from "@/services/overview";
 import { buildHealthyOverview, buildOverview } from "./overview/overviewFixtures";
 import streamService from "@/services/stream";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import OverviewTab from "./OverviewTab.vue";
 import analytics from "@/services/product_analytics";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
@@ -756,6 +757,57 @@ describe("OverviewTab", () => {
 
       expect(incidentsService.list).not.toHaveBeenCalled();
       expect(serviceGraphService.getCurrentTopology).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("locked sections with the Enterprise opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    const INCIDENTS_LOCKED = '[data-test="overview-incidents-locked"]';
+    const SERVICES_LOCKED = '[data-test="overview-services-locked"]';
+
+    beforeEach(() => {
+      localStorage.removeItem("o2_hide_enterprise_features");
+      setHidden(false);
+    });
+
+    afterEach(() => setHidden(false));
+
+    it("keeps both locked cards on OSS when the opt-out is off", async () => {
+      wrapper = mountOverviewTab();
+      await flushPromises();
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(true);
+      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(true);
+    });
+
+    it("drops both locked cards on OSS when the opt-out is on", async () => {
+      setHidden(true);
+      wrapper = mountOverviewTab();
+      await flushPromises();
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(false);
+      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(false);
+      expect(wrapper.find('[data-test="overview-incidents-section"]').exists()).toBe(false);
+    });
+
+    it("leaves Cloud unchanged with the opt-out on", async () => {
+      setHidden(true);
+      config.isCloud = "true";
+      wrapper = mountOverviewTab();
+      await flushPromises();
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(false);
+      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(false);
+    });
+
+    it("keeps the license-locked incidents card on Enterprise with the opt-out on", async () => {
+      setHidden(true);
+      config.isEnterprise = "true";
+      store.commit("setConfig", {
+        ...store.state.zoConfig,
+        incidents_enabled: false,
+        features: { incidents: "locked" },
+      });
+      wrapper = mountOverviewTab();
+      await flushPromises();
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(true);
     });
   });
 

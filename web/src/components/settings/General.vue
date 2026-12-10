@@ -221,6 +221,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </OFormSection>
 
+        <OFormSection
+          v-if="isOpenSource"
+          variant="plain"
+          :title="t('settings.general.enterpriseTitle')"
+          data-test="general-settings-enterprise-section"
+        >
+          <OSettingRow
+            control-at="end"
+            :label="t('enterpriseFeature.showFeatures')"
+            :description="t('enterpriseFeature.showFeaturesHelp')"
+            data-test="general-settings-enterprise-row"
+          >
+            <OSwitch
+              :model-value="!enterpriseHidden"
+              :aria-label="t('enterpriseFeature.showFeatures')"
+              data-test="settings-show-enterprise-features"
+              @update:model-value="(value) => setEnterpriseHidden(value !== true)"
+            />
+          </OSettingRow>
+        </OFormSection>
+
         <!-- Visibility only: the backend's per-org RBAC check on DELETE is the real gate. -->
         <OFormSection
           v-if="canDeleteOrg"
@@ -448,6 +469,8 @@ import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OColor from "@/lib/forms/Color/OColor.vue";
+import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeGeneralSettingsSchema, type GeneralSettingsForm } from "./General.schema";
 import { SAVE_BAR_SLOT } from "./saveBarSlot";
@@ -486,6 +509,7 @@ export default defineComponent({
     OSettingRow,
     OSaveBar,
     OColor,
+    OSwitch,
   },
   setup() {
     const { t } = useI18nTyped();
@@ -498,6 +522,9 @@ export default defineComponent({
     // (hidden, matching today's real behavior), OSS gets locked-but-visible.
     const customBrandingAccess = useLockedAffordance("customBranding");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
+    const { hidden: enterpriseHidden, setHidden: setEnterpriseHidden } =
+      useHideEnterpriseFeatures();
+    const isOpenSource = config.isEnterprise !== "true" && config.isCloud !== "true";
     function onLockedBrandingClick(event: MouseEvent) {
       event.preventDefault();
       event.stopPropagation();
@@ -1330,6 +1357,9 @@ export default defineComponent({
       orgScopeLoading,
       customBrandingAccess,
       onLockedBrandingClick,
+      enterpriseHidden,
+      setEnterpriseHidden,
+      isOpenSource,
     };
   },
 });

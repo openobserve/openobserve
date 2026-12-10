@@ -21,6 +21,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { nextTick } from "vue";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import {
   fullConfigLoad,
   markFullConfigFailed,
@@ -440,6 +441,51 @@ describe("IdentityAccessManagement.vue Component", () => {
       expect(byKey("syntheticsTokens")).toMatchObject({ licenseLocked: false });
       expect(byKey("mcpServer")).toMatchObject({ visible: true, licenseLocked: false });
       expect(byKey("quota")?.licenseLocked).toBe(false);
+    });
+  });
+
+  describe("hiding Enterprise upsells", () => {
+    const railUnder = async (features: Record<string, string> = {}) => {
+      store.state.zoConfig.features = features;
+      const w = mount(IdentityAccessManagement, {
+        global: { provide: { store }, plugins: [i18n, router], stubs: defaultStubs },
+      });
+      await flushPromises();
+      const items = visibleItems(w.vm.sectionGroups);
+      w.unmount();
+      delete store.state.zoConfig.features;
+      return (key: string) => items.find((i: any) => i.key === key);
+    };
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+      vi.spyOn(config, "isEnterprise", "get").mockReturnValue("false");
+      vi.spyOn(config, "isCloud", "get").mockReturnValue("false");
+    });
+    afterEach(() => useHideEnterpriseFeatures().setHidden(false));
+
+    it("keeps the locked RBAC and license-locked items while the switch is off", async () => {
+      const byKey = await railUnder({ mcp: "locked" });
+      expect(byKey("groups")).toMatchObject({ locked: true });
+      expect(byKey("roles")).toMatchObject({ locked: true });
+      expect(byKey("mcpServer")).toMatchObject({ licenseLocked: true });
+    });
+
+    it("drops the locked RBAC and license-locked items on OSS while the switch is on", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const byKey = await railUnder({ mcp: "locked", synthetics: "locked" });
+      for (const key of ["groups", "roles", "mcpServer", "syntheticsTokens"]) {
+        expect(byKey(key)).toBeUndefined();
+      }
+      expect(byKey("users")).toBeDefined();
+    });
+
+    it("keeps the locked items on an Enterprise build", async () => {
+      vi.spyOn(config, "isEnterprise", "get").mockReturnValue("true");
+      useHideEnterpriseFeatures().setHidden(true);
+      const byKey = await railUnder({ mcp: "locked" });
+      expect(byKey("mcpServer")).toMatchObject({ licenseLocked: true });
     });
   });
 

@@ -453,8 +453,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- ── Feature Comparison ──────────────────────────────────── -->
-        <div v-if="config.isCloud === 'false'" class="bg-card-glass-bg rounded-default mb-5 p-4">
+        <div
+          v-if="config.isCloud === 'false' && !enterpriseHidden"
+          class="bg-card-glass-bg rounded-default mb-5 p-4"
+        >
           <FeatureComparisonTable />
+        </div>
+        <div v-else-if="enterpriseHidden" class="mb-5 flex justify-center">
+          <OButton
+            variant="ghost-primary"
+            size="sm"
+            data-test="about-show-enterprise-features"
+            @click="setEnterpriseHidden(false)"
+          >
+            {{ t("enterpriseFeature.showFeatures") }}
+          </OButton>
         </div>
       </div>
     </div>
@@ -472,6 +485,8 @@ import licenseServer from "@/services/license_server";
 import FeatureComparisonTable from "@/components/about/FeatureComparisonTable.vue";
 import LicenseFeatures from "@/components/settings/LicenseFeatures.vue";
 import { useLicensePage } from "@/composables/useLicensePage";
+import { isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { effectiveLimitGb, FREE_LIMIT_GB, licenseRequestUrl } from "@/utils/featureGate";
 import { quotaPercent } from "@/utils/licenseWaivers";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -502,6 +517,14 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const licenseData = ref<any>(null);
     const loadingLicense = ref(false);
+    const { setHidden: setEnterpriseHidden } = useHideEnterpriseFeatures();
+    const enterpriseHidden = computed(() =>
+      isHidingEnterpriseFeatures({
+        isEnterprise: config.isEnterprise == "true",
+        isCloud: config.isCloud == "true",
+        rbac: true,
+      }),
+    );
 
     const limitGb = computed(() =>
       licenseData.value ? effectiveLimitGb(licenseData.value) : null,
@@ -595,6 +618,8 @@ export default defineComponent({
       usedGb,
       FREE_LIMIT_GB,
       copyToClipboard,
+      enterpriseHidden,
+      setEnterpriseHidden,
     };
   },
 });

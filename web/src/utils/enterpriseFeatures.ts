@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import { featureState, type FeatureState, type FeatureStates } from "@/utils/featureGate";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -915,6 +916,11 @@ export function featureKeysInCategory(category: FeatureCategory): FeatureKey[] {
   return ALL_FEATURE_KEYS.filter((k) => FEATURE_GATES[k].category === category);
 }
 
+/** True on an OSS build whose user chose to hide every Enterprise upsell on this device. */
+export function isHidingEnterpriseFeatures(context: FeatureGateContext): boolean {
+  return useHideEnterpriseFeatures().hidden.value && !context.isEnterprise && !context.isCloud;
+}
+
 export interface FeatureAccess {
   allowed: boolean;
   /** False means hide this feature ENTIRELY — not locked, not shown at all. Always true when `allowed` is true. */
@@ -931,6 +937,9 @@ export function checkFeatureAccess(key: FeatureKey, context: FeatureGateContext)
   if (allowed) return { allowed: true, visible: true, message: raw(""), ctaRelevant: true };
   const pureCloud = context.isCloud && !context.isEnterprise;
   if (gate.cloudOffers === false && pureCloud) {
+    return { allowed: false, visible: false, message: raw(""), ctaRelevant: true };
+  }
+  if (isHidingEnterpriseFeatures(context)) {
     return { allowed: false, visible: false, message: raw(""), ctaRelevant: true };
   }
   // RBAC also depends on an admin toggle, so "upgrade" would be a false CTA for a supporting edition.

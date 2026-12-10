@@ -13,12 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import analytics from "@/services/product_analytics";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -85,7 +87,7 @@ vi.mock("@/utils/alerts/insights-metrics.json", () => ({
 }));
 
 vi.mock("@/aws-exports", () => ({
-  default: { isEnterprise: "false" },
+  default: { isEnterprise: "false", isCloud: "false" },
 }));
 
 import AlertInsights from "@/components/alerts/AlertInsights.vue";
@@ -427,5 +429,52 @@ describe("AlertInsights - analytics", () => {
     vi.mocked(analytics.track).mockClear();
     (w.vm as any).onTabsChange("frequency");
     expect(analytics.track).not.toHaveBeenCalled();
+  });
+});
+
+describe("AlertInsights - hide Enterprise features", () => {
+  const { setHidden } = useHideEnterpriseFeatures();
+  const tabs = ['[data-test="tab-frequency"]', '[data-test="tab-correlation"]'];
+
+  beforeEach(() => {
+    localStorage.clear();
+    setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
+  });
+
+  afterEach(() => {
+    setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
+  });
+
+  it("keeps the locked tabs when the opt-out is off", async () => {
+    const w = await mountComp();
+    tabs.forEach((sel) => expect(w.find(sel).exists()).toBe(true));
+  });
+
+  it("drops the locked tabs on OSS when the opt-out is on", async () => {
+    setHidden(true);
+    const w = await mountComp();
+    tabs.forEach((sel) => expect(w.find(sel).exists()).toBe(false));
+    expect(w.find('[data-test="tab-overview"]').exists()).toBe(true);
+    expect(w.find('[data-test="tab-quality"]').exists()).toBe(true);
+  });
+
+  it("keeps the tabs on Enterprise even with the opt-out on", async () => {
+    setHidden(true);
+    (config as any).isEnterprise = "true";
+    const w = await mountComp();
+    tabs.forEach((sel) => expect(w.find(sel).exists()).toBe(true));
+  });
+
+  it("leaves Cloud exactly as it was with the opt-out on", async () => {
+    (config as any).isCloud = "true";
+    const before = await mountComp();
+    const expected = tabs.map((sel) => before.find(sel).exists());
+    setHidden(true);
+    const w = await mountComp();
+    expect(tabs.map((sel) => w.find(sel).exists())).toEqual(expected);
   });
 });

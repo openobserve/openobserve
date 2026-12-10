@@ -70,6 +70,7 @@ import config from "@/aws-exports";
 import { useRouter, useRoute, RouterView } from "vue-router";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
 
 const store = useStore();
@@ -132,14 +133,15 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
   const gateContext = buildFeatureGateContext(store.state.zoConfig);
   const rbacAccess = checkFeatureAccess("rbac", gateContext);
   const rateLimitAccess = checkFeatureAccess("rateLimiting", gateContext);
-  const rbacLicense = featureState(store.state.zoConfig?.features, "rbac");
+  const features = withoutLockedFeatures(store.state.zoConfig?.features, gateContext);
+  const rbacLicense = featureState(features, "rbac");
   const syntheticsLicense = menuState(
-    store.state.zoConfig?.features,
+    features,
     "synthetics",
     store.state.zoConfig?.synthetics_enabled !== false,
   );
-  const mcpLicense = featureState(store.state.zoConfig?.features, "mcp");
-  const ratelimitLicense = featureState(store.state.zoConfig?.features, "ratelimit");
+  const mcpLicense = featureState(features, "mcp");
+  const ratelimitLicense = featureState(features, "ratelimit");
 
   const groups: SectionHubGroup[] = [
     {
@@ -211,7 +213,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.groupsDesc"),
           icon: "group",
           to: { name: "groups", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacLicense !== "hidden" && rbacAccess.visible,
           locked: !rbacAccess.allowed,
           featureKey: "rbac",
           lockedMessage: rbacAccess.message,
@@ -225,7 +227,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.rolesDesc"),
           icon: "shield",
           to: { name: "roles", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacLicense !== "hidden" && rbacAccess.visible,
           locked: !rbacAccess.allowed,
           featureKey: "rbac",
           lockedMessage: rbacAccess.message,
@@ -241,7 +243,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           to: { name: "quota", query: orgQuery.value },
           // Meta-org is a cluster-topology restriction, not an edition
           // upsell — stays a hide, not a lock.
-          visible: meta && ratelimitLicense !== "hidden",
+          visible: meta && ratelimitLicense !== "hidden" && rateLimitAccess.visible,
           locked: !rateLimitAccess.allowed,
           featureKey: "rateLimiting",
           lockedMessage: rateLimitAccess.message,

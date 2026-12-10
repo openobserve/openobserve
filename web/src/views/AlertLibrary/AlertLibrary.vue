@@ -398,10 +398,14 @@ import {
   toStreamsByType,
   streamDataState,
 } from "@/composables/alerts/useAlertLibrary";
-import type { AlertLibraryErrorCode } from "@/composables/alerts/useAlertLibrary";
+import type {
+  AlertLibraryErrorCode,
+  AnomalyLibraryAccess,
+} from "@/composables/alerts/useAlertLibrary";
 import useStreams from "@/composables/useStreams";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { ensurePackCatalog, packs as allPacks } from "@/composables/starterPacks/usePackCatalog";
 import { ingestTimes, matchAlerts } from "@/composables/starterPacks/packMatchData";
@@ -434,7 +438,14 @@ const packsEnabled = STARTER_PACKS_ENABLED;
 const { manifest, isLoading, error, loadManifest, loadAlertFile, isReady } = useAlertLibrary();
 const packVerdicts = shallowRef<Map<string, boolean> | null>(null);
 let matchRun = 0;
-const anomalyAccess = useAnomalyLibraryAccess();
+const editionAnomalyAccess = useAnomalyLibraryAccess();
+const anomalyUpsell = useLockedAffordance("anomalyDetection");
+// Opted out of Enterprise upsells: anomaly entries an edition locks disappear instead of showing locked.
+const anomalyAccess = computed<AnomalyLibraryAccess>(() =>
+  editionAnomalyAccess.value === "locked" && !anomalyUpsell.value.visible
+    ? "hidden"
+    : editionAnomalyAccess.value,
+);
 const { open: openEditionUpgradeDialog } = useEnterpriseUpgradeDialog();
 const { lockedReason: anomalyLockedReason } = useLicenseLock("anomaly_detection");
 // A license lock explains itself on the card and never opens the edition upsell.

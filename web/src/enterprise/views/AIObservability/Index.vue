@@ -122,6 +122,7 @@ import {
   buildFeatureGateContext,
   checkFeatureAccess,
   featureLockedLocation,
+  isHidingEnterpriseFeatures,
 } from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
@@ -205,6 +206,7 @@ type SectionEntry = Omit<SectionHubItem, "icon" | "dataTest"> & {
 // Derived from AI_OBSERVABILITY_SECTIONS, the list the routers use, so nav keys can't drift from routes.
 const sectionEntries = computed<SectionEntry[]>(() => {
   const featureGateCtx = buildFeatureGateContext(store.state.zoConfig);
+  const hideUpsells = isHidingEnterpriseFeatures(featureGateCtx);
   // With online evaluations off the server serves no evaluation sections, so drop them.
   const hideEvalSections = hidesOnlineEvalEntries(store.state.zoConfig);
   // Per featureKey, not per section: the four Evaluations tabs share one key.
@@ -214,7 +216,7 @@ const sectionEntries = computed<SectionEntry[]>(() => {
       !(hideEvalSections && section.featureKey && ONLINE_EVAL_FEATURE_KEYS[section.featureKey]) &&
       (!section.requiresConfigFlag || store.state.zoConfig?.[section.requiresConfigFlag] === true),
   );
-  return sections.map((section) => {
+  return sections.flatMap((section): SectionEntry[] => {
     let locked: boolean | undefined;
     let lockedMessage: I18nText | undefined;
     if (section.featureKey) {
@@ -225,24 +227,27 @@ const sectionEntries = computed<SectionEntry[]>(() => {
       }
       locked = !access.allowed;
       lockedMessage = access.message;
+      if (locked && hideUpsells) return [];
     }
-    return {
-      key: section.key,
-      label: t(section.labelKey),
-      icon: section.icon,
-      to: {
-        name: section.routeName,
-        query: section.tabQuery ? { ...orgQuery.value, tab: section.tabQuery } : orgQuery.value,
+    return [
+      {
+        key: section.key,
+        label: t(section.labelKey),
+        icon: section.icon,
+        to: {
+          name: section.routeName,
+          query: section.tabQuery ? { ...orgQuery.value, tab: section.tabQuery } : orgQuery.value,
+        },
+        dataTest: section.dataTest,
+        group: section.group,
+        tabOf: section.tabOf,
+        footer: section.footer,
+        locked,
+        featureKey: section.featureKey ?? undefined,
+        lockedMessage,
+        lockedLabel: locked ? lockedMessage : undefined,
       },
-      dataTest: section.dataTest,
-      group: section.group,
-      tabOf: section.tabOf,
-      footer: section.footer,
-      locked,
-      featureKey: section.featureKey ?? undefined,
-      lockedMessage,
-      lockedLabel: locked ? lockedMessage : undefined,
-    };
+    ];
   });
 });
 

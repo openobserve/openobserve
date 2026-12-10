@@ -23,6 +23,8 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { queryClient } from "@/composables/query/queryClient";
+import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // A router with just the sibling routes: the app router pulls in every view and
 // runs the real auth guard, neither of which this component depends on.
@@ -193,6 +195,39 @@ describe("AlertSectionTabs", () => {
         "Notification Destinations",
         "Destination Templates",
       ]);
+    });
+
+    describe("hiding Enterprise upsells", () => {
+      const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+      beforeEach(() => {
+        localStorage.clear();
+        useHideEnterpriseFeatures().setHidden(false);
+        config.isEnterprise = "false";
+        config.isCloud = "false";
+        store.state.zoConfig.features = { alerts: "locked" };
+      });
+      afterEach(() => {
+        config.isEnterprise = edition.isEnterprise;
+        config.isCloud = edition.isCloud;
+        useHideEnterpriseFeatures().setHidden(false);
+      });
+
+      it("keeps every lock while the switch is off", () => {
+        expect(lockOf(mountTabs(), "alertList")).toBe(true);
+      });
+
+      it("drops the locked tabs and their locks on OSS while the switch is on", () => {
+        useHideEnterpriseFeatures().setHidden(true);
+        const wrapper = mountTabs();
+        expect(wrapper.find('[data-test$="-lock"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="alert-section-tab-alertList"]').exists()).toBe(false);
+      });
+
+      it("keeps the locks on an Enterprise build", () => {
+        config.isEnterprise = "true";
+        useHideEnterpriseFeatures().setHidden(true);
+        expect(lockOf(mountTabs(), "alertList")).toBe(true);
+      });
     });
 
     it("still navigates to the free destinations from a license-locked alert page", async () => {

@@ -19,6 +19,7 @@ import { ref, computed, reactive } from "vue";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // ---------------------------------------------------------------------------
 // Module-level mocks — vi.mock is hoisted by Vitest; never use vi.doMock here
@@ -1693,6 +1694,19 @@ describe("SearchBar", () => {
           expect(tab.attributes("tooltip")).toBe(name);
         }
       } finally {
+        config.isEnterprise = "true";
+      }
+    });
+
+    it("drops the locked Service Graph tab when Enterprise features are hidden on OSS", async () => {
+      config.isEnterprise = "false";
+      useHideEnterpriseFeatures().setHidden(true);
+      try {
+        await mountAt(500);
+        expect(wrapper.find('[data-test="traces-service-graph-toggle"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="traces-search-mode-spans-btn"]').exists()).toBe(true);
+      } finally {
+        useHideEnterpriseFeatures().setHidden(false);
         config.isEnterprise = "true";
       }
     });

@@ -93,6 +93,7 @@ import AlertList from "@/components/alerts/AlertList.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -5195,5 +5196,73 @@ describe("AlertList - first run and the alert library", () => {
       expect(addAlertPushes(push)).toHaveLength(1);
       expect(toast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("AlertList - hide Enterprise features", () => {
+  const { setHidden } = useHideEnterpriseFeatures();
+  const zoConfig = () => (store.state as any).zoConfig;
+  const original = {
+    isEnterprise: (config as any).isEnterprise,
+    isCloud: (config as any).isCloud,
+    buildType: zoConfig().build_type,
+    anomalyEnabled: zoConfig().anomaly_detection_enabled,
+  };
+  const anomalyTab = (wrapper: any) =>
+    wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
+
+  beforeEach(() => {
+    localStorage.clear();
+    setHidden(false);
+    (config as any).isEnterprise = "false";
+    (config as any).isCloud = "false";
+    delete zoConfig().build_type;
+    delete zoConfig().anomaly_detection_enabled;
+  });
+
+  afterEach(() => {
+    setHidden(false);
+    (config as any).isEnterprise = original.isEnterprise;
+    (config as any).isCloud = original.isCloud;
+    if (original.buildType === undefined) delete zoConfig().build_type;
+    else zoConfig().build_type = original.buildType;
+    if (original.anomalyEnabled === undefined) delete zoConfig().anomaly_detection_enabled;
+    else zoConfig().anomaly_detection_enabled = original.anomalyEnabled;
+  });
+
+  it("keeps the locked anomaly tab when the opt-out is off", async () => {
+    const wrapper: any = await mountAlertList();
+    expect(anomalyTab(wrapper)?.locked).toBe(true);
+  });
+
+  it("drops the locked anomaly tab on OSS when the opt-out is on", async () => {
+    setHidden(true);
+    const wrapper: any = await mountAlertList();
+    expect(anomalyTab(wrapper)).toBeUndefined();
+    expect(wrapper.vm.alertTabs.map((t: any) => t.value)).toEqual([
+      "all",
+      "scheduled",
+      "realTime",
+      "composite",
+    ]);
+  });
+
+  it("keeps the anomaly tab on Enterprise with the opt-out on", async () => {
+    setHidden(true);
+    (config as any).isEnterprise = "true";
+    zoConfig().build_type = "enterprise";
+    zoConfig().anomaly_detection_enabled = true;
+    const wrapper: any = await mountAlertList();
+    expect(anomalyTab(wrapper)?.locked).toBe(false);
+  });
+
+  it("keeps the anomaly tab on Cloud with the opt-out on", async () => {
+    setHidden(true);
+    (config as any).isEnterprise = "true";
+    (config as any).isCloud = "true";
+    zoConfig().build_type = "enterprise";
+    zoConfig().anomaly_detection_enabled = true;
+    const wrapper: any = await mountAlertList();
+    expect(anomalyTab(wrapper)).toBeTruthy();
   });
 });

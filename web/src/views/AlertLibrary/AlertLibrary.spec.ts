@@ -22,6 +22,7 @@ import store from "@/test/unit/helpers/store";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import type { AlertLibraryEntry, AlertLibraryManifest } from "@/types/alertLibrary";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 
 // See AlertSectionTabs.spec.ts — the app router is neither needed nor cheap.
@@ -1392,6 +1393,51 @@ describe("AlertLibrary", () => {
       setAccess("locked");
       const wrapper = await mountView();
       expect(card(wrapper).find('[data-test="alert-library-card-enterprise"]').exists()).toBe(true);
+    });
+
+    describe("hide Enterprise features", () => {
+      const { setHidden } = useHideEnterpriseFeatures();
+      const originalCloud = (config as { isCloud?: string }).isCloud;
+
+      beforeEach(() => {
+        localStorage.clear();
+        setHidden(false);
+      });
+
+      afterEach(() => {
+        setHidden(false);
+        (config as { isCloud?: string }).isCloud = originalCloud;
+      });
+
+      it("keeps the locked anomaly card when the opt-out is off", async () => {
+        setAccess("locked");
+        const wrapper = await mountView();
+        expect(card(wrapper).exists()).toBe(true);
+      });
+
+      it("drops the locked anomaly cards on OSS when the opt-out is on", async () => {
+        setAccess("locked");
+        (config as { isCloud?: string }).isCloud = "false";
+        setHidden(true);
+        const wrapper = await mountView();
+        expect(card(wrapper).exists()).toBe(false);
+        expect(wrapper.find('[data-test="alert-library-alert-type"]').exists()).toBe(false);
+      });
+
+      it("keeps the anomaly cards on Enterprise with the opt-out on", async () => {
+        setAccess("enabled");
+        setHidden(true);
+        const wrapper = await mountView();
+        expect(card(wrapper).exists()).toBe(true);
+      });
+
+      it("keeps the locked anomaly card on Cloud with the opt-out on", async () => {
+        setAccess("locked");
+        (config as { isCloud?: string }).isCloud = "true";
+        setHidden(true);
+        const wrapper = await mountView();
+        expect(card(wrapper).exists()).toBe(true);
+      });
     });
 
     it("shows anomaly alerts locked when anomaly_detection is license-locked", async () => {

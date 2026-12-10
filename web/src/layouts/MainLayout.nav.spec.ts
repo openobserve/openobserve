@@ -26,6 +26,7 @@ import type { NavItem, RailEntry } from "@/lib/core/Navbar/ONavbar.types";
 import { toastRecords, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { addLicenseDeniedError, clearLicenseDenials } from "@/composables/useLicenseDenials";
 import { readLocaleMessages } from "@/test/unit/helpers/localeFiles";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 vi.mock("@/services/config", () => ({
   default: { get_config_full: vi.fn(() => new Promise(() => {})) },
@@ -38,7 +39,6 @@ vi.mock("@openobserve/browser-rum", () => ({
 import MainLayout from "./MainLayout.vue";
 
 const StubDiv = defineComponent({ setup: () => () => h("div") });
-const RoutedPage = defineComponent({ setup: () => () => h("div", { "data-test": "routed-page" }) });
 const NavbarStub = defineComponent({
   name: "ONavbar",
   props: { linksList: { type: Array, default: () => [] }, loading: Boolean },
@@ -417,6 +417,65 @@ describe("MainLayout — Product Analytics menu entry", () => {
       const names = (await railItems()).map((l) => l.name);
       expect(names).not.toContain("workflows");
       expect(names).not.toContain("incidentList");
+    });
+  });
+
+  describe("hiding Enterprise upsells", () => {
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+    const names = async () => (await railItems()).map((l) => l.name);
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+      store.state.zoConfig.features = {
+        dashboards: "locked",
+        synthetics: "locked",
+        continuous_profiling: "locked",
+      };
+    });
+    afterEach(() => {
+      config.isEnterprise = edition.isEnterprise;
+      config.isCloud = edition.isCloud;
+      useHideEnterpriseFeatures().setHidden(false);
+      delete store.state.zoConfig.features;
+    });
+
+    it("keeps the locked entries while the switch is off", async () => {
+      const links = await railItems();
+      expect(links.find((l) => l.name === "incidentList")).toMatchObject({ locked: true });
+      expect(links.find((l) => l.name === "workflows")).toMatchObject({ locked: true });
+      expect(links.find((l) => l.name === "dashboards")).toMatchObject({ licenseLocked: true });
+      expect(links.find((l) => l.name === "synthetics")).toMatchObject({ licenseLocked: true });
+      expect(links.find((l) => l.name === "profiles")).toMatchObject({ licenseLocked: true });
+    });
+
+    it("drops every locked entry on OSS while the switch is on", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const rail = await names();
+      for (const name of ["incidentList", "workflows", "dashboards", "synthetics", "profiles"]) {
+        expect(rail).not.toContain(name);
+      }
+      expect(rail).toContain("logs");
+    });
+
+    it("restores the dynamic entries when the switch is flipped back off", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      await railItems();
+      useHideEnterpriseFeatures().setHidden(false);
+      await flushPromises();
+      const links = wrapper!.findAllComponents(NavbarStub)[0].props("linksList") as NavItem[];
+      expect(links.map((l) => l.name)).toEqual(
+        expect.arrayContaining(["incidentList", "workflows", "synthetics", "profiles"]),
+      );
+    });
+
+    it("changes nothing on an Enterprise build", async () => {
+      config.isEnterprise = "true";
+      useHideEnterpriseFeatures().setHidden(true);
+      const links = await railItems();
+      expect(links.find((l) => l.name === "dashboards")).toMatchObject({ licenseLocked: true });
+      expect(links.find((l) => l.name === "synthetics")).toMatchObject({ licenseLocked: true });
     });
   });
 

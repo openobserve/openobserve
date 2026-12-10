@@ -13,6 +13,7 @@ import { createI18n } from "vue-i18n";
 import { nextTick } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import { DRAWER_DEPTH_KEY } from "@/lib/overlay/Dialog/dialogStacking";
 
 // Mock dependencies
@@ -243,6 +244,61 @@ describe("AddFunction.vue Branch Coverage", () => {
       });
       expect(values(wrapper)).toEqual(["0", "1"]);
       expect(jsOption(wrapper).disabled).toBe(true);
+    });
+  });
+
+  describe("JS option with the Enterprise opt-out", () => {
+    const { setHidden } = useHideEnterpriseFeatures();
+    const values = (wrapper: any) =>
+      ((wrapper.vm as any).transformTypeOptions as any[]).map((o) => o.value);
+
+    beforeEach(() => {
+      localStorage.clear();
+      setHidden(false);
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+    });
+
+    afterEach(() => {
+      setHidden(false);
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+    });
+
+    it("keeps the locked JavaScript option when the opt-out is off", () => {
+      expect(values(mountAddFunction())).toEqual(["0", "1"]);
+    });
+
+    it("OSS: drops the locked JavaScript option when the opt-out is on", () => {
+      setHidden(true);
+      expect(values(mountAddFunction(defaultProps, "some-org"))).toEqual(["0"]);
+    });
+
+    it("OSS _meta org keeps the unlocked JavaScript option with the opt-out on", () => {
+      setHidden(true);
+      expect(values(mountAddFunction(defaultProps, "_meta"))).toEqual(["0", "1"]);
+    });
+
+    it("OSS editing a JavaScript function keeps the option with the opt-out on", () => {
+      setHidden(true);
+      const wrapper = mountAddFunction({
+        ...defaultProps,
+        isUpdated: true,
+        modelValue: { ...defaultProps.modelValue, transType: "1" },
+      });
+      expect(values(wrapper)).toEqual(["0", "1"]);
+    });
+
+    it("enterprise keeps the JavaScript option with the opt-out on", () => {
+      setHidden(true);
+      (config as any).isEnterprise = "true";
+      expect(values(mountAddFunction())).toEqual(["0", "1"]);
+    });
+
+    it("cloud keeps the JavaScript option with the opt-out on", () => {
+      setHidden(true);
+      (config as any).isCloud = "true";
+      expect(values(mountAddFunction())).toEqual(["0", "1"]);
     });
   });
 

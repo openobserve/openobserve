@@ -19,6 +19,7 @@ import { VueQueryPlugin } from "@tanstack/vue-query";
 import { reactive } from "vue";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 
 // Stable spy references — must be declared before vi.mock() factories reference them.
 // vi.mock is hoisted so these plain vi.fn() declarations are fine here.
@@ -3265,5 +3266,62 @@ describe("ServiceGraphNodeSidePanel — View Related items", () => {
     });
     await flushPromises();
     expect(wrapper.find(LOGS_ITEM).exists()).toBe(true);
+  });
+});
+
+describe("ServiceGraphNodeSidePanel — hiding Enterprise features", () => {
+  const BEHAVIOR_TAB = '[data-test="service-graph-node-panel-tab-behavior"]';
+  const VERSIONS_TAB = '[data-test="svcver-versions-tab"]';
+  const originalIsEnterprise = config.isEnterprise;
+  const originalIsCloud = config.isCloud;
+  let panel: ReturnType<typeof mountPanel> | undefined;
+
+  const mountAgentPanel = async () => {
+    panel = mountPanel({
+      selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+      streamFilter: "s1",
+    });
+    await flushPromises();
+    return panel;
+  };
+  const mountServicePanel = async () => {
+    panel = mountPanel();
+    await flushPromises();
+    return panel;
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  afterEach(() => {
+    panel?.unmount();
+    useHideEnterpriseFeatures().setHidden(false);
+    config.isEnterprise = originalIsEnterprise;
+    config.isCloud = originalIsCloud;
+  });
+
+  it("shows the locked Behavior and Versions tabs on OSS when not hidden", async () => {
+    expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(true);
+    panel?.unmount();
+    expect((await mountServicePanel()).find(VERSIONS_TAB).exists()).toBe(true);
+  });
+
+  it("drops the locked Behavior and Versions tabs on OSS when hidden", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(false);
+    panel?.unmount();
+    expect((await mountServicePanel()).find(VERSIONS_TAB).exists()).toBe(false);
+  });
+
+  it("keeps the Versions and Behavior tabs on an enterprise build even when the flag is set", async () => {
+    useHideEnterpriseFeatures().setHidden(true);
+    config.isEnterprise = "true";
+    expect((await mountAgentPanel()).find(BEHAVIOR_TAB).exists()).toBe(true);
+    panel?.unmount();
+    expect((await mountServicePanel()).find(VERSIONS_TAB).exists()).toBe(true);
   });
 });

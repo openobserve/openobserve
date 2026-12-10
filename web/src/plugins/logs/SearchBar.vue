@@ -132,6 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
 
             <OToggleGroupItem
+              v-if="patternsAccess.visible"
               data-test="logs-patterns-toggle"
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
@@ -713,65 +714,67 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <ODropdownSeparator />
 
-          <ODropdownGroup :label="t('search.menuGroupSchedule')">
-            <template v-if="!scheduledSearchAccess.allowed" #label-action>
-              <OIcon
-                name="lock"
-                size="xs"
-                class="lock-chip"
-                data-test="search-scheduler-locked-icon"
-              />
-            </template>
-
-            <ODropdownItem
-              data-test="search-scheduler-create-new-btn"
-              :disabled="scheduledSearchAccess.allowed && !!scheduleJobReason"
-              focusable-unavailable
-              :description="
-                scheduledSearchAccess.allowed ? scheduleJobReason || scheduleJobNote : undefined
-              "
-              @select="scheduledSearchAccess.allowed ? createScheduleJob() : openUpgradeDialog()"
-            >
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <img
-                    :src="createScheduledSearchIcon"
-                    :alt="t('logs.searchBar.createScheduledSearchAlt')"
-                    class="h-4 w-4"
-                  />
-                </span>
+          <template v-if="scheduledSearchAccess.visible">
+            <ODropdownGroup :label="t('search.menuGroupSchedule')">
+              <template v-if="!scheduledSearchAccess.allowed" #label-action>
+                <OIcon
+                  name="lock"
+                  size="xs"
+                  class="lock-chip"
+                  data-test="search-scheduler-locked-icon"
+                />
               </template>
-              <span data-test="search-scheduler-create-new-label">
-                {{ t("search.createScheduledSearch") }}
-              </span>
-            </ODropdownItem>
 
-            <ODropdownItem
-              data-test="search-scheduler-list-btn"
-              @select="
-                scheduledSearchAccess.allowed ? routeToSearchSchedule() : openUpgradeDialog()
-              "
-            >
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <img
-                    :src="listScheduledSearchIcon"
-                    :alt="t('logs.searchBar.listScheduledSearchAlt')"
-                    class="h-4 w-4"
-                  />
+              <ODropdownItem
+                data-test="search-scheduler-create-new-btn"
+                :disabled="scheduledSearchAccess.allowed && !!scheduleJobReason"
+                focusable-unavailable
+                :description="
+                  scheduledSearchAccess.allowed ? scheduleJobReason || scheduleJobNote : undefined
+                "
+                @select="scheduledSearchAccess.allowed ? createScheduleJob() : openUpgradeDialog()"
+              >
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <img
+                      :src="createScheduledSearchIcon"
+                      :alt="t('logs.searchBar.createScheduledSearchAlt')"
+                      class="h-4 w-4"
+                    />
+                  </span>
+                </template>
+                <span data-test="search-scheduler-create-new-label">
+                  {{ t("search.createScheduledSearch") }}
                 </span>
-              </template>
-              <span data-test="search-scheduler-list-label">
-                {{ t("search.listScheduledSearch") }}
-              </span>
-            </ODropdownItem>
-          </ODropdownGroup>
+              </ODropdownItem>
 
-          <ODropdownSeparator />
+              <ODropdownItem
+                data-test="search-scheduler-list-btn"
+                @select="
+                  scheduledSearchAccess.allowed ? routeToSearchSchedule() : openUpgradeDialog()
+                "
+              >
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <img
+                      :src="listScheduledSearchIcon"
+                      :alt="t('logs.searchBar.listScheduledSearchAlt')"
+                      class="h-4 w-4"
+                    />
+                  </span>
+                </template>
+                <span data-test="search-scheduler-list-label">
+                  {{ t("search.listScheduledSearch") }}
+                </span>
+              </ODropdownItem>
+            </ODropdownGroup>
+
+            <ODropdownSeparator />
+          </template>
 
           <!-- Alert creation is shared platform machinery: this page contributes
                its search state through a pure adapter and CreateAlertAction owns
@@ -2415,7 +2418,9 @@ export default defineComponent({
     );
     // Mirrors QueryEditor's floating AI button; the builder shows its own copy in the same corner slot.
     const aiButtonShown = computed(
-      () => !aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled),
+      () =>
+        aiAccess.value.visible &&
+        (!aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled)),
     );
     const aiButtonRight = computed(() =>
       searchObj.meta.showTransformEditor ? "0.25rem" : "2.375rem",

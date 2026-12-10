@@ -69,6 +69,8 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { featureState } from "@/utils/featureGate";
+import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { withoutLockedFeatures } from "@/utils/withoutLockedFeatures";
 
 const TAB_ORDER_KEY = "o2_alert_section_tab_order";
 
@@ -104,7 +106,13 @@ const sections = computed<Section[]>(() => {
   const hideLibrary = (store.state.zoConfig?.custom_hide_menus ?? "")
     .split(",")
     .includes("alertLibrary");
-  const alerts = featureState(store.state.zoConfig?.features, "alerts");
+  const alerts = featureState(
+    withoutLockedFeatures(
+      store.state.zoConfig?.features,
+      buildFeatureGateContext(store.state.zoConfig),
+    ),
+    "alerts",
+  );
   const alertsHidden = alerts === "hidden";
   const licenseLocked = alerts === "locked";
   return [

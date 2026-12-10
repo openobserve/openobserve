@@ -21,6 +21,7 @@ import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import { useHideEnterpriseFeatures } from "@/utils/hideEnterpriseFeatures";
 import router from "@/test/unit/helpers/router";
 import { http, HttpResponse } from "msw";
 import tracesMockData from "@/test/unit/mockData/traces";
@@ -464,6 +465,41 @@ describe("TraceDetails", () => {
       } finally {
         delete store.state.zoConfig.features;
       }
+    });
+  });
+
+  describe("Hiding Enterprise features", () => {
+    const annotateBtn = '[data-test="trace-details-annotate-trace-btn"]';
+    const datasetBtn = '[data-test="trace-details-dataset-trace-btn"]';
+    const originalIsCloud = (config as any).isCloud;
+
+    beforeEach(() => {
+      localStorage.clear();
+      useHideEnterpriseFeatures().setHidden(false);
+    });
+
+    afterEach(() => {
+      useHideEnterpriseFeatures().setHidden(false);
+      (config as any).isCloud = originalIsCloud;
+    });
+
+    it("shows the locked annotate and dataset controls on OSS when not hidden", async () => {
+      expect(wrapper.find(annotateBtn).exists()).toBe(true);
+      expect(wrapper.find(datasetBtn).exists()).toBe(true);
+    });
+
+    it("drops the locked annotate and dataset controls on OSS when hidden", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      await flushPromises();
+      expect(wrapper.find(annotateBtn).exists()).toBe(false);
+      expect(wrapper.find(datasetBtn).exists()).toBe(false);
+    });
+
+    it("keeps the dataset control on a cloud build even when the flag is set", async () => {
+      (config as any).isCloud = "true";
+      useHideEnterpriseFeatures().setHidden(true);
+      await flushPromises();
+      expect(wrapper.find(datasetBtn).exists()).toBe(true);
     });
   });
 
