@@ -637,6 +637,7 @@ mod tests {
                 name: "Checkout errors".to_string(),
                 is_real_time: false,
                 enabled: true,
+                creates_incident: false,
             })
         }
     }
