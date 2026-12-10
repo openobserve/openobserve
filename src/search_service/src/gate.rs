@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::{self_reporting::ai_chat::AI_CHAT_EVENTS_STREAM, stream::StreamType};
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 use config::{
     META_ORG_ID,
     meta::self_reporting::usage::{AUDIT_STREAM, USAGE_STREAM},
@@ -64,7 +64,7 @@ pub fn is_operational_stream(stream: &str) -> bool {
 }
 
 /// The meta org's usage and audit logs, and every org's own operational logs, stay searchable.
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 #[inline]
 fn is_license_exempt_stream(org_id: &str, stream: Option<(&str, StreamType)>) -> bool {
     // a customer can ingest traces or metrics under any name, so only the logs stream is exempt
@@ -75,7 +75,7 @@ fn is_license_exempt_stream(org_id: &str, stream: Option<(&str, StreamType)>) ->
         || is_operational_stream(name)
 }
 
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 pub(crate) fn search_blocked_message(license_id: Option<&str>) -> String {
     match license_id.filter(|id| !id.is_empty()) {
         Some(id) => format!(
@@ -96,6 +96,7 @@ mod tests {
         assert!(check_search_allowed("myorg", Some(("logs", StreamType::Logs))).is_ok());
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_search_blocked_message_names_the_license() {
         assert_eq!(
@@ -104,6 +105,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_search_blocked_message_without_a_license_keeps_the_old_text() {
         let old = "Search is temporarily disabled due to exceeding allotted ingestion limit. Please contact your administrator.";
@@ -111,6 +113,7 @@ mod tests {
         assert_eq!(search_blocked_message(Some("")), old);
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn usage_and_audit_stay_meta_only() {
         assert!(is_license_exempt_stream(
@@ -136,6 +139,7 @@ mod tests {
         assert!(!is_license_exempt_stream(META_ORG_ID, None));
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn operational_streams_are_exempt_in_every_org() {
         for org in ["acme", META_ORG_ID] {
@@ -164,6 +168,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn only_logs_streams_are_exempt() {
         for stream_type in [
@@ -186,6 +191,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn user_writable_history_streams_are_not_exempt() {
         use config::meta::self_reporting::usage::TRIGGERS_STREAM;
@@ -211,6 +217,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn otlp_writable_calibration_digests_stay_gated() {
         let digests = "_o2_alert_calibration_digests";

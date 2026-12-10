@@ -23,8 +23,6 @@ use proto::cluster_rpc;
 use tonic::{Request, codec::CompressionEncoding, metadata::MetadataValue};
 use tracing::{Instrument, info_span};
 
-use crate::error::server_internal_error;
-
 pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
     let trace_id = path.clone();
     let mut delete_response = true;
@@ -87,7 +85,7 @@ pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
                         node.grpc_addr,
                         err
                     );
-                    server_internal_error("connect search node error")
+                    Error::ErrorCode(ErrorCodes::ServerInternalError("connect search node error".to_string()))
                 })?;
                 let mut client =
                     cluster_rpc::query_cache_client::QueryCacheClient::with_interceptor(

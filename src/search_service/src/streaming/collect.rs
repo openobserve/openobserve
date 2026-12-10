@@ -29,10 +29,7 @@ use super::{
     multi::{QueryError, stream_multi_search},
     stream_search,
 };
-use crate::{
-    error::merge_function_errors,
-    input::{SearchInput, SearchMode},
-};
+use crate::input::{SearchInput, SearchMode};
 
 /// Which failed query fails a whole one-shot multi search; any other leaves it partial.
 #[derive(Clone, Copy, Debug)]
@@ -163,6 +160,16 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
     acc.order_by = acc.order_by.or(other.order_by);
     acc.histogram_interval = acc.histogram_interval.or(other.histogram_interval);
     *merged = Some(acc);
+}
+
+/// Child warnings (e.g. a failing query function) must reach the caller even when the child
+/// is not partial.
+pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
+    for err in child {
+        if !acc.contains(&err) {
+            acc.push(err);
+        }
+    }
 }
 
 /// Runs the search and collects the chunks it sends into one response.
@@ -409,5 +416,15 @@ mod tests {
         assert_eq!((res.scan_size, res.took), (160, 20));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["partition failed"]);
+    }
+
+    #[test]
+    fn test_merge_function_errors_keeps_non_partial_child_error_once() {
+        let msg = "Query function failed on 1 of 2 rows: boom".to_string();
+        let mut acc = vec![];
+        merge_function_errors(&mut acc, vec![msg.clone()]);
+        merge_function_errors(&mut acc, vec![msg.clone(), "other".to_string()]);
+        merge_function_errors(&mut acc, vec![]);
+        assert_eq!(acc, vec![msg, "other".to_string()]);
     }
 }

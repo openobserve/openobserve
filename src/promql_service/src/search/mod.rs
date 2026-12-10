@@ -47,7 +47,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER, error::server_internal_error};
+use search_service::{LeaderInfo, SEARCH_SERVER};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
 use {
@@ -554,9 +554,9 @@ async fn search_in_cluster(
     } else if result_type == "exemplars" {
         merge_exemplars_query(&series_data, &req.org_id, &mut warnings).await?
     } else {
-        return Err(server_internal_error(format!(
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(format!(
             "invalid result type: {result_type}"
-        )));
+        ))));
     };
     let took = start_ins.elapsed().as_millis() as f64;
     log::info!(

@@ -31,8 +31,6 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-use crate::error::server_internal_error;
-
 /// What a querier hands back for a search job.
 #[derive(Debug)]
 pub enum JobOutput {
@@ -134,7 +132,9 @@ pub async fn grpc_search_multi(
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     if nodes.is_empty() {
         log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(server_internal_error("no querier node online"));
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+            "no querier node online".to_string(),
+        )));
     }
 
     let mut rng = StdRng::seed_from_u64(rand::random());
@@ -221,7 +221,9 @@ async fn online_queriers(
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
     if nodes.is_empty() {
         log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(server_internal_error("no querier node online"));
+        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+            "no querier node online".to_string(),
+        )));
     }
     Ok(nodes)
 }

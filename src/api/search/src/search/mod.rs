@@ -467,7 +467,10 @@ pub async fn values(
         // fields run one after another, so their took details add up
         resp.took_detail.add(&ret.took_detail);
         resp.is_partial |= ret.is_partial;
-        search_service::error::merge_function_errors(&mut resp.function_error, ret.function_error);
+        search_service::streaming::collect::merge_function_errors(
+            &mut resp.function_error,
+            ret.function_error,
+        );
         if resp.new_start_time.is_none() {
             (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
         }

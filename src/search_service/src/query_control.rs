@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "enterprise")]
 use config::meta::search;
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
 use {
@@ -28,7 +28,7 @@ use {
 };
 
 #[cfg(feature = "enterprise")]
-use crate::{SEARCH_SERVER, error::server_internal_error};
+use crate::SEARCH_SERVER;
 
 #[cfg(feature = "enterprise")]
 pub async fn query_status() -> Result<search::QueryStatusResponse, Error> {
@@ -38,7 +38,9 @@ pub async fn query_status() -> Result<search::QueryStatusResponse, Error> {
         Some(nodes) => nodes,
         None => {
             log::error!("query_status: no querier node online");
-            return Err(server_internal_error("no querier node online"));
+            return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+                "no querier node online".to_string(),
+            )));
         }
     };
     // sort nodes by node_id this will improve hit cache ratio
@@ -171,7 +173,9 @@ pub async fn cancel_query(
         Some(nodes) => nodes,
         None => {
             log::error!("cancel_query: no querier node online");
-            return Err(server_internal_error("no querier node online"));
+            return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
+                "no querier node online".to_string(),
+            )));
         }
     };
     // sort nodes by node_id this will improve hit cache ratio
@@ -236,7 +240,7 @@ pub async fn cancel_query(
 }
 
 /// The first row of each query; two orgs may run the same trace id, so a query is its org and id.
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 fn unique_queries(
     rows: impl Iterator<Item = proto::cluster_rpc::QueryStatus>,
 ) -> Vec<proto::cluster_rpc::QueryStatus> {
@@ -246,7 +250,7 @@ fn unique_queries(
 }
 
 /// A cancel succeeded when any node removed a match; a node error is reported only when none did.
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 fn merge_cancel_outcomes(outcomes: Vec<Result<bool, Error>>) -> Result<bool, Error> {
     let mut first_err = None;
     for outcome in outcomes {
@@ -262,9 +266,9 @@ fn merge_cancel_outcomes(outcomes: Vec<Result<bool, Error>>) -> Result<bool, Err
 }
 
 #[cfg(test)]
+#[cfg(feature = "enterprise")]
 mod tests {
     use super::*;
-    #[cfg(feature = "enterprise")]
     use crate::{LeaderInfo, QueryPhase, QueryRegistration, SEARCH_SERVER};
 
     #[test]
@@ -317,7 +321,6 @@ mod tests {
         assert!(merge_cancel_outcomes(vec![err(), err()]).is_err());
     }
 
-    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_abort_trace_family_reaches_every_child_and_delta() {
         let org = "abort_family_org";

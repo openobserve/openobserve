@@ -18,7 +18,6 @@
 pub mod cache;
 pub mod cardinality;
 pub mod cluster;
-pub mod error;
 pub mod file_list;
 pub mod file_list_dump;
 pub mod file_match;
