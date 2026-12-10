@@ -44,7 +44,6 @@ import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
 import { captureInviteProof } from "@/utils/inviteProof";
 import { loadAICardContent } from "@/components/ingestion/ai/content";
-import { orgAdminFlag } from "@/utils/orgAdmin";
 
 installFetchLicenseReceiver();
 // Before the router, whose sign-in redirect saves the current URL.
@@ -173,7 +172,7 @@ async function initAssistant(uiVersion: string) {
         rcaEnabled: zo.rca_enabled === true,
       };
     },
-    isOrgAdmin: () => orgAdminFlag(store.state),
+    isOrgAdmin: () => share.orgAdminFlag(store.state),
     getOrganizations: () =>
       (store.state.organizations as { identifier?: string }[])
         .map((org) => org.identifier)
