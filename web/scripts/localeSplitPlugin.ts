@@ -43,7 +43,12 @@ const setPath = (target: Messages, path: string, value: unknown) => {
   node[parts[parts.length - 1]] = value;
 };
 
-const LINK = /@(?:\.[a-z]+)?:(?:\(([^)]+)\)|([A-Za-z0-9_.-]+))/g;
+// vue-i18n linked messages: `@:a.b`, `@:(a.b)` and `@:{'a.b'}`, each optionally with a modifier (`@.lower:`).
+const LINK = /@(?:\.\w+)?:\s*(?:\{\s*'([^']+)'\s*\}|\(([^)]+)\)|([A-Za-z0-9_.-]+))/g;
+
+/** Keys that a message links to. */
+export const linkTargets = (message: string): string[] =>
+  Array.from(message.matchAll(LINK), (m) => m[1] ?? m[2] ?? m[3]);
 
 /** Module graph edges a file loads at once (static imports and re-exports, type-only ones left out). */
 function staticImports(text: string): string[] {
@@ -132,8 +137,7 @@ export function computeLocaleSplit(
     while (stack.length) {
       const value = leaves.get(stack.pop()!);
       if (typeof value !== "string") continue;
-      for (const m of value.matchAll(LINK)) {
-        const target = m[1] ?? m[2];
+      for (const target of linkTargets(value)) {
         for (const k of matching(target, bySection))
           if ((k === target || k.startsWith(`${target}.`)) && !out.has(k) && !skip.has(k)) {
             out.add(k);
@@ -168,6 +172,32 @@ export function computeLocaleSplit(
     for (const key of withLinks(keys, entryLeaves)) setPath(payload, key, leaves.get(key));
     chunks[section] = payload;
   }
+
+  // Build guard: a linked key missing when its message renders shows as empty text.
+  const broken: string[] = [];
+  const hasLeaf = (payload: Messages, path: string) =>
+    typeof path
+      .split(".")
+      .reduce<unknown>((n, part) => (n as Messages | undefined)?.[part], payload) === "string";
+  const checkLinks = (payload: Messages, label: string) => {
+    for (const [key, value] of leavesOf(payload))
+      if (typeof value === "string")
+        for (const target of linkTargets(value))
+          if (
+            !preloaded.includes(target.split(".")[0]) &&
+            !hasLeaf(entry, target) &&
+            !hasLeaf(payload, target)
+          )
+            broken.push(`${label}: ${key} -> ${target}`);
+  };
+  checkLinks(entry, "entry");
+  for (const [section, payload] of Object.entries(chunks)) checkLinks(payload, section);
+  for (const section of preloaded)
+    if (section in messages) checkLinks({ [section]: messages[section] }, section);
+  if (broken.length)
+    throw new Error(
+      `locale-split: linked keys that are not loaded with their message:\n${broken.join("\n")}`,
+    );
 
   const cache = new Map<string, string | null>();
   const sectionOf = (prefix: string) => {

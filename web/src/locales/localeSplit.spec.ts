@@ -17,9 +17,10 @@
 // section chunk that the modules naming it import (scripts/localeSplitPlugin.ts). A key that is in
 // neither shows as its raw path, e.g. "alerts.header", so these scans walk the real source tree.
 import { describe, it, expect } from "vitest";
-import { globSync, readFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { computeLocaleSplit, eagerSourceFiles } from "../../scripts/localeSplitPlugin";
+import { computeLocaleSplit, eagerSourceFiles, linkTargets } from "../../scripts/localeSplitPlugin";
 
 type Messages = Record<string, unknown>;
 
@@ -99,7 +100,6 @@ describe("en-US text split at build time", () => {
   });
 
   it("loads the target of every linked message (@:key) with the message", () => {
-    const LINK = /@(?:\.[a-z]+)?:(?:\(([^)]+)\)|([A-Za-z0-9_.-]+))/g;
     const broken: string[] = [];
     const check = (payload: Messages, label: string) => {
       const values: string[] = [];
@@ -109,8 +109,7 @@ describe("en-US text split at build time", () => {
       };
       collect(payload);
       for (const value of values)
-        for (const m of value.matchAll(LINK)) {
-          const target = m[1] ?? m[2];
+        for (const target of linkTargets(value)) {
           const inPreloaded = PRELOADED.includes(target.split(".")[0]);
           if (!inPreloaded && !has(split.entry, target) && !has(payload, target))
             broken.push(`${label}: ${target}`);
@@ -119,6 +118,41 @@ describe("en-US text split at build time", () => {
     check(split.entry, "entry");
     for (const [section, payload] of Object.entries(split.chunks)) check(payload, section);
     expect(broken).toEqual([]);
+  });
+
+  it("reads every link form vue-i18n compiles", () => {
+    expect(linkTargets("Ask @:{'brand.aiSre'} now")).toEqual(["brand.aiSre"]);
+    expect(linkTargets("@.lower:{ 'a.b' } and @.upper:a.c and @:(a.d)")).toEqual([
+      "a.b",
+      "a.c",
+      "a.d",
+    ]);
+    const linked = Object.values(split.entry)
+      .flatMap(function strings(node: unknown): string[] {
+        return typeof node === "string"
+          ? [node]
+          : Object.values((node ?? {}) as Messages).flatMap(strings);
+      })
+      .flatMap(linkTargets);
+    expect(linked).toContain("brand.autobot");
+  });
+
+  // A section with no source files around it: nothing is eager, so the entry is empty.
+  const bare = mkdtempSync(join(tmpdir(), "locale-split-"));
+
+  it("carries, in a section's text, the key its message links to", () => {
+    const { chunks } = computeLocaleSplit(
+      bare,
+      { a: { x: "Open @:{'b.y'}" }, b: { y: "Y", z: "Z" } },
+      [],
+    );
+    expect(chunks.a).toEqual({ a: { x: "Open @:{'b.y'}" }, b: { y: "Y" } });
+  });
+
+  it("fails the build when a linked key cannot load with its message", () => {
+    expect(() =>
+      computeLocaleSplit(bare, { a: { x: "Open @.lower:{'b.gone'}" }, b: { y: "Y" } }, []),
+    ).toThrow("a: a.x -> b.gone");
   });
 
   it("uses the same preloaded blocks in vite.config.ts as main.ts loads before the first render", () => {
