@@ -813,60 +813,6 @@ pub fn server_internal_error(error: impl ToString) -> Error {
     Error::ErrorCode(ErrorCodes::ServerInternalError(error.to_string()))
 }
 
-#[tracing::instrument(name = "service:search_partition_multi", skip(req))]
-pub async fn search_partition_multi(
-    trace_id: &str,
-    org_id: &str,
-    user_id: &str,
-    stream_type: StreamType,
-    req: &search::MultiSearchPartitionRequest,
-) -> Result<search::SearchPartitionResponse, Error> {
-    let mut res = search::SearchPartitionResponse::default();
-    let mut total_rec = 0;
-    let mut is_histogram_eligible = true;
-    for query in &req.sql {
-        match search_partition(
-            trace_id,
-            org_id,
-            Some(user_id),
-            stream_type,
-            &search::SearchPartitionRequest {
-                start_time: req.start_time,
-                end_time: req.end_time,
-                sql: query.to_string(),
-                encoding: req.encoding,
-                regions: req.regions.clone(),
-                clusters: req.clusters.clone(),
-                query_fn: req.query_fn.clone(),
-                streaming_output: req.streaming_output,
-                histogram_interval: req.histogram_interval,
-                search_type: None,
-                timezone: None,
-                raw_streams: None,
-            },
-            false, // disable aggs cache
-        )
-        .await
-        {
-            Ok(resp) => {
-                if resp.partitions.len() > res.partitions.len() {
-                    total_rec += resp.records;
-                    if !resp.is_histogram_eligible {
-                        is_histogram_eligible = false;
-                    }
-                    res = resp;
-                }
-            }
-            Err(err) => {
-                log::error!("search_partition_multi error: {err:?}");
-            }
-        };
-    }
-    res.records = total_rec;
-    res.is_histogram_eligible = is_histogram_eligible;
-    Ok(res)
-}
-
 // generate parquet file search schema
 pub fn generate_search_schema_diff(
     schema: &Schema,
