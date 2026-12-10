@@ -515,7 +515,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineAsyncComponent, defineComponent, PropType, computed, nextTick, ref } from "vue";
+import {
+  defineAsyncComponent,
+  defineComponent,
+  PropType,
+  computed,
+  nextTick,
+  onMounted,
+  ref,
+} from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -554,9 +562,8 @@ import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
 
 // Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
-const StarterPackHeaderChip = defineAsyncComponent(
-  () => import("@/components/starterPacks/StarterPackHeaderChip.vue"),
-);
+const loadStarterPackChip = () => import("@/components/starterPacks/StarterPackHeaderChip.vue");
+const StarterPackHeaderChip = defineAsyncComponent(loadStarterPackChip);
 
 export default defineComponent({
   name: "HeaderComponent",
@@ -659,6 +666,16 @@ export default defineComponent({
     "signout",
   ],
   setup(props, { emit }) {
+    // Home shares the chip's pack code, so fetch it once the first screen is idle and a Home click does not wait.
+    onMounted(() => {
+      if (!STARTER_PACKS_ENABLED || (navigator as any).connection?.saveData) return;
+      const warm = () => void loadStarterPackChip().catch(() => {});
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(warm, { timeout: 3000 });
+      } else {
+        setTimeout(warm, 1500);
+      }
+    });
     const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();

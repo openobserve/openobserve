@@ -93,13 +93,42 @@ describe("Header starter-pack chip loading", () => {
     expect(chipLoads.count).toBe(0);
   });
 
+  it("fetches the chip once the browser is idle", async () => {
+    const idle = vi.fn((cb: () => void) => cb());
+    vi.stubGlobal("requestIdleCallback", idle);
+    try {
+      render();
+      await flushPromises();
+      expect(idle).toHaveBeenCalledTimes(1);
+      expect(chipLoads.count).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not fetch the chip early when the user saves data", async () => {
+    const idle = vi.fn((cb: () => void) => cb());
+    vi.stubGlobal("requestIdleCallback", idle);
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { saveData: true },
+    });
+    try {
+      render();
+      await flushPromises();
+      expect(idle).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as any).connection;
+    }
+  });
+
   it("reports a failed chip chunk and keeps the header working", async () => {
     const errorHandler = vi.fn();
     const header = render(errorHandler);
     await loadPackCatalog("test-org");
 
     await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
-    expect(chipLoads.count).toBe(1);
     expect(String(errorHandler.mock.calls[0][2])).toContain("async component loader");
     expect(header.find('[data-test="header-openobserve-logo"]').exists()).toBe(true);
   });
