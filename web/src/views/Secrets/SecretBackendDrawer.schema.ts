@@ -38,6 +38,9 @@ export const PROVIDER_KEYS: Record<BackendProvider, { config: string[]; credenti
   azure: { config: ["cloud", "tenant_id", "client_id"], credential: ["client_secret"] },
 };
 
+// AWS keys never hold whitespace, so a pasted space or newline would only fail sign-in later.
+const TRIMMED_CREDENTIAL_KEYS = new Set(["access_key_id", "secret_access_key"]);
+
 export interface BackendFormContext {
   backend?: SecretBackend;
   /** One state for the whole credential: the API replaces every key of it together. */
@@ -77,8 +80,9 @@ export const makeBackendSchema = (t: TranslateFn, ctx: BackendFormContext) =>
       if (v.provider === "aws" && v.region.trim() && !AWS_REGION.test(v.region.trim()))
         add("region", t("secrets.backends.drawer.regionInvalid"));
       if (ctx.credentialState() === "unchanged") return;
+      const credential = pickCredential(v, keys.credential);
       for (const key of keys.credential) {
-        if (!(v as Record<string, unknown>)[key]) add(key, t("common.required"));
+        if (!credential[key]) add(key, t("common.required"));
       }
     });
 
@@ -127,11 +131,14 @@ export const backendDefaults = (backend?: SecretBackend): BackendForm => ({
   client_secret: backend ? null : "",
 });
 
-const pick = (v: BackendForm, keys: string[], trim: boolean) =>
+const pick = (v: BackendForm, keys: string[]) =>
+  Object.fromEntries(keys.map((k) => [k, String((v as Record<string, unknown>)[k] ?? "").trim()]));
+
+const pickCredential = (v: BackendForm, keys: string[]) =>
   Object.fromEntries(
     keys.map((k) => {
       const value = String((v as Record<string, unknown>)[k] ?? "");
-      return [k, trim ? value.trim() : value];
+      return [k, TRIMMED_CREDENTIAL_KEYS.has(k) ? value.trim() : value];
     }),
   );
 
@@ -149,8 +156,8 @@ export const backendCreateBody = (v: BackendForm): CreateBackendRequest => {
     name: v.name.trim(),
     provider: v.provider,
     auth_mode: authMode,
-    config: pick(v, PROVIDER_KEYS[v.provider].config, true),
-    credential: pick(v, PROVIDER_KEYS[v.provider].credential, false),
+    config: pick(v, PROVIDER_KEYS[v.provider].config),
+    credential: pickCredential(v, PROVIDER_KEYS[v.provider].credential),
   };
 };
 
@@ -169,8 +176,8 @@ export const backendUpdateBody = (
   }
   const keys = PROVIDER_KEYS[backend.provider];
   const body: UpdateBackendRequest = {};
-  const config = pick(v, keys.config, true);
+  const config = pick(v, keys.config);
   if (keys.config.some((k) => config[k] !== (backend.config[k] ?? ""))) body.config = config;
-  if (credentialState !== "unchanged") body.credential = pick(v, keys.credential, false);
+  if (credentialState !== "unchanged") body.credential = pickCredential(v, keys.credential);
   return body;
 };

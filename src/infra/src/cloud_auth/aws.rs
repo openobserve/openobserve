@@ -29,6 +29,7 @@ use aws_sdk_sts::{
 use aws_smithy_types::body::SdkBody;
 use http_body_util::Limited;
 use reqwest::StatusCode;
+use tokio::sync::OnceCell;
 use zeroize::Zeroizing;
 
 use super::{CONNECT_TIMEOUT, Error, MAX_RESPONSE_BYTES, TOTAL_TIMEOUT};
@@ -37,6 +38,8 @@ use super::{CONNECT_TIMEOUT, Error, MAX_RESPONSE_BYTES, TOTAL_TIMEOUT};
 const SESSION_SECONDS: i32 = 3600;
 /// STS needs a region to pick an endpoint; the node's own config may name none.
 const FALLBACK_STS_REGION: &str = "us-east-1";
+
+static NODE_CONFIG: OnceCell<SdkConfig> = OnceCell::const_new();
 
 /// Temporary credentials of one role session; there is no `Debug`, so they are never printed.
 pub struct AssumedRole {
@@ -123,15 +126,21 @@ pub fn static_config(region: &str, key: &str, secret: &str) -> Result<SdkConfig,
     Ok(explicit_config(region, credentials))
 }
 
-/// `sts:AssumeRole` signed by the node's own identity, the only call that identity makes.
+/// `sts:AssumeRole` signed by the node's own identity, under the SDK's transport defaults.
 pub async fn assume_role(
     region: &str,
     role_arn: &str,
     external_id: Option<&str>,
     session_name: &str,
 ) -> Result<AssumedRole, Error> {
-    let node = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    assume_role_as(&node, region, role_arn, external_id, session_name).await
+    assume_role_as(
+        node_config().await,
+        region,
+        role_arn,
+        external_id,
+        session_name,
+    )
+    .await
 }
 
 /// [`assume_role`] signed by `signer`; tests pass a fake identity and endpoint.
@@ -155,8 +164,14 @@ pub async fn store_assume_role(
     external_id: Option<&str>,
     session_name: &str,
 ) -> Result<AssumedRole, Error> {
-    let node = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    store_assume_role_as(&node, region, role_arn, external_id, session_name).await
+    store_assume_role_as(
+        node_config().await,
+        region,
+        role_arn,
+        external_id,
+        session_name,
+    )
+    .await
 }
 
 /// [`store_assume_role`] signed by `signer`; tests pass a fake identity and endpoint.
@@ -167,6 +182,9 @@ pub async fn store_assume_role_as(
     external_id: Option<&str>,
     session_name: &str,
 ) -> Result<AssumedRole, Error> {
+    if !valid_region(region) {
+        return Err(Error::Invalid);
+    }
     let config = limited(aws_sdk_sts::config::Builder::from(signer))
         .region(Region::new(region.to_owned()))
         .build();
@@ -176,8 +194,7 @@ pub async fn store_assume_role_as(
 /// The ARN the node signs as, under the store's limits: the principal a mapped role's trust policy
 /// names.
 pub async fn node_arn() -> Result<String, Error> {
-    let node = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    node_arn_as(&node).await
+    node_arn_as(node_config().await).await
 }
 
 /// [`node_arn`] signed by `signer`; tests pass a fake identity and endpoint.
@@ -201,6 +218,13 @@ pub fn valid_region(region: &str) -> bool {
         && region
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+// Loaded once: its credentials provider caches and refreshes the node's identity itself.
+async fn node_config() -> &'static SdkConfig {
+    NODE_CONFIG
+        .get_or_init(|| aws_config::load_defaults(BehaviorVersion::latest()))
+        .await
 }
 
 fn explicit_config(region: &str, credentials: Credentials) -> SdkConfig {
@@ -418,6 +442,18 @@ mod tests {
             Some(Error::Status(StatusCode::SERVICE_UNAVAILABLE))
         );
         assert_eq!(sts.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_store_assume_role_refuses_a_region_that_could_change_the_endpoint_host() {
+        let sts = FakeSts::start().await;
+        sts.trust(ROLE, None);
+        let refused =
+            store_assume_role_as(&node_signer(&sts), "us-east-1.evil.com", ROLE, None, "s")
+                .await
+                .err();
+        assert_eq!(refused, Some(Error::Invalid));
+        assert!(sts.requests().is_empty());
     }
 
     #[tokio::test]

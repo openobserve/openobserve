@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! Adds `external_id` to `org_secret_backends`: the server-generated `sts:ExternalId` of a mapped
-//! AWS backend, `''` for every other backend.
+//! AWS backend, empty for every other backend.
 
 use sea_orm_migration::prelude::*;
 

@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Cloud sign-in with explicit credentials only; never the node's own identity.
+//! Cloud sign-in with explicit credentials; the node's own AWS identity signs only STS calls
+//! (assume a role, read its own ARN), so no provider client inherits it.
 
 pub mod aws;
 pub mod azure;
