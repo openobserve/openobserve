@@ -252,6 +252,20 @@ export function localeSplitPlugin({ preloaded, inject }: PluginOptions) {
       buildStart() {
         state = null;
       },
+      // Dev server: an en-US.json edit changes the split, so the text and every module's section imports are rebuilt.
+      handleHotUpdate({
+        file,
+        server,
+      }: {
+        file: string;
+        server: { moduleGraph: { invalidateAll(): void }; ws: { send(payload: object): void } };
+      }) {
+        if (file !== enFile) return;
+        state = null;
+        server.moduleGraph.invalidateAll();
+        server.ws.send({ type: "full-reload" });
+        return [];
+      },
       resolveId(id: string) {
         if (id === LOADERS_ID || id.startsWith(SECTION_ID)) return `\0${id}`;
         return null;
