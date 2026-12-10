@@ -13,8 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+//! Deletes cached results and aggregation cells, on this node or on every querier.
+
+use ::search::datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR;
 use config::{cluster::LOCAL_NODE, meta::cluster::get_internal_grpc_token};
 use infra::{
+    cache::file_data::disk,
     client::grpc::get_cached_channel,
     cluster,
     errors::{Error, ErrorCodes},
@@ -23,6 +27,7 @@ use proto::cluster_rpc;
 use tonic::{Request, codec::CompressionEncoding, metadata::MetadataValue};
 use tracing::{Instrument, info_span};
 
+/// Deletes the cache under `path` on every querier, this node included; `false` if any failed.
 pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
     let trace_id = path.clone();
     let mut delete_response = true;
@@ -55,7 +60,7 @@ pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
         let node_addr = node.grpc_addr.clone();
 
         let grpc_span = info_span!(
-            "service:search:cluster:cacher:delete_cached_results",
+            "service:search:cache:delete_cached_results",
             node_id = node.id,
             node_addr = node_addr.as_str(),
         );
@@ -120,7 +125,7 @@ pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
         );
         tasks.push(task);
     }
-    match crate::cache::cacher::delete_cache(&path, delete_ts, None, None).await {
+    match delete_cache(&path, delete_ts).await {
         Ok(_) => {
             log::info!(
                 "[trace_id {trace_id}] delete_cached_results->grpc: local node delete success"
@@ -168,4 +173,65 @@ pub async fn delete_cached_results(path: String, delete_ts: i64) -> bool {
         }
     }
     delete_response
+}
+
+/// Deletes the result and aggregation cache files under `path` on this node; a positive
+/// `delete_ts` keeps the files starting after it.
+#[tracing::instrument]
+pub async fn delete_cache(path: &str, delete_ts: i64) -> std::io::Result<bool> {
+    let results = disk::scan_keys(&format!("results/{path}"), "json").await;
+    let aggs = disk::scan_keys(&format!("{STREAMING_AGGS_CACHE_DIR}/{path}"), "arrow").await;
+
+    for file_key in results.into_iter().chain(aggs) {
+        if !should_delete_cache_file(&file_key, delete_ts) {
+            continue;
+        }
+        if let Err(e) = disk::remove(&file_key).await {
+            log::error!("Error deleting cache: {:?}", e);
+            return Err(std::io::Error::other("Error deleting cache"));
+        }
+    }
+
+    Ok(true)
+}
+
+fn parse_cache_file_start(file_path: &str) -> Option<i64> {
+    let file_name = file_path.split('/').next_back()?;
+    let (start, rest) = file_name.split_once('_')?;
+    // The end follows the start, so a name without one is not a cache cell.
+    rest.split(['_', '.']).next()?.parse::<i64>().ok()?;
+    start.parse().ok()
+}
+
+fn should_delete_cache_file(file_path: &str, delete_ts: i64) -> bool {
+    parse_cache_file_start(file_path).is_some_and(|start| delete_ts <= 0 || start <= delete_ts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_cache_file_start() {
+        assert_eq!(parse_cache_file_start("cache/1000_2000.json"), Some(1000));
+        assert_eq!(
+            parse_cache_file_start("cache/1000_2000_0_1.json"),
+            Some(1000)
+        );
+        assert_eq!(parse_cache_file_start("cache/1000_2000"), Some(1000));
+        assert_eq!(parse_cache_file_start("cache/abc_def.json"), None);
+        assert_eq!(parse_cache_file_start("cache/1000.json"), None);
+    }
+
+    #[test]
+    fn test_should_delete_cache_file_delete_all() {
+        assert!(should_delete_cache_file("path/1000_2000.json", 0));
+        assert!(!should_delete_cache_file("path/no_timestamps_here.json", 0));
+    }
+
+    #[test]
+    fn test_should_delete_cache_file_threshold() {
+        assert!(should_delete_cache_file("path/1000_2000.json", 1500));
+        assert!(!should_delete_cache_file("path/2000_3000.json", 1500));
+    }
 }

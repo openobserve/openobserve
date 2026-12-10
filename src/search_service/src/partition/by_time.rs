@@ -19,15 +19,12 @@ use config::{
     get_config,
     meta::{
         search::{RawStreams, Request},
-        sql::{OrderBy, TableReferenceExt},
+        sql::OrderBy,
     },
     utils::time::{now_micros, second_micros},
 };
 
-use crate::{
-    cache::rows::RowsCacheKey, datafusion::physical_optimizer::sdr_redact::redaction_digest,
-    partition::sql_context::PartitionSqlContext,
-};
+use crate::{cache::rows::RowsCacheKey, partition::sql_context::PartitionSqlContext};
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
 const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
@@ -87,7 +84,10 @@ pub(crate) async fn time_ordered_partitions(
 ) -> (Vec<RowsPartition>, Option<RowsCacheKey>) {
     let (window, order) = (ctx.sql.time_range, ctx.sql_order_by);
     let lookup = match planned {
-        Some(planned) => rows_cache_lookup(ctx, planned, raw_streams, step).await,
+        Some(planned) => {
+            let is_descending = order == OrderBy::Desc;
+            RowsCacheKey::lookup(&ctx.sql, is_descending, planned, raw_streams, step).await
+        }
         None => None,
     };
     let Some((key, cached)) = lookup else {
@@ -130,49 +130,6 @@ pub(crate) fn row_partitions(
     let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
     split_first_partition(&mut parts, order, mini);
     parts
-}
-
-/// The row cache key of a request and the cells it already holds in the window, or `None` when
-/// the request may not be cached.
-async fn rows_cache_lookup(
-    ctx: &PartitionSqlContext,
-    planned: &Request,
-    raw_streams: &RawStreams,
-    step: i64,
-) -> Option<(RowsCacheKey, Vec<[i64; 2]>)> {
-    let sql = &ctx.sql;
-    let stream = sql.stream_names.first()?;
-    // A `"traces"."foo"` table names its own type, which can differ from the request's.
-    let stream_type = stream.get_stream_type(sql.stream_type);
-    let digest = redaction_digest(
-        &sql.org_id,
-        sql.stream_type,
-        &sql.stream_names,
-        Some(raw_streams),
-    );
-    let key = RowsCacheKey::new(
-        &sql.org_id,
-        stream_type,
-        stream.table(),
-        planned,
-        digest.as_deref(),
-        ctx.sql_order_by == OrderBy::Desc,
-        // The context parses the SQL with no request size, so a limit here is the SQL's own.
-        sql.limit.max(0),
-    )?;
-
-    let (start, end) = sql.time_range;
-    // A cleared cache still writes the cells it searches, so the next search reads them.
-    let cached = if planned.clear_cache {
-        key.clear(start, end).await;
-        Vec::new()
-    } else {
-        let retained_from =
-            infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
-                .doc_time_min;
-        key.cached_ranges((start, end), retained_from, step).await
-    };
-    Some((key, cached))
 }
 
 /// Oldest first; `None` when `step` is under one cell or the window holds no whole cell.
