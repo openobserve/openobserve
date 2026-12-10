@@ -206,6 +206,8 @@ export interface SelectEmits {
   (_e: "clear"): void;
   /** Fired when the user types into the search input */
   (_e: "search", _value: string): void;
+  /** Listbox mode: the option list was scrolled to its end, so a paged consumer can append more options. */
+  (_e: "reach-end"): void;
   /** Fired when a new value is created (requires creatable) */
   (_e: "create", _value: string): void;
   /** Fired when the dropdown opens */
