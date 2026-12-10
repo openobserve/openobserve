@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The VRL a streaming search runs on its results after the search, not inside it.
+//! The VRL a search runs on its result rows: per row on the leader, or once over a chunk's rows.
 
 use config::{
     meta::{
@@ -25,7 +25,7 @@ use config::{
 use vector_enrichment::TableRegistry;
 
 /// Compiles a post-search VRL and loads the enrichment tables it reads.
-pub(super) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, String> {
+pub(crate) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, String> {
     let program = transform::compile_vrl_function(vrl, org_id).map_err(|e| e.to_string())?;
     let registry = program.config.get_custom::<TableRegistry>().unwrap();
     registry.finish_load();
@@ -58,18 +58,9 @@ pub fn apply_result_array_vrl(
         }
     };
 
-    let row_count = res.hits.len();
-    let mut runtime = transform::init_vrl_runtime();
-    let (ret_val, err) = transform::apply_vrl_fn_checked(
-        &mut runtime,
-        &resolver,
-        json::Value::Array(res.hits.clone()),
-        org_id,
-        &[stream_name.to_string()],
-    );
-    let mut vrl_errors = transform::VrlRunErrors::default();
-    vrl_errors.record_rows(row_count, err);
-    if let Some(msg) = vrl_errors.message() {
+    let input = json::Value::Array(res.hits.clone());
+    let (ret_val, error) = apply_array(&resolver, input, res.hits.len(), org_id, stream_name);
+    if let Some(msg) = error {
         log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
         res.function_error.push(msg);
     }
@@ -84,6 +75,48 @@ pub fn apply_result_array_vrl(
     }
 }
 
+/// Runs a VRL once over `input`, which holds `rows` rows; a failure fails all of them.
+pub(crate) fn apply_array(
+    resolver: &VRLResultResolver,
+    input: json::Value,
+    rows: usize,
+    org_id: &str,
+    stream_name: &str,
+) -> (json::Value, Option<String>) {
+    let mut runtime = transform::init_vrl_runtime();
+    let (ret, err) = transform::apply_vrl_fn_checked(
+        &mut runtime,
+        resolver,
+        input,
+        org_id,
+        &[stream_name.to_string()],
+    );
+    let mut errors = transform::VrlRunErrors::default();
+    errors.record_rows(rows, err);
+    (ret, errors.message())
+}
+
+/// Runs a VRL on each row, keeping the rows that stay objects, flattened.
+pub(crate) fn apply_rows(
+    resolver: &VRLResultResolver,
+    rows: impl IntoIterator<Item = json::Value>,
+    org_id: &str,
+    stream_names: &[String],
+) -> (Vec<json::Value>, Option<String>) {
+    let mut runtime = transform::init_vrl_runtime();
+    let mut errors = transform::VrlRunErrors::default();
+    let rows = rows
+        .into_iter()
+        .filter_map(|row| {
+            let (ret, err) =
+                transform::apply_vrl_row_checked(&mut runtime, resolver, row, org_id, stream_names);
+            errors.record(err);
+            flatten_vrl_result(ret)
+        })
+        .collect();
+    (rows, errors.message())
+}
+
 /// Keeps only the objects a VRL returned; a scalar or a nested array is no row.
 pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
     value
@@ -96,7 +129,7 @@ pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::{apply_result_array_vrl, flatten_vrl_result};
+    use super::{apply_result_array_vrl, apply_rows, compile, flatten_vrl_result};
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
         let mut res = Response {
@@ -158,6 +191,22 @@ mod tests {
             res.function_error,
             vec!["the function must return an array".to_string()]
         );
+    }
+
+    #[test]
+    fn a_row_vrl_drops_the_rows_it_aborts_or_turns_into_non_objects() {
+        let vrl = "if .a == 2 { abort }\nif .a == 3 { . = 1 }\n.";
+        let resolver = compile(vrl, "default").unwrap();
+        let rows = (1..=4).map(|a| json::json!({"a": a, "n": {"v": a}}));
+        let (rows, error) = apply_rows(&resolver, rows, "default", &["test".to_string()]);
+        assert_eq!(
+            rows,
+            vec![
+                json::json!({"a": 1, "n_v": 1}),
+                json::json!({"a": 4, "n_v": 4}),
+            ]
+        );
+        assert_eq!(error, None);
     }
 
     #[test]

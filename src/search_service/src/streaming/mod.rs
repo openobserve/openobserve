@@ -23,7 +23,6 @@ mod page;
 mod plan;
 mod progress;
 pub mod sorting;
-mod vrl;
 
 use std::time::Instant;
 
@@ -43,16 +42,13 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
+pub use self::multi::{QueryError, stream_multi_search};
 use self::{
     emit::Emitter,
     page::Pagination,
     plan::{ChunkFinish, SearchPlan},
     progress::TimeProgress,
     sorting::sort_unordered_chunk,
-};
-pub use self::{
-    multi::{QueryError, stream_multi_search},
-    vrl::apply_result_array_vrl,
 };
 use crate::{
     cache::rows::RowsCacheKey,

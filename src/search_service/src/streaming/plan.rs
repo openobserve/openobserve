@@ -16,7 +16,7 @@
 use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
-        function::terminate_vrl,
+        function::{RESULT_ARRAY, terminate_vrl},
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
     },
@@ -24,11 +24,11 @@ use config::{
 };
 use transform::get_all_transform_keys;
 
-use super::{apply_range_warning, vrl::apply_result_array_vrl};
+use super::apply_range_warning;
 use crate::{
-    cache::is_result_array_skip_vrl,
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
+    vrl::apply_result_array_vrl,
 };
 
 /// Everything a streaming search decides before it runs, for all its partitions.
@@ -54,14 +54,8 @@ impl SearchPlan {
             input.req.query.streaming_slice_only = true;
         }
 
-        // A `#ResultArray#` VRL runs on each chunk's hits, so the search itself runs none.
-        let query_fn = input.req.query.query_fn.as_deref();
-        let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
-        let (row_fn, result_array_vrl) = match query_fn {
-            Some(f) if is_result_array_skip_vrl(&f) => (None, Some(f)),
-            row_fn => (row_fn, None),
-        };
-        input.req.query.query_fn = row_fn.filter(|f| !f.trim().is_empty()).map(terminate_vrl);
+        let (row_fn, result_array_vrl) = split_query_fn(input.req.query.query_fn.as_deref());
+        input.req.query.query_fn = row_fn;
 
         let transforms = get_all_transform_keys(&input.org_id).await;
         let sql = &input.req.query.sql;
@@ -123,6 +117,16 @@ impl ChunkFinish {
 
 /// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
 /// stream names and a folded search's row cap.
+/// Splits a request's VRL into the row VRL the search runs and the `#ResultArray#` VRL each
+/// chunk runs on its hits, with or without `SkipVRL`.
+fn split_query_fn(query_fn: Option<&str>) -> (Option<String>, Option<String>) {
+    let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
+    match query_fn.filter(|f| !f.trim().is_empty()).map(terminate_vrl) {
+        Some(f) if RESULT_ARRAY.is_match(f.trim()) => (None, Some(f)),
+        row_fn => (row_fn, None),
+    }
+}
+
 async fn parse_sql(
     input: &mut SearchInput,
 ) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
@@ -169,7 +173,24 @@ async fn parse_sql(
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, split_query_fn};
+
+    #[test]
+    fn every_result_array_vrl_runs_on_the_chunk_and_a_row_vrl_in_the_search() {
+        let encoded = config::utils::base64::encode_url("#ResultArray#\n. = []");
+        assert_eq!(
+            split_query_fn(Some(&encoded)),
+            (None, Some("#ResultArray#\n. = [] \n .".to_string()))
+        );
+        let skip = "#ResultArray#SkipVRL#\n. = [] \n .";
+        assert_eq!(split_query_fn(Some(skip)), (None, Some(skip.to_string())));
+        assert_eq!(
+            split_query_fn(Some(".a = 1")),
+            (Some(".a = 1 \n .".to_string()), None)
+        );
+        assert_eq!(split_query_fn(Some("  ")), (None, None));
+        assert_eq!(split_query_fn(None), (None, None));
+    }
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {

@@ -38,6 +38,7 @@ pub mod searcher;
 pub mod streaming;
 #[cfg(feature = "enterprise")]
 pub mod super_cluster;
+pub mod vrl;
 pub mod work_group;
 
 use std::sync::LazyLock as Lazy;

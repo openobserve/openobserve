@@ -18,7 +18,7 @@ use std::sync::Arc;
 use ::datafusion::arrow::record_batch::RecordBatch;
 use config::{
     datafusion::request::Request,
-    meta::{function::VRLResultResolver, search, sql::TableReferenceExt},
+    meta::{search, sql::TableReferenceExt},
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{
         arrow::record_batches_to_json_rows,
@@ -29,7 +29,6 @@ use config::{
 use infra::errors::{Error, ErrorCodes, Result};
 use itertools::Itertools;
 use proto::cluster_rpc::SearchQuery;
-use vector_enrichment::TableRegistry;
 
 use crate::{
     QueryTracker,
@@ -102,97 +101,31 @@ pub async fn search(
                 .map(json::Value::Object)
                 .collect()
         } else {
-            // compile vrl function & apply the same before returning the response
-            let input_fn = query_fn.trim();
-
-            let apply_over_hits = config::meta::function::RESULT_ARRAY.is_match(input_fn);
-            let mut runtime = transform::init_vrl_runtime();
-            let program = match transform::compile_vrl_function(&query_fn, &sql.org_id) {
-                Ok(program) => {
-                    let registry = program.config.get_custom::<TableRegistry>().unwrap();
-                    registry.finish_load();
-                    Some(program)
-                }
-                Err(err) => {
-                    log::error!("[trace_id {trace_id}] search->vrl: compile err: {err:?}");
-                    result.function_error = vec![err.to_string()];
-                    None
-                }
-            };
-            let stream_names = sql
-                .stream_names
-                .iter()
-                .map(|s| s.stream_name())
-                .collect_vec();
-            match program {
-                Some(program) => {
-                    let mut vrl_errors = transform::VrlRunErrors::default();
-                    let out = if apply_over_hits {
-                        let rows: Vec<json::Value> = json_rows
-                            .into_iter()
-                            .filter(|v| !v.is_empty())
-                            .map(json::Value::Object)
-                            .collect();
-                        let row_count = rows.len();
-                        let (ret_val, err) = transform::apply_vrl_fn_checked(
-                            &mut runtime,
-                            &VRLResultResolver {
-                                program: program.program.clone(),
-                                fields: program.fields.clone(),
-                            },
-                            json::Value::Array(rows),
-                            &sql.org_id,
-                            &stream_names,
-                        );
-                        vrl_errors.record_rows(row_count, err);
-
-                        ret_val
-                            .as_array()
-                            .ok_or_else(|| Error::Message("Expected array".to_string()))?
-                            .iter()
-                            .filter_map(|v| {
-                                if !v.is_null() && v.is_object() {
-                                    flatten::flatten(v.clone()).ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    } else {
-                        json_rows
-                            .into_iter()
-                            .filter(|v| !v.is_empty())
-                            .filter_map(|hit| {
-                                let (ret_val, err) = transform::apply_vrl_row_checked(
-                                    &mut runtime,
-                                    &VRLResultResolver {
-                                        program: program.program.clone(),
-                                        fields: program.fields.clone(),
-                                    },
-                                    json::Value::Object(hit),
-                                    &sql.org_id,
-                                    &stream_names,
-                                );
-                                vrl_errors.record(err);
-                                if !ret_val.is_null() && ret_val.is_object() {
-                                    flatten::flatten(ret_val).ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    if let Some(msg) = vrl_errors.message() {
+            // The engine runs a `#ResultArray#` VRL on each chunk, so only a row VRL reaches here.
+            let rows = json_rows
+                .into_iter()
+                .filter(|v| !v.is_empty())
+                .map(json::Value::Object);
+            match crate::vrl::compile(&query_fn, &sql.org_id) {
+                Ok(resolver) => {
+                    let stream_names = sql
+                        .stream_names
+                        .iter()
+                        .map(|s| s.stream_name())
+                        .collect_vec();
+                    let (rows, error) =
+                        crate::vrl::apply_rows(&resolver, rows, &sql.org_id, &stream_names);
+                    if let Some(msg) = error {
                         log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
                         result.function_error.push(msg);
                     }
-                    out
+                    rows
                 }
-                None => json_rows
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .map(json::Value::Object)
-                    .collect(),
+                Err(err) => {
+                    log::error!("[trace_id {trace_id}] search->vrl: compile err: {err}");
+                    result.function_error = vec![err];
+                    rows.collect()
+                }
             }
         };
 

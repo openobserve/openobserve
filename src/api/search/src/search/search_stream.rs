@@ -32,7 +32,8 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     cache::is_result_array_skip_vrl,
-    streaming::{EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, stream_search},
+    streaming::{EVENT_CHANNEL_SIZE, QueryError, stream_search},
+    vrl::apply_result_array_vrl,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
