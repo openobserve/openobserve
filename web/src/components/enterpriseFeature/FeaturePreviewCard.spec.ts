@@ -30,8 +30,8 @@ vi.mock("@/utils/featurePreviews", async (importOriginal) => {
 
 vi.mock("@/composables/useTheme", async () => {
   const { ref } = await import("vue");
-  const isDark = ref(false);
-  return { useTheme: () => ({ isDark }) };
+  const dark = ref(false);
+  return { useTheme: () => ({ isDark: dark }) };
 });
 
 const label = '[data-test="enterprise-feature-preview-label"]';

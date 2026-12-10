@@ -181,7 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="border-border-default bg-surface-subtle rounded-default text-text-heading border px-2 py-1 font-mono text-xs"
               data-test="enterprise-feature-illustration-applied"
             >
-              match_all('{{ appliedValue }}')
+              {{ appliedQuery }}
             </span>
           </template>
         </div>
@@ -318,6 +318,7 @@ const { t } = useI18nTyped();
 const selectedId = ref<PatternId>("upstreamTimeout");
 const slotIndex = ref(0);
 const appliedValue = ref<string | null>(null);
+const appliedQuery = computed(() => `match_all('${appliedValue.value}')`);
 
 const maxCount = Math.max(...PATTERNS.map((p) => p.count));
 

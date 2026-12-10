@@ -1,12 +1,6 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import {
-  buildFeatureGateContext,
-  checkFeatureAccess,
-  featureLockedLocation,
-  withFeatureGate,
-  type FeatureKey,
-} from "@/utils/enterpriseFeatures";
+import { withFeatureGate, type FeatureKey } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
