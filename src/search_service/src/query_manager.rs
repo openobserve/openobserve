@@ -324,8 +324,8 @@ mod tests {
     #[tokio::test]
     async fn test_abort_trace_family_reaches_every_child_and_delta() {
         let org = "abort_family_org";
-        let family = ider::generate_trace_id();
-        let other = ider::generate_trace_id();
+        let family = config::ider::generate_trace_id();
+        let other = config::ider::generate_trace_id();
         let leader = |trace_id: &str| {
             SEARCH_SERVER.register_leader(
                 org,
