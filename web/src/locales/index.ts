@@ -85,7 +85,7 @@ const loadLateSection = (key: string): void => {
   const load = sectionLoaders[section];
   if (!load || loadedLocaleSections.has(section) || requestedSections.has(section)) return;
   requestedSections.add(section);
-  console.warn(
+  console.error(
     `[i18n] "${key}" was used before its en-US text loaded; loading section "${section}".`,
   );
   load().catch(() => requestedSections.delete(section));
@@ -99,8 +99,10 @@ const i18n = createI18n({
       ...enLocale,
     },
   },
-  // Called once per lookup chain (with the chain's last locale), so it does not filter by locale.
-  missing: (_locale: string, key: string) => loadLateSection(key),
+  // Called for every locale the lookup misses (e.g. "de" for a key de lacks); only an en-us miss needs a load.
+  missing: (_locale: string, key: string) => {
+    if (!i18n.global.te(key as never, "en-us")) loadLateSection(key);
+  },
 });
 
 /** Fetches every en-US section chunk when the first screen is idle, so a menu click does not wait for its text. */
