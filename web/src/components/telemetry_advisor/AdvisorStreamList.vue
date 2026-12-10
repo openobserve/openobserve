@@ -103,7 +103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip v-if="row.open_findings > 0" side="left">
           <RouterLink
             :to="openLocation(row)"
-            class="inline-flex"
+            class="inline-flex hover:no-underline"
             :data-test="`telemetry-advisor-open-${row.stream_name}`"
           >
             <OTag variant="blue-soft" class="cursor-pointer">
