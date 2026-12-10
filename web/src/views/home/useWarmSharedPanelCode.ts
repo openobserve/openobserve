@@ -29,6 +29,8 @@ const loadSharedPanelCode = () =>
     import("@/lib/core/Button/OButtonGroup.vue"),
     import("@/utils/query/sqlIdentifiers"),
     import("@/services/short_url"),
+    // Metrics cards draw through it at once; importing echarts/core here would split new echarts chunks.
+    import("@/components/dashboards/panels/ChartRenderer.vue"),
   ]);
 
 // Home no longer loads the panel code other pages share, so fetch it when idle and a menu click does not wait for it.
