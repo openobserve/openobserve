@@ -2029,6 +2029,14 @@ const defaultValue: any = () => {
   };
 };
 
+// One request for the dialog chunk, shared by the async component and the Explain handler that watches it fail.
+let queryPlanChunk: Promise<typeof import("@/components/QueryPlanDialog.vue")> | null = null;
+const loadQueryPlanDialog = () =>
+  (queryPlanChunk ??= import("@/components/QueryPlanDialog.vue").catch((error) => {
+    queryPlanChunk = null;
+    throw error;
+  }));
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
@@ -2054,7 +2062,7 @@ export default defineComponent({
     ConfirmDialog,
     FunctionSelector,
     UnifiedQueryEditor,
-    QueryPlanDialog: defineAsyncComponent(() => import("@/components/QueryPlanDialog.vue")),
+    QueryPlanDialog: defineAsyncComponent(loadQueryPlanDialog),
     OIcon,
     OToggleGroup,
     OToggleGroupItem,
@@ -5418,6 +5426,16 @@ export default defineComponent({
       if (searchObj.data.query && searchObj.data.query.trim() !== "") {
         queryPlanMounted.value = true;
         showExplainDialog.value = true;
+        // A failed chunk closes the dialog state and refocuses the menu once Vue has reported it; the next Explain retries.
+        loadQueryPlanDialog().catch(() =>
+          setTimeout(() => {
+            showExplainDialog.value = false;
+            queryPlanMounted.value = false;
+            document
+              .querySelector<HTMLElement>('[data-test="logs-search-bar-more-options-btn"]')
+              ?.focus();
+          }),
+        );
       }
     };
     // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
