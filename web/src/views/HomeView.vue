@@ -191,7 +191,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OverviewTab @send-to-ai-chat="onSendToAiChat" />
           </div>
           <div v-else class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
+            <UsageTab v-else />
           </div>
         </FirstDataPanel>
 
@@ -217,12 +224,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <!-- Usage tab -->
           <div v-if="activeHomeTab === 'usage'" class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
+            <UsageTab v-else />
           </div>
 
           <!-- Pinned dashboard tab -->
           <div v-else-if="activeHomeTab.startsWith('dash:')" class="min-h-0 flex-1 overflow-hidden">
             <HomeViewSkeleton v-if="pinnedTabPending" />
+            <OEmptyState
+              v-else-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="tabLoadFailed = false"
+            />
             <PinnedDashboardTab
               v-else
               :key="activeHomeTab"
@@ -252,6 +273,7 @@ import {
   onMounted,
   onUnmounted,
   shallowRef,
+  onErrorCaptured,
   type PropType,
 } from "vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -666,6 +688,14 @@ export default defineComponent({
     // The saved tab a link held back, applied if the link turns out to name a tab this Home never gets.
     let heldPrefActive: string | null = null;
 
+    // A tab chunk that failed to load (offline, or removed by a deploy) shows the load error, not a skeleton that never ends.
+    const tabLoadFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === UsageTab || type === PinnedDashboardTab) tabLoadFailed.value = true;
+    });
+    watch(activeHomeTab, () => (tabLoadFailed.value = false));
+
     watch(activeHomeTab, (val) => {
       const auto = autoTab === val;
       autoTab = null;
@@ -938,6 +968,7 @@ export default defineComponent({
     };
 
     return {
+      tabLoadFailed,
       threadId,
       threadAskedOnHome,
       threadHandoff,
