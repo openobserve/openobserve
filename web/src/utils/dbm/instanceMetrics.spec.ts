@@ -149,6 +149,12 @@ describe("DBM_INSTANCE_METRICS", () => {
         "postgresql_backends",
         "postgresql_connection_max",
         "postgresql_replication_data_delay",
+        "sqlserver_user_connection_count",
+        "sqlserver_page_buffer_cache_hit_ratio",
+        "mongodb_connection_count",
+        "mongodb_connection_count",
+        "mongodb_cache_operations",
+        "mongodb_cache_operations",
       ].sort(),
     );
   });
@@ -164,6 +170,8 @@ describe("DBM_INSTANCE_METRICS", () => {
         "postgresql_deadlocks",
         "mysql_buffer_pool_operations",
         "mysql_buffer_pool_operations",
+        "mongodb_cache_operations",
+        "mongodb_cache_operations",
       ].sort(),
     );
   });
@@ -196,6 +204,12 @@ describe("DBM_INSTANCE_METRICS", () => {
       "mysql/connectionLimit": "single",
       "mysql/cacheHit": "sum",
       "mysql/cacheRead": "sum",
+      "mssql/connections": "single",
+      "mssql/cacheHitPercent": "single",
+      "mongodb/connections": "single",
+      "mongodb/connectionsAvailable": "single",
+      "mongodb/cacheHit": "single",
+      "mongodb/cacheRead": "single",
     });
   });
 
@@ -220,6 +234,10 @@ describe("DBM_INSTANCE_METRICS", () => {
       // value this role reads) rather than a series column (which rows to
       // keep apart within one role).
       mysql_buffer_pool_operations: [],
+      sqlserver_user_connection_count: [],
+      sqlserver_page_buffer_cache_hit_ratio: [],
+      mongodb_connection_count: [],
+      mongodb_cache_operations: [],
     });
   });
 
@@ -230,6 +248,8 @@ describe("DBM_INSTANCE_METRICS", () => {
     expect(byEngine).toEqual({
       postgresql: "service_instance_id",
       mysql: "mysql_instance_endpoint",
+      mssql: "host_name",
+      mongodb: "server_address",
     });
   });
 });

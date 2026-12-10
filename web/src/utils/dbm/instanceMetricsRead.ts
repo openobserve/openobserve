@@ -36,6 +36,7 @@ import {
   DBM_INSTANCE_METRICS,
   buildInstanceMetricsSql,
   foldMetricRows,
+  identityColumnFor,
   type DbmInstanceMetricSet,
   type DbmMetricRow,
 } from "./instanceMetrics";
@@ -310,5 +311,5 @@ const rowFor = (hit: DbmServerMetricHit): DbmMetricRow => ({
   o2_metric_system: hit.system,
   // `receiverHostOf` looks the column up by engine, so only the engine's own
   // column is populated; the other stays absent, as it is in the raw stream.
-  [hit.system === "mysql" ? "mysql_instance_endpoint" : "service_instance_id"]: hit.instance,
+  [identityColumnFor(hit.system) ?? "service_instance_id"]: hit.instance,
 });

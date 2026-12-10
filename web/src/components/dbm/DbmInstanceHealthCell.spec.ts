@@ -225,6 +225,29 @@ describe("DbmInstanceHealthCell", () => {
     expect(wrapper.attributes("data-test-unmatched")).toBe("no-receiver");
   });
 
+  it.each(["mssql", "mongodb"])(
+    "treats %s as a collected engine whose receiver is missing",
+    (engine) => {
+      const wrapper = mountWith({ ...absentMetrics("unmatched", "no-receiver"), engine });
+      const reason = wrapper.find('[data-test="dbm-instance-health-reason"]');
+      expect(reason.attributes("data-test-reason-label")).toBe(
+        `The ${engine} receiver is not reporting`,
+      );
+    },
+  );
+
+  it("says SQL Server publishes no limit without pointing at a recipe that does not exist", () => {
+    const wrapper = mountWith(
+      metrics({
+        engine: "mssql",
+        saturation: { state: "no-limit", used: 10, limit: null, ratio: null },
+      }),
+    );
+    const hint = wrapper.findComponent({ name: "OTooltip" }).props("content") as string;
+    expect(hint).toContain("does not publish");
+    expect(hint).not.toMatch(/recipe|mysql_limits|max_connections/i);
+  });
+
   // The knob is off or the read never happened: that is not a claim about the
   // instance, so the cell must not accuse anything.
   it("renders nothing accusatory when no metrics were read at all", () => {

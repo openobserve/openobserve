@@ -29477,6 +29477,7 @@
         "notAssessed": "Sin evaluar"
       },
       "noLimitHint": "El receptor de este motor no publica un límite de conexiones por sí mismo, por lo que solo se muestra el recuento. La receta de límite de conexiones de la tarjeta de configuración (sqlquery/mysql_limits) recopila max_connections y lo convierte en un porcentaje.",
+      "noLimitPublishedHint": "El receptor de este motor no publica un límite de conexiones, por lo que solo se muestra el recuento.",
       "trendLabel": "Conexiones en la ventana seleccionada",
       "cacheHit": "Acierto de caché {percent}",
       "deadlocks": "{count} interbloqueo | {count} interbloqueos",
@@ -29491,7 +29492,7 @@
         "noReceiverHint": "Tus aplicaciones están consultando esta base de datos, pero ningún receptor de {engine} está enviando métricas de servidor para ella. Añade el receptor de {engine} a tu colector para completar esta columna.",
         "noReceiverMariadbHint": "Tus aplicaciones están consultando este servidor MariaDB, pero nada está enviando métricas de servidor para él. No hay un receptor MariaDB separado: apunta un receptor MySQL a esta instancia y sus métricas completarán esta columna.",
         "engineUnsupported": "No recopilado para {engine}",
-        "engineUnsupportedHint": "Las métricas de instancia se recopilan para PostgreSQL, MySQL y MariaDB — aún no hay ningún receptor conectado para {engine}, por lo que esta columna permanece vacía. Es una nota de cobertura, no un veredicto de salud.",
+        "engineUnsupportedHint": "Las métricas de instancia se recopilan para PostgreSQL, MySQL, MariaDB, SQL Server y MongoDB — aún no hay ningún receptor conectado para {engine}, por lo que esta columna permanece vacía. Es una nota de cobertura, no un veredicto de salud.",
         "unreadable": "No se pudieron leer las métricas de instancia",
         "unreadableHint": "Los streams de métricas existen pero no se pudieron leer. Normalmente es un problema de permisos y no algo incorrecto en la base de datos."
       },

@@ -29477,6 +29477,7 @@
         "notAssessed": "Chưa đánh giá"
       },
       "noLimitHint": "Bộ thu nhận cho công cụ này không tự công bố giới hạn kết nối, vì vậy chỉ hiển thị số lượng. Công thức giới hạn kết nối của thẻ thiết lập (sqlquery/mysql_limits) thu thập max_connections và chuyển thành phần trăm.",
+      "noLimitPublishedHint": "Bộ thu nhận của engine này không công bố giới hạn kết nối, vì vậy chỉ hiển thị số lượng.",
       "trendLabel": "Các kết nối trong khoảng thời gian đã chọn",
       "cacheHit": "Cache hit {percent}",
       "deadlocks": "{count} deadlock | {count} deadlock",
@@ -29491,7 +29492,7 @@
         "noReceiverHint": "Các ứng dụng của bạn đang truy vấn cơ sở dữ liệu này, nhưng không có bộ thu nhận {engine} nào gửi chỉ số máy chủ cho nó. Thêm bộ thu nhận {engine} vào bộ thu thập của bạn để điền cột này.",
         "noReceiverMariadbHint": "Các ứng dụng của bạn đang truy vấn máy chủ MariaDB này, nhưng không có gì gửi chỉ số máy chủ cho nó. Không có bộ thu nhận MariaDB riêng — hãy trỏ bộ thu nhận MySQL vào instance này và chỉ số của nó sẽ điền cột này.",
         "engineUnsupported": "Không được thu thập cho {engine}",
-        "engineUnsupportedHint": "Chỉ số instance được thu thập cho PostgreSQL, MySQL và MariaDB — chưa có bộ thu nhận nào được kết nối cho {engine}, vì vậy cột này vẫn trống. Đây là ghi chú về phạm vi bao phủ, không phải đánh giá về tình trạng.",
+        "engineUnsupportedHint": "Chỉ số instance được thu thập cho PostgreSQL, MySQL, MariaDB, SQL Server và MongoDB — chưa có bộ thu nhận nào được kết nối cho {engine}, vì vậy cột này vẫn trống. Đây là ghi chú về phạm vi bao phủ, không phải đánh giá về tình trạng.",
         "unreadable": "Không thể đọc chỉ số instance",
         "unreadableHint": "Các stream chỉ số tồn tại nhưng không thể đọc. Đây thường là vấn đề về quyền hơn là bất kỳ điều gì sai với cơ sở dữ liệu."
       },
