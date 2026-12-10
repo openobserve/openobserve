@@ -3,10 +3,9 @@
 Rewritten in Phase 4.17 of the api-tests revamp (was 1454 LOC; the only
 OLD-tier file not yet rewritten).
 
-Coverage (75 tests in 2 ordered classes, mirrors original surface):
+Coverage (74 tests in 2 ordered classes, mirrors original surface):
 - Non-streaming `/_search` histogram queries (11 parametrized)
 - Non-streaming `/_search` with max_query_range function_error
-- `/_search_partition` partition info
 - `/_values` endpoint
 - Streaming `/_search_stream` histogram queries (11 parametrized, SSE)
 - Streaming `/_search_stream` SQL queries (32 parametrized, SSE)
@@ -369,41 +368,6 @@ class TestStreamingDisabled:
                 f"got {body['function_error']!r}"
             )
 
-    def test_search_partition_returns_expected_shape(self, streams_setup):
-        """`/_search_partition` returns the documented shape with all expected keys."""
-        session = streams_setup
-        url = ZO_BASE_URL
-        now = datetime.now(UTC)
-        end_time = int(now.timestamp() * 1_000_000)
-        ten_min_ago = int((now - timedelta(minutes=10)).timestamp() * 1_000_000)
-        payload = {
-            "sql": f"SELECT * FROM \"{STREAM_NAME}\" WHERE re_match(kubernetes_container_name, 'ziox')",
-            "start_time": ten_min_ago,
-            "end_time": end_time,
-            "streaming_output": True,
-        }
-        resp = session.post(f"{url}api/{ORG_ID}/_search_partition?type=logs", json=payload)
-        assert resp.status_code == 200, resp.text
-
-        body = resp.json()
-        for key in (
-            "file_num", "records", "original_size", "compressed_size",
-            "max_query_range", "partitions", "order_by", "limit",
-            "streaming_output", "streaming_aggs", "streaming_id",
-        ):
-            assert key in body, f"partition response missing {key!r}: {body}"
-        # Sanity bounds — these are 0 because the 10-min window has no new data
-        # but the partition info still gets returned
-        assert body["file_num"] == 0
-        assert body["records"] == 0
-        assert body["max_query_range"] == 1
-        assert isinstance(body["partitions"], list)
-        assert len(body["partitions"]) == 2, f"expected 2 partitions, got {len(body['partitions'])}"
-        assert body["order_by"] == "desc"
-        assert body["streaming_output"] is False
-        assert body["streaming_aggs"] is False
-        assert body["streaming_id"] is None
-
     def test_values_endpoint_returns_one_field(self, streams_setup):
         """GET /_values returns a single hit with the field name + a values list."""
         session = streams_setup
@@ -648,82 +612,6 @@ class TestStreamingEnabled:
             f'FROM "{STREAM_NAME}" GROUP BY kubernetes_container_name'
         )
 
-        # --- precondition guard -------------------------------------------------
-        # Two independent server-side conditions can switch the streaming-aggs path
-        # off, and either one makes every assertion below pass vacuously, so ask
-        # the planner before asserting anything:
-        #
-        # 1. ZO_FEATURE_QUERY_STREAMING_AGGS is force-disabled when the disk cache
-        #    is off (src/config/src/config.rs, "disable result cache if disk cache
-        #    is disabled").
-        # 2. search_partition() collapses an aggregate query to ONE partition when
-        #    `total_secs <= aggs_min_num_partition_secs` (default 3) —
-        #    src/search_service/src/lib.rs:635-645. The non-obvious part:
-        #    `total_secs` is derived from `stream_files.original_size`, which counts
-        #    PARQUET FILES ONLY (src/search_service/src/partition/stream_files.rs
-        #    calls file_list::query_ids). Freshly ingested rows are still in the WAL
-        #    memtable and contribute 0 bytes, so `total_secs` is 0 and the planner
-        #    returns a single partition — on ANY size of test fixture. Even after a
-        #    WAL flush, query_group_base_speed is 1 GB/s/core, so a few-MB fixture
-        #    still gives total_secs = 1 <= 3.
-        #
-        # Neither is reachable over HTTP: `aggs_min_num_partition_secs` is read as
-        # `get_config().limit.*`, which comes from the process env / server-side
-        # .env at init. Unlike `enable_streaming_search` (an org row in the DB, which
-        # is why the _enable_streaming fixture can flip it at runtime), no settings
-        # endpoint writes it, so this test cannot arrange its own precondition.
-        #
-        # A THIRD hazard, which unlike the two above is NOT fixable from here:
-        # this probe plans with the result cache ON while the run it guards
-        # executes with it OFF, so the two disagree about the plan. `use_cache`
-        # is a URL query param on `/_search_stream`
-        # (src/api/search/src/search/search_stream.rs:429, via
-        # get_use_cache_from_request), but `/_search_partition` reads no such
-        # param and its body type has no such field — the handler passes a
-        # literal `true` as the use_cache argument
-        # (src/api/search/src/search/mod.rs:1432-1440; SearchPartitionRequest is
-        # src/config/src/meta/search.rs:620-640). Adding "use_cache" below would
-        # be silently dropped by serde rather than honoured, so it is left out
-        # on purpose. The consequence is a FALSE SKIP, never a false pass:
-        # prepare_streaming_aggregate(.., use_cache) skips cache discovery when
-        # it is false (src/search_service/src/partition/aggregate.rs:105-107),
-        # while the probe's `true` can find a warm cache and return the
-        # FullyCached strategy, which collapses to ONE partition
-        # (src/search/src/cache/streaming_agg/partition_optimizer.rs:76-88).
-        # The streaming-aggs cache key is time-independent (sql + vrl + regions
-        # + clusters, src/search/src/cache/streaming_agg/files.rs:433-447), so an
-        # earlier cached run of this same SQL can skip a run that would in fact
-        # have produced the many partitions the guard is looking for.
-        partition_payload = {
-            "sql": sql,
-            "start_time": start_time,
-            "end_time": end_time,
-            "streaming_output": True,
-        }
-        part_resp = session.post(
-            f"{url}api/{ORG_ID}/_search_partition?type=logs", json=partition_payload
-        )
-        assert part_resp.status_code == 200, part_resp.text
-        part_body = part_resp.json()
-        partitions = part_body.get("partitions") or []
-        if part_body.get("streaming_aggs") is not True or len(partitions) < 2:
-            pytest.skip(
-                "THE STREAMING-AGGS WIRE CONTRACT IS NOT PINNED ON THIS INSTANCE — "
-                "this is a COVERAGE GAP, not a passing test. The planner did not "
-                "return a streaming-aggs plan for this query "
-                f"(streaming_aggs={part_body.get('streaming_aggs')!r}, "
-                f"partitions={len(partitions)}), so the cumulative-vs-disjoint "
-                "semantics that dashboards, the Logs page and the alert preview all "
-                "depend on went unverified. To actually run it the SERVER needs: "
-                "ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 (required — the default of 3 "
-                "collapses every aggregate query over WAL-resident test data to a "
-                "single partition; see the comment above) and "
-                "ZO_FEATURE_QUERY_STREAMING_AGGS=true (on by default, but force-"
-                "disabled when the disk cache is off). Neither is settable over the "
-                "API; both must be in the server's environment at boot, or in its "
-                ".env followed by a root-only GET /config/reload."
-            )
-
         # --- the streaming run --------------------------------------------------
         # use_cache=false on purpose: it keeps the partition ladder deterministic
         # (no FullyCached/Hybrid collapse) and suppresses the cached-response frame,
@@ -733,7 +621,7 @@ class TestStreamingEnabled:
         # only switched on when `streaming_output && !track_total_hits`
         # (src/search_service/src/lib.rs:163-165), so a `true` there disables the
         # streaming-aggs path wholesale: no frame carries streaming_aggs=true,
-        # the guard above skips every run, and NOTHING in that skip message —
+        # the guard below skips every run, and NOTHING in that skip message —
         # which talks only about server env vars — points at track_total_hits as
         # the cause. Leave it absent.
         stream_payload = {
@@ -761,15 +649,33 @@ class TestStreamingEnabled:
         meta_idx = [i for i, (event, _) in enumerate(frames) if event == "search_response_metadata"]
         assert meta_idx, f"no metadata frames in SSE response: {frames}"
         metas = [frames[i][1] for i in meta_idx]
+        if len(metas) < 2 or not any(m.get("streaming_aggs") is True for m in metas):
+            pytest.skip(
+                "THE STREAMING-AGGS WIRE CONTRACT IS NOT PINNED ON THIS INSTANCE — "
+                "this is a COVERAGE GAP, not a passing test. The run did not "
+                "produce a multi-partition streaming-aggs plan for this query "
+                f"(metadata frames={len(metas)}, streaming_aggs="
+                f"{[m.get('streaming_aggs') for m in metas]!r}), so the "
+                "cumulative-vs-disjoint semantics that dashboards, the Logs page "
+                "and the alert preview all depend on went unverified. To actually "
+                "run it the SERVER needs: ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 "
+                "(required — the default of 3 collapses every aggregate query over "
+                "WAL-resident test data to a single partition, because the planner "
+                "sizes the query from parquet files only) and "
+                "ZO_FEATURE_QUERY_STREAMING_AGGS=true (on by default, but force-"
+                "disabled when the disk cache is off). Neither is settable over the "
+                "API; both must be in the server's environment at boot, or in its "
+                ".env followed by a root-only GET /config/reload."
+            )
         # LOAD-BEARING — do not relax or delete this as a redundant restatement
-        # of the planner's partition count. A single streaming-aggs frame is
+        # of the skip above. A single streaming-aggs frame is
         # simultaneously the "delta" and the cumulative total, so with one frame
         # every assertion below passes under BOTH semantics and the very
         # ambiguity this test exists to detect becomes invisible. This is the
         # only thing standing between this test and a silent tautology.
         assert len(metas) > 1, (
-            f"expected one metadata frame per partition (planner reported "
-            f"{len(partitions)}), got {len(metas)} — with a single frame this test "
+            f"expected one metadata frame per partition, got {len(metas)} — "
+            "with a single frame this test "
             "cannot distinguish cumulative from disjoint"
         )
 

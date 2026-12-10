@@ -374,7 +374,7 @@ describe("AssistantShell states", () => {
     expect(starters).toHaveBeenCalledTimes(2);
   });
 
-  it("puts recent chats under the full page's centred composer, and none in a side panel", async () => {
+  it("puts the first-chat block under the full page's centred composer, and none in a side panel", async () => {
     const full = setup({ placement: "full", density: "roomy" });
     await flushPromises();
     const lower = full.wrapper.get('[data-test="assistant-shell-lower"]');
@@ -412,7 +412,7 @@ describe("AssistantShell states", () => {
     await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await flushPromises();
     const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
-    expect(item?.textContent).toContain("AI Memory");
+    expect(item?.textContent).toContain(`${brandLocale.brand.autobot} Memory`);
     item!.click();
     await flushPromises();
     await new Promise((resolve) => setTimeout(resolve));

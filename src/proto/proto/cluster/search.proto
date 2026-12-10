@@ -14,7 +14,6 @@ service Search {
     rpc ClusterCancelQuery(CancelQueryRequest) returns (CancelQueryResponse) {}
     rpc Search(SearchRequest) returns (SearchResponse) {}
     rpc SearchMulti(SearchRequest) returns (SearchResponse) {}
-    rpc SearchPartition(SearchPartitionRequest) returns (SearchPartitionResponse) {}
     rpc GetResult(GetResultRequest) returns (GetResultResponse) {}
     rpc DeleteResult(DeleteResultRequest) returns (DeleteResultResponse) {}
     rpc GetTable(GetTableRequest) returns (GetTableResponse) {}
@@ -51,6 +50,8 @@ message SearchRequest {
     optional string     user_id = 4;
     bytes               request = 5;
     repeated string raw_streams = 6;
+    // run the partitioned search on the receiving querier
+    bool        use_partition = 7;
 }
 
 message SearchResponse {
@@ -58,20 +59,6 @@ message SearchResponse {
     bytes              response = 2;
     // set when the result was written to storage and `response` is empty
     optional string result_path = 3;
-}
-
-message SearchPartitionRequest {
-    string             trace_id = 1;
-    string               org_id = 2;
-    string          stream_type = 3;
-    bytes               request = 5;
-    bool   skip_max_query_range = 6;
-    repeated string raw_streams = 7;
-}
-
-message SearchPartitionResponse {
-    string             trace_id = 1;
-    bytes              response = 2;
 }
 
 message DeleteResultRequest {

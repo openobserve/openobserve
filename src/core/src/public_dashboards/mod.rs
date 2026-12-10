@@ -48,7 +48,7 @@ use config::{
             PublicVariable, TimeRange, TimeRangePolicy, Window, public_dashboard_identity,
         },
         search,
-        sql::{TableReferenceExt, resolve_stream_names, resolve_stream_names_with_type},
+        sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
     utils::{
@@ -72,6 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use search_service::{input::SearchInput, streaming::collect};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -200,7 +201,7 @@ trait PanelSearch: Send + Sync {
         tables: &[(String, String)],
         probe: &AuthorizerProbe,
     ) -> Result<(), NotAvailableReason>;
-    #[allow(clippy::too_many_arguments)]
+    /// Cuts the window to the streams' max query range; the response reports the cut.
     async fn sql(
         &self,
         trace_id: &str,
@@ -208,7 +209,6 @@ trait PanelSearch: Send + Sync {
         stream_type: StreamType,
         user: &str,
         req: &search::Request,
-        range_error: String,
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String>;
     /// The chart's `{resultType, result}` and whether the response carried warnings.
@@ -253,7 +253,6 @@ impl PanelSearch for SearchEngine {
         stream_type: StreamType,
         user: &str,
         req: &search::Request,
-        range_error: String,
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String> {
         // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
@@ -261,16 +260,10 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        search_service::cache::search(
-            trace_id,
-            org,
-            stream_type,
-            Some(user.to_string()),
-            &req,
-            range_error,
-            false,
-            info,
-            false,
+        collect::search(
+            SearchInput::new(trace_id, org, stream_type, req)
+                .with_user_id(Some(user))
+                .with_dashboard_info(info),
         )
         .await
         .map_err(|e| e.to_string())
@@ -1966,15 +1959,6 @@ async fn run_sql_panel(
             let gap = shift.map_or(0, |s| s.gap_ms * 1000);
             let (start, end) = (ctx.start - gap, ctx.end - gap);
             let sql = vars.substitute(tmpl, "sql", start, end);
-            let (start, range_error) = clamp_start(
-                &ctx.link.org_id,
-                &ctx.identity,
-                &sql,
-                q.fields.stream_type,
-                start,
-                end,
-            )
-            .await;
             let req = sql_request(
                 ctx,
                 &panel.id,
@@ -1984,7 +1968,6 @@ async fn run_sql_panel(
                 q.vrl_function_query.as_deref(),
             );
             let trace_id = ctx.family.child();
-            let clamped = !range_error.is_empty();
             let resp = match ctx
                 .search
                 .sql(
@@ -1993,7 +1976,6 @@ async fn run_sql_panel(
                     q.fields.stream_type,
                     &ctx.identity,
                     &req,
-                    range_error,
                     Some(ctx.dashboard_info(tab, panel)),
                 )
                 .await
@@ -2013,6 +1995,8 @@ async fn run_sql_panel(
                     None,
                 );
             }
+            let clamped = resp.new_start_time.is_some();
+            let start = resp.new_start_time.unwrap_or(start);
             let hits = resp.hits.len();
             // The wrapper also flags a clamped window as partial; only a real gap is retried.
             let partial = resp.is_partial
@@ -2200,7 +2184,8 @@ fn promql_request(
     }
 }
 
-/// Whether the search runs `vrl` only over its final result, decoded as `cache::search` decodes it.
+/// Whether the search runs `vrl` only over its final result, decoded as `SearchPlan::build`
+/// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
     search_service::cache::is_result_array_skip_vrl(&decoded)
@@ -2340,7 +2325,6 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
             q.stream_type,
             &ctx.identity,
             &req,
-            String::new(),
             None,
         )
         .await?;
@@ -2395,7 +2379,6 @@ async fn publish_estimate(
                 Some(&ctx.identity),
                 q.fields.stream_type,
                 &req,
-                false,
                 true,
             )
             .await
@@ -2406,46 +2389,6 @@ async fn publish_estimate(
     }
     let speed = cfg.limit.query_group_base_speed.max(1) * cfg.limit.cpu_num.max(1);
     flight.set_estimate(u64::try_from(size.div_ceil(speed)).unwrap_or(u64::MAX));
-}
-
-/// The window start after each stream's max_query_range, as the HTTP search handler clamps it.
-async fn clamp_start(
-    org: &str,
-    identity: &str,
-    sql: &str,
-    stream_type: StreamType,
-    start: i64,
-    end: i64,
-) -> (i64, String) {
-    let Ok(names) = resolve_stream_names(sql) else {
-        return (start, String::new());
-    };
-    let (mut start, mut range_error) = (start, String::new());
-    for name in names {
-        let Some(settings) = infra::schema::get_settings(org, &name, stream_type).await else {
-            continue;
-        };
-        let max_hours = search_service::query_range::get_settings_max_query_range(
-            settings.max_query_range,
-            org,
-            Some(identity),
-        )
-        .await;
-        if let Some(clamped) = clamped_start(stream_type, start, end, max_hours) {
-            start = clamped;
-            range_error = format!(
-                "Query duration is modified due to query range restriction of {max_hours} hours"
-            );
-        }
-    }
-    (start, range_error)
-}
-
-fn clamped_start(stream_type: StreamType, start: i64, end: i64, max_hours: i64) -> Option<i64> {
-    if stream_type == StreamType::EnrichmentTables {
-        return None;
-    }
-    config::utils::query_range::clamp_start_time(start, end, max_hours)
 }
 
 /// The shifts the live renderer runs; PromQL takes fixed units only and none when instant.
@@ -3452,24 +3395,6 @@ mod tests {
     }
 
     #[test]
-    fn gate16_a_window_is_clamped_per_stream_as_the_search_handler_clamps_it() {
-        let hour = 3_600_000_000;
-        assert_eq!(
-            clamped_start(StreamType::Logs, 0, 48 * hour, 24),
-            Some(24 * hour)
-        );
-        assert_eq!(
-            clamped_start(StreamType::Logs, 30 * hour, 48 * hour, 24),
-            None
-        );
-        assert_eq!(clamped_start(StreamType::Logs, 0, 48 * hour, 0), None);
-        assert_eq!(
-            clamped_start(StreamType::EnrichmentTables, 0, 48 * hour, 24),
-            None
-        );
-    }
-
-    #[test]
     fn gate16_partial_and_truncated_results_are_served_and_flagged() {
         let (_, dash, _) = ctx_parts();
         let panel = &dash.v8.as_ref().unwrap().tabs[0].panels[0];
@@ -4164,7 +4089,7 @@ mod tests {
     {
         let (db, link) = leavers_link().await;
         let (engine, dash) = two_stream_engine(&link);
-        engine.delay_ms.store(400, Ordering::SeqCst);
+        engine.hold_builds();
         let flights = materialize::tests::flights(8, 1);
         let range = materialize::tests::rel(3600);
         let now = now_micros();
@@ -4174,13 +4099,21 @@ mod tests {
                 materialize::tests::read_at(engine, flights, &link, &dash, range, now).await
             })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        engine.build_started().await;
         let taken = take_over(&db, &link, HEIR).await.unwrap();
         *engine.link.lock().unwrap() = taken.clone();
 
         // A read after the takeover joins the leaver's build and gets none of it.
-        let joined =
-            materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await;
+        let joined = {
+            let (taken, dash) = (taken.clone(), dash.clone());
+            tokio::spawn(async move {
+                materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 1).await
+            })
+        };
+        let key = store::key(&link.org_id, &link.id, &range.key());
+        materialize::tests::wait_for_follower(flights, &key).await;
+        engine.release_builds();
+        let joined = joined.await.unwrap();
         assert!(
             matches!(joined, materialize::Served::Building(_)),
             "{joined:?}"
@@ -4189,11 +4122,9 @@ mod tests {
         let early = early.await.unwrap();
         assert_eq!(built_by(materialize::tests::data(&early), "p2"), LEAVER);
         materialize::tests::settle(flights).await;
-        let key = store::key(&link.org_id, &link.id, &range.key());
         assert_eq!(store::read_header(&key).await.unwrap().published_by, LEAVER);
         assert_eq!(range_state(&taken).await, RangeState::NotCached);
 
-        engine.delay_ms.store(0, Ordering::SeqCst);
         let next =
             materialize::tests::read_at(engine, flights, &taken, &dash, range, now + 2).await;
         assert_rebuilt_by_the_heir(&next);
@@ -4644,7 +4575,6 @@ mod tests {
             _stream_type: StreamType,
             _user: &str,
             req: &search::Request,
-            _range_error: String,
             _info: Option<DashboardInfo>,
         ) -> Result<search::Response, String> {
             self.calls.fetch_add(1, Ordering::SeqCst);

@@ -571,6 +571,7 @@ import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import { forbiddenState } from "@/utils/featureGate";
 import { COL } from "@/lib/core/Table/OTable.types";
+import { normalizeNodeTypes } from "@/utils/validatePipeline";
 import { matchesAnyKey, readFilterKeys } from "@/utils/filterKeys";
 
 const PIPELINE_STATE_KEYS = ["errored", "paused", "active"] as const;
@@ -1144,9 +1145,7 @@ watch(pipelinesList.error, (error: any) => {
   if (error) console.error(error);
 });
 const editPipeline = (pipeline: any) => {
-  pipeline.nodes.forEach((node: any) => {
-    node.type = node.io_type;
-  });
+  normalizeNodeTypes(pipeline.nodes);
 
   pipelineObj.currentSelectedPipeline = pipeline;
   pipelineObj.pipelineWithoutChange = pipeline;

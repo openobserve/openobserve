@@ -18,9 +18,8 @@ import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { buildAgentTraceFilter } from "../llmAgentFilter";
-import { compactSql, LLM_SPAN_FILTER } from "../config/llmInsightsPanels";
+import { compactSql, LLM_SPAN_FILTER, usageSpanFilter } from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
-import { TRACE_ERRORED_SQL } from "../llmTraceOutcome";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { streamQueryError } from "./useLLMStreamQuery";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
@@ -43,16 +42,26 @@ export interface LLMSparklineSeries {
   errorRate: number[];
 }
 
-/** `WHERE <spans> AND <agent> AND <page filters>`, or "" for the whole stream. */
+/** `<spans> AND <agent> AND <page filters>`, or "" for the whole stream. */
+function scopeClause(
+  agent: GenAiAgentListItem | null | undefined,
+  streamName: string,
+  extraFilter: string,
+  spanFilter = "",
+): string {
+  return [spanFilter, buildAgentTraceFilter(agent, streamName), extraFilter]
+    .filter(Boolean)
+    .join(" AND ");
+}
+
+/** `WHERE` over `scopeClause`, or "" for the whole stream. */
 function scopeWhere(
   agent: GenAiAgentListItem | null | undefined,
   streamName: string,
   extraFilter: string,
   spanFilter = "",
 ): string {
-  const clause = [spanFilter, buildAgentTraceFilter(agent, streamName), extraFilter]
-    .filter(Boolean)
-    .join(" AND ");
+  const clause = scopeClause(agent, streamName, extraFilter, spanFilter);
   return clause ? `WHERE ${clause}` : "";
 }
 
@@ -94,15 +103,8 @@ export function useLLMInsights() {
   // Bumped per fetchAll so a slower earlier load can't overwrite a newer selection's tiles.
   let fetchSeq = 0;
 
-  /**
-   * Cancel every in-flight query started by THIS composable instance.
-   * Called from the parent on org switch / unmount paths to free up
-   * server-side resources and prevent stale results from arriving
-   * after the user has moved on.
-   */
-  function cancelAll() {
-    // Results of the cancelled queries must not land or be cached.
-    fetchSeq++;
+  /** Stops this instance's in-flight queries on the server and settles their promises. */
+  function abortActive() {
     activeTraceIds.forEach((id) => {
       cancelStreamQueryBasedOnRequestId({
         trace_id: id,
@@ -112,6 +114,13 @@ export function useLLMInsights() {
     activeTraceIds = [];
     settleCancelled.forEach((settle) => settle());
     settleCancelled.clear();
+  }
+
+  /** Cancels this instance's in-flight queries (org switch, unmount), so no stale result lands. */
+  function cancelAll() {
+    // Results of the cancelled queries must not land or be cached.
+    fetchSeq++;
+    abortActive();
     loading.value = false;
     p95Loading.value = false;
   }
@@ -205,7 +214,10 @@ export function useLLMInsights() {
     return p95;
   }
 
-  /** Totals use a whole-window query since distinct counts aren't additive across buckets. */
+  /**
+   * Totals use whole-window queries since distinct counts aren't additive across buckets:
+   * trace/error counts over every span, usage per trace over the spans that carry it.
+   */
   async function fetchSummary(
     streamName: string,
     startTime: number,
@@ -217,7 +229,10 @@ export function useLLMInsights() {
     // is a wide margin (even a 1-year window at a coarse interval stays under).
     const size = 10_000;
 
-    const where = scopeWhere(agent, streamName, extraFilter);
+    const scope = scopeClause(agent, streamName, extraFilter);
+    const where = scope ? `WHERE ${scope}` : "";
+    const usageColumns = ["gen_ai_usage_total_tokens", "gen_ai_usage_cost"];
+    // The usage rule (LLM calls, else agent spans) applied to each bucket's spans.
     const mainSql = compactSql(`
       SELECT
         histogram(_timestamp) as ts,
@@ -232,19 +247,25 @@ export function useLLMInsights() {
       GROUP BY ts
       ORDER BY ts
     `);
-    const totalsSql = compactSql(`
+    // No LLM or usage filter: an errored span often has neither.
+    const countsSql = compactSql(`
       SELECT
-        COUNT(*) as trace_count,
-        SUM(errored) as error_count,
+        approx_distinct(trace_id) as trace_count,
+        approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count
+      FROM ${quoteStream(streamName)}
+      ${where}
+    `);
+    // A span without usage adds nothing to its trace's sums, so the grouping never reads it.
+    const usageSql = compactSql(`
+      SELECT
         SUM(tokens) as total_tokens,
         SUM(cost) as total_cost
       FROM (
         SELECT trace_id,
-          ${TRACE_ERRORED_SQL} as errored,
           ${traceUsageSum("gen_ai_usage_total_tokens")} as tokens,
           ${traceUsageSum("gen_ai_usage_cost")} as cost
         FROM ${quoteStream(streamName)}
-        ${where}
+        ${scopeWhere(agent, streamName, extraFilter, usageSpanFilter(usageColumns))}
         GROUP BY trace_id
       )
     `);
@@ -292,13 +313,15 @@ export function useLLMInsights() {
       },
       size,
     );
-    const counts = executeQuery(totalsSql, streamName, startTime, endTime, (hits) => {
+    const counts = executeQuery(countsSql, streamName, startTime, endTime, (hits) => {
       totals.traceCount = Number(hits[0].trace_count) || 0;
       totals.errorCount = Number(hits[0].error_count) || 0;
+    });
+    const usage = executeQuery(usageSql, streamName, startTime, endTime, (hits) => {
       totals.totalTokens = Number(hits[0].total_tokens) || 0;
       totals.totalCost = Number(hits[0].total_cost) || 0;
     });
-    await Promise.all([histogram, counts]);
+    await Promise.all([histogram, counts, usage]);
 
     return { totals, series };
   }
@@ -313,6 +336,8 @@ export function useLLMInsights() {
     if (!streamName || !startTime || !endTime) return null;
     const seq = ++fetchSeq;
     const isLatest = () => seq === fetchSeq;
+    // The load this one supersedes resolves null; its queries stop scanning on the server.
+    abortActive();
     loading.value = true;
     p95Loading.value = true;
     p95Unavailable.value = false;
@@ -377,9 +402,10 @@ export function useLLMInsights() {
     };
   }
 
-  /** Shows a cached selection's numbers, superseding any in-flight `fetchAll`. */
+  /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
   function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
     fetchSeq++;
+    abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
     error.value = null;
