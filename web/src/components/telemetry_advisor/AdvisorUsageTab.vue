@@ -19,9 +19,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4"
     data-test="telemetry-advisor-usage"
   >
-    <OText variant="meta" as="p">{{
-      t("telemetryAdvisor.period.queries", { days: windowDays })
-    }}</OText>
+    <div class="flex min-w-0 items-center gap-1">
+      <OText variant="meta" as="p">{{
+        t("telemetryAdvisor.period.queries", { days: windowDays })
+      }}</OText>
+      <OPopover
+        v-if="usage"
+        v-model:open="aboutOpen"
+        side="bottom"
+        align="start"
+        :aria-label="t('telemetryAdvisor.usage.about')"
+      >
+        <template #trigger>
+          <OButton
+            variant="ghost"
+            size="xs"
+            icon-left="info-outline"
+            data-test="telemetry-advisor-usage-about"
+          >
+            <span class="max-md:sr-only">{{ t("telemetryAdvisor.usage.about") }}</span>
+          </OButton>
+        </template>
+        <p
+          class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+          data-test="telemetry-advisor-usage-blind-spots"
+        >
+          <OText variant="meta">{{
+            t("telemetryAdvisor.usage.blindSpots", { kinds: raw(usage.not_checked.join(", ")) })
+          }}</OText>
+        </p>
+      </OPopover>
+    </div>
     <div v-if="usageQuery.isPending.value" class="flex flex-col gap-2">
       <OSkeleton class="rounded-default h-16 w-full" />
       <OSkeleton class="rounded-default h-32 w-full" />
@@ -99,20 +127,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           t("telemetryAdvisor.usage.hidden", { count: usage.hidden_objects }, usage.hidden_objects)
         }}
       </OText>
-      <OText variant="meta" as="p">
-        {{ t("telemetryAdvisor.usage.blindSpots", { kinds: raw(usage.not_checked.join(", ")) }) }}
-      </OText>
-      <OText v-if="streamType === 'metrics'" variant="meta" as="p">
-        {{ t("telemetryAdvisor.usage.metricLevel") }}
-      </OText>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import OText from "@/lib/core/Typography/OText.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -142,6 +166,7 @@ const usageQuery = useQuery(() =>
 const usage = computed(() => usageQuery.data.value ?? null);
 const windowDays = computed(() => usage.value?.window_days ?? 30);
 const points = computed(() => dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()));
+const aboutOpen = ref(false);
 const totalQueries = computed(() =>
   (usage.value?.days ?? []).reduce((sum, d) => sum + d.queries, 0),
 );

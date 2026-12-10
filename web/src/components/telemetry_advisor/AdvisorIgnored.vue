@@ -30,7 +30,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :row-actions="rowActions"
     >
       <template #toolbar>
-        <OText variant="meta" class="flex-1">{{ t("telemetryAdvisor.ignored.note") }}</OText>
+        <OText variant="meta" class="flex-1">{{
+          t("telemetryAdvisor.ignored.count", { count: rows.length }, rows.length)
+        }}</OText>
       </template>
       <template #toolbar-trailing>
         <OButton

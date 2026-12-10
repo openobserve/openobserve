@@ -96,9 +96,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #error="{ message }">
         <OEmptyState preset="load-error" size="inline" :description="raw(message)" @action="run" />
       </template>
-      <template #footer-note>
-        <span>{{ t("telemetryAdvisor.services.footer") }}</span>
-      </template>
     </OTable>
   </div>
 </template>

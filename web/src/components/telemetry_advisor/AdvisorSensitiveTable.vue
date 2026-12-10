@@ -53,12 +53,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span class="max-md:sr-only">{{ t("telemetryAdvisor.sensitive.about") }}</span>
               </OButton>
             </template>
-            <p
-              class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+            <div
+              class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-3 leading-5"
               data-test="telemetry-advisor-sensitive-caveat"
             >
-              <OText variant="meta">{{ t("telemetryAdvisor.sensitive.caveat") }}</OText>
-            </p>
+              <OText variant="meta" as="p">{{ t("telemetryAdvisor.sensitive.caveat") }}</OText>
+              <OText variant="meta" as="p">{{ t("telemetryAdvisor.sensitive.note") }}</OText>
+            </div>
           </OPopover>
         </div>
       </template>
@@ -96,9 +97,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #error="{ message }">
         <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
-      </template>
-      <template #footer-note>
-        <span>{{ t("telemetryAdvisor.sensitive.note") }}</span>
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />

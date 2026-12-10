@@ -95,9 +95,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #error="{ message }">
         <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
       </template>
-      <template #footer-note>
-        <span>{{ t("telemetryAdvisor.overview.note") }}</span>
-      </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
   </div>

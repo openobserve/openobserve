@@ -40176,8 +40176,7 @@
       "all": "All",
       "chip": "{label} {count}",
       "empty": "No open recommendations",
-      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
-      "note": "Largest estimated volume first. Unused fields are listed one per field; a stream's Fields tab shows them together."
+      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs."
     },
     "columns": {
       "kind": "Kind",
@@ -40237,7 +40236,6 @@
       "openCount": "{count} open | {count} open",
       "empty": "No streams match",
       "note": "Volume and queries are averages and counts over the last {days} days.",
-      "noteMetrics": "Volume and queries over the last {days} days. Each metric is one stream; open one to see its labels.",
       "noteTraces": "Volume and queries over the last {days} days. Traces get a volume ranking only, no recommendations."
     },
     "detail": {
@@ -40299,8 +40297,7 @@
       "about": "About trace volume",
       "note": "Trace volume is reduced in the service itself (exclude noisy routes, lower the sampling rate) or with tail sampling in a gateway collector. The Advisor makes no recommendation for traces.",
       "other": "Other services",
-      "empty": "No spans in the last 24 hours",
-      "footer": "By service only, the 200 largest; the rest are summed."
+      "empty": "No spans in the last 24 hours"
     },
     "usage": {
       "perDay": "Queries per day",
@@ -40312,7 +40309,7 @@
       "noObjects": "No checked saved object reads this stream.",
       "hidden": "{count} more saved object reads this stream; you have no permission to open it. | {count} more saved objects read this stream; you have no permission to open them.",
       "blindSpots": "Not seen: tools that bypass OpenObserve, fields read in VRL or from a SELECT * result, and these kinds of saved object, which are not checked: {kinds}.",
-      "metricLevel": "Metric level only; which labels queries use is shown on Labels."
+      "about": "About what is seen"
     },
     "sensitive": {
       "about": "About these results",
@@ -40327,7 +40324,7 @@
     },
     "ignored": {
       "empty": "Nothing is ignored",
-      "note": "Ignored recommendations stay out of the lists and counts until restored; the streams and fields stay visible.",
+      "count": "{count} ignored recommendation | {count} ignored recommendations",
       "restored": "Restored. It returns to the lists.",
       "restoreFailed": "Could not restore: {message}"
     },

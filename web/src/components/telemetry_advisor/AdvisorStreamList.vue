@@ -238,8 +238,6 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
 const note = computed(() => {
   if (props.streamType === "traces")
     return t("telemetryAdvisor.streams.noteTraces", { days: windowDays.value });
-  if (props.streamType === "metrics")
-    return t("telemetryAdvisor.streams.noteMetrics", { days: windowDays.value });
   return t("telemetryAdvisor.streams.note", { days: windowDays.value });
 });
 
