@@ -20,10 +20,12 @@ import { computed, defineAsyncComponent, ref, onUnmounted, watch } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import { pauseTimer, resumeTimer, isPageVisible } from "./useToast";
 import { ToastRoot, ToastTitle, ToastDescription, ToastClose } from "reka-ui";
 import { useI18nTyped } from "@/types/i18n";
+
+// Async, so the app entry does not carry the badge registry for a count chip that only some toasts show.
+const OTag = defineAsyncComponent(() => import("@/lib/core/Badge/OTag.vue"));
 
 const { t } = useI18nTyped();
 
