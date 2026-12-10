@@ -247,6 +247,7 @@
       "logs-16782-landing-cancel.spec.js",
       "logs-16223-recent-search-new-stream.spec.js",
       "logs-16952-url-nav.spec.js",
+      "logs-17739-jump-then-relative.spec.js",
       "logs-16987-saved-view-share.spec.js",
       "logs-16964-page-back-large-rows.spec.js",
       "logs-17052-views-navigation.spec.js",

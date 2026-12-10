@@ -3042,6 +3042,8 @@ export default defineComponent({
       searchObj.data.datetime.startTime = fromUs;
       searchObj.data.datetime.endTime = toUs;
       searchObj.data.datetime.type = "absolute";
+      // setAbsoluteTime only moves the picker's fields; without this it still holds the old relative range as applied.
+      searchBarRef.value?.dateTimeRef?.setDateType("absolute");
       // The `runQuery` flag only drives the logs table search. Patterns are
       // extracted through handleRunQueryFn (the same path as the Run query
       // button), so a jump from the patterns empty state must route there —
