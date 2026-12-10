@@ -31,7 +31,6 @@ use crate::{
     cache,
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
-    streaming::collect,
 };
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
@@ -70,7 +69,7 @@ pub async fn extract(
     {
         req.query.histogram_interval = interval;
     }
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     crate::raw_streams::resolve_request(
         trace_id,
         org_id,
@@ -141,7 +140,7 @@ async fn run_slices(
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
-            collect::search(
+            crate::search(
                 SearchInput::new(&trace_id, &org_id, StreamType::Logs, req)
                     .with_user_id(Some(user_id.as_str()))
                     .with_range_limit(RangeLimit::Skip),

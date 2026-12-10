@@ -277,7 +277,7 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 8] = [
     ("SearchAdapter", None),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_request|search_multi|search_partition)\(|\bgrpc_search(?:_partition(?:ed)?)?\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bcollect::search(?:_multi)?\(|\bpatterns::extract\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:search::)?(?:search|search_request|search_multi|search_partition)\(|\bgrpc_search(?:_partition(?:ed)?)?\(|\bstream_(?:multi_)?search\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_by_partitions\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
 const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition)(?:\s+as\s+(\w+))?\b[^;]*;";
@@ -316,8 +316,8 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/search/src/search/multi_streams.rs", "search_multi_stream", Caller::Routed("search::multi_streams::")),
     ("api/search/src/search/patterns.rs", "extract_patterns", Caller::Routed("patterns::")),
     ("api/search/src/search/search_inspector.rs", "get_search_profile", Caller::Exempt("search/profile stays open (D13)")),
-    ("api/search/src/search/search_stream.rs", "search_http2_stream", Caller::InHandler),
-    ("api/search/src/search/search_stream.rs", "values_http2_stream", Caller::InHandler),
+    ("api/search/src/search/search_stream.rs", "search_stream", Caller::InHandler),
+    ("api/search/src/search/search_stream.rs", "values_stream", Caller::InHandler),
     ("api/search/src/traces/dag.rs", "get_trace_dag", Caller::InHandler),
     ("api/search/src/traces/details.rs", "get_trace_details", Caller::Routed("traces::details::")),
     ("api/search/src/traces/list/query.rs", "search", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
@@ -696,7 +696,7 @@ fn every_search_call_site_is_classified() {
     );
     let operational = ["DIGEST_STREAM", "AI_CHAT_EVENTS_STREAM"]
         .into_iter()
-        .chain(search_service::OPERATIONAL_STREAMS);
+        .chain(search_service::gate::OPERATIONAL_STREAMS);
     let operational: Vec<&str> = operational.collect();
     for (file, _, class) in SEARCH_CALLERS {
         match class {

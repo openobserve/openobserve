@@ -51,12 +51,7 @@ use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
 };
-use search_service as SearchService;
-use search_service::{
-    input::SearchInput,
-    query_range::get_max_query_range,
-    streaming::{collect, collect::search_by_partitions},
-};
+use search_service::{input::SearchInput, query_range::get_max_query_range, search_by_partitions};
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
@@ -189,12 +184,22 @@ pub async fn search(
     let res = if use_partition_mode {
         search_by_partitions(input).instrument(http_span).await
     } else {
-        collect::search(input).instrument(http_span).await
+        search_service::search(input).instrument(http_span).await
     };
 
     match res {
         Ok(mut res) => {
             res.set_took(start.elapsed().as_millis() as usize);
+            let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
+            http_report_metrics(
+                start,
+                org_id,
+                stream_type,
+                "200",
+                "_search",
+                &search_type.map(|t| t.to_string()).unwrap_or_default(),
+                &work_group,
+            );
             shape.apply(&mut res);
             if let Some(output_format) = output_format {
                 agent_format::apply_output_format(&mut res, output_format);
@@ -447,7 +452,10 @@ pub async fn values(
         num_fn = query.query_fn.is_some() as u16;
         sql = query.sql.clone();
 
-        let ret = match collect::search(input).instrument(http_span.clone()).await {
+        let ret = match search_service::search(input)
+            .instrument(http_span.clone())
+            .await
+        {
             Ok(res) => res,
             Err(err) => {
                 http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
@@ -468,7 +476,10 @@ pub async fn values(
         // fields run one after another, so their took details add up
         resp.took_detail.add(&ret.took_detail);
         resp.is_partial |= ret.is_partial;
-        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
+        search_service::streaming::collect::merge_function_errors(
+            &mut resp.function_error,
+            ret.function_error,
+        );
         if resp.new_start_time.is_none() {
             (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
         }
@@ -735,7 +746,7 @@ async fn around_inner(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(MetaHttpResponse::error(
@@ -843,9 +854,9 @@ fn search_license_refusal(org_id: &str, sql: &str, stream_type: StreamType) -> O
     // an unparsed query is checked as the whole org, so a parse gap never opens the gate
     let refused = match resolve_typed_stream_names(sql, stream_type) {
         Ok(streams) => streams.iter().find_map(|(stream, stream_type)| {
-            search_service::check_search_allowed(org_id, Some((stream, *stream_type))).err()
+            search_service::gate::check_search_allowed(org_id, Some((stream, *stream_type))).err()
         }),
-        Err(_) => search_service::check_search_allowed(org_id, None).err(),
+        Err(_) => search_service::gate::check_search_allowed(org_id, None).err(),
     };
     refused.map(|e| {
         (
@@ -1136,15 +1147,14 @@ pub async fn search_history(
 
     let history_org_id = META_ORG_ID;
     let stream_type = StreamType::Logs;
-    let search_res = SearchService::search(
+    let input = SearchInput::internal(
         &trace_id,
         history_org_id,
         stream_type,
-        user_id.clone(),
-        &search_query_req,
+        search_query_req.clone(),
     )
-    .instrument(http_span)
-    .await;
+    .with_user_id(user_id.as_deref());
+    let search_res = search_service::search(input).instrument(http_span).await;
 
     let mut search_res = match search_res {
         Ok(res) => res,
@@ -1603,7 +1613,7 @@ mod tests {
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "pub async fn search_stream(",
                 "prepare_search(",
             ),
             (
@@ -1623,7 +1633,7 @@ mod tests {
             ),
             (
                 include_str!("search_stream.rs"),
-                "pub async fn values_http2_stream(",
+                "pub async fn values_stream(",
                 "prepare_values(",
             ),
         ] {
@@ -1831,7 +1841,7 @@ mod tests {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
         use super::*;
-        use crate::search::{multi_streams, search_stream, search_stream::values_http2_stream};
+        use crate::search::{multi_streams, search_stream, search_stream::values_stream};
 
         const ORG: &str = "qf2_org";
         // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`
@@ -1959,7 +1969,7 @@ mod tests {
                 "fields": ["k"], "no_count": false, "vrl_fn": twice(VRL), "start_time": 1,
                 "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
             });
-            let resp = values_http2_stream(
+            let resp = values_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),
@@ -2015,7 +2025,7 @@ mod tests {
                     "agent_options": agent_options
                 })
             };
-            let resp = search_stream::search_http2_stream(
+            let resp = search_stream::search_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),
@@ -2044,7 +2054,7 @@ mod tests {
                 "fields": ["k"], "no_count": false, "vrl_fn": thrice(VRL), "start_time": 1,
                 "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
             });
-            let resp = values_http2_stream(
+            let resp = values_stream(
                 Path(ORG.to_string()),
                 Query(HashMap::new()),
                 user(&email),

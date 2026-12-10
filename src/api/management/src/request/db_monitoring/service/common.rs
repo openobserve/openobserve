@@ -905,7 +905,7 @@ pub(super) async fn run_stats_search(
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
@@ -935,7 +935,7 @@ pub(super) async fn run_trace_search(
 
     // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
@@ -1772,7 +1772,7 @@ pub(super) async fn run_events_search(
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
@@ -4221,7 +4221,7 @@ mod tests {
         );
     }
 
-    /// Every `crate::search::search` in this module hands its response to the
+    /// Every `search_service::search` in this module hands its response to the
     /// guard. Discovered, not listed: a NEW read added with a bare `Ok(resp.hits)`
     /// is exactly the drift this must catch.
     #[test]
@@ -4251,8 +4251,7 @@ mod tests {
         // A DBM read reaches the search layer through any of these, and each can return a
         // partial response.
         let entrypoints = [
-            "crate::search::search(",
-            "search_service::streaming::collect::search(",
+            "search_service::search(",
             "search_service::grpc_search::grpc_search(",
         ];
         let mut total = 0;

@@ -1959,7 +1959,7 @@ impl StreamResponses {
                 streaming_id,
             } => {
                 log::info!(
-                    "[HTTP2_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
+                    "[SEARCH_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
                     results.hits.len()
                 );
 
@@ -1971,7 +1971,7 @@ impl StreamResponses {
 
                 // Add a log message to show the chunk size being used
                 log::info!(
-                    "[HTTP2_STREAM] Using chunk size of {}MB from configuration",
+                    "[SEARCH_STREAM] Using chunk size of {}MB from configuration",
                     get_config().http_streaming.streaming_response_chunk_size
                 );
 

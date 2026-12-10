@@ -16,3 +16,330 @@
 pub mod cacher;
 pub mod flight;
 pub mod http;
+
+use arrow::array::RecordBatch;
+use config::{
+    cluster::LOCAL_NODE,
+    get_config, ider,
+    meta::{
+        dashboards::usage_report::DashboardInfo,
+        search,
+        self_reporting::usage::{RequestStats, UsageType},
+        sql::resolve_stream_names,
+        stream::StreamType,
+    },
+    utils::time::now_micros,
+};
+use infra::errors::Error;
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+use opentelemetry::trace::TraceContextExt;
+use proto::cluster_rpc::SearchQuery;
+use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
+use usage_reporting::report_request_usage_stats;
+
+use crate::{
+    LeaderInfo, SEARCH_SERVER,
+    datafusion::physical_plan::streaming_aggs_exec,
+    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    partition,
+    sql::Sql,
+};
+
+/// The result of search in cluster
+/// data, scan_stats, wait_in_queue, is_partial, partial_err
+pub(crate) type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
+/// Whether one `search` call writes its own Search usage row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum UsageReport<'a> {
+    /// Only for search types that no outer caller reports.
+    ByType,
+    /// Names the dashboard panel that ran the search, if any.
+    Always(Option<&'a DashboardInfo>),
+}
+
+impl UsageReport<'_> {
+    pub(crate) fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
+        match self {
+            Self::Always(_) => true,
+            Self::ByType => search_type.is_some_and(|t| {
+                !matches!(
+                    t,
+                    search::SearchEventType::UI
+                        | search::SearchEventType::Dashboards
+                        | search::SearchEventType::Values
+                        | search::SearchEventType::Other
+                        | search::SearchEventType::Alerts
+                        | search::SearchEventType::DerivedStream
+                        | search::SearchEventType::PublicDashboard
+                )
+            }),
+        }
+    }
+}
+
+#[tracing::instrument(name = "service:search:enter", skip_all)]
+pub(crate) async fn search(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    in_req: &search::Request,
+    usage: UsageReport<'_>,
+) -> Result<search::Response, Error> {
+    let start = std::time::Instant::now();
+    let started_at = now_micros();
+
+    let search_role = search_role();
+
+    let trace_id = leader_trace_id(trace_id);
+
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!("[trace_id {trace_id}] in leader task start"),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("service:search leader start".to_string())
+                .search_role(search_role.clone())
+                .build()
+        )
+    );
+
+    #[cfg(not(feature = "enterprise"))]
+    let req_regions = vec![];
+    #[cfg(not(feature = "enterprise"))]
+    let req_clusters = vec![];
+    #[cfg(feature = "enterprise")]
+    let req_regions = in_req.regions.clone();
+    #[cfg(feature = "enterprise")]
+    let req_clusters = in_req.clusters.clone();
+
+    let query: SearchQuery = in_req.query.clone().try_into()?;
+    let req_query = query.clone();
+    let mut request = config::datafusion::request::Request::new(
+        trace_id.clone(),
+        org_id.to_string(),
+        stream_type,
+        in_req.timeout,
+        user_id.clone(),
+        Some((query.start_time, query.end_time)),
+        in_req.search_type.map(|v| v.to_string()),
+        in_req.query.histogram_interval,
+        in_req.clear_cache,
+    );
+    if in_req.query.streaming_output && !in_req.query.track_total_hits {
+        request.set_streaming_output(true, in_req.query.streaming_id.clone());
+        request.streaming_slice_only = in_req.query.streaming_slice_only;
+    }
+    if let Some(v) = in_req.local_mode {
+        request.set_local_mode(Some(v));
+    }
+    request.set_use_cache(in_req.use_cache);
+    request.set_use_index(in_req.use_index);
+    request.set_analyze_profile(in_req.query.analyze_profile);
+    let raw_streams = match &in_req.raw_streams {
+        Some(raw_streams) => raw_streams.clone(),
+        None => {
+            crate::raw_streams::resolve_and_audit(
+                &trace_id,
+                org_id,
+                stream_type,
+                user_id.as_deref(),
+                &in_req.query.sql,
+            )
+            .await
+        }
+    };
+    request.set_raw_streams(raw_streams);
+    partition::aggregate::check_streaming_owner(
+        request.streaming_id.as_deref(),
+        user_id.as_deref(),
+    )?;
+    // Before the query is planned again in spawned tasks (cluster::http).
+    request.mark_protected_reader();
+    let meta = Sql::new_from_req(&request, &query).await?;
+    partition::aggregate::check_streaming_redaction(
+        org_id,
+        stream_type,
+        request.streaming_id.as_deref(),
+        &meta.stream_names,
+        &request.raw_streams,
+    )?;
+
+    // callers may share one trace_id across concurrent requests, e.g. Grafana via traceparent
+    let registration = SEARCH_SERVER.register_leader(
+        org_id,
+        &trace_id,
+        LeaderInfo {
+            user_id: user_id.as_deref(),
+            stream_type: stream_type.as_str(),
+            sql: &in_req.query.sql,
+            start_time: in_req.query.start_time,
+            end_time: in_req.query.end_time,
+            search_type: in_req.search_type.map(|t| t.to_string()),
+            search_event_context: in_req.search_event_context.as_ref(),
+        },
+    );
+
+    let span = tracing::span::Span::current();
+    let query_tracker = registration.tracker().clone();
+    let handle = tokio::task::spawn(
+        async move {
+            http::search(
+                request,
+                &query_tracker,
+                query,
+                req_regions,
+                req_clusters,
+                true,
+            )
+            .await
+        }
+        .instrument(span),
+    );
+    let res = match handle.await {
+        Ok(Ok(res)) => Ok(res),
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(Error::Message(e.to_string())),
+    };
+
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!("[trace_id {trace_id}] in leader task finish"),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("service:search leader finish".to_string())
+                .search_role(search_role)
+                .duration(start.elapsed().as_millis() as usize)
+                .build()
+        )
+    );
+
+    let work_group = registration.finish();
+
+    match res {
+        Ok(mut res) => {
+            res.set_work_group(work_group.clone());
+            let time = start.elapsed().as_secs_f64();
+            if usage.reports(in_req.search_type) {
+                let stream_name = match resolve_stream_names(&req_query.sql) {
+                    Ok(v) => v.join(","),
+                    Err(e) => {
+                        log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
+                        "".to_string()
+                    }
+                };
+                let req_stats = RequestStats {
+                    records: res.hits.len() as i64,
+                    response_time: time * 1000.0,
+                    size: res.scan_size as f64,
+                    scan_files: if res.scan_files > 0 {
+                        Some(res.scan_files as i64)
+                    } else {
+                        None
+                    },
+                    request_body: Some(req_query.sql.clone()),
+                    function: if req_query.query_fn.is_empty() {
+                        None
+                    } else {
+                        Some(req_query.query_fn.clone())
+                    },
+                    user_email: user_id,
+                    min_ts: Some(req_query.start_time),
+                    max_ts: Some(req_query.end_time),
+                    cached_ratio: Some(res.cached_ratio),
+                    search_type: in_req.search_type,
+                    search_event_context: in_req.search_event_context.clone(),
+                    trace_id: Some(trace_id),
+                    took_wait_in_queue: Some(res.took_detail.wait_in_queue),
+                    work_group,
+                    result_cache_ratio: Some(res.result_cache_ratio),
+                    dashboard_info: match usage {
+                        UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
+                        _ => None,
+                    },
+                    peak_memory_usage: res.peak_memory_usage,
+                    ..Default::default()
+                };
+                let num_fn = if req_query.query_fn.is_empty() { 0 } else { 1 };
+                report_request_usage_stats(
+                    req_stats,
+                    org_id,
+                    &stream_name,
+                    stream_type,
+                    UsageType::Search,
+                    num_fn,
+                    started_at,
+                )
+                .await;
+            }
+            Ok(res)
+        }
+        Err(e) => {
+            if let Some(streaming_id) = in_req.query.streaming_id.as_ref() {
+                streaming_aggs_exec::registry::remove_cache(streaming_id)
+            }
+            Err(e)
+        }
+    }
+}
+/// The id a leader search runs under: the caller's, else the span's, else a fresh one.
+pub fn leader_trace_id(trace_id: &str) -> String {
+    // A span without a parent context reports all zeros, which every org would share.
+    let unset = |id: &str| id.bytes().all(|b| b == b'0');
+    if !unset(trace_id) {
+        return trace_id.to_string();
+    }
+    if get_config().common.should_create_span() {
+        let span_context = tracing::Span::current().context();
+        let span_trace_id = span_context.span().span_context().trace_id().to_string();
+        if !unset(&span_trace_id) {
+            return span_trace_id;
+        }
+    }
+    ider::generate_trace_id()
+}
+/// The role a leader's search logs name: "super" when super cluster is on, else "leader".
+pub(crate) fn search_role() -> String {
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().super_cluster.enabled {
+        return "super".to_string();
+    }
+    "leader".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_usage_report_by_type_skips_types_an_outer_caller_reports() {
+        use config::meta::search::SearchEventType as T;
+        assert!(UsageReport::ByType.reports(Some(T::SearchJob)));
+        assert!(UsageReport::ByType.reports(Some(T::RUM)));
+        assert!(!UsageReport::ByType.reports(Some(T::UI)));
+        assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
+        assert!(!UsageReport::ByType.reports(None));
+        assert!(UsageReport::Always(None).reports(Some(T::Alerts)));
+        assert!(UsageReport::Always(None).reports(None));
+    }
+
+    #[test]
+    fn test_an_unset_trace_id_gets_a_fresh_one() {
+        let zeros = "0".repeat(32);
+        for unset in ["", zeros.as_str()] {
+            let trace_id = leader_trace_id(unset);
+            assert!(
+                !trace_id.bytes().all(|b| b == b'0'),
+                "{unset:?} -> {trace_id:?}"
+            );
+        }
+        assert_ne!(leader_trace_id(""), leader_trace_id(""));
+        assert_eq!(leader_trace_id("abc123"), "abc123");
+    }
+}

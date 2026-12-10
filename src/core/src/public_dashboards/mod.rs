@@ -72,7 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -260,7 +260,7 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        collect::search(
+        search_service::search(
             SearchInput::new(trace_id, org, stream_type, req)
                 .with_user_id(Some(user))
                 .with_dashboard_info(info),
