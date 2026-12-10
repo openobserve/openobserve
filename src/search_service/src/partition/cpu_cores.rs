@@ -13,20 +13,20 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{get_config, meta::cluster::RoleGroup};
+use config::{
+    get_config,
+    meta::cluster::{Node, RoleGroup},
+};
 use infra::{cluster::get_cached_online_querier_nodes, errors::Error};
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::search::admission::node_selection::select_nodes;
 
 /// Resolves the effective CPU core count for the querier nodes that will
 /// actually handle this query, then estimates the total seconds required.
-///
-/// On enterprise, the configured node selection strategy (e.g. "org" or
-/// "stream") determines which subset of online querier nodes are used, so
-/// only the selected nodes' CPU cores are summed. On community edition, all
-/// online querier nodes are summed.
 pub async fn estimated_secs(
     trace_id: &str,
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] org_id: &str,
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] stream_key: &str,
+    org_id: &str,
+    stream_key: &str,
     role_group: Option<RoleGroup>,
     original_size: usize,
 ) -> Result<usize, Error> {
@@ -38,18 +38,7 @@ pub async fn estimated_secs(
         return Err(Error::Message("no querier node online".to_string()));
     }
 
-    #[cfg(feature = "enterprise")]
-    let cpu_cores = {
-        let selected = o2_enterprise::enterprise::search::admission::node_selection::select_nodes(
-            org_id, stream_key, nodes, role_group,
-        )
-        .await;
-        selected.iter().map(|n| n.cpu_num).sum::<u64>() as usize
-    };
-
-    #[cfg(not(feature = "enterprise"))]
-    let cpu_cores = nodes.iter().map(|n| n.cpu_num).sum::<u64>() as usize;
-
+    let cpu_cores = selected_cpu_cores(org_id, stream_key, nodes, role_group).await;
     let cfg = get_config();
     let mut total_secs = original_size / cfg.limit.query_group_base_speed / cpu_cores;
     if total_secs * cfg.limit.query_group_base_speed * cpu_cores < original_size {
@@ -61,4 +50,27 @@ pub async fn estimated_secs(
     );
 
     Ok(total_secs)
+}
+
+/// The cores of the nodes the org's node selection strategy picks for the stream.
+#[cfg(feature = "enterprise")]
+async fn selected_cpu_cores(
+    org_id: &str,
+    stream_key: &str,
+    nodes: Vec<Node>,
+    role_group: Option<RoleGroup>,
+) -> usize {
+    let selected = select_nodes(org_id, stream_key, nodes, role_group).await;
+    selected.iter().map(|n| n.cpu_num).sum::<u64>() as usize
+}
+
+/// Every online querier runs the query without node selection.
+#[cfg(not(feature = "enterprise"))]
+async fn selected_cpu_cores(
+    _org_id: &str,
+    _stream_key: &str,
+    nodes: Vec<Node>,
+    _role_group: Option<RoleGroup>,
+) -> usize {
+    nodes.iter().map(|n| n.cpu_num).sum::<u64>() as usize
 }
