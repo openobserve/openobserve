@@ -22,6 +22,9 @@ use parquet::errors::ParquetError;
 use thiserror::Error as ThisError;
 pub mod grpc;
 
+/// The `error_code` every answer to a permission-service outage carries.
+pub const AUTHZ_UNAVAILABLE: &str = "authz_unavailable";
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(ThisError, Debug)]
@@ -267,6 +270,8 @@ pub enum ErrorCodes {
     ServerInternalError(String),
     /// A transient server-side refusal, such as an overloaded node; carries the reason.
     ServiceUnavailable(String),
+    /// The permission service could not answer; carries the outage reason label.
+    AuthzUnavailable(String),
     SearchSQLNotValid(String),
     SearchStreamNotFound(String),
     FullTextSearchFieldNotFound,
@@ -379,7 +384,7 @@ impl ErrorCodes {
             ErrorCodes::AiSessionOwnerUnavailable(_) | ErrorCodes::AiChatSessionBusy(_) => 409,
             ErrorCodes::LicenseFeatureNotEntitled(_) | ErrorCodes::SearchStreamProtected(_) => 403,
             ErrorCodes::ServerInternalError(_) | ErrorCodes::SearchParquetFileNotFound => 500,
-            ErrorCodes::ServiceUnavailable(_) => 503,
+            ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_) => 503,
             ErrorCodes::InvalidParams(_)
             | ErrorCodes::SearchSQLExecuteError(_)
             | ErrorCodes::SearchFieldHasNoCompatibleDataType(_)
@@ -396,6 +401,7 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(_) => 10001,
             ErrorCodes::ServiceUnavailable(_) => 10002,
+            ErrorCodes::AuthzUnavailable(_) => 10003,
             ErrorCodes::SearchSQLNotValid(_) => 20001,
             ErrorCodes::SearchStreamNotFound(_) => 20002,
             ErrorCodes::FullTextSearchFieldNotFound => 20003,
@@ -420,6 +426,9 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(_) => "Server Internal Error".to_string(),
             ErrorCodes::ServiceUnavailable(_) => "Service unavailable".to_string(),
+            ErrorCodes::AuthzUnavailable(_) => {
+                "Permission service unavailable, try again".to_string()
+            }
             ErrorCodes::SearchSQLNotValid(_) => "Search SQL not valid".to_string(),
             ErrorCodes::SearchStreamNotFound(stream) => {
                 format!("Search stream not found: {stream}")
@@ -469,6 +478,7 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(msg) => msg.to_owned(),
             ErrorCodes::ServiceUnavailable(reason) => reason.to_owned(),
+            ErrorCodes::AuthzUnavailable(reason) => reason.to_owned(),
             ErrorCodes::SearchSQLNotValid(sql) => sql.to_owned(),
             ErrorCodes::SearchStreamNotFound(stream) => stream.to_owned(),
             ErrorCodes::FullTextSearchFieldNotFound => "".to_string(),
@@ -493,6 +503,8 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(msg) => msg.to_owned(),
             ErrorCodes::ServiceUnavailable(reason) => reason.to_owned(),
+            // A stream `error` event has no error-code field, so the detail names the outage.
+            ErrorCodes::AuthzUnavailable(_) => AUTHZ_UNAVAILABLE.to_string(),
             ErrorCodes::SearchSQLNotValid(sql) => sql.to_owned(),
             ErrorCodes::SearchStreamNotFound(_) => "".to_string(),
             ErrorCodes::FullTextSearchFieldNotFound => "".to_string(),
@@ -550,6 +562,7 @@ impl ErrorCodes {
         match code {
             10001 => Ok(ErrorCodes::ServerInternalError(message)),
             10002 => Ok(ErrorCodes::ServiceUnavailable(message)),
+            10003 => Ok(ErrorCodes::AuthzUnavailable(message)),
             20001 => Ok(ErrorCodes::SearchSQLNotValid(message)),
             20002 => Ok(ErrorCodes::SearchStreamNotFound(message)),
             20003 => Ok(ErrorCodes::FullTextSearchFieldNotFound),
@@ -680,6 +693,22 @@ mod tests {
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
             ErrorCodes::SearchStreamProtected(stream) => assert_eq!(stream, "s"),
+            other => panic!("round trip lost the variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_authz_outage_is_a_503_that_keeps_its_reason_and_names_itself() {
+        let err = ErrorCodes::AuthzUnavailable("server:502".into());
+        assert_eq!(err.http_status(), 503);
+        assert_eq!(err.get_code(), 10003);
+        assert_eq!(
+            err.get_message(),
+            "Permission service unavailable, try again"
+        );
+        assert_eq!(err.get_error_detail(), AUTHZ_UNAVAILABLE);
+        match ErrorCodes::from_json(&err.to_json()).unwrap() {
+            ErrorCodes::AuthzUnavailable(reason) => assert_eq!(reason, "server:502"),
             other => panic!("round trip lost the variant: {other:?}"),
         }
     }

@@ -230,6 +230,10 @@ impl Access for LiveAccess<'_> {
             _ => Permission::Denied(RefusalReason::Org),
         }
     }
+
+    fn unavailable(&self) -> bool {
+        self.latch.failure().is_some()
+    }
 }
 
 #[utoipa::path(
@@ -345,7 +349,7 @@ pub async fn decide(
     match body {
         DecideBody::One(request) => {
             let done = decisions::decide_one(&ctx, &request, now).await;
-            note_on_incidents(&org_id, done.as_ref().ok());
+            note_on_incidents(&org_id, &latch, done.as_ref().ok());
             with_latch(&latch, respond(done))
         }
         DecideBody::Batch(batch) => {
@@ -354,7 +358,11 @@ pub async fn decide(
                 .as_ref()
                 .map(|b| b.results.as_slice())
                 .unwrap_or_default();
-            note_on_incidents(&org_id, results.iter().filter_map(|i| i.result.as_ref()));
+            note_on_incidents(
+                &org_id,
+                &latch,
+                results.iter().filter_map(|i| i.result.as_ref()),
+            );
             with_latch(&latch, respond(done))
         }
     }
@@ -414,7 +422,7 @@ pub async fn undo_decision(
     };
     let ctx = context(&deps, &access, source);
     let done = decisions::undo(&ctx, &decision_id, &request, now_micros()).await;
-    note_on_incidents(&org_id, done.as_ref().ok());
+    note_on_incidents(&org_id, &latch, done.as_ref().ok());
     with_latch(&latch, respond(done))
 }
 
@@ -515,9 +523,17 @@ pub(super) async fn feed_decisions(
 }
 
 /// Notes each issue decision the call changed on its incident, off the response path.
-fn note_on_incidents<'a>(org_id: &str, results: impl IntoIterator<Item = &'a DecisionResult>) {
+fn note_on_incidents<'a>(
+    org_id: &str,
+    latch: &AuthzLatch,
+    results: impl IntoIterator<Item = &'a DecisionResult>,
+) {
     use openobserve_core::autoobserve::incidents::note_issue_decision;
 
+    // The caller is answered 503 after an outage, so nothing of the request is announced.
+    if latch.failure().is_some() {
+        return;
+    }
     for r in results {
         if r.decision.family == Family::Issue && r.change != Change::Unchanged {
             let (org, view) = (org_id.to_string(), r.decision.clone());

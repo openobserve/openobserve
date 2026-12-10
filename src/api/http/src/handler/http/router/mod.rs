@@ -120,6 +120,11 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// Set by `authz_unavailable_response`; it marks the one 503 that stands in for a route refusal.
+#[cfg(any(feature = "enterprise", test))]
+const AUTHZ_HEADER: &str = "x-o2-authz";
+#[cfg(feature = "enterprise")]
+const AUTHZ_UNAVAILABLE_AUDIT_MSG: &str = "authz_unavailable";
 /// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
 const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
@@ -1035,14 +1040,28 @@ fn is_secret_field(name: &str) -> bool {
             .any(|word| name.contains(word))
 }
 
-/// A failed call is audited only when it is a 403 or an outbound test, whose target must be on
-/// record. A 401 has no verified caller to attribute it to.
+/// A failed call is audited only when it is a 403, an authz outage, or an outbound test, whose
+/// target must be on record. A 401 has no verified caller to attribute it to.
 #[cfg(any(feature = "enterprise", test))]
-fn audits_response(status: StatusCode, outbound: Option<&OutboundAudit>) -> bool {
+fn audits_response(
+    status: StatusCode,
+    headers: &header::HeaderMap,
+    outbound: Option<&OutboundAudit>,
+) -> bool {
     status.is_success()
         || status.is_redirection()
         || status == StatusCode::FORBIDDEN
+        || authz_unavailable(status, headers)
         || outbound.is_some()
+}
+
+/// Only the authz outage 503 is audited; other 503s are load shedding with nothing to attribute.
+#[cfg(any(feature = "enterprise", test))]
+fn authz_unavailable(status: StatusCode, headers: &header::HeaderMap) -> bool {
+    status == StatusCode::SERVICE_UNAVAILABLE
+        && headers
+            .get(AUTHZ_HEADER)
+            .is_some_and(|value| value == "unavailable")
 }
 
 /// A fleet change is published at once, so the Audit tab shows it before the periodic publish.
@@ -1223,7 +1242,11 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
             .headers()
             .get(ERROR_HEADER)
             .and_then(|h| h.to_str().ok())
-            .map(|s| s.to_string());
+            .map(|s| s.to_string())
+            .or_else(|| {
+                authz_unavailable(response.status(), response.headers())
+                    .then(|| AUTHZ_UNAVAILABLE_AUDIT_MSG.to_string())
+            });
 
         // ERROR_HEADER is an internal detail channel for the auditor and must never reach a client.
         response.headers_mut().remove(ERROR_HEADER);
@@ -1234,7 +1257,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
             .remove::<common::meta::http::AuditTraceId>()
             .map(|t| t.0);
 
-        if audits_response(response.status(), outbound.as_ref()) {
+        if audits_response(response.status(), response.headers(), outbound.as_ref()) {
             let slack_chat = delegated_chat_audit_body(
                 &http_method,
                 &path,
@@ -5184,6 +5207,7 @@ mod tests {
     #[test]
     fn a_failed_call_is_audited_only_when_it_is_a_403_or_an_outbound_test() {
         let outbound = OutboundAudit("http://svc.ns:8080 timeout".to_string());
+        let headers = header::HeaderMap::new();
         for (status, outbound, audited) in [
             (StatusCode::OK, None, true),
             (StatusCode::FOUND, None, true),
@@ -5193,8 +5217,37 @@ mod tests {
             (StatusCode::BAD_REQUEST, Some(&outbound), true),
             (StatusCode::INTERNAL_SERVER_ERROR, Some(&outbound), true),
         ] {
-            assert_eq!(audits_response(status, outbound), audited, "{status}");
+            assert_eq!(
+                audits_response(status, &headers, outbound),
+                audited,
+                "{status}"
+            );
         }
+    }
+
+    #[test]
+    fn an_authz_outage_503_is_audited_but_a_plain_503_is_not() {
+        let outage = openobserve_core::authz::unavailable::authz_unavailable_response(
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout.into(),
+        );
+        assert_eq!(outage.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(authz_unavailable(outage.status(), outage.headers()));
+        assert!(audits_response(outage.status(), outage.headers(), None));
+
+        let plain = header::HeaderMap::new();
+        assert!(!audits_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &plain,
+            None
+        ));
+        let mut other = header::HeaderMap::new();
+        other.insert(AUTHZ_HEADER, header::HeaderValue::from_static("ok"));
+        assert!(!audits_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &other,
+            None
+        ));
+        assert!(audits_response(StatusCode::FORBIDDEN, &plain, None));
     }
 
     #[cfg(feature = "enterprise")]

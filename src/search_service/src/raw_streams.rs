@@ -138,9 +138,7 @@ pub async fn resolve(
     let access = OpenFgaAccess::load(org_id, user_id).await;
     raw_for(&protected, &access).await.map_err(|e| {
         log::warn!("[RAW_STREAMS] org {org_id}: raw-read check unavailable: {e}");
-        Error::ErrorCode(infra::errors::ErrorCodes::ServiceUnavailable(format!(
-            "authorization service unavailable: {e}"
-        )))
+        Error::ErrorCode(infra::errors::ErrorCodes::AuthzUnavailable(outage_label(e)))
     })
 }
 
@@ -267,6 +265,17 @@ async fn raw_covers<A: RawAccess>(
         }
     }
     outage.map_or(Ok(true), Err)
+}
+
+/// The reason label [`infra::errors::ErrorCodes::AuthzUnavailable`] carries to the HTTP layer.
+#[cfg(feature = "enterprise")]
+fn outage_label(err: o2_openfga::authorizer::decision::Unavailable) -> String {
+    use o2_openfga::authorizer::decision::Unavailable;
+
+    match err {
+        Unavailable::Server(status) => format!("server:{status}"),
+        other => other.as_str().to_string(),
+    }
 }
 
 /// Records each stream read unredacted; detached so the query never waits on the audit.
@@ -497,5 +506,14 @@ mod tests {
             && a.response_meta.http_body == "SELECT * FROM app"
             && a.response_meta.trace_id.as_deref() == Some("trace-1")));
         assert!(raw_read_audits("t", "org", "bob@x", &Default::default(), "q").is_empty());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_outage_label_keeps_the_reason_and_the_server_status() {
+        use o2_openfga::authorizer::decision::Unavailable;
+
+        assert_eq!(outage_label(Unavailable::Timeout), "timeout");
+        assert_eq!(outage_label(Unavailable::Server(502)), "server:502");
     }
 }

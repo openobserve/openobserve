@@ -548,8 +548,8 @@ struct Values {
     values: BTreeMap<String, serde_json::Value>,
     denied: BTreeSet<String>,
     failed: BTreeSet<String>,
-    /// Some values query failed because the authorizer did not answer.
-    outage: bool,
+    /// Failed keys whose values query, or an upstream one, got no answer from the authorizer.
+    outage: BTreeSet<String>,
     deps: BTreeMap<String, ValuesDependency>,
 }
 
@@ -1855,7 +1855,7 @@ async fn run_panel(
     }
     if used.iter().any(|k| values.failed.contains(k)) {
         let error = "a variable's values query failed".to_string();
-        if values.outage {
+        if used.iter().any(|k| values.outage.contains(k)) {
             return ctx.panel_unavailable(panel, manifest, error);
         }
         return ctx.panel_failed(panel, manifest, error);
@@ -2286,6 +2286,9 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
         }
         // A failed upstream leaves an empty value that the live picker never substitutes.
         if pending.depends_on.iter().any(|k| out.failed.contains(k)) {
+            if pending.depends_on.iter().any(|k| out.outage.contains(k)) {
+                out.outage.insert(key.clone());
+            }
             out.failed.insert(key);
             defaults.settle(pending, None);
             continue;
@@ -2316,8 +2319,8 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
             .await
         {
             Err(NotAvailableReason::BuildError) => {
+                out.outage.insert(key.clone());
                 out.failed.insert(key);
-                out.outage = true;
                 None
             }
             Err(_) => {
@@ -5753,6 +5756,51 @@ mod tests {
             );
             assert_eq!(search.calls.load(Ordering::SeqCst), calls, "{fail_sql:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_variable_leaves_a_runtime_failed_variables_panel_transient() {
+        let (link, mut dash, family) = ctx_parts();
+        let v8 = dash.v8.as_mut().unwrap();
+        v8.tabs[0].panels = vec![
+            typed_panel(
+                "po",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$o'",
+                None,
+            ),
+            typed_panel(
+                "pr",
+                "table",
+                "sql",
+                "SELECT * FROM output WHERE t = '$r'",
+                None,
+            ),
+        ];
+        v8.variables = Some(serde_json::from_value(json!({"list":[
+            {"type":"query_values", "name":"o", "label":"O", "query_data":{"stream_type":"logs", "stream":"secret_source", "field":"tenant"}},
+            {"type":"query_values", "name":"r", "label":"R", "query_data":{"stream_type":"logs", "stream":"flaky_source", "field":"region"}}
+        ]})).unwrap());
+        let search = FakeSearch {
+            hits: 1,
+            refuse: Some((NotAvailableReason::BuildError, "secret_source")),
+            fail_sql: Some("flaky_source"),
+            ..Default::default()
+        };
+        let ctx = ctx_with(&search, &link, &dash, &family);
+        let values = fill_defaults(&ctx, BTreeMap::new()).await;
+        assert_eq!(
+            values.failed,
+            BTreeSet::from(["o".to_string(), "r".to_string()])
+        );
+        assert_eq!(values.outage, BTreeSet::from(["o".to_string()]));
+        let vars = QueryVars::new(&dash, values.values.clone(), None);
+        let tab = &dash.v8.as_ref().unwrap().tabs[0];
+        let po = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[0]).await;
+        assert_eq!(po.class, Class::Unavailable);
+        let pr = run_panel(&ctx, &vars, &BTreeMap::new(), &values, tab, &tab.panels[1]).await;
+        assert_eq!(pr.class, Class::Transient);
     }
 
     #[tokio::test]

@@ -37,6 +37,9 @@ use crate::{
 pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>) -> Response {
     // the status code mapping lives on `infra::errors::Error` so that other
     // consumers (e.g. audit logging) stay consistent with the HTTP responses
+    if let Some(outage) = unavailable::search_unavailable(err) {
+        return unavailable::authz_unavailable_response(outage);
+    }
     let status =
         StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     match err {
@@ -387,6 +390,22 @@ mod tests {
         let resp = map_error_to_http_response(&err, None);
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert!(resp.headers().get(ERROR_HEADER).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_search_authz_outage_answers_the_shared_unavailable_response() {
+        let err =
+            errors::Error::ErrorCode(errors::ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        let resp = map_error_to_http_response(&err, Some("trace-1".to_string()));
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[axum::http::header::RETRY_AFTER], "3");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
     }
 
     #[test]
