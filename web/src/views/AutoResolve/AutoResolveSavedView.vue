@@ -380,7 +380,9 @@ const retry = () => {
 };
 
 const title = computed(() => {
-  if (isNew.value) return t("autoresolve.saved.newTitle");
+  if (isNew.value) {
+    return fromRunId.value ? t("autoresolve.saved.newTitle") : t("autoresolve.saved.newBlankTitle");
+  }
   return saved.value ? raw(saved.value.name) : t("autoresolve.savedTitle");
 });
 const back = computed(() => ({

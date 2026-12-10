@@ -43,6 +43,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <template #toolbar-trailing>
+      <OButton
+        variant="primary"
+        size="sm-toolbar"
+        icon-left="add"
+        data-test="autoresolve-saved-new"
+        @click="newSaved"
+      >
+        {{ t("autoresolve.saved.newAutoResolve") }}
+      </OButton>
       <ORefreshButton
         layout="inline"
         variant="outline"
@@ -88,6 +97,7 @@ import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -208,6 +218,8 @@ const columns: OTableColumnDef<AutoResolveSaved>[] = [
 ];
 
 const openSaved = (row: AutoResolveSaved) => router.push(savedRoute(row));
+const newSaved = () =>
+  router.push({ name: "autoresolveSavedNew", query: { org_identifier: props.org } });
 
 const runSaved = useMutation(() => runAutoResolveSavedMutation(props.org));
 const runningId = ref<string | null>(null);
@@ -247,5 +259,6 @@ const refresh = () => void list.refetch();
 
 const onEmptyAction = (id?: string) => {
   if (id === "clear-filters") search.value = "";
+  else if (id === "create") void newSaved();
 };
 </script>

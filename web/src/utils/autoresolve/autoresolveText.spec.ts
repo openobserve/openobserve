@@ -35,6 +35,7 @@ import {
   connectionsSentence,
   investigationSummary,
   namesSentence,
+  nameFromGoal,
   needsText,
   removedChips,
   runConnections,
@@ -558,5 +559,33 @@ describe("autoresolveText", () => {
       },
     });
     expect(turnLine(run, RCA_T0 + sec(30), gt).spinner).toBe(spinner);
+  });
+
+  it.each([
+    ["a short goal is the name, on one line", "  Fix the\n checkout  ", [], "Fix the checkout"],
+    [
+      "a long goal is cut at a word, without the comma it ended on",
+      `${"a".repeat(60)}, ${"b".repeat(50)}`,
+      [],
+      "a".repeat(60),
+    ],
+    ["one word past the limit is cut to it", "x".repeat(120), [], "x".repeat(100)],
+    ["a taken name gets the next free number", "Fix it", ["Fix it", "Fix it 2"], "Fix it 3"],
+    ["a name is taken only by the same letters", "Fix it", ["fix it"], "Fix it"],
+    [
+      "a number makes room for itself at a word",
+      `${"a".repeat(48)} ${"b".repeat(51)}`,
+      [`${"a".repeat(48)} ${"b".repeat(51)}`],
+      `${"a".repeat(48)} 2`,
+    ],
+    [
+      "a number on one long word keeps the name at the limit",
+      "x".repeat(120),
+      ["x".repeat(100)],
+      `${"x".repeat(98)} 2`,
+    ],
+  ])("nameFromGoal: %s", (_case, goal, taken, name) => {
+    expect(nameFromGoal(goal, taken)).toBe(name);
+    expect(name.length).toBeLessThanOrEqual(100);
   });
 });
