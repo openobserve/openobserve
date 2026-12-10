@@ -30,6 +30,9 @@ vi.mock("@/components/ai-assistant/shell/AssistantSidebarHost.vue", () => {
   throw new Error("chunk failed");
 });
 
+const signOut = vi.hoisted(() => vi.fn(async () => "cancel" as const));
+vi.mock("@/utils/assistant/assistantSignOut", () => ({ assistantSignOut: signOut }));
+
 import MainLayout from "./MainLayout.vue";
 
 const StubDiv = defineComponent({ setup: () => () => h("div") });
@@ -102,5 +105,41 @@ describe("MainLayout — a failed assistant host chunk", () => {
     await router.push("/metrics");
     await flushPromises();
     expect(wrapper.find('[data-test="metrics-page"]').exists()).toBe(true);
+  });
+
+  it("a sign-out before idle still goes ahead when the host chunk fails", async () => {
+    window.requestIdleCallback = () => 1;
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/logs", component: tagged("logs-page") }],
+    });
+    await router.push("/logs");
+    wrapper = mount(MainLayout, {
+      global: {
+        plugins: [store, i18n, router],
+        config: { errorHandler: vi.fn() },
+        stubs: {
+          AppHeader: StubDiv,
+          ONavbar: StubDiv,
+          AssistantSidebarHost: false,
+          AssistantWindowLayer: StubDiv,
+          AssistantSkipLink: StubDiv,
+          HomeReturnBar: StubDiv,
+          WebinarBanner: StubDiv,
+          AnnouncementBanner: StubDiv,
+          ShortcutCheatsheet: StubDiv,
+          CommunitySlackInvite: StubDiv,
+          ThemeSwitcher: StubDiv,
+          PredefinedThemes: StubDiv,
+          SlackIcon: StubDiv,
+          ManagementIcon: StubDiv,
+          ODialog: StubDiv,
+          PaidOverageConsentDialog: StubDiv,
+        },
+      },
+    });
+    await flushPromises();
+    await (wrapper.vm as unknown as { performSignout(): Promise<void> }).performSignout();
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 });

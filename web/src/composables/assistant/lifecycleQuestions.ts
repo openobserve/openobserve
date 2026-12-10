@@ -27,6 +27,7 @@ import { trackAssistant } from "@/services/assistantAnalytics";
 import type { I18nText } from "@/types/i18n";
 
 import type { DockHostId } from "./assistantStore.types";
+import { mountLifecycleDialogsHost } from "./runtimeHandle";
 
 /** A discarded leave guard lets the navigation it was asked for through, and only that one. */
 export const GUARD_RELEASE_MS = 2_000;
@@ -70,6 +71,8 @@ const released = new Set<LeaveGuard>();
 
 let dialogHosts = 0;
 
+const dialogWaiters: Array<() => void> = [];
+
 /** The open question, read by the dialogs component. */
 export function useLifecycleQuestion(): ComputedRef<OpenQuestion | null> {
   return computed(() => question.value);
@@ -78,16 +81,35 @@ export function useLifecycleQuestion(): ComputedRef<OpenQuestion | null> {
 /** The dialogs component registers while mounted; with none mounted a question takes its safe default. */
 export function registerLifecycleDialogs(): () => void {
   dialogHosts += 1;
+  dialogWaiters.splice(0).forEach((resolve) => resolve());
   return () => {
     dialogHosts = Math.max(0, dialogHosts - 1);
     if (dialogHosts === 0) question.value?.answer("cancel");
   };
 }
 
+/** Resolves once a dialogs component is mounted, so a sign-out or org switch can ask before the assistant hosts mount. */
+export function lifecycleDialogsMounted(): Promise<void> {
+  return dialogHosts > 0
+    ? Promise.resolve()
+    : new Promise((resolve) => dialogWaiters.push(resolve));
+}
+
 /** Asks one question; a second while one is open is refused, so the user is never asked two things. */
 export function askLifecycle<Q extends LifecycleQuestion>(
   asked: Q,
 ): Promise<LifecycleChoice<Q["kind"]>> {
+  // Before idle the dialogs' host is not mounted yet, so the question waits for it.
+  const mounting = dialogHosts === 0 ? mountLifecycleDialogsHost() : null;
+  if (mounting)
+    return mounting.then(
+      () => askNow(asked),
+      () => askNow(asked),
+    );
+  return askNow(asked);
+}
+
+function askNow<Q extends LifecycleQuestion>(asked: Q): Promise<LifecycleChoice<Q["kind"]>> {
   type Choice = LifecycleChoice<Q["kind"]>;
   const fallback = (asked.kind === "leave_guard" ? "discard" : "cancel") as Choice;
   if (dialogHosts === 0) return Promise.resolve(defaultChoice(asked) as Choice);

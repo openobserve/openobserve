@@ -34,6 +34,18 @@ export function setRuntimeHandle(runtime: AssistantRuntime | null): void {
   current.value = runtime;
 }
 
+let lifecycleDialogsHost: (() => Promise<void>) | null = null;
+
+/** The layout mounts the lifecycle dialogs' host on demand, so a question asked before idle still shows. */
+export function setLifecycleDialogsHost(mount: (() => Promise<void>) | null): void {
+  lifecycleDialogsHost = mount;
+}
+
+/** Mounts the lifecycle dialogs' host and resolves once it is ready; `null` when no layout offers one. */
+export function mountLifecycleDialogsHost(): Promise<void> | null {
+  return lifecycleDialogsHost?.() ?? null;
+}
+
 /** The host's name for its selected org once the runtime is built; any other id reads as itself. */
 export function hostOrgName(id: string): string {
   const org = current.value?.context.value?.getOrg();

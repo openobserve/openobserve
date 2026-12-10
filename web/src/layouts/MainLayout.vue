@@ -305,7 +305,12 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin, isFullThreadRoute, runtimeHandle } from "@/composables/assistant/pure";
+import {
+  askOrigin,
+  isFullThreadRoute,
+  runtimeHandle,
+  setLifecycleDialogsHost,
+} from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -745,6 +750,51 @@ export default defineComponent({
         .then(({ useLockedPanel }) => (assistantLockedPanel.value = useLockedPanel()))
         .catch(() => {});
     });
+    // The history chords are bound by the host, so before it mounts they mount it and run once.
+    const assistantChordUnbound = computed(() => {
+      const gate = assistantRuntime.value?.capability?.gate.value;
+      return (
+        !assistantHostsMounted.value &&
+        !store.state.kioskMode &&
+        !focusMode.value &&
+        !!gate &&
+        !["loading", "not_entitled", "not_configured"].includes(gate)
+      );
+    });
+    const runAssistantChord = (chord: "runHistoryTarget" | "runNewChatTarget") => {
+      assistantHostsMounted.value = true;
+      import("@/composables/assistant/shortcuts")
+        .then((shortcuts) => shortcuts[chord]())
+        .catch(() => {});
+    };
+    useShortcuts(
+      [
+        { id: "assistantHistory", handler: () => runAssistantChord("runHistoryTarget") },
+        { id: "assistantNewChat", handler: () => runAssistantChord("runNewChatTarget") },
+      ],
+      undefined,
+      { active: assistantChordUnbound },
+    );
+    // A sign-out or org switch question shows in the host's dialogs, so asking mounts the host first.
+    const assistantDialogsReady = async (): Promise<void> => {
+      if (store.state.kioskMode || focusMode.value) return;
+      assistantHostsMounted.value = true;
+      try {
+        const [{ lifecycleDialogsMounted }] = await Promise.all([
+          import("@/composables/assistant/lifecycleQuestions"),
+          import("@/components/ai-assistant/shell/AssistantSidebarHost.vue"),
+        ]);
+        // A host that never registers must not hold the sign-out or switch.
+        await Promise.race([
+          lifecycleDialogsMounted(),
+          new Promise((done) => setTimeout(done, 1000)),
+        ]);
+      } catch {
+        // A failed host chunk leaves the question to its safe default, as with no host.
+      }
+    };
+    setLifecycleDialogsHost(assistantDialogsReady);
+    onUnmounted(() => setLifecycleDialogsHost(null));
 
     // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
     const versionCompareMounted = ref(false);
