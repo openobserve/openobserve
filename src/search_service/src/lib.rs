@@ -44,7 +44,7 @@ use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
-    search::{Response, SearchPartitionRequest, SearchPartitionResponse},
+    search::{Response, SearchPartitionRequest},
     stream::StreamType,
 };
 use infra::errors::Error;
@@ -55,7 +55,10 @@ pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
 
 use crate::{
     input::{SearchInput, SearchMode},
-    partition::{PartitionCache, plan_partitions},
+    partition::{
+        PartitionCache, plan_partitions, sql_context::PartitionSqlContext,
+        stream_files::collect_stream_files,
+    },
     streaming::collect::{FailOn, collect_chunks, collect_multi},
 };
 
@@ -90,20 +93,36 @@ pub async fn search_multi(
     collect_multi(inputs, per_query_response, post_vrl, fail_on).await
 }
 
-/// Cuts a search's window into partitions, reading the aggregation cache when `use_cache` is set.
-pub async fn search_partition(
+/// The time windows a search of `req` runs in, newest first; `use_cache` lets the aggregation
+/// cache shape them.
+#[tracing::instrument(name = "service:search:time_partitions", skip(req))]
+pub async fn time_partitions(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
     stream_type: StreamType,
     req: &SearchPartitionRequest,
     use_cache: bool,
-) -> Result<SearchPartitionResponse, Error> {
+) -> Result<Vec<[i64; 2]>, Error> {
     let cache = if use_cache {
         PartitionCache::Aggs
     } else {
         PartitionCache::Off
     };
     let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
-    Ok(resp)
+    Ok(resp.partitions)
+}
+
+/// The original bytes a search of `req` would scan, read from the file list without planning it.
+#[tracing::instrument(name = "service:search:estimate_scan_size", skip(req))]
+pub async fn estimate_scan_size(
+    trace_id: &str,
+    org_id: &str,
+    user_id: Option<&str>,
+    stream_type: StreamType,
+    req: &SearchPartitionRequest,
+) -> Result<usize, Error> {
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
+    let files = collect_stream_files(trace_id, user_id, &ctx).await?;
+    Ok(files.original_size as usize)
 }

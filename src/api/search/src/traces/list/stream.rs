@@ -185,7 +185,7 @@ async fn run(
         raw_streams: None,
     };
 
-    let partitions = match SearchService::search_partition(
+    let partitions = match SearchService::time_partitions(
         &trace_id,
         &org_id,
         Some(user_id.as_str()),
@@ -195,7 +195,7 @@ async fn run(
     )
     .await
     {
-        Ok(resp) => resp.partitions,
+        Ok(partitions) => partitions,
         Err(e) => {
             log::error!("[TRACES_STREAM trace_id {trace_id}] Failed to get partitions: {e}");
             let _ = sender.send(Err(e)).await;

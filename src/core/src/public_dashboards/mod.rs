@@ -2341,7 +2341,7 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
         .collect())
 }
 
-/// Publishes the build's estimate from the search partition call before any panel runs.
+/// Publishes the build's estimate from the panels' scan sizes before any panel runs.
 async fn publish_estimate(
     ctx: &Ctx<'_>,
     vars: &QueryVars,
@@ -2373,17 +2373,16 @@ async fn publish_estimate(
                 timezone: None,
                 raw_streams: Some(search::RawStreams::default()),
             };
-            if let Ok(resp) = search_service::search_partition(
+            if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
                 Some(&ctx.identity),
                 q.fields.stream_type,
                 &req,
-                true,
             )
             .await
             {
-                size += resp.original_size;
+                size += bytes;
             }
         }
     }
