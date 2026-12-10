@@ -23,16 +23,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="logs-page-container"
   >
     <h1 class="sr-only">{{ t("menu.search") }}</h1>
+    <OEmptyState
+      v-if="firstDataArrival && firstDataPanelFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-first-data-load-error"
+      @action="firstDataPanelFailed = false"
+    />
     <FirstDataPanel
-      v-if="firstDataArrival"
+      v-else-if="firstDataArrival"
       signal="logs"
       variant="full"
       :arrived="firstDataArrival"
       class="mx-2.5 mt-2.5 shrink-0"
       @dismiss="firstDataArrival = null"
     />
+    <OEmptyState
+      v-if="openedFromAnomaly && anomalyBannerFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-anomaly-origin-load-error"
+      @action="anomalyBannerFailed = false"
+    />
     <AnomalyOriginBanner
-      v-if="openedFromAnomaly"
+      v-else-if="openedFromAnomaly"
       class="mx-2.5 mt-2.5 shrink-0"
       data-test="logs-anomaly-origin-banner"
     />
@@ -169,7 +185,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @show-in-context="onPermalinkShowInContext"
                         @go-to-page="onSharedPageGo"
                       />
+                      <OEmptyState
+                        v-if="firstDataPanelFailed"
+                        size="block"
+                        preset="load-error"
+                        data-test="logs-first-data-load-error"
+                        @action="firstDataPanelFailed = false"
+                      />
                       <FirstDataPanel
+                        v-else
                         v-slot="{ layout, statusLine }"
                         signal="logs"
                         variant="full"
@@ -844,6 +868,7 @@ import {
   onMounted,
   onBeforeUnmount,
   onUnmounted,
+  onErrorCaptured,
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -1032,6 +1057,15 @@ import {
   type DrillDownValueSelection,
 } from "@/plugins/logs/drilldown/drilldownValueSelection";
 
+// Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
+const FirstDataPanel = defineAsyncComponent(
+  () => import("@/components/ingestion/FirstDataPanel.vue"),
+);
+// Shows only on a page opened from an anomaly link.
+const AnomalyOriginBanner = defineAsyncComponent(
+  () => import("@/components/alerts/AnomalyOriginBanner.vue"),
+);
+
 export default defineComponent({
   name: "PageSearch",
   components: {
@@ -1065,12 +1099,8 @@ export default defineComponent({
     OSpinner,
     LogsNoEventsState,
     LogsNoDataState,
-    // Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
-    FirstDataPanel: defineAsyncComponent(() => import("@/components/ingestion/FirstDataPanel.vue")),
-    // Shows only on a page opened from an anomaly link.
-    AnomalyOriginBanner: defineAsyncComponent(
-      () => import("@/components/alerts/AnomalyOriginBanner.vue"),
-    ),
+    FirstDataPanel,
+    AnomalyOriginBanner,
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
     DrilldownStreamRow,
@@ -1408,6 +1438,14 @@ export default defineComponent({
       useNotifications();
 
     provide("dashboardPanelDataPageKey", "logs");
+    // A part chunk that failed to load (offline, or removed by a deploy) shows the load error with Retry, not a blank gap.
+    const firstDataPanelFailed = ref(false);
+    const anomalyBannerFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === FirstDataPanel) firstDataPanelFailed.value = true;
+      if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
+    });
     const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
     // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
@@ -5163,6 +5201,8 @@ export default defineComponent({
       handleActivation,
       runQueryFn,
       firstDataArrival,
+      firstDataPanelFailed,
+      anomalyBannerFailed,
       onFirstDataDetected,
       refreshData,
       setQuery,
