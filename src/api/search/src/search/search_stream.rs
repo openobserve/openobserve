@@ -403,8 +403,6 @@ mod tests {
         assert_eq!(code.as_deref(), Some("20014"), "{body}");
     }
 
-    // Enterprise answers the same refusal from its audited stream-permission check.
-    #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
     #[tokio::test]
     async fn a_client_leaving_before_done_is_flagged_and_one_after_done_is_not() {
         use std::sync::atomic::Ordering;
@@ -438,6 +436,8 @@ mod tests {
         assert!(!left.load(Ordering::Acquire));
     }
 
+    // Enterprise answers the same refusal from its audited stream-permission check.
+    #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
     #[tokio::test]
     async fn search_stream_refuses_a_digest_query_with_403_before_streaming() {
         let body = serde_json::json!({
