@@ -43,7 +43,7 @@ export class CreateOrgPage {
         // UI-deletion-attempt diagnostics.
         this.orgEditButtons = page.locator('[data-test="organization-name-edit"]');
 
-        // OToast message surface — the "Organization added successfully." success
+        // OToast message surface — the "<name> is ready to use." success
         // notification renders inside [data-test="o-toast-message"] (mirrors
         // userPage.verifySuccessMessage).
         this.toastMessage = page.locator('[data-test="o-toast-message"]');
@@ -256,12 +256,12 @@ export class CreateOrgPage {
     }
 
     /**
-     * Assert the positive "Organization added successfully." toast appears after
+     * Assert the positive "<name> is ready to use." toast appears after
      * a successful create. Polls all rendered toast messages until one carries
      * the expected text — mirrors userPage.verifySuccessMessage so the org
      * success path is asserted without racing the transient toast auto-dismiss.
      */
-    async verifyOrgAddedSuccessfully(expectedMessage = 'Organization added successfully.') {
+    async verifyOrgAddedSuccessfully(expectedMessage = 'is ready to use.') {
         await expect.poll(async () => {
             const count = await this.toastMessage.count();
             for (let i = 0; i < count; i++) {

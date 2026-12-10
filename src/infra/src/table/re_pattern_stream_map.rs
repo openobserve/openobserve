@@ -370,6 +370,16 @@ pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
     Ok(records)
 }
 
+pub async fn list_by_org(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+    Ok(records.into_iter().map(Into::into).collect())
+}
+
 pub async fn remove_associations_by_stream(
     org: &str,
     stream: &str,

@@ -93,3 +93,10 @@ describe("serviceKey", () => {
     ]);
   });
 });
+
+describe("serviceKey on untyped input", () => {
+  it("folds a numeric or missing name instead of throwing", () => {
+    expect(serviceKey(42 as unknown as string)).toBe("42");
+    expect(serviceKey(null as unknown as string)).toBe("");
+  });
+});

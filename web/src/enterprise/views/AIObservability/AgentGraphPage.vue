@@ -107,16 +107,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("traces.graphView") }}
               </OToggleGroupItem>
             </OToggleGroup>
-            <OSelect
-              v-model="layoutType"
-              :options="layoutOptions"
-              :searchable="false"
-              :aria-label="t('traces.serviceGraph.layout')"
-              data-test="agent-graph-layout-type"
-              class="h-8! min-h-8! w-30"
-              :disabled="vizType === 'graph'"
-              @update:model-value="onLayoutTypeChange"
-            />
+            <div class="shrink-0">
+              <OSelect
+                v-model="layoutType"
+                :options="layoutOptions"
+                :searchable="false"
+                :aria-label="t('traces.serviceGraph.layout')"
+                data-test="agent-graph-layout-type"
+                class="h-8! min-h-8! w-30"
+                :disabled="vizType === 'graph'"
+                @update:model-value="onLayoutTypeChange"
+              />
+            </div>
           </div>
         </template>
       </AiScopeBar>

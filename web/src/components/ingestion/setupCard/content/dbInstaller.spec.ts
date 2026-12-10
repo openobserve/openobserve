@@ -42,6 +42,11 @@ const CARDS = {
 };
 
 const quick = (card: RichCardContent) => card.steps.find((s) => s.id === "quick-install")!;
+/** The steps one tab shows: a hosting-aware card renders only its first tab's steps plus the untagged ones. */
+const tabSteps = (card: RichCardContent) => {
+  const first = card.hostings?.[0]?.id;
+  return card.steps.filter((s) => !first || !s.hostings || s.hostings.includes(first));
+};
 const variant = (step: RichCardStep, id: string) =>
   step.variants!.find((v) => v.id === id) as RichCardStepVariant;
 /** The metrics-only command, whether the step has a DBM toggle or not. */
@@ -147,6 +152,25 @@ describe("dbQuickInstallStep", () => {
     expect(dbm.note).toContain("run this command again");
   });
 
+  it("puts the --dbm variant first only when asked, so each card picks its default", () => {
+    const opts = {
+      db: "postgres" as const,
+      hostLabelKey: "ingestion.setupCard.postgresHostLabel" as const,
+      defaultPort: "5432",
+      defaultUser: "myuser",
+      dbm: true,
+    };
+    expect(dbQuickInstallStep(gt, SUBS, opts).variants!.map((v) => v.id)).toEqual([
+      "metrics",
+      "metrics-dbm",
+    ]);
+    const dbmFirst = dbQuickInstallStep(gt, SUBS, { ...opts, dbmDefault: true });
+    expect(dbmFirst.variants!.map((v) => v.id)).toEqual(["metrics-dbm", "metrics"]);
+    expect(dbmFirst.variants![0].code.raw).toContain("--dbm");
+    // The Postgres card's steps above the installer are all DBM preparation, so it leads with --dbm.
+    expect(quick(CARDS.postgres).variants![0].id).toBe("metrics-dbm");
+  });
+
   it.each([
     ["postgres", "/var/log/postgresql/postgresql*.log"],
     ["mysql", "/var/log/mysql/error.log"],
@@ -158,9 +182,14 @@ describe("dbQuickInstallStep", () => {
     // Quoted, so the shell does not expand the Postgres glob.
     expect(fill(dbm.code.raw, dbm.inputs!)).toContain(`--dbm \\\n  --log-path='${path}'`);
     expect(variant(step, "metrics").code.raw).not.toContain("logpath");
-    // Same id and default as the manual DBM step, so a typed path carries across modes.
-    const manual = CARDS[db].steps.find((s) => s.id === "dbm-configure")!;
-    expect(manual.inputs!.find((i) => i.id === "logpath")!.default).toBe(path);
+    // Same id and default as the manual configure step, so a typed path carries across modes.
+    const manualInputs = tabSteps(CARDS[db])
+      .filter((s) => s.mode === "manual")
+      .flatMap((s) => [
+        ...(s.inputs ?? []),
+        ...((s.variants ?? []) as RichCardStepVariant[]).flatMap((v) => v.inputs ?? []),
+      ]);
+    expect(manualInputs.find((i) => i.id === "logpath")!.default).toBe(path);
   });
 
   it("names the RHEL MariaDB log in the MySQL-family log path help", () => {
@@ -317,25 +346,38 @@ describe("the six database cards (defaults)", () => {
       const card = CARDS[db];
       expect(card.setupModes).toEqual(DB_SETUP_MODES);
       expect(card.setupModes![0].id).toBe("auto");
-      const auto = card.steps.filter((s) => s.mode === "auto").map((s) => s.id);
-      const manual = card.steps.filter((s) => s.mode === "manual").map((s) => s.id);
+      const steps = tabSteps(card);
+      const auto = steps.filter((s) => s.mode === "auto").map((s) => s.id);
+      const manual = steps.filter((s) => s.mode === "manual").map((s) => s.id);
       expect(auto).toEqual(["quick-install"]);
-      const dbmManual = EXPECTED[db].dbm ? ["dbm-configure", "dbm-run"] : [];
+      // Postgres writes one merged config; the other DBM cards still add a second file.
+      const dbmManual =
+        db === "postgres" ? ["run-service"] : EXPECTED[db].dbm ? ["dbm-configure", "dbm-run"] : [];
       expect(manual).toEqual(["install", "configure", "run", ...dbmManual]);
       // Prerequisites and verification show in both modes.
-      const shared = card.steps.filter((s) => !s.mode).map((s) => s.id);
+      const shared = steps.filter((s) => !s.mode).map((s) => s.id);
       expect(shared).toContain("verify");
       if (db !== "redis") expect(shared[0]).toBe("prepare");
-      if (EXPECTED[db].dbm)
-        expect(shared).toEqual(expect.arrayContaining(["dbm-grant", "verify-dbm"]));
+      if (EXPECTED[db].dbm) {
+        expect(shared).toContain("verify-dbm");
+        // Postgres folds the grant into its prepare step; the others keep a separate grant step.
+        if (db === "postgres") {
+          const prepare = steps.find((s) => s.id === "prepare")!;
+          expect(JSON.stringify(prepare.variants)).toContain("GRANT pg_monitor TO {user}");
+        } else expect(shared).toContain("dbm-grant");
+      }
     },
   );
 
   it.each(Object.keys(CARDS) as (keyof typeof CARDS)[])(
-    "%s: the installer step comes before verify, right after prepare",
+    "%s: the installer step comes before verify, after the prerequisites",
     (db) => {
-      const ids = CARDS[db].steps.map((s) => s.id);
-      expect(ids.indexOf("quick-install")).toBe(db === "redis" ? 0 : 1);
+      const ids = tabSteps(CARDS[db]).map((s) => s.id);
+      // Postgres puts the role, parameters and self-check ahead of the installer; the others go straight from prepare to install.
+      if (db === "postgres") {
+        expect(ids.indexOf("quick-install")).toBeGreaterThan(ids.indexOf("check-logs"));
+        expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("install"));
+      } else expect(ids.indexOf("quick-install")).toBe(db === "redis" ? 0 : 1);
       expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("verify"));
     },
   );

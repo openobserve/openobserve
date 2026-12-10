@@ -284,7 +284,11 @@ pub(crate) async fn annotate(
     let jobs: Vec<Job> = metrics
         .iter()
         .enumerate()
-        .filter(|(_, s)| (only.as_ref()).is_none_or(|only| only.contains(s.stream_name.as_str())))
+        // An alert's stream is always checked: the caller lists only the streams it picked.
+        .filter(|(_, s)| {
+            !s.alerts.is_empty()
+                || (only.as_ref()).is_none_or(|only| only.contains(s.stream_name.as_str()))
+        })
         .filter_map(|(i, s)| Some((i, s.stream_name.clone(), metric_predicate(s)?)))
         .collect();
     let in_flight = Mutex::new(HashSet::new());

@@ -49,9 +49,14 @@ testLogger.info(`ORGNAME from .env: ${process.env.ORGNAME}`);
  * Uses Dex "Continue with Email" login flow
  */
 
+// Match the host so userAgentData.platform agrees with ControlOrMeta and native editing (Cmd on macOS).
+const desktopChrome = process.platform === 'darwin'
+  ? { ...devices['Desktop Chrome'], userAgent: devices['Desktop Chrome'].userAgent.replace('Windows NT 10.0; Win64; x64', 'Macintosh; Intel Mac OS X 10_15_7') }
+  : devices['Desktop Chrome'];
+
 // Shared browser context for the chromium project.
 const CHROME_USE = {
-  ...devices['Desktop Chrome'],
+  ...desktopChrome,
   viewport: { width: 1500, height: 1024 },
   permissions: ['clipboard-read', 'clipboard-write'],
   // Reuse auth state from global setup (Dex email login). Filename is canonical;

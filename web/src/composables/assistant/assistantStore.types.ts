@@ -163,14 +163,6 @@ export interface ComposerSnapshot {
   queuedParts?: { text: string; steerId?: string }[];
 }
 
-/** Token counters from `usage`/`complete.usage`; never credits (constraint 33). */
-export interface TurnUsage {
-  tokensIn: number;
-  tokensOut: number;
-  cachedTokens?: number;
-  llmCalls?: number;
-}
-
 export interface TurnMeta {
   /** `x-o2-assistant-turn-id` of the current or last turn. */
   turnId: string | null;
@@ -184,7 +176,6 @@ export interface TurnMeta {
   traceId: string | null;
   /** For the resumable tail. */
   lastSeq: number | null;
-  usage: TurnUsage | null;
   /** B-09 `context_used` echo. */
   contextUsed: string[] | null;
   /** The agent `turn_started` named for this turn; never a bare request. */

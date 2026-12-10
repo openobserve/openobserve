@@ -835,10 +835,12 @@ describe("ListOrganizations", () => {
       toast.mockClear();
       await wrapper.vm.updateOrganizationList("test-org-2", "Test Org 2");
       await flushPromises();
-      const { action, title } = toast.mock.calls.at(-1)[0];
-      expect(title).toBe("Test Org 2 (test-org-2)");
+      const { action, title, message, timeout } = toast.mock.calls.at(-1)[0];
+      expect(message).toBe("Test Org 2 is ready to use.\nID: test-org-2");
+      expect(timeout).toBe(10000);
+      expect(title).toBe("Organization created");
       expect(action).toMatchObject({
-        label: "Switch to it",
+        label: "Switch to Test Org 2",
         dataTest: "organization-created-toast-switch",
       });
       mockStore.dispatch.mockClear();
@@ -950,25 +952,18 @@ describe("ListOrganizations", () => {
       expect(router.currentRoute.value.name).toBe("elsewhere");
     });
 
-    it("C2 titles each create toast with its org so two creates never share one action", async () => {
+    it("C2 puts each org's name and identifier in its own toast message", async () => {
       const first = await createdToastAction("test-org-1", "Test Org 1");
       const second = await createdToastAction("test-org-2", "Test Org 2");
-      expect(first.message).toBe(second.message);
-      expect(first.title).toBe("Test Org 1 (test-org-1)");
-      expect(second.title).toBe("Test Org 2 (test-org-2)");
+      expect(first.title).toBe(second.title);
+      expect(first.message).toBe("Test Org 1 is ready to use.\nID: test-org-1");
+      expect(second.message).toBe("Test Org 2 is ready to use.\nID: test-org-2");
     });
 
     it("C4 keeps two creates with the same name apart by identifier", async () => {
       const first = await createdToastAction("acme", "Acme");
       const second = await createdToastAction("acme_2", "Acme");
-      expect(first.title).toBe("Acme (acme)");
-      expect(second.title).toBe("Acme (acme_2)");
-      expect(first.title).not.toBe(second.title);
-    });
-
-    it("C4 shows the identifier alone when it equals the name", async () => {
-      const { title } = await createdToastAction("default", "default");
-      expect(title).toBe("default");
+      expect(first.message).not.toBe(second.message);
     });
 
     it("F4 says so when the new org is still missing after the reload", async () => {

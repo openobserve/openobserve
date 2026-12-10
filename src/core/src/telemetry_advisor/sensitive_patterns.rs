@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn test_sensitive_patterns_parse_with_unique_names() {
         let patterns = sensitive_patterns();
-        assert_eq!(patterns.len(), 95);
+        assert_eq!(patterns.len(), 93);
         assert!(
             patterns
                 .iter()

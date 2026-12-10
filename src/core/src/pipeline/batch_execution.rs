@@ -2451,11 +2451,11 @@ async fn process_condition_node(
         let passes = match condition_params {
             config::meta::pipeline::components::ConditionParams::V1 { conditions } => {
                 // v1: Use tree-based ConditionList evaluation
-                conditions.evaluate(record.as_object().unwrap()).await
+                conditions.evaluate(record.as_object().unwrap())
             }
             config::meta::pipeline::components::ConditionParams::V2 { conditions } => {
                 // v2: Use linear ConditionGroup evaluation
-                conditions.evaluate(record.as_object().unwrap()).await
+                conditions.evaluate(record.as_object().unwrap())
             }
         };
         *busy += eval_timer.elapsed();
@@ -2569,10 +2569,10 @@ async fn process_branch_node(
         for case in &branch_params.cases {
             let passes = match &case.conditions {
                 Some(config::meta::pipeline::components::ConditionParams::V1 { conditions }) => {
-                    conditions.evaluate(record.as_object().unwrap()).await
+                    conditions.evaluate(record.as_object().unwrap())
                 }
                 Some(config::meta::pipeline::components::ConditionParams::V2 { conditions }) => {
-                    conditions.evaluate(record.as_object().unwrap()).await
+                    conditions.evaluate(record.as_object().unwrap())
                 }
                 // a rule-less draft arm matches nothing, or it would starve every arm below it
                 None => false,
