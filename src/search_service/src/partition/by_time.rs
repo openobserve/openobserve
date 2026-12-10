@@ -24,9 +24,10 @@ use config::{
     utils::time::{now_micros, second_micros},
 };
 
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::{cache::rows::RowsCacheKey, partition::sql_context::PartitionSqlContext};
+use crate::{
+    cache::rows::RowsCacheKey, datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    partition::sql_context::PartitionSqlContext,
+};
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
 const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
@@ -136,22 +137,19 @@ pub(crate) fn row_partitions(
 async fn rows_cache_lookup(
     ctx: &PartitionSqlContext,
     planned: &Request,
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
+    raw_streams: &RawStreams,
     step: i64,
 ) -> Option<(RowsCacheKey, Vec<[i64; 2]>)> {
     let sql = &ctx.sql;
     let stream = sql.stream_names.first()?;
     // A `"traces"."foo"` table names its own type, which can differ from the request's.
     let stream_type = stream.get_stream_type(sql.stream_type);
-    #[cfg(feature = "enterprise")]
     let digest = redaction_digest(
         &sql.org_id,
         sql.stream_type,
         &sql.stream_names,
         Some(raw_streams),
     );
-    #[cfg(not(feature = "enterprise"))]
-    let digest: Option<String> = None;
     let key = RowsCacheKey::new(
         &sql.org_id,
         stream_type,

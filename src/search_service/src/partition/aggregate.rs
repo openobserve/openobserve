@@ -41,9 +41,8 @@ use config::{
 use datafusion::common::TableReference;
 use infra::errors::Error;
 
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
+    datafusion::physical_optimizer::sdr_redact::redaction_digest,
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
@@ -93,7 +92,6 @@ pub fn check_streaming_owner(
 
 /// Fails a streaming search whose redaction differs from the one its streaming id was cached
 /// with, since its results would land under the other class's key; a retry re-partitions.
-#[cfg(feature = "enterprise")]
 pub fn check_streaming_redaction(
     org_id: &str,
     stream_type: config::meta::stream::StreamType,
@@ -110,17 +108,6 @@ pub fn check_streaming_redaction(
             "search-time redaction changed while the query ran; run it again".to_string(),
         ));
     }
-    Ok(())
-}
-
-#[cfg(not(feature = "enterprise"))]
-pub fn check_streaming_redaction(
-    _org_id: &str,
-    _stream_type: config::meta::stream::StreamType,
-    _streaming_id: Option<&str>,
-    _streams: &[TableReference],
-    _raw_streams: &RawStreams,
-) -> Result<(), Error> {
     Ok(())
 }
 
@@ -143,7 +130,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     req: &search::Request,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
+    raw_streams: &RawStreams,
 ) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
@@ -184,15 +171,12 @@ pub(crate) async fn prepare_streaming_aggregate(
     }
 
     let streaming_id = ider::ksuid();
-    #[cfg(feature = "enterprise")]
     let digest = redaction_digest(
         org_id,
         stream_type,
         &ctx.sql.stream_names,
         Some(raw_streams),
     );
-    #[cfg(not(feature = "enterprise"))]
-    let digest: Option<String> = None;
     let hashed_query = get_aggregation_cache_key(
         &req.query.sql,
         &req.regions,
@@ -335,7 +319,6 @@ mod tests {
         assert!(!run_agg_without_cache(0, hour, 4, 3));
     }
 
-    #[cfg(feature = "enterprise")]
     #[test]
     fn a_streaming_search_must_match_its_partition_redaction() {
         let streams = [TableReference::from("app")];
@@ -345,12 +328,7 @@ mod tests {
         assert!(check(Some("never-registered")).is_ok());
 
         registry::init_cache("sdr-class-check", 0, 1, "sdr-class-check", 60);
-        let current = crate::datafusion::physical_optimizer::sdr_redact::redaction_digest(
-            "org",
-            StreamType::Logs,
-            &streams,
-            Some(&raw),
-        );
+        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
         registry::set_redaction_digest("sdr-class-check", current);
         assert!(check(Some("sdr-class-check")).is_ok());
 
