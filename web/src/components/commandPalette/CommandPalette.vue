@@ -251,9 +251,12 @@ const results = computed<ResourceSearchResponse | undefined>(() => {
   );
   return { ...held.value, hits };
 });
-// Only the first answer has nothing to hold, so placeholder rows keep its place instead.
+// Placeholder rows keep the place of an answer when there is nothing visible to hold, even after an earlier answer.
 const awaitingFirst = computed(
-  () => !results.value && (hasQuery.value || filtering.value) && search.pending.value,
+  () =>
+    (hasQuery.value || filtering.value) &&
+    search.pending.value &&
+    (!results.value || !found.value.some((list) => list.length)),
 );
 function kindCount(kind: ResourceKind) {
   const source = counted.value?.sources.find((s) => s.type === kind);
