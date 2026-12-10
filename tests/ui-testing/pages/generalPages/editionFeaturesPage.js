@@ -45,6 +45,9 @@ export const HERO_LINKS = {
   license_guide: { slug: 'license_guide', expectedPath: '/docs/user-guide/account-administration/management/lincense/' },
 };
 
+// Per-browser opt-out of the Enterprise upsells (web/src/utils/hideEnterpriseFeatures.ts); only honoured on OSS builds.
+export const HIDE_FEATURES_KEY = 'o2_hide_enterprise_features';
+
 export class EditionFeaturesPage {
   constructor(page) {
     this.page = page;
@@ -65,6 +68,13 @@ export class EditionFeaturesPage {
       '[data-test="enterprise-upgrade-features-list-standard"], [data-test="enterprise-upgrade-features-list-cloud"]',
     );
     this.sectionRail = page.locator('[data-test="section-rail"]');
+    this.hideFeaturesSwitch = this.dialog.locator('[data-test="enterprise-upgrade-hide-features"]');
+    this.settingsShowSwitch = page.locator('[data-test="settings-show-enterprise-features"]');
+    this.aboutShowButton = page.locator('[data-test="about-show-enterprise-features"]');
+    // Lock markers end in -lock or contain -locked; the locked page's own test ids are excluded.
+    this.lockMarkers = page.locator(
+      '[data-test$="-lock"]:not([data-test^="enterprise-feature-locked"]), [data-test*="-locked"]:not([data-test^="enterprise-feature-locked"])',
+    );
 
     this.aiButton = page.locator('[data-test="menu-link-ai-item"]');
     this.tooltip = page.locator('[role="tooltip"]');
@@ -405,5 +415,53 @@ export class EditionFeaturesPage {
     await this.lockedTestId('docs').click();
     const opened = await this.openedUrls();
     return opened[0] || '';
+  }
+
+  /** The stored opt-out value, or null when the flag is not set. */
+  async hideFlag() {
+    return this.page.evaluate((key) => localStorage.getItem(key), HIDE_FEATURES_KEY);
+  }
+
+  async setHideFlag() {
+    await this.page.evaluate((key) => localStorage.setItem(key, 'true'), HIDE_FEATURES_KEY);
+  }
+
+  async clearHideFlag() {
+    await this.page.evaluate((key) => localStorage.removeItem(key), HIDE_FEATURES_KEY);
+  }
+
+  /** Waits for the left nav so a later "gone" check cannot pass before the app has rendered. */
+  async expectAppReady() {
+    await expect(this.page.locator('[data-test="nav-group-traces"]')).toBeVisible({ timeout: 30000 });
+  }
+
+  /** Turns the opt-out on from the upgrade dialog: the dialog closes and the header button goes. */
+  async hideFromDialog() {
+    await this.openDialog();
+    await this.hideFeaturesSwitch.click();
+    await expect(this.dialog).toBeHidden({ timeout: 10000 });
+  }
+
+  /** A locked nav row and a locked rail item are the sampled lock markers; `visible` false expects both gone. */
+  async expectNavLock(group, item, visible) {
+    await this.expectAppReady();
+    await this.page.locator(`[data-test="nav-group-${group}"]`).hover();
+    const row = this.page.locator(`[data-test="nav-group-item-${item}-locked"]`);
+    if (visible) {
+      await expect(row.first()).toBeVisible({ timeout: 10000 });
+    } else {
+      await expect(row).toHaveCount(0);
+      await expect(this.lockMarkers).toHaveCount(0);
+    }
+  }
+
+  async expectRailLock(dataTest, visible) {
+    const item = this.sectionRail.locator(`[data-test="${dataTest}-locked"]`);
+    if (visible) {
+      await expect(item).toBeVisible({ timeout: 15000 });
+    } else {
+      await expect(this.sectionRail).toBeVisible({ timeout: 15000 });
+      await expect(item).toHaveCount(0);
+    }
   }
 }

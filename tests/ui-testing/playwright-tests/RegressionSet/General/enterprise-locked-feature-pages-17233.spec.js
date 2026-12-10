@@ -85,4 +85,69 @@ test.describe("OSS locked feature pages Regression", () => {
     await expect(ef.featuresList.first()).toBeVisible();
     expect(await ef.countDialogScrollers()).toBeLessThanOrEqual(1);
   });
+
+  // The opt-out is a per-browser localStorage flag; clear it so no test leaks it into the next.
+  test.describe("hide Enterprise features opt-out", () => {
+    test.afterEach(async () => {
+      await pm.editionFeaturesPage.clearHideFlag().catch(() => {});
+    });
+
+    test("with the opt-out off the Upgrade button and lock markers show @feature-17233 @P2 @regression @oss", async () => {
+      const ef = pm.editionFeaturesPage;
+      expect(await ef.hideFlag()).toBeNull();
+      await expect(ef.editionButton).toBeVisible();
+      await ef.expectNavLock('traces', 'traces-service-graph', true);
+      await pm.routeGuardPage.gotoAppRoute('settings/general');
+      await ef.expectRailLock('regex-patterns-tab', true);
+    });
+
+    test("turning on the dialog switch closes it, drops the button and locks, and survives a reload @feature-17233 @P2 @regression @oss", async ({ page }) => {
+      const ef = pm.editionFeaturesPage;
+      await ef.hideFromDialog();
+      expect(await ef.hideFlag()).toBe('true');
+      await expect(ef.editionButton).toHaveCount(0);
+      await ef.expectNavLock('traces', 'traces-service-graph', false);
+
+      await page.reload();
+      await ef.expectAppReady();
+      await expect(ef.editionButton).toHaveCount(0);
+      await ef.expectNavLock('traces', 'traces-service-graph', false);
+      await pm.routeGuardPage.gotoAppRoute('settings/general');
+      await ef.expectRailLock('regex-patterns-tab', false);
+    });
+
+    test("a locked feature opened by URL still shows its in-product page while hidden @feature-17233 @P2 @regression @oss", async () => {
+      const ef = pm.editionFeaturesPage;
+      await ef.setHideFlag();
+      await pm.routeGuardPage.gotoAppRoute('enterprise-locked?feature=incidents');
+      await ef.expectLockedPage('incidents', INCIDENTS_PITCH);
+      await expect(ef.editionButton).toHaveCount(0);
+    });
+
+    test("Settings > General turns the features back on @feature-17233 @P2 @regression @oss", async () => {
+      const ef = pm.editionFeaturesPage;
+      await ef.setHideFlag();
+      await pm.routeGuardPage.gotoAppRoute('settings/general');
+      await ef.expectAppReady();
+      await expect(ef.editionButton).toHaveCount(0);
+      await expect(ef.settingsShowSwitch).toBeVisible({ timeout: 15000 });
+      await ef.settingsShowSwitch.click();
+      await expect(ef.editionButton).toBeVisible({ timeout: 10000 });
+      expect(await ef.hideFlag()).toBeNull();
+      await ef.expectRailLock('regex-patterns-tab', true);
+      await ef.expectNavLock('traces', 'traces-service-graph', true);
+    });
+
+    test("the About page link turns the features back on @feature-17233 @P3 @regression @oss", async () => {
+      const ef = pm.editionFeaturesPage;
+      await ef.setHideFlag();
+      await pm.routeGuardPage.gotoAppRoute('about');
+      await expect(ef.aboutShowButton).toBeVisible({ timeout: 15000 });
+      await ef.aboutShowButton.click();
+      await expect(ef.editionButton).toBeVisible({ timeout: 10000 });
+      await expect(ef.aboutShowButton).toHaveCount(0);
+      expect(await ef.hideFlag()).toBeNull();
+      await ef.expectNavLock('traces', 'traces-service-graph', true);
+    });
+  });
 });
