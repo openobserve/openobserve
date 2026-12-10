@@ -29150,7 +29150,9 @@
       "sections": {
         "featured": "Key health metrics",
         "postgresql": "PostgreSQL",
-        "mysql": "MySQL / MariaDB"
+        "mysql": "MySQL / MariaDB",
+        "mssql": "SQL Server",
+        "mongodb": "MongoDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -29169,7 +29171,8 @@
         "checks": {
           "receivers": {
             "no": "No database receiver is sending metrics",
-            "noDetail": "The PostgreSQL and MySQL setup cards under Data sources configure the collector's metric receiver alongside the monitoring feeds."
+            "noDetail": "The PostgreSQL and MySQL setup cards under Data sources configure the collector's metric receiver alongside the monitoring feeds.",
+            "noEngine": "No {prefix} metric streams exist in this organization"
           },
           "enabled": {
             "ok": "Database monitoring is enabled",
@@ -29178,6 +29181,29 @@
             "noDetail": "ZO_DB_MONITORING_ENABLED is off for this deployment, so the database tabs are not collecting."
           }
         }
+      },
+      "legends": {
+        "available": "Available",
+        "compilations": "Compilations",
+        "recompilations": "Recompilations",
+        "received": "Received",
+        "sent": "Sent"
+      },
+      "enginePanels": {
+        "batchRequests": "Batch requests",
+        "compilations": "Compilations and recompilations",
+        "lockWaits": "Lock waits",
+        "pageLifeExpectancy": "Page life expectancy",
+        "operations": "Operations by type",
+        "operationLatency": "Average operation latency",
+        "cacheOperations": "Cache hits and misses",
+        "memory": "Memory usage",
+        "documentOperations": "Document operations",
+        "network": "Network traffic"
+      },
+      "noSeries": {
+        "instance": "No {stream} data for {instance} in this window",
+        "any": "No {stream} data in this window"
       }
     },
     "samples": {

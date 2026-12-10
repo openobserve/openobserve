@@ -110,6 +110,13 @@ const PROMQL_DIMS: Readonly<Record<string, string>> = {
   host: "host_name",
 };
 
+/**
+ * Engines whose server-vantage feed carries none of the per-query counters the
+ * `sql-rate`/`sql-server` panels diff: sqlserver top_query rows ship no
+ * `o2_dbm_calls`, and mongodb writes no `_o2_dbm_server` rows at all.
+ */
+const NO_SERVER_COUNTER_ENGINES: ReadonlySet<string> = new Set(["mssql", "mongodb"]);
+
 /** Dims that can exceed the series cap; only these pay top-N ranking. */
 const UNBOUNDED_SQL_DIMS: ReadonlySet<string> = new Set(["query"]);
 
@@ -319,13 +326,15 @@ export const DBM_METRIC_SECTIONS: readonly DbmSectionDef[] = [
 export function availableDbmSections(
   dbStreamNames: Set<string>,
   allStreamNames?: Set<string>,
+  system?: string | null,
 ): DbmSectionDef[] {
+  const serverCounters = !NO_SERVER_COUNTER_ENGINES.has((system ?? "").trim().toLowerCase());
   return DBM_METRIC_SECTIONS.map((section) => {
     const pool = section.key === "host" ? (allStreamNames ?? dbStreamNames) : dbStreamNames;
     return {
       ...section,
-      panels: section.panels.filter(
-        (p) => p.source !== "promql" || (p.metric && pool.has(p.metric)),
+      panels: section.panels.filter((p) =>
+        p.source === "promql" ? !!p.metric && pool.has(p.metric) : serverCounters,
       ),
     };
   }).filter((section) => section.panels.length > 0);
