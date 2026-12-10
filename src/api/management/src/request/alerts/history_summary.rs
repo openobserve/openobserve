@@ -187,13 +187,9 @@ pub async fn get_alert_history_summary(
         ..Default::default()
     };
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
-    let result = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let result = match collect::search(input).instrument(Span::current()).await {
         Ok(result) => result,
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever run in this org).

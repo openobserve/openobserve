@@ -1264,12 +1264,9 @@ pub async fn get_workflow_history(
     };
 
     // Execute search against organization's own triggers stream
-    let search_result = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match collect::search(input).await {
         Ok(result) => result,
         Err(e) => {
             let msg = e.to_string().to_lowercase();

@@ -188,14 +188,10 @@ async fn search_meta(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    collect::search(SearchInput::internal(
-        &trace_id,
-        META_ORG_ID,
-        StreamType::Logs,
-        req,
-    ))
-    .await
-    .map_err(|e| anyhow::anyhow!("{e}"))
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+    collect::search(input)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 /// The defaulted, validated window and page of a request.

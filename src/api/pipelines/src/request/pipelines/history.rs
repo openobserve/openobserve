@@ -432,13 +432,9 @@ pub async fn get_pipeline_history(
         ..Default::default()
     };
 
-    let total_count = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let total_count = match collect::search(input).instrument(Span::current()).await {
         Ok(result) => result.total,
         Err(e) => {
             // Triggers stream doesn't exist yet (no pipeline has ever fired in this org).
@@ -506,13 +502,9 @@ pub async fn get_pipeline_history(
         ..Default::default()
     };
 
-    let search_result = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match collect::search(input).instrument(Span::current()).await {
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search pipeline history: {}", e);

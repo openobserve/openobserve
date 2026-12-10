@@ -362,11 +362,11 @@ async fn run_search(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    collect::search(
-        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
-    )
-    .await
-    .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    collect::search(input)
+        .await
+        .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))
 }
 
 #[cfg(test)]

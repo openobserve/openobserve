@@ -159,13 +159,9 @@ impl Searcher for LiveSearch {
                 use_cache: false,
                 ..Default::default()
             };
-            let response = collect::search(SearchInput::internal(
-                &config::ider::generate(),
-                &org,
-                StreamType::Logs,
-                request,
-            ))
-            .await?;
+            let input =
+                SearchInput::internal(&config::ider::generate(), &org, StreamType::Logs, request);
+            let response = collect::search(input).await?;
             anyhow::ensure!(!response.is_partial, "partial RUM drill search");
             Ok(response.hits)
         }

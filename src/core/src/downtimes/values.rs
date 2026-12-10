@@ -724,13 +724,8 @@ async fn run_search(
         raw_streams: None,
     };
     let trace_id = config::ider::generate();
-    let resp = collect::search(SearchInput::internal(
-        &trace_id,
-        org,
-        query.stream_type,
-        req,
-    ))
-    .await?;
+    let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
+    let resp = collect::search(input).await?;
     Ok((resp.hits, resp.is_partial))
 }
 

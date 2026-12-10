@@ -569,7 +569,8 @@ async fn search(
 ) -> Result<SearchPage, InfraError> {
     let req = engine_request(sql, range, page, timeout);
     let trace_id = ider::generate_trace_id();
-    let resp = collect::search(SearchInput::internal(&trace_id, org, stream_type, req)).await?;
+    let input = SearchInput::internal(&trace_id, org, stream_type, req);
+    let resp = collect::search(input).await?;
     Ok(SearchPage {
         hits: resp.hits,
         is_partial: resp.is_partial,

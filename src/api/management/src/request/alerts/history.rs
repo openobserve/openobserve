@@ -398,13 +398,9 @@ pub async fn get_alert_history(
             use_cache: false,
             ..Default::default()
         };
-        let total_count = match collect::search(
-            SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
-                .with_user_id(Some(user_email.user_id.as_str())),
-        )
-        .instrument(Span::current())
-        .await
-        {
+        let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+            .with_user_id(Some(user_email.user_id.as_str()));
+        let total_count = match collect::search(input).instrument(Span::current()).await {
             Ok(r) => r.total,
             Err(e) => {
                 // Triggers stream doesn't exist yet — treat as empty.
@@ -462,13 +458,9 @@ pub async fn get_alert_history(
             use_cache: false,
             ..Default::default()
         };
-        let search_result = match collect::search(
-            SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
-                .with_user_id(Some(user_email.user_id.as_str())),
-        )
-        .instrument(Span::current())
-        .await
-        {
+        let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+            .with_user_id(Some(user_email.user_id.as_str()));
+        let search_result = match collect::search(input).instrument(Span::current()).await {
             Ok(r) => r,
             Err(e) => {
                 log::error!("Failed to search anomaly history: {e}");
@@ -729,13 +721,9 @@ pub async fn get_alert_history(
         ..Default::default()
     };
 
-    let total_count = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let total_count = match collect::search(input).instrument(Span::current()).await {
         Ok(result) => result.total,
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever fired in this org).
@@ -793,13 +781,9 @@ pub async fn get_alert_history(
     };
 
     // Execute search against organization's own triggers stream
-    let search_result = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match collect::search(input).instrument(Span::current()).await {
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search alert history: {}", e);
@@ -1146,13 +1130,9 @@ pub async fn get_all_anomaly_history(
         ..Default::default()
     };
 
-    let search_result = match collect::search(
-        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
-            .with_user_id(Some(user_email.user_id.as_str())),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match collect::search(input).instrument(Span::current()).await {
         Ok(r) => r,
         Err(e) => {
             let msg = e.to_string().to_lowercase();

@@ -564,12 +564,9 @@ pub(super) async fn search_rows(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    collect::search(
-        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
-    )
-    .await
-    .ok()
-    .map(|res| res.hits)
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    collect::search(input).await.ok().map(|res| res.hits)
 }
 
 /// The org's SIEM detections, as the matrix reads them, from the alert cache.

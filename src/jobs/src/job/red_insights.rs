@@ -301,14 +301,8 @@ async fn service_volumes(
             raw_streams: None,
         };
         let trace_id = config::ider::generate_trace_id();
-        let resp = match collect::search(SearchInput::internal(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            req,
-        ))
-        .await
-        {
+        let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
+        let resp = match collect::search(input).await {
             Ok(resp) if !resp.is_partial => resp,
             Ok(_) => {
                 log::warn!("[RED insights] org {org_id}: volume search on {stream} was partial");

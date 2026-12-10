@@ -937,23 +937,23 @@ pub async fn get_series(
     };
 
     let req = metadata_search_request(sql, start, end);
-    let series =
-        match collect::search(SearchInput::internal("", org_id, StreamType::Metrics, req)).await {
-            Err(err) => {
-                log::error!("search series error: org_id: {org_id}, error: {err}");
-                return Err(err);
-            }
-            Ok(resp) => resp
-                .hits
-                .into_iter()
-                .map(|mut val| {
-                    if let Some(map) = val.as_object_mut() {
-                        map.remove(HASH_LABEL);
-                    }
-                    val
-                })
-                .collect(),
-        };
+    let input = SearchInput::internal("", org_id, StreamType::Metrics, req);
+    let series = match collect::search(input).await {
+        Err(err) => {
+            log::error!("search series error: org_id: {org_id}, error: {err}");
+            return Err(err);
+        }
+        Ok(resp) => resp
+            .hits
+            .into_iter()
+            .map(|mut val| {
+                if let Some(map) = val.as_object_mut() {
+                    map.remove(HASH_LABEL);
+                }
+                val
+            })
+            .collect(),
+    };
     Ok(series)
 }
 
@@ -1099,19 +1099,19 @@ pub async fn get_label_values(
     let sql = metadata_sql(&metric_name, &[&label_name], &schema, selector.as_ref());
 
     let req = metadata_search_request(sql, start, end);
-    let mut label_values =
-        match collect::search(SearchInput::internal("", org_id, stream_type, req)).await {
-            Ok(resp) => resp
-                .hits
-                .iter()
-                .filter_map(|v| v.as_object().unwrap().get(&label_name))
-                .map(|v| v.as_str().unwrap().to_string())
-                .collect::<Vec<_>>(),
-            Err(err) => {
-                log::error!("search values error: org_id: {org_id}, error: {err:?}");
-                return Err(err);
-            }
-        };
+    let input = SearchInput::internal("", org_id, stream_type, req);
+    let mut label_values = match collect::search(input).await {
+        Ok(resp) => resp
+            .hits
+            .iter()
+            .filter_map(|v| v.as_object().unwrap().get(&label_name))
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<Vec<_>>(),
+        Err(err) => {
+            log::error!("search values error: org_id: {org_id}, error: {err:?}");
+            return Err(err);
+        }
+    };
     label_values.sort();
     label_values.dedup();
     Ok(label_values)

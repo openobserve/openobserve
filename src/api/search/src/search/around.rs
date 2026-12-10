@@ -115,12 +115,9 @@ pub(crate) async fn around(
     fw_req.query.size = fw_size;
     fw_req.query.start_time = around_start_time;
     fw_req.query.end_time = around_key;
-    let resp_forward = collect::search(
-        SearchInput::internal(trace_id, org_id, stream_type, fw_req)
-            .with_user_id(user_id.as_deref()),
-    )
-    .instrument(http_span.clone())
-    .await?;
+    let input = SearchInput::internal(trace_id, org_id, stream_type, fw_req)
+        .with_user_id(user_id.as_deref());
+    let resp_forward = collect::search(input).instrument(http_span.clone()).await?;
 
     // search backward
     let mut req = base_req;
@@ -129,12 +126,9 @@ pub(crate) async fn around(
     req.query.size = bw_size;
     req.query.start_time = around_key;
     req.query.end_time = around_end_time;
-    let resp_backward = collect::search(
-        SearchInput::internal(trace_id, org_id, stream_type, req.clone())
-            .with_user_id(user_id.as_deref()),
-    )
-    .instrument(http_span)
-    .await?;
+    let input = SearchInput::internal(trace_id, org_id, stream_type, req.clone())
+        .with_user_id(user_id.as_deref());
+    let resp_backward = collect::search(input).instrument(http_span).await?;
 
     let resp = merge_around((&resp_forward, &resp_backward), around_size);
 

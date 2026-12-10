@@ -1235,14 +1235,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         ..Default::default()
                     };
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
-                    let count_response = collect::search(SearchInput::internal(
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
                         count_req,
-                    ))
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?;
+                    );
+                    let count_response = collect::search(input)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
                             total: count_response.total,
@@ -1282,7 +1283,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         use_cache: false,
                         ..Default::default()
                     };
-                    collect::search(SearchInput::internal(&config::ider::generate_trace_id(), &org_id, stream_type, data_req))
+                    let input = SearchInput::internal(
+                        &config::ider::generate_trace_id(),
+                        &org_id,
+                        stream_type,
+                        data_req,
+                    );
+                    collect::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
@@ -1329,7 +1336,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         },
                         ..Default::default()
                     };
-                    collect::search(SearchInput::internal(&config::ider::generate_trace_id(), &request.org_id, stream_type, req))
+                    let input = SearchInput::internal(
+                        &config::ider::generate_trace_id(),
+                        &request.org_id,
+                        stream_type,
+                        req,
+                    );
+                    collect::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {

@@ -71,7 +71,8 @@ impl Context for Export {
             raw_streams: None,
         };
 
-        match collect::search(SearchInput::internal("", &c.org, stream_type, req)).await {
+        let input = SearchInput::internal("", &c.org, stream_type, req);
+        match collect::search(input).await {
             Ok(res) => {
                 if c.file_type != "json" {
                     eprintln!("No other file types are implemented");

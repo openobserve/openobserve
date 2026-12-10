@@ -921,15 +921,11 @@ async fn search_at(
         ..Default::default()
     };
     let trace_id = ider::generate();
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        collect::search(SearchInput::internal(
-            &trace_id,
-            org_id,
-            StreamType::Logs,
-            request,
-        )),
+        collect::search(input),
     )
     .await
 }
@@ -1853,13 +1849,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let outside = collect::search(SearchInput::internal(
-            "p5b-probe",
-            "ops",
-            StreamType::Logs,
-            request,
-        ))
-        .await;
+        let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
+        let outside = collect::search(input).await;
         assert!(
             matches!(
                 outside,

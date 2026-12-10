@@ -512,15 +512,15 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    collect::search(
-        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
-    )
-    .await
-    .map(|res| Answer {
-        partial: res.is_partial || !res.function_error.is_empty(),
-        hits: res.hits,
-    })
-    .map_err(|e| e.to_string())
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    collect::search(input)
+        .await
+        .map(|res| Answer {
+            partial: res.is_partial || !res.function_error.is_empty(),
+            hits: res.hits,
+        })
+        .map_err(|e| e.to_string())
 }
 
 /// Runs `(tag, sql, window)` jobs a few at a time, keeping each answer with its tag.

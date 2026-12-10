@@ -220,13 +220,8 @@ pub(super) async fn query(
             ..Default::default()
         };
         record_query();
-        let response = collect::search(SearchInput::internal(
-            &config::ider::generate(),
-            org,
-            kind,
-            request,
-        ))
-        .await?;
+        let input = SearchInput::internal(&config::ider::generate(), org, kind, request);
+        let response = collect::search(input).await?;
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits

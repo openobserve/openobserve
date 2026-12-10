@@ -92,17 +92,9 @@ pub async fn read_rows(
         raw_streams: None,
     };
     let trace_id = ider::generate_trace_id();
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // In process: the reader mark is task-local and is never carried over gRPC.
-    let response = as_reader(
-        ProtectedReader::TelemetryAdvisor,
-        collect::search(SearchInput::internal(
-            &trace_id,
-            org_id,
-            StreamType::Logs,
-            request,
-        )),
-    )
-    .await?;
+    let response = as_reader(ProtectedReader::TelemetryAdvisor, collect::search(input)).await?;
     if response.is_partial {
         anyhow::bail!("partial result: {}", response.function_error.join(", "));
     }

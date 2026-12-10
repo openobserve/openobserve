@@ -1146,10 +1146,9 @@ pub async fn run_dbm_search(
         )
         .await?
     } else {
-        collect::search(
-            SearchInput::internal(&trace_id, org_id, StreamType::Traces, req).with_user_id(user_id),
-        )
-        .await?
+        let input =
+            SearchInput::internal(&trace_id, org_id, StreamType::Traces, req).with_user_id(user_id);
+        collect::search(input).await?
     };
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     // This harness feeds the rollup WRITER as well as the read APIs, so a torn

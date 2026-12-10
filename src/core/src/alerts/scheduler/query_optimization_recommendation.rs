@@ -63,9 +63,8 @@ impl QueryRecommendationEngine for QueryOptimizerContext {
     ) -> Pin<Box<dyn Future<Output = Result<config::meta::search::Response, anyhow::Error>> + Send>>
     {
         Box::pin(async move {
-            collect::search(SearchInput::internal("", org_id, StreamType::Logs, request))
-                .await
-                .map_err(Into::into)
+            let input = SearchInput::internal("", org_id, StreamType::Logs, request);
+            collect::search(input).await.map_err(Into::into)
         })
     }
 

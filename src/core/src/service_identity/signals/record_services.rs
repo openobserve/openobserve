@@ -324,13 +324,8 @@ impl StreamSource for Live<'_> {
             trace_id: config::ider::generate_trace_id(),
             answered: false,
         };
-        let response = collect::search(SearchInput::internal(
-            &pending.trace_id,
-            self.0,
-            stream_type,
-            request,
-        ))
-        .await;
+        let input = SearchInput::internal(&pending.trace_id, self.0, stream_type, request);
+        let response = collect::search(input).await;
         pending.answered = true;
         let response = response?;
         anyhow::ensure!(!response.is_partial, "partial record search");

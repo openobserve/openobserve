@@ -76,16 +76,16 @@ impl AiFactoryPort for CorePort {
             false,
         );
         let trace_id = config::ider::generate();
-        let resp =
-            match collect::search(SearchInput::internal(&trace_id, org, stream_type, req)).await {
-                Ok(resp) => resp,
-                Err(infra::errors::Error::ErrorCode(
-                    infra::errors::ErrorCodes::SearchStreamNotFound(_),
-                )) => {
-                    return Ok(Vec::new());
-                }
-                Err(e) => return Err(e.into()),
-            };
+        let input = SearchInput::internal(&trace_id, org, stream_type, req);
+        let resp = match collect::search(input).await {
+            Ok(resp) => resp,
+            Err(infra::errors::Error::ErrorCode(
+                infra::errors::ErrorCodes::SearchStreamNotFound(_),
+            )) => {
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(e.into()),
+        };
         let hits = hits_or_partial_error(resp, "ai_factory")?;
         ensure_complete(hits.len())?;
         Ok(hits

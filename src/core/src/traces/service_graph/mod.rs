@@ -68,13 +68,8 @@ pub(crate) async fn run_graph_search(
     };
 
     let trace_id = config::ider::generate();
-    let resp = collect::search(SearchInput::internal(
-        &trace_id,
-        org_id,
-        StreamType::Traces,
-        req,
-    ))
-    .await?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
+    let resp = collect::search(input).await?;
     Ok(resp.hits)
 }
 

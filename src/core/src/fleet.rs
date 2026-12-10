@@ -174,13 +174,9 @@ async fn search_audit(
         raw_streams: None,
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = collect::search(SearchInput::internal(
-        &trace_id,
-        META_ORG_ID,
-        StreamType::Logs,
-        req,
-    ))
-    .await
-    .map_err(|e| anyhow::anyhow!("fleet audit search failed: {e}"))?;
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+    let resp = collect::search(input)
+        .await
+        .map_err(|e| anyhow::anyhow!("fleet audit search failed: {e}"))?;
     Ok(resp.hits)
 }

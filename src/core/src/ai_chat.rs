@@ -978,14 +978,10 @@ async fn search_rows(
         raw_streams: None,
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = as_chat_history_reader(collect::search(SearchInput::internal(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        req,
-    )))
-    .await
-    .map_err(|e| ReadError::Search(e.to_string()))?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
+    let resp = as_chat_history_reader(collect::search(input))
+        .await
+        .map_err(|e| ReadError::Search(e.to_string()))?;
     if resp.is_partial {
         return Err(ReadError::Search(format!(
             "partial response: {}",

@@ -788,12 +788,9 @@ async fn run_search(
         use_cache: false,
         ..Default::default()
     };
-    match collect::search(
-        SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
-    )
-    .instrument(Span::current())
-    .await
-    {
+    let input =
+        SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    match collect::search(input).instrument(Span::current()).await {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.to_string().to_lowercase().contains("not found") => Ok(None),
         Err(e) => {

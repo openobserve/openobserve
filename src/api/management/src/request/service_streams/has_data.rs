@@ -192,12 +192,9 @@ impl LiveProbe<'_> {
             raw_streams: Some(raw_streams),
             ..Default::default()
         };
-        let res = collect::search(
-            SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
-                .with_user_id(Some(self.user_id)),
-        )
-        .await
-        .ok()?;
+        let input = SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
+            .with_user_id(Some(self.user_id));
+        let res = collect::search(input).await.ok()?;
         Some((res.hits, res.is_partial))
     }
 }
