@@ -253,15 +253,6 @@ pub struct Query {
     /// Base64-encoded VRL program applied to the result hits.
     #[serde(default)]
     pub query_fn: Option<String>,
-    /// Set with `streaming_id` by the streaming search endpoints; other callers leave both unset.
-    #[serde(default)]
-    pub streaming_output: bool,
-    #[serde(default)]
-    pub streaming_id: Option<String>,
-    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
-    /// request it covers every slice but the last, which the partition loop clears.
-    #[serde(skip)]
-    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -290,9 +281,6 @@ impl Default for Query {
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            streaming_output: false,
-            streaming_id: None,
-            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -2147,8 +2135,6 @@ mod tests {
         assert!(!query.track_total_hits);
         assert!(!query.uses_zo_fn);
         assert!(query.query_fn.is_none());
-        assert!(!query.streaming_output);
-        assert!(query.streaming_id.is_none());
         assert_eq!(query.histogram_interval, 0);
     }
 

@@ -51,11 +51,6 @@ impl SearchPlan {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        if input.mode == SearchMode::FoldedPartitions {
-            input.req.query.streaming_slice_only = true;
-        }
-
         // A `#ResultArray#` VRL runs on each chunk's hits, so the search itself runs none.
         let query_fn = input.req.query.query_fn.as_deref();
         let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));

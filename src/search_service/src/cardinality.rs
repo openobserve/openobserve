@@ -304,6 +304,7 @@ async fn get_cardinality(
         stream_type,
         None,
         &req,
+        None,
         searchService::cluster::UsageReport::ByType,
     )
     .await?;

@@ -78,6 +78,14 @@ impl UsageReport<'_> {
     }
 }
 
+/// The streaming aggregation a partition search belongs to; only the engine sets it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamingAggs<'a> {
+    pub(crate) id: &'a str,
+    /// The caller drops this slice's output, so a cache hit reads nothing.
+    pub(crate) slice_only: bool,
+}
+
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     trace_id: &str,
@@ -85,6 +93,7 @@ pub(crate) async fn search(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
+    streaming: Option<StreamingAggs<'_>>,
     usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
@@ -129,9 +138,11 @@ pub(crate) async fn search(
         in_req.query.histogram_interval,
         in_req.clear_cache,
     );
-    if in_req.query.streaming_output && !in_req.query.track_total_hits {
-        request.set_streaming_output(true, in_req.query.streaming_id.clone());
-        request.streaming_slice_only = in_req.query.streaming_slice_only;
+    if let Some(streaming) = &streaming
+        && !in_req.query.track_total_hits
+    {
+        request.set_streaming_output(true, Some(streaming.id.to_string()));
+        request.streaming_slice_only = streaming.slice_only;
     }
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
@@ -280,8 +291,8 @@ pub(crate) async fn search(
             Ok(res)
         }
         Err(e) => {
-            if let Some(streaming_id) = in_req.query.streaming_id.as_ref() {
-                streaming_aggs_exec::registry::remove_cache(streaming_id)
+            if let Some(streaming) = &streaming {
+                streaming_aggs_exec::registry::remove_cache(streaming.id)
             }
             Err(e)
         }

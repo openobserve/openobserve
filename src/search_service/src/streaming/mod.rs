@@ -54,7 +54,7 @@ pub use self::{
 };
 use crate::{
     cache::rows::RowsCacheKey,
-    cluster::{self, UsageReport, search_role},
+    cluster::{self, StreamingAggs, UsageReport, search_role},
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
@@ -104,7 +104,7 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
-        let res = self.search_once(&input.trace_id, &input.req).await?;
+        let res = self.search_once(&input.trace_id, &input.req, false).await?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
         self.send_chunk(res, window, true).await;
@@ -116,7 +116,7 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_partitions(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let trace_id = &input.trace_id;
-        let mut req = input.req.clone();
+        let req = &input.req;
 
         let plan = partition::plan_partitions(input).await?;
 
@@ -139,10 +139,8 @@ impl<'a> PartitionedSearch<'a> {
             }
         };
         let streaming_aggs = self.streaming_id.is_some();
-        if streaming_aggs {
-            req.query.streaming_output = true;
-            req.query.streaming_id = self.streaming_id.clone();
-        }
+        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
+        let folded = input.mode == SearchMode::FoldedPartitions;
         log::info!(
             "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
@@ -155,7 +153,6 @@ impl<'a> PartitionedSearch<'a> {
             let mut part_req = req.clone();
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
-            part_req.query.streaming_slice_only &= streaming_aggs && !last;
             part_req.query.size = self.pagination.rows_to_fetch(streaming_aggs);
             part_req.query.from = 0;
             let part_trace_id = if partition_num == 1 {
@@ -165,7 +162,7 @@ impl<'a> PartitionedSearch<'a> {
             };
 
             let (mut res, cache_hit_at) = self
-                .fetch_partition(part, &part_trace_id, &part_req)
+                .fetch_partition(part, &part_trace_id, &part_req, folded && !last)
                 .await?;
 
             self.cut_to_page(&mut res);
@@ -216,9 +213,10 @@ impl<'a> PartitionedSearch<'a> {
         part: &RowsPartition,
         trace_id: &str,
         req: &Request,
+        slice_only: bool,
     ) -> Result<(Response, Option<i64>), infra::errors::Error> {
         let Some(key) = &self.rows_cache else {
-            return Ok((self.search_once(trace_id, req).await?, None));
+            return Ok((self.search_once(trace_id, req, slice_only).await?, None));
         };
 
         let need = req.query.size;
@@ -233,13 +231,13 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req).await?, None));
+            return Ok((self.search_once(trace_id, req, slice_only).await?, None));
         }
 
         // Cached cells that miss are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
         cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req).await?;
+        let mut res = self.search_once(trace_id, &cell_req, slice_only).await?;
         key.write(part.range, &res);
         key.fit(&mut res, need);
         Ok((res, None))
@@ -287,20 +285,27 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Searches one partition; the search writes its usage row.
+    /// Searches one partition; the search writes its usage row. `slice_only` drops the output of
+    /// a streaming aggs slice, so a cache hit reads nothing.
     async fn search_once(
         &self,
         trace_id: &str,
         req: &Request,
+        slice_only: bool,
     ) -> Result<Response, infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
+        let streaming = self
+            .streaming_id
+            .as_deref()
+            .map(|id| StreamingAggs { id, slice_only });
         let mut res = cluster::search(
             trace_id,
             &input.org_id,
             input.stream_type,
             input.user_id.clone(),
             req,
+            streaming,
             self.usage_report(),
         )
         .await?;

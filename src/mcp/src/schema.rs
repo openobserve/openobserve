@@ -66,8 +66,6 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     // Query object (Query struct) — internal performance / streaming fields
     "/properties/request_body/properties/query/properties/quick_mode",
     "/properties/request_body/properties/query/properties/histogram_interval",
-    "/properties/request_body/properties/query/properties/streaming_id",
-    "/properties/request_body/properties/query/properties/streaming_output",
     "/properties/request_body/properties/query/properties/track_total_hits",
 ];
 
@@ -563,8 +561,6 @@ mod tests {
                             "properties": {
                                 "sql": {"type": "string"},
                                 "start_time": {"type": "integer"},
-                                "streaming_id": {"type": "string"},
-                                "streaming_output": {"type": "boolean"},
                                 "quick_mode": {"type": "boolean"}
                             }
                         }
@@ -601,12 +597,10 @@ mod tests {
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &["streaming_id", "streaming_output", "quick_mode"] {
-            assert!(
-                q.get(field).is_none(),
-                "{field} should be removed from query"
-            );
-        }
+        assert!(
+            q.get("quick_mode").is_none(),
+            "quick_mode should be removed from query"
+        );
         assert!(q.get("sql").is_some(), "sql should be preserved");
         assert!(
             q.get("start_time").is_some(),

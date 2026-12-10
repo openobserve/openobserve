@@ -483,9 +483,7 @@ fn around_multi_sqls(
             "end_time": 1759297197133000i64,
             "from": 0,
             "size": 50,
-            "quick_mode": true,
-            "streaming_output": false,
-            "streaming_id": null
+            "quick_mode": true
         })
     ),
     responses(
