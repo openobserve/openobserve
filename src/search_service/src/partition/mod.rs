@@ -105,8 +105,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
     }
 
     let Some((streaming_id, strategy)) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, req.use_cache)
-            .await?
+        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"

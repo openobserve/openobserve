@@ -144,7 +144,6 @@ pub(crate) async fn prepare_streaming_aggregate(
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
     #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
-    use_cache: bool,
 ) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
@@ -209,7 +208,7 @@ pub(crate) async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_discovery_result = if !use_cache
+    let cache_discovery_result = if !req.use_cache
         || !crate::cache::is_time_range_cacheable(stream_type)
     {
         CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)

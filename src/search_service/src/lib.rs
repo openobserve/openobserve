@@ -26,7 +26,7 @@ pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
 pub mod input;
-pub mod partition;
+mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;
 pub mod query_manager;
@@ -148,5 +148,5 @@ pub async fn estimate_scan_size(
             .await
             .original_size;
     }
-    Ok(size.max(0) as usize)
+    Ok(size as usize)
 }

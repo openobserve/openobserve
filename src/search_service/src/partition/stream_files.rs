@@ -28,13 +28,10 @@ pub struct ScannedStream {
     pub settings: StreamSettings,
 }
 
-/// Result of collecting stream file information across all streams in a query.
+/// What a query's streams hold in its window, as partition planning needs it.
 pub struct StreamFiles {
-    pub files: Vec<FileId>,
-    pub records: i64,
     pub original_size: i64,
     pub max_query_range: i64,
-    pub max_query_range_in_hour: i64,
 }
 
 /// The files each stream holds in `time_range`, from the file list, or estimated from the
@@ -47,9 +44,7 @@ pub async fn collect_stream_files(
     time_range: (i64, i64),
 ) -> Result<StreamFiles, Error> {
     let start = std::time::Instant::now();
-    let mut files = Vec::with_capacity(streams.len() * 10);
-    let mut max_query_range = 0;
-    let mut max_query_range_in_hour = 0;
+    let (mut file_num, mut original_size, mut max_query_range) = (0, 0, 0);
 
     for stream in streams {
         let settings_max_query_range =
@@ -58,10 +53,11 @@ pub async fn collect_stream_files(
             max_query_range,
             settings_max_query_range.saturating_mul(3600 * 1_000_000),
         );
-        max_query_range_in_hour = max(max_query_range_in_hour, settings_max_query_range);
 
         if stream.settings.approx_partition {
-            files.push(approx_stream_file(trace_id, org_id, stream, time_range).await);
+            let file = approx_stream_file(trace_id, org_id, stream, time_range).await;
+            file_num += 1;
+            original_size += file.original_size;
         } else {
             let stream_files = crate::file_list::query_ids(
                 trace_id,
@@ -71,27 +67,21 @@ pub async fn collect_stream_files(
                 time_range,
             )
             .await?;
-            files.extend(stream_files);
+            file_num += stream_files.len();
+            original_size += stream_files.iter().map(|f| f.original_size).sum::<i64>();
         }
     }
-
-    let (records, original_size) = files.iter().fold((0, 0), |(records, original_size), f| {
-        (records + f.records, original_size + f.original_size)
-    });
 
     log::info!(
         "[trace_id {trace_id}] search_partition: get file_list time_range: {:?}, files: {}, max_query_range: {}, took: {} ms",
         time_range,
-        files.len(),
+        file_num,
         max_query_range,
         start.elapsed().as_millis() as usize,
     );
     Ok(StreamFiles {
-        files,
-        records,
         original_size,
         max_query_range,
-        max_query_range_in_hour,
     })
 }
 
@@ -208,8 +198,6 @@ mod tests {
         let files = collect_stream_files("range_test", "range_test", None, &[stream], window)
             .await
             .unwrap();
-        assert_eq!(files.files.len(), 1);
-        assert_eq!(files.max_query_range_in_hour, 5);
         assert_eq!(files.max_query_range, 5 * 3600 * 1_000_000);
     }
 }

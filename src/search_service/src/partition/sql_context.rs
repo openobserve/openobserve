@@ -102,7 +102,7 @@ impl PartitionSqlContext {
     }
 }
 
-/// How `search_partition` cuts a query's time range.
+/// How `plan_partitions` cuts a query's time range.
 #[derive(Debug, PartialEq)]
 pub enum PartitionMode {
     Single,
