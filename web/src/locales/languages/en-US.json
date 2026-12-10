@@ -40171,7 +40171,7 @@
       "noRunSuperCluster": "No analysis has finished in this region. In a super cluster only the region that runs the scheduler analyses; open the Advisor in that region.",
       "failed": "The last run did not finish cleanly: {error}. Results of streams it could not read are from an earlier run.",
       "drawLeft": "Sampling continues in the next run: {count} stream is left in this draw. | Sampling continues in the next run: {count} streams are left in this draw.",
-      "shortHistory": "Query history covers {days} day, shorter than the {window}-day window, so unused means unused in that day. | Query history covers {days} days, shorter than the {window}-day window, so unused means unused in those days."
+      "shortHistory": "Unused streams, unused fields and index removal are judged once query history covers the {window}-day window; it covers {days} day so far. | Unused streams, unused fields and index removal are judged once query history covers the {window}-day window; it covers {days} days so far."
     },
     "overview": {
       "all": "All",
@@ -40243,7 +40243,9 @@
     },
     "detail": {
       "volume": "{bytes} and {rows} rows per day",
-      "ignoredLine": "Ignored by {by}, {time}. {reason}"
+      "ignoredLine": "Ignored by {by}, {time}. {reason}",
+      "gateRetention": "Not judged unused: the stream keeps data for {days} day, shorter than the {window}-day window. | Not judged unused: the stream keeps data for {days} days, shorter than the {window}-day window.",
+      "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
     },
     "period": {
       "queries": "Queries: last {days} days",

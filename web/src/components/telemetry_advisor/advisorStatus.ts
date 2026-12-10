@@ -22,7 +22,7 @@ export type RunNotice =
   | { id: "noRun"; variant: "info" }
   | { id: "failed"; variant: "warning"; error: string }
   | { id: "drawLeft"; variant: "info"; count: number }
-  | { id: "shortHistory"; variant: "warning"; count: number };
+  | { id: "shortHistory"; variant: "info"; count: number };
 
 /** What the page must say about the last run before any result; a run with an error is never clean. */
 export function runNotices(summary: AdvisorSummary, superCluster: boolean): RunNotice[] {
@@ -35,7 +35,7 @@ export function runNotices(summary: AdvisorSummary, superCluster: boolean): RunN
   if (run.draw_left) notices.push({ id: "drawLeft", variant: "info", count: run.draw_left });
   const days = historyDays(summary);
   if (days !== null && days < summary.window_days) {
-    notices.push({ id: "shortHistory", variant: "warning", count: days });
+    notices.push({ id: "shortHistory", variant: "info", count: days });
   }
   return notices;
 }

@@ -142,6 +142,24 @@ pub struct StreamVolume {
     pub history_days: u32,
     /// Checked saved objects that read the stream, parsed or matched as text.
     pub object_refs: u64,
+    /// Days the stream keeps data, 0 for forever.
+    #[serde(default)]
+    pub retention_days: i64,
+    /// Why the stream is not judged unused this run; `None` when its whole window was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unused_gate: Option<UnusedGate>,
+}
+
+/// An absence of use proves nothing until the whole window can be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UnusedGate {
+    /// The stream keeps data for fewer days than the window.
+    Retention,
+    /// The query history read so far covers less than the window.
+    History,
+    /// The stream is younger than the window.
+    Age,
 }
 
 /// How a query uses a stream or a field.

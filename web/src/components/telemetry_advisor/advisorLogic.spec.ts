@@ -58,6 +58,12 @@ describe("runNotices", () => {
     expect(ids).toEqual(["region", "failed", "drawLeft", "shortHistory"]);
   });
 
+  it("says unused judgments wait for a short history, as information rather than a warning", () => {
+    expect(runNotices(summary({ history_to: 14 * DAY }), false)).toEqual([
+      { id: "shortHistory", variant: "info", count: 14 },
+    ]);
+  });
+
   it("reports a missing run before any result", () => {
     expect(runNotices(summary({ last_run: null }), false)).toEqual([
       { id: "noRun", variant: "info" },

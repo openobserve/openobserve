@@ -63,7 +63,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </div>
 
-    <div v-if="banners.length" class="flex shrink-0 flex-col gap-2 px-4 pt-3">
+    <div v-if="banners.length || gateNotice" class="flex shrink-0 flex-col gap-2 px-4 pt-3">
+      <OBanner v-if="gateNotice" variant="info" dense data-test="telemetry-advisor-unused-gate">
+        {{ gateNotice }}
+      </OBanner>
       <OBanner
         v-for="banner in banners"
         :key="banner.finding.finding_key"
@@ -223,6 +226,19 @@ const volume = computed(
   () => volumeQuery.data.value?.items.find((s) => s.stream_name === props.stream) ?? null,
 );
 const windowDays = computed(() => summaryQuery.data.value?.window_days ?? 30);
+// A short query history applies to every stream, so the page's run notice says it once.
+const gateNotice = computed(() => {
+  const window = windowDays.value;
+  const days = volume.value?.retention_days ?? 0;
+  switch (volume.value?.unused_gate) {
+    case "retention":
+      return t("telemetryAdvisor.detail.gateRetention", { days, window }, days);
+    case "age":
+      return t("telemetryAdvisor.detail.gateAge", { window });
+    default:
+      return null;
+  }
+});
 
 const unusedFinding = computed(
   () => findings.value.find((f) => f.kind === "unused_stream") ?? null,
