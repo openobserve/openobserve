@@ -175,14 +175,9 @@ fn is_partitioned(in_req: &search::Request) -> bool {
 
 /// Only code off a querier searches through here, and that is background work.
 async fn online_queriers(trace_id: &str) -> Result<Vec<Node>, Error> {
-    let background = cluster::get_cached_online_querier_nodes(Some(RoleGroup::Background)).await;
-    let mut nodes = match background {
-        Some(nodes) if !nodes.is_empty() => nodes,
-        // a cluster whose queriers are all Interactive still runs background work
-        _ => cluster::get_cached_online_querier_nodes(None)
-            .await
-            .unwrap_or_default(),
-    };
+    let mut nodes = cluster::get_cached_online_querier_nodes(Some(RoleGroup::Background))
+        .await
+        .unwrap_or_default();
     // sort nodes by node_id this will improve hit cache ratio
     nodes.sort_by(|a, b| a.grpc_addr.cmp(&b.grpc_addr));
     nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
