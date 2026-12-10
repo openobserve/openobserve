@@ -2182,6 +2182,14 @@
     "runOptions": "Run options",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
     "timeSeriesTitle": "Profile values over time",
+    "labelsRail": {
+      "title": "Labels",
+      "empty": "No labels in this time range",
+      "noValues": "No values",
+      "loadFailed": "Could not load values"
+    },
+    "totalValue": "Total {value}",
+    "tookMs": "{ms} ms",
     "breakdown": "Breakdown",
     "breakdownNone": "None",
     "breakdownOthers": "Others",

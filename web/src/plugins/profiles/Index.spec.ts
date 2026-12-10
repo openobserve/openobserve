@@ -413,11 +413,25 @@ describe("Profiles page", () => {
     expect(wrapper.find('[data-test="profiles-scroll-fade"]').exists()).toBe(true);
   });
 
-  it("lets the page title overflow so the Beta badge is not clipped", async () => {
+  it("opens on the explore toolbar, with the views in it and a screen-reader-only title", async () => {
     mocks.merge.mockResolvedValue(mergeResponse);
     const wrapper = mountPage();
     await settle();
-    expect(wrapper.attributes("title-overflow")).toBe("visible");
+    const toolbar = wrapper.get('[data-test="profiles-toolbar"]');
+    expect(toolbar.find('[data-test="profiles-view"]').exists()).toBe(true);
+    expect(toolbar.find('[data-test="profiles-run-query"]').exists()).toBe(true);
+    expect(wrapper.get('[data-test="profiles-page-title"]').classes()).toContain("sr-only");
+  });
+
+  it("shows the merged total and query time in the chart strip", async () => {
+    mocks.merge.mockResolvedValue(mergeResponse);
+    const wrapper = mountPage();
+    await settle();
+    const strip = wrapper.get('[data-test="profiles-series-card"]');
+    expect(strip.get('[data-test="profiles-total"]').text()).toContain("Total");
+    expect(strip.get('[data-test="profiles-took"]').text()).toContain(
+      `${mergeResponse.data.took} ms`,
+    );
   });
 
   it("lets the search summary truncate so the expand button stays in the header", async () => {
