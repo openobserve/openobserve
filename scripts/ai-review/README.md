@@ -329,10 +329,10 @@ branches → `main`**, in both repos, then:
 
 - Move `OO_REVIEWER_APP_PRIVATE_KEY` into it and delete the repo-level copy (only this workflow
   uses it).
-- The model key is the secret `USAGE_CREDIT_API_KEY`, which the workflow passes to opencode as
-  `ANTHROPIC_REVIEW_API_KEY` (a name no bundled opencode provider reads). Held at repo or org level,
-  any same-repo PR can add a workflow that reads it, so keeping it in this environment is the
-  stronger setup.
+- The model keys are the `*_ANT_REVIEW_KEY` secrets in this environment (see API keys below); the
+  workflow passes the chosen one to opencode as `ANTHROPIC_REVIEW_API_KEY` (a name no bundled
+  opencode provider reads). Held at repo or org level, any same-repo PR can add a workflow that
+  reads them, so keeping them in this environment is the stronger setup.
 - The `deepseek-review` provider stays defined in both opencode configs: switching back means
   allowing it in `policies`, pointing `model` and the agents at it, and restoring the matrix leg and
   its key in the workflow.
@@ -343,12 +343,25 @@ branches → `main`**, in both repos, then:
   permission waits for an org owner to accept it on the installation; until then the token cannot
   be minted and paired OSS PRs are reviewed on their own as well.
 
-Without `USAGE_CREDIT_API_KEY` the job posts a "not reviewed: key not set" comment. If the `ai-review`
+Without a working `*_ANT_REVIEW_KEY` the job posts a "not reviewed: key not set" comment. If the `ai-review`
 environment does not exist, GitHub creates it on the first run with no branch restriction, so
 create it with the `main` policy before merging. Set the **organization** variable `AI_REVIEW_ENABLED` to `false`
 to stop every review run in both repos (the job never starts, so no secret is read); unset or any
 other value runs. Set it on one repo only and paired OSS PRs still defer to an ENT review that
 never runs.
+
+### API keys
+
+- Add a key as a secret named `<NAME>_ANT_REVIEW_KEY` (for example `HARSH_ANT_REVIEW_KEY`) in the
+  `ai-review` environment. Any number of keys may exist; no workflow edit is needed.
+- No API reports a key's remaining credit, so `select-key.mjs` probes every key on every run with a
+  1-token request, starting at `GITHUB_RUN_ID % count` (keys sorted by name) to spread the load. The
+  first key that answers 200 is exported, masked, as `ANTHROPIC_REVIEW_API_KEY`; logs name the secret only.
+- An out-of-credit or spend-capped key is skipped but stays in the pool, so it rejoins once topped
+  up. Revoked keys (401/403) are skipped too. If only rate-limited or unavailable keys answer, the
+  first of them is used. A key that runs dry mid-review is not rescued; a rerun picks another.
+- The step reads `toJSON(secrets)`, so it sees every secret in the job. Only this step gets it,
+  and it runs the engine checked out from the base branch, never PR code.
 
 ## Paired o2-enterprise PRs
 
