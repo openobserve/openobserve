@@ -40242,7 +40242,6 @@
     "detail": {
       "volume": "{bytes} and {rows} rows per day",
       "ignoredLine": "Ignored by {by}, {time}. {reason}",
-      "gateRetention": "Not judged unused: the stream keeps data for {days} day, shorter than the {window}-day window. | Not judged unused: the stream keeps data for {days} days, shorter than the {window}-day window.",
       "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
     },
     "period": {

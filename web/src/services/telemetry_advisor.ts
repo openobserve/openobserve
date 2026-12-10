@@ -111,8 +111,8 @@ export interface FindingView {
   ignore: IgnoreView | null;
 }
 
-/** Why a stream is not judged unused: its whole window cannot be read yet, or ever. */
-export type UnusedGate = "retention" | "history" | "age";
+/** Why a stream is not judged unused yet: its whole window cannot be read. */
+export type UnusedGate = "history" | "age";
 
 export interface StreamView {
   stream_type: AdvisorStreamType;
@@ -131,8 +131,6 @@ export interface StreamView {
   object_refs: number;
   open_findings: number;
   unused: boolean;
-  /** Days the stream keeps data, 0 for forever. */
-  retention_days?: number;
   unused_gate?: UnusedGate | null;
 }
 

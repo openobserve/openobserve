@@ -346,13 +346,9 @@ async fn inventory(
         .await
         .map(|settings| (*settings).clone())
         .unwrap_or_default();
-    let retention_days =
-        db::organization::stream_retention_days(org, stream_type, name, settings.data_retention)
-            .await?;
     Ok(Inventory {
         stats: infra::cache::stats::get_stream_stats(org, name, stream_type),
         settings,
-        retention_days,
         fields: schema
             .schema()
             .fields()

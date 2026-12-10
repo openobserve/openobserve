@@ -228,19 +228,11 @@ const volume = computed(
   () => volumeQuery.data.value?.items.find((s) => s.stream_name === props.stream) ?? null,
 );
 const windowDays = computed(() => summaryQuery.data.value?.window_days ?? 30);
-// A short query history applies to every stream, so the page's run notice says it once.
-const gateNotice = computed(() => {
-  const window = windowDays.value;
-  const days = volume.value?.retention_days ?? 0;
-  switch (volume.value?.unused_gate) {
-    case "retention":
-      return t("telemetryAdvisor.detail.gateRetention", { days, window }, days);
-    case "age":
-      return t("telemetryAdvisor.detail.gateAge", { window });
-    default:
-      return null;
-  }
-});
+const gateNotice = computed(() =>
+  volume.value?.unused_gate === "age"
+    ? t("telemetryAdvisor.detail.gateAge", { window: windowDays.value })
+    : null,
+);
 
 const unusedFinding = computed(
   () => findings.value.find((f) => f.kind === "unused_stream") ?? null,
