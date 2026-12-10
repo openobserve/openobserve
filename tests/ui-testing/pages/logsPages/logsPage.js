@@ -1995,52 +1995,6 @@ export class LogsPage {
         await this.page.locator(this.runQueryButton).click();
     }
 
-    async verifySearchPartitionResponse() {
-        const orgName = getOrgIdentifier() || 'default';
-        const searchPartitionPromise = this.page.waitForResponse(response =>
-            response.url().includes(`/api/${orgName}/_search_partition`) &&
-            response.request().method() === 'POST'
-        );
-        
-        const searchPartitionResponse = await searchPartitionPromise;
-        const searchPartitionData = await searchPartitionResponse.json();
-
-        expect(searchPartitionData).toHaveProperty('partitions');
-        expect(searchPartitionData).toHaveProperty('histogram_interval');
-        expect(searchPartitionData).toHaveProperty('order_by', 'asc');
-
-        return searchPartitionData;
-    }
-
-    async captureSearchCalls() {
-        const searchCalls = [];
-        const orgName = getOrgIdentifier() || 'default';
-
-        // Create the event listener function
-        const responseHandler = async response => {
-            if (response.url().includes(`/api/${orgName}/_search`) &&
-                response.request().method() === 'POST') {
-                const requestData = await response.request().postDataJSON();
-                searchCalls.push({
-                    start_time: requestData.query.start_time,
-                    end_time: requestData.query.end_time,
-                    sql: requestData.query.sql
-                });
-            }
-        };
-        
-        // Attach the event listener
-        this.page.on('response', responseHandler);
-        
-        try {
-            await this.page.waitForTimeout(2000);
-            return searchCalls;
-        } finally {
-            // Always remove the event listener to prevent memory leaks
-            this.page.removeListener('response', responseHandler);
-        }
-    }
-
         async verifyStreamingModeResponse() {
         const orgName = getOrgIdentifier() || 'default';
         testLogger.debug("[DEBUG] Waiting for search response...");

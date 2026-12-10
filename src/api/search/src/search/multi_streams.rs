@@ -29,7 +29,6 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService,
     input::SearchInput,
     streaming::{
         collect::{self, FailOn},
@@ -212,121 +211,6 @@ pub async fn search_multi(
         stream_type,
         code.as_str(),
         "_search_multi",
-        "",
-        "",
-    );
-    res
-}
-
-#[utoipa::path(
-    post,
-    path = "/{org_id}/_search_partition_multi",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchPartitionMulti",
-    summary = "Search partition data across multiple streams",
-    description = "Executes search queries across partitioned data in multiple log streams",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(
-        content = inline(search::MultiSearchPartitionRequest),
-        description = "Search query",
-        content_type = "application/json",
-        example = json!({
-        "sql": "select * from k8s ",
-        "start_time": 1675182660872049i64,
-        "end_time": 1675185660872049i64
-    })
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (
-            status = 200,
-            description = "Success",
-            content_type = "application/json",
-            body = config::meta::search::SearchPartitionResponse,
-            example = json!({
-            "took": 155,
-            "file_num": 10,
-            "original_size": 10240,
-            "compressed_size": 1024,
-            "partitions": [
-                [1674213225158000i64, 1674213225158000i64],
-                [1674213225158000i64, 1674213225158000i64],
-            ]
-        }),
-        ),
-        (
-            status = 400,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        ),
-        (
-            status = 500,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        )
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn _search_partition_multi(
-    Path(org_id): Path<String>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-    Headers(user_email): Headers<UserEmail>,
-    Json(mut req): Json<search::MultiSearchPartitionRequest>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let http_span = context::http_span!(
-        "/api/{org_id}/_search_partition_multi",
-        org_id = org_id.clone()
-    );
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-    let stream_type = ctx.stream_type;
-
-    if let Err(e) = req.decode() {
-        return MetaHttpResponse::bad_request(e);
-    }
-
-    let query_fn = req.query_fn.as_deref();
-    for sql in &req.sql {
-        let resource = StreamPermissionResourceType::Search;
-        if let Err(refusal) =
-            context::authorize(&ctx, resource, sql, query_fn.as_slice(), None).await
-        {
-            return refusal.response;
-        }
-    }
-
-    let search_res =
-        SearchService::search_partition_multi(trace_id, org_id, user_id, stream_type, &req)
-            .instrument(http_span)
-            .await;
-
-    let res = match search_res {
-        Ok(res) => Json(res).into_response(),
-        Err(err) => {
-            log::error!("search error: {err:?}");
-            map_error_to_http_response(&err, Some(trace_id.clone()))
-        }
-    };
-
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        res.status().as_str(),
-        "_search_partition_multi",
         "",
         "",
     );
@@ -734,16 +618,12 @@ async fn prepare_multi(
 #[cfg(test)]
 mod tests {
 
-    use arrow_schema::{DataType, Field, Schema};
     use axum::{
         extract::{Path, Query},
         http::{HeaderMap, StatusCode},
     };
     use chrono::Utc;
-    use config::{
-        meta::search::{MultiSearchPartitionRequest, MultiStreamRequest},
-        utils::base64,
-    };
+    use config::{meta::search::MultiStreamRequest, utils::base64};
     use hashbrown::HashMap;
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
@@ -814,24 +694,6 @@ mod tests {
         assert!(!request.sql.is_empty());
         assert_eq!(request.size, 10);
         assert_eq!(request.from, 0);
-    }
-
-    #[test]
-    fn test_multi_search_partition_request_structure() {
-        let request = MultiSearchPartitionRequest {
-            sql: vec!["SELECT * FROM logs".to_string()],
-            start_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            end_time: Utc::now().timestamp_micros(),
-            encoding: config::meta::search::RequestEncoding::Empty,
-            regions: vec![],
-            clusters: vec![],
-            query_fn: None,
-            streaming_output: false,
-            histogram_interval: 0,
-        };
-
-        assert!(!request.sql.is_empty());
-        assert_eq!(request.sql[0], "SELECT * FROM logs");
     }
 
     #[test]
@@ -1340,121 +1202,6 @@ mod tests {
         );
     }
 
-    async fn partition_multi_partitions(
-        sql: String,
-        encoding: config::meta::search::RequestEncoding,
-        end_time: i64,
-    ) -> Vec<[i64; 2]> {
-        use axum::{
-            extract::{Path, Query},
-            http::{HeaderMap, StatusCode},
-        };
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let caller = "partition-multi@example.com";
-        join_default_org_as_admin(caller);
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: caller.to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![sql],
-                start_time: end_time - 3_600_000_000,
-                end_time,
-                encoding,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        serde_json::from_slice::<config::meta::search::SearchPartitionResponse>(&body)
-            .unwrap()
-            .partitions
-    }
-
-    // Enterprise denies a caller that is not an org member before it authorizes the stream.
-    fn join_default_org_as_admin(email: &str) {
-        common::infra::config::USERS.insert(
-            email.to_string(),
-            infra::table::users::UserRecord {
-                email: email.to_string(),
-                first_name: "F".to_string(),
-                last_name: "L".to_string(),
-                password: "hash".to_string(),
-                salt: "salt".to_string(),
-                is_root: false,
-                password_ext: None,
-                user_type: config::meta::user::UserType::Internal,
-                created_at: 0,
-                updated_at: 0,
-                must_reset_password: false,
-                password_reset_reason: None,
-                flagged_at: None,
-                password_updated_at: None,
-            },
-        );
-        common::infra::config::ORG_USERS.insert(
-            format!("default/{email}"),
-            infra::table::org_users::OrgUserRecord {
-                role: config::meta::user::UserRole::Admin,
-                token: "token".to_string(),
-                rum_token: None,
-                org_id: "default".to_string(),
-                email: email.to_string(),
-                created_at: 0,
-                allow_static_token: true,
-            },
-        );
-    }
-
-    #[tokio::test]
-    async fn test_search_partition_multi_decodes_base64_sql() {
-        use config::{meta::search::RequestEncoding, utils::base64};
-
-        let sql = "SELECT * FROM \"partition_multi_b64\"";
-        infra::file_list::create_table().await.unwrap();
-        infra::cluster::add_node_to_cache(config::meta::cluster::Node {
-            uuid: "partition-multi-querier".to_string(),
-            role: vec![config::meta::cluster::Role::Querier],
-            cpu_num: 1,
-            status: config::meta::cluster::NodeStatus::Online,
-            ..Default::default()
-        })
-        .await;
-        {
-            use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
-
-            let schema = Schema::new(vec![
-                Field::new(config::TIMESTAMP_COL_NAME, DataType::Int64, false),
-                Field::new("level", DataType::Utf8, true),
-            ]);
-            STREAM_SCHEMAS_LATEST.write().await.insert(
-                "default/logs/partition_multi_b64".to_string(),
-                SchemaCache::new(schema),
-            );
-        }
-        let end_time = Utc::now().timestamp_micros();
-        let plain =
-            partition_multi_partitions(sql.to_string(), RequestEncoding::Empty, end_time).await;
-        assert!(!plain.is_empty());
-        let encoded =
-            partition_multi_partitions(base64::encode_url(sql), RequestEncoding::Base64, end_time)
-                .await;
-        assert_eq!(encoded, plain);
-    }
-
     // The cloud build checks the org's trial period first, which can answer 403 before this guard.
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
@@ -1538,41 +1285,6 @@ mod tests {
         assert_unauthorized(resp).await;
     }
 
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_search_partition_multi_refuses_a_caller_outside_the_org() {
-        use axum::{
-            extract::{Path, Query},
-            http::HeaderMap,
-        };
-        use config::{meta::search::RequestEncoding, utils::base64};
-        use hashbrown::HashMap;
-        use openobserve_api_common::extractors::Headers;
-        use openobserve_core::auth::UserEmail;
-
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: "outsider@example.com".to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![base64::encode_url("SELECT * FROM \"victim\"")],
-                start_time: 0,
-                end_time: 1,
-                encoding: RequestEncoding::Base64,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_unauthorized(resp).await;
-    }
-
     async fn assert_protected(resp: axum::response::Response) {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         let code = resp
@@ -1640,31 +1352,5 @@ mod tests {
             .await;
             assert_protected(resp).await;
         }
-    }
-
-    #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
-    #[tokio::test]
-    async fn search_partition_multi_refuses_a_digest_query_with_403() {
-        let resp = super::_search_partition_multi(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: "user@example.com".to_string(),
-            }),
-            axum::Json(MultiSearchPartitionRequest {
-                sql: vec![DIGEST_SQL.to_string()],
-                start_time: 1,
-                end_time: 2,
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-            }),
-        )
-        .await;
-        assert_protected(resp).await;
     }
 }
