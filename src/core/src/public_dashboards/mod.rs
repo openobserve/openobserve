@@ -1214,6 +1214,7 @@ async fn run_panels(
             variable_keys,
             values_dependencies,
             panels: vec![],
+            values_outage: !values.outage.is_empty(),
         };
     };
     // Collected up front: an iterator adapter held across the awaits below isn't Send.
@@ -1251,6 +1252,7 @@ async fn run_panels(
         variable_keys,
         values_dependencies,
         panels: runs,
+        values_outage: !values.outage.is_empty(),
     }
 }
 

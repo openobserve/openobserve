@@ -21,6 +21,8 @@ use axum::{
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::metrics::authz as metrics;
 
+/// Response header naming an authorization-service outage; its value is `unavailable`.
+pub const AUTHZ_HEADER: &str = "x-o2-authz";
 /// Site of a single permission Check answered through [`require_permission`].
 pub const SITE_PERMISSION_CHECK: Site = "permission_check";
 /// Site of a ListObjects error answered through [`list_error_response`].
@@ -143,7 +145,7 @@ pub fn authz_unavailable_response(err: AuthzUnavailable) -> Response {
         [
             (header::RETRY_AFTER, HeaderValue::from_static("3")),
             (
-                HeaderName::from_static("x-o2-authz"),
+                HeaderName::from_static(AUTHZ_HEADER),
                 HeaderValue::from_static("unavailable"),
             ),
         ],

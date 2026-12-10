@@ -733,7 +733,17 @@ async fn composite_subject_guard(
     user_id: &str,
     method: &str,
 ) -> Result<(), Response> {
-    let answer = try_check_permissions(
+    let answer = composite_subject_check(definition, user_id, method).await;
+    require_permission(answer, "Unauthorized Access")
+}
+
+#[cfg(feature = "enterprise")]
+async fn composite_subject_check(
+    definition: &infra::table::entity::alert_composites::Model,
+    user_id: &str,
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         &definition.id,
         &definition.org,
         user_id,
@@ -744,8 +754,7 @@ async fn composite_subject_guard(
         true,
         false,
     )
-    .await;
-    require_permission(answer, "Unauthorized Access")
+    .await
 }
 
 fn composite_input(
@@ -3050,6 +3059,47 @@ async fn reference_conflict_response(
         .into_response()
 }
 
+async fn bulk_delete_conflict(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    parents: Vec<(String, String, String)>,
+) -> Result<serde_json::Value, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    let (references, hidden_reference_count) =
+        readable_parent_snapshot(org_id, user_id, parents).await?;
+    Ok(serde_json::json!({
+        "alert_id": id,
+        "code": "child_referenced",
+        "references": references,
+        "hidden_reference_count": hidden_reference_count,
+    }))
+}
+
+/// Checks every id, and a composite's own folder, before any delete: a deny (403) or an
+/// outage (503) must leave the whole batch untouched.
+#[cfg(feature = "enterprise")]
+async fn authorize_bulk_delete<R, RF, C, CF>(
+    ids: &[String],
+    query_folder: &str,
+    own_folder: R,
+    check: C,
+) -> Result<(), Response>
+where
+    R: Fn(String) -> RF,
+    RF: Future<Output = Option<String>>,
+    C: Fn(String, String) -> CF,
+    CF: Future<Output = Result<bool, AuthzUnavailable>>,
+{
+    for id in ids {
+        let mut folders = vec![query_folder.to_string()];
+        folders.extend(own_folder(id.clone()).await);
+        for folder in folders {
+            require_permission(check(id.clone(), folder).await, "Unauthorized Access")?;
+        }
+    }
+    Ok(())
+}
+
 /// DeleteAlertBulk
 #[utoipa::path(
     delete,
@@ -3081,6 +3131,7 @@ pub async fn delete_alert_bulk(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<BulkDeleteRequest>,
 ) -> Response {
+    use openobserve_core::alerts::composite::{CompositeServiceError, delete_composite};
     let _user_id = user_email.user_id;
     let _folder_id = common::utils::http::get_folder(&query);
 
@@ -3092,20 +3143,40 @@ pub async fn delete_alert_bulk(
     }
 
     #[cfg(feature = "enterprise")]
-    for id in &req.ids {
-        let answer = try_check_permissions(
-            id,
-            &org_id,
-            &_user_id,
-            "alerts",
-            "DELETE",
-            Some(&_folder_id),
-            false,
-            true,
-            false,
-        )
-        .await;
-        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+    {
+        let own_folder = |id: String| {
+            let org_id = org_id.clone();
+            async move {
+                let alert_id = Ksuid::from_str(&id).ok()?;
+                let client = get_orm_client_rw().await;
+                if alert::get_by_id(client, &org_id, alert_id).await.is_ok() {
+                    return None;
+                }
+                openobserve_core::alerts::composite::get_composite(&org_id, &id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|composite| composite.definition.folder_id)
+            }
+        };
+        let check = |id: String, folder: String| {
+            let (org_id, user_id) = (org_id.clone(), _user_id.clone());
+            async move {
+                try_check_permissions(
+                    &id,
+                    &org_id,
+                    &user_id,
+                    "alerts",
+                    "DELETE",
+                    Some(&folder),
+                    false,
+                    true,
+                    false,
+                )
+                .await
+            }
+        };
+        if let Err(res) = authorize_bulk_delete(&req.ids, &_folder_id, own_folder, check).await {
             return res;
         }
     }
@@ -3127,38 +3198,25 @@ pub async fn delete_alert_bulk(
     let mut conflicts = Vec::new();
 
     let client = get_orm_client_rw().await;
-    for id in req.ids {
+    let mut ids = req.ids.into_iter();
+    for id in ids.by_ref() {
         // already checked this is valid, so ok to unwrap
         let alert_id = Ksuid::from_str(&id).unwrap();
+        let mut parents = None;
+        let mut outage = None;
         let is_regular_alert = alert::get_by_id(client, &org_id, alert_id).await.is_ok();
-        let result = if is_regular_alert {
+        let mut result = if is_regular_alert {
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
-                Err(AlertError::AlertReferencedByComposites { parents }) => {
-                    let snapshot = readable_parent_snapshot(
-                        &org_id,
-                        &_user_id,
-                        parents
+                Err(AlertError::AlertReferencedByComposites {
+                    parents: referenced,
+                }) => {
+                    parents = Some(
+                        referenced
                             .into_iter()
                             .map(|parent| (parent.alert_id, parent.name, parent.folder_id))
-                            .collect(),
-                    )
-                    .await;
-                    let (references, hidden_reference_count) = match snapshot {
-                        Ok(snapshot) => snapshot,
-                        Err(err) => {
-                            return openobserve_core::authz::unavailable::unavailable_response(
-                                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                                err,
-                            );
-                        }
-                    };
-                    conflicts.push(serde_json::json!({
-                        "alert_id": id,
-                        "code": "child_referenced",
-                        "references": references,
-                        "hidden_reference_count": hidden_reference_count,
-                    }));
+                            .collect::<Vec<_>>(),
+                    );
                     Err("child_referenced".to_string())
                 }
                 Err(error) => Err(error.to_string()),
@@ -3169,46 +3227,34 @@ pub async fn delete_alert_bulk(
                 .ok()
                 .flatten()
         {
+            // Rechecked because a failed lookup in the up-front pass skips this folder check.
             #[cfg(feature = "enterprise")]
-            if let Err(res) =
-                composite_subject_guard(&_composite.definition, &_user_id, "DELETE").await
-            {
-                return res;
-            }
-            match openobserve_core::alerts::composite::delete_composite(&org_id, &id).await {
-                Ok(()) => Ok(()),
-                Err(
-                    openobserve_core::alerts::composite::CompositeServiceError::ChildReferenced(
-                        parents,
-                    ),
-                ) => {
-                    let snapshot = readable_parent_snapshot(
-                        &org_id,
-                        &_user_id,
-                        parents
-                            .into_iter()
-                            .map(|parent| (parent.id, parent.name, parent.folder_id))
-                            .collect(),
-                    )
-                    .await;
-                    let (references, hidden_reference_count) = match snapshot {
-                        Ok(snapshot) => snapshot,
-                        Err(err) => {
-                            return openobserve_core::authz::unavailable::unavailable_response(
-                                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                                err,
-                            );
-                        }
-                    };
-                    conflicts.push(serde_json::json!({
-                        "alert_id": id,
-                        "code": "child_referenced",
-                        "references": references,
-                        "hidden_reference_count": hidden_reference_count,
-                    }));
-                    Err("child_referenced".to_string())
+            let allowed =
+                composite_subject_check(&_composite.definition, &_user_id, "DELETE").await;
+            #[cfg(not(feature = "enterprise"))]
+            let allowed: Result<
+                bool,
+                openobserve_core::authz::unavailable::AuthzUnavailable,
+            > = Ok(true);
+            match allowed {
+                Err(unavailable) => {
+                    outage = Some(unavailable);
+                    Err(unavailable.to_string())
                 }
-                Err(error) => Err(error.to_string()),
+                Ok(false) => Err("Unauthorized Access".to_string()),
+                Ok(true) => match delete_composite(&org_id, &id).await {
+                    Ok(()) => Ok(()),
+                    Err(CompositeServiceError::ChildReferenced(referenced)) => {
+                        parents = Some(
+                            referenced
+                                .into_iter()
+                                .map(|parent| (parent.id, parent.name, parent.folder_id))
+                                .collect::<Vec<_>>(),
+                        );
+                        Err("child_referenced".to_string())
+                    }
+                    Err(error) => Err(error.to_string()),
+                },
             }
         } else {
             // Not a regular alert — fall back to anomaly config delete (enterprise only).
@@ -3221,6 +3267,15 @@ pub async fn delete_alert_bulk(
                 .await
                 .map_err(|e: anyhow::Error| e.to_string())
         };
+        if let Some(parents) = parents {
+            match bulk_delete_conflict(&org_id, &_user_id, &id, parents).await {
+                Ok(conflict) => conflicts.push(conflict),
+                Err(unavailable) => {
+                    outage = Some(unavailable);
+                    result = Err(unavailable.to_string());
+                }
+            }
+        }
         match result {
             Ok(_) => successful.push(id),
             Err(e) => {
@@ -3229,7 +3284,16 @@ pub async fn delete_alert_bulk(
                 err = Some(e);
             }
         }
+        // Stop on an outage but still report the ids already deleted.
+        if let Some(unavailable) = outage {
+            openobserve_core::authz::unavailable::unavailable(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                unavailable,
+            );
+            break;
+        }
     }
+    unsuccessful.extend(ids);
 
     MetaHttpResponse::json(serde_json::json!({
         "successful": successful,
@@ -5916,6 +5980,75 @@ mod tests {
                 StatusCode::BAD_REQUEST,
                 "{ids:?} must be refused with a 400"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod bulk_delete_authorization {
+        use std::sync::Mutex;
+
+        use axum::http::StatusCode;
+        use openobserve_core::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        use super::super::authorize_bulk_delete;
+
+        type Asked = Vec<(String, String)>;
+
+        // id1 is a regular alert; id2 is a composite stored outside the query-string folder.
+        async fn authorize(
+            own_folder_answer: Result<bool, AuthzUnavailable>,
+        ) -> (StatusCode, Asked) {
+            let ids = vec!["id1".to_string(), "id2".to_string()];
+            let asked = Mutex::new(Vec::new());
+            let own_folder = |id: String| async move { (id == "id2").then(|| "own".to_string()) };
+            let check = |id: String, folder: String| {
+                asked.lock().unwrap().push((id, folder.clone()));
+                async move {
+                    if folder == "own" {
+                        own_folder_answer
+                    } else {
+                        Ok(true)
+                    }
+                }
+            };
+            let status = match authorize_bulk_delete(&ids, "query", own_folder, check).await {
+                Ok(()) => StatusCode::OK,
+                Err(resp) => resp.status(),
+            };
+            (status, asked.into_inner().unwrap())
+        }
+
+        fn pair(id: &str, folder: &str) -> (String, String) {
+            (id.to_string(), folder.to_string())
+        }
+
+        #[tokio::test]
+        async fn a_composite_is_checked_on_its_own_folder_before_any_delete() {
+            let (status, asked) = authorize(Ok(true)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                asked,
+                vec![
+                    pair("id1", "query"),
+                    pair("id2", "query"),
+                    pair("id2", "own")
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_deny_on_a_later_ids_own_folder_refuses_the_whole_batch_with_403() {
+            let (status, asked) = authorize(Ok(false)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(asked.last(), Some(&pair("id2", "own")));
+        }
+
+        #[tokio::test]
+        async fn an_outage_on_a_later_ids_own_folder_refuses_the_whole_batch_with_503() {
+            let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+            let (status, asked) = authorize(Err(outage)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(asked.last(), Some(&pair("id2", "own")));
         }
     }
 

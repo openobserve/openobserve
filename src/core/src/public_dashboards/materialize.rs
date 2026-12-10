@@ -187,6 +187,8 @@ pub struct Run {
     /// Every values query a variable value came from, with its streams.
     pub values_dependencies: Vec<ValuesDependency>,
     pub panels: Vec<PanelRun>,
+    /// A variable's values check hit an authorizer outage, whether or not a panel uses it.
+    pub values_outage: bool,
 }
 
 /// The build outcomes of design 5.7.
@@ -245,8 +247,9 @@ pub enum Served {
     Building(NotReadyResponse),
     /// 503 with Retry-After until `next_retry_at`.
     Cooldown(NotReadyResponse),
-    /// 503: no permit for a cold build, or the authorization check failed closed.
-    Unavailable { retry_after: u64 },
+    /// 503: no permit for a cold build, or the deadline check failed closed.
+    /// `authz` marks an authorization-service outage, which the response labels.
+    Unavailable { retry_after: u64, authz: bool },
     /// 304: the reader already holds this rev; `retry_hint` as for a 200.
     NotModified {
         rev: String,
@@ -295,7 +298,17 @@ pub async fn read(
             authz_check::Checked::Missing | authz_check::Checked::Once(_) => header = None,
             authz_check::Checked::Unavailable => {
                 count_read(&link.org_id, "error");
-                return Served::Unavailable { retry_after: 60 };
+                return Served::Unavailable {
+                    retry_after: 60,
+                    authz: false,
+                };
+            }
+            authz_check::Checked::AuthzUnavailable => {
+                count_read(&link.org_id, "error");
+                return Served::Unavailable {
+                    retry_after: 60,
+                    authz: true,
+                };
             }
             authz_check::Checked::NotServable => return Served::Gone,
         }
@@ -408,7 +421,7 @@ pub fn assemble(
         .iter()
         .any(|p| matches!(p.class, Class::Fresh | Class::Partial | Class::Truncated));
     let transient = run.panels.iter().any(|p| p.class.failed());
-    let outage = run.panels.iter().any(|p| p.class == Class::Unavailable);
+    let outage = run.values_outage || run.panels.iter().any(|p| p.class == Class::Unavailable);
     if outage || (transient && !ran) {
         return whole_failure(
             &live, window, &run, prior, retainable, now, eff_secs, jitter,
@@ -830,6 +843,10 @@ fn whole_failure(
     }
     let failed = run.panels.iter().filter(|p| p.class.failed());
     header.incomplete_count = u16::try_from(failed.count()).unwrap_or(u16::MAX);
+    // A values outage fails no panel, yet the build must still be retried after the backoff.
+    if run.values_outage {
+        header.incomplete_count = header.incomplete_count.max(1);
+    }
     fail(&mut header, live, now, eff_secs, jitter, first_error(run));
     header.published_by = live.published_by.clone();
     Assembled {
@@ -1155,6 +1172,7 @@ async fn serve_cold(
             count_read(&link.org_id, "error");
             return Served::Unavailable {
                 retry_after: MIN_RETRY_SECS * 2,
+                authz: false,
             };
         }
     };
@@ -1187,6 +1205,7 @@ async fn serve_cold(
             count_read(&link.org_id, "error");
             Served::Unavailable {
                 retry_after: MIN_RETRY_SECS * 2,
+                authz: false,
             }
         }
     }
@@ -1208,6 +1227,7 @@ fn once(
     else {
         return Served::Unavailable {
             retry_after: MIN_RETRY_SECS * 2,
+            authz: false,
         };
     };
     let eff = effective_secs(req.link, &req.range);
@@ -1525,6 +1545,7 @@ pub(super) mod tests {
                     variable: "svc".into(),
                     sources: vec![(StreamType::Logs, "vals".into())],
                 }],
+                values_outage: false,
             }
         }
 
@@ -1552,7 +1573,10 @@ pub(super) mod tests {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             if self.authz_down.load(Ordering::SeqCst) {
-                anyhow::bail!("the authorizer is down");
+                return Err(crate::authz::unavailable::AuthzUnavailable::from(
+                    crate::authz::unavailable::UnavailableReason::Timeout,
+                )
+                .into());
             }
             let denied = self.refused_to(user);
             let mut streams = panel.sources.iter().chain(
@@ -1990,13 +2014,19 @@ pub(super) mod tests {
         let before = header(&link, &rel(3600)).await;
         engine.authz_down.store(true, Ordering::SeqCst);
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
-        assert!(matches!(served, Served::Unavailable { .. }), "{served:?}");
+        assert!(
+            matches!(served, Served::Unavailable { authz: true, .. }),
+            "{served:?}"
+        );
         // An outage records nothing: the header is not rewritten and no panel is withheld.
         assert_eq!(header(&link, &rel(3600)).await, before);
         engine.authz_down.store(false, Ordering::SeqCst);
         *engine.member.lock().unwrap() = None;
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
-        assert!(matches!(served, Served::Unavailable { .. }), "{served:?}");
+        assert!(
+            matches!(served, Served::Unavailable { authz: false, .. }),
+            "{served:?}"
+        );
         // A departed publisher pauses the link and its file goes.
         *engine.member.lock().unwrap() = Some(false);
         let served = read_at(engine, flights, &link, &dash, rel(3600), now + 16 * MIN).await;
@@ -2943,6 +2973,38 @@ pub(super) mod tests {
         };
         assert_eq!(kind(Class::Unavailable), BuildKind::Failed);
         assert_eq!(kind(Class::Transient), BuildKind::Partial);
+    }
+
+    #[test]
+    fn an_outage_on_a_variable_no_panel_uses_fails_the_whole_build() {
+        let manifest = ManifestPanel {
+            intent: "i".into(),
+            ..Default::default()
+        };
+        let fresh = PanelRun::not_available(
+            "p1",
+            Class::Fresh,
+            NotAvailableReason::BuildError,
+            manifest,
+            None,
+        );
+        let run = Run {
+            panels: vec![fresh],
+            values_outage: true,
+            ..Default::default()
+        };
+        let live = Live {
+            dashboard_updated_at: 1,
+            link_rev: 1,
+            settings_rev: 0,
+            published_by: String::new(),
+        };
+        let a = assemble(live, (0, 1), run, None, &BTreeSet::new(), 5, 0, 300, 0.0);
+        assert_eq!(a.kind, BuildKind::Failed);
+        assert!(a.body.is_none());
+        assert_eq!(a.header.built_at, None);
+        assert_eq!((a.header.incomplete_count, a.header.fail_streak), (1, 1));
+        assert!(a.header.next_retry_at.is_some());
     }
 
     #[tokio::test]
