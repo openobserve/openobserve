@@ -63,6 +63,28 @@ describe("warmLocaleSections", () => {
     expect(loadedLocaleSections.has("dbm")).toBe(true);
   });
 
+  it("keeps at most two section fetches in flight", async () => {
+    const loaders = (await import("virtual:locale-section-loaders")).default;
+    let inFlight = 0;
+    let peak = 0;
+    for (const name of Object.keys(loaders))
+      vi.spyOn(loaders, name).mockImplementation(async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        inFlight -= 1;
+      });
+    let idle: (() => void) | undefined;
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+      idle = cb;
+      return 1;
+    });
+    warmLocaleSections();
+    idle!();
+    await vi.waitFor(() => expect(loaders[Object.keys(loaders).at(-1)!]).toHaveBeenCalled());
+    expect(peak).toBe(2);
+  });
+
   it("skips the fetch under Save-Data", () => {
     const idle = vi.fn();
     vi.stubGlobal("requestIdleCallback", idle);
