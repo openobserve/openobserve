@@ -304,17 +304,25 @@ pub fn sample_bytes_held() -> usize {
     quota.saturating_sub(semaphore.available_permits())
 }
 
-/// Waits for room in the node's sample memory; a window larger than the quota waits for all of it.
+/// Waits for room in the node's sample memory.
 async fn reserve_sample_memory(bytes: u64) -> Result<OwnedSemaphorePermit, anyhow::Error> {
     let (semaphore, quota) = &*SAMPLE_MEMORY;
-    if *quota == 0 {
+    let permits = sample_permits(bytes, *quota)?;
+    Ok(semaphore.clone().acquire_many_owned(permits).await?)
+}
+
+/// A window larger than the whole quota is refused: holding every permit would not bound it.
+fn sample_permits(bytes: u64, quota: usize) -> Result<u32, anyhow::Error> {
+    if quota == 0 {
         anyhow::bail!(
-            "sampling is off on this node: ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE is 0"
+            "sampling is off on this node: O2_TELEMETRY_ADVISOR_ENABLED is off or ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE is 0"
         );
     }
     let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-    let permits = u32::try_from(bytes.clamp(1, *quota)).unwrap_or(u32::MAX);
-    Ok(semaphore.clone().acquire_many_owned(permits).await?)
+    if bytes > quota {
+        anyhow::bail!("a window of {bytes} bytes exceeds this node's sample memory of {quota}");
+    }
+    Ok(u32::try_from(bytes.max(1)).unwrap_or(u32::MAX))
 }
 
 fn stored(file: &StoredFile) -> sample_io::StoredFile {
@@ -375,5 +383,18 @@ fn saved_query(query: SavedObjectQuery) -> SavedQuery {
             stream,
             fields,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_larger_than_the_sample_memory_is_refused_not_overrun() {
+        assert_eq!(sample_permits(0, 100).unwrap(), 1);
+        assert_eq!(sample_permits(100, 100).unwrap(), 100);
+        assert!(sample_permits(101, 100).is_err());
+        assert!(sample_permits(1, 0).is_err());
     }
 }

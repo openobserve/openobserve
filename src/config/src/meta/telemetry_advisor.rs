@@ -212,6 +212,7 @@ pub struct StreamSample {
 pub struct SampleDraw {
     pub draw_started_at: i64,
     /// `type/name` of each stream not reached yet, one per line; empty once the draw is done.
+    #[serde(default)]
     pub draw_pending: String,
     /// Streams sampled without an error from files in the window.
     pub draw_sampled: u64,

@@ -1048,7 +1048,16 @@ fn dashboard_query(query: &Value, promql: bool) -> Option<Query<'_>> {
         return None;
     }
     if query["customQuery"].as_bool() != Some(true) {
-        return Some(stream_query(&query["fields"]));
+        let mut built = stream_query(&query["fields"]);
+        // A join's fields belong to two streams, and the builder does not say which is which.
+        if query["joins"]
+            .as_array()
+            .is_some_and(|joins| !joins.is_empty())
+            && let Query::Stream { fields, .. } = &mut built
+        {
+            *fields = None;
+        }
+        return Some(built);
     }
     let text = query["query"].as_str().unwrap_or_default().trim();
     if text.is_empty() {
@@ -2007,6 +2016,16 @@ mod tests {
         let raw = json!({"x": [{"column": "a", "rawQuery": "upper(msg)"}]});
         assert_eq!(builder_fields(&raw), None);
         assert_eq!(builder_fields(&Value::Null), Some(Vec::new()));
+        let joined =
+            json!({"fields": {"stream": "a", "x": [{"column": "k"}]}, "joins": [{"stream": "b"}]});
+        assert!(matches!(
+            dashboard_query(&joined, false),
+            Some(Query::Stream {
+                stream: "a",
+                fields: None,
+                ..
+            })
+        ));
     }
 
     #[test]

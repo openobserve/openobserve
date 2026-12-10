@@ -63,10 +63,30 @@ const ANALYSE_GAP_HOURS: i64 = 1;
 const SAMPLE_DAYS: i64 = 7;
 
 /// Streams this node is analysing now, so a second click does not start a second pass.
-static ANALYSING: LazyLock<Mutex<HashSet<(String, StreamType, String)>>> =
-    LazyLock::new(Mutex::default);
+static ANALYSING: LazyLock<Mutex<HashSet<AnalyseKey>>> = LazyLock::new(Mutex::default);
 
 type FieldRef = (String, RefRole, i64, u64);
+type AnalyseKey = (String, StreamType, String);
+
+/// One stream's place in `ANALYSING`; the drop frees it even when the analyse task panics.
+struct Analysing(AnalyseKey);
+
+impl Analysing {
+    fn start(key: AnalyseKey) -> Option<Self> {
+        let started = ANALYSING
+            .lock()
+            .map(|mut running| running.insert(key.clone()));
+        started.unwrap_or(false).then_some(Self(key))
+    }
+}
+
+impl Drop for Analysing {
+    fn drop(&mut self) {
+        if let Ok(mut running) = ANALYSING.lock() {
+            running.remove(&self.0);
+        }
+    }
+}
 
 pub async fn summary(org: &str, user: &str) -> Result<SummaryView, ReadError> {
     let config = advisor_configs::get(get_orm_client_ro().await, org).await?;
@@ -292,15 +312,11 @@ pub async fn analyse(
             "this stream was sampled less than an hour ago (at {at}); analyse again an hour after that"
         )));
     }
-    let key = (org.to_string(), stream_type, stream.to_string());
-    let started = ANALYSING
-        .lock()
-        .map(|mut running| running.insert(key.clone()));
-    if !started.unwrap_or(false) {
+    let Some(running) = Analysing::start((org.to_string(), stream_type, stream.to_string())) else {
         return Err(ReadError::Conflict(
             "this stream is being analysed now".to_string(),
         ));
-    }
+    };
     let context = RunContext {
         run_id: format!("analyse-{}", config::ider::uuid()),
         region: config::get_cluster_name(),
@@ -308,7 +324,7 @@ pub async fn analyse(
         history: None,
     };
     tokio::spawn(async move {
-        let (org, stream_type, stream) = &key;
+        let (org, stream_type, stream) = &running.0;
         let stream_key = (*stream_type, stream.clone());
         match analyse_stream(org, &context, stream_key, &port).await {
             Ok(result) if result.sample.files_sampled == 0 => log::info!(
@@ -318,9 +334,6 @@ pub async fn analyse(
             Err(e) => log::error!(
                 "[telemetry_advisor] org={org} analyse of {stream_type}/{stream} failed: {e}"
             ),
-        }
-        if let Ok(mut running) = ANALYSING.lock() {
-            running.remove(&key);
         }
     });
     Ok(AnalyseView {
@@ -620,4 +633,22 @@ fn stream_filter(stream_type: StreamType, stream: &str) -> String {
 
 fn quote(value: &str) -> String {
     value.replace('\'', "''")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_panicked_analyse_frees_its_stream() {
+        let key = || ("acme".to_string(), StreamType::Logs, "app".to_string());
+        let running = Analysing::start(key()).unwrap();
+        assert!(Analysing::start(key()).is_none());
+        let task = tokio::spawn(async move {
+            let _running = running;
+            panic!("corrupt parquet");
+        });
+        assert!(task.await.is_err());
+        assert!(Analysing::start(key()).is_some());
+    }
 }
