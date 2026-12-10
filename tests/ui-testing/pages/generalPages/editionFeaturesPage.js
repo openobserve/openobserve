@@ -69,6 +69,7 @@ export class EditionFeaturesPage {
     );
     this.sectionRail = page.locator('[data-test="section-rail"]');
     this.hideFeaturesSwitch = this.dialog.locator('[data-test="enterprise-upgrade-hide-features"]');
+    this.hideFeaturesSwitchControl = this.dialog.locator('[data-test="enterprise-upgrade-hide-features-btn"]');
     this.settingsShowSwitch = page.locator('[data-test="settings-show-enterprise-features"]');
     this.aboutShowButton = page.locator('[data-test="about-show-enterprise-features"]');
     // Lock markers end in -lock or contain -locked; the locked page's own test ids are excluded.
@@ -438,6 +439,24 @@ export class EditionFeaturesPage {
     await this.openDialog();
     await this.hideFeaturesSwitch.click();
     await expect(this.dialog).toBeHidden({ timeout: 10000 });
+  }
+
+  /** Reopens the dialog and asserts the opt-out switch shows `on`; leaves the dialog open. */
+  async openDialogExpectHideSwitch(on) {
+    await this.openDialog();
+    await expect(this.hideFeaturesSwitchControl).toBeVisible({ timeout: 10000 });
+    if (on) {
+      await expect(this.hideFeaturesSwitchControl).toBeChecked();
+    } else {
+      await expect(this.hideFeaturesSwitchControl).not.toBeChecked();
+    }
+  }
+
+  /** Turns the opt-out off from the already open dialog, which stays open. */
+  async showFromDialog() {
+    await this.hideFeaturesSwitch.click();
+    await expect(this.hideFeaturesSwitchControl).not.toBeChecked();
+    await expect(this.dialog).toBeVisible();
   }
 
   /** A locked nav row and a locked rail item are the sampled lock markers; `visible` false expects both gone. */

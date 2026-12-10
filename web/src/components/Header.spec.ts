@@ -542,21 +542,23 @@ describe("Header Component", () => {
       header.unmount();
     });
 
-    it("drops the upgrade button on OSS when hiding is on", async () => {
+    it("keeps the upgrade button on OSS when hiding is on", async () => {
       useHideEnterpriseFeatures().setHidden(true);
       const header = await upgradeBtnFor({});
-      expect(header.find(UPGRADE_BTN).exists()).toBe(false);
+      expect(header.find(UPGRADE_BTN).exists()).toBe(true);
       header.unmount();
     });
 
     it.each([
       ["Enterprise", { isEnterprise: "true", isCloud: "false" }],
       ["Cloud", { isEnterprise: "true", isCloud: "true" }],
-    ])("keeps the edition badge on %s when the flag is on", async (_name, configOverrides) => {
-      useHideEnterpriseFeatures().setHidden(true);
-      const header = await upgradeBtnFor(configOverrides);
-      expect(header.find(UPGRADE_BTN).exists()).toBe(true);
-      header.unmount();
+    ])("keeps the edition badge on %s with the flag off or on", async (_name, configOverrides) => {
+      for (const hidden of [false, true]) {
+        useHideEnterpriseFeatures().setHidden(hidden);
+        const header = await upgradeBtnFor(configOverrides);
+        expect(header.find(UPGRADE_BTN).exists()).toBe(true);
+        header.unmount();
+      }
     });
   });
 

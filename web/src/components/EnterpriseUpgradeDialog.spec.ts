@@ -838,6 +838,7 @@ describe("EnterpriseUpgradeDialog", () => {
 
   describe("Hide Enterprise features switch", () => {
     const SWITCH = '[data-test="enterprise-upgrade-hide-features"]';
+    const SWITCH_CONTROL = '[data-test="enterprise-upgrade-hide-features-btn"]';
 
     it("is offered on an Open Source build, off by default", () => {
       const wrapper = createWrapper();
@@ -877,13 +878,52 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
     });
 
-    it("is not offered again once the features are already hidden", () => {
+    it("is still offered once the features are hidden, and shows the switch on", () => {
       useHideEnterpriseFeatures().setHidden(true);
       const wrapper = createWrapper();
-      expect(wrapper.find(SWITCH).exists()).toBe(false);
-      expect(wrapper.find('[data-test="enterprise-upgrade-hide-features-row"]').exists()).toBe(
-        false,
+      expect(wrapper.find(SWITCH).exists()).toBe(true);
+      expect(wrapper.find(SWITCH_CONTROL).attributes("aria-checked")).toBe("true");
+    });
+
+    it("shows the switch off while the features are shown", () => {
+      const wrapper = createWrapper();
+      expect(wrapper.find(SWITCH_CONTROL).attributes("aria-checked")).toBe("false");
+    });
+
+    it("shows the features again and keeps the dialog open when turned off", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
+      expect(localStorage.getItem("o2_hide_enterprise_features")).not.toBe("true");
+      expect((wrapper.vm as any).showDialog).toBe(true);
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      expect(wrapper.find(SWITCH_CONTROL).attributes("aria-checked")).toBe("false");
+    });
+
+    it("tells the user the features are shown again when turned off, with no Undo", async () => {
+      useHideEnterpriseFeatures().setHidden(true);
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      expect(mockNotify).toHaveBeenCalledTimes(1);
+      expect(mockNotify.mock.calls[0][0]).toMatchObject({
+        variant: "info",
+        message: enUS.toastMessages.enterpriseFeatures.nowShown,
+      });
+      expect(mockNotify.mock.calls[0][0].action).toBeUndefined();
+    });
+
+    it("fires one toast per toggle when turned on then off", async () => {
+      const wrapper = createWrapper();
+      await wrapper.find(SWITCH).trigger("click");
+      await wrapper.setProps({ modelValue: false });
+      await wrapper.setProps({ modelValue: true });
+      await wrapper.find(SWITCH).trigger("click");
+      expect(mockNotify).toHaveBeenCalledTimes(2);
+      expect(mockNotify.mock.calls[1][0].message).toBe(
+        enUS.toastMessages.enterpriseFeatures.nowShown,
       );
+      expect(useHideEnterpriseFeatures().hidden.value).toBe(false);
     });
 
     it.each([

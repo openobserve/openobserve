@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="enterprise-upgrade-hide-features-row"
       >
         <OSwitch
-          :model-value="false"
+          :model-value="hidden"
           :label="t('enterpriseFeature.hideOnDevice')"
           aria-describedby="enterprise-upgrade-hide-features-help"
           data-test="enterprise-upgrade-hide-features"
@@ -272,23 +272,30 @@ export default defineComponent({
     };
 
     const { hidden, setHidden } = useHideEnterpriseFeatures();
-    // Only an unlicensed OSS build that has not opted out yet has upsells to hide.
+    // Only an unlicensed OSS build has upsells to hide.
     const canHideFeatures = computed(
-      () => config.isEnterprise !== "true" && config.isCloud !== "true" && !hidden.value,
+      () => config.isEnterprise !== "true" && config.isCloud !== "true",
     );
     const onHideFeatures = (value: unknown) => {
-      if (value !== true) return;
-      setHidden(true);
+      if (value === true) {
+        setHidden(true);
+        toast({
+          message: t("toastMessages.enterpriseFeatures.hiddenToast"),
+          variant: "info",
+          action: {
+            label: t("toastMessages.enterpriseFeatures.undoHide"),
+            handler: () => setHidden(false),
+          },
+        });
+        showDialog.value = false;
+        onDialogHide();
+        return;
+      }
+      setHidden(false);
       toast({
-        message: t("toastMessages.enterpriseFeatures.hiddenToast"),
+        message: t("toastMessages.enterpriseFeatures.nowShown"),
         variant: "info",
-        action: {
-          label: t("toastMessages.enterpriseFeatures.undoHide"),
-          handler: () => setHidden(false),
-        },
       });
-      showDialog.value = false;
-      onDialogHide();
     };
 
     const {
@@ -363,6 +370,7 @@ export default defineComponent({
       enterpriseFeatures,
       onDialogHide,
       canHideFeatures,
+      hidden,
       onHideFeatures,
       openDownloadPage,
       openDocsLink,

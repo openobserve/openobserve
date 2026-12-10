@@ -233,7 +233,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Enterprise/Cloud: ghost-muted badge (informational, opens about dialog) -->
         <!-- Open Source: primary CTA to drive upgrades -->
         <OButton
-          v-if="!upgradeButtonHidden"
           :variant="
             config.isEnterprise === 'true' || config.isCloud === 'true'
               ? 'outline-primary'
@@ -536,7 +535,7 @@ import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { checkFeatureAccess, isHidingEnterpriseFeatures } from "@/utils/enterpriseFeatures";
+import { checkFeatureAccess } from "@/utils/enterpriseFeatures";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
@@ -803,14 +802,6 @@ export default defineComponent({
       });
     };
 
-    const upgradeButtonHidden = computed(() =>
-      isHidingEnterpriseFeatures({
-        isEnterprise: props.config.isEnterprise === "true",
-        isCloud: props.config.isCloud === "true",
-        rbac: true,
-      }),
-    );
-
     // Computed property for enterprise button text based on deployment type
     const enterpriseButtonText = computed(() => {
       const isEnterprise = props.config.isEnterprise === "true";
@@ -908,7 +899,6 @@ export default defineComponent({
       featureName,
       getImageURL,
       enterpriseButtonText,
-      upgradeButtonHidden,
       ingestionQuotaPercentage,
       ingestionQuotaColor,
       showEnterpriseDialog,

@@ -7512,7 +7512,7 @@
       "scheduledSearch": "Scheduled search"
     },
     "hideOnDevice": "Hide Enterprise features in this browser",
-    "hideOnDeviceHelp": "Removes locks and upgrade prompts from this browser. To undo, use Show Enterprise features in General Settings or on the About page.",
+    "hideOnDeviceHelp": "Removes locks and upgrade prompts from this browser. Turn this off to show them again, or use Show Enterprise features in General Settings or on the About page.",
     "showFeatures": "Show Enterprise features",
     "showFeaturesHelp": "Locked Enterprise features and upgrade prompts appear in this browser.",
     "showFeaturesAgainHelp": "Show locked Enterprise features and upgrade prompts in this browser again."
