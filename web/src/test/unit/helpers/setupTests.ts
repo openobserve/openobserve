@@ -32,6 +32,8 @@ import enSecurityMessages from "@/locales/languages/security/en-US.json";
 i18n.global.mergeLocaleMessage("en-us", enSecurityMessages);
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
 await loadLazyLocaleBlocks();
+// The app's entry holds only the first screen's en-US keys and the rest load with their modules; specs get all of them.
+i18n.global.mergeLocaleMessage("en-us", enMessages);
 
 // Mirrors main.ts: components call `useQuery`/`useMutation` with no explicit
 // client, so the plugin has to provide one. It is the app's own client — the
