@@ -16,13 +16,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import type { ToastProps, ToastEmits } from "./OToast.types";
-import { computed, ref, onUnmounted } from "vue";
+import { computed, defineAsyncComponent, ref, onUnmounted } from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import { pauseTimer, resumeTimer, isPageVisible } from "./useToast";
 import { ToastRoot, ToastTitle, ToastDescription, ToastClose } from "reka-ui";
 import { useI18nTyped } from "@/types/i18n";
+
+// Async, so the app entry does not carry the badge registry for a count chip that only some toasts show.
+const OTag = defineAsyncComponent(() => import("@/lib/core/Badge/OTag.vue"));
 
 const { t } = useI18nTyped();
 
