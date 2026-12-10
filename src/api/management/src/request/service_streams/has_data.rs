@@ -35,6 +35,7 @@ use config::{
     },
 };
 use futures::StreamExt;
+use openobserve_core::authz::unavailable::{AuthzUnavailable, search_unavailable};
 
 use super::CorrelationRequest;
 
@@ -87,12 +88,15 @@ pub(crate) trait Probe: Sync {
     ) -> Option<HashSet<usize>>;
     /// Stops a search the budget gave up on; a dropped future leaves its spawned task running.
     fn cancel(&self, trace_id: &str);
+    /// The permission-service outage a check hit; it fails the whole request, never one stream.
+    fn outage(&self) -> Option<AuthzUnavailable>;
 }
 
 /// Reads schemas and runs searches as the caller.
 pub(crate) struct LiveProbe<'a> {
     pub org_id: &'a str,
     pub user_id: &'a str,
+    outage: Mutex<Option<AuthzUnavailable>>,
 }
 
 #[async_trait::async_trait]
@@ -150,9 +154,30 @@ impl Probe for LiveProbe<'_> {
             search_service::abort_trace_family(&org_id, &trace_id).await;
         });
     }
+
+    fn outage(&self) -> Option<AuthzUnavailable> {
+        self.outage.lock().ok().and_then(|outage| *outage)
+    }
 }
 
-impl LiveProbe<'_> {
+impl<'a> LiveProbe<'a> {
+    pub(crate) fn new(org_id: &'a str, user_id: &'a str) -> Self {
+        Self {
+            org_id,
+            user_id,
+            outage: Mutex::new(None),
+        }
+    }
+
+    /// Keeps a search error that is a permission-service outage, so the request answers 503.
+    fn note_outage(&self, err: &infra::errors::Error) {
+        if let Some(outage) = search_unavailable(err)
+            && let Ok(mut slot) = self.outage.lock()
+        {
+            *slot = Some(outage);
+        }
+    }
+
     /// The rows `sql` returns over `streams` in the window and whether the answer is partial.
     async fn hits(
         &self,
@@ -174,6 +199,7 @@ impl LiveProbe<'_> {
             Some(self.user_id),
         )
         .await
+        .inspect_err(|e| self.note_outage(e))
         .ok()?;
         let req = SearchRequest {
             query: SearchQuery {
@@ -200,13 +226,14 @@ impl LiveProbe<'_> {
             &req,
         )
         .await
+        .inspect_err(|e| self.note_outage(e))
         .ok()?;
         Some((res.hits, res.is_partial))
     }
 }
 
 /// Drops the streams and places the caller cannot read, then answers `has_data` on what is left,
-/// so an unreadable stream is never queried.
+/// so an unreadable stream is never queried; a permission-service outage fails the whole check.
 pub(crate) async fn filter_then_annotate<F, Fut, E>(
     req: &CorrelationRequest,
     response: &mut CorrelationResponse,
@@ -219,6 +246,7 @@ pub(crate) async fn filter_then_annotate<F, Fut, E>(
 where
     F: FnOnce(RelatedStreams) -> Fut,
     Fut: Future<Output = Result<RelatedStreams, E>>,
+    E: From<AuthzUnavailable>,
 {
     let mut all = std::mem::replace(
         &mut response.related_streams,
@@ -261,7 +289,7 @@ where
         budget,
     )
     .await;
-    Ok(())
+    probe.outage().map_or(Ok(()), |outage| Err(outage.into()))
 }
 
 /// Keeps the first `cap` `check_streams`, the most one registry row lists of a type; the rest
@@ -536,6 +564,7 @@ mod tests {
         slow: HashSet<String>,
         queried: Mutex<Vec<String>>,
         cancelled: Mutex<Vec<String>>,
+        outage: Option<AuthzUnavailable>,
     }
 
     impl FakeProbe {
@@ -601,6 +630,10 @@ mod tests {
         fn cancel(&self, trace_id: &str) {
             self.cancelled.lock().unwrap().push(trace_id.to_string());
         }
+
+        fn outage(&self) -> Option<AuthzUnavailable> {
+            self.outage
+        }
     }
 
     fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -642,7 +675,7 @@ mod tests {
         .unwrap()
     }
 
-    async fn keep_all(streams: RelatedStreams) -> Result<RelatedStreams, ()> {
+    async fn keep_all(streams: RelatedStreams) -> Result<RelatedStreams, AuthzUnavailable> {
         Ok(streams)
     }
 
@@ -939,7 +972,7 @@ mod tests {
             assert!(probe_ref.queried().is_empty(), "the read filter runs first");
             streams.metrics.retain(|s| s.stream_name != "secret");
             streams.logs.retain(|s| s.stream_name != "secret_logs");
-            Ok::<_, ()>(streams)
+            Ok::<_, AuthzUnavailable>(streams)
         };
         filter_then_annotate(&request(true), &mut r, &places, readable, &probe, 0, BUDGET)
             .await
@@ -961,6 +994,46 @@ mod tests {
         assert!(
             r.ambiguous_locations.is_empty(),
             "one place is not a choice"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_authz_outage_answers_503_for_the_whole_request() {
+        use openobserve_core::authz::unavailable::{UnavailableReason, authz_unavailable_response};
+
+        let mut probe = FakeProbe::default().with("cpu", &["service"], None);
+        probe.outage = Some(UnavailableReason::Timeout.into());
+        let mut r = response(vec![metric("cpu", &[("service", "api")])]);
+        let err = filter_then_annotate(&request(true), &mut r, &[], keep_all, &probe, 0, BUDGET)
+            .await
+            .unwrap_err();
+        assert_eq!(err, UnavailableReason::Timeout.into());
+        let resp = authz_unavailable_response(err);
+        assert_eq!(resp.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["retry-after"], "3");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+    }
+
+    #[test]
+    fn the_live_probe_keeps_only_a_search_authz_outage() {
+        use infra::errors::{Error, ErrorCodes};
+
+        let probe = LiveProbe::new("org", "alice@x");
+        probe.note_outage(&Error::ErrorCode(ErrorCodes::ServiceUnavailable(
+            "full".into(),
+        )));
+        assert_eq!(probe.outage(), None, "an overloaded node is not an outage");
+        probe.note_outage(&Error::ErrorCode(ErrorCodes::AuthzUnavailable(
+            "server:502".into(),
+        )));
+        assert_eq!(
+            probe.outage(),
+            Some(openobserve_core::authz::unavailable::UnavailableReason::Server(502).into())
         );
     }
 
