@@ -81,7 +81,7 @@ impl Search for Searcher {
                 truncate_job_rows(&mut res, job_size);
                 res
             })
-        } else if req.fold_partitions {
+        } else if req.use_partition {
             search_by_partitions(input).await
         } else {
             collect::search(input).await
@@ -100,7 +100,7 @@ impl Search for Searcher {
                 result_path: Some(result_path),
             }));
         }
-        if req.fold_partitions {
+        if req.use_partition {
             let ret = ret.map_err(|e| typed_error_status(&e))?;
             return search_reply(req.trace_id, Ok(ret));
         }
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(status.message(), format!("search failed: {timeout}"));
     }
 
-    async fn search_missing_stream(fold_partitions: bool) -> Result<SearchResponse, Status> {
+    async fn search_missing_stream(use_partition: bool) -> Result<SearchResponse, Status> {
         let request = search::Request {
             query: search::Query {
                 sql: "SELECT * FROM \"no_such_stream_4025\"".to_string(),
@@ -581,11 +581,11 @@ mod tests {
             ..Default::default()
         };
         let req = SearchRequest {
-            trace_id: format!("fold-{fold_partitions}"),
+            trace_id: format!("partition-{use_partition}"),
             org_id: "org_4025".to_string(),
             stream_type: "logs".to_string(),
             request: json::to_vec(&request).unwrap(),
-            fold_partitions,
+            use_partition,
             ..Default::default()
         };
 

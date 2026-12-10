@@ -601,8 +601,7 @@ async fn streamed_within(
     }
 }
 
-/// The partitioned search folded into one answer, led by a Background querier; a clamped range or
-/// cut answer fails.
+/// The partitioned streaming search folded into one answer; a clamped range or cut answer fails.
 async fn search_streamed(
     trace_id: &str,
     org: &str,

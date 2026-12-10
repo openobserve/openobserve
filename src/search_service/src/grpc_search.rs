@@ -112,7 +112,7 @@ pub async fn grpc_search_partitioned(
     let mut rng = StdRng::seed_from_u64(rand::random());
     let node = nodes.choose(&mut rng).unwrap().clone();
     let mut request = search_request(trace_id, org_id, stream_type, None, in_req)?;
-    request.fold_partitions = true;
+    request.use_partition = true;
     let response = send_search_request(request, node, timeout).await?;
     Ok(json::from_slice::<search::Response>(&response.response)?)
 }
@@ -162,7 +162,7 @@ pub async fn grpc_search_multi(
                 user_id: user_id.clone(),
                 request: req,
                 raw_streams: Vec::new(),
-                fold_partitions: false,
+                use_partition: false,
             });
             let node = Arc::new(node) as _;
             let timeout = in_req.timeout as u64;
@@ -284,7 +284,7 @@ fn search_request(
         user_id,
         request: json::to_vec(in_req)?,
         raw_streams: raw_streams_of(in_req.raw_streams.as_ref()),
-        fold_partitions: false,
+        use_partition: false,
     })
 }
 
@@ -306,17 +306,19 @@ async fn send_search_request(
         let mut request = tonic::Request::new(request);
         let node = Arc::new(node) as _;
         let mut client = make_grpc_search_client(&trace_id, &mut request, &node, timeout).await?;
-        match client.search(request).await {
-            Ok(res) => Ok(res.into_inner()),
+        let response = match client.search(request).await {
+            Ok(res) => res.into_inner(),
             Err(err) => {
                 log::error!(
                     "[trace_id: {trace_id}] search->grpc: node: {}, search err: {:?}",
                     node.get_grpc_addr(),
                     err
                 );
-                Err(Error::ErrorCode(ErrorCodes::from_json(err.message())?))
+                let err = ErrorCodes::from_json(err.message())?;
+                return Err(Error::ErrorCode(err));
             }
-        }
+        };
+        Ok(response)
     }
     .instrument(grpc_span)
     .await

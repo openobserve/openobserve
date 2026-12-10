@@ -51,7 +51,7 @@ message SearchRequest {
     bytes               request = 5;
     repeated string raw_streams = 6;
     // run the partitioned search on the receiving querier
-    bool        fold_partitions = 7;
+    bool        use_partition = 7;
 }
 
 message SearchResponse {
