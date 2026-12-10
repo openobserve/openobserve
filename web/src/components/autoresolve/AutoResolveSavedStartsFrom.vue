@@ -59,6 +59,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ t("autoresolve.saved.startsFrom.paused") }}
             </OTag>
+            <OTag
+              variant="default-soft"
+              size="sm"
+              :label="versionText(link.version_n, t)"
+              data-test="autoresolve-starts-from-version"
+            />
           </div>
           <span
             class="text-text-secondary text-xs wrap-anywhere"
@@ -67,20 +73,66 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ linkLine(link) }}
           </span>
         </div>
-        <OButton
-          variant="outline"
-          size="sm"
-          :disabled="busy"
-          :aria-label="
-            link.alert_name === null
-              ? undefined
-              : t('autoresolve.saved.startsFrom.removeAlert', { alert: raw(link.alert_name) })
-          "
-          data-test="autoresolve-starts-from-remove"
-          @click="askRemove(link)"
-        >
-          {{ t("common.remove") }}
-        </OButton>
+        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <template v-if="link.alert_name !== null">
+            <OButton
+              v-if="link.version_n < saved.version_n"
+              variant="primary"
+              size="sm"
+              :disabled="busy"
+              :aria-label="
+                t('autoresolve.saved.startsFrom.useVersionFor', {
+                  version: latestText,
+                  alert: raw(link.alert_name),
+                })
+              "
+              data-test="autoresolve-starts-from-use-latest"
+              @click="onMove(link, saved.version_n)"
+            >
+              {{ t("autoresolve.saved.startsFrom.useVersion", { version: latestText }) }}
+            </OButton>
+            <ODropdown v-if="saved.version_n > 1" align="end">
+              <template #trigger>
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  icon-right="expand-more"
+                  :disabled="busy"
+                  :aria-label="
+                    t('autoresolve.saved.startsFrom.changeVersionFor', {
+                      alert: raw(link.alert_name),
+                    })
+                  "
+                  data-test="autoresolve-starts-from-change-version"
+                >
+                  {{ t("autoresolve.saved.startsFrom.changeVersion") }}
+                </OButton>
+              </template>
+              <ODropdownItem
+                v-for="n in versions.filter((other) => other !== link.version_n)"
+                :key="n"
+                :data-test="`autoresolve-starts-from-version-option-${n}`"
+                @select="onMove(link, n)"
+              >
+                {{ versionText(n, t) }}
+              </ODropdownItem>
+            </ODropdown>
+          </template>
+          <OButton
+            variant="outline"
+            size="sm"
+            :disabled="busy"
+            :aria-label="
+              link.alert_name === null
+                ? undefined
+                : t('autoresolve.saved.startsFrom.removeAlert', { alert: raw(link.alert_name) })
+            "
+            data-test="autoresolve-starts-from-remove"
+            @click="askRemove(link)"
+          >
+            {{ t("common.remove") }}
+          </OButton>
+        </div>
       </li>
     </ul>
     <span v-else data-test="autoresolve-starts-from-person">
@@ -183,6 +235,8 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { alertsListQuery } from "@/services/alerts.queries";
@@ -195,9 +249,11 @@ import {
   addAutoResolveSavedTriggerMutation,
   removeAutoResolveSavedTriggerMutation,
   setAutoResolveSavedTriggerEnabledMutation,
+  setAutoResolveSavedTriggerVersionMutation,
 } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { autoresolveTime, savedRefusal } from "@/utils/autoresolve/autoresolveText";
+import { autoresolveTime, savedRefusal, versionText } from "@/utils/autoresolve/autoresolveText";
+import { formatRelative } from "@/utils/formatters";
 
 const props = defineProps<{
   saved: AutoResolveSaved;
@@ -215,8 +271,13 @@ const blockedId = useId();
 const add = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
 const setEnabled = useMutation(() => setAutoResolveSavedTriggerEnabledMutation(orgId.value));
 const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
+const move = useMutation(() => setAutoResolveSavedTriggerVersionMutation(orgId.value));
 const busy = computed(
-  () => add.isPending.value || setEnabled.isPending.value || remove.isPending.value,
+  () =>
+    add.isPending.value ||
+    setEnabled.isPending.value ||
+    remove.isPending.value ||
+    move.isPending.value,
 );
 
 const refusal = ref<I18nText | null>(null);
@@ -228,8 +289,29 @@ const blocked = computed<I18nText | null>(() => {
   return props.hasSlackChannel ? null : t("autoresolve.saved.noSlackChannel");
 });
 
+// Versions are numbered from 1 without gaps, so the latest number names them all.
+const versions = computed(() =>
+  Array.from({ length: props.saved.version_n }, (_, i) => props.saved.version_n - i),
+);
+const latestText = computed(() => versionText(props.saved.version_n, t));
+
+const onMove = (link: AutoResolveSavedTrigger, versionN: number) => {
+  refusal.value = null;
+  move.mutate({ id: props.saved.id, triggerId: link.id, versionN }, { onError: refuse });
+};
+
 const linkLine = (link: AutoResolveSavedTrigger): I18nText => {
   const incident = link.kind === "incident";
+  if (link.version_moved_by && link.version_moved_at_us) {
+    const moved = {
+      version: versionText(link.version_n, t),
+      name: raw(link.version_moved_by),
+      time: formatRelative(link.version_moved_at_us / 1000),
+    };
+    return incident
+      ? t("autoresolve.saved.startsFrom.suggestedMoved", moved)
+      : t("autoresolve.saved.startsFrom.whenFiresMoved", moved);
+  }
   if (!link.approved_by || !link.approved_at_us) {
     return incident
       ? t("autoresolve.saved.startsFrom.suggested")

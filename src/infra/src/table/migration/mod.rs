@@ -329,6 +329,7 @@ mod m20261231_000007_create_advisor_tables;
 mod m20261231_000008_drop_old_secret_store;
 mod m20261231_000009_create_org_secrets;
 mod m20261231_000010_create_autoresolve_triggers;
+mod m20261231_000011_create_autoresolve_versions;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -753,6 +754,12 @@ pub(crate) fn autoresolve_triggers_migration_for_test()
     m20261231_000010_create_autoresolve_triggers::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_versions_migration_for_test()
+-> m20261231_000011_create_autoresolve_versions::Migration {
+    m20261231_000011_create_autoresolve_versions::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1119,6 +1126,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000008_drop_old_secret_store::Migration),
             Box::new(m20261231_000009_create_org_secrets::Migration),
             Box::new(m20261231_000010_create_autoresolve_triggers::Migration),
+            Box::new(m20261231_000011_create_autoresolve_versions::Migration),
         ]
     }
 }
@@ -1300,6 +1308,7 @@ mod tests {
         (193, "m20261231_000008_drop_old_secret_store"),
         (194, "m20261231_000009_create_org_secrets"),
         (195, "m20261231_000010_create_autoresolve_triggers"),
+        (196, "m20261231_000011_create_autoresolve_versions"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1569,6 +1578,10 @@ mod tests {
             (
                 "m20261225_000001_create_autoresolve_tables",
                 "m20261231_000010_create_autoresolve_triggers",
+            ),
+            (
+                "m20261231_000010_create_autoresolve_triggers",
+                "m20261231_000011_create_autoresolve_versions",
             ),
             (
                 "m20261225_000013_create_paid_overage_attribution",

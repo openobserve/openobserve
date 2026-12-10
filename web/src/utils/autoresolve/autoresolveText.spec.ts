@@ -15,7 +15,12 @@
 
 import { describe, expect, it } from "vitest";
 import { gt } from "@/types/i18n";
-import type { AutoResolvePlan, AutoResolveRun, AutoResolveRunState } from "@/services/autoresolve";
+import {
+  isTerminalRunState,
+  type AutoResolvePlan,
+  type AutoResolveRun,
+  type AutoResolveRunState,
+} from "@/services/autoresolve";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -145,6 +150,7 @@ describe("autoresolveText", () => {
   });
 
   it.each<[AutoResolveRunState, number]>([
+    ["waiting_analysis", 0],
     ["investigating", 0],
     ["waiting_approval", 1],
     ["proceeding", 2],
@@ -550,5 +556,13 @@ describe("autoresolveText", () => {
   ])("nameFromGoal: %s", (_case, goal, taken, name) => {
     expect(nameFromGoal(goal, taken)).toBe(name);
     expect(name.length).toBeLessThanOrEqual(100);
+  });
+
+  it("a run that waits for the incident's analysis is live and has skipped no stage", () => {
+    const run = autoresolveRun({ state: "waiting_analysis", plan: null });
+
+    expect(isTerminalRunState(run.state)).toBe(false);
+    expect(skippedStages(run)).toEqual([]);
+    expect(shownRunState(run)).toBe("waiting_analysis");
   });
 });

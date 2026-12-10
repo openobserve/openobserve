@@ -434,3 +434,13 @@ describe("hookRunStatus", () => {
     }
   });
 });
+
+describe("autoresolveRunState", () => {
+  it("shows a run that waits for the incident's analysis like the other live states", () => {
+    const waiting = resolveBadge("autoresolveRunState", "waiting_analysis");
+
+    expect(waiting.labelKey).toBe("autoresolve.state.waitingAnalysis");
+    expect(enUS.autoresolve.state.waitingAnalysis).toBe("Waits for the incident analysis");
+    expect(waiting.variant).toBe(resolveBadge("autoresolveRunState", "investigating").variant);
+  });
+});

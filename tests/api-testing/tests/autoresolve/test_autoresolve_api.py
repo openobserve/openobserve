@@ -285,7 +285,7 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     run_id = started.json()["run_id"]
     api.started.append(run_id)
     run = api.waiting(run_id)
-    assert run["autoresolve"]["id"] == saved["id"]
+    assert (run["autoresolve"]["id"], run["autoresolve"]["version_n"]) == (saved["id"], 2)
     assert run["goal"] == "Keep the checkout latency down"
     # Its first run is still waiting for a decision.
     assert api.post(f"saved/{saved['id']}/run").status_code == 409
@@ -293,6 +293,38 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert api.delete(f"saved/{saved['id']}").status_code == 204
     assert api.get(f"saved/{saved['id']}").status_code == 404
     assert api.delete(f"saved/{saved['id']}").status_code == 404
+
+
+def test_a_changed_goal_makes_a_version_and_a_changed_name_does_not(api, toolset, saved_ids, alert):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    path = f"saved/{saved['id']}"
+    assert saved["version_n"] == 1
+
+    renamed = api.put(path, {**body, "name": unique("ar-api-saved")})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["version_n"] == 1
+    changed = api.put(path, {**body, "goal": "Keep the checkout latency down"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["version_n"] == 2
+
+    versions = api.get(f"{path}/versions")
+    assert versions.status_code == 200, versions.text
+    assert [(v["n"], v["saved_by"], v["alerts"], v["last_move"]) for v in versions.json()] == [
+        (2, ROOT_EMAIL, 0, None),
+        (1, ROOT_EMAIL, 0, None),
+    ]
+    first = api.get(f"{path}/versions/1")
+    assert first.status_code == 200, first.text
+    assert (first.json()["n"], first.json()["goal"]) == (1, body["goal"])
+    assert [c["id"] for c in first.json()["connections"]] == [toolset["id"]]
+    missing = api.get(f"{path}/versions/9")
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["message"] == "Version not found."
+
+    # It does not start from this alert, so the whole save is refused and no version is made.
+    stray = api.put(path, {**body, "goal": "A third goal", "also_move_alert_ids": [alert["id"]]})
+    assert stray.status_code == 400, stray.text
+    assert api.get(path).json()["version_n"] == 2
 
 
 def _person_saved(api, toolset, saved_ids):
@@ -304,7 +336,7 @@ def _person_saved(api, toolset, saved_ids):
 
 
 def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert):
-    saved, _ = _person_saved(api, toolset, saved_ids)
+    saved, body = _person_saved(api, toolset, saved_ids)
     summary = api.get("summary").json()
     link = {"alert_id": alert["id"], "kind": "alert"}
 
@@ -329,6 +361,20 @@ def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(
     resumed = api.put(path, {"enabled": True})
     assert resumed.status_code == 200, resumed.text
     assert [t["enabled"] for t in resumed.json()["triggers"]] == [True]
+
+    # A save leaves the alert on the version it runs; a person moves it, forward or back.
+    assert trigger["version_n"] == 1
+    edited = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
+    assert edited.status_code == 200, edited.text
+    assert [(edited.json()["version_n"], t["version_n"]) for t in edited.json()["triggers"]] == [(2, 1)]
+    moved = api.put(path, {"version_n": 2})
+    assert moved.status_code == 200, moved.text
+    assert [(t["version_n"], t["version_moved_by"]) for t in moved.json()["triggers"]] == [(2, ROOT_EMAIL)]
+    assert [v["alerts"] for v in api.get(f"saved/{saved['id']}/versions").json()] == [1, 0]
+    assert api.put(path, {"version_n": 1}).status_code == 200
+    assert api.put(path, {"version_n": 9}).status_code == 404
+    assert api.put(path, {"enabled": True, "version_n": 2}).status_code == 400
+    assert api.put(path, {}).status_code == 400
     removed = api.delete(path)
     assert removed.status_code == 200, removed.text
     assert removed.json()["triggers"] == []

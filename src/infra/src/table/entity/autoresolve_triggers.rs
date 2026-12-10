@@ -29,6 +29,11 @@ pub struct Model {
     pub kind: String,
     pub alert_id: String,
     pub enabled: bool,
+    /// The version of the AutoResolve this link runs.
+    pub version_n: i32,
+    /// Null until someone moves the link to another version.
+    pub version_moved_by: Option<String>,
+    pub version_moved_at_us: Option<i64>,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
     pub created_by: String,

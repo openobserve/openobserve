@@ -38,6 +38,7 @@ export const makeAutoResolveSavedSchema = (t: TranslateFn) =>
       .min(1, t("autoresolve.saved.form.goalRequired"))
       .max(GOAL_MAX, t("autoresolve.saved.form.tooLong", { max: GOAL_MAX })),
     connection_ids: z.array(z.string()).min(1, t("autoresolve.connectionPicker.chooseOne")),
+    also_move_alert_ids: z.array(z.string()),
   });
 
 export type AutoResolveSavedFormValues = z.infer<ReturnType<typeof makeAutoResolveSavedSchema>>;
@@ -67,6 +68,7 @@ function fromRunDefaults(run: AutoResolveRun): AutoResolveSavedFormValues {
     connection_ids: runConnectionRefs(run)
       .map((c) => c.id)
       .filter((id) => !removed.has(id)),
+    also_move_alert_ids: [],
   };
 }
 
@@ -80,8 +82,9 @@ export function autoresolveSavedDefaults(source: {
       name: saved.name,
       goal: saved.goal,
       connection_ids: saved.connections.map((c) => c.id),
+      also_move_alert_ids: [],
     };
   }
   if (run) return fromRunDefaults(run);
-  return { name: "", goal: "", connection_ids: [] };
+  return { name: "", goal: "", connection_ids: [], also_move_alert_ids: [] };
 }

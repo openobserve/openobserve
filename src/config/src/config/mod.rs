@@ -207,7 +207,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 193: drop the old secret store tables and columns incl. organizations.org_incarnation;
 // rename `credential_values` back to `llm_secrets`.
 // 194: create org_secrets and org_secret_backends, the secret store tables.
-pub const DB_SCHEMA_VERSION: u64 = 195;
+// 195: create autoresolve_triggers, one link per alert a saved AutoResolve starts from.
+// 196: create autoresolve_versions and pin every link and run to a version.
+pub const DB_SCHEMA_VERSION: u64 = 196;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

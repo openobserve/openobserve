@@ -25,7 +25,7 @@ use sea_orm::{
 };
 
 use super::{
-    autoresolve_triggers,
+    autoresolve_triggers, autoresolve_versions,
     entity::{
         autoresolve::{ActiveModel, Column, Entity, Model},
         autoresolve_triggers::Model as TriggerModel,
@@ -60,6 +60,8 @@ pub struct AutoResolvePatch {
     pub goal: Option<String>,
     pub connection_ids: Option<String>,
     pub connection_names: Option<String>,
+    /// The number of the version the row now holds a copy of.
+    pub version_n: Option<i32>,
     pub updated_at_us: i64,
     /// Writes only while the row still has this `updated_at_us`, so a write based on a stale
     /// read misses.
@@ -72,6 +74,7 @@ impl AutoResolvePatch {
         let update = set(update, Column::Name, self.name);
         let update = set(update, Column::Goal, self.goal);
         let update = set(update, Column::ConnectionIds, self.connection_ids);
+        let update = set(update, Column::VersionN, self.version_n);
         set(update, Column::ConnectionNames, self.connection_names)
     }
 }
@@ -111,6 +114,7 @@ pub async fn insert_with<C: ConnectionTrait>(
         created_at_us: Set(flow.now_us),
         updated_at_us: Set(flow.now_us),
         from_run_id: Set(flow.from_run_id),
+        version_n: Set(1),
     }
     .insert(conn)
     .await
@@ -239,13 +243,14 @@ pub async fn delete_with<C: ConnectionTrait>(conn: &C, org: &str, id: &str) -> R
     Ok(res.rows_affected == 1)
 }
 
-/// Deletes the org's AutoResolves with their links.
+/// Deletes the org's AutoResolves with their links and versions.
 pub async fn delete_by_org(org: &str) -> Result<u64, Error> {
     let res = Entity::delete_many()
         .filter(Column::Org.eq(org))
         .exec(get_orm_client_rw().await)
         .await?;
     autoresolve_triggers::delete_by_org(org).await?;
+    autoresolve_versions::delete_by_org(org).await?;
     Ok(res.rows_affected)
 }
 
@@ -301,6 +306,7 @@ mod tests {
             kind: TriggerKind::Alert,
             alert_id: alert_id.into(),
             enabled: true,
+            version_n: 1,
             approved_by: Some("ada@example.com".into()),
             approved_at_us: Some(at),
             created_by: "ada@example.com".into(),

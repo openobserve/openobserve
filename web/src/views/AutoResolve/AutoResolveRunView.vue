@@ -100,6 +100,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @added="reread"
           />
 
+          <p
+            v-if="run.state === 'waiting_analysis'"
+            role="status"
+            class="text-text-body m-0 text-sm"
+            data-test="autoresolve-run-waiting-analysis"
+          >
+            {{ t("autoresolve.run.waitingAnalysis") }}
+          </p>
+
           <section
             v-if="run.state === 'investigating'"
             class="flex flex-col gap-2"
@@ -333,6 +342,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OUserCell v-if="run.trigger.kind === 'person'" :value="run.requester" />
                   <span v-else class="wrap-anywhere">{{ startedBy }}</span>
                 </ODescriptionItem>
+                <ODescriptionItem v-if="run.autoresolve" :label="t('autoresolve.run.facts.saved')">
+                  <span
+                    class="flex flex-wrap items-center gap-x-2 gap-y-1"
+                    data-test="autoresolve-run-saved"
+                  >
+                    <span class="wrap-anywhere">{{ run.autoresolve.name }}</span>
+                    <OTag
+                      v-if="typeof run.autoresolve.version_n === 'number'"
+                      variant="default-soft"
+                      size="sm"
+                      :label="versionText(run.autoresolve.version_n, t)"
+                      data-test="autoresolve-run-saved-version"
+                    />
+                  </span>
+                </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.started')">
                   <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" />
                 </ODescriptionItem>
@@ -544,6 +568,7 @@ import {
   startedByText,
   stepResultView,
   theMcps,
+  versionText,
 } from "@/utils/autoresolve/autoresolveText";
 import { isFinishedStep } from "@/utils/incidents/rcaThread";
 
@@ -915,6 +940,7 @@ const checkFact = computed(() => {
       return t("autoresolve.run.facts.checkMet");
     case "worse":
       return t("autoresolve.run.facts.checkNotMet");
+    case "waiting_analysis":
     case "investigating":
     case "waiting_approval":
     case "proceeding":
@@ -1137,11 +1163,9 @@ const timeline = computed<TimelineEntry[]>(() => {
     ...(current.corrections ?? []).map(correctionEvidence),
     ...(current.added_connections ?? []).map(addedEvidence),
   ];
-  // A first investigation still running has no pass to show yet; the main column shows it live.
-  const passes =
-    current.state === "investigating" && !current.planned_at_us
-      ? []
-      : (investigation.value?.passes ?? []);
+  // A run that waits, or whose first investigation still runs, has no pass to show yet.
+  const unplanned = current.state === "waiting_analysis" || current.state === "investigating";
+  const passes = unplanned && !current.planned_at_us ? [] : (investigation.value?.passes ?? []);
   const items: TimelineEntry[] = [
     {
       key: "started",

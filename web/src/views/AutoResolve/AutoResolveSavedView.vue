@@ -132,6 +132,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </ODescriptionItem>
           <ODescriptionItem
+            v-if="saved.version_n > 1"
+            :label="t('autoresolve.saved.field.versions')"
+          >
+            <AutoResolveSavedVersions :key="saved.id" :saved="saved" />
+          </ODescriptionItem>
+          <ODescriptionItem
             v-if="saved.triggers.length && (slackApprovalAvailable || canApproveLine)"
             :label="t('autoresolve.saved.field.approval')"
           >
@@ -205,6 +211,7 @@ import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.
 import AutoResolveSavedCorrections from "@/components/autoresolve/AutoResolveSavedCorrections.vue";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
+import AutoResolveSavedVersions from "@/components/autoresolve/AutoResolveSavedVersions.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,

@@ -137,4 +137,33 @@ describe("AutoResolveRunsTable", () => {
       ).toBe(`${t("search.showing")} 26 - 26 ${t("search.of")} 26`),
     );
   });
+
+  it("the Live filter also finds a run that waits for the incident's analysis", async () => {
+    service.getSummary.mockResolvedValue(
+      axiosReply({ connections: [], region: "", triggers_fire_here: true }),
+    );
+    service.listRuns.mockResolvedValue(
+      axiosReply({
+        runs: [{ ...run("r-1"), state: "waiting_analysis", ended_at_us: null }],
+        total: 1,
+      }),
+    );
+    wrapper = mount(AutoResolveRunsTable, {
+      props: { org: "default" },
+      attachTo: document.body,
+      global: { plugins: [i18n, store, router], provide: { store } },
+    });
+    await flushPromises();
+
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "live");
+    await vi.waitFor(() =>
+      expect(service.listRuns).toHaveBeenLastCalledWith(
+        "default",
+        expect.objectContaining({
+          state: ["waiting_analysis", "investigating", "proceeding", "checking"],
+        }),
+      ),
+    );
+    expect(rows()[0].text()).toContain(i18n.global.t("autoresolve.state.waitingAnalysis"));
+  });
 });

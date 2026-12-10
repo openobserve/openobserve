@@ -197,6 +197,7 @@ type TurnRun = Pick<
 
 // Declined and lapsed runs also land on Outcome; the state badge says how the run ended.
 const STAGE_INDEX: Record<AutoResolveRunState, number> = {
+  waiting_analysis: 0,
   investigating: 0,
   waiting_approval: 1,
   proceeding: 2,
@@ -225,6 +226,10 @@ export function namesSentence(
     shortList(names, max, locale, (count) => t("autoresolve.namesMore", { count }, count)),
   );
 }
+
+/** A version as its tag and every sentence names it: "v4". */
+export const versionText = (n: number, t: TranslateFn): I18nText =>
+  t("autoresolve.version", { version: n });
 
 /** "1 MCP", "20 MCPs". */
 export const mcpCount = (count: number, t: TranslateFn): I18nText =>

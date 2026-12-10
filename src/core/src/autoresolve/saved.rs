@@ -28,7 +28,11 @@ use infra::{
         autoresolve::{self as table, AutoResolvePatch, NewAutoResolve},
         autoresolve_corrections, autoresolve_runs, autoresolve_steps,
         autoresolve_triggers::{self as links, NewTrigger},
-        entity::{autoresolve::Model as AutoResolveRow, autoresolve_triggers::Model as TriggerRow},
+        autoresolve_versions::{self as versions, NewVersion},
+        entity::{
+            autoresolve::Model as AutoResolveRow, autoresolve_triggers::Model as TriggerRow,
+            autoresolve_versions::Model as VersionModel,
+        },
         org_ai_toolsets,
     },
 };
@@ -45,17 +49,18 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS,
+    AutoResolveError, ConnectionRefusal, MAX_GOAL_CHARS, SavedOrigin,
     approve::{self, ApproveError, Approver, Seams},
+    distinct_ids,
     live::{AutoResolveConnectionRef, connection_ref},
-    names_json, saved_connections, start_run_for, validate_connections,
+    names_json, saved_connections, start_run_for, stored_refs, validate_connections,
 };
 
 const MAX_NAME_CHARS: usize = 100;
 const MCP_KIND: &str = "mcp";
 
 /// `POST …/autoresolve/saved` and `PUT …/saved/{id}`; `triggers` and `from_run_id` are read only
-/// on create.
+/// on create, `also_move_alert_ids` only on an edit.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct SavedInput {
     pub name: String,
@@ -64,6 +69,9 @@ pub struct SavedInput {
     /// The alerts the new AutoResolve starts from; the caller is recorded as their approver.
     #[serde(default)]
     pub triggers: Vec<AttachInput>,
+    /// When the edit makes a new version: the alerts whose links move to it in the same save.
+    #[serde(default)]
+    pub also_move_alert_ids: Vec<String>,
     /// The run this AutoResolve was saved from.
     #[serde(default)]
     pub from_run_id: Option<String>,
@@ -90,6 +98,11 @@ pub struct SavedTrigger {
     pub alert_enabled: Option<bool>,
     /// This link's own switch.
     pub enabled: bool,
+    /// The version of the AutoResolve this link runs.
+    pub version_n: i32,
+    /// Null until someone moves the link to another version.
+    pub version_moved_by: Option<String>,
+    pub version_moved_at_us: Option<i64>,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
 }
@@ -99,9 +112,13 @@ pub struct SavedTrigger {
 pub struct SavedView {
     pub id: String,
     pub name: String,
+    /// The goal of the latest version.
     pub goal: String,
-    /// A removed connection is marked `removed`, under its name at the last save.
+    /// The connections of the latest version; a removed one is marked `removed`, under its name
+    /// at the last save.
     pub connections: Vec<AutoResolveConnectionRef>,
+    /// The number of the latest version.
+    pub version_n: i32,
     /// The alerts it starts from, oldest link first; empty when only a person starts it.
     pub triggers: Vec<SavedTrigger>,
     pub created_by: String,
@@ -124,6 +141,34 @@ pub struct SavedDetail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SavedList {
     pub autoresolve: Vec<SavedView>,
+}
+
+/// One row of `GET …/saved/{id}/versions`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct VersionRow {
+    pub n: i32,
+    pub saved_by: String,
+    pub saved_at_us: i64,
+    /// How many alerts run this version.
+    pub alerts: usize,
+    /// The latest move of a link onto this version.
+    pub last_move: Option<VersionMove>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct VersionMove {
+    pub by: String,
+    pub at_us: i64,
+}
+
+/// `GET …/saved/{id}/versions/{n}`: what one version runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct VersionDetail {
+    pub n: i32,
+    pub goal: String,
+    pub connections: Vec<AutoResolveConnectionRef>,
+    pub saved_by: String,
+    pub saved_at_us: i64,
 }
 
 /// Why a saved AutoResolve was not changed; every message but `Db` is one sentence a person reads.
@@ -161,6 +206,12 @@ pub enum SavedError {
         "{name} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
     )]
     AlertHasAutoResolve { name: String },
+    #[error("Version not found.")]
+    VersionNotFound,
+    #[error("An MCP of version {n} was removed. Move this alert to version {latest} instead.")]
+    VersionMcpRemoved { n: i32, latest: i32 },
+    #[error("You cannot update this alert.")]
+    CannotUpdateAlert,
     #[error("This AutoResolve already has a run in progress.")]
     RunInProgress,
     #[error(
@@ -216,6 +267,8 @@ pub(crate) trait SavedFacts: Send + Sync {
     async fn has_slack_channel(&self, org: &str) -> anyhow::Result<bool>;
     /// `None` when the org has no such alert.
     async fn alert(&self, org: &str, alert_id: &str) -> Option<AlertFacts>;
+    /// The caller may update the alert, as the alert routes check it; false when it is gone.
+    async fn may_update_alert(&self, org: &str, email: &str, alert_id: &str) -> bool;
 }
 
 /// What a link and a saved AutoResolve's page read from the alert a link names.
@@ -250,6 +303,26 @@ impl SavedFacts for LiveSavedFacts {
             enabled: alert.enabled,
             creates_incident: alert.creates_incident,
         })
+    }
+
+    async fn may_update_alert(&self, org: &str, email: &str, alert_id: &str) -> bool {
+        let Ok(id) = svix_ksuid::Ksuid::from_str(alert_id) else {
+            return false;
+        };
+        let db = infra::db::get_orm_client_rw().await;
+        let Ok((folder, alert)) = crate::alerts::alert::get_by_id(db, org, id).await else {
+            return false;
+        };
+        let folder = Some(folder.folder_id.as_str());
+        let allowed = crate::auth::check_permissions(
+            alert_id, org, email, "alerts", "PUT", folder, false, true, false,
+        );
+        if !allowed.await {
+            return false;
+        }
+        let siem =
+            config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+        !siem || crate::security::security_allowed(org, email, "POST").await
     }
 }
 
@@ -324,7 +397,8 @@ pub async fn save(org: &str, email: &str, input: SavedInput) -> Result<SavedView
     one_view(org, row).await
 }
 
-/// Edits the name, goal and connections; the links stay as they are.
+/// Edits the name, goal and connections. A changed goal or connection list makes a new version
+/// and moves only the links of `also_move_alert_ids`.
 pub async fn update(
     org: &str,
     email: &str,
@@ -359,6 +433,19 @@ pub async fn set_trigger_enabled(
     view_of(org, id).await
 }
 
+/// Moves one link to another version of the AutoResolve, newer or older.
+pub async fn set_trigger_version(
+    org: &str,
+    email: &str,
+    id: &str,
+    trigger_id: &str,
+    n: i32,
+) -> Result<SavedView, SavedError> {
+    let seams = SavedSeams::live().await;
+    set_trigger_version_with(&seams, org, email, id, trigger_id, n).await?;
+    view_of(org, id).await
+}
+
 /// Removes one link; the AutoResolve and its other links stay.
 pub async fn remove_trigger(
     org: &str,
@@ -377,7 +464,34 @@ pub async fn trigger_alert_id(org: &str, id: &str, trigger_id: &str) -> Result<S
     link.map(|l| l.alert_id).ok_or(SavedError::NotFound)
 }
 
-/// Deletes the AutoResolve with its links and its corrections, which no other AutoResolve reads.
+/// The AutoResolve's versions, newest first, with how many alerts run each.
+pub async fn versions(org: &str, id: &str) -> Result<Vec<VersionRow>, SavedError> {
+    let db = infra::db::get_orm_client_rw().await;
+    versions_with(db, org, id).await
+}
+
+/// One version's goal and connections, for the diff against another.
+pub async fn version(org: &str, id: &str, n: i32) -> Result<VersionDetail, SavedError> {
+    let version = versions::get(org, id, n)
+        .await?
+        .ok_or(SavedError::VersionNotFound)?;
+    let names: HashMap<String, String> = org_ai_toolsets::list_kind_names(org, MCP_KIND)
+        .await?
+        .into_iter()
+        .collect();
+    let owner = format!("{id} v{n}");
+    let (ids, stored) = (&version.connection_ids, &version.connection_names);
+    Ok(VersionDetail {
+        connections: shown_connections(&owner, ids, stored, &names)?,
+        n: version.n,
+        goal: version.goal,
+        saved_by: version.saved_by,
+        saved_at_us: version.saved_at_us,
+    })
+}
+
+/// Deletes the AutoResolve with its links, its versions and its corrections, which no other
+/// AutoResolve reads.
 pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
     let db = infra::db::get_orm_client_rw().await;
     let txn = db.begin().await?;
@@ -385,21 +499,37 @@ pub async fn delete(org: &str, id: &str) -> Result<(), SavedError> {
         return Err(SavedError::NotFound);
     }
     links::delete_for_autoresolve_with(&txn, org, id).await?;
+    versions::delete_for_autoresolve_with(&txn, org, id).await?;
     autoresolve_corrections::delete_for_autoresolve_with(&txn, org, id).await?;
     Ok(txn.commit().await?)
 }
 
-/// Starts a run of the AutoResolve as the caller; on an incident, it is the incident's one live
-/// run. `approval` is Slack when the caller clicked Run on a Slack proposal.
+/// Starts a run of the AutoResolve as the caller: the version `trigger_id`'s link is pinned to,
+/// else the latest. On an incident it is the incident's one live run.
 pub async fn run_saved(
     org: &str,
     email: &str,
     id: &str,
     incident_id: Option<String>,
+    trigger_id: Option<String>,
     approval: ApprovalChannel,
 ) -> Result<String, SavedError> {
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
-    let connections = saved_connections(&row).map_err(SavedError::Run)?;
+    let (goal, connections, version_n) = match trigger_id {
+        Some(trigger_id) => {
+            let db = infra::db::get_orm_client_rw().await;
+            let link = links::get_with(db, org, id, &trigger_id).await?;
+            let pinned = link.ok_or(SavedError::NotFound)?.version_n;
+            let version = versions::get_with(db, org, id, pinned).await?;
+            let version = version.ok_or(SavedError::VersionNotFound)?;
+            let refs = stored_refs(&version.connection_ids, &version.connection_names);
+            (version.goal, refs.map_err(SavedError::Run)?, pinned)
+        }
+        None => {
+            let refs = saved_connections(&row).map_err(SavedError::Run)?;
+            (row.goal, refs, row.version_n)
+        }
+    };
     // A person runs it as themselves, so only over the MCPs they may list, as a new run checks.
     let permitted = approve::permitted_connections(org, email, "LIST")
         .await
@@ -415,9 +545,13 @@ pub async fn run_saved(
         ),
         None => None,
     };
+    let saved = SavedOrigin {
+        autoresolve_id: row.id,
+        version_n,
+    };
     let started = start_run_for(
         org,
-        &row.goal,
+        &goal,
         &connections,
         email,
         email,
@@ -425,7 +559,7 @@ pub async fn run_saved(
         context,
         approval,
         autoresolve_runs::new_run_id(),
-        Some(row.id),
+        Some(saved),
         incident_id,
     )
     .await
@@ -531,6 +665,7 @@ pub(crate) async fn save_with(
     };
     let txn = db.begin().await?;
     let row = table::insert_with(&txn, new).await?;
+    write_version(&txn, &row, &email, now).await?;
     for link in attach {
         insert_link(&txn, &row, link, &email, now).await?;
     }
@@ -551,15 +686,33 @@ pub(crate) async fn update_with(
         .ok_or(SavedError::NotFound)?;
     let valid = validate(seams, org, &input, &stored_names(&row)?).await?;
     require_approve(seams, org, email, &valid.connections).await?;
-    let patch = AutoResolvePatch {
-        connection_ids: Some(ids_json(&valid.ids())?),
-        connection_names: Some(stored_names_json(&valid.connections)?),
+    let (ids, now) = (valid.ids(), now_micros());
+    let mut patch = AutoResolvePatch {
         name: Some(valid.name),
-        goal: Some(valid.goal),
-        updated_at_us: now_micros(),
+        updated_at_us: now,
         ..Default::default()
     };
-    write_unchanged(db, org, &row, patch).await
+    let (mut stored, mut wanted) = (stored_ids(&row)?, ids.clone());
+    stored.sort();
+    wanted.sort();
+    if row.goal == valid.goal && stored == wanted {
+        return write_unchanged(db, org, &row, patch).await;
+    }
+    let moved = links_to_move(seams, org, email, &row, &input.also_move_alert_ids).await?;
+    patch.goal = Some(valid.goal);
+    patch.connection_ids = Some(ids_json(&ids)?);
+    patch.connection_names = Some(stored_names_json(&valid.connections)?);
+    patch.version_n = Some(row.version_n + 1);
+    let email = email.trim();
+    // One transaction: a refused write leaves no version and moves no link.
+    let txn = db.begin().await?;
+    let row = write_unchanged(&txn, org, &row, patch).await?;
+    write_version(&txn, &row, email, now).await?;
+    for link in moved {
+        links::set_version_with(&txn, org, &link.id, row.version_n, email, now).await?;
+    }
+    txn.commit().await?;
+    Ok(row)
 }
 
 pub(crate) async fn add_trigger_with(
@@ -624,6 +777,62 @@ pub(crate) async fn set_trigger_enabled_with(
         .ok_or(SavedError::NotFound)
 }
 
+pub(crate) async fn set_trigger_version_with(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    email: &str,
+    id: &str,
+    trigger_id: &str,
+    n: i32,
+) -> Result<TriggerRow, SavedError> {
+    let db = seams.approve.db;
+    let row = table::get_with(db, org, id)
+        .await?
+        .ok_or(SavedError::NotFound)?;
+    let link = links::get_with(db, org, id, trigger_id)
+        .await?
+        .ok_or(SavedError::NotFound)?;
+    let version = versions::get_with(db, org, id, n)
+        .await?
+        .ok_or(SavedError::VersionNotFound)?;
+    if link.version_n == n {
+        return Ok(link);
+    }
+    let connections = version_connections(seams, org, &version, row.version_n).await?;
+    require_approve(seams, org, email, &connections).await?;
+    links::set_version_with(db, org, &link.id, n, email.trim(), now_micros()).await?;
+    links::get_with(db, org, id, trigger_id)
+        .await?
+        .ok_or(SavedError::NotFound)
+}
+
+pub(crate) async fn versions_with(
+    db: &DatabaseConnection,
+    org: &str,
+    id: &str,
+) -> Result<Vec<VersionRow>, SavedError> {
+    table::get_with(db, org, id)
+        .await?
+        .ok_or(SavedError::NotFound)?;
+    let rows = versions::list_with(db, org, id).await?;
+    let linked = links::list_for_autoresolves_with(db, org, &[id.to_string()]).await?;
+    Ok(rows.into_iter().map(|v| version_row(v, &linked)).collect())
+}
+
+/// Whether `email` may move the AutoResolve's links of `alert_id` to another version: it has
+/// such a link, and they pass every check a save's `also_move_alert_ids` makes.
+pub(crate) async fn may_move_alert(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    email: &str,
+    row: &AutoResolveRow,
+    alert_id: &str,
+) -> bool {
+    let wanted = [alert_id.to_string()];
+    let moved = links_to_move(seams, org, email, row, &wanted).await;
+    moved.is_ok_and(|links| !links.is_empty())
+}
+
 pub(crate) async fn remove_trigger_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -636,8 +845,8 @@ pub(crate) async fn remove_trigger_with<C: ConnectionTrait>(
     }
 }
 
-/// A link someone approved resumes for anyone who may update its alert, because the goal and
-/// MCPs change only through a checked save; a link nobody approved takes the caller's approval.
+/// A link someone approved resumes for anyone who may update its alert, because a version
+/// never changes; a link nobody approved takes the caller's approval of the version it runs.
 async fn resume(
     seams: &SavedSeams<'_>,
     org: &str,
@@ -652,19 +861,122 @@ async fn resume(
         single_automatic(db, org, &link.alert_id, &alert, Some(&row.id)).await?;
     }
     require_slack(seams.facts, org)?;
-    if link.approved_by.is_some() {
-        require_slack_channel(seams.facts, org).await?;
-        links::set_enabled_with(db, org, &link.id, true, None, now).await?;
-        return Ok(());
+    let mut approved = None;
+    if link.approved_by.is_none() {
+        let version = versions::get_with(db, org, &row.id, link.version_n)
+            .await?
+            .ok_or(SavedError::VersionNotFound)?;
+        let connections = version_connections(seams, org, &version, row.version_n).await?;
+        require_approve(seams, org, email, &connections).await?;
+        approved = Some((email.trim(), now));
     }
-    let connections = stored_connections(seams, org, row).await?;
-    require_approve(seams, org, email, &connections).await?;
     require_slack_channel(seams.facts, org).await?;
-    let txn = db.begin().await?;
-    write_unchanged(&txn, org, row, touched(now)).await?;
-    let approved = Some((email.trim(), now));
-    links::set_enabled_with(&txn, org, &link.id, true, approved, now).await?;
-    Ok(txn.commit().await?)
+    links::set_enabled_with(db, org, &link.id, true, approved, now).await?;
+    Ok(())
+}
+
+/// The AutoResolve's links that `alert_ids` name, each one `email` may move: update on its
+/// alert, and the one-automatic rule. The target version's MCPs are the caller's own check.
+async fn links_to_move(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    email: &str,
+    row: &AutoResolveRow,
+    alert_ids: &[String],
+) -> Result<Vec<TriggerRow>, SavedError> {
+    let wanted = distinct_ids(alert_ids.iter().map(|id| id.trim()));
+    let wanted: Vec<String> = wanted.into_iter().filter(|id| !id.is_empty()).collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let db = seams.approve.db;
+    let of_row = std::slice::from_ref(&row.id);
+    let mut linked = links::list_for_autoresolves_with(db, org, of_row).await?;
+    linked.retain(|link| wanted.contains(&link.alert_id));
+    for alert_id in &wanted {
+        if !linked.iter().any(|link| &link.alert_id == alert_id) {
+            return Err(invalid("This AutoResolve does not start from that alert."));
+        }
+        if !seams.facts.may_update_alert(org, email, alert_id).await {
+            return Err(SavedError::CannotUpdateAlert);
+        }
+        let automatic = |l: &TriggerRow| {
+            &l.alert_id == alert_id && l.enabled && l.kind == TriggerKind::Alert.as_str()
+        };
+        if linked.iter().any(automatic)
+            && let Some(alert) = seams.facts.alert(org, alert_id).await
+        {
+            single_automatic(db, org, alert_id, &alert, Some(&row.id)).await?;
+        }
+    }
+    Ok(linked)
+}
+
+/// Writes the version the row now holds; a number already written is a concurrent save.
+async fn write_version<C: ConnectionTrait>(
+    conn: &C,
+    row: &AutoResolveRow,
+    email: &str,
+    now: i64,
+) -> Result<(), SavedError> {
+    let new = NewVersion {
+        org: row.org.clone(),
+        autoresolve_id: row.id.clone(),
+        n: row.version_n,
+        goal: row.goal.clone(),
+        connection_ids: row.connection_ids.clone(),
+        connection_names: row.connection_names.clone(),
+        saved_by: email.to_string(),
+        saved_at_us: now,
+    };
+    match versions::insert_with(conn, new).await {
+        Err(InfraError::DbError(DbError::UniqueViolation)) => Err(SavedError::Changed),
+        written => Ok(written.map(|_| ())?),
+    }
+}
+
+/// The version's connections as the org has them now. A link cannot run a version that lost an
+/// MCP, so the refusal points at the latest one unless that is the one asked for.
+async fn version_connections(
+    seams: &SavedSeams<'_>,
+    org: &str,
+    version: &VersionModel,
+    latest: i32,
+) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
+    let ids: Vec<String> =
+        serde_json::from_str(&version.connection_ids).map_err(|e| SavedError::Db(e.into()))?;
+    let known: HashMap<String, String> =
+        serde_json::from_str(&version.connection_names).map_err(|e| SavedError::Db(e.into()))?;
+    match validate_connections(seams.approve.connections, org, &ids, &known).await {
+        Err(ConnectionRefusal::Removed { .. } | ConnectionRefusal::Unknown)
+            if version.n != latest =>
+        {
+            Err(SavedError::VersionMcpRemoved {
+                n: version.n,
+                latest,
+            })
+        }
+        checked => Ok(checked?),
+    }
+}
+
+fn version_row(version: VersionModel, linked: &[TriggerRow]) -> VersionRow {
+    let pinned: Vec<&TriggerRow> = linked
+        .iter()
+        .filter(|link| link.version_n == version.n)
+        .collect();
+    let last_move = pinned
+        .iter()
+        .filter_map(|link| Some((link.version_moved_at_us?, link.version_moved_by.clone()?)))
+        .max_by_key(|(at_us, _)| *at_us)
+        .map(|(at_us, by)| VersionMove { by, at_us });
+    VersionRow {
+        n: version.n,
+        saved_by: version.saved_by,
+        saved_at_us: version.saved_at_us,
+        alerts: distinct_ids(pinned.iter().map(|link| link.alert_id.as_str())).len(),
+        last_move,
+    }
 }
 
 /// The link row of `attach`, on and approved by `email`; a second link to the same alert and
@@ -684,6 +996,7 @@ async fn insert_link<C: ConnectionTrait>(
         kind: attach.kind,
         alert_id: attach.alert_id,
         enabled: true,
+        version_n: row.version_n,
         approved_by: Some(email.to_string()),
         approved_at_us: Some(now),
         created_by: email.to_string(),
@@ -975,6 +1288,9 @@ fn saved_trigger(link: TriggerRow, alert: Option<&AlertFacts>) -> SavedTrigger {
         alert_name: alert.map(|a| a.name.clone()),
         alert_enabled: alert.map(|a| a.enabled),
         enabled: link.enabled,
+        version_n: link.version_n,
+        version_moved_by: link.version_moved_by,
+        version_moved_at_us: link.version_moved_at_us,
         approved_by: link.approved_by,
         approved_at_us: link.approved_at_us,
     }
@@ -986,27 +1302,14 @@ fn view(
     triggers: Vec<SavedTrigger>,
     triggers_fire_here: bool,
 ) -> Result<SavedView, SavedError> {
-    let stored = stored_names(&row)?;
-    // Every save stores a name per id; a gone id without one cannot be shown by name.
-    let connections = stored_ids(&row)?
-        .into_iter()
-        .filter_map(|id| {
-            let last = stored.get(&id).cloned();
-            if last.is_none() && !names.contains_key(&id) {
-                log::error!(
-                    "[autoresolve] {} stored no name for connection {id}",
-                    row.id
-                );
-                return None;
-            }
-            Some(connection_ref(id, names, || last.unwrap_or_default()))
-        })
-        .collect();
+    let owner = &row.id;
+    let connections = shown_connections(owner, &row.connection_ids, &row.connection_names, names)?;
     Ok(SavedView {
         id: row.id,
         name: row.name,
         goal: row.goal,
         connections,
+        version_n: row.version_n,
         triggers,
         created_by: row.created_by,
         created_at_us: row.created_at_us,
@@ -1016,10 +1319,35 @@ fn view(
     })
 }
 
+/// The stored connections under the org's names now; a removed one keeps its stored name.
+fn shown_connections(
+    owner: &str,
+    ids: &str,
+    stored: &str,
+    names: &HashMap<String, String>,
+) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
+    let ids: Vec<String> = serde_json::from_str(ids).map_err(|e| SavedError::Db(e.into()))?;
+    let stored: HashMap<String, String> =
+        serde_json::from_str(stored).map_err(|e| SavedError::Db(e.into()))?;
+    // Every save stores a name per id; a gone id without one cannot be shown by name.
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| {
+            let last = stored.get(&id).cloned();
+            if last.is_none() && !names.contains_key(&id) {
+                log::error!("[autoresolve] {owner} stored no name for connection {id}");
+                return None;
+            }
+            Some(connection_ref(id, names, || last.unwrap_or_default()))
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use infra::table::entity::{
         autoresolve::Entity as AutoResolve, autoresolve_triggers::Entity as Links,
+        autoresolve_versions::Entity as Versions,
     };
     use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
     use sea_orm::{EntityTrait, PaginatorTrait};
@@ -1150,6 +1478,10 @@ mod tests {
                 creates_incident: alert_id == INCIDENT_ALERT,
             })
         }
+
+        async fn may_update_alert(&self, _org: &str, email: &str, alert_id: &str) -> bool {
+            !(email == ALICE && alert_id == OTHER_ALERT)
+        }
     }
 
     enum Then {
@@ -1188,6 +1520,7 @@ mod tests {
                 true => vec![attach(ALERT, TriggerKind::Alert)],
                 false => Vec::new(),
             },
+            also_move_alert_ids: Vec::new(),
             from_run_id: None,
         }
     }
@@ -1452,6 +1785,7 @@ mod tests {
             kind: TriggerKind::Alert,
             alert_id: ALERT.into(),
             enabled: false,
+            version_n: 1,
             approved_by: None,
             approved_at_us: None,
             created_by: ADA.into(),
@@ -1476,6 +1810,7 @@ mod tests {
             kind: TriggerKind::Alert,
             alert_id: "gone".into(),
             enabled: false,
+            version_n: 1,
             approved_by: Some(ADA.into()),
             approved_at_us: Some(1),
             created_by: ADA.into(),
@@ -1511,6 +1846,9 @@ mod tests {
             kind: "alert".into(),
             alert_id: ALERT.into(),
             enabled: true,
+            version_n: 2,
+            version_moved_by: Some(ALICE.into()),
+            version_moved_at_us: Some(3),
             approved_by: Some(ADA.into()),
             approved_at_us: Some(1),
             created_by: ADA.into(),
@@ -1533,6 +1871,8 @@ mod tests {
             assert_eq!(shown.alert_enabled, want);
             assert_eq!(shown.alert_name.is_some(), want.is_some());
             assert!(shown.enabled && shown.id == "l1");
+            assert_eq!(shown.version_n, 2);
+            assert_eq!(shown.version_moved_by.as_deref(), Some(ALICE));
         }
     }
 
@@ -1573,5 +1913,168 @@ mod tests {
         assert!(taker.is_ok(), "the first link is paused: {taker:?}");
         let on = set_trigger_enabled_with(&seams, ORG, ADA, flow, link, true).await;
         assert!(on.as_ref().is_err_and(refused), "resume: {on:?}");
+    }
+
+    /// An edit of the saved AutoResolve to `goal` over `connections`, moving `also` with it.
+    fn edit(goal: &str, connections: &[&str], also: &[&str]) -> SavedInput {
+        SavedInput {
+            goal: goal.into(),
+            also_move_alert_ids: also.iter().map(|a| a.to_string()).collect(),
+            ..input(false, connections)
+        }
+    }
+
+    type Pins = std::collections::BTreeMap<String, (i32, Option<String>)>;
+
+    /// The version each alert's link runs, and who moved it there.
+    async fn pins(db: &DatabaseConnection, id: &str) -> Pins {
+        let links = links_of(db, id).await.into_iter();
+        links
+            .map(|l| (l.alert_id, (l.version_n, l.version_moved_by)))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_changed_goal_or_mcp_list_makes_a_version_and_moves_only_the_named_alerts() {
+        use TriggerKind::Alert;
+        let db = memory_db().await;
+        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let both = vec![attach(ALERT, Alert), attach(OTHER_ALERT, Alert)];
+        let flow = save_with(&seams, ORG, ADA, named("flow", both)).await;
+        let id = flow.unwrap().id;
+        let pin = |alert: &str, n: i32, by: Option<&str>| {
+            (alert.to_string(), (n, by.map(str::to_string)))
+        };
+        let unmoved = Pins::from([pin(ALERT, 1, None), pin(OTHER_ALERT, 1, None)]);
+        assert_eq!(
+            pins(&db, &id).await,
+            unmoved,
+            "an inline link pins version 1"
+        );
+
+        let renamed = SavedInput {
+            name: "renamed".into(),
+            ..edit("restart the stuck deploy", &["c2", "c1"], &[ALERT])
+        };
+        let renamed = update_with(&seams, ORG, ADA, &id, renamed).await.unwrap();
+        assert_eq!((renamed.version_n, renamed.name.as_str()), (1, "renamed"));
+        assert_eq!(pins(&db, &id).await, unmoved, "a name is no version");
+
+        let second = edit("restart it twice", &["c1", "c2"], &[]);
+        let second = update_with(&seams, ORG, ADA, &id, second).await.unwrap();
+        assert_eq!(second.version_n, 2);
+        assert_eq!(
+            pins(&db, &id).await,
+            unmoved,
+            "a save moves no link by itself"
+        );
+
+        let third = edit("restart it thrice", &["c1"], &[ALERT]);
+        let third = update_with(&seams, ORG, ADA, &id, third).await.unwrap();
+        assert_eq!(third.version_n, 3);
+        let moved = Pins::from([pin(ALERT, 3, Some(ADA)), pin(OTHER_ALERT, 1, None)]);
+        assert_eq!(pins(&db, &id).await, moved);
+
+        let not_hers = edit("alice's goal", &["c1"], &[OTHER_ALERT]);
+        let not_hers = update_with(&seams, ORG, ALICE, &id, not_hers).await;
+        assert!(
+            matches!(not_hers, Err(SavedError::CannotUpdateAlert)),
+            "{not_hers:?}"
+        );
+        let stray = edit("another goal", &["c1"], &[PAUSED_ALERT]);
+        let stray = update_with(&seams, ORG, ADA, &id, stray).await;
+        assert!(matches!(stray, Err(SavedError::Invalid(_))), "{stray:?}");
+        let kept = table::get_with(&db, ORG, &id).await.unwrap().unwrap();
+        assert_eq!(
+            (kept.version_n, kept.goal.as_str()),
+            (3, "restart it thrice")
+        );
+        assert_eq!(pins(&db, &id).await, moved, "a refused save moves nothing");
+
+        let listed = versions_with(&db, ORG, &id).await.unwrap();
+        let listed: Vec<_> = listed
+            .iter()
+            .map(|v| (v.n, v.alerts, v.last_move.as_ref().map(|m| m.by.as_str())))
+            .collect();
+        assert_eq!(listed, [(3, 1, Some(ADA)), (2, 0, None), (1, 1, None)]);
+    }
+
+    #[tokio::test]
+    async fn a_save_that_loses_its_version_number_changes_nothing() {
+        let db = memory_db().await;
+        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let flow = save_with(&seams, ORG, ADA, input(true, &["c1", "c2"])).await;
+        let flow = flow.unwrap();
+        let taken = NewVersion {
+            org: ORG.into(),
+            autoresolve_id: flow.id.clone(),
+            n: 2,
+            goal: "another node's save".into(),
+            connection_ids: flow.connection_ids.clone(),
+            connection_names: flow.connection_names.clone(),
+            saved_by: ALICE.into(),
+            saved_at_us: 2,
+        };
+        versions::insert_with(&db, taken).await.unwrap();
+
+        let late = edit("restart it twice", &["c1", "c2"], &[ALERT]);
+        let late = update_with(&seams, ORG, ADA, &flow.id, late).await;
+        assert!(matches!(late, Err(SavedError::Changed)), "{late:?}");
+        let kept = table::get_with(&db, ORG, &flow.id).await.unwrap().unwrap();
+        assert_eq!((kept.version_n, kept.goal), (1, flow.goal));
+        let unmoved = Pins::from([(ALERT.to_string(), (1, None))]);
+        assert_eq!(pins(&db, &flow.id).await, unmoved);
+        assert_eq!(Versions::find().count(&db).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_link_moves_to_any_version_whose_mcps_the_caller_may_change_through() {
+        let db = memory_db().await;
+        let (org, turns) = (Org::with(ON), RecordingTurns::default());
+        let seams = seams(&db, &turns, &org);
+        let flow = save_with(&seams, ORG, ADA, input(true, &["c1"])).await;
+        let id = flow.unwrap().id;
+        let wider = edit("restart it twice", &["c1", "c2"], &[]);
+        update_with(&seams, ORG, ADA, &id, wider).await.unwrap();
+        let link = links_of(&db, &id).await.remove(0).id;
+        let to = |who: &'static str, n: i32, removed: Option<&'static str>| {
+            let (db, turns, id, link) = (&db, &turns, &id, &link);
+            async move {
+                let org = Org { slack: ON, removed };
+                let seams = self::seams(db, turns, &org);
+                set_trigger_version_with(&seams, ORG, who, id, link, n).await
+            }
+        };
+        let pinned = |moved: Result<TriggerRow, SavedError>| {
+            let link = moved.unwrap();
+            (link.version_n, link.version_moved_by)
+        };
+        let by = |who: &str| Some(who.to_string());
+
+        let up = to(ALICE, 2, None).await;
+        let needs_k8s = matches!(&up, Err(SavedError::NoPermission { connection, .. })
+            if connection.name == "k8s");
+        assert!(needs_k8s, "a newer version: {up:?}");
+        assert_eq!(pinned(to(ADA, 2, None).await), (2, by(ADA)));
+        assert_eq!(pinned(to(ALICE, 2, None).await), (2, by(ADA)), "no move");
+        assert_eq!(
+            pinned(to(ALICE, 1, None).await),
+            (1, by(ALICE)),
+            "an older one"
+        );
+        let unknown = to(ADA, 9, None).await;
+        assert!(
+            matches!(unknown, Err(SavedError::VersionNotFound)),
+            "{unknown:?}"
+        );
+
+        let narrower = edit("restart it thrice", &["c1"], &[]);
+        update_with(&seams, ORG, ADA, &id, narrower).await.unwrap();
+        let lost = to(ADA, 2, Some("c2")).await.unwrap_err().to_string();
+        let sentence = "An MCP of version 2 was removed. Move this alert to version 3 instead.";
+        assert_eq!(lost, sentence);
+        assert_eq!(pinned(to(ADA, 3, Some("c2")).await).0, 3);
     }
 }

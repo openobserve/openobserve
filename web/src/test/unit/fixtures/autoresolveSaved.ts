@@ -15,9 +15,14 @@
 
 // Fixtures for a saved AutoResolve. Times are microseconds.
 
-import type { AutoResolveSaved, AutoResolveSavedTrigger } from "@/services/autoresolve";
+import type {
+  AutoResolveSaved,
+  AutoResolveSavedTrigger,
+  AutoResolveVersion,
+  AutoResolveVersionRow,
+} from "@/services/autoresolve";
 
-/** A link that is on: the AutoResolve starts when the alert Gateway 5xx fires. */
+/** A link that is on and never moved: the AutoResolve starts when the alert Gateway 5xx fires. */
 export function autoresolveSavedTrigger(
   overrides: Partial<AutoResolveSavedTrigger> = {},
 ): AutoResolveSavedTrigger {
@@ -30,15 +35,19 @@ export function autoresolveSavedTrigger(
     enabled: true,
     approved_by: "ada@example.com",
     approved_at_us: 1_700_000_300_000_000,
+    version_n: 1,
+    version_moved_by: null,
+    version_moved_at_us: null,
     ...overrides,
   };
 }
 
-/** A saved AutoResolve with no links, so a person starts it. */
+/** A saved AutoResolve with no links and one version, so a person starts it. */
 export function autoresolveSaved(overrides: Partial<AutoResolveSaved> = {}): AutoResolveSaved {
   return {
     id: "s1",
     name: "Restart payments pods",
+    version_n: 1,
     goal: "Restart the payments pods that are crash-looping",
     connections: [{ id: "c1", name: "Cluster" }],
     triggers: [],
@@ -48,6 +57,34 @@ export function autoresolveSaved(overrides: Partial<AutoResolveSaved> = {}): Aut
     from_run_id: null,
     triggers_fire_here: true,
     approvers: [],
+    ...overrides,
+  };
+}
+
+/** One row of the versions list: the first version, with no link on it. */
+export function autoresolveVersionRow(
+  overrides: Partial<AutoResolveVersionRow> = {},
+): AutoResolveVersionRow {
+  return {
+    n: 1,
+    saved_by: "ana@example.com",
+    saved_at_us: 1_700_000_000_000_000,
+    alerts: 0,
+    last_move: null,
+    ...overrides,
+  };
+}
+
+/** What the first version of `autoresolveSaved()` runs. */
+export function autoresolveVersion(
+  overrides: Partial<AutoResolveVersion> = {},
+): AutoResolveVersion {
+  return {
+    n: 1,
+    goal: "Restart the payments pods that are crash-looping",
+    connections: [{ id: "c1", name: "Cluster" }],
+    saved_by: "ana@example.com",
+    saved_at_us: 1_700_000_000_000_000,
     ...overrides,
   };
 }

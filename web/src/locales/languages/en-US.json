@@ -36286,6 +36286,7 @@
   "autoresolve": {
     "title": "AutoResolve",
     "runTitle": "AutoResolve run",
+    "version": "v{version}",
     "runNotFound": "This run was not found",
     "runNotFoundHint": "It may have been removed, or the link may be wrong.",
     "runForbidden": "You don't have access to this run",
@@ -36304,6 +36305,7 @@
       "outcome": "Outcome"
     },
     "state": {
+      "waitingAnalysis": "Waits for the incident analysis",
       "investigating": "Investigating",
       "waitingApproval": "Waiting for approval",
       "proceeding": "Proceeding",
@@ -36410,6 +36412,7 @@
     "run": {
       "reconnecting": "Reconnecting…",
       "working": "Working…",
+      "waitingAnalysis": "This run starts when the incident's analysis ends.",
       "investigating": "Investigating",
       "investigatingNote": "Calls that only look go straight through. The run asks you before the first change.",
       "investigated": "Investigated",
@@ -36493,6 +36496,7 @@
       "facts": {
         "title": "This run",
         "startedBy": "Started by",
+        "saved": "AutoResolve",
         "started": "Started",
         "canUse": "Can use",
         "canApprove": "Can approve",
@@ -36605,6 +36609,7 @@
         "goal": "Goal",
         "connections": "MCPs",
         "startsFrom": "Starts from",
+        "versions": "Versions",
         "approval": "Approval",
         "savedBy": "Saved by"
       },
@@ -36623,12 +36628,34 @@
         "whenFiresBy": "When it fires · Attached by {name} on {time}",
         "suggested": "Suggested in Slack",
         "suggestedBy": "Suggested in Slack · Attached by {name} on {time}",
+        "whenFiresMoved": "When it fires · Moved to {version} by {name}, {time}",
+        "suggestedMoved": "Suggested in Slack · Moved to {version} by {name}, {time}",
+        "useVersion": "Use {version}",
+        "useVersionFor": "Use {version} for {alert}",
+        "changeVersion": "Change version",
+        "changeVersionFor": "Change the version {alert} runs",
         "switch": "Start runs from {alert}",
         "removeAlert": "Remove {alert}",
         "removeTitle": "Remove this alert?",
         "removeMessage": "{alert} will no longer start this AutoResolve. Its past runs stay.",
         "removeDeletedMessage": "The alert was deleted, so it no longer starts this AutoResolve. Its past runs stay.",
         "add": "Add an alert"
+      },
+      "versions": {
+        "latest": "Latest",
+        "savedBy": "{name}, {time}",
+        "alerts": "{count} alert | {count} alerts",
+        "noAlerts": "no alerts",
+        "movedBy": "{alerts} · moved by {name}",
+        "seeChanges": "See changes",
+        "seeChangesIn": "See changes in {version}",
+        "goalBefore": "Goal before",
+        "goalAfter": "Goal after",
+        "mcpsAdded": "MCPs added",
+        "mcpsRemoved": "MCPs removed",
+        "noChanges": "The goal and MCPs are the same as in {version}.",
+        "loadFailed": "The versions could not be loaded.",
+        "changesFailed": "The changes could not be loaded."
       },
       "approval": "Asked in the {slack} channel for approvals.",
       "savedBy": "{name} on {time}",
@@ -36657,7 +36684,9 @@
         "goalRequired": "Enter a goal.",
         "tooLong": "Use {max} characters or fewer.",
         "save": "Save AutoResolve",
-        "saveChanges": "Save changes"
+        "saveChanges": "Save changes",
+        "versionLine": "Save makes version {version}. Each alert stays on its version until someone moves it.",
+        "alsoMove": "Also move my alerts"
       },
       "list": {
         "search": "Search saved AutoResolves",

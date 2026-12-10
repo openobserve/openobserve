@@ -19,7 +19,9 @@
 use std::collections::HashMap;
 
 use config::{
-    meta::autoresolve::{PersonVerdict, PlanInput, RunState, StepState, mcp_count, named_mcp},
+    meta::autoresolve::{
+        PersonVerdict, PlanInput, RunState, StepState, TriggerKind, mcp_count, named_mcp,
+    },
     utils::time::now_micros,
 };
 use infra::table::{
@@ -45,7 +47,7 @@ use super::{
         locked_unchanged, person_verdict_json, relaunch_planning, replan_patch, waiting_in_time,
     },
     distinct_ids, evidence,
-    live::AutoResolveConnectionRef,
+    live::{self, AutoResolveConnectionRef},
     plan::parse_missing_connection,
     run_connection_ids,
     saved::{self, SavedError, SavedInput, SavedSeams},
@@ -435,8 +437,8 @@ fn needed_action(run: &RunRow, name: &str) -> Option<String> {
     (needed == normalize_tool_name(name)).then_some(action)
 }
 
-/// The saved AutoResolve takes the connection through the save path, which checks the cap and
-/// the caller's permission on every MCP; its links stay as they are.
+/// The saved AutoResolve takes the connection through the save path and gets a new version;
+/// the run's own alert moves to it only when the caller may move that link.
 async fn add_to_saved(
     seams: &SavedSeams<'_>,
     run: &RunRow,
@@ -461,11 +463,20 @@ async fn add_to_saved(
         return Ok(());
     }
     connection_ids.push(connection_id.to_string());
+    let fired = live::trigger_alert_id(run.trigger_context.as_deref())
+        .filter(|_| run.trigger_kind == TriggerKind::Alert.as_str());
+    let also_move_alert_ids = match fired {
+        Some(alert) if saved::may_move_alert(seams, &run.org, email, &flow, &alert).await => {
+            vec![alert]
+        }
+        _ => Vec::new(),
+    };
     let input = SavedInput {
         name: flow.name,
         goal: flow.goal,
         connection_ids,
         triggers: Vec::new(),
+        also_move_alert_ids,
         from_run_id: None,
     };
     saved::update_with(seams, &run.org, email, flow_id, input)
@@ -528,7 +539,6 @@ fn from_saved(e: SavedError) -> ApproveError {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::autoresolve::TriggerKind;
     use infra::table::autoresolve_triggers;
     use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
 
@@ -634,6 +644,10 @@ mod tests {
                 creates_incident: false,
             })
         }
+
+        async fn may_update_alert(&self, _org: &str, email: &str, alert_id: &str) -> bool {
+            email == GUS && alert_id == ALERT
+        }
     }
 
     /// Who adds `add` to RUN, and how the run and its saved AutoResolve look before.
@@ -651,6 +665,8 @@ mod tests {
         refused: Option<fn(&ApproveError) -> bool>,
         /// The saved AutoResolve's connections after.
         saved_after: &'static [&'static str],
+        /// The version its link to [ALERT] runs after.
+        link_after: i32,
     }
 
     /// A saved AutoResolve over `ids` that starts from [ALERT], attached by Ada.
@@ -663,13 +679,14 @@ mod tests {
                 alert_id: ALERT.into(),
                 kind: TriggerKind::Alert,
             }],
+            also_move_alert_ids: Vec::new(),
             from_run_id: None,
         };
         saved::save_with(seams, ORG, ADA, input).await.unwrap().id
     }
 
-    /// RUN of `flow`, ad-hoc when `None`, in `state` over `ids` with option A chosen; its plan
-    /// has no option and gives `missing` as the missing capability.
+    /// RUN in `state` over `ids` with option A chosen; its plan has no option and gives
+    /// `missing` as the missing capability. [ALERT] started it for `flow`, a person without.
     async fn run_of(
         seams: &SavedSeams<'_>,
         flow: Option<&str>,
@@ -678,11 +695,15 @@ mod tests {
         missing: &str,
     ) {
         let names: HashMap<&String, &str> = ids.iter().map(|id| (id, "github")).collect();
+        let fired = json!({"subject_type": "alert", "subject_id": ALERT}).to_string();
+        let base = new_run(RUN);
         let run = autoresolve_runs::NewRun {
             autoresolve_id: flow.map(String::from),
             connection_ids: serde_json::to_string(ids).unwrap(),
             connection_names: serde_json::to_string(&names).unwrap(),
-            ..new_run(RUN)
+            trigger_kind: flow.map_or(base.trigger_kind, |_| TriggerKind::Alert),
+            trigger_context: flow.map(|_| fired),
+            ..base
         };
         autoresolve_runs::insert_with(seams.approve.db, run)
             .await
@@ -723,6 +744,7 @@ mod tests {
             ran: false,
             refused: None,
             saved_after: THREE,
+            link_after: 1,
         }
     }
 
@@ -789,8 +811,8 @@ mod tests {
             |e| matches!(e, ApproveError::WrongState(m) if m.contains("waits for approval"));
         #[rustfmt::skip]
         let cases = [
-            add_case("editor adds it", GUS, Waiting, "c3"),
-            add_case("after a plan with no option", ADA, NoChange, "c3"),
+            AddCase { link_after: 2, ..add_case("someone who may update the alert adds it", GUS, Waiting, "c3") },
+            add_case("someone who may not update the alert adds it", ADA, NoChange, "c3"),
             AddCase { flow: None, saved_after: TWO, ..add_case("ad-hoc run", GUS, Waiting, "c3") },
             AddCase { flow: Some(THREE), ..add_case("the AutoResolve has it already", GUS, Waiting, "c3") },
             AddCase { refused: Some(|e| matches!(e, ApproveError::CannotChange { .. }) && e.to_string().contains("the postgres MCP")),
@@ -842,6 +864,7 @@ mod tests {
             let links = links.await.unwrap();
             assert_eq!(links.len(), flow_ids.len(), "{case}");
             assert!(links.iter().all(|l| l.enabled), "{case}: its link stays on");
+            let pinned: Vec<i32> = links.iter().map(|l| l.version_n).collect();
             let run = autoresolve_runs::get_with(&db, ORG, RUN)
                 .await
                 .unwrap()
@@ -850,12 +873,19 @@ mod tests {
             if let Some(is_expected) = c.refused {
                 assert!(got.as_ref().is_err_and(is_expected), "{case}: {got:?}");
                 assert_eq!(run_ids, c.ids, "{case}: the run is unchanged");
+                assert!(pinned.iter().all(|n| *n == 1), "{case}: no link moved");
                 continue;
             }
             assert_eq!(got.unwrap().name, "postgres", "{case}");
             if let Some(saved) = saved {
                 let ids: Vec<String> = serde_json::from_str(&saved.connection_ids).unwrap();
                 assert_eq!(ids, c.saved_after, "{case}");
+                assert_eq!(pinned, [c.link_after], "{case}: only a permitted move");
+                let made = i32::from(c.flow != Some(c.saved_after)) + 1;
+                assert_eq!(
+                    saved.version_n, made,
+                    "{case}: an added MCP is a new version"
+                );
             }
             assert_eq!(run_ids, ["c1", "c2", "c3"], "{case}");
             assert_eq!(run.state, "investigating", "{case}");

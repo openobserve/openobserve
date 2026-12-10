@@ -624,6 +624,7 @@ export const BADGE_GROUPS = {
     mode: "dot",
     shape: "pill",
     values: {
+      waitinganalysis: { variant: "blue-soft", labelKey: "autoresolve.state.waitingAnalysis" },
       investigating: { variant: "blue-soft", labelKey: "autoresolve.state.investigating" },
       waitingapproval: { variant: "warning-soft", labelKey: "autoresolve.state.waitingApproval" },
       proceeding: { variant: "blue-soft", labelKey: "autoresolve.state.proceeding" },

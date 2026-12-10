@@ -38,6 +38,8 @@ pub struct NewTrigger {
     pub kind: TriggerKind,
     pub alert_id: String,
     pub enabled: bool,
+    /// The version of the AutoResolve this link runs.
+    pub version_n: i32,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
     pub created_by: String,
@@ -55,6 +57,9 @@ pub async fn add_with<C: ConnectionTrait>(conn: &C, link: NewTrigger) -> Result<
         kind: Set(link.kind.as_str().to_string()),
         alert_id: Set(link.alert_id),
         enabled: Set(link.enabled),
+        version_n: Set(link.version_n),
+        version_moved_by: Set(None),
+        version_moved_at_us: Set(None),
         approved_by: Set(link.approved_by),
         approved_at_us: Set(link.approved_at_us),
         created_by: Set(link.created_by),
@@ -98,6 +103,28 @@ pub async fn set_enabled_with<C: ConnectionTrait>(
             .col_expr(Column::ApprovedAtUs, Expr::value(at_us));
     }
     let res = update
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+/// Pins the link to version `n` and records who moved it and when. False when the link does
+/// not exist.
+pub async fn set_version_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+    n: i32,
+    by: &str,
+    at_us: i64,
+) -> Result<bool, Error> {
+    let res = Entity::update_many()
+        .col_expr(Column::VersionN, Expr::value(n))
+        .col_expr(Column::VersionMovedBy, Expr::value(by))
+        .col_expr(Column::VersionMovedAtUs, Expr::value(at_us))
+        .col_expr(Column::UpdatedAtUs, Expr::value(at_us))
         .filter(Column::Org.eq(org))
         .filter(Column::Id.eq(id))
         .exec(conn)
@@ -226,6 +253,7 @@ mod tests {
             kind: TriggerKind::Alert,
             alert_id: alert_id.into(),
             enabled: true,
+            version_n: 1,
             approved_by: Some("ada@example.com".into()),
             approved_at_us: Some(at),
             created_by: "ada@example.com".into(),
@@ -294,6 +322,16 @@ mod tests {
                 (true, Some("bob@example.com")),
                 "{backend}"
             );
+            assert_eq!((resumed.version_n, &resumed.version_moved_by), (1, &None));
+            let moved = set_version_with(&db, ORG, "l2", 3, "bob@example.com", 80).await;
+            assert!(moved.unwrap(), "{backend}");
+            let moved = get_with(&db, ORG, "f2", "l2").await.unwrap().unwrap();
+            assert_eq!(
+                (moved.version_n, moved.version_moved_by.as_deref()),
+                (3, Some("bob@example.com")),
+                "{backend}"
+            );
+            assert_eq!((moved.version_moved_at_us, moved.enabled), (Some(80), true));
 
             let named = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
             let of_f1 = list_for_autoresolves_with(&db, ORG, &named(&["f1"])).await;
