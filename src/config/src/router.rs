@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 51] = [
+const QUERIER_ROUTES: [(&str, usize); 54] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -70,6 +70,10 @@ const QUERIER_ROUTES: [(&str, usize); 51] = [
     // Queriers own the built-in GitHub sync, so its node-local sync time lives there.
     ("llm/models/built-in", 2), // /api/{org_id}/llm/models/built-in
     ("llm/models/refresh-built-in", 2), // /api/{org_id}/llm/models/refresh-built-in
+    // These answer a waiting user from the usage stream, so a querier leads their search.
+    ("billings/data_usage", 2), // /api/{org_id}/billings/data_usage/{usage_date}
+    ("advisor/streams", 2),     // /api/{org_id}/advisor/streams/...
+    ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
 const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
@@ -297,6 +301,19 @@ mod tests {
             )));
         }
         assert!(!is_querier_route("/api/org1/v1/profiles"));
+    }
+
+    #[test]
+    fn a_usage_read_a_user_waits_on_goes_to_a_querier() {
+        assert!(is_querier_route("/api/org1/billings/data_usage/2026-12-01"));
+        assert!(is_querier_route(
+            "/api/org1/advisor/streams/logs/default/analyse"
+        ));
+        assert!(is_querier_route(
+            "/api/v2/org1/alerts/auto_investigate/decisions?limit=10"
+        ));
+        assert!(!is_querier_route("/api/org1/advisor/config"));
+        assert!(!is_querier_route("/api/v2/org1/alerts"));
     }
 
     #[test]

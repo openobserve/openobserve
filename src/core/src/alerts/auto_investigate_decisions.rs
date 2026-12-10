@@ -23,12 +23,13 @@ use config::{
             AUTO_INVESTIGATE_DECISIONS_STREAM, DecisionRow, DecisionsQuery, GATE_WINDOW_SECS,
             ReasonCode,
         },
-        cluster::RoleGroup,
         search::{Query, Request as SearchRequest, SearchEventType},
         stream::StreamType,
     },
     utils::json,
 };
+
+use crate::search::{self as SearchService, input::SearchInput};
 
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 1000;
@@ -143,16 +144,9 @@ impl DecisionSource for MetaStream {
             use_cache: false,
             ..Default::default()
         };
-        let resp = crate::search::grpc_search::grpc_search(
-            &ider::ksuid(),
-            META_ORG_ID,
-            StreamType::Logs,
-            None,
-            &req,
-            Some(RoleGroup::Interactive),
-        )
-        .await
-        .and_then(|output| output.into_response())?;
+        // The router sends this route to a querier, so the search runs here.
+        let input = SearchInput::internal(ider::ksuid(), META_ORG_ID, StreamType::Logs, req);
+        let resp = SearchService::search(input).await?;
         if resp.is_partial {
             log::warn!(
                 "[AUTO_INVESTIGATE] partial decision log read: {}",
