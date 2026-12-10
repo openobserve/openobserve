@@ -822,6 +822,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @add-filter="onBreakdownAddFilter"
     />
 
+    <OEmptyState
+      v-else-if="mode === 'visualize' && visualizeLoadFailed"
+      class="min-h-0 flex-1"
+      size="block"
+      preset="load-error"
+      data-test="metrics-visualize-load-error"
+      @action="visualizeLoadFailed = false"
+    />
+
     <!-- VISUALIZE mode — the query-driven workspace. Mounts the constrained
          pageType="metrics" PanelEditor (same engine as the metrics editor route),
          where the user writes PromQL and builds a chart. Keyed on mode so it
@@ -868,6 +877,7 @@ import {
   defineAsyncComponent,
   defineComponent,
   onBeforeUnmount,
+  onErrorCaptured,
   nextTick,
   onMounted,
   ref,
@@ -2586,8 +2596,16 @@ export default defineComponent({
       },
       { flush: "post" },
     );
+    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued Run.
+    const visualizeLoadFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      if (instance?.$.type !== MetricsVisualize) return;
+      visualizeLoadFailed.value = true;
+      queuedVisualizeRun = null;
+    });
     watch(mode, (m) => {
       if (m !== "visualize") queuedVisualizeRun = null;
+      visualizeLoadFailed.value = false;
     });
 
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
@@ -2874,6 +2892,7 @@ export default defineComponent({
       onVisualizeSeedConsumed,
       visualizeMount,
       visualizeRef,
+      visualizeLoadFailed,
       isVisualizePending,
       visualizeRunTooltip,
       isAutoRunAvailable,

@@ -3189,6 +3189,31 @@ describe("MetricsExplorer wiring", () => {
       expect((wrapper.vm as any).visualizeSeed).toBeNull();
     });
 
+    it("drops a Run queued before a failed pane chunk, and Retry loads the pane without running it", async () => {
+      let reject!: () => void;
+      lazyVisualize.gate = new Promise<void>(
+        (_r, rj) => (reject = () => rj(new Error("chunk gone"))),
+      );
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      (wrapper.vm as any).onVisualizeRun();
+
+      reject();
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
+
+      lazyVisualize.gate = null;
+      await wrapper
+        .get('[data-test="metrics-visualize-load-error"] [data-test="o2-empty-state-action-retry"]')
+        .trigger("click");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+    });
+
     it("reports a failed pane chunk to the app error handler and Explore keeps working", async () => {
       lazyVisualize.fail = true;
       const errorHandler = vi.fn();
@@ -3197,6 +3222,8 @@ describe("MetricsExplorer wiring", () => {
       (wrapper.vm as any).setMode("visualize");
       await settle();
       expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
       expect(errorHandler).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),

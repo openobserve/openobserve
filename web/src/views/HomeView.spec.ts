@@ -1475,30 +1475,52 @@ describe("HomeView", () => {
   });
 
   describe("a tab chunk that fails to load", () => {
-    beforeEach(() => setFlag(false));
+    const chunk = { fails: true };
+    beforeEach(() => {
+      setFlag(false);
+      chunk.fails = true;
+    });
     afterEach(() => {
       vi.doMock("@/views/UsageTab.vue", usageStub);
       vi.resetModules();
     });
-
-    it("reports the failed Usage chunk to the app error handler and keeps Overview working", async () => {
-      // A fresh module graph, so this HomeView has not cached the tab an earlier test loaded.
-      vi.resetModules();
-      vi.doMock("@/views/UsageTab.vue", () => {
-        throw new Error("chunk gone");
-      });
-      const { default: FreshHome } = await import("./HomeView.vue");
-      const errorHandler = vi.fn();
-      wrapper = mount(FreshHome, {
-        global: { plugins: [i18n, store, router], config: { errorHandler } },
-      });
-      await flushPromises();
-      const tabs = wrapper.findComponent({ name: "OTabs" });
-      tabs.vm.$emit("update:modelValue", "usage");
+    const settle = async () => {
       await flushPromises();
       await vi.dynamicImportSettled();
       await flushPromises();
+    };
+    // A fresh module graph, so this HomeView has not cached the tab an earlier test loaded.
+    const mountFresh = async (errorHandler = vi.fn(), before?: () => Promise<void>) => {
+      vi.resetModules();
+      await before?.();
+      vi.doMock("@/views/UsageTab.vue", () => {
+        if (chunk.fails) throw new Error("chunk gone");
+        return usageStub();
+      });
+      vi.doMock("@/views/PinnedDashboardTab.vue", () => {
+        if (chunk.fails) throw new Error("chunk gone");
+        return {
+          __esModule: true,
+          default: { name: "PinnedDashboardTab", template: '<div data-test="pinned-tab-stub" />' },
+        };
+      });
+      const { default: FreshHome } = await import("./HomeView.vue");
+      const mounted = mount(FreshHome, {
+        global: { plugins: [i18n, store, router], config: { errorHandler } },
+      });
+      await settle();
+      return mounted;
+    };
+
+    it("ends the skeleton with the load error, reports it, keeps Overview working, and Retry loads Usage", async () => {
+      const errorHandler = vi.fn();
+      wrapper = await mountFresh(errorHandler);
+      const tabs = wrapper.findComponent({ name: "OTabs" });
+      tabs.vm.$emit("update:modelValue", "usage");
+      await settle();
       expect(has("usage-tab-stub")).toBe(false);
+      expect(has("home-skeleton-stub")).toBe(false);
+      expect(has("home-tab-load-error")).toBe(true);
       expect(errorHandler).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),
@@ -1507,6 +1529,55 @@ describe("HomeView", () => {
       tabs.vm.$emit("update:modelValue", "overview");
       await flushPromises();
       expect(has("overview-tab-stub")).toBe(true);
+      expect(has("home-tab-load-error")).toBe(false);
+
+      chunk.fails = false;
+      tabs.vm.$emit("update:modelValue", "usage");
+      await settle();
+      // Leaving the tab cleared the error, so coming back loads again.
+      expect(has("usage-tab-stub")).toBe(true);
+      expect(has("home-tab-load-error")).toBe(false);
+    });
+
+    it("loads the Usage tab again from the error's Retry", async () => {
+      wrapper = await mountFresh();
+      wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "usage");
+      await settle();
+      expect(has("home-tab-load-error")).toBe(true);
+
+      chunk.fails = false;
+      await wrapper.get('[data-test="o2-empty-state-action-retry"]').trigger("click");
+      await settle();
+      expect(has("home-skeleton-stub")).toBe(false);
+      expect(has("home-tab-load-error")).toBe(false);
+      expect(has("usage-tab-stub")).toBe(true);
+    });
+
+    it("ends the pinned tab's skeleton with the load error, and Retry loads it", async () => {
+      await router.replace({
+        name: "home",
+        query: { tab: "dash:default:d1", org_identifier: "default" },
+      });
+      // The fresh graph has its own pin state, so the pin is set on that copy.
+      wrapper = await mountFresh(vi.fn(), async () => {
+        const { useHomeDashboard: freshPins } = await import("@/composables/useHomeDashboard");
+        freshPins(i18n.global.t as never).homeDashboard.value = {
+          folderId: "default",
+          dashboardId: "d1",
+          label: raw("Pinned"),
+        };
+      });
+      await settle();
+      expect(has("pinned-tab-stub")).toBe(false);
+      expect(has("home-skeleton-stub")).toBe(false);
+      expect(has("home-tab-load-error")).toBe(true);
+
+      chunk.fails = false;
+      await wrapper.get('[data-test="o2-empty-state-action-retry"]').trigger("click");
+      await settle();
+      expect(has("home-tab-load-error")).toBe(false);
+      expect(has("pinned-tab-stub")).toBe(true);
+      await router.replace({ path: "/" });
     });
   });
 });
