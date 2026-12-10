@@ -197,6 +197,8 @@ const lazyVisualize = vi.hoisted(() => {
     fail: false,
     gate: null as Promise<void> | null,
     onUserRun: vi.fn(),
+    runQuery: vi.fn(),
+    applyPanelData: vi.fn(),
     factory: async () => {
       state.loads += 1;
       if (state.gate) await state.gate;
@@ -216,7 +218,12 @@ const lazyVisualize = vi.hoisted(() => {
               Object.assign(dashboardPanelData.data, props.seed);
               emit("seed-consumed");
             }
-            return { dashboardPanelData, onUserRun: state.onUserRun };
+            return {
+              dashboardPanelData,
+              onUserRun: state.onUserRun,
+              runQuery: state.runQuery,
+              applyPanelData: state.applyPanelData,
+            };
           },
           template:
             '<div data-test="metrics-visualize-loaded">{{ dashboardPanelData.data.queries[0].query }}</div>',
@@ -3102,6 +3109,8 @@ describe("MetricsExplorer wiring", () => {
       lazyVisualize.fail = false;
       lazyVisualize.gate = null;
       lazyVisualize.onUserRun.mockClear();
+      lazyVisualize.runQuery.mockClear();
+      lazyVisualize.applyPanelData.mockClear();
     });
 
     it("runs a Run pressed while the pane loads once the pane is ready, and only once", async () => {
@@ -3124,6 +3133,51 @@ describe("MetricsExplorer wiring", () => {
 
       (wrapper.vm as any).onVisualizeRun();
       expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(2);
+    });
+
+    it("runs a Refresh and a history pick made while the pane loads once the pane is ready", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onRefresh();
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange });
+      expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      expect(lazyVisualize.applyPanelData).not.toHaveBeenCalled();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.runQuery).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledWith("blob", timeRange, true);
+      expect(lazyVisualize.runQuery.mock.invocationCallOrder[0]).toBeLessThan(
+        lazyVisualize.applyPanelData.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("applies a history pick made while a seeded pane loads, after the seed", async () => {
+      routerState.query = {
+        mode: "visualize",
+        metrics_data: blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] }),
+      };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange, run: false });
+      (wrapper.vm as any).onRefresh();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledWith("blob", timeRange, false);
+      // The seeded pane runs on mount, so the Refresh is not run a second time.
+      expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      routerState.query = {};
     });
 
     it("does not queue a Run while a seeded pane loads, since the pane runs its seed on mount", async () => {

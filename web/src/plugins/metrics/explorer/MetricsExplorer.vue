@@ -2539,7 +2539,7 @@ export default defineComponent({
       // re-derives its own window from `selectedDate` inside runQuery, so there
       // is nothing to refresh here but the chart itself.
       if (mode.value === "visualize") {
-        visualizeRef.value?.runQuery?.();
+        callVisualize("refresh", (pane) => pane.runQuery?.());
         return;
       }
 
@@ -2574,37 +2574,45 @@ export default defineComponent({
     /** The auto-refresh timer. Keeps the no-data set; see onRefresh. */
     const onRefreshTick = () => onRefresh({ manual: false });
 
-    // A Run pressed while the pane chunk loads is kept (once) and runs when the pane is ready.
-    let queuedVisualizeRun: true[] | null = null;
-    const userRun = (extra: true[]) =>
-      visualizeRef.value?.onUserRun?.(selectedDate.value, ...extra);
-    const runVisualize = (...extra: true[]) => {
-      if (visualizeRef.value?.onUserRun) return userRun(extra);
-      // A seeded pane runs its query on mount, so queueing would run it twice.
-      if (mode.value === "visualize" && !visualizeSeed.value) queuedVisualizeRun = extra;
+    // Pane calls made while its chunk loads (Run, Refresh, a history pick) are kept, the latest of each kind in order, and replayed when the pane is ready.
+    type PaneCall = (pane: NonNullable<typeof visualizeRef.value>) => unknown;
+    const queuedVisualize = new Map<"run" | "refresh" | "history", PaneCall>();
+    const callVisualize = (kind: "run" | "refresh" | "history", call: PaneCall) => {
+      if (visualizeRef.value?.onUserRun) {
+        call(visualizeRef.value);
+        return;
+      }
+      if (mode.value !== "visualize") return;
+      // A seeded pane runs its query on mount, so queueing a run would run it twice.
+      if (kind !== "history" && visualizeSeed.value) return;
+      queuedVisualize.delete(kind);
+      queuedVisualize.set(kind, call);
     };
     watch(
       () => visualizeRef.value?.onUserRun,
       async (onUserRun) => {
-        if (!onUserRun || !queuedVisualizeRun) return;
-        const extra = queuedVisualizeRun;
-        queuedVisualizeRun = null;
+        if (!onUserRun || !queuedVisualize.size) return;
+        const calls = [...queuedVisualize.values()];
+        queuedVisualize.clear();
         // Same two ticks the pane waits on mount before its panel editor can run.
         await nextTick();
         await nextTick();
-        userRun(extra);
+        const pane = visualizeRef.value;
+        if (pane?.onUserRun) calls.forEach((call) => call(pane));
       },
       { flush: "post" },
     );
-    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued Run.
+    const runVisualize = (...extra: true[]) =>
+      callVisualize("run", (pane) => pane.onUserRun?.(selectedDate.value, ...extra));
+    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
     const visualizeLoadFailed = ref(false);
     onErrorCaptured((_err, instance) => {
       if (instance?.$.type !== MetricsVisualize) return;
       visualizeLoadFailed.value = true;
-      queuedVisualizeRun = null;
+      queuedVisualize.clear();
     });
     watch(mode, (m) => {
-      if (m !== "visualize") queuedVisualizeRun = null;
+      if (m !== "visualize") queuedVisualize.clear();
       visualizeLoadFailed.value = false;
     });
 
@@ -2626,7 +2634,9 @@ export default defineComponent({
       timeRange: SelectedDate;
       run?: boolean;
     }) => {
-      visualizeRef.value?.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false);
+      callVisualize("history", (pane) =>
+        pane.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false),
+      );
       track("metrics_explorer_history_loaded");
     };
 
