@@ -1169,7 +1169,7 @@ mod tests {
             )
         };
         checker.fail_stream_read_once(user, "other");
-        assert_eq!(read().await, Ok(Some(vec!["sel".into()])));
+        assert_eq!(read().await, Err(UnavailableReason::Timeout.into()));
 
         checker.set_list_mode(user, ListMode::On);
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);

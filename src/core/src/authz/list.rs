@@ -910,7 +910,7 @@ pub async fn readable_streams(
     let streams = scope.narrow(streams);
     let settings = checker.list_settings(user_id);
     if settings.mode == ListMode::Off {
-        return Ok(legacy_readable_streams(checker, user_id, org_id, streams).await);
+        return legacy_readable_or_outage(checker, site, user_id, org_id, streams).await;
     }
     let (readable, _) = answer_with_settings(
         settings,
@@ -1208,6 +1208,23 @@ pub async fn legacy_readable_streams(
     Some(readable)
 }
 
+/// [`legacy_readable_streams`], or `Err` when an outage hid one of `streams` from it.
+pub async fn legacy_readable_or_outage(
+    checker: &dyn StreamAccessChecker,
+    site: Site,
+    user_id: &str,
+    org_id: &str,
+    streams: HashSet<(StreamType, String)>,
+) -> Result<Option<StreamSet>, AuthzUnavailable> {
+    let requested = streams.len();
+    let (readable, denials) =
+        error_denials_of(legacy_readable_streams(checker, user_id, org_id, streams)).await;
+    match denials.hidden_error_among(&readable, requested) {
+        Some(reason) => Err(unavailable(site, reason.into())),
+        None => Ok(readable),
+    }
+}
+
 /// A legacy per-object Check whose failure is charged to that object, for a set answer.
 pub async fn legacy_object_outcome(
     checks: &dyn LegacyChecks,
@@ -1255,7 +1272,9 @@ async fn answer_with_settings<
             .map(|(readable, answers)| (scope.narrow_answer(readable), answers))
     };
     match settings.mode {
-        ListMode::Off => Ok((legacy().await, ModeAnswers::Legacy)),
+        ListMode::Off => served_legacy(site, legacy(), || requested(ListMode::Off))
+            .await
+            .map(|readable| (readable, ModeAnswers::Legacy)),
         ListMode::On => {
             let cutoff = settings.small_request_objects;
             let requested: Option<Vec<(StreamType, &str)>> = if cutoff == 0 {
@@ -1283,10 +1302,9 @@ async fn answer_with_settings<
                 }
             };
             if let Some(requested) = requested {
-                let (readable, denials) = error_denials_of(legacy()).await;
-                if let Some(reason) = denials.hidden_error(&readable, requested) {
-                    return Err(unavailable(site, reason.into()));
-                }
+                let readable =
+                    served_legacy(site, legacy(), || std::future::ready(requested.into_iter()))
+                        .await?;
                 return Ok((readable, ModeAnswers::SmallOn));
             }
             match new(ListMode::On).await {
@@ -1295,24 +1313,34 @@ async fn answer_with_settings<
             }
         }
         ListMode::Shadow => {
-            if !sampled(settings.shadow_sample) {
-                return Ok((legacy().await, ModeAnswers::Legacy));
-            }
-            let Some(_slot) = ShadowSlot::claim() else {
-                shadow_skipped(site, "busy");
-                return Ok((legacy().await, ModeAnswers::Legacy));
+            let slot = sampled(settings.shadow_sample).then(|| {
+                let slot = ShadowSlot::claim();
+                if slot.is_none() {
+                    shadow_skipped(site, "busy");
+                }
+                slot
+            });
+            let Some(Some(_slot)) = slot else {
+                return served_legacy(site, legacy(), || requested(ListMode::Shadow))
+                    .await
+                    .map(|readable| (readable, ModeAnswers::Legacy));
             };
             let deadline = shadow_deadline();
-            let ((legacy_answer, legacy_errors), new_answer) = futures::join!(
-                counted(legacy()),
+            let (((legacy_answer, denials), legacy_errors), new_answer) = futures::join!(
+                counted(error_denials_of(legacy())),
                 tokio::time::timeout_at(deadline, counted(new(ListMode::Shadow))),
             );
+            let requested: Vec<_> = requested(ListMode::Shadow).await.collect();
+            if let Some(reason) = denials.hidden_error(&legacy_answer, requested.iter().copied()) {
+                shadow_skipped(site, "legacy_error");
+                return Err(unavailable(site, reason.into()));
+            }
             let Ok((new_answer, _)) = new_answer else {
                 shadow_skipped(site, "new_timeout");
                 return Ok((legacy_answer, ModeAnswers::Legacy));
             };
-            let requested = requested(ListMode::Shadow)
-                .await
+            let requested = requested
+                .into_iter()
                 .map(|(kind, name)| (kind, name.to_string()))
                 .collect();
             compare_shadow(
@@ -1332,6 +1360,27 @@ async fn answer_with_settings<
             };
             Ok((legacy_answer, answers))
         }
+    }
+}
+
+/// The legacy answer, or `Err` when an outage hid a requested stream from it.
+/// `requested` runs after `legacy`, since some sites list their streams inside `legacy`.
+async fn served_legacy<'a, I, RF>(
+    site: Site,
+    legacy: impl Future<Output = Option<StreamSet>>,
+    requested: impl FnOnce() -> RF,
+) -> Result<Option<StreamSet>, AuthzUnavailable>
+where
+    I: Iterator<Item = (StreamType, &'a str)>,
+    RF: Future<Output = I>,
+{
+    let (readable, denials) = error_denials_of(legacy).await;
+    if denials.first().is_none() {
+        return Ok(readable);
+    }
+    match denials.hidden_error(&readable, requested().await) {
+        Some(reason) => Err(unavailable(site, reason.into())),
+        None => Ok(readable),
     }
 }
 
@@ -2028,7 +2077,7 @@ pub(crate) mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.reason, UnavailableReason::Timeout);
-        readable_streams(
+        let off_error = readable_streams(
             &fake,
             "small_stream_error",
             off_user,
@@ -2037,10 +2086,78 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(off_error.reason, UnavailableReason::Timeout);
         let calls = fake.calls(user);
         assert_eq!((calls.types_access, calls.lists), (0, 0));
         assert_eq!(calls, fake.calls(off_user));
+    }
+
+    #[tokio::test]
+    async fn off_and_shadow_answer_a_requested_streams_timeout_as_unavailable() {
+        let _serial = SHADOW_TESTS.lock().await;
+        for (mode, sample) in [
+            (ListMode::Off, 0.0),
+            (ListMode::Shadow, 0.0),
+            (ListMode::Shadow, 1.0),
+        ] {
+            let fake = FakeStreamChecker::default();
+            let user = "legacy-mode-timeout@example.com";
+            fake.set_list_mode(user, mode);
+            fake.set_shadow_sample(user, sample);
+            grant(&fake, user, StreamType::Logs, "allowed");
+            grant(&fake, user, StreamType::Logs, "failed");
+            fake.fail_stream_read_once(user, "failed");
+            let streams = typed(StreamType::Logs, &["allowed".into(), "failed".into()]);
+
+            let error = readable_streams(
+                &fake,
+                "legacy_mode_timeout",
+                user,
+                ORG,
+                streams,
+                &Scope::every(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                error.reason,
+                UnavailableReason::Timeout,
+                "{mode:?} {sample}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn off_and_shadow_still_filter_an_explicit_deny() {
+        let _serial = SHADOW_TESTS.lock().await;
+        for (mode, sample) in [
+            (ListMode::Off, 0.0),
+            (ListMode::Shadow, 0.0),
+            (ListMode::Shadow, 1.0),
+        ] {
+            let fake = FakeStreamChecker::default();
+            let user = "legacy-mode-deny@example.com";
+            fake.set_list_mode(user, mode);
+            fake.set_shadow_sample(user, sample);
+            grant(&fake, user, StreamType::Logs, "allowed");
+            let streams = typed(StreamType::Logs, &["allowed".into(), "denied".into()]);
+
+            let readable = readable_streams(
+                &fake,
+                "legacy_mode_deny",
+                user,
+                ORG,
+                streams,
+                &Scope::every(),
+            )
+            .await;
+            assert_eq!(
+                readable,
+                Ok(Some(typed(StreamType::Logs, &["allowed".into()]))),
+                "{mode:?} {sample}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2068,7 +2185,7 @@ pub(crate) mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.reason, UnavailableReason::Timeout);
-        readable_streams(
+        let off_error = readable_streams(
             &fake,
             "small_stream_timeout",
             off_user,
@@ -2077,7 +2194,8 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
+        assert_eq!(off_error.reason, UnavailableReason::Timeout);
         let calls = fake.calls(user);
         assert_eq!(calls.types_access, 0);
         assert_eq!(calls, fake.calls(off_user));
@@ -2755,7 +2873,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn off_mode_returns_the_legacy_answers_including_the_probe_fallback_and_dropped_rows() {
+    async fn off_mode_answers_a_failed_check_after_the_probe_fallback_as_unavailable() {
         let fake = FakeStreamChecker::default();
         let user = "u11-off@example.com";
         fake.grant_read_all(user, ORG, StreamType::Logs);
@@ -2763,7 +2881,7 @@ pub(crate) mod tests {
         fake.fail_org_wide_once(user);
         fake.fail_stream_read_once(user, "b");
         let streams = typed(StreamType::Logs, &["a".to_string(), "b".to_string()]);
-        let kept = readable_streams(
+        let error = readable_streams(
             &fake,
             SITE_SERVICE_STREAMS,
             user,
@@ -2772,11 +2890,11 @@ pub(crate) mod tests {
             &Scope::every(),
         )
         .await
-        .unwrap();
+        .unwrap_err();
         assert_eq!(
-            kept,
-            Some(typed(StreamType::Logs, &["a".to_string()])),
-            "the failed probe falls back to stream Checks; the failed Check drops b"
+            error.reason,
+            UnavailableReason::Timeout,
+            "the failed probe falls back to stream Checks; the failed Check on b is an outage"
         );
         let calls = fake.calls(user);
         assert_eq!((calls.streams, calls.org_wide.len()), (2, 1));
@@ -3108,10 +3226,14 @@ pub(crate) mod tests {
         };
         let streams = typed(StreamType::Logs, &["a".to_string()]);
         fake.fail_stream_read_once(user, "a");
-        let kept = readable_streams(&fake, site, user, ORG, streams.clone(), &Scope::every())
+        let error = readable_streams(&fake, site, user, ORG, streams.clone(), &Scope::every())
             .await
-            .unwrap();
-        assert_eq!(kept, Some(HashSet::new()), "legacy drops the failed row");
+            .unwrap_err();
+        assert_eq!(
+            error.reason,
+            UnavailableReason::Timeout,
+            "the failed row is not dropped"
+        );
         #[cfg(feature = "enterprise")]
         assert_eq!(skipped("legacy_error"), 1);
         let held = ShadowSlot::claim().expect("slot free");

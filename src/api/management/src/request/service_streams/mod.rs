@@ -441,6 +441,9 @@ pub async fn correlate_streams(
                 (StatusCode::OK, Json(serde_json::json!(null))).into_response()
             }
             Err(e) => {
+                if let Some(err) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                    return openobserve_core::authz::list::authz_unavailable_response(err);
+                }
                 log::error!(
                     "[correlation] error: failed correlation for org_id={}, source_stream={}, error={}",
                     org_id,

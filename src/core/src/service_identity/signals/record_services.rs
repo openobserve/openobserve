@@ -486,7 +486,7 @@ pub async fn correlate_with_places(
             identity,
             groups,
         )
-        .await
+        .await?
         .into_iter()
         .collect();
     }
@@ -511,6 +511,7 @@ pub async fn correlate_with_places(
 }
 
 /// The location's service that the spans `reader` may read vote for; a failure gives none.
+/// `Err` only for an authorization outage, so hidden spans never silently change the vote.
 #[cfg(feature = "enterprise")]
 async fn span_candidate(
     org_id: &str,
@@ -520,20 +521,22 @@ async fn span_candidate(
     (window, recent): ((i64, i64), bool),
     identity: &ServiceIdentityConfig,
     groups: &[FieldAlias],
-) -> Option<String> {
+) -> Result<Option<String>, crate::authz::list::AuthzUnavailable> {
     // The span vote runs a search, so a refused search leaves correlate its other ranks.
-    search_service::check_org_search_allowed(org_id).ok()?;
+    if search_service::check_org_search_allowed(org_id).is_err() {
+        return Ok(None);
+    }
     let started = Instant::now();
     // One candidate needs no vote: correlate names it anyway.
     if located.len() < 2 {
-        return None;
+        return Ok(None);
     }
     let names: Vec<String> = located.iter().map(|c| c.service.clone()).collect();
     let readable = match reader {
         Reader::System => None,
         Reader::User(user_id) => {
             let wanted = located.iter().flat_map(|c| c.trace_streams.iter().cloned());
-            Some(readable_trace_streams(org_id, user_id, wanted.collect()).await)
+            readable_trace_streams(org_id, user_id, wanted.collect()).await?
         }
     };
     let streams = searchable_trace_streams(
@@ -542,7 +545,7 @@ async fn span_candidate(
     );
     // Spans the caller may not read must not name the service, even indirectly.
     if streams.is_empty() {
-        return None;
+        return Ok(None);
     }
     let scope = Scope {
         org: org_id,
@@ -557,30 +560,23 @@ async fn span_candidate(
         streams.len(),
         started.elapsed()
     );
-    found
+    Ok(found)
 }
 
 /// The trace `streams` the user may read, by the per-stream check the search path applies.
+/// `None` reads every stream.
 #[cfg(feature = "enterprise")]
 async fn readable_trace_streams(
     org_id: &str,
     user_id: &str,
     streams: Vec<String>,
-) -> HashSet<String> {
-    use config::meta::service_streams::{RelatedStreams, StreamInfo};
-    let related = RelatedStreams {
-        logs: vec![],
-        traces: streams.into_iter().map(StreamInfo::new).collect(),
-        metrics: vec![],
-        profiles: vec![],
-    };
-    let checker = crate::authz::active_checker();
-    crate::authz::legacy_readable_related_streams(checker.as_ref(), user_id, org_id, related)
-        .await
-        .traces
+) -> Result<Option<HashSet<String>>, crate::authz::list::AuthzUnavailable> {
+    let wanted = streams
         .into_iter()
-        .map(|info| info.stream_name)
-        .collect()
+        .map(|name| (StreamType::Traces, name))
+        .collect();
+    let readable = crate::authz::try_readable_org_streams(user_id, org_id, wanted).await?;
+    Ok(readable.map(|readable| readable.into_iter().map(|(_, name)| name).collect()))
 }
 
 /// Each distinct candidate trace stream `may_read` keeps, sorted so equal sets look up alike.
