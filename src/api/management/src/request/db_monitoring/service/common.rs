@@ -2235,7 +2235,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn off_keeps_stream_denials_on_check_errors() {
+        async fn off_keeps_stream_denials_and_answers_check_errors_as_an_outage() {
             for failed in [false, true] {
                 let fake = FakeStreamChecker::default();
                 let user = "dbm-off";
@@ -2244,12 +2244,11 @@ mod tests {
                 if failed {
                     fake.fail_stream_read_once(user, "allowed");
                 }
-                let actual = within_budget(4, readable(&fake, user, streams()))
-                    .await
-                    .unwrap();
-                assert_eq!(actual.is_empty(), failed);
-                if !failed {
-                    assert_eq!(actual, vec!["allowed"]);
+                let actual = within_budget(4, readable(&fake, user, streams())).await;
+                if failed {
+                    assert_eq!(actual, Err(UnavailableReason::Timeout.into()));
+                } else {
+                    assert_eq!(actual, Ok(vec!["allowed".to_string()]));
                 }
                 let calls = fake.calls(user);
                 assert_eq!(calls.org_wide_checks, 1);

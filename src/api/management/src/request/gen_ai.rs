@@ -836,7 +836,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn off_and_shadow_keep_legacy_answers_and_deduplicate_checks() {
+    async fn off_and_shadow_answer_a_legacy_outage_and_deduplicate_checks() {
         let _slot = SHADOW_TESTS.lock().await;
         let user = "gen-ai-legacy@example.com";
         let pairs = stream_pairs(&[
@@ -881,11 +881,10 @@ mod tests {
                     },
                 ),
             )
-            .await
-            .unwrap();
-            assert_eq!(actual, expected, "{mode:?}");
-            assert!(!actual[&("logs".to_string(), "first".to_string())]);
-            assert!(actual[&("logs".to_string(), "second".to_string())]);
+            .await;
+            // The bare legacy map drops `first`; served, that hidden outage must be a 503.
+            assert!(!expected[&("logs".to_string(), "first".to_string())]);
+            assert_eq!(actual, Err(UnavailableReason::Timeout.into()), "{mode:?}");
             assert_eq!(
                 *fallbacks.lock().unwrap(),
                 stream_pairs(&[("foo", "fallback")])
@@ -894,6 +893,19 @@ mod tests {
             if mode == ListMode::Off {
                 assert_eq!(fake.calls(user).types_access, 0);
             }
+            let denied = stream_pairs(&[("logs", "second"), ("logs", "denied")]);
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &denied,
+                deny_fallback,
+            )
+            .await
+            .unwrap();
+            assert!(actual[&denied[0]], "{mode:?}");
+            assert!(!actual[&denied[1]], "{mode:?}");
         }
     }
 

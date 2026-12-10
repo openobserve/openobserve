@@ -1508,7 +1508,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_off_and_shadow_sources_keep_legacy_check_denials() {
+    async fn test_off_and_shadow_sources_answer_a_legacy_check_outage_and_keep_denials() {
         let _slot = SHADOW_TESTS.lock().await;
         let checker = fake_checker();
         for mode in [ListMode::Off, ListMode::Shadow] {
@@ -1525,15 +1525,16 @@ mod tests {
             );
             checker.fail_stream_read_once(&user_id, "granted");
             let requested = source_streams();
-            let readable = fake_sources_in_mode(&checker, "org", &user_id, &requested)
-                .await
-                .unwrap();
-            assert_eq!(readable, Some(StreamSet::new()));
+            let readable = fake_sources_in_mode(&checker, "org", &user_id, &requested).await;
+            assert_eq!(readable, Err(UnavailableReason::Timeout.into()), "{mode:?}");
             assert_eq!(checker.calls(&user_id).streams, requested.len());
             assert_eq!(checker.calls(&user_id).object_checks, 0);
             if mode == ListMode::Off {
                 assert_eq!(checker.calls(&user_id).types_access, 0);
             }
+            let readable = fake_sources_in_mode(&checker, "org", &user_id, &requested).await;
+            let granted = StreamSet::from([(StreamType::Logs, "granted".to_string())]);
+            assert_eq!(readable, Ok(Some(granted)), "{mode:?}");
         }
     }
 
