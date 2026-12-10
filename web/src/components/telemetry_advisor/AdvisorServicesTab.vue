@@ -15,71 +15,82 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-2 p-4" data-test="telemetry-advisor-services">
-    <div class="flex items-center gap-2">
-      <OText variant="meta" as="p" class="min-w-0 flex-1">{{
-        t("telemetryAdvisor.period.spans")
-      }}</OText>
-      <OButton
-        variant="outline"
-        size="icon-sm"
-        icon-left="refresh"
-        :loading="live.state.value === 'running'"
-        data-test="telemetry-advisor-services-refresh"
-        @click="run"
-      >
-        <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-      </OButton>
-      <AdvisorAboutButton
-        :label="t('telemetryAdvisor.services.about')"
-        data-test="telemetry-advisor-services-about"
-      >
-        <OText variant="meta" as="p">{{ t("telemetryAdvisor.services.note") }}</OText>
-      </AdvisorAboutButton>
-    </div>
+  <div class="flex min-h-0 flex-1 flex-col" data-test="telemetry-advisor-services">
     <OBanner
       v-if="live.partial.value"
       variant="warning"
       dense
+      class="mx-4 mt-3 shrink-0"
       data-test="telemetry-advisor-services-partial"
     >
       {{ t("telemetryAdvisor.live.partial") }}
     </OBanner>
-    <OTable
-      :data="live.groups.value"
-      :columns="columns"
-      row-key="key"
-      :page-size="50"
-      :page-size-options="[50, 100, 250]"
-      :show-global-filter="false"
-      :loading="live.state.value === 'running' && !live.groups.value.length"
-      :error="live.state.value === 'error' ? live.error.value : null"
-      data-test="telemetry-advisor-services-table"
-    >
-      <template #cell-service="{ row }">
-        <span v-if="row.other" class="text-text-secondary">{{
-          t("telemetryAdvisor.services.other")
-        }}</span>
-        <span v-else-if="row.key === null" class="text-text-secondary">{{
-          t("telemetryAdvisor.values.empty")
-        }}</span>
-        <OText v-else variant="mono" truncate>{{ row.key }}</OText>
-      </template>
-      <template #cell-bar="{ row }">
-        <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
-      </template>
-      <template #empty>
-        <OEmptyState
-          v-if="live.state.value !== 'running'"
-          size="inline"
-          icon="info"
-          :title="t('telemetryAdvisor.services.empty')"
-        />
-      </template>
-      <template #error="{ message }">
-        <OEmptyState preset="load-error" size="inline" :description="raw(message)" @action="run" />
-      </template>
-    </OTable>
+    <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
+      <OTable
+        :frame="false"
+        :data="live.groups.value"
+        :columns="columns"
+        row-key="key"
+        :page-size="50"
+        :page-size-options="[50, 100, 250]"
+        :show-global-filter="false"
+        :loading="live.state.value === 'running' && !live.groups.value.length"
+        :error="live.state.value === 'error' ? live.error.value : null"
+        data-test="telemetry-advisor-services-table"
+      >
+        <template #toolbar>
+          <OText variant="meta" as="p" class="min-w-0 flex-1">{{
+            t("telemetryAdvisor.period.spans")
+          }}</OText>
+        </template>
+        <template #toolbar-trailing>
+          <OButton
+            variant="outline"
+            size="icon-sm"
+            icon-left="refresh"
+            :loading="live.state.value === 'running'"
+            data-test="telemetry-advisor-services-refresh"
+            @click="run"
+          >
+            <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
+          </OButton>
+          <AdvisorAboutButton
+            :label="t('telemetryAdvisor.services.about')"
+            data-test="telemetry-advisor-services-about"
+          >
+            <OText variant="meta" as="p">{{ t("telemetryAdvisor.services.note") }}</OText>
+          </AdvisorAboutButton>
+        </template>
+        <template #cell-service="{ row }">
+          <span v-if="row.other" class="text-text-secondary">{{
+            t("telemetryAdvisor.services.other")
+          }}</span>
+          <span v-else-if="row.key === null" class="text-text-secondary">{{
+            t("telemetryAdvisor.values.empty")
+          }}</span>
+          <OText v-else variant="mono" truncate>{{ row.key }}</OText>
+        </template>
+        <template #cell-bar="{ row }">
+          <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
+        </template>
+        <template #empty>
+          <OEmptyState
+            v-if="live.state.value !== 'running'"
+            size="inline"
+            icon="info"
+            :title="t('telemetryAdvisor.services.empty')"
+          />
+        </template>
+        <template #error="{ message }">
+          <OEmptyState
+            preset="load-error"
+            size="inline"
+            :description="raw(message)"
+            @action="run"
+          />
+        </template>
+      </OTable>
+    </div>
   </div>
 </template>
 
