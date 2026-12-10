@@ -201,6 +201,15 @@ fn merge_around(
     resp.took_detail = resp_forward.took_detail.clone();
     resp.took_detail.add(&resp_backward.took_detail);
     resp.cached_ratio = (resp_forward.cached_ratio + resp_backward.cached_ratio) / 2;
+    for err in resp_backward
+        .function_error
+        .iter()
+        .chain(&resp_forward.function_error)
+    {
+        if !resp.function_error.contains(err) {
+            resp.function_error.push(err.clone());
+        }
+    }
     resp
 }
 
@@ -281,6 +290,16 @@ mod tests {
         assert_eq!(order, [5, 4, 3, 2]);
         assert_eq!(resp.total, 4);
         assert_eq!(resp.size, 4);
+    }
+
+    #[test]
+    fn test_merge_around_keeps_both_halves_function_errors_once() {
+        let half = |errs: &[&str]| config::meta::search::Response {
+            function_error: errs.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        };
+        let resp = merge_around((&half(&["vrl failed", "b"]), &half(&["vrl failed"])), 4);
+        assert_eq!(resp.function_error, ["vrl failed", "b"]);
     }
 
     #[test]

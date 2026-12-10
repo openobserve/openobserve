@@ -246,13 +246,16 @@ where
 {
     let start = std::time::Instant::now();
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+    let guard = SearchStreamGuard::new(ctx.org_id.clone(), ctx.trace_id.clone());
+    let client_left = guard.client_left();
     let search = run(tx).instrument(http_span);
 
     // Reports and audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
         let outcome = search.await;
+        // The guard drops with the receiver, before the run can see the closed channel.
         let code = match &outcome {
+            _ if client_left.load(std::sync::atomic::Ordering::Relaxed) => 499,
             Some(Ok(())) => 200,
             Some(Err((status, _))) => *status,
             None => 499,
@@ -272,18 +275,17 @@ where
         }
     });
 
-    sse_response(rx, org_id, trace_id, shape)
+    sse_response(rx, guard, shape)
 }
 
 /// Streams a search's events as SSE, letting `shape` edit each result page.
 /// Dropping the response before a terminal event cancels the search.
 fn sse_response<E: StreamError>(
     rx: mpsc::Receiver<Result<StreamResponses, E>>,
-    org_id: String,
-    trace_id: String,
+    mut guard: SearchStreamGuard,
     mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
-    let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
+    let trace_id = guard.trace_id().to_string();
 
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
         let event = match event {

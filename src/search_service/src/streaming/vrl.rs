@@ -84,8 +84,12 @@ pub fn apply_result_array_vrl(
     }
 }
 
+/// Keeps only the objects a VRL returned; a scalar or a nested array is no row.
 pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
-    (!value.is_null()).then(|| config::utils::flatten::flatten(value).unwrap())
+    value
+        .is_object()
+        .then(|| config::utils::flatten::flatten(value).ok())
+        .flatten()
 }
 
 #[cfg(test)]
@@ -101,6 +105,15 @@ mod tests {
         };
         apply_result_array_vrl(&mut res, vrl, "default", "test", "t");
         res
+    }
+
+    #[test]
+    fn a_non_object_item_is_dropped_instead_of_panicking() {
+        let res = run(
+            "#ResultArray#SkipVRL#\n. = [1, \"a\", {\"b\": 2}]",
+            vec![json::json!({"a": 1})],
+        );
+        assert_eq!(res.hits, vec![json::json!({"b": 2})]);
     }
 
     #[test]
@@ -150,6 +163,8 @@ mod tests {
     #[test]
     fn test_flatten_vrl_result_filters_null_and_preserves_nested_records() {
         assert_eq!(flatten_vrl_result(json::Value::Null), None);
+        assert_eq!(flatten_vrl_result(json::json!(1)), None);
+        assert_eq!(flatten_vrl_result(json::json!(["a"])), None);
         assert_eq!(
             flatten_vrl_result(json::json!({"nested": {"value": 42}})),
             Some(json::json!({"nested_value": 42}))
