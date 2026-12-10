@@ -42,11 +42,15 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE,
+    get_config,
+    meta::{cluster::RoleGroup, stream::StreamType},
+    utils::time::now_micros,
+};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::input::{RangeLimit, SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -258,7 +262,7 @@ struct RecentIngestedTraceStream {
 // **No builder here spells a `_timestamp` bound**, and none elsewhere in DBM
 // does either (`build_stats_sql` in the api-management read layer included).
 // The window travels in the request payload: every string here is executed
-// through [`run_dbm_search`], which puts `(start_time, end_time)` on
+// through `run_rollup_search` or a read-API harness, which puts `(start_time, end_time)` on
 // `config::meta::search::Query`, and the planner pushes that down as a physical
 // `_timestamp >= start AND _timestamp < end` FilterExec attached to EACH scan
 // (`search/src/datafusion/datasource/helpers.rs`) — per table alias, so even
@@ -1021,7 +1025,7 @@ async fn process_window(
     // `to_record` re-stamps the same value — passing it keeps the row
     // self-consistent between the two.
     let rank_sql = build_rank_sql(stream_name, ROLLUP_TOP_N, has_rows_col, end_time);
-    let stage1_rows = run_dbm_search(org_id, None, rank_sql, start_time, end_time, false)
+    let stage1_rows = run_rollup_search(org_id, rank_sql, start_time, end_time)
         .await
         .map_err(search_failed)?;
     if stage1_rows.is_empty() {
@@ -1035,8 +1039,8 @@ async fn process_window(
     let totals_sql = build_totals_sql(stream_name, has_rows_col, end_time);
     let error_sql = build_error_class_sql(stream_name);
     let (totals_rows, error_rows) = tokio::join!(
-        run_dbm_search(org_id, None, totals_sql, start_time, end_time, false),
-        run_dbm_search(org_id, None, error_sql, start_time, end_time, false)
+        run_rollup_search(org_id, totals_sql, start_time, end_time),
+        run_rollup_search(org_id, error_sql, start_time, end_time)
     );
     let (totals_rows, error_rows) = (
         totals_rows.map_err(search_failed)?,
@@ -1106,53 +1110,26 @@ pub fn dbm_search_request(
     }
 }
 
-/// Run one rollup query through the same search harness as the service-graph
-/// processor (`search_service::search`, `StreamType::Traces`). Also used by the
-/// read API's live tail, which runs the same bounded two-stage SQL over the
-/// un-rolled-up span tail (design D4).
-pub async fn run_dbm_search(
+/// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.
+async fn run_rollup_search(
     org_id: &str,
-    user_id: Option<&str>,
     sql: String,
     start_time: i64,
     end_time: i64,
-    use_cache: bool,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    // `user_id` does NOT authorize the read — the search layer performs no
-    // permission check; that is the handler's job. It carries the role-derived
-    // query-range limit and the attribution every search task, cancellation and
-    // audit record is keyed on. `None` is for the two callers with no user to
-    // name: the background rollup WRITER, and the shared/cached delta, whose
-    // one computation answers every viewer of that window.
-
-    let req = dbm_search_request(
-        sql,
-        start_time,
-        end_time,
-        SEARCH_SIZE as i64,
-        300,
-        use_cache,
-    );
-
+    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300, false);
     let trace_id = config::ider::generate();
-    // The cached read API writes a usage row per search; the rollup writer, a background job,
-    // reports only by search type.
-    let resp = if use_cache {
-        search_service::search(
-            SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
-                .with_user_id(user_id)
-                .with_range_limit(RangeLimit::Skip),
-        )
-        .await?
-    } else {
-        let input =
-            SearchInput::internal(&trace_id, org_id, StreamType::Traces, req).with_user_id(user_id);
-        search_service::search(input).await?
-    };
-    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
-    // This harness feeds the rollup WRITER as well as the read APIs, so a torn
-    // read absorbed here would not merely render a wrong page: it would persist
-    // an under-counted aggregate that every later read trusts.
+    let resp = search_service::grpc_search::grpc_search(
+        &trace_id,
+        org_id,
+        StreamType::Traces,
+        None,
+        &req,
+        Some(RoleGroup::Background),
+    )
+    .await?;
+
+    // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")
 }
 

@@ -1819,6 +1819,9 @@ mod tests {
             &user,
             false
         ));
+        for stream in config::meta::telemetry_advisor::STREAMS {
+            assert!(is_blocked_internal_rollup_write(stream, &user, false));
+        }
         // Ordinary streams are unaffected.
         assert!(!is_blocked_internal_rollup_write("default", &user, false));
         assert!(!is_blocked_internal_rollup_write("o2_stuff", &user, false));
