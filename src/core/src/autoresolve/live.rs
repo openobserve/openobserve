@@ -96,6 +96,9 @@ pub struct AutoResolveSummary {
     pub triggers_fire_here: bool,
     /// False where Slack is off (a super cluster, or the Slack flag), so triggers cannot be on.
     pub slack_approval_available: bool,
+    /// The org chose the Slack channel triggered runs ask in; false when Slack is off or its
+    /// settings cannot be read.
+    pub has_slack_channel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -1161,6 +1164,7 @@ pub async fn summary(org: &str, email: &str) -> Result<AutoResolveSummary, AutoR
         region: crate::downtimes::notify::this_region(),
         triggers_fire_here: super::saved::triggers_fire_here().await,
         slack_approval_available: super::saved::slack_approval_available(org),
+        has_slack_channel: super::saved::has_slack_channel(org).await,
     })
 }
 

@@ -149,6 +149,14 @@ pub async fn list(org: &str) -> Result<Vec<Model>, Error> {
 
 /// The AutoResolves whose trigger names one of these alerts, whatever their kind or state.
 pub async fn list_for_alerts(org: &str, alert_ids: &[String]) -> Result<Vec<Model>, Error> {
+    list_for_alerts_with(get_orm_client_rw().await, org, alert_ids).await
+}
+
+pub async fn list_for_alerts_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    alert_ids: &[String],
+) -> Result<Vec<Model>, Error> {
     if alert_ids.is_empty() {
         return Ok(vec![]);
     }
@@ -156,11 +164,12 @@ pub async fn list_for_alerts(org: &str, alert_ids: &[String]) -> Result<Vec<Mode
         .filter(Column::Org.eq(org))
         .filter(Column::TriggerAlertId.is_in(alert_ids.iter().cloned()))
         .order_by_asc(Column::Name)
-        .all(get_orm_client_rw().await)
+        .all(conn)
         .await?)
 }
 
-/// The enabled AutoResolves of this region that fire on this kind of trigger for this alert.
+/// The enabled AutoResolves of this region that fire on this kind of trigger for this alert,
+/// oldest first, so every node tries the same one first.
 pub async fn list_triggered(
     org: &str,
     region: &str,
@@ -183,6 +192,8 @@ pub async fn list_triggered_with<C: ConnectionTrait>(
         .filter(Column::TriggerKind.eq(kind.as_str()))
         .filter(Column::TriggerAlertId.eq(alert_id))
         .filter(Column::TriggerEnabled.eq(true))
+        .order_by_asc(Column::CreatedAtUs)
+        .order_by_asc(Column::Id)
         .all(conn)
         .await?)
 }
@@ -248,5 +259,70 @@ fn unique_violation(e: DbErr) -> Error {
     match e.sql_err() {
         Some(SqlErr::UniqueConstraintViolation(_)) => Error::DbError(DbError::UniqueViolation),
         _ => e.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::autoresolve_test_support::{backends, drop_schema};
+
+    const ORG: &str = "acme";
+
+    fn saved(id: &str, alert_id: &str, created_at_us: i64) -> NewAutoResolve {
+        NewAutoResolve {
+            id: id.into(),
+            org: ORG.into(),
+            region: "r1".into(),
+            name: format!("flow {id}"),
+            goal: "restart the stuck deploy".into(),
+            connection_ids: r#"["c1"]"#.into(),
+            connection_names: r#"{"c1":"k8s"}"#.into(),
+            trigger_kind: TriggerKind::Alert,
+            trigger_alert_id: Some(alert_id.into()),
+            trigger_enabled: true,
+            trigger_approved_by: Some("ada@example.com".into()),
+            trigger_approved_at_us: Some(created_at_us),
+            created_by: "ada@example.com".into(),
+            from_run_id: None,
+            now_us: created_at_us,
+        }
+    }
+
+    fn ids(rows: Vec<Model>) -> Vec<String> {
+        rows.into_iter().map(|r| r.id).collect()
+    }
+
+    #[tokio::test]
+    async fn triggered_rows_come_oldest_first_and_alert_rows_by_name() {
+        for (backend, db, schema) in backends().await {
+            for (id, alert, at) in [
+                ("b", "a1", 30),
+                ("d", "a1", 10),
+                ("c", "a1", 10),
+                ("a", "a2", 5),
+            ] {
+                insert_with(&db, saved(id, alert, at)).await.unwrap();
+            }
+            let off = AutoResolvePatch {
+                trigger_enabled: Some(false),
+                updated_at_us: 40,
+                ..Default::default()
+            };
+            let fired = list_triggered_with(&db, ORG, "r1", TriggerKind::Alert, "a1");
+            assert_eq!(ids(fired.await.unwrap()), ["c", "d", "b"], "{backend}");
+
+            assert!(update_with(&db, ORG, "d", off).await.unwrap());
+            let named = |alerts: &[&str]| alerts.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+            let of_a1 = list_for_alerts_with(&db, ORG, &named(&["a1"])).await;
+            assert_eq!(ids(of_a1.unwrap()), ["b", "c", "d"], "{backend}: off too");
+            let of_both = list_for_alerts_with(&db, ORG, &named(&["a1", "a2"])).await;
+            assert_eq!(ids(of_both.unwrap()), ["a", "b", "c", "d"], "{backend}");
+            let of_none = list_for_alerts_with(&db, ORG, &[]).await;
+            assert!(of_none.unwrap().is_empty(), "{backend}");
+            let elsewhere = list_for_alerts_with(&db, "other", &named(&["a1"])).await;
+            assert!(elsewhere.unwrap().is_empty(), "{backend}");
+            drop_schema(schema).await;
+        }
     }
 }
