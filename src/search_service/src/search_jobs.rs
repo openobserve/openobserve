@@ -187,7 +187,7 @@ fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
     // jobs queued before submit dropped `clear_cache` may still carry it
     req.clear_cache = false;
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     Ok(req)
 }
 

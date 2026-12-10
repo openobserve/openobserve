@@ -257,8 +257,9 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn test_search_stream_guard_mark_finished() {
+    // An unfinished guard spawns its cancel on drop in enterprise builds, so it needs a runtime.
+    #[tokio::test]
+    async fn test_search_stream_guard_mark_finished() {
         let mut guard = SearchStreamGuard::new("org".to_string(), "trace".to_string());
         assert!(!guard.finished);
         guard.mark_finished();

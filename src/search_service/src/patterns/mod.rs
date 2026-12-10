@@ -69,7 +69,7 @@ pub async fn extract(
     {
         req.query.histogram_interval = interval;
     }
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     crate::raw_streams::resolve_request(
         trace_id,
         org_id,
