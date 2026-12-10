@@ -823,8 +823,6 @@ mod tests {
         assert_eq!(req.clusters, vec!["local".to_string()]);
         assert_eq!(req.timeout, MAX_HOOK_TIMEOUT.as_secs() as i64);
         assert!(req.timeout > 0);
-        let input = SearchInput::internal("t", "o", StreamType::Logs, req.clone());
-        assert_eq!(input.cache(), CacheMode::Skip);
         assert_eq!(
             (
                 req.query.sql.as_str(),

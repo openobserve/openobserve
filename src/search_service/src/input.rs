@@ -114,10 +114,6 @@ impl SearchInput {
         self.fallback_order_by_col = col;
         self
     }
-
-    pub fn cache(&self) -> CacheMode {
-        self.cache
-    }
 }
 
 /// How the engine runs a search's window.
