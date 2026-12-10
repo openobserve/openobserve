@@ -17,6 +17,7 @@ use config::meta::{function::RESULT_ARRAY_SKIP_VRL, stream::StreamType};
 
 pub mod cacher;
 pub mod result_utils;
+pub mod rows;
 
 /// Sets the VRL a search runs, with the trailing `.` it needs, and flags SQL calling a transform.
 pub fn is_result_array_skip_vrl(vrl_fn: &str) -> bool {
