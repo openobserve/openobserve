@@ -13,351 +13,78 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::cmp::Ordering;
 
-use ::search::SortStrategy;
 use config::{
     meta::{search::Response, sql::OrderBy},
     utils::json::Value,
 };
-use log;
 
-/// Determines and applies sorting to search results
-pub fn order_search_results(
-    mut search_res: Response,
-    fallback_order_by_col: Option<String>,
-) -> Response {
-    if search_res.hits.is_empty() {
-        return search_res;
+/// Sorts a chunk the SQL leaves unordered: by the caller's fallback column, else by the first
+/// string column, else by the first numeric column.
+pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Option<&str>) {
+    if res.order_by.is_some() {
+        return;
+    }
+    let Some(row) = res.hits.first().and_then(Value::as_object) else {
+        return;
+    };
+
+    let fallback = fallback_order_by_col
+        .and_then(|col| row.keys().find(|k| k.eq_ignore_ascii_case(col)))
+        .cloned();
+    if let Some(col) = fallback {
+        let is_string = row.get(&col).is_none_or(|v| !v.is_number());
+        sort_by_column(res, &col, is_string);
+        res.order_by = Some(OrderBy::Desc);
+        res.order_by_metadata.push((col, OrderBy::Desc));
+        return;
     }
 
-    let strategy = determine_sort_strategy(&search_res, fallback_order_by_col);
-    apply_sort_strategy(&mut search_res, strategy);
-
-    search_res
-}
-
-/// Determines which sorting strategy to use
-fn determine_sort_strategy(
-    search_res: &Response,
-    fallback_order_by_col: Option<String>,
-) -> SortStrategy {
-    // Check SQL ORDER BY first
-    if let Some(order_by) = search_res.order_by {
-        log::info!(
-            "[trace_id: {}] Using user-specified ORDER BY: {:?}",
-            search_res.trace_id,
-            order_by
-        );
-        return SortStrategy::SqlOrderBy;
-    }
-
-    // Check fallback column
-    // Default to descending order
-    if let Some(col) = find_fallback_column(search_res, fallback_order_by_col) {
-        return SortStrategy::FallbackColumn(col, OrderBy::Desc);
-    }
-
-    // Auto-determine as last resort
-    if let Some((col, is_string)) = determine_sort_column(&search_res.hits[0]) {
-        log::info!(
-            "[trace_id: {}] Auto-sorting by column: {}, type: {}",
-            search_res.trace_id,
-            col,
-            if is_string { "string" } else { "numeric" }
-        );
-        return SortStrategy::AutoDetermine(col, is_string);
-    }
-
-    SortStrategy::NoSort
-}
-
-/// Applies the chosen sort strategy to results
-fn apply_sort_strategy(search_res: &mut Response, strategy: SortStrategy) {
-    match strategy {
-        SortStrategy::FallbackColumn(col, order) => {
-            // Auto-detect column type from first hit
-            let is_string = search_res
-                .hits
-                .first()
-                .and_then(|hit| hit.get(&col))
-                .map(|v| !v.is_number())
-                .unwrap_or(true);
-
-            // Sorting behavior:
-            // - String columns: Always sort ascending (A->Z)
-            // - Numeric columns: Respect the specified order (ASC/DESC)
-            let is_descending = if is_string {
-                false // Strings always sort ascending
-            } else {
-                order == OrderBy::Desc // Numbers follow specified order
-            };
-
-            sort_by_column(search_res, &col, is_string, is_descending);
-            if search_res.order_by.is_none() {
-                search_res.order_by = Some(order);
-                search_res.order_by_metadata.push((col, order));
-            }
-        }
-        SortStrategy::AutoDetermine(col, is_string) => {
-            sort_by_column(search_res, &col, is_string, !is_string);
-        }
-        _ => (),
+    let first_string = row.iter().find(|(_, v)| !v.is_number());
+    let column = match first_string {
+        Some((col, _)) => Some((col.clone(), true)),
+        None => row.keys().next().map(|col| (col.clone(), false)),
+    };
+    if let Some((col, is_string)) = column {
+        sort_by_column(res, &col, is_string);
     }
 }
 
-/// Finds and validates fallback column in results
-fn find_fallback_column(search_res: &Response, fallback_col: Option<String>) -> Option<String> {
-    let fallback_col = fallback_col?;
-    let first_hit = search_res.hits.first()?.as_object()?;
-
-    // Find case-insensitive match
-    first_hit
-        .keys()
-        .find(|k| k.eq_ignore_ascii_case(&fallback_col))
-        .map(|k| {
-            log::info!(
-                "[trace_id: {}] Using fallback ORDER BY: {}",
-                search_res.trace_id,
-                k
-            );
-            k.to_string()
-        })
+/// Orders two rows by `column`'s string, a row without one last.
+pub fn compare_string_values(a: &Value, b: &Value, column: &str) -> Ordering {
+    present_first(
+        a.get(column).and_then(Value::as_str),
+        b.get(column).and_then(Value::as_str),
+    )
 }
 
-/// Sorts results by a specific column
-fn sort_by_column(search_res: &mut Response, column: &str, is_string: bool, descending: bool) {
-    search_res.hits.sort_by(|a, b| {
-        let ordering = if is_string {
+/// Orders two rows by `column`'s number, a row without one last; NaN compares equal.
+pub fn compare_numeric_values(a: &Value, b: &Value, column: &str) -> Ordering {
+    present_first(
+        a.get(column).and_then(Value::as_f64),
+        b.get(column).and_then(Value::as_f64),
+    )
+}
+
+fn present_first<T: PartialOrd>(a: Option<T>, b: Option<T>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Strings sort A to Z; numbers sort largest first.
+fn sort_by_column(res: &mut Response, column: &str, is_string: bool) {
+    res.hits.sort_by(|a, b| {
+        if is_string {
             compare_string_values(a, b, column)
         } else {
-            compare_numeric_values(a, b, column)
-        };
-        if descending {
-            ordering.reverse()
-        } else {
-            ordering
+            compare_numeric_values(a, b, column).reverse()
         }
     });
-}
-
-/// Compares string values with null handling
-fn compare_string_values(a: &Value, b: &Value, column: &str) -> std::cmp::Ordering {
-    let a_val = a.get(column).and_then(|v| v.as_str());
-    let b_val = b.get(column).and_then(|v| v.as_str());
-    match (a_val, b_val) {
-        // When both values exist: "apple" vs "banana" -> normal alphabetical order
-        (Some(a), Some(b)) => a.cmp(b),
-
-        // When first value is null and second exists: null vs "apple" -> null goes last
-        // Example: [apple, banana, null] in ascending order
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-
-        // When first value exists and second is null: "apple" vs null -> non-null goes first
-        // Example: [apple, banana, null] in ascending order
-        (Some(_), None) => std::cmp::Ordering::Less,
-
-        // When both values are null: null vs null -> treat as equal
-        // Example: [null, null] -> order doesn't change
-        (None, None) => std::cmp::Ordering::Equal,
-    }
-}
-
-/// Compares numeric values with null handling
-fn compare_numeric_values(a: &Value, b: &Value, column: &str) -> std::cmp::Ordering {
-    let a_val = a.get(column).and_then(|v| v.as_f64());
-    let b_val = b.get(column).and_then(|v| v.as_f64());
-    match (a_val, b_val) {
-        // When both are numbers: 1 vs 2 -> normal numeric order
-        // If NaN encountered, treat values as equal
-        // Example: [1, 2, 3] in ascending order
-        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal),
-
-        // When first is null and second is a number: null vs 1 -> null goes last
-        // Example: [1, 2, null] in ascending order
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-
-        // When first is a number and second is null: 1 vs null -> number goes first
-        // Example: [1, 2, null] in ascending order
-        (Some(_), None) => std::cmp::Ordering::Less,
-
-        // When both are null: null vs null -> treat as equal
-        // Example: [null, null] -> order doesn't change
-        (None, None) => std::cmp::Ordering::Equal,
-    }
-}
-
-/// Determines the best column to sort by from the first hit
-fn determine_sort_column(first_hit: &Value) -> Option<(String, bool)> {
-    if let Some(obj) = first_hit.as_object() {
-        // First try to find non-numeric columns
-        for (key, value) in obj {
-            if !value.is_number() {
-                log::debug!("Using string column for sorting: {key}");
-                return Some((key.clone(), true)); // (column, is_string)
-            }
-        }
-
-        // If no non-numeric column found, take first numeric column
-        for (key, value) in obj {
-            if value.is_number() {
-                log::debug!("Using numeric column for sorting: {key}");
-                return Some((key.clone(), false)); // (column, is_string)
-            }
-        }
-    }
-    log::warn!("No suitable sort column found in results");
-    None
-}
-
-/// Incremental top-k heap for merging hits across partitions.
-///
-/// Feed one partition at a time via `push_hits` — the heap never exceeds k elements
-/// regardless of how many partitions exist. Peak memory = k + one_partition_size,
-/// not total_partitions × partition_size.
-///
-/// Honors all N ORDER BY columns in order: primary sort first, secondary as tiebreaker,
-/// and so on — matching the SQL semantics of multi-column ORDER BY.
-pub struct TopKHeap {
-    heap: BinaryHeap<std::cmp::Reverse<HeapHit>>,
-    k: usize,
-    /// (col_name, is_descending, is_numeric) — is_numeric detected lazily from first non-null
-    /// value.
-    cols: Vec<(String, bool, Option<bool>)>,
-}
-
-impl TopKHeap {
-    /// `order_by_cols`: all ORDER BY columns as (name, is_descending), in query order.
-    /// `k=0` is invalid (heap would never accept any row); falls back to `ZO_QUERY_DEFAULT_LIMIT`.
-    pub fn new(k: usize, order_by_cols: &[(String, bool)]) -> Self {
-        let default_k = config::get_config().limit.query_default_limit as usize;
-        let k = if k == 0 { default_k } else { k };
-        Self {
-            // k comes from size or SQL LIMIT, so grow on demand instead of pre-reserving it.
-            heap: BinaryHeap::with_capacity(k.min(default_k) + 1),
-            k,
-            cols: order_by_cols
-                .iter()
-                .map(|(col, desc)| (col.clone(), *desc, None))
-                .collect(),
-        }
-    }
-
-    /// Feed one partition's hits into the heap. Hits that don't make the top-k are
-    /// dropped immediately — only k elements are retained in memory at any time.
-    pub fn push_hits(&mut self, hits: Vec<Value>) {
-        for hit in hits {
-            // Detect is_numeric lazily per column from the first non-null value seen.
-            for (col, _, is_numeric) in &mut self.cols {
-                if is_numeric.is_none()
-                    && let Some(v) = hit.get(col.as_str())
-                    && !v.is_null()
-                {
-                    *is_numeric = Some(v.is_number());
-                }
-            }
-
-            let resolved: Vec<(String, bool, bool)> = self
-                .cols
-                .iter()
-                .map(|(col, desc, is_num)| (col.clone(), *desc, is_num.unwrap_or(false)))
-                .collect();
-            let candidate = HeapHit {
-                hit,
-                cols: resolved,
-            };
-
-            if self.heap.len() < self.k {
-                self.heap.push(std::cmp::Reverse(candidate));
-            } else if let Some(std::cmp::Reverse(min)) = self.heap.peek()
-                && candidate > *min
-            {
-                self.heap.pop();
-                self.heap.push(std::cmp::Reverse(candidate));
-            }
-        }
-    }
-
-    /// Drain the heap into a sorted vec and apply the `from` offset.
-    pub fn into_sorted_vec(self, from: usize) -> Vec<Value> {
-        let cols: Vec<(String, bool, bool)> = self
-            .cols
-            .iter()
-            .map(|(col, desc, is_num)| (col.clone(), *desc, is_num.unwrap_or(false)))
-            .collect();
-
-        let mut result: Vec<Value> = self
-            .heap
-            .into_iter()
-            .map(|std::cmp::Reverse(h)| h.hit)
-            .collect();
-
-        result.sort_by(|a, b| {
-            for (col, is_desc, is_numeric) in &cols {
-                let ord = if *is_numeric {
-                    compare_numeric_values(a, b, col)
-                } else {
-                    compare_string_values(a, b, col)
-                };
-                // DESC: sort descending (largest first)
-                let ord = if *is_desc { ord.reverse() } else { ord };
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            Ordering::Equal
-        });
-
-        if from >= result.len() {
-            return vec![];
-        }
-        result[from..].to_vec()
-    }
-}
-
-/// Wrapper around a JSON hit that implements `Ord` across all ORDER BY columns.
-///
-/// Direction-aware so that `Reverse<HeapHit>` always evicts the "current worst":
-/// - DESC col: ascending cmp → `Reverse` = min-heap → evicts smallest → keeps k largest
-/// - ASC  col: descending cmp → `Reverse` = max-heap → evicts largest  → keeps k smallest
-///
-/// Tiebreaking proceeds to the next column just as SQL does.
-struct HeapHit {
-    hit: Value,
-    /// (col_name, is_descending, is_numeric) in ORDER BY order.
-    cols: Vec<(String, bool, bool)>,
-}
-
-impl PartialEq for HeapHit {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for HeapHit {}
-
-impl PartialOrd for HeapHit {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for HeapHit {
-    fn cmp(&self, other: &Self) -> Ordering {
-        for (col, is_desc, is_numeric) in &self.cols {
-            let ord = if *is_numeric {
-                compare_numeric_values(&self.hit, &other.hit, col)
-            } else {
-                compare_string_values(&self.hit, &other.hit, col)
-            };
-            // See struct doc: flip direction so Reverse<HeapHit> evicts the right element.
-            let ord = if *is_desc { ord } else { ord.reverse() };
-            if ord != Ordering::Equal {
-                return ord;
-            }
-        }
-        Ordering::Equal
-    }
 }
 
 #[cfg(test)]
@@ -401,7 +128,8 @@ mod tests {
             ..Default::default()
         };
 
-        let result = order_search_results(response.clone(), None);
+        let mut result = response.clone();
+        sort_unordered_chunk(&mut result, None);
 
         // Should return unchanged response for empty hits
         assert_eq!(result.hits.len(), 0);
@@ -412,7 +140,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = Some(OrderBy::Desc);
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should respect SQL ORDER BY and ignore fallback
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -424,7 +153,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = None;
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should use fallback column with descending order
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -438,7 +168,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = None;
 
-        let result = order_search_results(response.clone(), None);
+        let mut result = response.clone();
+        sort_unordered_chunk(&mut result, None);
 
         // Should auto-determine sort column (first non-numeric column)
         // In this case, "level" should be chosen as it's a string
@@ -447,91 +178,28 @@ mod tests {
     }
 
     #[test]
-    fn test_determine_sort_strategy_sql_order_by() {
-        let mut response = create_test_response();
-        response.order_by = Some(OrderBy::Asc);
+    fn test_order_search_results_sorts_by_fallback_then_auto_column() {
+        let mut by_time = create_test_response();
+        sort_unordered_chunk(&mut by_time, Some("timestamp"));
+        let times: Vec<_> = by_time
+            .hits
+            .iter()
+            .map(|h| h["timestamp"].clone())
+            .collect();
+        assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
-        let strategy = determine_sort_strategy(&response, Some("timestamp".to_string()));
-
-        match strategy {
-            SortStrategy::SqlOrderBy => (),
-            _ => panic!("Expected SqlOrderBy strategy"),
-        }
-    }
-
-    #[test]
-    fn test_determine_sort_strategy_fallback_column() {
-        let response = create_test_response();
-
-        let strategy = determine_sort_strategy(&response, Some("timestamp".to_string()));
-
-        match strategy {
-            SortStrategy::FallbackColumn(col, order) => {
-                assert_eq!(col, "timestamp");
-                assert_eq!(order, OrderBy::Desc);
-            }
-            _ => panic!("Expected FallbackColumn strategy"),
-        }
-    }
-
-    #[test]
-    fn test_determine_sort_strategy_auto_determine() {
-        let response = create_test_response();
-
-        let strategy = determine_sort_strategy(&response, None);
-
-        match strategy {
-            SortStrategy::AutoDetermine(col, is_string) => {
-                assert_eq!(col, "level"); // First non-numeric column
-                assert!(is_string);
-            }
-            _ => panic!("Expected AutoDetermine strategy"),
-        }
-    }
-
-    #[test]
-    fn test_find_fallback_column_success() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("timestamp".to_string()));
-
-        assert_eq!(result, Some("timestamp".to_string()));
-    }
-
-    #[test]
-    fn test_find_fallback_column_case_insensitive() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("TIMESTAMP".to_string()));
-
-        assert_eq!(result, Some("timestamp".to_string()));
-    }
-
-    #[test]
-    fn test_find_fallback_column_not_found() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("nonexistent".to_string()));
-
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_find_fallback_column_none() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, None);
-
-        assert_eq!(result, None);
+        let mut auto = create_test_response();
+        sort_unordered_chunk(&mut auto, None);
+        let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
+        assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
 
     #[test]
     fn test_sort_by_column_string_ascending() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "level", true, false);
+        sort_by_column(&mut response, "level", true);
 
-        // String columns should always sort ascending regardless of descending flag
         let levels: Vec<&str> = response
             .hits
             .iter()
@@ -542,12 +210,11 @@ mod tests {
     }
 
     #[test]
-    fn test_sort_by_column_numeric_descending() {
+    fn test_sort_by_column_numeric_largest_first() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "count", false, true);
+        sort_by_column(&mut response, "count", false);
 
-        // Numeric columns should respect the descending flag
         let counts: Vec<i64> = response
             .hits
             .iter()
@@ -555,21 +222,6 @@ mod tests {
             .collect();
 
         assert_eq!(counts, vec![10, 7, 5]);
-    }
-
-    #[test]
-    fn test_sort_by_column_numeric_ascending() {
-        let mut response = create_test_response();
-
-        sort_by_column(&mut response, "count", false, false);
-
-        let counts: Vec<i64> = response
-            .hits
-            .iter()
-            .map(|hit| hit["count"].as_i64().unwrap())
-            .collect();
-
-        assert_eq!(counts, vec![5, 7, 10]);
     }
 
     #[test]
@@ -645,49 +297,10 @@ mod tests {
     }
 
     #[test]
-    fn test_determine_sort_column_string_first() {
-        let hit = json!({
-            "level": "info",
-            "count": 5,
-            "timestamp": 1000
-        });
-
-        let result = determine_sort_column(&hit);
-
-        assert_eq!(result, Some(("level".to_string(), true)));
-    }
-
-    #[test]
-    fn test_determine_sort_column_numeric_only() {
-        let hit = json!({
-            "count": 5,
-            "timestamp": 1000
-        });
-
-        let result = determine_sort_column(&hit);
-
-        assert_eq!(result, Some(("count".to_string(), false)));
-    }
-
-    #[test]
-    fn test_determine_sort_column_no_suitable() {
-        let hit = json!({
-            "array": [1, 2, 3],
-            "null": serde_json::Value::Null
-        });
-
-        let result = determine_sort_column(&hit);
-
-        // The function actually finds "array" as a non-numeric column
-        // This is the actual behavior, not None
-        assert_eq!(result, Some(("array".to_string(), true)));
-    }
-
-    #[test]
     fn test_sort_by_column_missing_field() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "nonexistent", false, false);
+        sort_by_column(&mut response, "nonexistent", false);
 
         // Should not panic, should maintain original order
         assert_eq!(response.hits.len(), 3);
@@ -705,7 +318,7 @@ mod tests {
             ..Default::default()
         };
 
-        sort_by_column(&mut response, "field", true, false);
+        sort_by_column(&mut response, "field", true);
 
         // Should handle mixed types gracefully
         assert_eq!(response.hits.len(), 3);
@@ -736,7 +349,8 @@ mod tests {
             ..Default::default()
         };
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should use fallback column and sort by timestamp descending
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -754,80 +368,38 @@ mod tests {
         assert_eq!(timestamps, vec![3000, 2000, 1000]);
     }
 
-    // ── TopKHeap tests ────────────────────────────────────────────────────────
-
-    fn make_hits(pairs: &[(&str, i64)]) -> Vec<Value> {
-        pairs
-            .iter()
-            .map(|(level, cnt)| json!({"level": level, "cnt": cnt}))
-            .collect()
-    }
-
     #[test]
-    fn test_topk_heap_zero_k_falls_back_to_default_limit() {
-        // k=0 is invalid — heap would never accept rows. Must fall back to query_default_limit.
-        let mut heap = TopKHeap::new(0, &[("cnt".to_string(), true)]);
-        heap.push_hits(make_hits(&[("info", 955), ("error", 382), ("warn", 100)]));
-        let result = heap.into_sorted_vec(0);
-        assert!(
-            !result.is_empty(),
-            "k=0 must fall back to default limit, not drop all rows"
+    fn a_fallback_column_matches_ignoring_case() {
+        let mut res = create_test_response();
+        sort_unordered_chunk(&mut res, Some("TIMESTAMP"));
+        assert_eq!(
+            res.order_by_metadata,
+            vec![("timestamp".to_string(), OrderBy::Desc)]
         );
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 955);
+        assert_eq!(res.hits[0]["timestamp"], json!(2000));
     }
 
     #[test]
-    fn test_topk_heap_bounded_keeps_top_k() {
-        // k=2 DESC: should keep the 2 largest cnt values
-        let mut heap = TopKHeap::new(2, &[("cnt".to_string(), true)]);
-        heap.push_hits(make_hits(&[("info", 955), ("error", 382), ("warn", 382)]));
-        let result = heap.into_sorted_vec(0);
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 955);
-        assert_eq!(result[1]["cnt"].as_i64().unwrap(), 382);
+    fn a_missing_fallback_column_sorts_by_the_first_string_column() {
+        let mut res = create_test_response();
+        sort_unordered_chunk(&mut res, Some("nonexistent"));
+        assert_eq!(res.order_by, None);
+        let levels: Vec<_> = res.hits.iter().map(|h| h["level"].clone()).collect();
+        assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
 
     #[test]
-    fn test_topk_heap_unlimited_keeps_all() {
-        // size==-1 path: heap_k == query_default_limit (e.g. 1000), all 3 hits fit
-        let k = 1000; // mirrors ZO_QUERY_DEFAULT_LIMIT default
-        let mut heap = TopKHeap::new(k, &[("cnt".to_string(), true)]);
-        heap.push_hits(make_hits(&[("info", 955), ("error", 382), ("warn", 382)]));
-        let result = heap.into_sorted_vec(0);
-        assert_eq!(result.len(), 3);
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 955);
-    }
-
-    #[test]
-    fn test_topk_heap_from_skips_correctly() {
-        // from=1: skip first sorted row
-        let k = 1000;
-        let mut heap = TopKHeap::new(k, &[("cnt".to_string(), true)]);
-        heap.push_hits(make_hits(&[("info", 955), ("error", 382), ("warn", 100)]));
-        let result = heap.into_sorted_vec(1); // skip rank-0 (955)
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 382);
-    }
-
-    #[test]
-    fn test_topk_heap_asc_order() {
-        // is_descending=false → ASC sort
-        let mut heap = TopKHeap::new(1000, &[("cnt".to_string(), false)]);
-        heap.push_hits(make_hits(&[("info", 955), ("error", 382), ("warn", 100)]));
-        let result = heap.into_sorted_vec(0);
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 100);
-        assert_eq!(result[2]["cnt"].as_i64().unwrap(), 955);
-    }
-
-    #[test]
-    fn test_topk_heap_multiple_partitions_unlimited() {
-        // Simulates multi-partition push with size==-1 (k = default limit)
-        let mut heap = TopKHeap::new(1000, &[("cnt".to_string(), true)]);
-        heap.push_hits(make_hits(&[("info", 955)])); // partition 1
-        heap.push_hits(make_hits(&[("error", 382)])); // partition 2
-        heap.push_hits(make_hits(&[("warn", 100)])); // partition 3
-        let result = heap.into_sorted_vec(0);
-        assert_eq!(result.len(), 3);
-        assert_eq!(result[0]["cnt"].as_i64().unwrap(), 955);
+    fn numeric_rows_sort_by_their_first_column_largest_first() {
+        let mut res = Response {
+            hits: vec![
+                json!({"count": 5}),
+                json!({"count": 9}),
+                json!({"count": 7}),
+            ],
+            ..Default::default()
+        };
+        sort_unordered_chunk(&mut res, None);
+        let counts: Vec<_> = res.hits.iter().map(|h| h["count"].clone()).collect();
+        assert_eq!(counts, vec![json!(9), json!(7), json!(5)]);
     }
 }

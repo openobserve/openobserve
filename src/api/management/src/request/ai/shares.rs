@@ -1998,6 +1998,7 @@ fn reader_view(
     };
     projection::for_audience(&mut turns, audience, view);
     projection::drop_list_previews(&mut turns);
+    projection::drop_usage_counts(&mut turns);
     for turn in &mut turns {
         if let Some(turn) = turn.as_object_mut() {
             turn.remove("user_message_id");

@@ -451,4 +451,49 @@ describe("createTreeVisualizationEngine generateEChartsOptions", () => {
     );
     expect(options.series[0].scaleLimit).toEqual({ min: CHART_ZOOM_MIN, max: CHART_ZOOM_MAX });
   });
+
+  it("hides the edges from the virtual root to each top-level root, in every state", () => {
+    const { generateEChartsOptions } = createTreeVisualizationEngine();
+    const options = generateEChartsOptions(
+      {
+        treeData: [
+          { id: "a", name: "a", value: 1, children: [{ id: "a1", name: "a1", value: 1 }] },
+          { id: "b", name: "b", value: 1 },
+        ],
+        getNodeLabel: (n) => n.name,
+        getNodeTooltip: () => "",
+        getNodeErrorRate: () => 0,
+      },
+      { layoutType: "horizontal", isDarkMode: false, nodeSize: "fixed" },
+    );
+    const roots = options.series[0].data[0].children;
+
+    expect(roots).toHaveLength(2);
+    for (const root of roots) {
+      expect(root.lineStyle.opacity).toBe(0);
+      expect(root.blur.lineStyle.opacity).toBe(0);
+    }
+    const child = roots[0].children[0];
+    expect(child.lineStyle.opacity).toBeUndefined();
+    expect(child.blur).toBeUndefined();
+  });
+
+  it("keeps the edges of a single-root tree visible", () => {
+    const { generateEChartsOptions } = createTreeVisualizationEngine();
+    const options = generateEChartsOptions(
+      {
+        treeData: [
+          { id: "a", name: "a", value: 1, children: [{ id: "a1", name: "a1", value: 1 }] },
+        ],
+        getNodeLabel: (n) => n.name,
+        getNodeTooltip: () => "",
+        getNodeErrorRate: () => 0,
+      },
+      { layoutType: "horizontal", isDarkMode: false, nodeSize: "fixed" },
+    );
+    const root = options.series[0].data[0];
+
+    expect(root.lineStyle.opacity).toBeUndefined();
+    expect(root.children[0].lineStyle.opacity).toBeUndefined();
+  });
 });

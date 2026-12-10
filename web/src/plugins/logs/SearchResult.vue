@@ -530,6 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-show="!showTableSkeleton"
                   ref="searchTableRef"
                   focus-toolbar
+                  cell-actions-in-row
                   :columns="tableColumns"
                   :data="tableRows"
                   :wrap="searchObj.meta.toggleSourceWrap"
@@ -611,7 +612,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Per-cell hover actions: AI button on the timestamp cell; copy /
                  add-search-term on closable field cells. -->
-                  <template #cell-hover-actions="{ row, column, value, active, menu }">
+                  <template #cell-hover-actions="{ row, column, value, active, menu, close }">
                     <ODropdown v-if="menu">
                       <template #trigger>
                         <OButton
@@ -638,8 +639,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <ToolbarAddToChat
                           v-if="assistantDoorsShown"
                           data-test="logs-search-result-ai-btn"
+                          :label="t('assistant.entry.addLogRow')"
                           :door="() => logRowDoor(row)"
                           :user-org-key="userOrgKey"
+                          @add-to-chat="close"
                         />
                       </template>
                       <CellActions
@@ -653,6 +656,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :hide-ai="column.id === 'source'"
                         copy-in-place
                         @add-search-term="addSearchTerm"
+                        @add-to-chat="close"
                       />
                     </template>
                   </template>
@@ -1085,6 +1089,7 @@ import { useSettledValue } from "@/composables/useSettledValue";
 import { STALE_DIM, STALE_DIM_DELAY_MS } from "@/lib/styles/motion";
 import { isFilterableLogField } from "@/utils/logs/streamNameColumn";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { logsRowHeightFor } from "@/utils/logs/logsTableLayout";
 import {
   buildPatternVolumeContext,
   fetchWindowTotal,
@@ -3084,7 +3089,7 @@ export default defineComponent({
     const doorBoundOrg = computed(() => loadedOrg.value);
     const coarsePointer =
       typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
-    const logsRowHeight = computed(() => (coarsePointer || isMobile.value ? 44 : 20));
+    const logsRowHeight = computed(() => logsRowHeightFor(coarsePointer || isMobile.value));
     const doorBase = (row?: Record<string, unknown>) => () =>
       logsDoorBase(searchObj, store.state, row);
 
@@ -3532,40 +3537,11 @@ export default defineComponent({
 });
 </script>
 
+<style scoped src="./logsTableCells.css">
+/* keep(lib-override:otable-logs-cells): log-cell rules shared by every logs table */
+</style>
+
 <style scoped>
-/* keep(lib-override:logs-cell-font): the monospace log-cell font. Body cells are
-   rendered by OTableBodyCell, so the rule must reach them through :deep(), and it
-   is scoped to the DATA cells so the expanded row keeps its own typography. */
-.logs-results-otable :deep(td[data-test^="o2-table-cell-"]) {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  /* Cap the line box so a single log line can't grow the row height. */
-  line-height: 1.125rem;
-}
-
-/* The default expand button sets a floor under every log row height
-   regardless of :row-height, which costs a line per screen. Sized to fill its
-   cell rather than shrunk to the glyph, so the whole cell is clickable — a
-   glyph-sized target is easy to miss near its edges. */
-.logs-results-otable :deep([data-test^="o2-table-expand-"]) {
-  height: 1.25rem !important;
-  /* Definite width matching the w-4 expand cell — NOT 100%: a percent-width
-     child inside the auto-layout table is circular, and Chromium resolves it
-     by inflating the table to its 500000-pixel cap, pushing all data off-screen. */
-  width: 1rem !important;
-  min-height: 0 !important;
-}
-.logs-results-otable :deep([data-test^="o2-table-expand-"] svg) {
-  width: 0.875rem !important;
-  height: 0.875rem !important;
-}
-
-/* The shared expanded-row fill reads as a grey slab against the dense log rows,
-   which is not how the logs grid looked before. Keep the normal cell surface. */
-.logs-results-otable :deep([data-test^="o2-table-expanded-row-"]) {
-  background-color: var(--color-table-cell-bg);
-}
-
 /* keep(generated-content): pin-breakdown tooltip. The rows are built from data
    via v-for with per-row inline colours, and the whole tooltip is
    <Teleport to="body">; Vue still stamps the scope id onto teleported nodes, so

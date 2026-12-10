@@ -432,17 +432,32 @@ describe("AssistantHeaderButton light", () => {
     expect(wrapper.find('[data-test="assistant-header-status-light"]').text()).toBe("2");
   });
 
-  it("opens the waiting chat another tab or device started, not a new chat", async () => {
+  it("opens this tab's own chat, never the waiting one another tab or device started (#44)", async () => {
     runRows.value = [{ sid: "elsewhere", group: "needs_you", otherOrg: false }];
-    const { wrapper } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const { wrapper, store } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const own = session(store, "Checkout errors");
+    await flushPromises();
+    expect(button(wrapper).attributes("data-state")).toBe("needs_you");
+    await button(wrapper).trigger("click");
+    await flushPromises();
+    expect(openRun).not.toHaveBeenCalled();
+    expect(store.state.shell.activeSid).toBe(own);
+    expect(openAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({ entryKind: "header_button", thread: "current" }),
+    );
+  });
+
+  it("opens this tab's own waiting chat over another device's", async () => {
+    const { wrapper, store } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const waiting = session(store, "Delete alerts");
+    store.state.sessions[waiting].turn = { state: "awaiting_approval", callId: "c1" };
+    const later = session(store, "Later chat");
+    store.setActive(later);
     await flushPromises();
     await button(wrapper).trigger("click");
     await flushPromises();
-    expect(openRun).toHaveBeenCalledWith(
-      expect.objectContaining({ sid: "elsewhere" }),
-      expect.objectContaining({ focus: "card" }),
-    );
-    expect(openAssistant).not.toHaveBeenCalled();
+    expect(openRun).not.toHaveBeenCalled();
+    expect(store.state.shell.activeSid).toBe(waiting);
   });
 
   it("ranks needs you above working and shows the count", async () => {
@@ -463,8 +478,17 @@ describe("AssistantHeaderButton light", () => {
       wrapper.find('[data-test="assistant-header-status-light"]').attributes("data-shape"),
     ).toBe("dot-count");
     const anchor = wrapper.get('[data-test="assistant-header-status-anchor"]').classes();
-    expect(anchor).toContain("start-4");
+    expect(anchor).toEqual(expect.arrayContaining(["start-4", "md:start-3", "md:-top-2"]));
     expect(anchor.some((c) => c.startsWith("-end-") || c.startsWith("end-"))).toBe(false);
+    // The count is a filled, ringed badge on the button's corner, never bare text beside it.
+    const count = wrapper.get('[data-test="assistant-header-status-light"] .tabular-nums');
+    expect(count.classes()).toEqual(
+      expect.arrayContaining([
+        "bg-assistant-signal-attention",
+        "rounded-full",
+        "ring-surface-base",
+      ]),
+    );
   });
 
   it("names the visible needs-you count so the label matches the content", async () => {

@@ -727,6 +727,8 @@ struct StreamTurn {
     handoff_from: Option<String>,
     /// The caller named `agent_type`, so a different one is a hand-off.
     agent_chosen: bool,
+    /// The door's title, which a new chat takes instead of its prompt's first line.
+    title: Option<String>,
     forward_headers: Option<std::collections::HashMap<String, String>>,
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
@@ -865,6 +867,7 @@ impl TurnMeter {
         }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
+            "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
             "complete" => {
                 let usage = frame
                     .entry("usage")
@@ -872,6 +875,7 @@ impl TurnMeter {
                 if let Some(usage) = usage.as_object_mut() {
                     usage.insert("credits".into(), self.charge.credits.into());
                 }
+                openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
             _ => return line,
         }
@@ -4218,6 +4222,7 @@ async fn stream_turn(
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
             agent_chosen: prompt_body.agent.is_some(),
+            title: prompt_body.title,
             forward_headers: if forward_headers.is_empty() {
                 None
             } else {
@@ -4268,6 +4273,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         client_id,
         handoff_from,
         agent_chosen,
+        title,
         forward_headers,
         client,
         span,
@@ -4311,6 +4317,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             client_id: client_id.as_deref(),
             handoff_from: handoff_from.as_deref(),
             agent_chosen,
+            title: title.as_deref(),
         },
         agent_type,
         &query_req.query,
@@ -5463,11 +5470,15 @@ mod tests {
     async fn complete_says_what_the_turn_cost() {
         let mut meter = test_meter(1);
         let out = meter
-            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
+            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"usage\",\"usage\":{\"input_tokens\":3,\"llm_calls\":1}}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
             .await;
         let frames = frames_of(&out);
-        assert_eq!(frames[1]["usage"]["credits"], 1);
-        assert_eq!(frames[1]["usage"]["total_tokens"], 5);
+        assert_eq!(
+            frames[1]["usage"],
+            serde_json::json!({}),
+            "no token counts reach the browser"
+        );
+        assert_eq!(frames[2]["usage"], serde_json::json!({"credits": 1}));
         assert_eq!(
             out[0],
             Bytes::from("data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n"),

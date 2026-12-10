@@ -16,6 +16,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
+import en from "@/locales/languages/en-US.json";
 import RcaThreadColumn from "./RcaThreadColumn.vue";
 import type { RcaSteerRecord } from "@/services/incidents";
 import type { RcaSteerSendResult } from "@/composables/useRcaSteering";
@@ -196,8 +197,8 @@ describe("RcaThreadColumn", () => {
       expect(context.findAll("p").map((p) => p.text())).toEqual([
         "Bad deploy of checkout · Past cause",
         "k8s-debug · Skill",
-        "github · AI Toolset",
-        "pagerduty · AI Toolset",
+        `github · ${en.brand.autobot} Toolset`,
+        `pagerduty · ${en.brand.autobot} Toolset`,
       ]);
     });
 

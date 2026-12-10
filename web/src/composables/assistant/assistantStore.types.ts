@@ -136,6 +136,11 @@ export interface ComposerState {
   replyApprovalId?: string;
   /** The draft set aside while Reply mode holds the box; it comes back when Reply ends. */
   replyStash?: string;
+  /** Edit and resend holds the box: the 1-based user message it edits, and the draft set aside until it ends. */
+  editing?: {
+    from: number;
+    draft: Pick<ComposerSnapshot, "text" | "chips" | "images" | "homeStarter" | "queuedParts">;
+  };
   /** One send per id, so an IME Enter cannot send twice. */
   sendId: string;
   /** The text came from a Home starter; cleared when it is replaced or emptied (PO A26). */
@@ -158,14 +163,6 @@ export interface ComposerSnapshot {
   queuedParts?: { text: string; steerId?: string }[];
 }
 
-/** Token counters from `usage`/`complete.usage`; never credits (constraint 33). */
-export interface TurnUsage {
-  tokensIn: number;
-  tokensOut: number;
-  cachedTokens?: number;
-  llmCalls?: number;
-}
-
 export interface TurnMeta {
   /** `x-o2-assistant-turn-id` of the current or last turn. */
   turnId: string | null;
@@ -179,7 +176,6 @@ export interface TurnMeta {
   traceId: string | null;
   /** For the resumable tail. */
   lastSeq: number | null;
-  usage: TurnUsage | null;
   /** B-09 `context_used` echo. */
   contextUsed: string[] | null;
   /** The agent `turn_started` named for this turn; never a bare request. */
@@ -346,9 +342,14 @@ export type OpenAssistantResult =
   | { ok: true; sid: Sid; container: Container; staged: number; sent: boolean; queued: boolean }
   | {
       ok: false;
-      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened. */
+      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened; `page_left`: an Ask's page was left. */
       reason:
-        GateCode | "turn_running_no_autosend" | "approval_pending" | "org_changed" | "home_ask";
+        | GateCode
+        | "turn_running_no_autosend"
+        | "approval_pending"
+        | "org_changed"
+        | "home_ask"
+        | "page_left";
     };
 
 export type ApprovalKind =
@@ -1110,6 +1111,8 @@ export interface SendRequest {
   agent?: AgentId;
   /** Stored on the turn as `handoff_from`. */
   handoffFrom?: AgentId;
+  /** A door's title, which names a new chat on the server instead of its first prompt. */
+  title?: string;
 }
 
 /** One B-09 attachment (`00` §6.3). */

@@ -3,6 +3,8 @@
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 
+const contentLoad = vi.hoisted(() => ({ run: (): Promise<void> => Promise.resolve() }));
+
 vi.mock("@/composables/useIngestion", () => ({
   default: () => ({
     aiContent: "mock-ai-content",
@@ -17,13 +19,28 @@ vi.mock("@/components/ingestion/ai/content/manifest", () => ({
 }));
 
 // Content is fetched at build time (no committed snapshot), so stub it here.
-vi.mock("./content", () => ({
+vi.mock("./content", async () => ({
+  aiCardContentReady: (await import("vue")).ref(true),
+  loadAICardContent: () => contentLoad.run(),
   getAICardRaw: (slug: string) => {
+    if (slug === "agno" && mocks.raw) return mocks.raw;
     if (slug === "langchain") return "# LangChain\n\nbody";
     if (slug === "openai")
       return "# OpenAI — Data Sources UI panel content\n\n## Card metadata\n\n| Field | Value |\n|---|---|\n| Display name | OpenAI |\n";
     return undefined;
   },
+}));
+
+const mocks = vi.hoisted(() => ({ richFor: "" as string, ready: true, raw: "" }));
+
+vi.mock("@/composables/useOrgCredential", async () => {
+  const { computed } = await import("vue");
+  return { useOrgCredential: () => ({ ready: computed(() => mocks.ready) }) };
+});
+
+vi.mock("./content/richCard/registry", () => ({
+  getRichCardContent: (slug: string) =>
+    slug === mocks.richFor ? { provider: { name: "Rich" }, steps: [], extras: {} } : undefined,
 }));
 
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -71,6 +88,31 @@ describe("AIIntegrationDetail", () => {
   afterEach(() => {
     wrapper?.unmount();
     vi.clearAllMocks();
+  });
+
+  describe("content load failure", () => {
+    it("falls back to the legacy snippet instead of a blank page", async () => {
+      const content = await import("./content");
+      (content.aiCardContentReady as any).value = false;
+      contentLoad.run = () => Promise.reject(new Error("chunk failed"));
+      wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "agno" });
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-integration-detail-skeleton"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="ai-integration-detail-copy-content"]').exists()).toBe(true);
+      (content.aiCardContentReady as any).value = true;
+      contentLoad.run = () => Promise.resolve();
+    });
+
+    it("shows a skeleton while content is loading", async () => {
+      const content = await import("./content");
+      (content.aiCardContentReady as any).value = false;
+      contentLoad.run = () => new Promise<void>(() => {});
+      wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "agno" });
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-integration-detail-skeleton"]').exists()).toBe(true);
+      (content.aiCardContentReady as any).value = true;
+      contentLoad.run = () => Promise.resolve();
+    });
   });
 
   describe("legacy fallback (integration without rich content)", () => {
@@ -197,6 +239,69 @@ describe("AIIntegrationDetail", () => {
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
       await flushPromises();
       expect(router.currentRoute.value.query).toEqual({});
+    });
+  });
+
+  describe("ingest token state of the rich card", () => {
+    const mountRich = (ready: boolean, passcode: string, raw = "curl {token}") => {
+      mocks.richFor = "agno";
+      mocks.raw = raw;
+      mocks.ready = ready;
+      store.state.organizationData = {
+        ...store.state.organizationData,
+        organizationPasscode: passcode,
+      };
+      wrapper = mount(AIIntegrationDetail, {
+        props: { categorySlug: "frameworks", integrationSlug: "agno" },
+        global: {
+          plugins: [store, router],
+          stubs: {
+            AIRichSetupCard: {
+              name: "AIRichSetupCard",
+              props: ["tokenState"],
+              template: "<div />",
+            },
+          },
+        },
+      });
+      return wrapper.findComponent({ name: "AIRichSetupCard" });
+    };
+    const banner = () => wrapper.find('[data-test="ai-integration-detail-passcode-unavailable"]');
+
+    afterEach(() => {
+      mocks.richFor = "";
+      mocks.raw = "";
+      mocks.ready = true;
+    });
+
+    it("is loading until the credential read settles", () => {
+      expect(mountRich(false, "").props("tokenState")).toBe("loading");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("is ready with a passcode", () => {
+      expect(mountRich(true, "pass").props("tokenState")).toBe("ready");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("shows no banner when the card content has no token placeholder", () => {
+      expect(mountRich(true, "", "no placeholder here").props("tokenState")).toBe("unavailable");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("is unavailable without a passcode and shows the warning banner", () => {
+      expect(mountRich(true, "").props("tokenState")).toBe("unavailable");
+      expect(banner().exists()).toBe(true);
+    });
+
+    it("hands the same state to the coding-agent tab", async () => {
+      await router.push({ path: "/", query: { tab: "agent" } });
+      mountRich(false, "");
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "CodingAgentSetup" }).props("tokenState")).toBe(
+        "loading",
+      );
+      await router.push({ path: "/" });
     });
   });
 });

@@ -100,10 +100,23 @@ async fn seed_credential(kind: SecretOwnerKind, state: &str, grace_expires_at: &
     .await;
 }
 
+/// A slot's database outlives this test; a wrapped key row left behind fails later `boot(None)`s.
+async fn clear_shared_slot_rows() {
+    for table in ["cipher_keys", "llm_secrets", "synthetics_probe_tokens"] {
+        run(&format!("DELETE FROM {table}")).await;
+    }
+}
+
 #[tokio::test]
 async fn retained_credential_paths_work_after_the_real_migrations() {
     let data_dir = tempfile::tempdir().unwrap();
     migrated_meta_store(data_dir.path()).await;
+    let outcome = tokio::spawn(retained_credential_paths()).await;
+    clear_shared_slot_rows().await;
+    outcome.unwrap();
+}
+
+async fn retained_credential_paths() {
     seed_o2w2_dek().await;
     cipher::boot(Some(&BASE64_STANDARD.encode(MASTER)))
         .await

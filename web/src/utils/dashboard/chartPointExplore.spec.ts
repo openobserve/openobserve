@@ -26,6 +26,7 @@ import {
   metricsAvailability,
   pointFamily,
   pointGroupFilters,
+  pointGroupScope,
   promqlDurationUs,
   promqlLookBackUs,
   promqlMetricName,
@@ -189,6 +190,23 @@ describe("pointGroupFilters", () => {
         [],
       ),
     ).toEqual([]);
+  });
+
+  it("marks the top-N 'others' point unfiltered, so its menu row says the series is not filtered", () => {
+    const query = {
+      fields: {
+        x: [builder("x_axis_1", "service")],
+        breakdown: [builder("breakdown_1", "region")],
+      },
+    };
+    const panel = { type: "bar", config: { top_results_others: true } };
+    const scope = (seriesValue: string) =>
+      pointGroupScope(query, panel, "category", { name: "cart", seriesValue }, []);
+    expect(scope(OTHERS_BREAKDOWN_VALUE)).toEqual({
+      filters: [{ field: "service", value: "cart" }],
+      unfiltered: true,
+    });
+    expect(scope("eu").unfiltered).toBe(false);
   });
 
   it("a breakdown series named 'others' is a real value; a NULL series filters IS NULL", () => {

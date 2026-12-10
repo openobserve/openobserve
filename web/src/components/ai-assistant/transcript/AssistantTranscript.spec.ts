@@ -41,14 +41,16 @@ import AssistantTranscript from "./AssistantTranscript.vue";
 import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
+// A stubbed observer is put back alone; unstubAllGlobals would also drop the setup's ResizeObserver.
+const SETUP_INTERSECTION_OBSERVER = globalThis.IntersectionObserver;
 
 vi.mock("./AssistantMessageActions.vue", () => ({
   __esModule: true,
   default: {
     name: "ActionsStub",
-    props: ["fresh", "variant"],
+    props: ["fresh", "variant", "rateable"],
     template:
-      '<div data-test="actions-stub-bar" :data-variant="variant"><slot name="versions" /></div>',
+      '<div data-test="actions-stub-bar" :data-variant="variant" :data-rateable="rateable ? \'\' : undefined"><slot name="versions" /></div>',
   },
 }));
 
@@ -98,7 +100,6 @@ function liveSession(
       firstByteAt: null,
       traceId: null,
       lastSeq: null,
-      usage: null,
       contextUsed: null,
       lastFrameAt: Date.now(),
     },
@@ -280,7 +281,7 @@ describe("AssistantTranscript", () => {
       {} as IntersectionObserver,
     );
     expect(wrapper.emitted("status-visible")?.at(-1)).toEqual([true]);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("brings the row back below the answered record and reports it visible once a card is answered (A1, A3)", async () => {
@@ -311,7 +312,7 @@ describe("AssistantTranscript", () => {
     expect(wrapper.emitted("status-visible")?.at(-1)).toEqual([true]);
     const answer = wrapper.get('[data-test="assistant-answer-t1"]').element;
     expect(answer.lastElementChild).toBe(row);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("leaves a followed turn's status to the shell's elsewhere row", async () => {
@@ -355,7 +356,7 @@ describe("AssistantTranscript", () => {
     expect(wrapper.emitted("answer-visible")?.at(-1)).toEqual([false]);
     callback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
     expect(wrapper.emitted("answer-visible")?.at(-1)).toEqual([true]);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("renders a stored outcome after its answer and routes its action to the host", async () => {
@@ -446,6 +447,21 @@ describe("AssistantTranscript", () => {
     expect(wrapper.get('[data-test="assistant-turn-outcome-title"]').text()).toBe(
       "Stopped after 2 steps, incomplete",
     );
+  });
+
+  it("says a stop another session made as a stop, with the local Stop's Continue (#3955)", () => {
+    const stopped = reply("so far", [
+      { type: "turn_outcome", outcome: { kind: "stopped", steps: 1, elsewhere: true } },
+    ]);
+    const { wrapper } = mountLive(
+      liveSession([prompt("q", "t1"), stopped], { state: "stopped", steps: 1, partial: true }),
+    );
+    const outcome = wrapper.get('[data-test="assistant-turn-outcome"]');
+    expect(outcome.attributes("data-kind")).toBe("stopped");
+    expect(wrapper.get('[data-test="assistant-turn-outcome-title"]').text()).toBe(
+      "Stopped from another session",
+    );
+    expect(outcome.find('[data-test="assistant-turn-outcome-action"]').text()).toBe("Continue");
   });
 
   it("counts the steps of a reloaded stopped answer, as the live one did (TA1-02)", () => {
@@ -548,6 +564,23 @@ describe("AssistantTranscript", () => {
     expect(wrapper.find('[data-test="actions-stub-bar"]').exists()).toBe(false);
   });
 
+  it("offers a thumbs vote on a completed answer, never on a stopped one", async () => {
+    const answerBar = async (session: AssistantSession) => {
+      const { wrapper } = mountLive(session);
+      await flushPromises();
+      return wrapper.get('[data-test="assistant-answer-t1"] [data-test="actions-stub-bar"]');
+    };
+    const done = await answerBar(liveSession([prompt("q", "t1"), reply("a")]));
+    expect(done.attributes("data-rateable")).toBe("");
+    const stopped = await answerBar(
+      liveSession([
+        prompt("q", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped", steps: 1 } }]),
+      ]),
+    );
+    expect(stopped.attributes("data-rateable")).toBeUndefined();
+  });
+
   it("B-conversation-15: gives a findings-only answer, as the server stores it, its action row", async () => {
     const findings = {
       type: "findings",
@@ -616,7 +649,7 @@ describe("AssistantTranscript", () => {
     );
   });
 
-  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
+  it("leads each finished answer with steps with one steps control in the full page, opening the pane", async () => {
     const step = {
       type: "tool_call" as const,
       tool: "StreamList",
@@ -645,13 +678,13 @@ describe("AssistantTranscript", () => {
     const answer = wrapper.get('[data-test="assistant-message-assistant"]');
     const text = answer.get('[data-test="assistant-block-text"]').element;
     expect(
-      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      controls[0].element.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     await controls[0].trigger("click");
     expect(walkthrough.turnId.value).toBe("t1");
     expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
     expect(controls[0].attributes("aria-expanded")).toBe("true");
-    expect(controls[0].text()).toContain("1 step");
+    expect(controls[0].text()).toContain("Listed streams");
   });
 
   it("carries a running turn's status in its chip instead of a second status line", async () => {
@@ -749,6 +782,56 @@ describe("AssistantTranscript", () => {
     await flushPromises();
     expect(walkthrough.entry.value).not.toBe(first);
     expect(walkthrough.entry.value?.live).toBe(false);
+  });
+
+  it("moves an open pane to an answer live sync adopted when it showed the one before", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply("b", [step("c2")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t2");
+    expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c2" });
+    // A reader of an older answer keeps their place.
+    walkthrough.toggle("t1");
+    session.messages.push(prompt("q3", "t3"), reply("c", [step("c3")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+  });
+
+  it("keeps the pane on the last answer with steps until a new one takes its first step", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.turn = { state: "done", saved: "server" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.messages.push(prompt("q3", "t3"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    session.messages[5].contentBlocks!.push(step("c3"));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t3");
   });
 
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {

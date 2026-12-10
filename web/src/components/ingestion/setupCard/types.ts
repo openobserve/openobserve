@@ -94,6 +94,73 @@ export interface RichCardSetupMode {
   labelKey?: I18nKey;
 }
 
+/**
+ * One tab of the card's hosting selector (see RichCardContent.hostings): where
+ * the monitored system runs (self-hosted, RDS, Cloud SQL…), which decides the
+ * step list. Steps carry `hostings` to belong to a subset of tabs.
+ */
+/** One signal a hosting can or cannot deliver; shown as a chip row so the user sees the coverage before choosing. */
+export interface RichCardHostingCoverage {
+  /** Stable id (also the chip's data-test suffix). */
+  id: string;
+  /** Chip label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the chip label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** `optional` = available through an extra, opt-in step on this hosting. */
+  state: "yes" | "no" | "optional";
+  /** One short clause shown as the chip's title, e.g. "needs the server log file". Omit when `whyKey` is set. */
+  why?: I18nText;
+  /** i18n key for that clause, translated by the renderer. */
+  whyKey?: I18nKey;
+}
+
+export interface RichCardHosting {
+  /** Stable id (also the tab's data-test suffix and the `hosting` deep-link value). */
+  id: string;
+  /** Tab label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the tab label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** Optional resolved icon URL shown before the label (e.g. a cloud logo). */
+  icon?: string;
+  /** Invert the icon in dark mode — for monochrome black glyphs. */
+  iconInvertDark?: boolean;
+  /** One line under the tab bar explaining what this hosting changes. Omit when `descriptionKey` is set. */
+  description?: I18nText;
+  /** i18n key for that line, translated by the renderer. */
+  descriptionKey?: I18nKey;
+  /** One line beside the machine picker: which machine should host the collector for this hosting. */
+  placementHint?: I18nText;
+  /** i18n key for the placement hint, translated by the renderer. */
+  placementHintKey?: I18nKey;
+  /** What this hosting collects and what it cannot, in display order; omitted = no chip row. */
+  coverage?: RichCardHostingCoverage[];
+  /** Machine ids this tab offers, in display order; omitted = every card machine, card order. */
+  machines?: string[];
+  /** Machine selected whenever this tab opens; the user can re-pick afterwards. */
+  defaultMachine?: string;
+}
+
+/**
+ * One entry of the card's machine picker (see RichCardContent.machines): where
+ * the collector runs. Its `id` is the variant id the grouped steps carry, so
+ * picking a machine is the same as picking that variant on every grouped step.
+ */
+export interface RichCardMachine {
+  id: string;
+  /** Picker label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the picker label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** Optional resolved icon URL shown before the label (e.g. an OS logo). */
+  icon?: string;
+  /** Invert the icon in dark mode — for monochrome black glyphs. */
+  iconInvertDark?: boolean;
+  /** Setup modes this machine supports; omitted = every mode. */
+  modes?: SetupMode[];
+}
+
 export interface RichCardChip {
   kind: StepChipKind;
   /** Already-resolved chip text. Omit when `labelKey` is set. */
@@ -115,6 +182,20 @@ export interface RichCardCode {
   downloadEnv?: boolean;
   /** data-test for this block, when a card renders more than one. */
   dataTest?: string;
+}
+
+/** A destination a step points at: the DBM page its data lands on, or a cloud console deploy page. */
+export interface RichCardStepLink {
+  /** Stable id (also the link's data-test suffix). */
+  id: string;
+  /** Link text. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the link text, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** In-app route path, e.g. "/infra/databases/blocking"; the renderer keeps the current org query. Exactly one of `to` / `href`. */
+  to?: string;
+  /** External URL, opened in a new tab. Exactly one of `to` / `href`. */
+  href?: string;
 }
 
 /**
@@ -141,6 +222,8 @@ export interface RichCardStepVariant {
   inputs?: RichCardInput[];
   /** While none of these inputs has a value, show the message instead of the code. */
   requireOneOf?: { ids: string[]; messageKey: I18nKey };
+  /** While any of these inputs is blank, show the message instead of the code. */
+  requireAll?: { ids: string[]; messageKey: I18nKey };
   /** Optional note rendered under the code for this variant only. */
   note?: I18nText;
 }
@@ -217,6 +300,8 @@ export interface RichCardStep {
   note?: I18nText;
   /** Monospace pills rendered after the description (e.g. captured attributes). */
   pills?: I18nText[];
+  /** In-app links rendered after the pills — where to look once this step's data arrives. */
+  links?: RichCardStepLink[];
   /**
    * Button that performs this step (cloud-console flows). Rendered after the
    * step's own content and any `#step-<id>` slot.
@@ -234,10 +319,23 @@ export interface RichCardStep {
    * Untagged steps render in every mode; ignored when the card has no `setupModes`.
    */
   mode?: SetupMode;
+  /**
+   * Render this step only while one of these hosting tabs is selected. Untagged
+   * steps render in every tab; ignored when the card has no `hostings`.
+   */
+  hostings?: string[];
   /** Optional step whose body starts folded; the user opens it from its heading. */
   collapsed?: boolean;
   /** The card's data check does not prove this step: tracing, on a card that checks for logs. */
   notProvenByDetect?: boolean;
+  /**
+   * Labelled divider rendered above this step when its section differs from the
+   * previous visible step's. Purely visual: numbering runs through sections.
+   * Omit when `sectionKey` is set.
+   */
+  section?: I18nText;
+  /** i18n key for the section label, translated by the renderer. */
+  sectionKey?: I18nKey;
 }
 
 export interface RichCardDetect {
@@ -294,6 +392,8 @@ export interface RichCardExtras {
     /** i18n KEY for that paragraph, translated by the renderer. */
     descriptionKey?: I18nKey;
     code: RichCardCode;
+    /** Show the section only while one of these hosting tabs is selected (cards with `hostings`). */
+    hostings?: string[];
   };
   /**
    * How to remove what the install step added. Rendered as the last collapsed
@@ -313,6 +413,8 @@ export interface RichCardExtras {
     code: RichCardCode;
     /** Show the section only in this setup mode (cards with `setupModes`). */
     mode?: SetupMode;
+    /** Show the section only while one of these hosting tabs is selected (cards with `hostings`). */
+    hostings?: string[];
   };
   troubleshooting?: { q: I18nText; a: I18nText }[];
 }
@@ -407,6 +509,21 @@ export interface RichCardContent {
    * completion and the active step only consider the visible steps.
    */
   setupModes?: RichCardSetupMode[];
+  /**
+   * Hosting tabs rendered above the setup-mode toggle (the first is selected
+   * initially, or the one a `hosting` route query names). Steps carry
+   * `hostings` to belong to a subset; visibility, completion and the active
+   * step consider only the steps of the selected tab.
+   */
+  hostings?: RichCardHosting[];
+  /**
+   * Card-level "where will the collector run?" picker. Its value IS the shared
+   * variant selection of `machineGroup`, so grouped steps follow it and render
+   * no toggle of their own; a machine's `modes` gates the setup-mode toggle.
+   */
+  machines?: RichCardMachine[];
+  /** The variant group the machine picker drives (default "os"). */
+  machineGroup?: string;
   /** Omitted by cards with nothing to ingest (e.g. MCP) — no `detectionAnchor` then. */
   detect?: RichCardDetect;
   /** When set, the card shows a stream-name input (see RichCardStreamInput). */

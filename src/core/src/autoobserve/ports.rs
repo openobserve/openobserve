@@ -610,21 +610,13 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
-    let mut req = engine_request(sql, range, (0, size), timeout);
-    let streams = config::meta::sql::resolve_stream_names(sql).map_err(|e| {
-        InfraError::ErrorCode(infra::errors::ErrorCodes::SearchSQLNotValid(e.to_string()))
-    })?;
-    let resp = search_service::streaming::collect::search_partition_mode(
+    let req = engine_request(sql, range, (0, size), timeout);
+    let resp = search_service::grpc_search::grpc_search_partitioned(
         trace_id,
         org,
-        "",
-        &mut req,
         stream_type,
-        streams,
-        None,
-        String::new(),
-        tracing::Span::current(),
-        false,
+        &req,
+        timeout.as_secs().max(1),
     )
     .await?;
     if resp.is_partial {

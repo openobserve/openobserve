@@ -15,6 +15,9 @@
 
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
+import type { RouteLocation } from "vue-router";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/fullThreadRoute";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
@@ -147,6 +150,8 @@ const useEnterpriseRoutes = () => {
       name: "iam",
       component: IdentityAccessManagement,
       meta: { allowOnEmptyData: true },
+      // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
+      redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
       },
@@ -415,9 +420,12 @@ const useEnterpriseRoutes = () => {
     withLicenseFeature("ai_assistant", {
       path: "investigate",
       name: "autoInvestigate",
-      component: () => import("@/views/AutoInvestigatePage.vue"),
+      // Investigations start from Home with the SRE agent picked; the user can switch agents there.
+      redirect: (to: RouteLocation) => ({
+        name: "home",
+        query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+      }),
       meta: { titleKey: "menu.autoInvestigate" },
-      beforeEnter: routeGuard,
     }),
   );
 

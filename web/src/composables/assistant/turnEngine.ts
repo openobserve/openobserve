@@ -216,6 +216,8 @@ interface TurnRecord {
   replyToApproval?: string;
   /** Regenerate: the stored turn whose answer this attempt versions; the server links them so a reload keeps the versions. */
   replacesTurnId?: string;
+  /** Retry of an attempt the server never admitted: no stored turn has its id, so this versions what that attempt would have. */
+  inherits?: { replacesTurnId?: string };
   /** Fixed at the send, so a pick during the turn applies to the next one. */
   agent: { agent?: AgentId; handoffFrom?: AgentId };
   /** `turn_started` was read; a replayed one on a reconnect commits nothing twice. */
@@ -249,6 +251,9 @@ interface LastTurn {
   source: TurnSource;
   editedFrom?: number;
   idSends: number;
+  /** The server took the turn, so it holds a record under `turnId`. */
+  admitted: boolean;
+  replacesTurnId?: string;
   mode?: "chat" | "generate_query";
 }
 
@@ -257,6 +262,7 @@ interface RetryOf {
   snapshot: ComposerSnapshot;
   source: TurnSource;
   clearsComposer: boolean;
+  inherits?: { replacesTurnId?: string };
 }
 
 /** `TurnEngine` of WP-01: the one place a turn is sent, streamed, stopped and retried. */
@@ -646,6 +652,8 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       source: rec.source,
       ...(rec.editedFrom && { editedFrom: rec.editedFrom }),
       idSends: rec.idSends,
+      admitted: rec.admittedGeneration > 0,
+      ...(rec.replacesTurnId && { replacesTurnId: rec.replacesTurnId }),
       mode: rec.mode,
     });
     release(rec, toRaw(session.turn) as TurnTerminal);
@@ -956,6 +964,7 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     if (!snapshot || (!snapshot.text.trim() && !snapshot.chips.length && !snapshot.images.length))
       return refusedUnknown();
     const rec = newRecord(session, opts, snapshot, source, deps);
+    if (retryOf?.inherits) rec.inherits = retryOf.inherits;
     if (rec.agent.agent === "generate-query") rec.mode ??= "generate_query";
     const previous = last.get(sid);
     if (previous && previous.turnId === rec.turnId) rec.idSends = previous.idSends;
@@ -1075,7 +1084,8 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       const clearsComposer = edited || restored;
       // A failed answer's question stands, so the attempt replaces the answer and asks nothing new.
       const source = turn.state === "failed" && !edited ? "regenerate" : previous.source;
-      return start(sid, opts, { snapshot, source, clearsComposer });
+      const inherits = previous.admitted ? undefined : { replacesTurnId: previous.replacesTurnId };
+      return start(sid, opts, { snapshot, source, clearsComposer, inherits });
     },
     // Sent as its own snapshot, so a draft in the composer stays where it is.
     continueTurn(sid) {
@@ -1372,9 +1382,12 @@ function queueAttempt(session: AssistantSession, rec: TurnRecord): void {
   rec.replaced = replaced;
   const previous = replaced.filter((message) => message.role === "assistant");
   const prompt = session.messages[userIndex];
-  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   const shown = previous.at(-1);
-  const versioned = footerOf(shown)?.serverTurnId ?? shown?.turnId ?? prompt?.turnId;
+  // An attempt the server never admitted has no stored turn, so a first message resends as a new turn.
+  const versioned = rec.inherits
+    ? rec.inherits.replacesTurnId
+    : footerOf(shown)?.serverTurnId || shown?.turnId || prompt?.turnId;
+  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   if (versioned && !prompt?.carried) rec.replacesTurnId = versioned;
   // An attempt that failed with nothing said is a banner, not an answer, so it never becomes a version.
   const versions = previous.flatMap((message) => [
@@ -1458,7 +1471,6 @@ function freshMeta(turnId: string, now: number): TurnMeta {
     firstByteAt: null,
     traceId: null,
     lastSeq: null,
-    usage: null,
     contextUsed: null,
     lastFrameAt: now,
     lastByteAt: now,
@@ -1527,7 +1539,7 @@ function liveCtx(t: TranslateFn, deps: Pick<TurnEngineDeps, "capability">): Redu
   };
 }
 
-// HT-07 AC 8: `usage`, `compacted` and the trace id of `complete` are kept on the turn.
+// HT-07 AC 8: `compacted` and the trace id of `complete` are kept on the turn.
 function mirrorExtras(meta: TurnMeta, stream: StreamState): void {
   const extras = stream.extras;
   const traceId = stream.lastTraceId ?? extras?.traceId;
@@ -1535,14 +1547,6 @@ function mirrorExtras(meta: TurnMeta, stream: StreamState): void {
   if (!extras) return;
   if (extras.serverTurnId) meta.serverTurnId = extras.serverTurnId;
   if (extras.compacted) meta.compacted = true;
-  const usage = extras.usage;
-  if (usage)
-    meta.usage = {
-      tokensIn: usage.input_tokens ?? 0,
-      tokensOut: usage.output_tokens ?? 0,
-      ...(typeof usage.cached_tokens === "number" && { cachedTokens: usage.cached_tokens }),
-      ...(typeof usage.llm_calls === "number" && { llmCalls: usage.llm_calls }),
-    };
 }
 
 function progressOf(stream: StreamState): { steps: number; partial: boolean } {

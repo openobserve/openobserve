@@ -105,6 +105,8 @@ pub mod org_cleanup_tasks;
 pub mod org_domain_ownership;
 pub mod org_domain_requests;
 pub mod org_ingestion_tokens;
+pub mod org_secret_backends;
+pub mod org_secrets;
 pub mod org_storage_providers;
 pub mod org_telephony;
 pub mod org_users;

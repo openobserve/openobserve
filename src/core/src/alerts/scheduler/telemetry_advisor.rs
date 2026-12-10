@@ -175,15 +175,19 @@ pub(super) async fn handle_triggers(
         get_scheduler_max_retries(),
     );
     let run = match &pass {
-        Pass::Due(_) => {
+        Pass::Due(settings) => {
             let time_left = time_left(trigger.start_time, started_at, RUN_BUDGET_SECS);
-            Some(run(&trigger, started_at, time_left).await.map_err(|e| {
-                log::error!(
-                    "[telemetry_advisor] run failed for org={}: {e}",
-                    trigger.org
-                );
-                e.to_string()
-            }))
+            Some(
+                run(&trigger, settings, started_at, time_left)
+                    .await
+                    .map_err(|e| {
+                        log::error!(
+                            "[telemetry_advisor] run failed for org={}: {e}",
+                            trigger.org
+                        );
+                        e.to_string()
+                    }),
+            )
         }
         _ => None,
     };
@@ -257,21 +261,33 @@ async fn claim_held_elsewhere() -> Option<String> {
 #[cfg(feature = "enterprise")]
 async fn run(
     trigger: &Trigger,
+    settings: &AdvisorConfig,
     started_at: i64,
     time_left: std::time::Duration,
 ) -> Result<(), anyhow::Error> {
     use config::meta::telemetry_advisor::{FactKind, RunSummary};
-    use o2_enterprise::enterprise::telemetry_advisor::run_stages;
+    use o2_enterprise::enterprise::telemetry_advisor::{Interval, RunContext, run_stages};
 
     use crate::{
         ingestion::feature_writer::{self, FeatureWriter, GrpcTransport},
-        telemetry_advisor::{seed_retention, write_run_summary},
+        telemetry_advisor::{port::CoreAdvisorPort, seed_retention, write_run_summary},
     };
 
     // Looked up before the stages, so a token made now reaches the ingesters' caches first.
     let token = feature_writer::token(FeatureWriter::TelemetryAdvisor, &trigger.org).await?;
     let deadline = tokio::time::Instant::now() + time_left;
-    let stages = tokio::time::timeout(time_left, run_stages(&trigger.org, deadline))
+    let context = RunContext {
+        run_id: config::ider::uuid(),
+        region: config::get_cluster_name(),
+        window_days: settings.window_days,
+        history: settings
+            .history_from
+            .zip(settings.history_to)
+            .map(|(from, to)| Interval { from, to }),
+    };
+    let port = CoreAdvisorPort::new(token.clone());
+    let stages = run_stages(&trigger.org, &context, deadline, &port);
+    let stages = tokio::time::timeout(time_left, stages)
         .await
         .map_err(|_| anyhow::anyhow!("the run went past its {}s budget", RUN_BUDGET_SECS))
         .and_then(|report| report);
@@ -287,18 +303,26 @@ async fn run(
         anyhow::bail!("lost the claim before writing the run summary");
     }
     let (streams_total, streams_failed, error) = match &stages {
-        Ok(report) => (report.streams_total, report.streams_failed, None),
+        Ok(report) => (
+            report.streams_total,
+            report.streams_failed,
+            report.error.clone(),
+        ),
         Err(e) => (0, 0, Some(e.to_string())),
     };
+    let draw = stages.as_ref().ok().and_then(|report| report.draw.as_ref());
     let summary = RunSummary {
         _timestamp: now_micros(),
-        run_id: config::ider::uuid(),
+        run_id: context.run_id,
         region: config::get_cluster_name(),
         kind: FactKind::RunSummary,
         streams_total,
         streams_failed,
         duration_ms: (now_micros() - started_at) / 1_000,
         error,
+        draw_sampled: draw.map(|d| d.draw_sampled),
+        draw_failed: draw.map(|d| d.draw_failed),
+        draw_left: draw.map(|d| d.draw_left),
     };
     write_run_summary(&GrpcTransport, &token, &summary).await?;
     seed_retention(&trigger.org).await;
@@ -308,6 +332,7 @@ async fn run(
 #[cfg(not(feature = "enterprise"))]
 async fn run(
     _trigger: &Trigger,
+    _settings: &AdvisorConfig,
     _started_at: i64,
     _time_left: std::time::Duration,
 ) -> Result<(), anyhow::Error> {

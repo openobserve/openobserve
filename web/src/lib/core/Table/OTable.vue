@@ -477,6 +477,7 @@ provide(OTableCellActionsKey, {
   activeCellKey,
   setActiveCell,
   enabled: computed(() => !!slots["cell-hover-actions"]),
+  inRow: computed(() => !!props.cellActionsInRow),
 });
 
 // ── Cut-off cell tooltip ────────────────────────────────────────
@@ -1261,6 +1262,24 @@ function colMinSize(id: string): number {
 // invisible `__spacer__` column absorbs leftover to keep the table ≥ container
 // (actions stays flush-right; blank space lands in the spacer on shrink).
 const frozen = ref(false);
+// Flex columns that must take their share of the leftover once the container width is known.
+let pendingFlexPins: string[] = [];
+// A saved flex width comes from a past drag, so freeze once one is visible (on mount or when shown);
+// a frozen unsized flex column would sit at its base size and leave the leftover blank.
+watch(
+  flexColIds,
+  (ids, prev) => {
+    const sizing = table.getState().columnSizing;
+    const freezing = !frozen.value && ids.some((id) => id in sizing);
+    if (freezing) frozen.value = true;
+    if (!frozen.value) return;
+    const shown = freezing ? ids : ids.filter((id) => !prev?.includes(id));
+    pendingFlexPins = [...pendingFlexPins, ...shown.filter((id) => !(id in sizing))];
+    pinPendingFlexColumns();
+  },
+  { immediate: true },
+);
+watch(containerWidth, pinPendingFlexColumns);
 
 // Re-run the action + flex-fill measurements whenever the inputs change.
 // (Declared here — after `frozen`/`containerWidth` — to avoid a TDZ access.)
@@ -1418,6 +1437,26 @@ function freezeFlexColumns(): void {
   }
   columnSizing.value = sizing;
   frozen.value = true;
+}
+
+function pinPendingFlexColumns(): void {
+  if (!frozen.value) pendingFlexPins = [];
+  const sizing = table.getState().columnSizing;
+  const ids = flexColIds.value;
+  const pins = ids.filter((id) => pendingFlexPins.includes(id) && !(id in sizing));
+  if (!pins.length) return;
+  const taken = ids
+    .filter((id) => !pins.includes(id))
+    .reduce((a, id) => a + frozenFlexWidth(id), 0);
+  if (containerWidth.value <= 0) return;
+  const available = containerWidth.value - nonFlexFixedSum() - taken;
+  const fills = splitFill(available, pins);
+  // Shrinking below the base size is only worth it when the table then fits; held at the
+  // minimums it overflows anyway, so the columns keep their base size.
+  if (Object.values(fills).reduce((a, w) => a + w, 0) > available)
+    for (const id of pins) fills[id] = Math.max(fills[id], frozenFlexWidth(id));
+  columnSizing.value = { ...columnSizing.value, ...fills };
+  pendingFlexPins = [];
 }
 
 const computedTableWidth = computed<string | undefined>(() => {
@@ -2040,6 +2079,7 @@ defineExpose({
                 :value="caProps.value"
                 :active="caProps.active"
                 :menu="caProps.menu"
+                :close="caProps.close"
               />
             </template>
 

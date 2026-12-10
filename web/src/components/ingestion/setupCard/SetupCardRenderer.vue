@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, h, inject, ref, watch, nextTick, type FunctionalComponent } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import analytics from "@/services/product_analytics";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -42,10 +42,13 @@ import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { CodeBlockCopyPayload } from "@/lib/core/Code/OCodeBlock.types";
+import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { OPEN_TOKEN_PICKER } from "@/composables/useCredentialSnippet";
 import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import type {
@@ -62,9 +65,13 @@ import {
   type IngestTokenState,
   type RichCardCode,
   type RichCardContent,
+  type RichCardHosting,
+  type RichCardHostingCoverage,
   type RichCardInput,
+  type RichCardMachine,
   type RichCardSetupMode,
   type RichCardStep,
+  type RichCardStepLink,
   type RichCardStepVariant,
   type RichCardStepVariantGroup,
   type RichCardStreamInput,
@@ -109,9 +116,12 @@ const emit = defineEmits<{
   (e: "state", state: FirstEventState): void;
   /** The bar found the first record; carries its stream, count and time range. */
   (e: "received", result: FirstEventResult): void;
+  /** The user picked another hosting tab; carries RichCardHosting.id so the page can own `?hosting=`. */
+  (e: "hosting-change", hostingId: string): void;
 }>();
 
 const route = useRoute();
+const router = useRouter();
 const store = useStore();
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
@@ -156,14 +166,103 @@ const watchedStream = computed(() =>
     ? streamName.value.trim() || props.content.streamInput.default || "default"
     : props.content.detect?.streamName || "default",
 );
-// ── setup mode (optional) ────────────────────────────────────────────────────
-// Completion and the active step read visibleSteps, so a hidden mode's steps never block progress.
-const setupMode = ref<SetupMode | undefined>(props.content.setupModes?.[0]?.id);
-const visibleSteps = computed(() =>
-  props.content.setupModes?.length
-    ? props.content.steps.filter((s) => !s.mode || s.mode === setupMode.value)
-    : props.content.steps,
+// ── hosting tabs (optional) ──────────────────────────────────────────────────
+// A `?hosting=<id>` link opens its tab, so a doc or a DBM page can land the user on the right path.
+const hostings = computed(() => props.content.hostings ?? []);
+const queryHosting = String(route?.query?.hosting ?? "");
+const hosting = ref<string | undefined>(
+  hostings.value.find((hs) => hs.id === queryHosting)?.id ?? hostings.value[0]?.id,
 );
+const selectedHosting = computed(() => hostings.value.find((hs) => hs.id === hosting.value));
+// Variant selections are left alone on purpose: the OS picked for one hosting is the OS for all.
+const selectHosting = (id: unknown) => {
+  if (String(id) === hosting.value) return;
+  hosting.value = String(id);
+  applyDefaultMachine();
+  emit("hosting-change", hosting.value);
+};
+const inHosting = (section: { hostings?: string[] }) =>
+  !hostings.value.length || !section.hostings || section.hostings.includes(hosting.value ?? "");
+const hostingLabel = (hs: RichCardHosting): I18nText =>
+  hs.labelKey ? t(hs.labelKey) : (hs.label ?? raw(""));
+const hostingDescription = (hs?: RichCardHosting): I18nText =>
+  hs?.descriptionKey ? t(hs.descriptionKey) : (hs?.description ?? raw(""));
+const placementHint = (hs?: RichCardHosting): I18nText =>
+  hs?.placementHintKey ? t(hs.placementHintKey) : (hs?.placementHint ?? raw(""));
+const COVERAGE_VARIANT: Record<RichCardHostingCoverage["state"], BadgeVariant> = {
+  yes: "success-soft",
+  no: "default-soft",
+  optional: "primary-soft",
+};
+const coverageOf = (hs?: RichCardHosting): RichCardHostingCoverage[] => hs?.coverage ?? [];
+const coverageWhy = (c: RichCardHostingCoverage): I18nText =>
+  c.whyKey ? t(c.whyKey) : (c.why ?? raw(""));
+// The state rides in the text too, so the row reads without colour.
+const coverageText = (c: RichCardHostingCoverage): I18nText => {
+  const label = c.labelKey ? t(c.labelKey) : (c.label ?? raw(""));
+  if (c.state === "optional") return t("ingestion.setupCard.coverageOptional", { signal: label });
+  return raw(`${c.state === "yes" ? "✓" : "✗"} ${label}`);
+};
+
+// ── machine picker (optional) ────────────────────────────────────────────────
+// The picker IS the shared variant selection of `machineGroup`, so grouped steps follow it without their own toggle.
+const machines = computed(() => props.content.machines ?? []);
+const machineGroup = computed(() => props.content.machineGroup ?? "os");
+// A tab lists the machines that make sense for it; a tab without a list offers every card machine.
+const tabMachines = computed(() => {
+  const ids = selectedHosting.value?.machines;
+  return ids ? ids.flatMap((id) => machines.value.filter((m) => m.id === id)) : machines.value;
+});
+const machine = computed<string | undefined>(() =>
+  machines.value.length
+    ? (variantSel.value[machineGroup.value] ?? tabMachines.value[0]?.id)
+    : undefined,
+);
+const selectedMachine = computed(() => machines.value.find((m) => m.id === machine.value));
+const selectMachine = (id: unknown) => selectVariant(machineGroup.value, id);
+// A tab's default wins on entry; otherwise the current machine stays unless the tab does not offer it.
+function applyDefaultMachine() {
+  if (!machines.value.length) return;
+  const offered = tabMachines.value.map((m) => m.id);
+  const current = variantSel.value[machineGroup.value];
+  const wanted = selectedHosting.value?.defaultMachine;
+  const next =
+    wanted && offered.includes(wanted)
+      ? wanted
+      : current && offered.includes(current)
+        ? current
+        : offered[0];
+  if (next && next !== current) selectVariant(machineGroup.value, next);
+}
+const machineLabel = (m: RichCardMachine): I18nText =>
+  m.labelKey ? t(m.labelKey) : (m.label ?? raw(""));
+const hidesOwnToggle = (step: RichCardStep) =>
+  !!machines.value.length && step.variantGroup === machineGroup.value;
+
+// ── setup mode (optional) ────────────────────────────────────────────────────
+// Completion and the active step read visibleSteps, so a hidden mode's or hosting's steps never block progress.
+const setupMode = ref<SetupMode | undefined>(props.content.setupModes?.[0]?.id);
+// A tab with no automatic step (a managed cloud the installer cannot run on) has only the manual path.
+const hasAutoPath = computed(() =>
+  props.content.steps.some((s) => s.mode === "auto" && inHosting(s)),
+);
+const showModeToggle = computed(() => !!props.content.setupModes?.length && hasAutoPath.value);
+const modeAllowed = (id: SetupMode) =>
+  !selectedMachine.value?.modes || selectedMachine.value.modes.includes(id);
+const machineBlocksMode = computed(() =>
+  (props.content.setupModes ?? []).some((m) => !modeAllowed(m.id)),
+);
+const effectiveMode = computed<SetupMode | undefined>(() => {
+  const modes = props.content.setupModes ?? [];
+  if (!hasAutoPath.value && modes.some((m) => m.id === "manual")) return "manual";
+  if (setupMode.value && !modeAllowed(setupMode.value)) {
+    return modes.find((m) => modeAllowed(m.id))?.id ?? setupMode.value;
+  }
+  return setupMode.value;
+});
+const inMode = (step: RichCardStep) =>
+  !props.content.setupModes?.length || !step.mode || step.mode === effectiveMode.value;
+const visibleSteps = computed(() => props.content.steps.filter((s) => inMode(s) && inHosting(s)));
 const selectSetupMode = (id: unknown) => {
   setupMode.value = String(id) as SetupMode;
 };
@@ -221,9 +320,13 @@ const subStream = (text?: string, variant?: RichCardStepVariant): string | undef
 };
 
 const inputValue = (id: string) => inputValues.value[id]?.trim() ?? "";
-const missingRequired = (variant?: RichCardStepVariant) =>
-  !!variant?.requireOneOf &&
-  variant.requireOneOf.ids.every((id) => !inputValue(id).replace(/[\s,]/g, ""));
+const blank = (id: string) => !inputValue(id).replace(/[\s,]/g, "");
+const unmetRequirement = (variant?: RichCardStepVariant) => {
+  if (variant?.requireOneOf?.ids.every(blank)) return variant.requireOneOf;
+  if (variant?.requireAll?.ids.some(blank)) return variant.requireAll;
+  return undefined;
+};
+const missingRequired = (variant?: RichCardStepVariant) => !!unmetRequirement(variant);
 // Helm list items end at an unescaped `,` or `}`; escaping stops a value from closing the list.
 const helmList = (v: string) =>
   v
@@ -360,6 +463,7 @@ const activeVariant = (step: RichCardStep): RichCardStepVariant | undefined => {
 const selectVariant = (key: string, variantId: unknown) => {
   variantSel.value = { ...variantSel.value, [key]: String(variantId) };
 };
+applyDefaultMachine();
 const displayCode = (step: RichCardStep) =>
   step.variants?.length ? activeVariant(step)?.code : step.code;
 // copy writes `raw`, so a token block shown before the token is known hands out a 401 credential
@@ -376,6 +480,14 @@ const stepTitle = (step: RichCardStep): I18nText => {
 };
 const stepDescription = (step: RichCardStep): I18nText =>
   step.descriptionKey ? t(step.descriptionKey) : (step.description ?? raw(""));
+const stepSection = (step: RichCardStep): I18nText | undefined =>
+  step.sectionKey ? t(step.sectionKey) : step.section;
+// Compared among VISIBLE steps, so a tab or mode that hides a whole group never leaves an empty divider.
+const startsSection = (i: number): boolean => {
+  const own = stepSection(visibleSteps.value[i]);
+  if (!own) return false;
+  return i === 0 || stepSection(visibleSteps.value[i - 1]) !== own;
+};
 const variantLabel = (variant: RichCardStepVariant | RichCardStepVariantGroup): I18nText =>
   variant.labelKey ? t(variant.labelKey) : (variant.label ?? raw(""));
 const streamInputHelp = (input: RichCardStreamInput): I18nText | undefined =>
@@ -411,6 +523,14 @@ const onStepAction = (step: RichCardStep, index: number) => {
   if (step.completeOn === "action") actioned.value = { ...actioned.value, [step.id]: true };
   emit("step-action", step.action!.id);
   scrollToStep(nextStepIndex(index));
+};
+
+const linkLabel = (link: RichCardStepLink): I18nText =>
+  link.labelKey ? t(link.labelKey) : (link.label ?? raw(""));
+// Only the org travels: a `?hosting=` or step input in the query means nothing on the destination page.
+const onStepLink = (link: RichCardStepLink) => {
+  if (!link.to) return;
+  router.push({ path: link.to, query: { org_identifier: route.query.org_identifier } });
 };
 
 // First not-done step is "active"; -1 once everything is done. OStepper's
@@ -536,8 +656,13 @@ const codeChrome = (step: RichCardStep): "terminal" | "editor" =>
 const extras = computed(() => props.content.extras ?? {});
 const uninstallSection = computed(() => {
   const section = extras.value.uninstall;
-  if (!section?.mode || !props.content.setupModes?.length) return section;
-  return section.mode === setupMode.value ? section : undefined;
+  if (!section || !inHosting(section)) return undefined;
+  if (!section.mode || !props.content.setupModes?.length) return section;
+  return section.mode === effectiveMode.value ? section : undefined;
+});
+const advancedSection = computed(() => {
+  const section = extras.value.advanced;
+  return section && inHosting(section) ? section : undefined;
 });
 const hasInstallerAccordion = computed(
   () => !!(extras.value.installs?.length || extras.value.envVars?.length),
@@ -692,23 +817,122 @@ function fireConfetti() {
         />
       </div>
 
+      <!-- Hosting tabs — the step list differs per hosting, so this comes before every other choice -->
+      <div v-if="hostings.length" class="mb-5" data-test="setup-card-hosting-tabs">
+        <p class="text-text-secondary mb-2 text-xs">
+          {{ t("ingestion.setupCard.hostingTabsLabel") }}
+        </p>
+        <OTabs :model-value="hosting ?? ''" dense bordered @update:model-value="selectHosting">
+          <OTab
+            v-for="hs in hostings"
+            :key="hs.id"
+            :name="hs.id"
+            :label="hostingLabel(hs)"
+            :icon="hs.icon ? `img:${hs.icon}` : undefined"
+            :data-test="`setup-card-hosting-${hs.id}`"
+          >
+            <template v-if="hs.icon" #icon>
+              <img
+                :src="hs.icon"
+                alt=""
+                aria-hidden="true"
+                class="variant-icon"
+                :class="{ 'variant-icon-invert': hs.iconInvertDark }"
+              />
+            </template>
+          </OTab>
+        </OTabs>
+        <p
+          v-if="hostingDescription(selectedHosting)"
+          class="text-text-secondary mt-2 text-sm"
+          data-test="setup-card-hosting-desc"
+        >
+          {{ hostingDescription(selectedHosting) }}
+        </p>
+        <div
+          v-if="coverageOf(selectedHosting).length"
+          class="mt-2 flex flex-wrap gap-1.5"
+          data-test="setup-card-coverage"
+        >
+          <OTag
+            v-for="c in coverageOf(selectedHosting)"
+            :key="c.id"
+            :variant="COVERAGE_VARIANT[c.state]"
+            size="sm"
+            :title="coverageWhy(c)"
+            :data-test="`setup-card-coverage-${c.id}`"
+            :data-state="c.state"
+          >
+            {{ coverageText(c) }}
+          </OTag>
+        </div>
+      </div>
+
+      <!-- Machine picker — one answer drives every grouped step and gates the installer path -->
+      <div v-if="machines.length" class="mb-5" data-test="setup-card-machines">
+        <p class="text-text-secondary mb-2 text-xs">
+          {{ t("ingestion.setupCard.machinePickerLabel") }}
+        </p>
+        <div class="variant-tabs mb-0">
+          <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
+            <OToggleGroupItem
+              v-for="m in tabMachines"
+              :key="m.id"
+              :value="m.id"
+              size="sm"
+              :data-test="`setup-card-machine-${m.id}`"
+            >
+              <template v-if="m.icon" #icon-left>
+                <img
+                  :src="m.icon"
+                  alt=""
+                  aria-hidden="true"
+                  class="variant-icon"
+                  :class="{ 'variant-icon-invert': m.iconInvertDark }"
+                />
+              </template>
+              {{ machineLabel(m) }}
+            </OToggleGroupItem>
+          </OToggleGroup>
+        </div>
+        <p
+          v-if="placementHint(selectedHosting)"
+          class="text-text-secondary mt-2 text-sm"
+          data-test="setup-card-placement-hint"
+        >
+          {{ placementHint(selectedHosting) }}
+        </p>
+      </div>
+
       <div
-        v-if="content.setupModes?.length"
+        v-if="showModeToggle"
         ref="setupModeTabs"
         class="variant-tabs setup-modes"
         data-test="ai-setup-mode-tabs"
       >
-        <OToggleGroup :model-value="setupMode" @update:model-value="selectSetupMode">
+        <OToggleGroup :model-value="effectiveMode" @update:model-value="selectSetupMode">
           <OToggleGroupItem
             v-for="m in content.setupModes"
             :key="m.id"
             :value="m.id"
             size="sm"
+            :disabled="!modeAllowed(m.id)"
+            focusable-unavailable
+            :tooltip="
+              modeAllowed(m.id) ? undefined : t('ingestion.setupCard.modeNeedsOtherMachine')
+            "
             :data-test="`ai-setup-mode-${m.id}`"
           >
             {{ setupModeLabel(m) }}
           </OToggleGroupItem>
         </OToggleGroup>
+        <p
+          v-if="machineBlocksMode"
+          class="text-text-secondary mt-2 text-xs"
+          data-test="ai-setup-mode-reason"
+        >
+          {{ t("ingestion.setupCard.modeNeedsOtherMachine") }}
+        </p>
       </div>
 
       <!-- Steps — lib OStepper in expanded (checklist) mode: all panels visible,
@@ -720,310 +944,345 @@ function fireConfetti() {
         :animated="false"
         class="steps"
       >
-        <OStep
-          v-for="(step, i) in visibleSteps"
-          :key="step.id"
-          :name="i + 1"
-          :title="stepTitle(step)"
-          :id="`setup-step-${step.id}`"
-          :done="isStepDone(step)"
-          :data-test="`ai-step-${step.id}`"
-        >
-          <template v-if="step.chip" #title-suffix>
-            <OTag
-              type="stepChip"
-              :value="step.required ? 'required' : 'optional'"
-              :icon="step.chip.kind === 'terminal' ? undefined : chipIcon(step.chip.kind)"
-            >
-              <template v-if="step.chip.kind === 'terminal'" #icon>
-                <span class="step-tag-glyph">$_</span>
-              </template>
-              {{ chipLabel(step.chip) }}
-            </OTag>
-          </template>
-
-          <div class="step-content-pad" :ref="(el) => setStepRef(el, step.id)">
-            <p class="step-desc" v-html="inlineMd(stepDescription(step))"></p>
-
-            <!-- A `collapsed` step folds everything below its description; the
-                 status bar further down always stays outside the fold. -->
-            <StepFold :step="step">
-              <!-- Per-step inputs (e.g. host/port) — fill {id} in this step's code -->
-              <div
-                v-if="step.inputs?.length"
-                class="step-inputs"
-                :data-test="`ai-step-inputs-${step.id}`"
+        <template v-for="(step, i) in visibleSteps" :key="step.id">
+          <!-- A section label is a divider between step groups, so it sits beside OStep, not inside it -->
+          <div
+            v-if="startsSection(i)"
+            class="text-text-secondary flex items-center gap-3 pt-4 pb-2 text-xs font-semibold"
+            :data-test="`ai-step-section-${step.id}`"
+          >
+            <span>{{ stepSection(step) }}</span>
+            <span class="bg-border-default h-px flex-1" aria-hidden="true"></span>
+          </div>
+          <OStep
+            :name="i + 1"
+            :title="stepTitle(step)"
+            :id="`setup-step-${step.id}`"
+            :done="isStepDone(step)"
+            :data-test="`ai-step-${step.id}`"
+          >
+            <template v-if="step.chip" #title-suffix>
+              <OTag
+                type="stepChip"
+                :value="step.required ? 'required' : 'optional'"
+                :icon="step.chip.kind === 'terminal' ? undefined : chipIcon(step.chip.kind)"
               >
-                <OInput
-                  v-for="inp in step.inputs"
-                  :key="inp.id"
-                  v-model="inputValues[inp.id]"
-                  :label="inputLabel(inp)"
-                  :placeholder="raw(inp.placeholder || inp.default)"
-                  :help-text="inp.helpKey ? t(inp.helpKey) : undefined"
-                  size="sm"
-                  :width="inp.width || 'md'"
-                  :data-test="`ai-input-${inp.id}`"
-                />
-              </div>
+                <template v-if="step.chip.kind === 'terminal'" #icon>
+                  <span class="step-tag-glyph">$_</span>
+                </template>
+                {{ chipLabel(step.chip) }}
+              </OTag>
+            </template>
 
-              <!-- Variant selector (e.g. OS/arch) — shared OToggleGroup; swaps the
+            <div class="step-content-pad" :ref="(el) => setStepRef(el, step.id)">
+              <p class="step-desc" v-html="inlineMd(stepDescription(step))"></p>
+
+              <!-- A `collapsed` step folds everything below its description; the
+                 status bar further down always stays outside the fold. -->
+              <StepFold :step="step">
+                <!-- Links come first: a console/page shortcut must not hide under a long command and note -->
+                <div v-if="step.links?.length" class="mb-2 flex flex-wrap gap-2">
+                  <OButton
+                    v-for="link in step.links"
+                    :key="link.id"
+                    :as="link.href ? 'a' : 'button'"
+                    :href="link.href"
+                    :target="link.href ? '_blank' : undefined"
+                    :rel="link.href ? 'noopener' : undefined"
+                    variant="outline"
+                    size="xs"
+                    icon-right="arrow-right-alt"
+                    :title="linkLabel(link)"
+                    :data-test="`ai-step-link-${link.id}`"
+                    @click="onStepLink(link)"
+                  >
+                    {{ linkLabel(link) }}
+                  </OButton>
+                </div>
+                <!-- Per-step inputs (e.g. host/port) — fill {id} in this step's code -->
+                <div
+                  v-if="step.inputs?.length"
+                  class="step-inputs"
+                  :data-test="`ai-step-inputs-${step.id}`"
+                >
+                  <OInput
+                    v-for="inp in step.inputs"
+                    :key="inp.id"
+                    v-model="inputValues[inp.id]"
+                    :label="inputLabel(inp)"
+                    :placeholder="raw(inp.placeholder || inp.default)"
+                    :help-text="inp.helpKey ? t(inp.helpKey) : undefined"
+                    size="sm"
+                    :width="inp.width || 'md'"
+                    :data-test="`ai-input-${inp.id}`"
+                  />
+                </div>
+
+                <!-- Variant selector (e.g. OS/arch) — shared OToggleGroup; swaps the
                  code block below. Hidden on follower steps (variantToggle:false),
                  which instead follow their group's selection. -->
-              <div
-                v-if="step.variants?.length && step.variantToggle !== false"
-                class="variant-tabs"
-                data-test="ai-variant-tabs"
-              >
-                <OToggleGroup
-                  :model-value="currentVariantId(step)"
-                  @update:model-value="(v) => selectVariant(variantKey(step), v)"
+                <div
+                  v-if="
+                    step.variants?.length && step.variantToggle !== false && !hidesOwnToggle(step)
+                  "
+                  class="variant-tabs"
+                  data-test="ai-variant-tabs"
                 >
-                  <OToggleGroupItem
-                    v-for="v in step.variants"
-                    :key="v.id"
-                    :value="v.id"
-                    size="sm"
-                    :data-test="`ai-variant-${v.id}`"
+                  <OToggleGroup
+                    :model-value="currentVariantId(step)"
+                    @update:model-value="(v) => selectVariant(variantKey(step), v)"
                   >
-                    <template v-if="v.icon" #icon-left>
-                      <img
-                        :src="v.icon"
-                        alt=""
-                        aria-hidden="true"
-                        class="variant-icon"
-                        :class="{ 'variant-icon-invert': v.iconInvertDark }"
-                      />
-                    </template>
-                    {{ variantLabel(v) }}
-                  </OToggleGroupItem>
-                </OToggleGroup>
-              </div>
+                    <OToggleGroupItem
+                      v-for="v in step.variants"
+                      :key="v.id"
+                      :value="v.id"
+                      size="sm"
+                      :data-test="`ai-variant-${v.id}`"
+                    >
+                      <template v-if="v.icon" #icon-left>
+                        <img
+                          :src="v.icon"
+                          alt=""
+                          aria-hidden="true"
+                          class="variant-icon"
+                          :class="{ 'variant-icon-invert': v.iconInvertDark }"
+                        />
+                      </template>
+                      {{ variantLabel(v) }}
+                    </OToggleGroupItem>
+                  </OToggleGroup>
+                </div>
 
-              <div
-                v-if="subVariants(step)?.length && step.variantToggle !== false"
-                class="variant-tabs"
-                :data-test="`ai-subvariant-tabs-${step.id}`"
-              >
-                <OToggleGroup
-                  :model-value="currentSubVariantId(step)"
-                  @update:model-value="(v) => selectVariant(subVariantKey(step), v)"
+                <div
+                  v-if="subVariants(step)?.length && step.variantToggle !== false"
+                  class="variant-tabs"
+                  :data-test="`ai-subvariant-tabs-${step.id}`"
                 >
-                  <OToggleGroupItem
-                    v-for="v in subVariants(step)"
-                    :key="v.id"
-                    :value="v.id"
-                    size="sm"
-                    :data-test="`ai-variant-${v.id}`"
+                  <OToggleGroup
+                    :model-value="currentSubVariantId(step)"
+                    @update:model-value="(v) => selectVariant(subVariantKey(step), v)"
                   >
-                    <template v-if="v.icon" #icon-left>
-                      <img
-                        :src="v.icon"
-                        alt=""
-                        aria-hidden="true"
-                        class="variant-icon"
-                        :class="{ 'variant-icon-invert': v.iconInvertDark }"
-                      />
-                    </template>
-                    {{ variantLabel(v) }}
-                  </OToggleGroupItem>
-                </OToggleGroup>
-              </div>
+                    <OToggleGroupItem
+                      v-for="v in subVariants(step)"
+                      :key="v.id"
+                      :value="v.id"
+                      size="sm"
+                      :data-test="`ai-variant-${v.id}`"
+                    >
+                      <template v-if="v.icon" #icon-left>
+                        <img
+                          :src="v.icon"
+                          alt=""
+                          aria-hidden="true"
+                          class="variant-icon"
+                          :class="{ 'variant-icon-invert': v.iconInvertDark }"
+                        />
+                      </template>
+                      {{ variantLabel(v) }}
+                    </OToggleGroupItem>
+                  </OToggleGroup>
+                </div>
 
-              <div
-                v-if="activeVariant(step)?.inputs?.length"
-                class="step-inputs"
-                :data-test="`ai-variant-inputs-${step.id}`"
-              >
-                <OInput
-                  v-for="inp in activeVariant(step)?.inputs"
-                  :key="inp.id"
-                  v-model="inputValues[inp.id]"
-                  :label="inputLabel(inp)"
-                  :placeholder="raw(inp.placeholder || inp.default)"
-                  :help-text="inp.helpKey ? t(inp.helpKey) : undefined"
-                  size="sm"
-                  :width="inp.width || 'md'"
-                  :data-test="`ai-input-${inp.id}`"
-                />
-              </div>
-              <p
-                v-if="missingRequired(activeVariant(step))"
-                class="step-note"
-                :data-test="`ai-variant-require-${step.id}`"
-              >
-                <OIcon name="warning-amber" size="sm" />
-                <span>{{ t(activeVariant(step)!.requireOneOf!.messageKey) }}</span>
-              </p>
+                <div
+                  v-if="activeVariant(step)?.inputs?.length"
+                  class="step-inputs"
+                  :data-test="`ai-variant-inputs-${step.id}`"
+                >
+                  <OInput
+                    v-for="inp in activeVariant(step)?.inputs"
+                    :key="inp.id"
+                    v-model="inputValues[inp.id]"
+                    :label="inputLabel(inp)"
+                    :placeholder="raw(inp.placeholder || inp.default)"
+                    :help-text="inp.helpKey ? t(inp.helpKey) : undefined"
+                    size="sm"
+                    :width="inp.width || 'md'"
+                    :data-test="`ai-input-${inp.id}`"
+                  />
+                </div>
+                <p
+                  v-if="missingRequired(activeVariant(step))"
+                  class="step-note"
+                  :data-test="`ai-variant-require-${step.id}`"
+                >
+                  <OIcon name="warning-amber" size="sm" />
+                  <span>{{ t(unmetRequirement(activeVariant(step))!.messageKey) }}</span>
+                </p>
 
-              <!-- Page-supplied controls that CHOOSE this step's code (a client
+                <!-- Page-supplied controls that CHOOSE this step's code (a client
                  picker, an install shortcut) — above the block they drive. -->
-              <div
-                v-if="$slots[`step-${step.id}-controls`]"
-                class="step-slot"
-                :data-test="`ai-step-controls-${step.id}`"
-              >
-                <slot :name="`step-${step.id}-controls`" :step="step" />
-              </div>
+                <div
+                  v-if="$slots[`step-${step.id}-controls`]"
+                  class="step-slot"
+                  :data-test="`ai-step-controls-${step.id}`"
+                >
+                  <slot :name="`step-${step.id}-controls`" :step="step" />
+                </div>
 
-              <OSkeleton
-                v-if="tokenLoading(displayCode(step)) && !missingRequired(activeVariant(step))"
-                type="rect"
-                class="my-3 h-20"
-                :data-test="`${displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK}-loading`"
-              />
-              <OCodeBlock
-                v-else-if="
-                  displayCode(step) &&
-                  !missingRequired(activeVariant(step)) &&
-                  !tokenWithheld(displayCode(step))
-                "
-                :lang="displayCode(step)?.lang"
-                :chrome="codeChrome(step)"
-                :filename="displayCode(step)?.filename"
-                :code="subStream(displayCode(step)?.raw, activeVariant(step)) || ''"
-                :code-masked="subStream(displayCode(step)?.masked, activeVariant(step))"
-                :data-test="displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK"
-                :reveal-tooltip="t('ingestion.setupCard.revealToken')"
-                :hide-tooltip="t('ingestion.setupCard.hideToken')"
-                :token-name="displayCode(step)?.masked ? tokenName : undefined"
-                @copy="(payload: CodeBlockCopyPayload) => onStepCopy(step, i, payload)"
-                @token-click="openTokenPicker?.()"
-              >
-                <template v-if="displayCode(step)?.downloadEnv" #actions>
-                  <OButton
-                    data-test="ai-code-env-btn"
-                    variant="ghost"
-                    size="icon-xs-sq"
-                    @click="downloadEnv"
+                <OSkeleton
+                  v-if="tokenLoading(displayCode(step)) && !missingRequired(activeVariant(step))"
+                  type="rect"
+                  class="my-3 h-20"
+                  :data-test="`${displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK}-loading`"
+                />
+                <OCodeBlock
+                  v-else-if="
+                    displayCode(step) &&
+                    !missingRequired(activeVariant(step)) &&
+                    !tokenWithheld(displayCode(step))
+                  "
+                  :lang="displayCode(step)?.lang"
+                  :chrome="codeChrome(step)"
+                  :filename="displayCode(step)?.filename"
+                  :code="subStream(displayCode(step)?.raw, activeVariant(step)) || ''"
+                  :code-masked="subStream(displayCode(step)?.masked, activeVariant(step))"
+                  :data-test="displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK"
+                  :reveal-tooltip="t('ingestion.setupCard.revealToken')"
+                  :hide-tooltip="t('ingestion.setupCard.hideToken')"
+                  :token-name="displayCode(step)?.masked ? tokenName : undefined"
+                  @copy="(payload: CodeBlockCopyPayload) => onStepCopy(step, i, payload)"
+                  @token-click="openTokenPicker?.()"
+                >
+                  <template
+                    v-if="displayCode(step)?.downloadEnv && tokenState === 'ready'"
+                    #actions
                   >
-                    <OIcon name="download" size="sm" />
-                    <OTooltip :content="t('ingestion.setupCard.downloadEnvTooltip')" side="top" />
-                  </OButton>
-                </template>
-              </OCodeBlock>
+                    <OButton
+                      data-test="ai-code-env-btn"
+                      variant="ghost"
+                      size="icon-xs-sq"
+                      @click="downloadEnv"
+                    >
+                      <OIcon name="download" size="sm" />
+                      <OTooltip :content="t('ingestion.setupCard.downloadEnvTooltip')" side="top" />
+                    </OButton>
+                  </template>
+                </OCodeBlock>
 
-              <p v-if="currentVariantNote(step)" class="step-note" @click="onNoteClick">
-                <OIcon name="info-outline" size="sm" />
-                <span v-html="noteMd(currentVariantNote(step) || '')"></span>
-              </p>
-              <p v-if="step.note" class="step-note" @click="onNoteClick">
-                <OIcon name="info-outline" size="sm" />
-                <span v-html="noteMd(step.note)"></span>
-              </p>
+                <p v-if="currentVariantNote(step)" class="step-note" @click="onNoteClick">
+                  <OIcon name="info-outline" size="sm" />
+                  <span v-html="noteMd(currentVariantNote(step) || '')"></span>
+                </p>
+                <p v-if="step.note" class="step-note" @click="onNoteClick">
+                  <OIcon name="info-outline" size="sm" />
+                  <span v-html="noteMd(step.note)"></span>
+                </p>
 
-              <!-- Page-supplied controls for this step (region pickers, service
+                <!-- Page-supplied controls for this step (region pickers, service
                  checkboxes …). Lets a page own the interaction while inheriting
                  the card's hero, stepper and chrome instead of rebuilding them. -->
-              <div
-                v-if="$slots[`step-${step.id}`]"
-                class="step-slot"
-                :data-test="`ai-step-slot-${step.id}`"
-              >
-                <slot :name="`step-${step.id}`" :step="step" />
-              </div>
-
-              <!-- Action button — for steps performed in a cloud console rather
-                 than by copying a command. -->
-              <div
-                v-if="step.action && (!step.action.showOnDetect || detected)"
-                class="step-action"
-              >
-                <OTooltip v-if="step.action.disabledReason" :content="step.action.disabledReason">
-                  <span class="inline-flex">
-                    <OButton
-                      :variant="step.action.variant || 'primary'"
-                      size="sm-action"
-                      :icon-left="step.action.icon"
-                      disabled
-                      :data-test="`ai-step-action-${step.action.id}`"
-                    >
-                      {{ step.action.label }}
-                    </OButton>
-                  </span>
-                </OTooltip>
-                <OButton
-                  v-else
-                  :variant="step.action.variant || 'primary'"
-                  size="sm-action"
-                  :icon-left="step.action.icon"
-                  :disabled="step.action.disabled"
-                  :data-test="`ai-step-action-${step.action.id}`"
-                  @click="onStepAction(step, i)"
+                <div
+                  v-if="$slots[`step-${step.id}`]"
+                  class="step-slot"
+                  :data-test="`ai-step-slot-${step.id}`"
                 >
-                  {{ step.action.label }}
-                </OButton>
-              </div>
-
-              <div v-if="step.pills?.length" class="pill-list mt-2">
-                <OTag v-for="p in step.pills" :key="p" type="fieldTag" value="softsm">{{ p }}</OTag>
-              </div>
-            </StepFold>
-
-            <!-- Live status bar + fix box on the detection-anchor step -->
-            <template v-if="step.detectionAnchor">
-              <FirstEventStatus
-                :ref="setStatusBar"
-                class="mt-3"
-                :org="subs.org"
-                :signal="barSignal"
-                :target-stream="barTargetStream"
-                :match="barMatch"
-                :filter="barFilter"
-                :guide-name="content.provider.name"
-                :doc-url="content.docUrl ? safeHttpUrl(content.docUrl) : undefined"
-                :source-label="barSourceLabel"
-                :cluster-name="barClusterName"
-                :offers-pack="content.offersStarterPack"
-                @detected="onBarDetected"
-                @copy-command="copyFirstSnippet"
-                @state="(s) => (barState = s)"
-              />
-
-              <div v-if="showFixHint" class="fixbox mt-3">
-                <div class="fixbox-h">
-                  <OIcon name="warning" size="sm" /> {{ t("ingestion.setupCard.mostLikelyFix") }}
-                  {{ extras.fixTitle || t("ingestion.instrumentBeforeImportTitle") }}
+                  <slot :name="`step-${step.id}`" :step="step" />
                 </div>
-                <p class="fixbox-p">
-                  {{ extras.fixBody || t("ingestion.instrumentBeforeImportBody") }}
-                </p>
-                <OCodeBlock
-                  :lang="extras.fixLang || 'python'"
-                  :code="extras.fixSnippet || ''"
-                  data-test="ai-fix-code"
+
+                <!-- Action button — for steps performed in a cloud console rather
+                 than by copying a command. -->
+                <div
+                  v-if="step.action && (!step.action.showOnDetect || detected)"
+                  class="step-action"
+                >
+                  <OTooltip v-if="step.action.disabledReason" :content="step.action.disabledReason">
+                    <span class="inline-flex">
+                      <OButton
+                        :variant="step.action.variant || 'primary'"
+                        size="sm-action"
+                        :icon-left="step.action.icon"
+                        disabled
+                        :data-test="`ai-step-action-${step.action.id}`"
+                      >
+                        {{ step.action.label }}
+                      </OButton>
+                    </span>
+                  </OTooltip>
+                  <OButton
+                    v-else
+                    :variant="step.action.variant || 'primary'"
+                    size="sm-action"
+                    :icon-left="step.action.icon"
+                    :disabled="step.action.disabled"
+                    :data-test="`ai-step-action-${step.action.id}`"
+                    @click="onStepAction(step, i)"
+                  >
+                    {{ step.action.label }}
+                  </OButton>
+                </div>
+
+                <div v-if="step.pills?.length" class="pill-list mt-2">
+                  <OTag v-for="p in step.pills" :key="p" type="fieldTag" value="softsm">{{
+                    p
+                  }}</OTag>
+                </div>
+              </StepFold>
+
+              <!-- Live status bar + fix box on the detection-anchor step -->
+              <template v-if="step.detectionAnchor">
+                <FirstEventStatus
+                  :ref="setStatusBar"
+                  class="mt-3"
+                  :org="subs.org"
+                  :signal="barSignal"
+                  :target-stream="barTargetStream"
+                  :match="barMatch"
+                  :filter="barFilter"
+                  :guide-name="content.provider.name"
+                  :doc-url="content.docUrl ? safeHttpUrl(content.docUrl) : undefined"
+                  :source-label="barSourceLabel"
+                  :cluster-name="barClusterName"
+                  :offers-pack="content.offersStarterPack"
+                  @detected="onBarDetected"
+                  @copy-command="copyFirstSnippet"
+                  @state="(s) => (barState = s)"
                 />
-                <div class="fixbox-actions">
-                  <OButton
-                    variant="primary"
-                    size="sm"
-                    icon-left="refresh"
-                    data-test="ai-c-fix-recheck"
-                    @click="statusBar?.probeNow()"
-                  >
-                    {{ t("ingestion.setupCard.iFixedItTestAgain") }}
-                  </OButton>
-                  <OButton
-                    v-if="extras.troubleshooting?.length"
-                    variant="ghost-primary"
-                    size="sm"
-                    data-test="ai-c-see-troubleshooting"
-                    @click="openTroubleshooting()"
-                  >
-                    {{ t("ingestion.setupCard.seeAllTroubleshooting") }}
-                  </OButton>
+
+                <div v-if="showFixHint" class="fixbox mt-3">
+                  <div class="fixbox-h">
+                    <OIcon name="warning" size="sm" /> {{ t("ingestion.setupCard.mostLikelyFix") }}
+                    {{ extras.fixTitle || t("ingestion.instrumentBeforeImportTitle") }}
+                  </div>
+                  <p class="fixbox-p">
+                    {{ extras.fixBody || t("ingestion.instrumentBeforeImportBody") }}
+                  </p>
+                  <OCodeBlock
+                    :lang="extras.fixLang || 'python'"
+                    :code="extras.fixSnippet || ''"
+                    data-test="ai-fix-code"
+                  />
+                  <div class="fixbox-actions">
+                    <OButton
+                      variant="primary"
+                      size="sm"
+                      icon-left="refresh"
+                      data-test="ai-c-fix-recheck"
+                      @click="statusBar?.probeNow()"
+                    >
+                      {{ t("ingestion.setupCard.iFixedItTestAgain") }}
+                    </OButton>
+                    <OButton
+                      v-if="extras.troubleshooting?.length"
+                      variant="ghost-primary"
+                      size="sm"
+                      data-test="ai-c-see-troubleshooting"
+                      @click="openTroubleshooting()"
+                    >
+                      {{ t("ingestion.setupCard.seeAllTroubleshooting") }}
+                    </OButton>
+                  </div>
                 </div>
-              </div>
-            </template>
-          </div>
-        </OStep>
+              </template>
+            </div>
+          </OStep>
+        </template>
       </OStepper>
 
       <!-- Supplementary accordions (shared OCollapsible) -->
       <div
         v-if="
           hasInstallerAccordion ||
-          extras.advanced ||
+          advancedSection ||
           extras.troubleshooting?.length ||
           uninstallSection
         "
@@ -1032,37 +1291,37 @@ function fireConfetti() {
         <!-- Alternative manual path (e.g. the raw Helm sequence) — collapsed, so
              the stepped primary path above stays the obvious default. -->
         <OCollapsible
-          v-if="extras.advanced"
+          v-if="advancedSection"
           ref="advancedRef"
           v-model="advancedOpen"
-          :label="sectionLabel(extras.advanced)"
+          :label="sectionLabel(advancedSection)"
           icon="settings"
           class="acc-item"
           data-test="ai-advanced-accordion"
         >
           <div class="acc-body">
             <p
-              v-if="sectionDescription(extras.advanced)"
+              v-if="sectionDescription(advancedSection)"
               class="step-desc"
-              v-html="inlineMd(sectionDescription(extras.advanced))"
+              v-html="inlineMd(sectionDescription(advancedSection))"
             ></p>
             <OSkeleton
-              v-if="tokenLoading(extras.advanced.code)"
+              v-if="tokenLoading(advancedSection.code)"
               type="rect"
               class="my-3 h-20"
               data-test="ai-advanced-code-loading"
             />
             <OCodeBlock
-              v-else-if="!tokenWithheld(extras.advanced.code)"
-              :lang="extras.advanced.code.lang"
-              :chrome="extras.advanced.code.filename ? 'editor' : 'terminal'"
-              :filename="extras.advanced.code.filename"
-              :code="subStream(extras.advanced.code.raw) || ''"
-              :code-masked="subStream(extras.advanced.code.masked)"
+              v-else-if="!tokenWithheld(advancedSection.code)"
+              :lang="advancedSection.code.lang"
+              :chrome="advancedSection.code.filename ? 'editor' : 'terminal'"
+              :filename="advancedSection.code.filename"
+              :code="subStream(advancedSection.code.raw) || ''"
+              :code-masked="subStream(advancedSection.code.masked)"
               data-test="ai-advanced-code"
               :reveal-tooltip="t('ingestion.setupCard.revealToken')"
               :hide-tooltip="t('ingestion.setupCard.hideToken')"
-              :token-name="extras.advanced.code.masked ? tokenName : undefined"
+              :token-name="advancedSection.code.masked ? tokenName : undefined"
               @token-click="openTokenPicker?.()"
             />
           </div>
@@ -1285,16 +1544,19 @@ function fireConfetti() {
    Left-aligned field with breathing room before the steps (no divider). */
 .c-config {
   margin-bottom: 1.75rem;
+  container-type: inline-size;
 }
 
 .c-config :deep(label) {
   margin-bottom: 0.125rem;
 }
 
-/* Keep the hint on one line — it overflows the field into the empty space to its
-   right rather than wrapping (the input box itself stays md width). */
+/* The hint runs past the md-wide field into the space to its right, and wraps
+   only at the card's edge. */
 .c-config :deep(.text-input-hint) {
-  white-space: nowrap;
+  flex-shrink: 0;
+  width: max-content;
+  max-width: 100cqw;
 }
 
 /* ---- per-step free-form inputs (host/port …) — wrapping row above the code ---- */
@@ -1348,6 +1610,7 @@ function fireConfetti() {
   font-size: var(--text-xs);
   line-height: 1.5;
   margin: 0.625rem 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---- page-supplied step content + action button ---- */

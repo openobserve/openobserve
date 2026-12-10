@@ -22,9 +22,11 @@ import {
   streamTypeOf,
 } from "@/utils/assistant/explorerRoutes";
 
+import { raw } from "@/types/i18n";
 import { redactText } from "@/utils/assistant/prompts/redact";
 import { maskSignedParams } from "@/utils/assistant/resultPreview";
 import { gt } from "@/types/i18n";
+import { parseSearchError } from "@/utils/query/searchError";
 
 import type { QueryRef } from "./actions/types";
 import { approvalFailureText } from "./approvalRefusal";
@@ -79,8 +81,6 @@ export interface FooterData {
 
 export interface FooterUsage {
   credits?: number;
-  totalTokens?: number;
-  llmCalls?: number;
 }
 
 /** A tool result cut to what the trail shows: the first rows, counts and CLI output. */
@@ -150,6 +150,8 @@ export interface StepFacts {
   tookMs: number | null;
   /** The tool's own failure message, bounded; shown as text, never as HTML. */
   error: string | null;
+  /** The failure's own sentence for the row's title; `error` keeps the whole body for the open row. */
+  errorLine: string | null;
   suggestion: string | null;
   result: StepResult | null;
   command: string | null;
@@ -197,6 +199,9 @@ const QUERY_KINDS: ReadonlySet<StepKind> = new Set(["query", "promql", "traces"]
 const POLICY_CODES: ReadonlySet<string> = new Set(["permission_denied_tool", "data_level_blocked"]);
 
 const CLI_TOOL = /command|cli|shell|kubectl|exec/i;
+
+// o2-ai words a failed call as "Error {status}: {body}", the body often the server's JSON error.
+const HTTP_ERROR = /^Error (\d{3}):\s*([\s\S]*)$/;
 
 const STREAM_CHIPS: ReadonlySet<string> = new Set([
   "stream",
@@ -426,20 +431,10 @@ export function boundedFindings(raw: unknown): FindingsData | null {
   };
 }
 
-/** The usage counters of `complete` or `usage`; `credits` only when the server says so. */
+/** The `usage` of `complete`; only the credit count is read, and only when the server says one. */
 export function footerUsage(raw: unknown): FooterUsage | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const source = raw as Record<string, unknown>;
-  const credits = finite(source.credits);
-  const total =
-    finite(source.total_tokens) ?? sum(finite(source.input_tokens), finite(source.output_tokens));
-  const calls = finite(source.llm_calls);
-  const out: FooterUsage = {
-    ...(credits !== null && { credits }),
-    ...(total !== null && { totalTokens: total }),
-    ...(calls !== null && { llmCalls: calls }),
-  };
-  return Object.keys(out).length ? out : undefined;
+  const credits = finite((raw as { credits?: unknown } | null | undefined)?.credits);
+  return credits === null ? undefined : { credits };
 }
 
 /** The answer's steps in order; a policy refusal renders as its notice, not as a row. */
@@ -717,6 +712,7 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     count: QUERY_KINDS.has(kind) ? null : summaryCount,
     tookMs: (summaryRecord ? finite(summaryRecord.took) : null) ?? result?.took ?? null,
     error: failed ? redactedText(block.resultMessage) : null,
+    errorLine: failed ? redactedText(errorLineOf(block.resultMessage)) : null,
     suggestion: failed ? redactedText(block.suggestion) : null,
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
@@ -874,6 +870,23 @@ function redactedText(value: unknown): string | null {
   return text === null ? null : maskSignedParams(redactText(text));
 }
 
+// Read before the cut, which can break the JSON; the search reader unwraps its envelope too.
+function errorLineOf(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return null;
+  const http = HTTP_ERROR.exec(text);
+  const error = http ? { response: { status: Number(http[1]), data: jsonOr(http[2]) } } : text;
+  return String(parseSearchError(error, raw(text)).message);
+}
+
+function jsonOr(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 function folderOf(args: Record<string, unknown>): string | undefined {
   return text(args.folder) ?? text(args.folder_id) ?? undefined;
 }
@@ -942,10 +955,6 @@ function bounded(value: unknown): string | null {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function sum(a: number | null, b: number | null): number | null {
-  return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 }
 
 // "Found 3 log streams" → 3: a string summary still carries its count.

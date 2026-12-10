@@ -1,7 +1,7 @@
 """Cached searches return only the buckets and rows the uncached query would (#16539, #16641, #16644, #16651, #16650).
 
 Since #17550 and #17609 histograms are cached only by the streaming aggregation cache, so they go through
-`_search_stream`; the result cache keeps time-ordered row queries.
+`_search_stream`; since #17631 row queries have no result cache, and their checks guard the plain search.
 """
 
 from __future__ import annotations
@@ -43,16 +43,6 @@ def _search(
     assert resp.status_code == 200, f"{sql}: {resp.status_code} {resp.text}"
     body = resp.json()
     return body["hits"], body.get("result_cache_ratio", 0)
-
-
-def _wait_cached(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> None:
-    """Repeat a use_cache query until it is answered from the cache; the cache file is written after the response."""
-    wait_until(
-        lambda: _search(client, sql, start, end, True, **query)[1] > 0,
-        timeout=30,
-        interval=1,
-        msg=f"{sql} was never answered from the result cache",
-    )
 
 
 def _stream(client: OpenObserveClient, sql: str, start: int, end: int, **query: Any) -> list[dict[str, Any]]:
@@ -170,7 +160,6 @@ def test_cached_ascending_limit_query_returns_the_earlier_prefix(client: OpenObs
     later = (top - 2 * HOUR, top - HOUR)
     hits, _ = _search(client, sql, *later, True)
     assert [h["_timestamp"] for h in hits] == [top - 2 * HOUR + k * MINUTE for k in range(5)], hits
-    _wait_cached(client, sql, *later)
 
     earlier = (top - 3 * HOUR, top - HOUR)
     cached, _ = _search(client, sql, *earlier, True)

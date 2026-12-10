@@ -104,6 +104,7 @@ export interface AssistantHistory extends HistoryService {
   /** What an export folds: stored turns, else the saved messages. */
   recordOf(sid: Sid): Promise<{
     title: string;
+    titleSource?: "generated" | "renamed" | "object";
     created: number;
     origin: EntryOrigin;
     turns: StoredTurn[];

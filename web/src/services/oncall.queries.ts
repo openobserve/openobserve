@@ -403,7 +403,8 @@ export const responseHistoryQuery = (org: string, responseId: string, limit?: nu
     queryFn: async (): Promise<OnCallResponse[]> =>
       (await oncallService.responseHistory({ org_identifier: org, response_id: responseId, limit }))
         .data ?? [],
-    staleTime: NORMAL_STALE_TIME,
+    // Live: an earlier firing can still be open and be acknowledged from another tab, Slack or a phone.
+    staleTime: LIVE_STALE_TIME,
   });
 
 /** Receipts land after the page does, so this can be stale the moment it is read. */

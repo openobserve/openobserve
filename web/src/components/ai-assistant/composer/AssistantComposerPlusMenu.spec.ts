@@ -21,6 +21,8 @@ import { computed } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
 
+import locale from "@/locales/languages/en-US.json";
+
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "./AssistantComposerPlusMenu.vue";
@@ -129,7 +131,9 @@ describe("AssistantComposerPlusMenu", () => {
     const plus = wrapper.get('[data-test="assistant-composer-plus"]');
     expect(plus.attributes("aria-label")).toBe("Add to message");
     expect(wrapper.get('[data-test="assistant-attach-image"]').text().trim()).toBe("Photo");
-    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain("AI Toolsets");
+    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain(
+      `${locale.brand.autobot} Toolsets`,
+    );
     expect(wrapper.html().indexOf("assistant-attach-image")).toBeLessThan(
       wrapper.html().indexOf("assistant-composer-connectors"),
     );
@@ -213,6 +217,30 @@ describe("AssistantComposerPlusMenu", () => {
       "_blank",
     );
     open.mockRestore();
+  });
+
+  it("says toolset, never connector, in every line of the AI Toolsets menu", async () => {
+    listToolsets.mockResolvedValue({ data: { toolsets: [] } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-empty"]').text()).toBe(
+      "No toolsets are on for this organization.",
+    );
+    expect(wrapper.get('[data-test="assistant-connectors-add"]').text()).toBe("Add a toolset");
+    const strings = locale.assistant.composer.connectors;
+    expect(strings.failed).toBe("Couldn't load toolsets.");
+    expect(Object.values(strings).join(" ").toLowerCase()).not.toContain("connector");
+  });
+
+  it("says only an admin can change toolsets when the server refuses a switch", async () => {
+    setEnabled.mockRejectedValueOnce({ response: { status: 403 } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-connector-github"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-scope"]').text()).toBe(
+      "Only an admin can change toolsets.",
+    );
   });
 
   it("hides Add a toolset from a caller who cannot create toolsets", async () => {

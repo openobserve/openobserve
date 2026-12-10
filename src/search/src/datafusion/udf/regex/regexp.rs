@@ -18,198 +18,96 @@ use std::sync::{Arc, LazyLock as Lazy};
 use arrow_schema::{Field, FieldRef, Fields};
 use datafusion::{
     arrow::{
-        array::{
-            Array, ArrayRef, BooleanArray, GenericStringBuilder, OffsetSizeTrait, StructArray,
-            as_string_array,
-        },
+        array::{Array, ArrayRef, AsArray, GenericStringBuilder, OffsetSizeTrait, StructArray},
+        compute::not,
         datatypes::DataType,
     },
     common::cast::as_generic_string_array,
     error::{DataFusionError, Result},
     logical_expr::{
-        ReturnFieldArgs, ScalarFunctionArgs, ScalarFunctionImplementation, ScalarUDF,
-        ScalarUDFImpl, Signature, TypeSignature::Exact, Volatility,
+        Expr, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
+        TypeSignature::Exact,
+        Volatility,
+        simplify::{ExprSimplifyResult, SimplifyContext},
     },
     physical_plan::ColumnarValue,
-    prelude::create_udf,
     scalar::ScalarValue,
 };
 
-/// Implementation of regexp_match
-pub static REGEX_MATCH_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
-    create_udf(
-        crate::datafusion::udf::REGEX_MATCH_UDF_NAME,
-        // takes two arguments: regex, pattern
-        vec![DataType::Utf8, DataType::Utf8],
-        DataType::Boolean,
-        Volatility::Stable,
-        regex_match_expr_impl(true),
-    )
-});
+use crate::datafusion::udf::{REGEX_MATCH_UDF_NAME, REGEX_NOT_MATCH_UDF_NAME};
 
-/// Implementation of regexp_not_match
-pub static REGEX_NOT_MATCH_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
-    create_udf(
-        crate::datafusion::udf::REGEX_NOT_MATCH_UDF_NAME,
-        // takes two arguments: regex, pattern
-        vec![DataType::Utf8, DataType::Utf8],
-        DataType::Boolean,
-        Volatility::Stable,
-        regex_match_expr_impl(false),
-    )
-});
+/// `re_match(field, pattern)`: DataFusion's `regexp_like` under O2's name.
+pub static REGEX_MATCH_UDF: Lazy<ScalarUDF> =
+    Lazy::new(|| ScalarUDF::from(RegexpLikeAlias::new(REGEX_MATCH_UDF_NAME, false)));
+
+/// `re_not_match(field, pattern)`: `NOT regexp_like(field, pattern)`.
+pub static REGEX_NOT_MATCH_UDF: Lazy<ScalarUDF> =
+    Lazy::new(|| ScalarUDF::from(RegexpLikeAlias::new(REGEX_NOT_MATCH_UDF_NAME, true)));
 
 /// Implementation of regexp_match_to_fields
 pub static REGEXP_MATCH_TO_FIELDS_UDF: Lazy<ScalarUDF> =
     Lazy::new(|| ScalarUDF::from(RegxpMatchToFields::new()));
 
-/// Given a column containing string values and a single regex pattern,
-/// `regex_match_expr` determines which values satisfy the pattern and which do
-/// not.
-///
-/// If `matches` is true then this expression will filter values that do not
-/// satisfy the regex (equivalent to `col ~= /pattern/`). If `matches` is
-/// `false` then the expression will filter values that *do* match the regex,
-/// which is equivalent to `col !~ /pattern/`.
-///
-/// This UDF is designed to support the regex operator that can be pushed down
-/// via the InfluxRPC API.
-pub fn regex_match_expr_impl(matches: bool) -> ScalarFunctionImplementation {
-    // N.B., this function does not utilise the Arrow regexp compute
-    // kernel because in order to act as a filter it needs to return a
-    // boolean array of comparison results, not an array of strings as
-    // the regex compute kernel does and it needs to implement the
-    // regexp syntax for influxrpc.
+/// DataFusion's `regexp_like` exposed under an O2 function name, negated for `re_not_match`.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RegexpLikeAlias {
+    name: &'static str,
+    negate: bool,
+    inner: Arc<ScalarUDF>,
+}
 
-    let func = move |args: &[ColumnarValue]| {
-        assert_eq!(args.len(), 2); // only works over a single column and pattern at a time.
-
-        let pattern = match &args[1] {
-            // second arg was array (not constant)
-            ColumnarValue::Array(_) => {
-                return Err(DataFusionError::NotImplemented(format!(
-                    "regex_match({matches}) with non scalar patterns not yet implemented"
-                )));
-            }
-            ColumnarValue::Scalar(ScalarValue::Utf8(pattern)) => pattern,
-            ColumnarValue::Scalar(arg) => {
-                return Err(DataFusionError::Plan(format!(
-                    "Expected string pattern to regex_match({matches}), got: {arg:?}"
-                )));
-            }
-        };
-
-        let pattern = pattern.as_ref().ok_or_else(|| {
-            DataFusionError::NotImplemented(
-                "NULL patterns not supported in regex_match".to_string(),
-            )
-        })?;
-
-        // Attempt to make the pattern compatible with what is accepted by
-        // the golang regexp library which is different than Rust's regexp
-        let pattern = clean_non_meta_escapes(pattern);
-
-        let pattern = regex::Regex::new(&pattern)
-            .map_err(|e| DataFusionError::Plan(format!("error compiling regex pattern: {e}")))?;
-
-        match &args[0] {
-            ColumnarValue::Array(arr) => {
-                let results = as_string_array(arr)
-                    .iter()
-                    .map(|row| {
-                        // in arrow, any value can be null.
-                        // Here we decide to make our UDF to return null when either base or
-                        // exponent is null.
-                        row.map(|v| pattern.is_match(v) == matches)
-                    })
-                    .collect::<BooleanArray>();
-
-                Ok(ColumnarValue::Array(Arc::new(results) as ArrayRef))
-            }
-            ColumnarValue::Scalar(ScalarValue::Utf8(row)) => {
-                let res = row.as_ref().map(|v| pattern.is_match(v) == matches);
-                Ok(ColumnarValue::Scalar(ScalarValue::Boolean(res)))
-            }
-            ColumnarValue::Scalar(v) => Err(DataFusionError::Plan(format!(
-                "regex_match({matches}) expected first argument to be utf8, got ('{v}')"
-            ))),
+impl RegexpLikeAlias {
+    fn new(name: &'static str, negate: bool) -> Self {
+        Self {
+            name,
+            negate,
+            inner: datafusion::functions::regex::regexp_like(),
         }
-    };
-
-    Arc::new(func)
-}
-
-fn is_valid_character_after_escape(c: char) -> bool {
-    // same list as https://docs.rs/regex-syntax/0.6.25/src/regex_syntax/ast/parse.rs.html#1445-1538
-    match c {
-        '0'..='7' => true,
-        '8'..='9' => true,
-        'x' | 'u' | 'U' => true,
-        'p' | 'P' => true,
-        'd' | 's' | 'w' | 'D' | 'S' | 'W' => true,
-        _ => regex_syntax::is_meta_character(c),
     }
 }
 
-/// Removes all `/` patterns that the rust regex library would reject
-/// and rewrites them to their unescaped form.
-///
-/// For example, `\:` is rewritten to `:` as `\:` is not a valid
-/// escape sequence in the `regexp` crate but is valid in golang's
-/// regexp implementation.
-///
-/// This is done for compatibility purposes so that the regular
-/// expression matching in Rust more closely follows the matching in
-/// golang, used by the influx storage rpc.
-///
-/// See <https://github.com/rust-lang/regex/issues/501> for more details
-fn clean_non_meta_escapes(pattern: &str) -> String {
-    if pattern.is_empty() {
-        return pattern.to_string();
+impl ScalarUDFImpl for RegexpLikeAlias {
+    fn name(&self) -> &str {
+        self.name
     }
 
-    #[derive(Clone, Copy, Debug)]
-    enum SlashState {
-        No,
-        Single,
-        Double,
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
     }
 
-    let mut next_state = SlashState::No;
+    fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(arg_types)
+    }
 
-    let next_chars = pattern
-        .chars()
-        .map(Some)
-        .skip(1)
-        .chain(std::iter::once(None));
-
-    // emit char based on previous
-    let new_pattern: String = pattern
-        .chars()
-        .zip(next_chars)
-        .filter_map(|(c, next_char)| {
-            let cur_state = next_state;
-            next_state = match (c, cur_state) {
-                ('\\', SlashState::No) => SlashState::Single,
-                ('\\', SlashState::Single) => SlashState::Double,
-                ('\\', SlashState::Double) => SlashState::Single,
-                _ => SlashState::No,
-            };
-
-            // Decide to emit `c` or not
-            match (cur_state, c, next_char) {
-                (SlashState::No, '\\', Some(next_char))
-                | (SlashState::Double, '\\', Some(next_char))
-                    if !is_valid_character_after_escape(next_char) =>
-                {
-                    None
-                }
-                _ => Some(c),
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let matched = self.inner.invoke_with_args(args)?;
+        if !self.negate {
+            return Ok(matched);
+        }
+        Ok(match matched {
+            ColumnarValue::Array(array) => match array.as_boolean_opt() {
+                Some(array) => ColumnarValue::Array(Arc::new(not(array)?)),
+                None => ColumnarValue::Array(array),
+            },
+            ColumnarValue::Scalar(ScalarValue::Boolean(value)) => {
+                ColumnarValue::Scalar(ScalarValue::Boolean(value.map(|value| !value)))
             }
+            other => other,
         })
-        .collect();
+    }
 
-    new_pattern
+    fn should_evaluate_const(&self, args: &[&ScalarValue]) -> bool {
+        self.inner.should_evaluate_const(args)
+    }
+
+    fn simplify(&self, args: Vec<Expr>, info: &SimplifyContext) -> Result<ExprSimplifyResult> {
+        Ok(match self.inner.simplify(args, info)? {
+            ExprSimplifyResult::Simplified(expr) if self.negate => {
+                ExprSimplifyResult::Simplified(!expr)
+            }
+            result => result,
+        })
+    }
 }
 
 /// A customized implementation of REGEXP_MATCH() that further process the results
@@ -381,7 +279,7 @@ fn captures_to_struct<O: OffsetSizeTrait>(
 mod tests {
     use datafusion::{
         arrow::{
-            array::{Int64Array, StringArray},
+            array::{Int64Array, StringArray, StringViewArray},
             datatypes::Schema,
             record_batch::RecordBatch,
         },
@@ -435,47 +333,63 @@ mod tests {
         assert_eq!(count, 2);
     }
 
-    #[test]
-    fn parse_escape() {
-        assert!(is_valid_character_after_escape('0'));
-        assert!(is_valid_character_after_escape('8'));
-        assert!(is_valid_character_after_escape('x'));
-        assert!(is_valid_character_after_escape('p'));
-        assert!(is_valid_character_after_escape('d'));
-        assert!(!is_valid_character_after_escape('a'));
+    fn regex_context(logs: Vec<Option<&str>>, patterns: Vec<Option<&str>>) -> SessionContext {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("log", DataType::Utf8View, true),
+            Field::new("pattern", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringViewArray::from(logs)),
+                Arc::new(StringArray::from(patterns)),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(REGEX_MATCH_UDF.clone());
+        ctx.register_udf(REGEX_NOT_MATCH_UDF.clone());
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+        ctx
     }
 
-    #[test]
-    fn test_clean_non_meta_escapes_empty() {
-        assert_eq!(clean_non_meta_escapes(""), "");
+    #[tokio::test]
+    async fn re_match_uses_regexp_like_syntax() {
+        let logs = vec![Some("an ERROR here"), Some("bERRORb"), Some("a:b"), None];
+        let ctx = regex_context(logs, vec![None; 4]);
+        let sql = r"SELECT re_match(log, '\bERROR\b') AS word, re_not_match(log, '\bERROR\b') AS not_word, re_match(log, 'a\:b') AS colon FROM t";
+        let result = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        let expected = [
+            "+-------+----------+-------+",
+            "| word  | not_word | colon |",
+            "+-------+----------+-------+",
+            "| true  | false    | false |",
+            "| false | true     | false |",
+            "| false | true     | true  |",
+            "|       |          |       |",
+            "+-------+----------+-------+",
+        ];
+        assert_batches_eq!(expected, &result);
     }
 
-    #[test]
-    fn test_clean_non_meta_escapes_valid_escapes_unchanged() {
-        // \d, \w, \s are valid — kept as-is
-        assert_eq!(clean_non_meta_escapes(r"\d+"), r"\d+");
-        assert_eq!(clean_non_meta_escapes(r"\w"), r"\w");
-        assert_eq!(clean_non_meta_escapes(r"\s"), r"\s");
-    }
-
-    #[test]
-    fn test_clean_non_meta_escapes_removes_invalid_backslash() {
-        // \: is invalid in Rust regex — backslash stripped, : kept
-        assert_eq!(clean_non_meta_escapes(r"\:"), ":");
-        // \- is valid (- is meta in regex_syntax 0.8+) — kept as-is
-        assert_eq!(clean_non_meta_escapes(r"\-"), r"\-");
-    }
-
-    #[test]
-    fn test_clean_non_meta_escapes_no_backslash() {
-        let s = "hello world";
-        assert_eq!(clean_non_meta_escapes(s), s);
-    }
-
-    #[test]
-    fn test_clean_non_meta_escapes_double_backslash_kept() {
-        // \\ is a valid escape (literal backslash) — both chars kept
-        assert_eq!(clean_non_meta_escapes(r"\\"), r"\\");
+    #[tokio::test]
+    async fn re_match_accepts_pattern_column_and_null_pattern() {
+        let logs = vec![Some("GET /api"), Some("POST /api"), Some("GET /")];
+        let patterns = vec![Some("^GET"), Some("^GET"), None];
+        let ctx = regex_context(logs, patterns);
+        let sql = "SELECT re_match(log, pattern) AS by_row, re_not_match(log, pattern) AS not_by_row, re_match(log, NULL) AS null_pattern FROM t";
+        let result = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        let expected = [
+            "+--------+------------+--------------+",
+            "| by_row | not_by_row | null_pattern |",
+            "+--------+------------+--------------+",
+            "| true   | false      |              |",
+            "| false  | true       |              |",
+            "|        |            |              |",
+            "+--------+------------+--------------+",
+        ];
+        assert_batches_eq!(expected, &result);
     }
 
     #[tokio::test]

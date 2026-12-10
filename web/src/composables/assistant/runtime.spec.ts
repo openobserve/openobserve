@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 
 import { queryClient } from "@/composables/query/queryClient";
 import assistantService from "@/services/assistant";
@@ -26,6 +26,8 @@ import { computeUserOrgKey } from "@/utils/userOrgKey";
 
 import { queryRunOf, runQueryApplier } from "./actions/appliers/query";
 import * as storeModule from "./assistantStore";
+import { legacyRelayArgs } from "./context/legacyPayloadToChips";
+import { askOrigin, noteNavigation } from "./fullThreadRoute";
 import { assistantStore, openAssistant, useAssistantCapability } from "./index";
 import { openTabWithoutOpener } from "./uiHelpers";
 import { pushRecall, readRecall } from "./prefs";
@@ -184,6 +186,68 @@ describe("assistant runtime", () => {
     expect(sessionStorage.getItem(key)).toContain("half typed");
   });
 
+  it.each([
+    ["another page", [{ name: "incidentDetail", path: "/incidents/2" }]],
+    ["the full view of another chat", [{ name: "home", path: "/", query: { thread: "other" } }]],
+    [
+      "another page and back",
+      [
+        { name: "incidentDetail", path: "/incidents/2" },
+        { name: "incidentDetail", path: "/incidents/1" },
+      ],
+    ],
+  ])(
+    "drops an unsent Ask chip on leaving its page for %s, and refuses an Ask clicked before the leave",
+    async (_, away) => {
+      const route = ref<Record<string, unknown>>({ name: "incidentDetail", path: "/incidents/1" });
+      // What the router's afterEach does on each navigation.
+      const go = async (to: Record<string, unknown>) => {
+        noteNavigation(to, route.value);
+        route.value = to;
+        await nextTick();
+      };
+      assistantStore.init({
+        ...context("admin"),
+        router: { currentRoute: route, push: vi.fn() } as never,
+      });
+      await vi.waitFor(() => expect(assistantStore.state.ready).toBe(true));
+      const clicked = askOrigin(route.value);
+      const ask = { query: "q", chipName: "Analysis · Run 3" };
+      const result = await openAssistant(legacyRelayArgs(ask, false, clicked));
+      const sid = result.ok ? result.sid : "";
+      const row = legacyRelayArgs(JSON.stringify({ level: "error" }), false, clicked);
+      assistantStore.addChip(sid, row.payload!.chips![0]);
+      const kinds = () => assistantStore.state.sessions[sid].composer.chips.map((c) => c.kind);
+      // The chat's own full view is the same chat carried along, not another page.
+      await go({ name: "home", path: "/", query: { thread: sid } });
+      expect(kinds()).toEqual(["report", "log_row"]);
+      for (const to of away) await go(to);
+      expect(kinds()).toEqual(["log_row"]);
+      const late = {
+        query: "q2",
+        chipName: "Analysis · Run 2",
+        agent: "sre",
+        context: { incident_id: "1" },
+      };
+      const staged = await openAssistant(legacyRelayArgs(late, false, clicked));
+      await nextTick();
+      expect(staged).toEqual({ ok: false, reason: "page_left" });
+      const sessions = Object.values(assistantStore.state.sessions);
+      expect(sessions.flatMap((s) => s.composer.chips.map((c) => c.kind))).toEqual(["log_row"]);
+      expect(sessions.map((s) => s.pinnedContext)).toEqual([undefined]);
+      // Coming back and asking again at once stages it again, not the first click's answer.
+      const askHere = () => openAssistant(legacyRelayArgs(ask, false, askOrigin(route.value)));
+      const here = { name: "incidentDetail", path: "/incidents/1" };
+      await go(here);
+      await askHere();
+      await go({ name: "alertList", path: "/alerts" });
+      await go(here);
+      const again = await askHere();
+      const chips = assistantStore.state.sessions[again.ok ? again.sid : ""].composer.chips;
+      expect(chips.map((c) => c.kind)).toContain("report");
+    },
+  );
+
   it("opens a tab the page cannot script back, and counts it as opened", () => {
     const opened = { opener: window as unknown };
     // window.open returns null whenever `noopener` is asked for, even though the tab opens.
@@ -283,7 +347,6 @@ describe("assistant runtime", () => {
     const session = assistantStore.state.sessions[sid];
     expect(session.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(session.turnMeta.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
-    expect(session.turnMeta.usage).toMatchObject({ tokensIn: 18342, tokensOut: 612 });
   });
 
   it("never routes on a navigation frame: the link waits for a click", async () => {

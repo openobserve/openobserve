@@ -13,23 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{
-    TIMESTAMP_COL_NAME,
-    utils::{json, time::parse_str_to_timestamp_micros_as_option},
-};
-
-pub fn get_ts_value(ts_column: &str, record: &json::Value) -> i64 {
-    match record.get(ts_column) {
-        None => 0_i64,
-        Some(ts) => match ts {
-            serde_json::Value::String(ts) => {
-                parse_str_to_timestamp_micros_as_option(ts.as_str()).unwrap_or(0)
-            }
-            serde_json::Value::Number(ts) => ts.as_i64().unwrap_or(0),
-            _ => 0_i64,
-        },
-    }
-}
+use config::TIMESTAMP_COL_NAME;
 
 /// Checks if a field name matches the timestamp column, accounting for quoted names.
 ///
@@ -80,60 +64,9 @@ pub fn is_ranked_by_non_timestamp(
         .is_some_and(|(field, _)| !is_timestamp_field(field, ts_column))
 }
 
-/// Returns `(min, max)` of the first and last hit; cached hits are always time-ordered.
-pub fn extract_timestamp_range(hits: &[config::utils::json::Value], ts_column: &str) -> (i64, i64) {
-    let first_ts = get_ts_value(ts_column, hits.first().unwrap());
-    let last_ts = get_ts_value(ts_column, hits.last().unwrap());
-    (first_ts.min(last_ts), first_ts.max(last_ts))
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-
-    #[test]
-    fn test_get_ts_value() {
-        let test_cases = vec![
-            // Test case: ((key, value), expected_result, assertion_message)
-            (
-                ("timestamp", json!(1672575000000000i64)),
-                1672575000000000,
-                "Numeric timestamp should match input",
-            ),
-            (
-                ("timestamp", json!(null)),
-                0,
-                "Null timestamp should return 0",
-            ),
-            (
-                ("timestamp", json!(true)),
-                0,
-                "Invalid timestamp type should return 0",
-            ),
-        ];
-
-        for ((key, value), expected, message) in test_cases {
-            let record = json!({key: value});
-            let result = get_ts_value(key, &record);
-            assert_eq!(result, expected, "{message}");
-        }
-
-        // Test cases that require comparison rather than equality
-        let record = json!({"timestamp": "2023-01-01T12:30:45.123456Z"});
-        let result = get_ts_value("timestamp", &record);
-        assert!(result > 0, "String timestamp should return positive value");
-
-        let record = json!({"created_at": "2023-01-01T12:30:45.123456Z"});
-        let result = get_ts_value("created_at", &record);
-        assert!(result > 0, "Different column name should work");
-
-        // Test for truly missing field
-        let record = json!({"other_field": "value"});
-        let result = get_ts_value("timestamp", &record);
-        assert_eq!(result, 0, "Missing timestamp field should return 0");
-    }
 
     #[test]
     fn test_is_timestamp_field_exact_match() {
@@ -172,28 +105,5 @@ mod tests {
             let order_by: Vec<_> = fields.iter().map(|(f, o)| (f.to_string(), *o)).collect();
             assert_eq!(is_ranked_by_non_timestamp(&order_by, "ts"), expected);
         }
-    }
-
-    #[test]
-    fn test_extract_timestamp_range_time_ordered() {
-        let hits = vec![
-            json!({"_timestamp": 1000i64}),
-            json!({"_timestamp": 2000i64}),
-            json!({"_timestamp": 3000i64}),
-        ];
-        let (min_ts, max_ts) = extract_timestamp_range(&hits, "_timestamp");
-        assert_eq!(min_ts, 1000);
-        assert_eq!(max_ts, 3000);
-    }
-
-    #[test]
-    fn test_extract_timestamp_range_reverse_ordered() {
-        let hits = vec![
-            json!({"_timestamp": 3000i64}),
-            json!({"_timestamp": 1000i64}),
-        ];
-        let (min_ts, max_ts) = extract_timestamp_range(&hits, "_timestamp");
-        assert_eq!(min_ts, 1000);
-        assert_eq!(max_ts, 3000);
     }
 }

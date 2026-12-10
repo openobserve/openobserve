@@ -90,6 +90,11 @@ pub struct Flight {
 }
 
 impl Flight {
+    #[cfg(test)]
+    pub fn waiters(&self) -> u32 {
+        self.waiters.load(Ordering::SeqCst)
+    }
+
     /// Publishes the build's estimate from the search partition call.
     pub fn set_estimate(&self, secs: u64) {
         self.estimate_secs.store(secs, Ordering::Relaxed);

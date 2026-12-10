@@ -63,6 +63,14 @@ interface ValidationContext {
   selectedOrgId?: string;
 }
 
+// Unknown io_type (e.g. "intermediate" from API-created pipelines) has no canvas template; treat as a middle node.
+export function normalizeNodeTypes(nodes: any[]): void {
+  nodes.forEach((node) => {
+    if (node.io_type !== "input" && node.io_type !== "output") node.io_type = "default";
+    node.type = node.io_type;
+  });
+}
+
 export interface ValidationResult {
   isValid: boolean;
   errors: string[];

@@ -38,6 +38,10 @@ use config::{
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -205,6 +209,20 @@ impl Columns {
     }
 }
 
+/// What the one window-wide search found.
+struct HealthScan {
+    /// LLM spans checked.
+    total: i64,
+    /// Affected spans per check, in [`CHECK_IDS`] order.
+    affected: Vec<i64>,
+    /// Models with unpriced spans, most unpriced tokens first, at most [`MAX_UNPRICED_ROWS`].
+    models: Vec<ModelUsage>,
+    /// Distinct models behind every unpriced span; spans without a model name count as one.
+    model_count: i64,
+    /// Tokens on every unpriced span.
+    unpriced_tokens: i64,
+}
+
 const CHECK_IDS: [CheckId; 4] = [
     CheckId::UnpricedModels,
     CheckId::MissingAgentIdentity,
@@ -295,40 +313,65 @@ fn base_where(cols: &Columns, query: &DataHealthQuery) -> Option<String> {
     Some(preds.join(" AND "))
 }
 
-fn counts_sql(stream: &str, base: &str, preds: &[Pred], cols: &Columns) -> String {
-    let mut selects = vec!["COUNT(*) AS total".to_string()];
+/// The one window-wide search behind the checks: per-model unpriced `spans`/`tokens` rows, each
+/// repeating the window totals so the LIMIT cannot cut them; one row of counts if none is unpriced.
+fn scan_sql(stream: &str, base: &str, preds: &[Pred], cols: &Columns) -> String {
+    let from = format!("FROM {} WHERE {base}", quote_ident(stream));
+    let count = |pred: &str| format!("SUM(CASE WHEN {pred} THEN 1 ELSE 0 END)");
+    let Some(Pred::Sql(unpriced)) = preds.first() else {
+        let mut selects = vec!["COUNT(*) AS total".to_string()];
+        for (i, pred) in preds.iter().enumerate() {
+            if let Pred::Sql(p) = pred {
+                selects.push(format!("{} AS c{i}", count(p)));
+            }
+        }
+        return format!("SELECT {} {from}", selects.join(", "));
+    };
+
+    let model = cols.model_column();
+    // A stream with no model column is one group, whose row is already the totals.
+    let sum = |expr: &str| match model {
+        Some(_) => format!("SUM({expr}) OVER ()"),
+        None => expr.to_string(),
+    };
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    if let Some(column) = model {
+        inner.push(format!("{column} AS model"));
+        outer.push("model".to_string());
+    }
+    inner.push("COUNT(*) AS n".to_string());
+    outer.push("n0 AS spans".to_string());
+    outer.push("tokens".to_string());
+    outer.push(format!("{} AS total", sum("n")));
     for (i, pred) in preds.iter().enumerate() {
         if let Pred::Sql(p) = pred {
-            selects.push(format!("SUM(CASE WHEN {p} THEN 1 ELSE 0 END) AS c{i}"));
+            inner.push(format!("{} AS n{i}", count(p)));
+            outer.push(format!("{} AS c{i}", sum(&format!("n{i}"))));
         }
     }
-    if let Some(Pred::Sql(unpriced)) = preds.first() {
-        let model = cols.model_column();
-        let distinct = model.map_or_else(
-            || "0".to_string(),
-            |column| format!("COUNT(DISTINCT CASE WHEN {unpriced} THEN {column} END)"),
-        );
-        let no_model = model.map_or_else(
-            || unpriced.clone(),
-            |column| format!("({unpriced}) AND {column} IS NULL"),
-        );
-        let tokens = if cols.has(TOKENS_COLUMN) {
-            TOKENS_COLUMN
-        } else {
-            "0"
-        };
-        selects.push(format!("{distinct} AS distinct_models"));
-        selects.push(format!(
-            "SUM(CASE WHEN {no_model} THEN 1 ELSE 0 END) AS no_model_spans"
-        ));
-        selects.push(format!(
-            "SUM(CASE WHEN {unpriced} THEN {tokens} ELSE 0 END) AS tokens"
-        ));
-    }
+    let tokens = if cols.has(TOKENS_COLUMN) {
+        format!("COALESCE(SUM(CASE WHEN {unpriced} THEN {TOKENS_COLUMN} ELSE 0 END), 0)")
+    } else {
+        "0".to_string()
+    };
+    inner.push(format!("{tokens} AS tokens"));
+    let (distinct, no_model) = match model {
+        Some(_) => (
+            sum("CASE WHEN n0 > 0 AND model IS NOT NULL THEN 1 ELSE 0 END"),
+            sum("CASE WHEN model IS NULL THEN n0 ELSE 0 END"),
+        ),
+        None => ("0".to_string(), "n0".to_string()),
+    };
+    outer.push(format!("{distinct} AS distinct_models"));
+    outer.push(format!("{no_model} AS no_model_spans"));
+    outer.push(format!("{} AS unpriced_tokens", sum("tokens")));
+    let group = model.map(|m| format!(" GROUP BY {m}")).unwrap_or_default();
     format!(
-        "SELECT {} FROM {} WHERE {base}",
-        selects.join(", "),
-        quote_ident(stream)
+        "SELECT {} FROM (SELECT {} {from}{group}) \
+         ORDER BY tokens DESC, spans DESC LIMIT {MAX_UNPRICED_ROWS}",
+        outer.join(", "),
+        inner.join(", ")
     )
 }
 
@@ -378,23 +421,6 @@ fn model_from(hit: &json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn unpriced_models_sql(
-    stream: &str,
-    base: &str,
-    pred: &str,
-    cols: &Columns,
-    limit: usize,
-) -> String {
-    let (select, model) = model_grouping(cols);
-    let group = model.map(|m| format!(" GROUP BY {m}")).unwrap_or_default();
-    format!(
-        "SELECT {select}COUNT(*) AS spans, {} AS tokens FROM {} \
-         WHERE {base} AND {pred}{group} ORDER BY tokens DESC LIMIT {limit}",
-        cols.tokens_expr(),
-        quote_ident(stream)
-    )
-}
-
 /// A model's pricing gap is closed when today's definitions match its name exactly; a
 /// family-pattern match only approximates it. Pricing gaps marks such rows "Priced for new
 /// spans" by the same rule, so the check and the page agree.
@@ -406,15 +432,15 @@ pub(crate) fn priced_now(resolved: Option<&DefinitionMatch>) -> bool {
 /// its counts keep the spans recorded at $0, which the cost tile still reads as a lower bound.
 /// Spans without a model name, or models past the listed rows, keep it failing.
 fn every_model_priced_now(
-    model_hits: &[json::Value],
+    models: &[ModelUsage],
     model_count: i64,
     priced: impl Fn(&str) -> bool,
 ) -> bool {
-    !model_hits.is_empty()
-        && model_count <= model_hits.len() as i64
-        && model_hits
+    !models.is_empty()
+        && model_count <= models.len() as i64
+        && models
             .iter()
-            .all(|h| model_from(h).is_some_and(|m| priced(&m)))
+            .all(|usage| usage.model.as_deref().is_some_and(&priced))
 }
 
 /// The uncapped totals behind a capped per-model breakdown of the spans matching `filter`:
@@ -441,28 +467,47 @@ fn breakdown_totals(row: Option<&json::Value>) -> (i64, i64) {
     (models, int("tokens"))
 }
 
-/// Fills the unpriced check from the capped per-model rows and the uncapped totals row, so
-/// the counts stay right when the list is cut at [`MAX_MODELS`].
-fn set_unpriced_breakdown(
-    check: &mut HealthCheck,
-    model_hits: &[json::Value],
-    totals: Option<&json::Value>,
-) {
-    let models: Vec<ModelUsage> = model_hits
-        .iter()
-        .map(|h| ModelUsage {
-            model: model_from(h),
-            spans: h.get("spans").map_or(0, json::get_int_value),
-            tokens: h.get("tokens").map_or(0, json::get_int_value),
-        })
-        .collect();
-    let (model_count, tokens) = breakdown_totals(totals);
-    // Spans ingested between the two queries can only add models, never hide listed ones.
-    let model_count = model_count.max(models.len() as i64);
-    check.models_truncated = Some(model_count > models.len() as i64);
-    check.model_count = Some(model_count);
-    check.unpriced_tokens = Some(tokens);
-    check.models = Some(models);
+/// Reads a [`scan_sql`] result: totals from the first row (every row repeats them), models from
+/// the rows with unpriced spans; no row is a window without LLM spans.
+fn parse_scan(rows: &[json::Value], preds: &[Pred]) -> HealthScan {
+    let int = |row: &json::Value, key: &str| row.get(key).map_or(0, json::get_int_value);
+    let totals = |key: &str| rows.first().map_or(0, |row| int(row, key));
+    let total = totals("total");
+    HealthScan {
+        total,
+        affected: preds
+            .iter()
+            .enumerate()
+            .map(|(i, pred)| match pred {
+                Pred::Never => 0,
+                Pred::Always => total,
+                Pred::Sql(_) => totals(&format!("c{i}")),
+            })
+            .collect(),
+        models: rows
+            .iter()
+            .filter_map(|row| {
+                let spans = int(row, "spans");
+                (spans > 0).then(|| ModelUsage {
+                    model: model_from(row),
+                    spans,
+                    tokens: int(row, "tokens"),
+                })
+            })
+            .collect(),
+        model_count: totals("distinct_models") + i64::from(totals("no_model_spans") > 0),
+        unpriced_tokens: totals("unpriced_tokens"),
+    }
+}
+
+/// Fills the unpriced check: the [`MAX_MODELS`] models with the most unpriced tokens, and the
+/// totals over every unpriced span, so the counts stay right when the list is cut.
+fn set_unpriced_breakdown(check: &mut HealthCheck, scan: &HealthScan) {
+    let listed = &scan.models[..scan.models.len().min(MAX_MODELS)];
+    check.models_truncated = Some(scan.model_count > listed.len() as i64);
+    check.model_count = Some(scan.model_count);
+    check.unpriced_tokens = Some(scan.unpriced_tokens);
+    check.models = Some(listed.to_vec());
 }
 
 fn status_for(id: CheckId, affected: i64) -> CheckStatus {
@@ -473,15 +518,6 @@ fn status_for(id: CheckId, affected: i64) -> CheckStatus {
     }
 }
 
-/// Affected count of check `i` from the counts row.
-fn affected_from(pred: &Pred, row: &json::Value, i: usize, total: i64) -> i64 {
-    match pred {
-        Pred::Never => 0,
-        Pred::Always => total,
-        Pred::Sql(_) => row.get(format!("c{i}")).map_or(0, json::get_int_value),
-    }
-}
-
 fn all_pass(total: i64, include_samples: bool) -> Vec<HealthCheck> {
     CHECK_IDS
         .iter()
@@ -489,13 +525,12 @@ fn all_pass(total: i64, include_samples: bool) -> Vec<HealthCheck> {
         .collect()
 }
 
-/// The search window after the caller's max query range for the stream is applied.
+/// The search window after the caller's max query range for the stream is applied; the cache
+/// keys on it, so it is cut here instead of in each search.
 #[derive(Debug)]
 struct Window {
     start: i64,
     end: i64,
-    /// The note the search attaches when the start was moved; empty when it was not.
-    range_error: String,
 }
 
 impl Window {
@@ -516,26 +551,10 @@ impl Window {
             Self {
                 start: end - max_micros,
                 end,
-                range_error: format!(
-                    "Query duration is modified due to query range restriction of {max_hours} hours"
-                ),
             }
         } else {
-            Self {
-                start,
-                end,
-                range_error: String::new(),
-            }
+            Self { start, end }
         }
-    }
-
-    /// Whether a response is missing data. The search also flags a window clamped to the max
-    /// query range as partial, with only the range note in `function_error`; its hits are
-    /// complete for the clamped window, so that alone is not a failure.
-    fn is_real_partial(&self, resp: &config::meta::search::Response) -> bool {
-        resp.is_partial
-            && (self.range_error.is_empty()
-                || resp.function_error.iter().any(|e| *e != self.range_error))
     }
 }
 
@@ -559,19 +578,13 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Traces,
-        Some(user_id.to_string()),
-        &req,
-        window.range_error.clone(),
-        false,
-        None,
-        false,
+    let resp = collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_user_id(Some(user_id))
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
-    if window.is_real_partial(&resp) {
+    if resp.is_partial {
         anyhow::bail!("partial search result: {}", resp.function_error.join("; "));
     }
     Ok(resp.hits)
@@ -583,41 +596,7 @@ async fn stream_columns(org_id: &str, stream: &str) -> Option<Columns> {
         .map(|s| Columns::from_schema(&s))
 }
 
-/// The queries that follow the counts: sample trace ids per failing check, only when the
-/// caller asked for samples, and the unpriced model breakdown.
-fn follow_up_sql(
-    stream: &str,
-    base: &str,
-    cols: &Columns,
-    preds: &[Pred],
-    checks: &[HealthCheck],
-    include_samples: bool,
-) -> (Vec<(usize, String)>, Option<String>) {
-    let samples = if include_samples {
-        checks
-            .iter()
-            .zip(preds)
-            .enumerate()
-            .filter(|(_, (c, _))| c.affected > 0)
-            .map(|(i, (_, pred))| (i, samples_sql(stream, base, pred)))
-            .collect()
-    } else {
-        vec![]
-    };
-    let unpriced = match (&preds[0], checks[0].affected > 0) {
-        (Pred::Sql(p), true) => Some(unpriced_models_sql(
-            stream,
-            base,
-            p,
-            cols,
-            MAX_UNPRICED_ROWS,
-        )),
-        _ => None,
-    };
-    (samples, unpriced)
-}
-
-/// Enrich cached strip checks without repeating the window-wide aggregations.
+/// Adds sample trace ids to computed or cached checks, without a window-wide aggregation.
 async fn populate_samples(
     org_id: &str,
     user_id: &str,
@@ -679,65 +658,32 @@ async fn compute_checks(
     let rows = run_sql(
         org_id,
         user_id,
-        counts_sql(stream, &base, &preds, &cols),
+        scan_sql(stream, &base, &preds, &cols),
         window,
-        1,
+        MAX_UNPRICED_ROWS,
     )
     .await?;
-    let row = rows.into_iter().next().unwrap_or_default();
-    let total = row.get("total").map_or(0, json::get_int_value);
+    let scan = parse_scan(&rows, &preds);
 
     let mut checks: Vec<HealthCheck> = CHECK_IDS
         .iter()
-        .zip(&preds)
-        .enumerate()
-        .map(|(i, (&id, pred))| {
-            HealthCheck::new(
-                id,
-                affected_from(pred, &row, i, total),
-                total,
-                include_samples,
-            )
-        })
+        .zip(&scan.affected)
+        .map(|(&id, &affected)| HealthCheck::new(id, affected, scan.total, include_samples))
         .collect();
 
-    let (sample_sqls, unpriced_sql) =
-        follow_up_sql(stream, &base, &cols, &preds, &checks, include_samples);
-    let sample_jobs = sample_sqls
-        .into_iter()
-        .map(|(i, sql)| async move {
-            (
-                i,
-                run_sql(org_id, user_id, sql, window, SAMPLE_SCAN_ROWS).await,
-            )
-        })
-        .collect::<Vec<_>>();
-    let unpriced_job = async {
-        let Some(sql) = unpriced_sql else {
-            return Ok(None);
-        };
-        run_sql(org_id, user_id, sql, window, MAX_UNPRICED_ROWS)
-            .await
-            .map(Some)
-    };
-    let (samples, unpriced) = tokio::join!(futures::future::join_all(sample_jobs), unpriced_job);
-
-    for (i, hits) in samples {
-        checks[i].samples = Some(distinct_trace_ids(&hits?));
-    }
-    if let Some(model_hits) = unpriced? {
-        let listed = &model_hits[..model_hits.len().min(MAX_MODELS)];
-        set_unpriced_breakdown(&mut checks[0], listed, Some(&row));
+    if !scan.models.is_empty() {
+        set_unpriced_breakdown(&mut checks[0], &scan);
         let entries = db::model_pricing::get_org_pricing_entries(org_id);
         let now = now_micros();
-        let model_count = checks[0].model_count.unwrap_or(0);
-        if every_model_priced_now(&model_hits, model_count, |m| {
+        if every_model_priced_now(&scan.models, scan.model_count, |m| {
             priced_now(db::model_pricing::find_pricing_sync_at(&entries, m, Some(now)).as_ref())
         }) {
             checks[0].status = CheckStatus::Pass;
-            // Samples are per failing check, as the cached path returns them.
-            checks[0].samples = include_samples.then(Vec::new);
         }
+    }
+    // Samples are per failing check, as the cached path returns them.
+    if include_samples {
+        populate_samples(org_id, user_id, query, window, &mut checks).await?;
     }
 
     // Worst first, so the strip and the skill lead with what matters.
@@ -1251,31 +1197,28 @@ mod tests {
 
     #[test]
     fn the_unpriced_check_passes_only_once_every_found_model_is_priced() {
-        let hits = |models: &[Option<&str>]| -> Vec<json::Value> {
-            models
-                .iter()
-                .map(|m| json::json!({"model": m, "spans": 1, "tokens": 1}))
-                .collect()
+        let models = |names: &[Option<&str>]| -> Vec<ModelUsage> {
+            names.iter().map(|m| usage(*m, 1, 1)).collect()
         };
         let priced = |m: &str| m != "open";
         assert!(every_model_priced_now(
-            &hits(&[Some("a"), Some("b")]),
+            &models(&[Some("a"), Some("b")]),
             2,
             priced
         ));
         assert!(!every_model_priced_now(
-            &hits(&[Some("a"), Some("open")]),
+            &models(&[Some("a"), Some("open")]),
             2,
             priced
         ));
         // Spans without a model name can never be priced.
         assert!(!every_model_priced_now(
-            &hits(&[Some("a"), None]),
+            &models(&[Some("a"), None]),
             2,
             priced
         ));
         // Models past the listed rows are unknown.
-        assert!(!every_model_priced_now(&hits(&[Some("a")]), 2, priced));
+        assert!(!every_model_priced_now(&models(&[Some("a")]), 2, priced));
         assert!(!every_model_priced_now(&[], 0, priced));
         assert!(!priced_now(None));
     }
@@ -1288,38 +1231,28 @@ mod tests {
             Pred::Sql(_)
         ));
         // Spans marked unpriced before pricing was turned off do not count.
-        let pred = check_pred(CheckId::UnpricedModels, &c, false);
-        assert_eq!(pred, Pred::Never);
-        let row = json::json!({ "total": 10, "c0": 7 });
-        let check = HealthCheck::new(
-            CheckId::UnpricedModels,
-            affected_from(&pred, &row, 0, 10),
-            10,
-            false,
-        );
-        assert_eq!(check.status, CheckStatus::Pass);
-        assert_eq!(check.affected, 0);
-        // No breakdown query runs, so there is no model to fix.
+        let preds = check_preds(&c, false);
+        assert_eq!(preds[0], Pred::Never);
+        let scan = parse_scan(&[json::json!({ "total": 10, "c0": 7 })], &preds);
+        assert_eq!(scan.affected[0], 0);
+        // The search is one row of counts with no per-model rows, so there is no model to fix.
         let base = base_where(&c, &query()).unwrap();
-        let preds: Vec<Pred> = CHECK_IDS
-            .iter()
-            .map(|&id| check_pred(id, &c, false))
-            .collect();
-        let (_, unpriced) = follow_up_sql("default", &base, &c, &preds, &[check], false);
-        assert!(unpriced.is_none());
+        let sql = scan_sql("default", &base, &preds, &c);
+        assert!(sql.starts_with("SELECT COUNT(*) AS total, SUM(CASE WHEN "));
+        assert!(sql.ends_with("FROM \"default\" WHERE gen_ai_operation_name IS NOT NULL"));
+        assert!(!sql.contains(" AS c0"));
+        assert!(!sql.contains("GROUP BY"));
+        assert!(!sql.contains("OVER"));
+        assert!(scan.models.is_empty());
     }
 
     #[test]
     fn affected_counts_follow_predicate_semantics() {
-        let c = cols(&["gen_ai_operation_name", "duration"]);
-        let preds: Vec<Pred> = CHECK_IDS
-            .iter()
-            .map(|&id| check_pred(id, &c, true))
-            .collect();
-        let row = json::json!({"total": 10, "c2": 4});
-        assert_eq!(affected_from(&preds[0], &row, 0, 10), 0);
-        assert_eq!(affected_from(&preds[1], &row, 1, 10), 10);
-        assert_eq!(affected_from(&preds[2], &row, 2, 10), 4);
+        let preds = check_preds(&cols(&["gen_ai_operation_name", "duration"]), true);
+        let scan = parse_scan(&[json::json!({"total": 10, "c2": 4})], &preds);
+        assert_eq!(scan.total, 10);
+        // Never, Always, counted, Always.
+        assert_eq!(scan.affected, [0, 10, 4, 10]);
     }
 
     #[test]
@@ -1364,31 +1297,12 @@ mod tests {
     }
 
     #[test]
-    fn a_range_clamp_alone_is_not_a_partial_result() {
+    fn a_window_is_cut_to_the_newest_max_query_range_hours() {
         const HOUR: i64 = 3600 * 1_000_000;
         let end = 1_000 * HOUR;
-        // Seven days on a stream capped at 24 h: the start moves and the note is set.
         let w = Window::clamped(end - 7 * 24 * HOUR, end, 24);
         assert_eq!((w.start, w.end), (end - 24 * HOUR, end));
-        let clamp_only = config::meta::search::Response {
-            is_partial: true,
-            function_error: vec![w.range_error.clone()],
-            ..Default::default()
-        };
-        assert!(!w.is_real_partial(&clamp_only));
-        // A real gap on top of the clamp still fails.
-        let mut gap = clamp_only.clone();
-        gap.function_error.insert(
-            0,
-            config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE.into(),
-        );
-        assert!(w.is_real_partial(&gap));
-        // Without a clamp every partial result fails.
-        let w = Window::clamped(end - HOUR, end, 24);
-        assert!(w.range_error.is_empty());
-        assert_eq!(w.start, end - HOUR);
-        assert!(w.is_real_partial(&clamp_only));
-        // No cap configured.
+        assert_eq!(Window::clamped(end - HOUR, end, 24).start, end - HOUR);
         assert_eq!(Window::clamped(1, end, 0).start, 1);
     }
 
@@ -1441,23 +1355,67 @@ mod tests {
         let sql = unpriced_list_sql("default", &c).unwrap();
         assert!(sql.starts_with("SELECT gen_ai_usage_cost_status AS status,"));
         assert!(sql.contains("GROUP BY gen_ai_usage_cost_status ORDER BY"));
-        let sql = unpriced_models_sql("default", "b", "p", &c, MAX_MODELS);
-        assert!(sql.starts_with("SELECT COUNT(*) AS spans,"));
-        assert!(!sql.contains("GROUP BY"));
+        // The checks then read one group: its row is the totals and the one null-model row.
+        assert_eq!(
+            scan_sql("default", "b", &check_preds(&c, true), &c),
+            "SELECT n0 AS spans, tokens, n AS total, n0 AS c0, 0 AS distinct_models, \
+             n0 AS no_model_spans, tokens AS unpriced_tokens FROM (SELECT COUNT(*) AS n, \
+             SUM(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN 1 ELSE 0 END) AS n0, \
+             0 AS tokens FROM \"default\" WHERE b) ORDER BY tokens DESC, spans DESC LIMIT 100"
+        );
+        let row = json::json!({
+            "spans": 4, "tokens": 0, "total": 9, "c0": 4, "distinct_models": 0,
+            "no_model_spans": 4, "unpriced_tokens": 0
+        });
+        let scan = parse_scan(&[row], &check_preds(&c, true));
+        assert_eq!(scan.models, [usage(None, 4, 0)]);
+        assert_eq!(scan.model_count, 1);
         assert_eq!(model_from(&json::json!({"spans": 2})), None);
         assert_eq!(model_from(&json::json!({"model": ""})), None);
     }
 
-    fn failing_checks(cols: &Columns) -> (Vec<Pred>, Vec<HealthCheck>) {
-        let preds: Vec<Pred> = CHECK_IDS
+    fn check_preds(cols: &Columns, pricing_enabled: bool) -> Vec<Pred> {
+        CHECK_IDS
             .iter()
-            .map(|&id| check_pred(id, cols, true))
-            .collect();
-        let checks = CHECK_IDS
-            .iter()
-            .map(|&id| HealthCheck::new(id, 5, 10, false))
-            .collect();
-        (preds, checks)
+            .map(|&id| check_pred(id, cols, pricing_enabled))
+            .collect()
+    }
+
+    fn usage(model: Option<&str>, spans: i64, tokens: i64) -> ModelUsage {
+        ModelUsage {
+            model: model.map(str::to_string),
+            spans,
+            tokens,
+        }
+    }
+
+    /// The rows [`scan_sql`] returns for per-model groups of `(model, spans, unpriced spans,
+    /// unpriced tokens)`: the totals on every row, most unpriced tokens first, cut at the limit.
+    fn scan_rows(groups: &[(Option<&str>, i64, i64, i64)]) -> Vec<json::Value> {
+        let (mut total, mut unpriced, mut tokens) = (0, 0, 0);
+        let (mut distinct, mut no_model) = (0, 0);
+        for &(model, spans, unpriced_spans, unpriced_tokens) in groups {
+            total += spans;
+            unpriced += unpriced_spans;
+            tokens += unpriced_tokens;
+            match model {
+                Some(_) => distinct += i64::from(unpriced_spans > 0),
+                None => no_model += unpriced_spans,
+            }
+        }
+        let mut sorted = groups.to_vec();
+        sorted.sort_by_key(|g| std::cmp::Reverse((g.3, g.2)));
+        sorted
+            .into_iter()
+            .take(MAX_UNPRICED_ROWS)
+            .map(|(model, _, spans, model_tokens)| {
+                json::json!({
+                    "model": model, "spans": spans, "tokens": model_tokens, "total": total,
+                    "c0": unpriced, "distinct_models": distinct, "no_model_spans": no_model,
+                    "unpriced_tokens": tokens
+                })
+            })
+            .collect()
     }
 
     /// Per-model rows as the engine returns them: most tokens first, at most `limit`.
@@ -1472,35 +1430,173 @@ mod tests {
     }
 
     #[test]
-    fn unpriced_totals_cover_models_past_the_list_cap() {
-        // 25 unpriced models, one of them spans without a model name.
-        let models: Vec<(Option<String>, i64)> = (1..=25)
-            .map(|i| ((i != 7).then(|| format!("model-{i:02}")), i * 100))
-            .collect();
-        let all_tokens: i64 = models.iter().map(|(_, t)| t).sum();
+    fn one_search_yields_the_counts_and_the_unpriced_models() {
+        let c = cols(FULL);
+        let sql = scan_sql("default", "b", &check_preds(&c, true), &c);
+        // One scan of the LLM spans, grouped by model, with every check counted per model.
+        assert_eq!(sql.matches("FROM \"default\"").count(), 1);
+        assert!(sql.contains(
+            "FROM (SELECT gen_ai_response_model AS model, COUNT(*) AS n, SUM(CASE WHEN \
+             gen_ai_usage_cost_status = 'unpriced' THEN 1 ELSE 0 END) AS n0, SUM(CASE WHEN "
+        ));
+        assert!(sql.contains(
+            "COALESCE(SUM(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN \
+             gen_ai_usage_total_tokens ELSE 0 END), 0) AS tokens FROM \"default\" WHERE b \
+             GROUP BY gen_ai_response_model) "
+        ));
+        // Each row is a model's unpriced usage plus the totals over every model.
+        assert!(sql.starts_with(
+            "SELECT model, n0 AS spans, tokens, SUM(n) OVER () AS total, SUM(n0) OVER () AS c0, \
+             SUM(n1) OVER () AS c1, SUM(n2) OVER () AS c2, SUM(n3) OVER () AS c3, "
+        ));
+        assert!(sql.contains(
+            "SUM(CASE WHEN n0 > 0 AND model IS NOT NULL THEN 1 ELSE 0 END) OVER () AS \
+             distinct_models, SUM(CASE WHEN model IS NULL THEN n0 ELSE 0 END) OVER () AS \
+             no_model_spans, SUM(tokens) OVER () AS unpriced_tokens FROM ("
+        ));
+        // Unpriced models first, also one with no tokens, which ties with every priced model.
+        assert!(sql.ends_with(&format!(
+            ") ORDER BY tokens DESC, spans DESC LIMIT {MAX_UNPRICED_ROWS}"
+        )));
+        // Checks that read no column are not counted, and a stream without tokens sums none.
+        let c = cols(&[
+            "gen_ai_operation_name",
+            "gen_ai_request_model",
+            "gen_ai_usage_cost_status",
+            "duration",
+        ]);
+        let sql = scan_sql("default", "b", &check_preds(&c, true), &c);
+        assert!(sql.contains(
+            "SUM(CASE WHEN duration = 0 THEN 1 ELSE 0 END) AS n2, 0 AS tokens FROM \"default\" \
+             WHERE b GROUP BY gen_ai_request_model) "
+        ));
+        assert!(sql.contains("SUM(n0) OVER () AS c0, SUM(n2) OVER () AS c2, SUM(CASE "));
+    }
 
-        let mut check = HealthCheck::new(CheckId::UnpricedModels, 25, 40, false);
-        let totals =
-            json::json!({ "distinct_models": 24, "no_model_spans": 1, "tokens": all_tokens });
-        set_unpriced_breakdown(&mut check, &top_rows(&models, MAX_MODELS), Some(&totals));
-        assert_eq!(check.models.as_ref().unwrap().len(), MAX_MODELS);
-        assert_eq!(check.model_count, Some(25));
-        assert_eq!(check.unpriced_tokens, Some(all_tokens));
-        assert_eq!(check.models_truncated, Some(true));
-        // Every model fits: nothing is cut.
-        let few = &models[..3];
-        let mut check = HealthCheck::new(CheckId::UnpricedModels, 3, 40, false);
-        let totals = json::json!({ "distinct_models": 3, "no_model_spans": 0, "tokens": 600 });
-        set_unpriced_breakdown(&mut check, &top_rows(few, MAX_MODELS), Some(&totals));
-        assert_eq!(check.model_count, Some(3));
+    #[test]
+    fn only_models_with_unpriced_spans_are_listed() {
+        let rows = scan_rows(&[
+            (Some("gpt-4o"), 50, 0, 0),
+            (Some("acme-internal-llm"), 7, 3, 900),
+            (Some("claude-sonnet"), 20, 0, 0),
+            (Some("no-usage-llm"), 2, 2, 0),
+        ]);
+        assert_eq!(rows.len(), 4);
+        let scan = parse_scan(&rows, &check_preds(&cols(FULL), true));
+        assert_eq!(scan.total, 79);
+        assert_eq!(scan.affected, [5, 0, 0, 0]);
+        let acme = usage(Some("acme-internal-llm"), 3, 900);
+        let no_usage = usage(Some("no-usage-llm"), 2, 0);
+        assert_eq!(scan.models, [acme, no_usage]);
+        assert_eq!((scan.model_count, scan.unpriced_tokens), (2, 900));
+
+        let mut check = HealthCheck::new(CheckId::UnpricedModels, 5, 79, false);
+        set_unpriced_breakdown(&mut check, &scan);
+        assert_eq!(check.models.as_deref(), Some(scan.models.as_slice()));
         assert_eq!(check.models_truncated, Some(false));
+        // The priced models in the rows do not decide whether the gap is closed.
+        let closed = every_model_priced_now(&scan.models, 2, |m| m.ends_with("-llm"));
+        assert!(closed);
         // The wire form carries the totals on the unpriced check only.
         let wire = json::to_value(&check).unwrap();
-        assert_eq!(wire["model_count"], 3);
-        assert_eq!(wire["unpriced_tokens"], 600);
+        assert_eq!(wire["model_count"], 2);
+        assert_eq!(wire["unpriced_tokens"], 900);
         assert_eq!(wire["models_truncated"], false);
         let other = json::to_value(HealthCheck::new(CheckId::ZeroDurationSpans, 1, 4, false));
         assert!(other.unwrap().get("model_count").is_none());
+    }
+
+    #[test]
+    fn unpriced_spans_without_a_model_count_as_one_model() {
+        let preds = check_preds(&cols(FULL), true);
+        let rows = scan_rows(&[
+            (Some("gpt-4o"), 10, 0, 0),
+            (None, 4, 4, 300),
+            (Some("acme-internal-llm"), 5, 2, 100),
+        ]);
+        let scan = parse_scan(&rows, &preds);
+        let unnamed = usage(None, 4, 300);
+        let acme = usage(Some("acme-internal-llm"), 2, 100);
+        assert_eq!(scan.models, [unnamed, acme.clone()]);
+        assert_eq!((scan.model_count, scan.unpriced_tokens), (2, 400));
+        // Nothing can price them, so the check keeps failing.
+        let closed = every_model_priced_now(&scan.models, scan.model_count, |_| true);
+        assert!(!closed);
+        // Priced spans without a model name are not a model to fix.
+        let rows = scan_rows(&[(None, 4, 0, 0), (Some("acme-internal-llm"), 5, 2, 100)]);
+        let scan = parse_scan(&rows, &preds);
+        assert_eq!(scan.models, [acme]);
+        assert_eq!(scan.model_count, 1);
+    }
+
+    #[test]
+    fn unpriced_totals_cover_models_past_the_row_limit() {
+        let preds = check_preds(&cols(FULL), true);
+        // 120 unpriced models and a priced one: more than the search returns.
+        let names: Vec<String> = (1..=120).map(|i| format!("model-{i:03}")).collect();
+        let mut groups: Vec<(Option<&str>, i64, i64, i64)> = names
+            .iter()
+            .zip(1..)
+            .map(|(name, i)| (Some(name.as_str()), 2, 1, i * 10))
+            .collect();
+        let all_tokens: i64 = groups.iter().map(|g| g.3).sum();
+        groups.push((Some("gpt-4o"), 500, 0, 0));
+
+        let rows = scan_rows(&groups);
+        assert_eq!(rows.len(), MAX_UNPRICED_ROWS);
+        let scan = parse_scan(&rows, &preds);
+        assert_eq!((scan.total, scan.affected[0]), (740, 120));
+        assert_eq!(scan.models.len(), MAX_UNPRICED_ROWS);
+        assert_eq!(scan.model_count, 120);
+        assert_eq!(scan.unpriced_tokens, all_tokens);
+        let mut check = HealthCheck::new(CheckId::UnpricedModels, 120, 740, false);
+        set_unpriced_breakdown(&mut check, &scan);
+        let listed = check.models.as_ref().unwrap();
+        assert_eq!(listed.len(), MAX_MODELS);
+        assert_eq!(listed[0], usage(Some("model-120"), 1, 1200));
+        assert_eq!(check.model_count, Some(120));
+        assert_eq!(check.unpriced_tokens, Some(all_tokens));
+        assert_eq!(check.models_truncated, Some(true));
+        // Models past the rows are unknown, so the check keeps failing.
+        let closed = every_model_priced_now(&scan.models, scan.model_count, |_| true);
+        assert!(!closed);
+
+        // 25 models fit the rows but not the list: it is cut, yet every model is known.
+        let scan = parse_scan(&scan_rows(&groups[..25]), &preds);
+        let mut check = HealthCheck::new(CheckId::UnpricedModels, 25, 50, false);
+        set_unpriced_breakdown(&mut check, &scan);
+        assert_eq!(check.models.as_ref().unwrap().len(), MAX_MODELS);
+        assert_eq!(check.model_count, Some(25));
+        assert_eq!(check.models_truncated, Some(true));
+        let closed = every_model_priced_now(&scan.models, scan.model_count, |_| true);
+        assert!(closed);
+    }
+
+    #[test]
+    fn a_window_without_llm_spans_passes_every_check() {
+        // Grouped by model there is no row at all, also for the checks that flag every span.
+        let c = cols(&[
+            "gen_ai_operation_name",
+            "gen_ai_response_model",
+            "gen_ai_usage_cost_status",
+        ]);
+        let preds = check_preds(&c, true);
+        assert_eq!(preds[1], Pred::Always);
+        let scan = parse_scan(&[], &preds);
+        assert_eq!(scan.total, 0);
+        assert_eq!(scan.affected, [0; 4]);
+        assert!(scan.models.is_empty());
+        assert_eq!((scan.model_count, scan.unpriced_tokens), (0, 0));
+        // A stream without a model column is one group: its one row counts nothing.
+        let row = json::json!({
+            "spans": null, "tokens": 0, "total": 0, "c0": null, "distinct_models": 0,
+            "no_model_spans": null, "unpriced_tokens": 0
+        });
+        let scan = parse_scan(&[row], &preds);
+        assert_eq!(scan.total, 0);
+        assert_eq!(scan.affected, [0; 4]);
+        assert!(scan.models.is_empty());
+        assert_eq!(scan.model_count, 0);
     }
 
     #[test]
@@ -1530,21 +1626,14 @@ mod tests {
     }
 
     #[test]
-    fn samples_are_queried_only_when_asked_for() {
-        let c = cols(FULL);
-        let (preds, checks) = failing_checks(&c);
-        let (samples, unpriced) = follow_up_sql("default", "b", &c, &preds, &checks, false);
-        assert!(samples.is_empty());
-        // The unpriced model breakdown is part of the strip, so it always runs.
-        assert!(unpriced.is_some());
-        let (samples, _) = follow_up_sql("default", "b", &c, &preds, &checks, true);
-        assert_eq!(samples.len(), CHECK_IDS.len());
+    fn samples_read_only_the_newest_spans_and_are_opt_in() {
         // Bounded to the newest spans, not an aggregate over every span in the window.
-        assert!(samples.iter().all(|(_, sql)| {
-            sql.contains(&format!(
-                "ORDER BY _timestamp DESC LIMIT {SAMPLE_SCAN_ROWS}"
-            )) && !sql.contains("GROUP BY")
-        }));
+        let newest = format!("ORDER BY _timestamp DESC LIMIT {SAMPLE_SCAN_ROWS}");
+        for pred in check_preds(&cols(FULL), true) {
+            let sql = samples_sql("default", "b", &pred);
+            assert!(sql.ends_with(&newest));
+            assert!(!sql.contains("GROUP BY"));
+        }
         // Without samples the field is left out of the response.
         let check = &all_pass(0, false)[0];
         assert!(json::to_value(check).unwrap().get("samples").is_none());

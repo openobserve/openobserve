@@ -34,6 +34,7 @@ vi.mock("@/composables/useCorrelatedLogs", () => ({
     totalHits: { value: 0 },
     took: { value: 0 },
     currentFilters: { value: {} },
+    currentPage: { value: 1 },
     currentTimeRange: { value: { startTime: 0, endTime: 0 } },
     primaryStream: undefined,
     logStreamsCount: { value: 1 },
@@ -81,8 +82,10 @@ vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
 }));
 vi.mock("@/components/common/O2AIContextAddBtn.vue", () => ({
   default: {
+    props: ["label"],
     emits: ["sendToAiChat"],
-    template: '<button data-test="sparkle-stub" @click="$emit(\'sendToAiChat\')" />',
+    template:
+      '<button data-test="sparkle-stub" :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
   },
 }));
 
@@ -119,6 +122,8 @@ const mockTranslations = {
   "correlation.logs.unstableDimension": "Unstable Dimension",
   "correlation.logs.allValues": "All Values",
   "common.apply": "Apply",
+  "assistant.entry.addLogRow": "Add log row to chat",
+  "assistant.entry.addField": "Add field to chat",
 };
 
 const i18n = createI18n({
@@ -128,6 +133,17 @@ const i18n = createI18n({
     en: mockTranslations,
   },
 });
+
+const withResults = async (rows: any[]) => {
+  const mockUseCorrelatedLogs = await import("@/composables/useCorrelatedLogs");
+  (mockUseCorrelatedLogs.useCorrelatedLogs as any).mockReturnValue({
+    ...mockUseCorrelatedLogs.useCorrelatedLogs(),
+    searchResults: { value: rows },
+    pagedResults: { value: rows },
+    hasResults: { value: true },
+    isEmpty: { value: false },
+  });
+};
 
 describe("CorrelatedLogsTable.vue", () => {
   let wrapper: any;
@@ -221,6 +237,12 @@ describe("CorrelatedLogsTable.vue", () => {
       const field = wrapper.find('[data-test="hover-field1"]');
       expect(ts.findAll('[data-test="sparkle-stub"]')).toHaveLength(1);
       expect(field.findAll('[data-test="sparkle-stub"]')).toHaveLength(1);
+      expect(ts.get('[data-test="sparkle-stub"]').attributes("aria-label")).toBe(
+        "Add log row to chat",
+      );
+      expect(field.get('[data-test="sparkle-stub"]').attributes("aria-label")).toBe(
+        "Add field to chat",
+      );
       expect(wrapper.find('[data-test$="-explain"]').exists()).toBe(false);
       await ts.get('[data-test="sparkle-stub"]').trigger("click");
       expect(assistantEnv.add.mock.lastCall?.[0]).toMatchObject({
@@ -377,7 +399,8 @@ describe("CorrelatedLogsTable.vue", () => {
   });
 
   describe("Source Column Display", () => {
-    it("should show source column when only timestamp is visible", () => {
+    it("should show source column when only timestamp is visible", async () => {
+      await withResults([{ _timestamp: 1, field1: "a" }]);
       wrapper = createWrapper();
       wrapper.vm.visibleColumns = new Set(["_timestamp"]);
 
@@ -388,14 +411,18 @@ describe("CorrelatedLogsTable.vue", () => {
       expect(sourceColumn.header).toBe("_source");
     });
 
-    it("should not show source column when other fields are visible", () => {
+    it("should keep the source column last, filling the width, when other fields are visible", async () => {
+      await withResults([{ _timestamp: 1, field1: "a" }]);
       wrapper = createWrapper();
       wrapper.vm.visibleColumns = new Set(["_timestamp", "field1"]);
 
       const columns = wrapper.vm.tableColumns;
-      const sourceColumn = columns.find((col: any) => col.id === "source");
+      const last = columns[columns.length - 1];
 
-      expect(sourceColumn).toBeUndefined();
+      expect(columns.map((col: any) => col.id)).toEqual(["_timestamp", "field1", "source"]);
+      expect(last.id).toBe("source");
+      expect(last.meta.autoWidth).toBe(true);
+      expect(last.enableResizing).toBe(false);
     });
   });
 
@@ -455,7 +482,8 @@ describe("CorrelatedLogsTable.vue", () => {
       const timestampColumn = columns.find((col: any) => col.id === "_timestamp");
 
       expect(timestampColumn).toBeDefined();
-      expect(timestampColumn.sortable).toBe(true);
+      expect(timestampColumn.sortable).toBeUndefined();
+      expect(timestampColumn.size).toBe(236);
       expect(timestampColumn.enableResizing).toBe(false);
       expect(timestampColumn.meta.closable).toBe(false);
     });
@@ -758,41 +786,114 @@ describe("CorrelatedLogsTable.vue", () => {
   });
 
   describe("columnMaxCap computed", () => {
-    it("should use the two-column branch when visibleFields has only the timestamp entry", async () => {
-      // When visibleFields has only 1 entry (_timestamp), totalCols = 1 + 1 = 2 → no -30
-      const mockUseCorrelatedLogs = await import("@/composables/useCorrelatedLogs");
-      (mockUseCorrelatedLogs.useCorrelatedLogs as any).mockReturnValue({
-        ...mockUseCorrelatedLogs.useCorrelatedLogs(),
-        searchResults: { value: [{ _timestamp: 1, fieldA: "x" }] },
-        hasResults: { value: true },
-      });
-
+    it("caps a field column at the width beside the timestamp, less a scrollbar", async () => {
       wrapper = createWrapper();
       await nextTick();
 
-      // Only timestamp visible → visibleFields = ["_timestamp"], length = 1, totalCols = 2
+      expect(wrapper.vm.columnMaxCap).toBe(Math.max(0, wrapper.vm.containerWidth - 236 - 30));
+    });
+  });
+
+  describe("logs page table settings", () => {
+    it("keeps a field column at least 150px wide in a narrow panel", async () => {
+      const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        font: "",
+        measureText: (s: string) => ({ width: s.length * 7 }),
+      } as any);
+      await withResults([{ _timestamp: 1, field1: "x".repeat(400) }]);
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.containerWidth = 200;
+      wrapper.vm.visibleColumns = new Set(["_timestamp", "field1"]);
+      await nextTick();
+
+      expect(wrapper.vm.columnMaxCap).toBe(0);
+      expect(wrapper.vm.tableColumns.find((col: any) => col.id === "field1").size).toBe(150);
+
+      wrapper.vm.containerWidth = 5000;
+      await nextTick();
+      expect(wrapper.vm.tableColumns.find((col: any) => col.id === "field1").size).toBe(800);
+      getContext.mockRestore();
+    });
+
+    it("passes the dense row height and no sorting to its own table", async () => {
+      await withResults([{ _timestamp: 1, stream_name: "a" }]);
+      wrapper = createWrapper();
+      await nextTick();
+
+      const table = wrapper.find('[data-test="correlated-logs-table-results"]');
+      expect(table.exists()).toBe(true);
+      expect(table.attributes("row-height")).toBe("20");
+      expect(table.attributes("sorting")).toBe("none");
+      expect(table.classes()).toContain("logs-results-otable");
+    });
+
+    it("hides the stream column when every hit comes from one stream", async () => {
+      await withResults([
+        { _timestamp: 1, stream_name: "a" },
+        { _timestamp: 2, stream_name: "a" },
+      ]);
+      wrapper = createWrapper();
       wrapper.vm.visibleColumns = new Set(["_timestamp"]);
       await nextTick();
 
-      expect(wrapper.vm.columnMaxCap).toBe(wrapper.vm.containerWidth - 225);
+      const ids = wrapper.vm.tableColumns.map((col: any) => col.id);
+      expect(ids).toEqual(["_timestamp", "source"]);
+      expect(wrapper.vm.availableFields).not.toContain("stream_name");
     });
 
-    it("should subtract extra 30px when three or more columns are visible", async () => {
-      // visibleFields includes _timestamp + fieldA + fieldB → length 3, totalCols = 4 → -30 branch
-      const mockUseCorrelatedLogs = await import("@/composables/useCorrelatedLogs");
-      (mockUseCorrelatedLogs.useCorrelatedLogs as any).mockReturnValue({
-        ...mockUseCorrelatedLogs.useCorrelatedLogs(),
-        searchResults: { value: [{ _timestamp: 1, fieldA: "x", fieldB: "y" }] },
-        hasResults: { value: true },
-      });
+    it("shows the stream column beside the timestamp when hits span streams", async () => {
+      await withResults([
+        { _timestamp: 1, stream_name: "a", field1: "x" },
+        { _timestamp: 2, stream_name: "b", field1: "y" },
+      ]);
+      wrapper = createWrapper();
+      wrapper.vm.visibleColumns = new Set(["_timestamp", "field1"]);
+      await nextTick();
 
+      const columns = wrapper.vm.tableColumns;
+      expect(columns.map((col: any) => col.id)).toEqual([
+        "_timestamp",
+        "stream_name",
+        "field1",
+        "source",
+      ]);
+      expect(columns[1].size).toBe(180);
+      expect(columns[1].meta.closable).toBe(false);
+      expect(columns.every((col: any) => !col.sortable)).toBe(true);
+      expect(wrapper.vm.availableFields).not.toContain("stream_name");
+    });
+
+    it("still shows the stream column when the timestamp column is hidden", async () => {
+      await withResults([
+        { _timestamp: 1, stream_name: "a", field1: "x" },
+        { _timestamp: 2, stream_name: "b", field1: "y" },
+      ]);
+      wrapper = createWrapper();
+      wrapper.vm.visibleColumns = new Set(["field1"]);
+      await nextTick();
+
+      expect(wrapper.vm.tableColumns.map((col: any) => col.id)).toEqual([
+        "stream_name",
+        "field1",
+        "source",
+      ]);
+    });
+
+    it("stores only real fields when the table reports a header drag", async () => {
+      await withResults([{ _timestamp: 1, stream_name: "a", field1: "x", field2: "y" }]);
       wrapper = createWrapper();
       await nextTick();
 
-      wrapper.vm.visibleColumns = new Set(["_timestamp", "fieldA", "fieldB"]);
-      await nextTick();
+      wrapper.vm.handleColumnOrderChange([
+        "_timestamp",
+        "source",
+        "stream_name",
+        "field2",
+        "field1",
+      ]);
 
-      expect(wrapper.vm.columnMaxCap).toBe(wrapper.vm.containerWidth - 225 - 30);
+      expect(wrapper.vm.columnOrder).toEqual(["_timestamp", "field2", "field1"]);
     });
   });
 

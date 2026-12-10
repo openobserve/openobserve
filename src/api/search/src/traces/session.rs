@@ -23,7 +23,10 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
-use search_service as SearchService;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -278,16 +281,10 @@ pub async fn get_latest_sessions(
         ..Default::default()
     };
 
-    let resp_page = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt.clone(),
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp_page = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .instrument(http_span.clone())
     .await
@@ -344,16 +341,10 @@ pub async fn get_latest_sessions(
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt,
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp_summary = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .instrument(http_span.clone())
     .await
@@ -651,16 +642,10 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match SearchService::cache::search(
-            &trace_id,
-            &org_id,
-            stream_type,
-            user_id_opt.clone(),
-            &req,
-            "".to_string(),
-            false,
-            None,
-            false,
+        let resp_search = match collect::search(
+            SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
         )
         .instrument(http_span.clone())
         .await
@@ -862,16 +847,10 @@ async fn fetch_session_trace_hits(
     req.query.start_time = start_time;
     req.query.end_time = end_time;
 
-    let resp = SearchService::cache::search(
-        req_trace_id,
-        org_id,
-        stream_type,
-        user_id_opt.clone(),
-        req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp = collect::search(
+        SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
 
@@ -910,16 +889,10 @@ async fn fetch_session_trace_hits(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
 
-        let svc_res = SearchService::cache::search(
-            req_trace_id,
-            org_id,
-            stream_type,
-            user_id_opt,
-            req,
-            "".to_string(),
-            false,
-            None,
-            false,
+        let svc_res = collect::search(
+            SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
         )
         .await?;
 
