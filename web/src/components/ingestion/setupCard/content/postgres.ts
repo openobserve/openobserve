@@ -48,6 +48,7 @@ import {
   PG_DBM_CHECK_SQL,
   PG_DBM_SELF_HOSTED_CONF,
   PG_DOCKER_LOG_GLOB,
+  PG_TOP_QUERY_DATABASE,
   azurePgLogsDeployCommand,
   dbmVerifyStep,
   pgAzureLogParamsCommands,
@@ -80,7 +81,6 @@ import {
   dbmPageLinks,
   endpointInputs as dbEndpointInputs,
   heredocSqlScript,
-  inlineSqlCommand,
   shellSqlVariants,
   systemdServiceScript,
   systemdServiceVariants,
@@ -91,11 +91,13 @@ import {
 export type PgHostingId =
   "self-hosted" | "docker" | "kubernetes" | "rds" | "aurora" | "cloud-sql" | "alloydb" | "azure";
 
-/** The role, its read grant and the extension in one block, so no tab can ship a role that sees nothing. */
+/** The role, its read grant and the extension in one block, run in the postgres database where server top queries read it. */
 export const PG_PREPARE_SQL = `CREATE ROLE {user} WITH LOGIN PASSWORD 'change-me';
 GRANT pg_monitor TO {user};
+-- In the ${PG_TOP_QUERY_DATABASE} database: server top queries read pg_stat_statements there, whatever database you monitor.
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
--- Optional: estimated plans for INSERT/UPDATE/DELETE need the table privilege, not just pg_monitor.
+-- Optional, in {database}: estimated plans for INSERT/UPDATE/DELETE need the table privilege, not just pg_monitor.
+-- \\c {database}
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {user};`;
 
 /** The monitoring role's name, typed once on the role step and carried into every later command. */
@@ -107,7 +109,7 @@ export const PG_USER_INPUT: RichCardInput = {
   helpKey: "dbmSources.pgUserHelp",
   width: "sm",
 };
-// CREATE EXTENSION is per database, so the role step must run in the one the collector will read.
+// The prepare and check steps connect to the postgres database; this one feeds the metrics receiver and the recipes.
 export const PG_DATABASE_INPUT: RichCardInput = {
   id: "database",
   labelKey: "ingestion.setupCard.dbmDatabaseLabel",
@@ -121,15 +123,13 @@ const PG_WIN_LOG_PATH = "C:\\Program Files\\PostgreSQL\\16\\data\\log\\postgresq
 
 // Verified on the rig (contrib 0.158.0, Postgres 16): EXPLAIN of a write needs the table privilege, so plans for writes fail with "permission denied" on pg_monitor alone.
 const PREPARE_NOTE = raw(
-  "pg_monitor is what lets the collector read OTHER sessions' query text; without it the Blocked queries page can show that something is blocking, but never what. It does NOT include privileges on your tables, and the receiver's EXPLAIN pass runs under this role: estimated plans for SELECTs work, but EXPLAIN of an INSERT, UPDATE or DELETE fails with 'failed to explain statement: permission denied' and those plans come back empty while everything else works. The commented GRANT buys exactly that — estimated plans for write statements — at the cost of a monitoring role that can read and change your data; grant it per schema if you take it. pg_stat_statements is what server top queries read; creating the extension here is safe, its counters start filling after the restart in the next step.",
+  "pg_monitor is what lets the collector read OTHER sessions' query text; without it the Blocked queries page can show that something is blocking, but never what. It does NOT include privileges on your tables, and the receiver's EXPLAIN pass runs under this role: estimated plans for SELECTs work, but EXPLAIN of an INSERT, UPDATE or DELETE fails with 'failed to explain statement: permission denied' and those plans come back empty while everything else works. The commented GRANT buys exactly that — estimated plans for write statements — at the cost of a monitoring role that can read and change your data; grant it per schema if you take it. pg_stat_statements is what server top queries read, and the collector always reads it from the postgres database whatever database it monitors, so the block runs there; creating the extension is safe, its counters start filling after the restart in the next step.",
 );
 
 const PG_LOG_PATH = "/var/log/postgresql/postgresql*.log";
 const COLLECTOR_NAME = "o2-postgres-collector";
+const DOCKER_RESTART_FLAG = "--restart unless-stopped";
 const K8S_NAMESPACE = "o2-collectors";
-
-// psql -c shows only the LAST statement's result, so a multi-query check goes through stdin.
-const psqlRender = (script: boolean) => (script ? heredocSqlScript : inlineSqlCommand);
 
 interface PgHosting extends DbHosting<PgHostingId> {
   sslmode: "disable" | "require";
@@ -553,8 +553,8 @@ az postgres flexible-server restart -g {azureRg} -n {azureServer}`),
 
 const stepId = (h: PgHosting, base: string) => tabStepId(h.id, base);
 
-const runCommands = (h: PgHosting) =>
-  collectorRunCommands({
+const runCommands = (h: PgHosting) => {
+  const cmds = collectorRunCommands({
     collectorName: COLLECTOR_NAME,
     namespace: K8S_NAMESPACE,
     collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
@@ -565,6 +565,14 @@ const runCommands = (h: PgHosting) =>
     network: h.id === "self-hosted" ? "host" : h.id === "docker" ? "gateway" : "none",
     logPathId: h.logPath?.id,
   });
+  // The image's Postgres keeps log/ at 0700 and its files at 0600 for its own uid; the contrib image runs as 10001.
+  return h.id === "docker"
+    ? {
+        ...cmds,
+        docker: cmds.docker.replace(DOCKER_RESTART_FLAG, `${DOCKER_RESTART_FLAG} --user 0`),
+      }
+    : cmds;
+};
 
 const SYSTEMD_SERVICE = systemdServiceScript({
   service: "otelcol-postgres",
@@ -591,9 +599,14 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const only = (h: PgHosting) => [h.id];
 
   const pgLogo = getImageURL("images/ingestion/postgres.png");
-  // The same two ways in on every step that runs SQL: the hosting's shell, or any SQL client.
-  const sqlVariants = (h: PgHosting, code: string, script = false): RichCardStepVariant[] =>
-    shellSqlVariants(h.shell, pgLogo, code, psqlRender(script));
+  // The hosting's shell or any SQL client, through stdin so psql prints every result and honours \c.
+  const topQueryDbVariants = (h: PgHosting, code: string): RichCardStepVariant[] =>
+    shellSqlVariants(
+      { ...h.shell, connect: h.shell.connect.replace("{database}", PG_TOP_QUERY_DATABASE) },
+      pgLogo,
+      code,
+      heredocSqlScript,
+    );
 
   const prepareStep = (h: PgHosting): RichCardStep => ({
     id: stepId(h, "prepare"),
@@ -604,7 +617,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
     inputs: [PG_USER_INPUT, PG_DATABASE_INPUT],
-    variants: sqlVariants(h, PG_PREPARE_SQL),
+    variants: topQueryDbVariants(h, PG_PREPARE_SQL),
     note: PREPARE_NOTE,
   });
 
@@ -616,7 +629,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     descriptionKey: h.logPath ? "dbmSources.pgCheckLogsDesc" : "dbmSources.pgCheckDesc",
     chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
     completeOn: "copy",
-    variants: sqlVariants(h, h.checkSql, true),
+    variants: topQueryDbVariants(h, h.checkSql),
   });
 
   const paramsStep = (h: PgHosting): RichCardStep => ({

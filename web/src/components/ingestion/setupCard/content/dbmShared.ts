@@ -1913,6 +1913,8 @@ log_lock_waits = on
 # 0 logs EVERYTHING -- every COMMIT, every ping -- which is a diagnosis
 # setting, not a monitoring one. -1 (the default) reports nothing.
 log_min_duration_statement = 100ms
+# The collector runs as another user; the default 0600 hides every log line from it.
+log_file_mode = 0644
 # Server top queries read pg_stat_statements, which must be PRELOADED — append
 # it if this line already lists other libraries. Takes effect only on RESTART
 # (not reloadable), same as the logging settings above.
@@ -2266,6 +2268,12 @@ export const PG_DBM_LOG_SETTINGS: readonly { name: string; value: string }[] = [
   { name: "log_min_duration_statement", value: "100ms" },
 ];
 
+/** Every log_line_prefix the card sets: the parameters step's, and the auto_explain step's with `qid=%Q`. */
+export const PG_DBM_LOG_LINE_PREFIXES: readonly string[] = [
+  PG_DBM_LOG_SETTINGS[0].value,
+  `${PG_DBM_LOG_SETTINGS[0].value}qid=%Q `,
+];
+
 /** The log settings as `-c` flags; the prefix is double-quoted because it ends in a space the shell would drop. */
 export function pgLogSettingsDockerFlags(): string {
   return PG_DBM_LOG_SETTINGS.map((s) =>
@@ -2278,7 +2286,7 @@ export const PG_DBM_LOG_DIRECTORY = "/var/log/postgresql";
 
 // logging_collector = on moves the log under the data directory, where no default path on the card would find it.
 export const PG_DBM_LOG_DIRECTORY_CONF = `# Keep the log where the collector's default path expects it. Debian/Ubuntu ship this
-# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 750 ${PG_DBM_LOG_DIRECTORY}
+# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 755 ${PG_DBM_LOG_DIRECTORY}
 log_directory = '${PG_DBM_LOG_DIRECTORY}'`;
 
 /** Everything a self-hosted postgresql.conf needs for the full Database Monitoring surface, in one block. */
@@ -2287,8 +2295,10 @@ export const PG_DBM_SELF_HOSTED_CONF = `${pgParamsConf({ preload: false })}\n${P
 /** Postgres log directory under PGDATA when `logging_collector` is on with the default `log_directory`; the docker tab's log path. */
 export const PG_DOCKER_LOG_GLOB = "/var/lib/docker/volumes/pgdata/_data/log/postgresql-*.log";
 
+const pgSqlLiteral = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
 const pgCheckRow = (label: string, test: string, fix: string) =>
-  `SELECT '${label}' AS check, CASE WHEN ${test} THEN 'OK' ELSE 'FAIL: ${fix}' END AS result`;
+  `SELECT ${pgSqlLiteral(label)} AS check, CASE WHEN ${test} THEN 'OK' ELSE ${pgSqlLiteral(`FAIL: ${fix}`)} END AS result`;
 
 /** A base-unit `pg_settings` read: SHOW would answer `4kB`, which no comparison survives. */
 const pgSetting = (name: string) => `(SELECT setting FROM pg_settings WHERE name = '${name}')`;
@@ -2296,9 +2306,9 @@ const pgSetting = (name: string) => `(SELECT setting FROM pg_settings WHERE name
 const pgCheckRows = (extra: string[] = []) =>
   [
     pgCheckRow(
-      "pg_stat_statements extension",
-      "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
-      "CREATE EXTENSION pg_stat_statements",
+      "pg_stat_statements extension in the postgres database",
+      "current_database() = 'postgres' AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
+      "connect to the postgres database and CREATE EXTENSION pg_stat_statements: server top queries read it there",
     ),
     pgCheckRow(
       "pg_stat_statements preloaded",
@@ -2328,8 +2338,13 @@ const pgCheckRows = (extra: string[] = []) =>
     ...extra,
   ].join("\nUNION ALL\n");
 
+/** The receiver reads server top queries from the `postgres` database whatever `databases:` lists, so the check runs there. */
+export const PG_TOP_QUERY_DATABASE = "postgres";
+
+const PG_CHECK_HEADER = `-- Run in the ${PG_TOP_QUERY_DATABASE} database: server top queries read pg_stat_statements there.\n`;
+
 /** Readiness self-check for the network signals; every row answers OK or names its fix. */
-export const PG_DBM_CHECK_SQL = `${pgCheckRows()};`;
+export const PG_DBM_CHECK_SQL = `${PG_CHECK_HEADER}${pgCheckRows()};`;
 
 /** The same check plus the logging contract the deadlock parser depends on, then the volume settings from PG_DBM_LOGGING_VERIFY_SQL. */
 export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string {
@@ -2340,13 +2355,18 @@ export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string 
           `${pgSetting("log_directory")} = '${opts.logDirectory}'`,
           `set log_directory = '${opts.logDirectory}' so the collector's log path is right`,
         ),
+        pgCheckRow(
+          "log_file_mode lets the collector read the log",
+          `right(${pgSetting("log_file_mode")}, 1) IN ('4', '5', '6', '7')`,
+          "set log_file_mode = 0644 and restart: the collector runs as another user",
+        ),
       ]
     : [];
-  return `${pgCheckRows([
+  return `${PG_CHECK_HEADER}${pgCheckRows([
     pgCheckRow(
       "log_line_prefix matches the parser",
-      `${pgSetting("log_line_prefix")} = '${PG_DBM_LOG_SETTINGS[0].value}'`,
-      "set the exact log_line_prefix from the parameters step and restart",
+      `${pgSetting("log_line_prefix")} IN (${PG_DBM_LOG_LINE_PREFIXES.map(pgSqlLiteral).join(", ")})`,
+      "set the exact log_line_prefix from the parameters (or auto_explain) step and restart",
     ),
     pgCheckRow(
       "logging_collector = on",
@@ -2367,9 +2387,9 @@ SHOW log_min_duration_statement; -- 100ms (what governs the Slowest-calls page)
 ${PG_DBM_LOGGING_VERIFY_SQL.slice(PG_DBM_LOGGING_VERIFY_SQL.indexOf("-- THE VOLUME CHECK"))}`;
 }
 
-/** The Docker tab's check: the container's own `log/` directory is right, so no log_directory row. */
+/** The Docker tab's check: the container's own `log/` directory is right and the collector reads it as root, so no file rows. */
 export const PG_DBM_CHECK_LOGGING_SQL = pgCheckLoggingSql();
-/** The self-hosted check adds the log_directory row, since the card's default log path depends on it. */
+/** The self-hosted check adds the log_directory and log_file_mode rows, since the card's default log path depends on them. */
 export const PG_DBM_CHECK_SELF_HOSTED_SQL = pgCheckLoggingSql({
   logDirectory: PG_DBM_LOG_DIRECTORY,
 });
@@ -2388,7 +2408,15 @@ const PG_METRICS_RECEIVER = `  postgresql:
       max_idle_time: 10m
       max_lifetime: 0
       max_idle: 2
-      max_open: 5`;
+      max_open: 5
+    # Off by default in the receiver; instance health reads them for cache hit and deadlocks.
+    metrics:
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
+      postgresql.deadlocks:
+        enabled: true`;
 
 const PG_METRICS_EXPORTER = `  otlphttp/openobserve:
     endpoint: {url}/api/{org}

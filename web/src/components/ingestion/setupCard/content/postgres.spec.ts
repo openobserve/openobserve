@@ -20,7 +20,9 @@ import { gt } from "@/types/i18n";
 import type { RichCardContent, RichCardStep, RichCardStepVariant } from "../types";
 import {
   MYSQL_DBM_CONFIG_YAML,
+  PG_DBM_AUTO_EXPLAIN_CONF,
   PG_DBM_CONFIG_YAML,
+  PG_DBM_LOG_LINE_PREFIXES,
   PG_DBM_LOG_SETTINGS,
   PG_DBM_LOGGING_CONF,
   BITNAMI_PRELOAD_VALUE,
@@ -35,6 +37,7 @@ import {
   pgParamsDockerFlags,
   pgParamsGcloudFlags,
   pgParamsRdsJson,
+  PG_TOP_QUERY_DATABASE,
   AZURE_PG_LOGS_PORTAL_URL,
   AZURE_PG_LOGS_TEMPLATE_URL,
   PG_AZURE_LOG_PARAMS,
@@ -213,12 +216,15 @@ describe("log-file steps never leak into hostings without a readable log", () =>
   it("pins the self-hosted log directory to the card's default path and checks it", () => {
     const conf = visible(card, "self-hosted").find((s) => s.id === "params")!.code!.raw;
     expect(conf).toContain("log_directory = '/var/log/postgresql'");
-    expect(conf).toContain("install -d -o postgres -g postgres -m 750 /var/log/postgresql");
+    expect(conf).toContain("install -d -o postgres -g postgres -m 755 /var/log/postgresql");
+    expect(conf).toContain("log_file_mode = 0644");
     expect(checkSql("self-hosted")).toContain("log_directory = /var/log/postgresql");
+    expect(checkSql("self-hosted")).toContain("log_file_mode lets the collector read the log");
     // The container's own log/ directory is right as it is.
     const docker = visible(card, "docker").find((s) => s.id === "params-docker")!.code!.raw;
     expect(docker).not.toContain("log_directory");
     expect(checkSql("docker")).not.toContain("log_directory");
+    expect(checkSql("docker")).not.toContain("log_file_mode");
   });
 
   it("gives a Windows collector a Windows log path and never the Linux field", () => {
@@ -564,6 +570,10 @@ describe("the role step", () => {
       expect(v.code.raw).toContain("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;");
       // The write-plan privilege is offered, commented, never granted silently.
       expect(v.code.raw).toContain("-- GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES");
+      // The optional grant belongs in the monitored database, after the extension in postgres.
+      expect(v.code.raw.indexOf("-- \\c {database}")).toBeGreaterThan(
+        v.code.raw.indexOf("CREATE EXTENSION"),
+      );
     }
     expect(String(prepare.note)).toContain("failed to explain statement: permission denied");
   });
@@ -572,7 +582,7 @@ describe("the role step", () => {
     const psql = visible(card, "self-hosted")
       .find((s) => s.id === "prepare")!
       .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
-    expect(psql.code.raw).toContain('psql -h {host} -p {port} -U postgres -d {database} -c "');
+    expect(psql.code.raw).toContain("psql -h {host} -p {port} -U postgres -d postgres <<'SQL'\n");
     expect(psql.inputs!.map((i) => i.id)).toEqual(["host", "port"]);
     expect(psql.inputs![0].helpKey).toBe("dbmSources.pgHostIdentityHelp");
   });
@@ -586,11 +596,13 @@ describe("the role step", () => {
     expect(hostHelp("docker", "dockerHost")).toBe("dbmSources.pgDockerHostHelp");
   });
 
-  it.each(TABS)("%s: every shell runs the role and check SQL in the monitored database", (tab) => {
+  // The receiver reads server top queries from the postgres database whatever `databases:` lists.
+  it.each(TABS)("%s: every shell runs the role and check SQL in the postgres database", (tab) => {
     for (const base of ["prepare", "check"]) {
       const step = visible(card, tab).find((s) => s.id === sid(tab, base))!;
       const shell = (step.variants as RichCardStepVariant[]).find((v) => v.id !== "sql-client")!;
-      expect(shell.code.raw.split("\n")[0]).toMatch(/(-d |dbname=)\{database\}/);
+      expect(shell.code.raw.split("\n")[0]).toMatch(/(-d |dbname=)postgres[ "]/);
+      expect(shell.code.raw.split("\n")[0]).not.toContain("{database}");
     }
   });
 
@@ -599,7 +611,7 @@ describe("the role step", () => {
       .find((s) => s.id === "prepare-rds")!
       .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
     expect(psql.code.raw).toContain(
-      'psql "host={rdsHost} port={port} dbname={database} user={adminUser} sslmode=require"',
+      'psql "host={rdsHost} port={port} dbname=postgres user={adminUser} sslmode=require"',
     );
     expect(psql.inputs!.map((i) => i.id)).toEqual(["rdsHost", "port", "adminUser"]);
   });
@@ -675,7 +687,7 @@ describe("the self-check runs in the same shell as the role step", () => {
     for (const id of ["prepare-kubernetes", "check-kubernetes"]) {
       const kubectl = variants(k8s.find((s) => s.id === id)!).find((v) => v.id === "kubectl")!;
       expect(kubectl.code.raw).toContain(
-        "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres -d {database}",
+        "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres -d postgres",
       );
       expect(kubectl.inputs!.map((i) => i.id)).toEqual(["pgNamespace", "pgPod"]);
     }
@@ -887,6 +899,66 @@ describe("every tab says what it collects and what it cannot", () => {
         expect(desc).toContain(part);
       expect(desc.includes("filelog/pg_deadlocks")).toBe(LOG_TABS.includes(tab));
       expect(desc.includes("not collected here")).toBe(!LOG_TABS.includes(tab));
+    }
+  });
+});
+
+describe("the fixes the Postgres regression run proved on the rig", () => {
+  /** Every single-quoted SQL literal in the check, with doubled quotes kept inside it. */
+  const literalsBalanced = (sql: string) =>
+    sql
+      .split("\n")
+      .filter((l) => l.startsWith("SELECT '"))
+      .every((l) => (l.match(/'/g) ?? []).length % 2 === 0);
+
+  it.each(TABS)("%s: escapes quotes inside check labels and fixes, so the check parses", (tab) => {
+    expect(literalsBalanced(checkSql(tab))).toBe(true);
+  });
+
+  it("doubles the quotes in the self-hosted log_directory fix text", () => {
+    expect(checkSql("self-hosted")).toContain(
+      "set log_directory = ''/var/log/postgresql'' so the collector''s log path is right",
+    );
+  });
+
+  it.each(TABS)("%s: checks the extension in the postgres database the receiver reads", (tab) => {
+    expect(PG_TOP_QUERY_DATABASE).toBe("postgres");
+    const sql = checkSql(tab);
+    expect(sql.split("\n")[0]).toContain("Run in the postgres database");
+    expect(sql).toContain(
+      "current_database() = 'postgres' AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements')",
+    );
+  });
+
+  it("keeps the monitored database in the receivers while the role step runs in postgres", () => {
+    const yaml = pgDbmSetupConfig({ hostId: "host", logPathId: "logpath", sslmode: "disable" });
+    expect(yaml).toContain("databases:\n      - {database}");
+  });
+
+  it.each(LOG_TABS)("%s: accepts the auto_explain step's log_line_prefix", (tab) => {
+    const autoExplainPrefix = PG_DBM_AUTO_EXPLAIN_CONF.match(/^log_line_prefix = '(.*)'$/m)![1];
+    expect(PG_DBM_LOG_LINE_PREFIXES).toContain(autoExplainPrefix);
+    expect(PG_DBM_LOG_LINE_PREFIXES).toContain(PG_DBM_LOG_SETTINGS[0].value);
+    for (const prefix of PG_DBM_LOG_LINE_PREFIXES) expect(checkSql(tab)).toContain(`'${prefix}'`);
+  });
+
+  it("runs the Docker tab's collector as root, the only uid that can read the 0700 log directory", () => {
+    const run = (tab: PgHostingId) =>
+      (
+        visible(card, tab)
+          .find((s) => s.id === sid(tab, "run"))!
+          .variants!.find((v) => v.id === "docker") as RichCardStepVariant
+      ).code.raw;
+    expect(run("docker").split("\n")[0]).toContain("--restart unless-stopped --user 0 ");
+    for (const tab of TABS.filter((t) => t !== "docker")) expect(run(tab)).not.toContain("--user");
+  });
+
+  it.each(TABS)("%s: enables the receiver's off-by-default health metrics", (tab) => {
+    const configure = visible(card, tab).find((s) => s.id === sid(tab, "configure"))!;
+    for (const v of variants(configure).filter((x) => x.code)) {
+      for (const m of ["postgresql.blks_hit", "postgresql.blks_read", "postgresql.deadlocks"]) {
+        expect(v.code.raw).toContain(`      ${m}:\n        enabled: true`);
+      }
     }
   });
 });
