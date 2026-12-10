@@ -64,6 +64,8 @@ use openobserve_api_search::{
     profiles as profiles_query, promql, rum as rum_query, search, traces,
 };
 use openobserve_core::auth::{AuthExtractor, org_from_path, routed_path};
+#[cfg(any(feature = "enterprise", test))]
+use openobserve_core::authz::unavailable::AUTHZ_HEADER;
 use tower_http::{
     cors::{AllowCredentials, AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
@@ -120,9 +122,6 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
-/// Set by `authz_unavailable_response`; it marks the one 503 that stands in for a route refusal.
-#[cfg(any(feature = "enterprise", test))]
-const AUTHZ_HEADER: &str = "x-o2-authz";
 #[cfg(feature = "enterprise")]
 const AUTHZ_UNAVAILABLE_AUDIT_MSG: &str = "authz_unavailable";
 /// A refused role on an AutoResolve route learns which permission it lacks and who grants it.

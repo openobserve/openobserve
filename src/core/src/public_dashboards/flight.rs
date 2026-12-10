@@ -68,8 +68,10 @@ pub struct Built {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Panic,
-    /// The authorization service or the membership read failed; serve nothing.
+    /// The membership read, a check or a wait failed; serve nothing.
     Unavailable,
+    /// The authorization service could not answer a permission check; serve nothing.
+    AuthzUnavailable,
     /// Paused, expired, revoked, departed publisher or range removed: the file is gone.
     NotServable,
 }
