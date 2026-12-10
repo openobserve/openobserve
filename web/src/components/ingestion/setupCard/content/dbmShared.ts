@@ -2419,3 +2419,186 @@ export function pgDbmSetupConfig(opts: PgDbmSetupOptions): string {
     .replaceAll("{host}", `{${opts.hostId}}`)
     .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
 }
+
+// ── MariaDB, hosting-aware card ───────────────────────────────────────────────
+
+// Verified on MariaDB 10.6 and 11.4: every flag is accepted, and a deadlock dump is written at the default log_warnings = 2.
+/** MySQL's performance_schema settings (MariaDB ships it OFF) plus the deadlock flag; MariaDB has no log_error_verbosity or log_timestamps. */
+export const MARIADB_DBM_PARAMS: readonly MysqlDbmParam[] = [
+  ...MYSQL_DBM_PARAMS.filter((p) => p.scope === "all").map((p) =>
+    p.name === "performance_schema"
+      ? { ...p, why: "MariaDB ships it OFF; activity and top queries read it" }
+      : p.name === "performance_schema_max_sql_text_length"
+        ? { ...p, why: "performance_schema keeps longer statement text" }
+        : p,
+  ),
+  {
+    name: "innodb_print_all_deadlocks",
+    value: "ON",
+    level: "required",
+    restart: false,
+    scope: "log",
+    why: "without it InnoDB keeps only the most recent deadlock",
+  },
+];
+
+/** The [mysqld] section for a MariaDB server with a config file: every setting, the consumers, and an error-log file to tail. */
+export function mariadbParamsCnf(): string {
+  return [
+    "[mysqld]",
+    ...MARIADB_DBM_PARAMS.flatMap((p) => [
+      `# ${mysqlParamTag(p)}: ${p.why}`,
+      `${p.name} = ${p.value}`,
+    ]),
+    "# Consumers are startup options here; on a managed server they need the scheduled event instead.",
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `performance-schema-consumer-${c.name.replaceAll("_", "-")} = ON`,
+    ),
+    "# A file the collector can tail; it is stamped in local time, which the collector reads in its own time zone.",
+    `log_error = ${MYSQL_DBM_LOG_FILE}`,
+  ].join("\n");
+}
+
+/** The same settings as `mariadbd` flags after the image name, for a server started with `docker run`. */
+export function mariadbParamsDockerFlags(): string {
+  return [
+    ...MARIADB_DBM_PARAMS.map((p) => `  --${p.name.replaceAll("_", "-")}=${p.value}`),
+    ...MYSQL_DBM_CONSUMERS.map(
+      (c) => `  --performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+    ),
+    `  --log-error=${MYSQL_DBM_LOG_FILE}`,
+  ].join(" \\\n");
+}
+
+const mariadbClusterFlags = () => [
+  ...MARIADB_DBM_PARAMS.filter((p) => p.scope === "all").map(
+    (p) => `--${p.name.replaceAll("_", "-")}=${p.value}`,
+  ),
+  ...MYSQL_DBM_CONSUMERS.map(
+    (c) => `--performance-schema-consumer-${c.name.replaceAll("_", "-")}=ON`,
+  ),
+];
+
+/** `args:` for the mariadb container of a StatefulSet running the official image. */
+export function mariadbParamsArgsYaml(): string {
+  return `# containers[].args on the mariadb container; the pod restarts to apply them.
+args:
+${mariadbClusterFlags()
+  .map((f) => `  - ${f}`)
+  .join("\n")}`;
+}
+
+/** values.yaml for the bitnami/mariadb chart (primary.extraFlags), then helm upgrade. */
+export function mariadbParamsBitnamiValues(): string {
+  return `# values.yaml for the bitnami/mariadb chart, then helm upgrade
+primary:
+  extraFlags: "${mariadbClusterFlags().join(" ")}"`;
+}
+
+/** The `--parameters` JSON for `aws rds modify-db-parameter-group` on RDS for MariaDB: the network settings plus event_scheduler. */
+export function mariadbParamsRdsJson(): string {
+  const items = [
+    ...MARIADB_DBM_PARAMS.filter((p) => p.scope === "all"),
+    MYSQL_MANAGED_PARAMS.find((p) => p.name === "event_scheduler")!,
+  ].map(
+    (p) =>
+      `  {"ParameterName": "${p.name}", "ParameterValue": "${p.value === "ON" && p.name !== "event_scheduler" ? "1" : p.value}", "ApplyMethod": "${p.restart ? "pending-reboot" : "immediate"}"}`,
+  );
+  return `[\n${items.join(",\n")}\n]`;
+}
+
+/** MariaDB readiness rows, OK or FAIL with the fix; log rows only where the collector tails the error log, the event row only where it is created. */
+export function mariadbCheckSql(opts: { log: boolean; event: boolean }): string {
+  const consumer = (name: string) =>
+    `(SELECT ENABLED FROM performance_schema.setup_consumers WHERE NAME = '${name}') = 'YES'`;
+  const rows = [
+    mysqlCheckRow(
+      "performance_schema is on",
+      "@@performance_schema = 1",
+      "FAIL: MariaDB ships it OFF; set performance_schema = ON and restart",
+    ),
+    ...MYSQL_DBM_CONSUMERS.map((c) =>
+      mysqlCheckRow(
+        `${c.name} consumer${c.level === "recommended" ? " (recommended)" : ""}`,
+        consumer(c.name),
+        c.level === "recommended"
+          ? "FAIL: recommended only; enable it for wait events on Activity"
+          : "FAIL: enable the consumer (performance_schema step)",
+      ),
+    ),
+    ...MARIADB_DBM_PARAMS.filter((p) => p.value === "4096").map((p) =>
+      mysqlCheckRow(
+        `${p.name} >= 4096 (recommended)`,
+        `@@${p.name} >= 4096`,
+        `FAIL: recommended only; set ${p.name} = 4096 and restart`,
+      ),
+    ),
+    mysqlCheckRow(
+      "{user} can read other sessions (PROCESS)",
+      mysqlGranted("USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS'"),
+      "FAIL: run the monitoring-user step",
+    ),
+    mysqlCheckRow(
+      "{user} reads performance_schema",
+      mysqlGranted(
+        "SCHEMA_PRIVILEGES WHERE TABLE_SCHEMA = 'performance_schema' AND PRIVILEGE_TYPE = 'SELECT'",
+      ),
+      "FAIL: run the monitoring-user step",
+    ),
+    ...(opts.event
+      ? [
+          mysqlCheckRow(
+            "consumer event is scheduled",
+            "@@event_scheduler = 'ON' AND EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'o2mon' AND EVENT_NAME = 'enable_consumers' AND STATUS = 'ENABLED')",
+            "FAIL: set event_scheduler = ON and run the monitoring-user step",
+          ),
+        ]
+      : []),
+    ...(opts.log
+      ? [
+          mysqlCheckRow(
+            "innodb_print_all_deadlocks is on",
+            "@@innodb_print_all_deadlocks = 1",
+            "FAIL: set innodb_print_all_deadlocks = ON",
+          ),
+          mysqlCheckRow(
+            "error log is a file",
+            "@@log_error <> ''",
+            "FAIL: set log_error to a file the collector can read",
+          ),
+        ]
+      : []),
+  ];
+  return `${rows.join("\nUNION ALL\n")};`;
+}
+
+/** One config.yaml for a MariaDB hosting tab: metrics plus every MariaDB Database Monitoring recipe the host can serve. */
+export function mariadbDbmSetupConfig(opts: MysqlDbmSetupOptions): string {
+  const tlsBlock =
+    opts.tls === "require"
+      ? "    tls:\n      insecure: false\n      insecure_skip_verify: true"
+      : "    tls:\n      insecure: true";
+  const dsnTls = opts.tls === "require" ? "?tls=skip-verify" : "";
+  return dbmConfig("mariadb", {
+    logFile: opts.logPathId !== undefined,
+    metrics: {
+      receiver: MYSQL_METRICS_RECEIVERS,
+      name: "mysql, sqlquery/mysql_limits",
+      exporter: PG_METRICS_EXPORTER,
+      exporterName: "otlphttp/openobserve",
+    },
+  })
+    .replaceAll('/{database}"', `/${dsnTls}"`)
+    .replaceAll("\n    database: {database}", "")
+    .replaceAll('    endpoint: "{host}:{port}"', `    endpoint: "{host}:{port}"\n${tlsBlock}`)
+    .replace(
+      "  batch:\n",
+      "  # mysqlreceiver cannot tell MariaDB from MySQL, so the metrics carry the engine for the Databases pages.\n  resource/mariadb_engine:\n    attributes:\n      - key: db.system.name\n        value: mariadb\n        action: upsert\n  batch:\n",
+    )
+    .replace(
+      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, batch]",
+      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, resource/mariadb_engine, batch]",
+    )
+    .replaceAll("{host}", `{${opts.hostId}}`)
+    .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
+}

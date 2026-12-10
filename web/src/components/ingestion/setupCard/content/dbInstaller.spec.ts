@@ -371,7 +371,7 @@ describe("the six database cards (defaults)", () => {
       const auto = steps.filter((s) => s.mode === "auto").map((s) => s.id);
       const manual = steps.filter((s) => s.mode === "manual").map((s) => s.id);
       expect(auto).toEqual(["quick-install"]);
-      // Hosting-aware cards write one merged config and add a service step; MariaDB still adds a second DBM file.
+      // Hosting-aware cards write one merged config and add a service step; a flat DBM card adds a second DBM file.
       const tail = card.hostings
         ? ["run-service"]
         : EXPECTED[db].dbm
@@ -381,13 +381,15 @@ describe("the six database cards (defaults)", () => {
       // Prerequisites and verification show in both modes.
       const shared = steps.filter((s) => !s.mode).map((s) => s.id);
       expect(shared).toContain("verify");
-      if (db !== "redis") expect(shared[0]).toBe("prepare");
+      // MariaDB turns performance_schema on first: it ships OFF and needs a restart.
+      if (db !== "redis") expect(shared[0]).toBe(db === "mariadb" ? "params" : "prepare");
       if (EXPECTED[db].dbm) {
         expect(shared).toContain("verify-dbm");
-        // Hosting-aware cards fold the grant into their prepare step; MariaDB keeps a separate grant step.
+        // Hosting-aware cards fold the grant into their prepare step; a flat DBM card keeps a separate grant step.
         const prepare = JSON.stringify(steps.find((s) => s.id === "prepare"));
         if (db === "postgres") expect(prepare).toContain("GRANT pg_monitor TO {user}");
-        else if (db === "mysql") expect(prepare).toContain("GRANT SELECT ON performance_schema.*");
+        else if (db === "mysql" || db === "mariadb")
+          expect(prepare).toContain("GRANT SELECT ON performance_schema.*");
         else if (db === "sqlserver") expect(prepare).toContain("GRANT VIEW SERVER STATE");
         else expect(shared).toContain("dbm-grant");
       }
