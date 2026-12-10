@@ -63,6 +63,7 @@
                       type="number"
                       :min="1"
                       :aria-label="t('common.duration')"
+                      @update:model-value="updateCustomValue"
                     />
                   </div>
                   <div class="flex flex-col">
@@ -238,15 +239,29 @@ const updateCustomPeriod = (newPeriod: SelectModelValue | string) => {
   emit("update:modelValue", `${picker.data.selectedDate.relative.value}${newPeriod}`);
 };
 
+const updateCustomValue = (value: string | number) => {
+  const count = Number(value);
+  if (value === "" || !Number.isInteger(count) || count < 1) return;
+  emit("update:modelValue", `${count}${picker.data.selectedDate.relative.period}`);
+};
+
+// A typed 0 or decimal is never saved, so the button keeps showing the saved count instead.
+const shownCount = () => {
+  const typed = picker.data.selectedDate.relative.value;
+  if (Number.isInteger(typed) && typed >= 1) return typed;
+  const saved = Number(props.modelValue?.match(/\d+/)?.[0]);
+  return Number.isInteger(saved) && saved >= 1 ? saved : typed;
+};
+
 // Display the current selected offset
 const getDisplayValue = () => {
-  const count = picker.data.selectedDate.relative.value;
+  const count = shownCount();
   const key = agoKeys[picker.data.selectedDate.relative.period as PeriodKey] ?? agoKeys.m;
   return t(key, { count }, count);
 };
 
 const getTrimmedDisplayValue = () => {
-  const count = picker.data.selectedDate.relative.value;
+  const count = shownCount();
   const key = pastKeys[picker.data.selectedDate.relative.period as PeriodKey] ?? pastKeys.m;
   return t(key, { count }, count);
 };

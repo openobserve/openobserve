@@ -413,6 +413,79 @@ pub async fn apply_run_stamp_with<C: ConnectionTrait>(
     }
 }
 
+/// Wins or loses a realtime alert's firing in one conditional update, emitting its event on a
+/// win. [weak: the row may be claimed without its event; other nodes still lose at the DB]
+pub async fn claim_realtime(claim: &Trigger, now: i64) -> Result<bool> {
+    let conn = crate::db::get_orm_client_rw().await;
+    // The liveness test is the ingester's: unsilenced, or silenced until a time already passed.
+    let sql = "UPDATE scheduled_jobs SET status = ?, retries = 0, is_silenced = ?, \
+               next_run_at = ?, data = ? WHERE org = ? AND module = ? AND module_key = ? \
+               AND is_realtime = ? AND (is_silenced = ? OR next_run_at <= ?)";
+    let values = [
+        (TriggerStatus::Waiting as i32).into(),
+        true.into(),
+        claim.next_run_at.into(),
+        claim.data.clone().into(),
+        claim.org.clone().into(),
+        (TriggerModule::Alert as i32).into(),
+        claim.module_key.clone().into(),
+        true.into(),
+        false.into(),
+        now.into(),
+    ];
+    if !claim_statement(conn, sql, values).await? {
+        return Ok(false);
+    }
+    if let Err(e) = emit_realtime_trigger_event(claim).await {
+        log::error!(
+            "[SCHEDULER] claimed realtime alert {}/{} but its event failed: {e}",
+            claim.org,
+            claim.module_key
+        );
+    }
+    Ok(true)
+}
+
+/// Ends `claim` only while the row still holds it, emitting the live row on a release.
+/// [weak: the row may be released without its event; caches then stay silenced until window end]
+pub async fn release_realtime(claim: &Trigger, now: i64) -> Result<bool> {
+    let conn = crate::db::get_orm_client_rw().await;
+    // `next_run_at` is the claim's identity, so a later claim on the row is never released.
+    let sql = "UPDATE scheduled_jobs SET next_run_at = ? WHERE org = ? AND module = ? \
+               AND module_key = ? AND is_realtime = ? AND is_silenced = ? AND next_run_at = ?";
+    let values = [
+        now.into(),
+        claim.org.clone().into(),
+        (TriggerModule::Alert as i32).into(),
+        claim.module_key.clone().into(),
+        true.into(),
+        true.into(),
+        claim.next_run_at.into(),
+    ];
+    let released = claim_statement(conn, sql, values).await?;
+    let emit = |due: Trigger| async move { emit_realtime_trigger_event(&due).await };
+    Ok(finish_release(claim, now, u64::from(released), emit).await)
+}
+
+/// Whether an alert's job row exists, read from the primary; an error is never a missing row.
+pub async fn alert_job_exists(org: &str, module_key: &str) -> Result<bool> {
+    let conn = crate::db::get_orm_client_rw().await;
+    let backend = conn.get_database_backend();
+    let sql = numbered(
+        backend,
+        "SELECT 1 AS found FROM scheduled_jobs WHERE org = ? AND module = ? AND module_key = ?",
+    )?;
+    let values = [
+        org.into(),
+        (TriggerModule::Alert as i32).into(),
+        module_key.into(),
+    ];
+    let row = conn
+        .query_one(Statement::from_sql_and_values(backend, sql, values))
+        .await?;
+    Ok(row.is_some())
+}
+
 /// Scheduler pulls only those triggers that match the conditions-
 /// - trigger.next_run_at <= now
 /// - !(trigger.is_realtime && !trigger.is_silenced)

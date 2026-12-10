@@ -63,7 +63,7 @@ describe("checkBundleBudget", () => {
     expect(result).toMatchObject({ forbidden: [], gzipBytes: 100, overBudget: false });
   });
 
-  it.each(["monaco-editor", "highlight.js", "gridstack", "echarts"])(
+  it.each(["monaco-editor", "highlight.js", "gridstack", "echarts", "o2cs-o2-rum"])(
     "flags a preloaded %s chunk",
     (name) => {
       const page = html(script("./assets/index.a.js"), preload(`./assets/${name}.x.js`));

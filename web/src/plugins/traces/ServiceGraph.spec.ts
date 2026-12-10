@@ -318,7 +318,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       } as any);
       wrapper = createWrapper();
       await nextTick();
-      const count = () => wrapper.find('[data-test="service-graph-entity-count"]').text();
+      const count = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
 
       expect(count()).not.toMatch(/\d/);
 
@@ -403,7 +403,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(searchInputInsideContainer.exists()).toBe(false);
     });
 
-    it("explains the dashed ring on inferred dependency nodes in the legend", async () => {
+    it("explains the dashed ring in a legend inside the graph canvas", async () => {
       wrapper = createWrapper();
       await flushPromises();
 
@@ -411,6 +411,94 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(row.exists()).toBe(true);
       expect(row.text()).toBe("Dashed ring: inferred dependency");
       expect(row.find("span").classes()).toContain("border-dashed");
+      const container = wrapper.find('[data-test="service-graph-container"]');
+      expect(container.find('[data-test="service-graph-legend"]').exists()).toBe(true);
+    });
+
+    it("keeps the node size legend out of the toolbar, so Graph/Tree never resizes it", async () => {
+      mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+      wrapper = createWrapper();
+      await flushPromises();
+
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]');
+      expect(toolbar.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
+      expect(toolbar.find('[data-test="sg-legend-inferred-dependency"]').exists()).toBe(false);
+      const legend = wrapper.find('[data-test="service-graph-legend"]');
+      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(true);
+
+      const graphToolbar = toolbar.html();
+      mockSearchObj.meta.serviceGraphVisualizationType = "tree";
+      await flushPromises();
+      expect(legend.find('[data-test="sg-node-size-info"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').html()).toBe(graphToolbar);
+    });
+
+    it("has one entities control labelled with the total, and no read-only count", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="service-graph-entity-count"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-density-btn"]').text()).toContain(
+        `${wrapper.vm.kindCounts.total} entities`,
+      );
+    });
+  });
+
+  describe("Health filter", () => {
+    const healthGraph = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0 },
+        { id: "db", label: "db", requests: 100, errors: 50, service_type: "database" },
+        { id: "web", label: "web", requests: 100, errors: 7 },
+        { id: "lonely", label: "lonely", requests: 100, errors: 20 },
+        {
+          id: "__group_external",
+          label: "External (5)",
+          requests: 5,
+          errors: 5,
+          is_group: true,
+        },
+      ],
+      edges: [
+        { from: "api", to: "db" },
+        { from: "web", to: "api" },
+      ],
+    };
+
+    it("renders one chip per tier with live counts and no All chip", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      await flushPromises();
+
+      const chip = (key: string) => wrapper.find(`[data-test="service-graph-health-${key}"]`);
+      expect(chip("all").exists()).toBe(false);
+      expect(chip("healthy").text()).toContain("1");
+      expect(chip("degraded").text()).toContain("0");
+      expect(chip("warning").text()).toContain("1");
+      expect(chip("critical").text()).toContain("2");
+    });
+
+    it("filters the graph to the selected tiers; none selected shows every node", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.graphData = healthGraph;
+      wrapper.vm.applyFilters();
+
+      wrapper.vm.onHealthFiltersUpdate(["critical"]);
+      const ids = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id).sort();
+      expect(ids()).toEqual(["api", "db", "lonely"]);
+
+      wrapper.vm.searchFilter = "web";
+      wrapper.vm.onHealthFiltersUpdate(["critical", "warning"]);
+      expect(ids()).toEqual(["api", "web"]);
+
+      wrapper.vm.searchFilter = "";
+      await flushPromises();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await wrapper.find('[data-test="service-graph-health-warning"]').trigger("click");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(ids()).toEqual(["__group_external", "api", "db", "lonely", "web"]);
     });
   });
 
@@ -2072,10 +2160,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         agent: 0,
         tool: 0,
         model: 0,
+        total: 3,
       });
     });
 
-    it("sums every kind into totalEntities for the header inventory chip", async () => {
+    it("sums every kind into the entity total for the Show types control", async () => {
       const wrapper = createWrapper();
       await flushPromises();
       wrapper.vm.graphData = {
@@ -2084,7 +2173,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           { id: "b", label: "b", requests: 1, errors: 0, service_type: "database" },
           { id: "c", label: "c", requests: 1, errors: 0, service_type: "external" },
           { id: "d", label: "d", requests: 1, errors: 0, service_type: "queue" },
-          // group nodes are excluded (kindCounts skips them), so total = 4
+          { id: "e", label: "e", requests: 1, errors: 0, service_type: "agent" },
+          { id: "f", label: "f", requests: 1, errors: 0, service_type: "tool" },
+          { id: "g", label: "g", requests: 1, errors: 0, service_type: "model" },
+          // group nodes stand for many members, so they are not counted
           {
             id: "__group_external",
             label: "External (5)",
@@ -2098,7 +2190,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         edges: [],
       };
       await flushPromises();
-      expect(wrapper.vm.totalEntities).toBe(4);
+      expect(wrapper.vm.kindCounts.total).toBe(7);
+      const rowSum = wrapper.vm.kindRows.reduce((sum: number, r: any) => sum + r.count, 0);
+      expect(rowSum).toBe(7);
+      expect(wrapper.vm.entityCountLabel).toBe("7 entities");
     });
 
     it("exposes kindRows with counts; only dependency kinds are toggleable", async () => {
@@ -2717,6 +2812,172 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       await flushPromises();
       expect(wrapper.vm.showSidePanel).toBe(true);
       expect(wrapper.vm.selectedNode.service_type).toBe("database");
+    });
+  });
+
+  describe("chart event cost", () => {
+    const frame = () => new Promise((r) => setTimeout(r, 40));
+
+    // A stand-in ECharts instance: graph nodes keep [x, y] layouts, tree nodes {x, y}.
+    const makeChart = (layouts: Array<[number, number] | { x: number; y: number }>) => {
+      const handlers: Record<string, Array<(p?: any) => void>> = {};
+      const zrHandlers: Record<string, (e: any) => void> = {};
+      const identity = (x: number, y: number) => [x, y];
+      const dom = document.createElement("div");
+      const seriesGroup: any = {
+        type: "group",
+        transformCoordToLocal: identity,
+        children: () => [],
+      };
+      const nodeEl = { type: "group", parent: seriesGroup };
+      const getItemLayout = vi.fn((i: number) => layouts[i]);
+      const data = {
+        count: () => layouts.length,
+        getItemLayout,
+        getName: (i: number) => ["service-a", "service-b"][i],
+        get: () => 1000,
+        getItemGraphicEl: () => nodeEl,
+      };
+      const chart = {
+        getZr: () => ({
+          on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
+          off: vi.fn(),
+          storage: { getRoots: () => [] },
+        }),
+        getDom: () => dom,
+        getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
+        on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
+        off: (name: string, fn: () => void) =>
+          (handlers[name] = (handlers[name] || []).filter((h) => h !== fn)),
+        dispatchAction: vi.fn(),
+        setOption: vi.fn(),
+      };
+      const fire = (name: string, payload?: any) =>
+        (handlers[name] || []).forEach((fn) => fn(payload));
+      const move = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
+      return { chart, dom, fire, move, getItemLayout };
+    };
+
+    // A prop, not the shared store, so instances other tests left mounted do not re-render.
+    const mountWith = async (chart: any, props = {}) => {
+      wrapper = createWrapper({}, props, {
+        ChartRenderer: defineComponent({
+          setup(_, { expose }) {
+            expose({ chart });
+            return () => h("div");
+          },
+        }),
+      });
+      await flushPromises();
+      wrapper.vm.chartKey++;
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, 400));
+    };
+
+    it("clears the pan-blocking cursor when it is armed, not on every render", async () => {
+      const fake = makeChart([]);
+      await mountWith(fake.chart);
+      const cursorCalls = () =>
+        fake.chart.dispatchAction.mock.calls.filter(([a]) => a.type === "takeGlobalCursor");
+      const before = cursorCalls().length;
+
+      fake.fire("finished");
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: false });
+      expect(cursorCalls()).toHaveLength(before);
+
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: true });
+      expect(cursorCalls()).toHaveLength(before + 1);
+      expect(cursorCalls().at(-1)![0]).toEqual({
+        type: "takeGlobalCursor",
+        key: "dataZoomSelect",
+        dataZoomSelectActive: false,
+      });
+    });
+
+    it("applies one edge restyle per dispatch and skips the node already shown", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      fake.chart.setOption.mockClear();
+
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+      const [option, flags] = fake.chart.setOption.mock.calls[0];
+      expect(flags).toEqual({ notMerge: false, lazyUpdate: false });
+      expect(option.series[0].links).toEqual([
+        {
+          source: "service-a",
+          target: "service-b",
+          tooltip: { show: false },
+          lineStyle: { width: 4, type: "dashed", opacity: 1 },
+        },
+      ]);
+
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+    });
+
+    it("hides a graph edge tooltip on mouse move without hit-testing the nodes", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.fire("mouseover", {
+        dataType: "edge",
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      });
+      expect(tooltip.style.display).toBe("block");
+
+      fake.move(50, 0);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(tooltip.style.display).toBe("none");
+      expect(fake.getItemLayout).not.toHaveBeenCalled();
+    });
+
+    it("keeps the tree tooltip content while the pointer stays on one node", async () => {
+      const fake = makeChart([
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+      ]);
+      await mountWith(fake.chart);
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.move(0, 0);
+      const content = tooltip.firstChild;
+      expect(tooltip.innerHTML).toContain("service-a");
+      await frame();
+      fake.move(5, 5);
+      await frame();
+
+      expect(tooltip.style.display).toBe("block");
+      expect(tooltip.firstChild).toBe(content);
+    });
+
+    it("does not refetch when the picker re-stamps the same relative window", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const loadedKey = wrapper.vm.chartKey;
+
+      mockSearchObj.data.datetime.startTime = Date.now() - 3500000;
+      mockSearchObj.data.datetime.endTime = Date.now();
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey);
+
+      mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey + 1);
     });
   });
 });

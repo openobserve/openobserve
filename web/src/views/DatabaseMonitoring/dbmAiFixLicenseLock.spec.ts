@@ -31,8 +31,8 @@ describe("DBM Suggest fix without the ai_assistant license", () => {
     const at = source.indexOf("const rowActions = computed");
     const block = source.slice(at, source.indexOf("]);", at));
     expect(block).toMatch(/\.\.\.\(aiLock\.locked\.value\s*\?/);
-    expect(block).toContain('label: t("dbm.ai.rowSuggestFix")');
-    expect(block).toContain("lockedReason: aiLock.lockedReason.value");
+    expect(block).toContain('t("dbm.ai.rowSuggestFix")');
+    expect(block).toContain("disabled: () => aiLock.lockedReason.value");
   });
 
   it.each([

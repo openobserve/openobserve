@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
+import { firedMatcher } from "@/plugins/correlation/alertSignal";
 
 /**
  * Test the core optimization: PromQL chunk processor with series limiting
@@ -354,8 +355,12 @@ describe("the series cap vs. partitions that arrive oldest-first", () => {
     })),
   });
 
-  const stream = (maxSeries: number, perPartition: (p: number) => Array<[string, number]>) => {
-    const processor = createPromQLChunkProcessor({ maxSeries, enableLogging: false });
+  const stream = (
+    maxSeries: number,
+    perPartition: (p: number) => Array<[string, number]>,
+    prefer?: (metric: Record<string, string>) => boolean,
+  ) => {
+    const processor = createPromQLChunkProcessor({ maxSeries, enableLogging: false, prefer });
     let result: any = null;
     for (let p = 0; p < 6; p++) {
       result = processor.processChunk(result, matrix(perPartition(p), 1640000000 + p * 3600));
@@ -379,18 +384,25 @@ describe("the series cap vs. partitions that arrive oldest-first", () => {
     expect(kept).toContain("real_host");
   });
 
-  it("keeps the series carrying the most data when the cap forces a choice", () => {
-    const result = stream(1, (p) =>
-      p === 0
-        ? [["sparse", 2]]
-        : [
-            ["sparse", 0],
-            ["dense", 60],
-          ],
+  it.each([
+    { kept: "dense", fired: undefined },
+    // An alert's fired series stays on its chart, whatever its point count.
+    { kept: "sparse", fired: [{ __name__: "other", instance: "sparse" }] },
+  ])("keeps $kept when the cap forces a choice", ({ kept, fired }) => {
+    const result = stream(
+      1,
+      (p) =>
+        p === 0
+          ? [["sparse", 2]]
+          : [
+              ["sparse", 0],
+              ["dense", 60],
+            ],
+      fired ? firedMatcher(fired) : undefined,
     );
 
     expect(result.result.length).toBe(1);
-    expect(result.result[0].metric.instance).toBe("dense");
+    expect(result.result[0].metric.instance).toBe(kept);
   });
 
   it("keeps every point of the series it decides to keep", () => {

@@ -26,8 +26,11 @@ test.describe('OSelect search resets the list scroll (ENT#2997)', { tag: ['@gene
     expect(geometry.max, 'the filtered list is still scrollable').toBeGreaterThan(0);
     await expect.poll(() => picker.timezoneListScrollTop(), { timeout: 5000 }).toBe(0);
 
-    const firstValue = await options.first().getAttribute('data-test-value');
-    expect(firstValue).toMatch(/^America\//);
+    const browserZone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // The "Browser Time (<zone>)" entry leads the list, and matches the term when the browser zone is in America.
+    const firstValue = () => options.first().getAttribute('data-test-value');
+    if (browserZone.startsWith('America/')) await expect.poll(firstValue, { timeout: 10000 }).toBe(`Browser Time (${browserZone})`);
+    else await expect.poll(firstValue, { timeout: 10000 }).toMatch(/^America\//);
     await expect(options.first()).toBeInViewport();
     await page.keyboard.press('Escape');
   });

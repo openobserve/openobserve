@@ -867,6 +867,7 @@ impl TurnMeter {
         }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
+            "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
             "complete" => {
                 let usage = frame
                     .entry("usage")
@@ -874,6 +875,7 @@ impl TurnMeter {
                 if let Some(usage) = usage.as_object_mut() {
                     usage.insert("credits".into(), self.charge.credits.into());
                 }
+                openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
             _ => return line,
         }
@@ -5468,11 +5470,15 @@ mod tests {
     async fn complete_says_what_the_turn_cost() {
         let mut meter = test_meter(1);
         let out = meter
-            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
+            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"usage\",\"usage\":{\"input_tokens\":3,\"llm_calls\":1}}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
             .await;
         let frames = frames_of(&out);
-        assert_eq!(frames[1]["usage"]["credits"], 1);
-        assert_eq!(frames[1]["usage"]["total_tokens"], 5);
+        assert_eq!(
+            frames[1]["usage"],
+            serde_json::json!({}),
+            "no token counts reach the browser"
+        );
+        assert_eq!(frames[2]["usage"], serde_json::json!({"credits": 1}));
         assert_eq!(
             out[0],
             Bytes::from("data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n"),

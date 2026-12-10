@@ -6,6 +6,10 @@ import type { InputProps } from "./OInput.types";
 export interface FormInputProps extends Omit<InputProps, "modelValue" | "error" | "errorMessage"> {
   /** Field name — must match a key in the parent OForm's defaultValues */
   name: string;
+  /** Field-level validators, for a field checked on its own schedule in a form that validates on submit. */
+  validators?: Record<string, unknown>;
+  /** Field event listeners, e.g. re-validating on blur. */
+  listeners?: Record<string, unknown>;
 }
 
 /**
