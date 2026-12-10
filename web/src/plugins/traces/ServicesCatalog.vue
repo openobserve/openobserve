@@ -801,6 +801,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { classifyEntity } from "@/utils/traces/serviceClassification";
 import {
   SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
   weightedAvgDuration,
   weightedCount,
   weightedPercentile,
@@ -1960,21 +1961,24 @@ async function fetchSchemaFlags(org: string, stream: string): Promise<StreamSche
   }
 }
 
+function catalogWeight(flags: StreamSchemaFlags): string | undefined {
+  return flags.hasSamplingWeight ? samplingWeight() : undefined;
+}
+
 // Conditional aggregation, not WHERE, so services with no request spans still get a row.
-// `weighted` streams carry sampling adjusted counts, so each span stands for that many requests.
-function redAggregates(pred: string, weighted: boolean): string {
-  const requests = weightedCount(pred, weighted);
-  const errors = weightedCount(`${pred} AND span_status = 'ERROR'`, weighted);
+function redAggregates(pred: string, weight?: string): string {
+  const requests = weightedCount(pred, weight);
+  const errors = weightedCount(`${pred} AND span_status = 'ERROR'`, weight);
   const duration = `CASE WHEN ${pred} THEN duration END`;
   return [
     `${requests} AS total_requests`,
     `${errors} AS error_count`,
     `CASE WHEN ${requests} = 0 THEN 0 ELSE CAST(${errors} AS DOUBLE) / CAST(${requests} AS DOUBLE) * 100 END AS error_rate`,
-    `${weightedAvgDuration(pred, weighted)} AS avg_duration_ns`,
+    `${weightedAvgDuration(pred, weight)} AS avg_duration_ns`,
     `MAX(${duration}) AS max_duration_ns`,
-    `${weightedPercentile(pred, 0.5, weighted)} AS p50_latency_ns`,
-    `${weightedPercentile(pred, 0.95, weighted)} AS p95_latency_ns`,
-    `${weightedPercentile(pred, 0.99, weighted)} AS p99_latency_ns`,
+    `${weightedPercentile(duration, 0.5, weight)} AS p50_latency_ns`,
+    `${weightedPercentile(duration, 0.95, weight)} AS p95_latency_ns`,
+    `${weightedPercentile(duration, 0.99, weight)} AS p99_latency_ns`,
   ]
     .map((item) => `  ${item}`)
     .join(",\n");
@@ -1988,7 +1992,7 @@ function catalogSql(streamName: string, flags: StreamSchemaFlags): string {
     return `SELECT
   MIN(service_name) AS service_name,
   array_agg(DISTINCT service_name) AS service_names,
-${redAggregates(requestPred, flags.hasSamplingWeight)}
+${redAggregates(requestPred, catalogWeight(flags))}
 FROM "${streamName}"
 GROUP BY
   ${key}
@@ -2014,7 +2018,7 @@ ORDER BY total_requests DESC`;
   ${systemExpr ?? "NULL"} AS _infer_service_system,
   ${typeExpr ?? "NULL"} AS _infer_service_type,
   MAX(CASE WHEN service_name IS NOT NULL AND (infer_service_name IS NULL OR infer_service_name = '') THEN 1 ELSE 0 END) AS _is_real_service,
-${redAggregates(inferPred, flags.hasSamplingWeight)}
+${redAggregates(inferPred, catalogWeight(flags))}
 FROM "${streamName}"
 GROUP BY
 ${groupBy.map((expr) => `  ${expr}`).join(",\n")}
@@ -2183,7 +2187,7 @@ async function loadVersionTraffic(
     entrypointPredicate(flags.hasParentColumn),
     flags.hasInferColumns,
     flags.hasImageColumn,
-    flags.hasSamplingWeight,
+    catalogWeight(flags),
   );
   try {
     // A partial read can drop the error-bearing rows, so the stream rejects it like a failed one.

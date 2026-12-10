@@ -1094,6 +1094,13 @@ import { requestLogsReapply } from "@/utils/queryHistory/logs";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
 import { getIntlLocale } from "@/locales";
+import {
+  SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
+  weightedCount,
+  weightedPercentile,
+  weightedTotal,
+} from "@/utils/traces/samplingWeight";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
 import { gt, useI18nTyped, raw, type I18nText, type I18nKey } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -2998,6 +3005,21 @@ export default defineComponent({
       },
     ]);
 
+    const sampledStream = computed(() => streamFieldSet.value.has(SAMPLING_WEIGHT_COLUMN));
+    // Weighted like the catalog row this panel opens from, so the two show the same counts.
+    const spanMetrics = (alias = "") => {
+      const weight = sampledStream.value ? samplingWeight(alias) : undefined;
+      const percentile = (p: number) => weightedPercentile(`${alias}duration`, p, weight);
+      return [
+        `${weightedTotal(weight)} as request_count`,
+        `${weightedCount(`${alias}span_status = 'ERROR'`, weight)} as error_count`,
+        `${percentile(0.5)} as p50_latency`,
+        `${percentile(0.75)} as p75_latency`,
+        `${percentile(0.95)} as p95_latency`,
+        `${percentile(0.99)} as p99_latency`,
+      ].join(", ");
+    };
+
     // Fetch aggregated operations (grouped by operation_name with percentiles).
     // For inferred services we also GROUP BY service_name so the caller is visible.
     const fetchAggregatedOperations = async () => {
@@ -3018,7 +3040,7 @@ export default defineComponent({
         const isGenAiChild = st === "tool" || st === "model";
         const isInf = isInferred.value;
 
-        const metrics = `count(*) as request_count, count(*) FILTER (WHERE ${isGenAiChild ? "c." : ""}span_status = 'ERROR') as error_count, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.50) as p50_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.75) as p75_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.95) as p95_latency, approx_percentile_cont(${isGenAiChild ? "c." : ""}duration, 0.99) as p99_latency`;
+        const metrics = spanMetrics(isGenAiChild ? "c." : "");
 
         let sql: string;
         if (isGenAiChild) {
@@ -3076,6 +3098,8 @@ export default defineComponent({
         // wrong column and returns "No operations found".
         serviceNameField.value,
         panelWhereKey.value,
+        // The schema read settles after the first fetch and may add the sampling weight.
+        sampledStream.value,
       ],
       () => {
         if (!props.visible || !props.selectedNode || props.streamFilter === "all") return;
@@ -3114,7 +3138,7 @@ export default defineComponent({
           ? `(${buildNullCheck(config.fields)})`
           : `${groupField} IS NOT NULL`;
 
-        const sql = `SELECT ${groupField} as ${alias}, count(*) as request_count, count(*) FILTER (WHERE span_status = 'ERROR') as error_count, approx_percentile_cont(duration, 0.50) as p50_latency, approx_percentile_cont(duration, 0.75) as p75_latency, approx_percentile_cont(duration, 0.95) as p95_latency, approx_percentile_cont(duration, 0.99) as p99_latency FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
+        const sql = `SELECT ${groupField} as ${alias}, ${spanMetrics()} FROM "${streamName}" WHERE ${serviceFilter()} AND ${nullClause} GROUP BY ${alias} ORDER BY request_count DESC`;
 
         const hits = await streamTraceRows<any>({
           org: store.state.selectedOrganization.identifier,

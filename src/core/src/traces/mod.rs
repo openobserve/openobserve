@@ -428,7 +428,7 @@ fn save_derived_fields_for_uds(
         .iter()
         .chain(inferred::ALL_INFER_FIELDS.iter())
         .chain(SERVICE_IDENTITY_FIELDS.iter())
-        .chain(std::iter::once(&sampling::O2_SAMPLING_ADJUSTED_COUNT))
+        .chain(&[sampling::O2_SAMPLING_ADJUSTED_COUNT])
         .filter(|f| !fields.contains(**f))
         .filter_map(|f| record_val.get(*f).map(|v| (*f, v.clone())))
         .collect()

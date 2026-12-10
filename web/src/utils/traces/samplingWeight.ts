@@ -13,38 +13,34 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Sampling-aware RED aggregates. Ingest writes the adjusted count (1 / sampling
-// probability, from the span's `ot=th` tracestate) only when it is above 1, so a
-// missing value means the span stands for itself.
-
-/** Column the traces ingest writes for sampled spans (src/core/src/traces/sampling.rs). */
 export const SAMPLING_WEIGHT_COLUMN = "o2_sampling_adjusted_count";
 
-/** Weight of one span: its adjusted count, or 1 when ingest wrote none. */
-export const SAMPLING_WEIGHT = `COALESCE(${SAMPLING_WEIGHT_COLUMN}, 1)`;
-
-/**
- * Requests matching `pred`. Unweighted streams keep the plain `COUNT(*)` so their SQL is
- * unchanged; weighted ones sum the adjusted counts, rounded back to a whole number.
- */
-export function weightedCount(pred: string, weighted: boolean): string {
-  if (!weighted) return `COUNT(*) FILTER (WHERE ${pred})`;
-  // SUM over no rows is NULL; the callers compare the count with 0.
-  return `CAST(ROUND(COALESCE(SUM(${SAMPLING_WEIGHT}) FILTER (WHERE ${pred}), 0)) AS BIGINT)`;
+/** A span's weight; ingest writes the column only for adjusted counts above 1. */
+export function samplingWeight(alias = ""): string {
+  return `COALESCE(${alias}${SAMPLING_WEIGHT_COLUMN}, 1)`;
 }
 
-/** Mean of `duration` over spans matching `pred`, each counted by its weight. */
-export function weightedAvgDuration(pred: string, weighted: boolean): string {
-  if (!weighted) return `AVG(CASE WHEN ${pred} THEN duration END)`;
+/** Spans matching `pred`; with a `weight` each span counts as that many requests. */
+export function weightedCount(pred: string, weight?: string): string {
+  if (!weight) return `COUNT(*) FILTER (WHERE ${pred})`;
+  // SUM over no rows is NULL; the callers compare the count with 0.
+  return `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE ${pred}), 0)) AS BIGINT)`;
+}
+
+/** Every span in the group; with a `weight` each span counts as that many requests. */
+export function weightedTotal(weight?: string): string {
+  return weight ? `CAST(ROUND(SUM(${weight})) AS BIGINT)` : "count(*)";
+}
+
+export function weightedAvgDuration(pred: string, weight?: string): string {
+  if (!weight) return `AVG(CASE WHEN ${pred} THEN duration END)`;
   return (
-    `SUM(CAST(duration AS DOUBLE) * ${SAMPLING_WEIGHT}) FILTER (WHERE ${pred}) ` +
-    `/ SUM(${SAMPLING_WEIGHT}) FILTER (WHERE ${pred})`
+    `SUM(CAST(duration AS DOUBLE) * ${weight}) FILTER (WHERE ${pred}) ` +
+    `/ SUM(${weight}) FILTER (WHERE ${pred})`
   );
 }
 
-/** Approximate percentile of `duration` over spans matching `pred`, each counted by its weight. */
-export function weightedPercentile(pred: string, percentile: number, weighted: boolean): string {
-  const duration = `CASE WHEN ${pred} THEN duration END`;
-  if (!weighted) return `approx_percentile_cont(${duration}, ${percentile})`;
-  return `approx_percentile_cont_with_weight(${duration}, ${SAMPLING_WEIGHT}, ${percentile})`;
+export function weightedPercentile(value: string, percentile: number, weight?: string): string {
+  if (!weight) return `approx_percentile_cont(${value}, ${percentile})`;
+  return `approx_percentile_cont_with_weight(${value}, ${weight}, ${percentile})`;
 }

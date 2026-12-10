@@ -15,40 +15,43 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  SAMPLING_WEIGHT,
   SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
   weightedAvgDuration,
   weightedCount,
   weightedPercentile,
+  weightedTotal,
 } from "./samplingWeight";
+
+const W = "COALESCE(o2_sampling_adjusted_count, 1)";
 
 describe("samplingWeight", () => {
   it("weights a span by its adjusted count and by 1 when ingest wrote none", () => {
     expect(SAMPLING_WEIGHT_COLUMN).toBe("o2_sampling_adjusted_count");
-    expect(SAMPLING_WEIGHT).toBe("COALESCE(o2_sampling_adjusted_count, 1)");
+    expect(samplingWeight()).toBe(W);
+    expect(samplingWeight("c.")).toBe("COALESCE(c.o2_sampling_adjusted_count, 1)");
   });
 
-  it("keeps today's SQL text for unweighted streams", () => {
-    expect(weightedCount("(p)", false)).toBe("COUNT(*) FILTER (WHERE (p))");
-    expect(weightedAvgDuration("(p)", false)).toBe("AVG(CASE WHEN (p) THEN duration END)");
-    expect(weightedPercentile("(p)", 0.95, false)).toBe(
-      "approx_percentile_cont(CASE WHEN (p) THEN duration END, 0.95)",
-    );
+  it("keeps today's SQL text without a weight", () => {
+    expect(weightedCount("(p)")).toBe("COUNT(*) FILTER (WHERE (p))");
+    expect(weightedTotal()).toBe("count(*)");
+    expect(weightedAvgDuration("(p)")).toBe("AVG(CASE WHEN (p) THEN duration END)");
+    expect(weightedPercentile("duration", 0.95)).toBe("approx_percentile_cont(duration, 0.95)");
   });
 
-  it("sums weights, reads 0 for an empty group and returns a whole number", () => {
-    expect(weightedCount("(p)", true)).toBe(
-      "CAST(ROUND(COALESCE(SUM(COALESCE(o2_sampling_adjusted_count, 1)) FILTER (WHERE (p)), 0)) AS BIGINT)",
+  it("sums weights, reads 0 for an empty filter and returns a whole number", () => {
+    expect(weightedCount("(p)", W)).toBe(
+      `CAST(ROUND(COALESCE(SUM(${W}) FILTER (WHERE (p)), 0)) AS BIGINT)`,
     );
+    expect(weightedTotal(W)).toBe(`CAST(ROUND(SUM(${W})) AS BIGINT)`);
   });
 
   it("weights the mean and the percentiles", () => {
-    expect(weightedAvgDuration("(p)", true)).toBe(
-      "SUM(CAST(duration AS DOUBLE) * COALESCE(o2_sampling_adjusted_count, 1)) FILTER (WHERE (p)) " +
-        "/ SUM(COALESCE(o2_sampling_adjusted_count, 1)) FILTER (WHERE (p))",
+    expect(weightedAvgDuration("(p)", W)).toBe(
+      `SUM(CAST(duration AS DOUBLE) * ${W}) FILTER (WHERE (p)) / SUM(${W}) FILTER (WHERE (p))`,
     );
-    expect(weightedPercentile("(p)", 0.99, true)).toBe(
-      "approx_percentile_cont_with_weight(CASE WHEN (p) THEN duration END, COALESCE(o2_sampling_adjusted_count, 1), 0.99)",
+    expect(weightedPercentile("c.duration", 0.99, W)).toBe(
+      `approx_percentile_cont_with_weight(c.duration, ${W}, 0.99)`,
     );
   });
 });

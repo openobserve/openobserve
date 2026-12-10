@@ -763,6 +763,57 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(streamTraceRows).toHaveBeenCalledWith(expect.objectContaining({ org: "default" }));
     });
 
+    it("weights operations and resource rows like the catalog row on a sampled stream", async () => {
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      getStreamMock.mockResolvedValueOnce({
+        schema: [
+          { name: "service_name", type: "keyword" },
+          { name: "o2_sampling_adjusted_count", type: "float" },
+        ],
+      });
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({ streamFilter: "traces-stream" });
+      await flushPromises();
+      await flushPromises();
+      const ops = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(ops).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) as request_count`);
+      expect(ops).toContain(`SUM(${weight}) FILTER (WHERE span_status = 'ERROR')`);
+      expect(ops).toContain(`approx_percentile_cont_with_weight(duration, ${weight}, 0.99)`);
+      expect(ops).not.toContain("count(*)");
+
+      const resource = { id: "host", label: "Host", groupField: "host_name", colId: "host" };
+      await (wrapper.vm as any).fetchResourceData(resource);
+      const rows = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(rows).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) as request_count`);
+      expect(rows).toContain(`approx_percentile_cont_with_weight(duration, ${weight}, 0.5)`);
+    });
+
+    it("weights a tool node's spans through the child alias", async () => {
+      getStreamMock.mockResolvedValueOnce({
+        schema: [{ name: "o2_sampling_adjusted_count", type: "float" }],
+      });
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({
+        streamFilter: "sre_agent_v2",
+        selectedNode: { ...baseNode, name: "load_skill", service_type: "tool" },
+      });
+      await flushPromises();
+      await flushPromises();
+      const sql = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(sql).toContain("SUM(COALESCE(c.o2_sampling_adjusted_count, 1))");
+      expect(sql).toContain("approx_percentile_cont_with_weight(c.duration,");
+    });
+
+    it("counts spans unweighted when the stream has no sampling adjusted count", async () => {
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({ streamFilter: "traces-stream" });
+      await flushPromises();
+      const sql = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(sql).toContain("count(*) as request_count");
+      expect(sql).toContain("approx_percentile_cont(duration, 0.99)");
+      expect(sql).not.toContain("o2_sampling_adjusted_count");
+    });
+
     it("should NOT call streamTraceRows when streamFilter is 'all'", async () => {
       vi.mocked(streamTraceRows).mockClear();
       wrapper = mountPanel({ streamFilter: "all" });

@@ -193,7 +193,7 @@ describe("Health of the version serving now", () => {
   });
   it("weights per-version requests and errors by the sampling adjusted count", () => {
     const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
-    const sql = servingHealthSql("default", "(kind)", true, false, true);
+    const sql = servingHealthSql("default", "(kind)", true, false, weight);
     expect(sql).toContain(
       `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE (kind)), 0)) AS BIGINT) AS total_requests`,
     );

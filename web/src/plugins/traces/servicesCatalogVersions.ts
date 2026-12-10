@@ -386,15 +386,15 @@ export function servingHealthSql(
   requestPredicate: string,
   hasInferColumns: boolean,
   hasImageColumn: boolean,
-  hasSamplingWeight = false,
+  weight?: string,
 ) {
   const own = hasInferColumns ? " AND (infer_service_name IS NULL OR infer_service_name = '')" : "";
   const image = hasImageColumn ? "NULLIF(o2_service_image, '')" : "";
   const service = serviceKeySql("service_name");
   return `SELECT o2_service_where AS where_key, ${service} AS service_name, o2_service_version AS version,
   ${image || "CAST(NULL AS VARCHAR)"} AS image,
-  ${weightedCount(requestPredicate, hasSamplingWeight)} AS total_requests,
-  ${weightedCount(`${requestPredicate} AND span_status = 'ERROR'`, hasSamplingWeight)} AS error_count
+  ${weightedCount(requestPredicate, weight)} AS total_requests,
+  ${weightedCount(`${requestPredicate} AND span_status = 'ERROR'`, weight)} AS error_count
 FROM "${stream}"
 WHERE o2_service_version IS NOT NULL AND o2_service_version <> ''${own}
 GROUP BY o2_service_where, ${service}, o2_service_version${image ? `, ${image}` : ""}`;
