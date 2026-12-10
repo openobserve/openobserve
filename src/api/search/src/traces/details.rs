@@ -22,7 +22,7 @@ use axum::{
 use config::{
     get_config,
     meta::{
-        search::{Query, Request, RequestEncoding, Response as SearchResponse, SearchEventType},
+        search::{Request, Response as SearchResponse, SearchEventType},
         stream::StreamType,
         traces::session::{quote_identifier, quote_sql_string},
     },
@@ -155,27 +155,10 @@ fn split_page(mut response: SearchResponse, size: usize) -> TraceDetailsResponse
 
 /// The page query, `size + 1` rows.
 fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) -> Request {
-    Request {
-        query: Query {
-            sql,
-            size: size as i64 + 1,
-            start_time: range.0,
-            end_time: range.1.saturating_add(1),
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: Some(SearchEventType::UI),
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    }
+    Request::new(sql, range.0, range.1.saturating_add(1))
+        .size(size as i64 + 1)
+        .timeout(timeout)
+        .search_type(SearchEventType::UI)
 }
 
 /// GetTraceDetails

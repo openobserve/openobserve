@@ -16,7 +16,11 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType, traces::session::quote_identifier},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+        traces::session::quote_identifier,
+    },
     metrics,
     utils::json,
 };
@@ -197,19 +201,12 @@ pub async fn get_latest_users(
         return response;
     }
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
+    let mut req = Request {
         use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
+        ..Request::new(query_sql, start_time, end_time)
+            .from(from)
+            .size(size)
+            .timeout(timeout)
     };
 
     let resp_search = match search_service::search(

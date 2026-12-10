@@ -16,7 +16,10 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+    },
     metrics,
     utils::json,
 };
@@ -261,21 +264,14 @@ pub async fn get_latest_sessions(
     }
     let user_id_opt = Some(user_id.to_string());
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
+    let mut req = Request {
+        use_cache: get_use_cache_from_request(&query),
+        ..Request::new(query_sql, start_time, end_time)
+            .from(from)
             // Fetch one extra grouped session to determine whether a next page
             // exists without running a full distinct-session count query.
-            size: size.saturating_add(1),
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
+            .size(size.saturating_add(1))
+            .timeout(timeout)
     };
 
     let resp_page = match search_service::search(
@@ -606,19 +602,15 @@ pub async fn get_session_details(
         }
     };
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: String::new(),
-            from: 0,
-            size,
-            start_time: effective_range.start_time,
-            end_time: effective_range.end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
+    let mut req = Request {
         use_cache,
-        ..Default::default()
+        ..Request::new(
+            String::new(),
+            effective_range.start_time,
+            effective_range.end_time,
+        )
+        .size(size)
+        .timeout(timeout)
     };
 
     // trace_id → sort timestamp, ordered like the legacy
@@ -815,7 +807,7 @@ fn session_trace_page(
 #[allow(clippy::too_many_arguments)]
 async fn fetch_session_trace_hits(
     trace_ids: &[String],
-    req: &mut config::meta::search::Request,
+    req: &mut Request,
     req_trace_id: &str,
     org_id: &str,
     stream_type: StreamType,

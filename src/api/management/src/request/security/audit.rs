@@ -20,11 +20,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     META_ORG_ID,
-    meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        sql::MAX_OFFSET,
-        stream::StreamType,
-    },
+    meta::{search::Request as SearchRequest, sql::MAX_OFFSET, stream::StreamType},
     utils::time::now_micros,
 };
 use o2_enterprise::enterprise::{
@@ -171,22 +167,9 @@ async fn search_meta(
     from: i64,
     size: i64,
 ) -> Result<config::meta::search::Response, anyhow::Error> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .from(from)
+        .size(size);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
     search_service::search(input)

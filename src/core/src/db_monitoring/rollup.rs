@@ -42,7 +42,12 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE,
+    get_config,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
@@ -1082,27 +1087,14 @@ pub fn dbm_search_request(
     size: i64,
     timeout: i64,
     use_cache: bool,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
+) -> Request {
+    // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
+    Request {
         use_cache,
-        use_index: true,
-        clear_cache: false,
         local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
+        ..Request::new(sql, start_time, end_time)
+            .size(size)
+            .timeout(timeout)
     }
 }
 

@@ -294,6 +294,49 @@ impl Default for Query {
 }
 
 impl Request {
+    /// An internal search of `sql` over `[start_time, end_time)`; every other field is the default.
+    pub fn new(sql: impl Into<String>, start_time: i64, end_time: i64) -> Self {
+        Self {
+            query: Query {
+                sql: sql.into(),
+                start_time,
+                end_time,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    pub fn size(mut self, size: i64) -> Self {
+        self.query.size = size;
+        self
+    }
+
+    pub fn from(mut self, from: i64) -> Self {
+        self.query.from = from;
+        self
+    }
+
+    pub fn track_total_hits(mut self) -> Self {
+        self.query.track_total_hits = true;
+        self
+    }
+
+    pub fn timeout(mut self, secs: i64) -> Self {
+        self.timeout = secs;
+        self
+    }
+
+    pub fn search_type(mut self, search_type: SearchEventType) -> Self {
+        self.search_type = Some(search_type);
+        self
+    }
+
+    pub fn use_cache(mut self) -> Self {
+        self.use_cache = true;
+        self
+    }
+
     #[inline]
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {

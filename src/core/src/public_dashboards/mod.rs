@@ -2207,27 +2207,22 @@ fn sql_request(
     end: i64,
     vrl: Option<&str>,
 ) -> search::Request {
-    search::Request {
-        query: search::Query {
-            sql,
-            start_time: start,
-            end_time: end,
-            // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
-            size: -1,
-            track_total_hits: false,
-            // Stored as plain text; search() expects it decoded, unlike the HTTP API.
-            query_fn: vrl
-                .map(str::trim)
-                .filter(|f| !f.is_empty())
-                .map(str::to_string),
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
+    let mut req = search::Request {
         search_event_context: Some(ctx.event_context(Some(panel_id))),
-        ..Default::default()
-    }
+        ..search::Request::new(sql, start, end)
+            // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
+            .size(-1)
+            .use_cache()
+            .timeout(ctx.timeout())
+            .search_type(search::SearchEventType::PublicDashboard)
+    };
+
+    // Stored as plain text; search() expects it decoded, unlike the HTTP API.
+    req.query.query_fn = vrl
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_string);
+    req
 }
 
 /// Fills each missing variable as the live picker would, through the panels' path and identity.
@@ -2303,19 +2298,12 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
 
 async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, String> {
     let req = search::Request {
-        query: search::Query {
-            sql: q.sql.clone(),
-            start_time: ctx.start,
-            end_time: ctx.end,
-            size: q.size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        use_cache: true,
-        timeout: ctx.timeout(),
-        search_type: Some(search::SearchEventType::PublicDashboard),
         search_event_context: Some(ctx.event_context(None)),
-        ..Default::default()
+        ..search::Request::new(q.sql.clone(), ctx.start, ctx.end)
+            .size(q.size)
+            .use_cache()
+            .timeout(ctx.timeout())
+            .search_type(search::SearchEventType::PublicDashboard)
     };
     let resp = ctx
         .search

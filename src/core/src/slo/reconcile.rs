@@ -31,10 +31,11 @@
 use config::{
     get_config,
     meta::{
+        search::Request,
         slo::{SliType, Slo, stream::SLO_SLICES_STREAM, window::read_window},
         stream::StreamType,
     },
-    utils::json,
+    utils::{json, time::now_micros},
 };
 use infra::{db::get_orm_client_rw, table::slo as slo_table};
 use sea_orm::ConnectionTrait;
@@ -215,27 +216,13 @@ async fn search_slices_page(
     offset: i64,
     size: i64,
 ) -> Result<Vec<json::Value>, anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            from: offset,
-            size,
-            // Slices are written when measured, so a slice for `from` can
-            // have been written well after it. Widen the scan by the
-            // horizon rather than the window, or a late-written slice would
-            // be invisible to the rebuild that is meant to find it.
-            start_time: (from - get_config().slo.ingest_delay_secs) * 1_000_000,
-            end_time: config::utils::time::now_micros(),
-            quick_mode: false,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout: 300,
-        use_cache: false,
-        local_mode: Some(false),
-        ..Default::default()
-    };
+    // A slice for `from` can be written well after it, so the scan widens by the ingest horizon,
+    // or the rebuild would miss the late-written slice it is meant to find.
+    let start_time = (from - get_config().slo.ingest_delay_secs) * 1_000_000;
+    let req = Request::new(sql, start_time, now_micros())
+        .from(offset)
+        .size(size)
+        .timeout(300);
     let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(&trace_id, org, StreamType::Logs, None, &req)
         .await

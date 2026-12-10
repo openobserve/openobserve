@@ -26,7 +26,7 @@ pub mod service;
 use config::{
     QUERY_WITH_NO_LIMIT, ider,
     meta::{
-        search::{Query, Request, RequestEncoding, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
         telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
     },
@@ -110,28 +110,10 @@ async fn seed_stream_retention(org_id: &str, stream: &str) -> Result<(), anyhow:
 /// Tagged `telemetry_advisor`, so the history read's `SELF_SEARCH_FILTER` skips the Advisor's
 /// reads.
 fn read_request(sql: String, start_time: i64, end_time: i64) -> Request {
-    Request {
-        query: Query {
-            sql,
-            // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
-            size: QUERY_WITH_NO_LIMIT,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: Some(SearchEventType::TelemetryAdvisor),
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    }
+    Request::new(sql, start_time, end_time)
+        // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
+        .size(QUERY_WITH_NO_LIMIT)
+        .search_type(SearchEventType::TelemetryAdvisor)
 }
 
 #[cfg(test)]

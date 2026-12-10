@@ -27,7 +27,7 @@ use config::{
     meta::{
         alerts::alert,
         promql::*,
-        search::default_use_cache,
+        search::{Request, default_use_cache},
         self_reporting::usage::UsageType,
         stream::{StreamParams, StreamPartition, StreamStats, StreamType},
     },
@@ -884,29 +884,11 @@ fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
     (start, end)
 }
 
-fn metadata_search_request(sql: String, start: i64, end: i64) -> config::meta::search::Request {
+fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
     let (start, end) = normalize_series_time_range(start, end);
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            from: 0,
-            size: 1000,
-            start_time: start,
-            end_time: end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: None,
-        search_event_context: None,
+    Request {
         use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..Request::new(sql, start, end).size(1000)
     }
 }
 

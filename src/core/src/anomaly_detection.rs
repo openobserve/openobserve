@@ -27,10 +27,9 @@ use std::{
 use anyhow::Result;
 use chrono::Utc;
 #[cfg(feature = "enterprise")]
-use config::meta::{
-    anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS},
-    search::{AgentOptions, AgentSearchMode},
-};
+use config::meta::anomaly_detection::{LEGACY_VALUE_COLUMNS, TIMESTAMP_COLUMNS};
+#[cfg(feature = "enterprise")]
+use config::meta::search::{AgentOptions, AgentSearchMode, Request, SearchEventType};
 use config::{
     meta::{
         folder::{DEFAULT_FOLDER, FolderType},
@@ -3477,45 +3476,23 @@ fn anomaly_search_size(metadata: Option<&QueryMetadata>, start_time: i64, end_ti
 
 /// The anomaly search request; only the window and size vary.
 #[cfg(feature = "enterprise")]
-fn anomaly_search_request(
-    query_sql: &str,
-    start_time: i64,
-    end_time: i64,
-    size: i64,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql.to_string(),
-            from: 0,
-            size,
-            start_time,
-            end_time,
-            track_total_hits: false,
-            uses_zo_fn: false,
-            query_fn: None,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: config::get_config()
-            .limit
-            .query_timeout
-            .saturating_mul(10)
-            .max(3600) as i64,
-        // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
-        search_type: Some(config::meta::search::SearchEventType::DerivedStream),
-        search_event_context: None,
-        // Late data never invalidates a cached window, so every run rescans its window.
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
+fn anomaly_search_request(query_sql: &str, start_time: i64, end_time: i64, size: i64) -> Request {
+    let timeout = config::get_config()
+        .limit
+        .query_timeout
+        .saturating_mul(10)
+        .max(3600) as i64;
+    // Uncached: late data never invalidates a cached window, so every run rescans its window.
+    Request {
         agent_options: Some(AgentOptions {
             mode: AgentSearchMode::Partition,
             ..Default::default()
         }),
-        raw_streams: None,
+        ..Request::new(query_sql, start_time, end_time)
+            .size(size)
+            .timeout(timeout)
+            // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
+            .search_type(SearchEventType::DerivedStream)
     }
 }
 

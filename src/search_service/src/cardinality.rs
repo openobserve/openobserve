@@ -15,7 +15,11 @@
 
 use std::sync::LazyLock as Lazy;
 
-use config::{RwHashMap, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    RwHashMap,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 
@@ -284,18 +288,7 @@ async fn get_cardinality(
         stream_name
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            start_time: query_time - CACHE_EXPIRATION_MICROS,
-            end_time: query_time,
-            from: 0,
-            size: 10,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = Request::new(sql, query_time - CACHE_EXPIRATION_MICROS, query_time);
 
     let trace_id = config::ider::generate_trace_id();
     let resp = searchService::cluster::search(

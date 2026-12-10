@@ -20,9 +20,7 @@ use config::{
     ider,
     meta::{
         cluster::NodeInfo,
-        search::{
-            Query, Request as SearchRequest, RequestEncoding, SearchEventType, default_use_cache,
-        },
+        search::{Request as SearchRequest, SearchEventType, default_use_cache},
         self_reporting::usage::USAGE_STREAM,
         stream::StreamType,
     },
@@ -62,25 +60,12 @@ pub async fn get_usage_as(
     }
 
     let req = SearchRequest {
-        query: Query {
-            sql,
-            size: -1,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
         regions,
         clusters,
-        timeout: 0,
-        search_type: Some(search_type),
-        search_event_context: None,
         use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..SearchRequest::new(sql, start_time, end_time)
+            .size(-1)
+            .search_type(search_type)
     };
 
     let trace_id = ider::ksuid();

@@ -37,7 +37,7 @@ use anyhow::Result;
 use common::meta::organization::OrgAiSettings;
 use config::{
     meta::{
-        search::{Query, Request as SearchRequest, RequestEncoding, SearchEventType},
+        search::{Request as SearchRequest, SearchEventType},
         self_reporting::ai_chat::{AI_CHAT_EVENTS_STREAM, as_chat_history_reader},
         stream::{StreamParams, StreamSettings, StreamType},
     },
@@ -953,30 +953,12 @@ async fn search_rows(
     first_at: i64,
     last_at: i64,
 ) -> std::result::Result<Vec<AiChatEventRecord>, ReadError> {
-    let req = SearchRequest {
-        query: Query {
-            sql,
-            // Parts and duplicate rows can push a window past the default row limit.
-            size: config::QUERY_WITH_NO_LIMIT,
-            start_time: first_at,
-            // Inclusive of the last committed batch's timestamp.
-            end_time: last_at + 1,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: Some(SearchEventType::Other),
-        search_event_context: None,
-        // Chat history must reflect the committed watermark exactly, never a cached result.
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    // `+ 1` includes the last committed batch; no cache, since chat history must reflect the
+    // committed watermark exactly.
+    let req = SearchRequest::new(sql, first_at, last_at + 1)
+        // Parts and duplicate rows can push a window past the default row limit.
+        .size(config::QUERY_WITH_NO_LIMIT)
+        .search_type(SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
     let resp = as_chat_history_reader(search_service::search(input))

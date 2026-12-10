@@ -145,20 +145,9 @@ impl Searcher for LiveSearch {
     ) -> impl Future<Output = anyhow::Result<Vec<Value>>> + Send {
         let org = self.org.clone();
         async move {
-            let request = search::Request {
-                query: search::Query {
-                    sql,
-                    start_time: range.0,
-                    end_time: range.1,
-                    size: size as i64,
-                    ..Default::default()
-                },
-                regions: vec![],
-                clusters: vec![],
-                timeout: SECTION_TIMEOUT.as_secs() as i64,
-                use_cache: false,
-                ..Default::default()
-            };
+            let request = search::Request::new(sql, range.0, range.1)
+                .size(size as i64)
+                .timeout(SECTION_TIMEOUT.as_secs() as i64);
             let input =
                 SearchInput::internal(&config::ider::generate(), &org, StreamType::Logs, request);
             let response = search_service::search(input).await?;

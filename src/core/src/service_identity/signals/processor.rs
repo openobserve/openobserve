@@ -21,7 +21,7 @@ use std::{
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search,
+        search::Request,
         service_identity::{AliasRow, alias_key},
         stream::{StreamStats, StreamType},
     },
@@ -205,19 +205,12 @@ pub(super) async fn query(
     };
     let page_size = PAGE_SIZE;
     let fetch = |sql: String, from: usize| async move {
-        let request = search::Request {
-            query: search::Query {
-                sql,
-                start_time: start,
-                end_time: end,
-                from: from as i64,
-                size: page_size as i64,
-                ..Default::default()
-            },
-            use_cache: false,
+        let request = Request {
             regions: vec!["local".to_string()],
             clusters: vec![config::get_cluster_name()],
-            ..Default::default()
+            ..Request::new(sql, start, end)
+                .from(from as i64)
+                .size(page_size as i64)
         };
         record_query();
         let input = SearchInput::internal(&config::ider::generate(), org, kind, request);

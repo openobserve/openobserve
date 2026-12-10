@@ -22,7 +22,7 @@ use axum::{
 use config::{
     META_ORG_ID,
     meta::{
-        search::{Query as SearchQuery, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -149,20 +149,12 @@ pub async fn get_search_profile(
     }
 
     // handle encoding for query and aggs
-    let mut req: config::meta::search::Request = config::meta::search::Request {
-        query: SearchQuery {
-            sql: format!(
-                "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
-            ),
-            start_time,
-            end_time,
-            from: 0,
-            size: 2500,
-            ..Default::default()
-        },
-        search_type: Some(SearchEventType::UI),
-        ..Default::default()
-    };
+    let sql = format!(
+        "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
+    );
+    let mut req = Request::new(sql, start_time, end_time)
+        .size(2500)
+        .search_type(SearchEventType::UI);
 
     if let Err(e) = req.decode() {
         return meta::http::HttpResponse::bad_request(e);

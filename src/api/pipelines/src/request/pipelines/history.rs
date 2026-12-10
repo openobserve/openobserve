@@ -21,8 +21,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        self_reporting::usage::TRIGGERS_STREAM,
+        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
         stream::StreamType,
     },
     utils::{sql::quote_like_pattern, time::now_micros},
@@ -413,22 +412,9 @@ pub async fn get_pipeline_history(
     let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
     log::info!("Pipeline history sql {count_sql}");
 
-    let count_req = SearchRequest {
-        query: SearchQuery {
-            sql: count_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: 1,                // We only need the count, not the actual records
-            track_total_hits: true, // This triggers the COUNT(*) rewrite
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let count_req = SearchRequest::new(count_sql, start_time, end_time)
+        .size(1)
+        .track_total_hits();
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
@@ -486,22 +472,7 @@ pub async fn get_pipeline_history(
     );
     log::info!("Pipeline history data_sql: {data_sql}");
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false, // We already have the total, just get the data
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));

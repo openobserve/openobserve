@@ -31,7 +31,7 @@ use config::{
         destinations::{Destination, Module},
         folder::DEFAULT_FOLDER,
         pipeline::components::{Edge, Node, NodeData},
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::{error::NodeErrors, usage::TRIGGERS_STREAM},
         stream::StreamType,
     },
@@ -1248,18 +1248,7 @@ pub async fn get_workflow_history(
     };
     let data_sql = history_sql(&org_id, &workflow_id, start_time, end_time, &schema);
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: -1,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(-1);
 
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)

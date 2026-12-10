@@ -21,7 +21,7 @@ use common::utils::http::{
     get_search_event_context_from_request, get_search_type_from_request,
     get_stream_type_from_request,
 };
-use config::{TIMESTAMP_COL_NAME, get_config, meta::search};
+use config::{TIMESTAMP_COL_NAME, get_config, meta::search::Request};
 use hashbrown::HashMap;
 use search_service::input::SearchInput;
 
@@ -45,30 +45,11 @@ impl Context for Export {
         let search_event_context = search_type
             .as_ref()
             .and_then(|event_type| get_search_event_context_from_request(event_type, &query_map));
-        let query = search::Query {
-            sql: format!("select * from {table} ORDER BY {TIMESTAMP_COL_NAME} ASC"),
-            from: 0,
-            size: cfg.limit.query_default_limit,
-            quick_mode: false,
-            start_time: c.start_time,
-            end_time: c.end_time,
-            ..Default::default()
-        };
-
-        let req = search::Request {
-            query,
-            encoding: search::RequestEncoding::Empty,
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
+        let sql = format!("select * from {table} ORDER BY {TIMESTAMP_COL_NAME} ASC");
+        let req = Request {
             search_type,
             search_event_context,
-            use_cache: false,
-            use_index: true,
-            clear_cache: false,
-            local_mode: None,
-            agent_options: None,
-            raw_streams: None,
+            ..Request::new(sql, c.start_time, c.end_time).size(cfg.limit.query_default_limit)
         };
 
         let input = SearchInput::internal("", &c.org, stream_type, req);

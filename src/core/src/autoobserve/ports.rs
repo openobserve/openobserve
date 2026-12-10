@@ -27,7 +27,7 @@ use config::{
     cluster::LOCAL_NODE,
     ider,
     meta::{
-        search::{AgentOptions, AgentSearchMode, Query, Request},
+        search::{AgentOptions, AgentSearchMode, Request},
         stream::{
             PartitionTimeLevel, StreamParams, StreamPartition, StreamSettings, StreamStats,
             StreamType,
@@ -636,20 +636,13 @@ async fn search_streamed(
 /// Every engine read is region-local, and the querier stops it at the caller's budget.
 fn engine_request(sql: &str, range: (i64, i64), page: (i64, i64), timeout: Duration) -> Request {
     Request {
-        query: Query {
-            sql: sql.to_string(),
-            start_time: range.0,
-            end_time: range.1,
-            from: page.0,
-            size: page.1,
-            ..Default::default()
-        },
         regions: vec!["local".to_string()],
         clusters: vec!["local".to_string()],
-        // Zero means the querier's own `query_timeout`, far past any engine budget.
-        timeout: timeout.as_secs().max(1) as i64,
-        use_cache: false,
-        ..Default::default()
+        ..Request::new(sql, range.0, range.1)
+            .from(page.0)
+            .size(page.1)
+            // Zero means the querier's own `query_timeout`, far past any engine budget.
+            .timeout(timeout.as_secs().max(1) as i64)
     }
 }
 

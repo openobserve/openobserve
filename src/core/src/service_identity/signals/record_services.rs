@@ -29,7 +29,7 @@ use arrow_schema::DataType;
 use config::{
     meta::{
         correlation::{FieldAlias, ServiceIdentityConfig},
-        search,
+        search::Request,
         service_identity::{service_key, service_key_spellings},
         stream::StreamType,
     },
@@ -268,27 +268,11 @@ impl<'a> Live<'a> {
     }
 
     /// A search the engine itself stops once the hold has given up, in whole seconds.
-    fn request(
-        &self,
-        sql: String,
-        (start_time, end_time): (i64, i64),
-        now: Instant,
-    ) -> search::Request {
+    fn request(&self, sql: String, (start_time, end_time): (i64, i64), now: Instant) -> Request {
         let left = self.1.saturating_duration_since(now);
-        search::Request {
-            query: search::Query {
-                sql,
-                start_time,
-                end_time,
-                size: MAX_SERVICES as i64 + 1,
-                ..Default::default()
-            },
-            timeout: left.as_millis().div_ceil(1000).max(1) as i64,
-            use_cache: false,
-            regions: vec![],
-            clusters: vec![],
-            ..Default::default()
-        }
+        Request::new(sql, start_time, end_time)
+            .size(MAX_SERVICES as i64 + 1)
+            .timeout(left.as_millis().div_ceil(1000).max(1) as i64)
     }
 }
 

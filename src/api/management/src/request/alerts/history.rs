@@ -23,7 +23,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::usage::{TRIGGERS_STREAM, TriggerDataType, normalize_outcome},
         stream::StreamType,
     },
@@ -380,22 +380,9 @@ pub async fn get_alert_history(
 
         let count_sql =
             format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
-        let count_req = SearchRequest {
-            query: SearchQuery {
-                sql: count_sql,
-                start_time,
-                end_time,
-                from: 0,
-                size: 1,
-                track_total_hits: true,
-                ..Default::default()
-            },
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
-            use_cache: false,
-            ..Default::default()
-        };
+        let count_req = SearchRequest::new(count_sql, start_time, end_time)
+            .size(1)
+            .track_total_hits();
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
             .with_user_id(Some(user_email.user_id.as_str()));
         let total_count = match search_service::search(input)
@@ -443,22 +430,7 @@ pub async fn get_alert_history(
             "SELECT {columns} FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause} \
              ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
         );
-        let data_req = SearchRequest {
-            query: SearchQuery {
-                sql: data_sql,
-                start_time,
-                end_time,
-                from: 0,
-                size,
-                track_total_hits: false,
-                ..Default::default()
-            },
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
-            use_cache: false,
-            ..Default::default()
-        };
+        let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
             .with_user_id(Some(user_email.user_id.as_str()));
         let search_result = match search_service::search(input)
@@ -708,22 +680,9 @@ pub async fn get_alert_history(
     // Build count query (no LIMIT/OFFSET, will be rewritten to COUNT(*) by track_total_hits)
     let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
 
-    let count_req = SearchRequest {
-        query: SearchQuery {
-            sql: count_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: 1,                // We only need the count, not the actual records
-            track_total_hits: true, // This triggers the COUNT(*) rewrite
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let count_req = SearchRequest::new(count_sql, start_time, end_time)
+        .size(1)
+        .track_total_hits();
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
@@ -770,22 +729,7 @@ pub async fn get_alert_history(
          ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
     );
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false, // We already have the total, just get the data
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
 
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
@@ -1123,22 +1067,7 @@ pub async fn get_all_anomaly_history(
          ORDER BY _timestamp DESC LIMIT {fetch_size}"
     );
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: fetch_size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(fetch_size);
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));

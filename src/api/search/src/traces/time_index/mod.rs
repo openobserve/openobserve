@@ -34,7 +34,7 @@ use axum::{
 use config::{
     RwHashMap, get_config,
     meta::{
-        search::{Query, Request, RequestEncoding, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier, quote_sql_string},
     },
@@ -383,28 +383,12 @@ async fn search_index_window(
     if remaining.is_zero() {
         return Ok(None);
     }
-    let request = Request {
-        query: Query {
-            sql,
-            size: 50_000,
-            start_time,
-            // Timer windows use closed endpoints; search ranges are half-open.
-            end_time: end_time.saturating_add(1),
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: remaining.as_secs().max(1) as i64,
-        search_type: Some(SearchEventType::UI),
-        search_event_context: None,
-        use_cache: true,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    // Timer windows use closed endpoints; search ranges are half-open.
+    let request = Request::new(sql, start_time, end_time.saturating_add(1))
+        .size(50_000)
+        .timeout(remaining.as_secs().max(1) as i64)
+        .search_type(SearchEventType::UI)
+        .use_cache();
     let internal_trace_id = config::ider::generate_trace_id();
     let search = search_service::search(
         SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)

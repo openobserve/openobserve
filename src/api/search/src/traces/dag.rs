@@ -17,6 +17,7 @@ use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     get_config,
     meta::{
+        search::Request,
         stream::StreamType,
         traces::session::{quote_identifier, quote_sql_string},
     },
@@ -166,26 +167,11 @@ pub async fn get_trace_dag(
 
     let query_sql = build_trace_dag_sql(&stream_name, &trace_id, has_ref_parent_id);
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql.to_string(),
-            size: 10000, // Large enough for most traces
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
+    let req = Request {
         use_cache: get_use_cache_from_request(&query),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..Request::new(query_sql, start_time, end_time)
+            .size(10000)
+            .timeout(timeout)
     };
 
     let stream_type = StreamType::Traces;

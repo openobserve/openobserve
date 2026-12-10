@@ -17,7 +17,7 @@ use arrow_schema::Schema;
 use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
-        search::{Query, Request, SearchEventType},
+        search::{Request, SearchEventType},
         service_identity::O2_SERVICE_VERSION,
     },
     utils::time::now_micros,
@@ -51,21 +51,19 @@ pub struct TraceListPlan {
 impl TraceListPlan {
     pub fn request(&self, stream_name: &str) -> Request {
         Request {
-            query: Query {
-                sql: self.sql(stream_name),
-                from: self.options.from,
-                size: self.options.size,
-                start_time: self.options.range.0,
-                end_time: self.options.range.1,
-                ..Default::default()
-            },
-            timeout: self.options.timeout,
             use_cache: self.options.use_cache,
             search_type: match self.mode {
                 TraceListMode::Complete => None,
                 TraceListMode::Streaming => Some(SearchEventType::UI),
             },
-            ..Default::default()
+            ..Request::new(
+                self.sql(stream_name),
+                self.options.range.0,
+                self.options.range.1,
+            )
+            .from(self.options.from)
+            .size(self.options.size)
+            .timeout(self.options.timeout)
         }
     }
 

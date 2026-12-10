@@ -24,7 +24,7 @@ use config::{
             AggFunction, AlertConditionParams, Condition, ConditionList, Operator, QueryCondition,
             QueryType, TriggerCondition, TriggerEvalResults, grouping::GroupObservation,
         },
-        search::{SearchEventContext, SearchEventType, SqlQuery},
+        search::{Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
@@ -579,28 +579,12 @@ impl QueryConditionExt for QueryCondition {
                 None
             };
             // fire the query
-            let req = config::meta::search::Request {
-                query: config::meta::search::Query {
-                    sql: sql.clone(),
-                    size,
-                    start_time: start_time.unwrap(),
-                    end_time,
-                    query_fn: encode_query_fn,
-                    ..Default::default()
-                },
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                timeout: 0,
+            let mut req = Request {
                 search_type,
                 search_event_context,
-                use_cache: false,
-                use_index: true,
-                clear_cache: false,
-                local_mode: None,
-                agent_options: None,
-                raw_streams: None,
+                ..Request::new(sql.clone(), start_time.unwrap(), end_time).size(size)
             };
+            req.query.query_fn = encode_query_fn;
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
@@ -891,28 +875,12 @@ async fn run_alert_count_query(
     search_type: Option<SearchEventType>,
     search_event_context: Option<SearchEventContext>,
 ) -> Result<(f64, i64), anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: config::meta::alerts::level::count_query_sql(sql),
-            // COUNT(*) over a subquery yields exactly one row.
-            size: 1,
-            start_time,
-            end_time,
-            query_fn: None, // guard upstream: hybrid excludes VRL alerts
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
+    let sql = config::meta::alerts::level::count_query_sql(sql);
+    // COUNT(*) over a subquery yields exactly one row; hybrid alerts exclude VRL upstream.
+    let req = Request {
         search_type,
         search_event_context,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..Request::new(sql, start_time, end_time).size(1)
     };
     let resp = grpc_search(trace_id, org_id, stream_type, None, &req)
         .await
