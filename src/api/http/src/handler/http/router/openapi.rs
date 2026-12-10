@@ -435,8 +435,6 @@ struct AlertSchemas;
     config::meta::search::ResponseTook,
     config::meta::search::SearchEventType,
     config::meta::search::SearchEventContext,
-    config::meta::search::SearchPartitionRequest,
-    config::meta::search::SearchPartitionResponse,
     config::meta::search::SearchHistoryRequest,
     config::meta::search::CancelQueryResponse,
     config::meta::search::QueryStatusResponse,
@@ -726,7 +724,6 @@ struct CorePaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_search::search::search,
-    openobserve_api_search::search::search_partition,
     openobserve_api_search::search::query_functions::list,
     openobserve_api_search::search::around_v1,
     openobserve_api_search::search::around_v2,
@@ -1280,7 +1277,6 @@ struct BulkSettingsPaths;
     openobserve_api_search::promql::query_post,
     openobserve_api_search::promql::query_range_post,
     openobserve_api_search::promql::series_post,
-    openobserve_api_search::search::multi_streams::_search_partition_multi,
     openobserve_api_search::search::multi_streams::around_multi,
     openobserve_api_search::search::multi_streams::search_multi,
     openobserve_api_search::search::multi_streams::search_multi_stream,

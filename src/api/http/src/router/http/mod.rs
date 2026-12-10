@@ -28,10 +28,7 @@ use config::{
     get_config,
     meta::{
         cluster::{Node, Role, RoleGroup},
-        search::{
-            MultiSearchPartitionRequest, MultiStreamRequest, Request as SearchRequest,
-            SearchPartitionRequest, ValuesRequest,
-        },
+        search::{MultiStreamRequest, Request as SearchRequest, ValuesRequest},
     },
     router::{
         extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
@@ -96,10 +93,6 @@ enum QuerierPayload {
     Search(Box<SearchRequest>),
     /// Search request JSON
     MultiSearch(Box<MultiStreamRequest>),
-    /// Search partition request JSON
-    SearchPartition(Box<SearchPartitionRequest>),
-    /// Search partition request JSON
-    MultiSearchPartition(Box<MultiSearchPartitionRequest>),
     /// Values stream request JSON
     Values(Box<ValuesRequest>),
 }
@@ -528,10 +521,6 @@ fn build_payload_request(
         QuerierPayload::PromQL(form) => client.post(url).headers(headers).form(form),
         QuerierPayload::Search(json) => client.post(url).headers(headers).json(&**json),
         QuerierPayload::MultiSearch(json) => client.post(url).headers(headers).json(&**json),
-        QuerierPayload::SearchPartition(json) => client.post(url).headers(headers).json(&**json),
-        QuerierPayload::MultiSearchPartition(json) => {
-            client.post(url).headers(headers).json(&**json)
-        }
         QuerierPayload::Values(json) => client.post(url).headers(headers).json(&**json),
     }
 }
@@ -598,45 +587,6 @@ async fn parse_querier_payload(
                 // Only use the first sql query for routing
                 query.sql[0].sql.clone(),
                 QuerierPayload::MultiSearch(Box::new(query)),
-            ))
-        }
-
-        // Search partition endpoint
-        s if s.ends_with("/_search_partition") => {
-            let body = read_payload_bytes(req, "search partition").await?;
-            let query = json::from_slice::<SearchPartitionRequest>(&body).map_err(|_| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    "Failed to parse search partition request",
-                )
-                    .into_response()
-            })?;
-            Some((
-                query.sql.to_string(),
-                QuerierPayload::SearchPartition(Box::new(query)),
-            ))
-        }
-
-        // Search partition endpoint
-        s if s.ends_with("/_search_partition_multi") => {
-            let body = read_payload_bytes(req, "multi search partition").await?;
-            let query = json::from_slice::<MultiSearchPartitionRequest>(&body).map_err(|_| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    "Failed to parse multi search partition request",
-                )
-                    .into_response()
-            })?;
-            if query.sql.is_empty() {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "Failed to parse multi search partition request",
-                )
-                    .into_response());
-            }
-            Some((
-                query.sql[0].clone(),
-                QuerierPayload::MultiSearchPartition(Box::new(query)),
             ))
         }
 

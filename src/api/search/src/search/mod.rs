@@ -30,7 +30,7 @@ use config::{
         function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
-            SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest, ValuesRequest,
+            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
         sql::extract_where,
@@ -51,7 +51,6 @@ use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
 };
-use search_service as SearchService;
 use search_service::{input::SearchInput, query_range::get_max_query_range, search_by_partitions};
 use tracing::{Instrument, Span};
 use transform as functions;
@@ -1042,105 +1041,6 @@ pub(crate) async fn security_scope_admits(
 
 #[utoipa::path(
     post,
-    path = "/{org_id}/_search_partition",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchPartition",
-    summary = "Search partition data",
-    description = "Executes search queries on partitioned log data with specified parameters",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("type" = Option<String>, Query, description = "Stream type. Must be one of: logs, metrics, traces. Defaults to logs if not specified."),
-    ),
-    request_body(content = inline(config::meta::search::SearchPartitionRequest), description = "Search query", content_type = "application/json", example = json!({
-        "sql": "select * from k8s ",
-        "start_time": 1675182660872049i64,
-        "end_time": 1675185660872049i64
-    })),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::search::SearchPartitionResponse, example = json!({
-            "took": 155,
-            "file_num": 10,
-            "original_size": 10240,
-            "compressed_size": 1024,
-            "partitions": [
-                [1674213225158000i64, 1674213225158000i64],
-                [1674213225158000i64, 1674213225158000i64],
-            ]
-        })),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
-    )
-)]
-pub async fn search_partition(
-    Path(org_id): Path<String>,
-    headers: HeaderMap,
-    Headers(user_email): Headers<UserEmail>,
-    Query(url_query): Query<HashMap<String, String>>,
-    Json(mut req): Json<SearchPartitionRequest>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let http_span = context::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
-    let ctx =
-        match SearchCtx::from_request(org_id, user_email, &headers, &http_span, url_query).await {
-            Ok(ctx) => ctx,
-            Err(refusal) => return refusal.response,
-        };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-    let stream_type = ctx.stream_type;
-
-    if let Err(e) = req.decode() {
-        return MetaHttpResponse::bad_request(e);
-    }
-
-    let query_fn = req.query_fn.as_deref();
-    let resource = StreamPermissionResourceType::Search;
-    if let Err(refusal) =
-        context::authorize(&ctx, resource, &req.sql, query_fn.as_slice(), None).await
-    {
-        return refusal.response;
-    }
-
-    let search_res = SearchService::search_partition(
-        trace_id,
-        org_id,
-        Some(user_id),
-        stream_type,
-        &req,
-        true, // allow streamings aggs cache for http search partition handler
-    )
-    .instrument(http_span)
-    .await;
-
-    let res = match search_res {
-        Ok(res) => Json(res).into_response(),
-        Err(err) => {
-            log::error!("search error: {err:?}");
-            error_utils::map_error_to_http_response(&err, Some(trace_id.clone()))
-        }
-    };
-
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        res.status().as_str(),
-        "_search_partition",
-        "",
-        "",
-    );
-    res
-}
-
-#[utoipa::path(
-    post,
     path = "/{org_id}/_search_history",
     context_path = "/api",
     tag = "Search",
@@ -1660,22 +1560,12 @@ mod tests {
             (
                 "mod.rs",
                 include_str!("mod.rs"),
-                "pub async fn search_partition(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
                 "pub async fn result_schema(",
             ),
             (
                 "mod.rs",
                 include_str!("mod.rs"),
                 "pub(crate) async fn prepare_values(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
             ),
             (
                 "multi_streams.rs",
@@ -1773,11 +1663,6 @@ mod tests {
             (
                 "mod.rs",
                 include_str!("mod.rs"),
-                "pub async fn search_partition(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
                 "pub async fn result_schema(",
             ),
             (
@@ -1799,11 +1684,6 @@ mod tests {
                 "patterns.rs",
                 include_str!("patterns.rs"),
                 "pub async fn extract_patterns(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
             ),
             (
                 "context.rs",
@@ -1847,11 +1727,6 @@ mod tests {
             (
                 "mod.rs",
                 include_str!("mod.rs"),
-                "pub async fn search_partition(",
-            ),
-            (
-                "mod.rs",
-                include_str!("mod.rs"),
                 "pub async fn result_schema(",
             ),
             (
@@ -1868,11 +1743,6 @@ mod tests {
                 "patterns.rs",
                 include_str!("patterns.rs"),
                 "pub async fn extract_patterns(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn _search_partition_multi(",
             ),
             (
                 "multi_streams.rs",
@@ -2352,33 +2222,6 @@ mod tests {
             non_member(),
             query(),
             axum::body::Bytes::new(),
-        )
-        .await;
-        assert_unauthorized(resp).await;
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn test_search_partition_refuses_a_caller_outside_the_org() {
-        let resp = search_partition(
-            Path("default".to_string()),
-            HeaderMap::new(),
-            non_member(),
-            Query(HashMap::new()),
-            Json(SearchPartitionRequest {
-                sql: "SELECT * FROM \"victim\"".to_string(),
-                start_time: 0,
-                end_time: 1,
-                encoding: config::meta::search::RequestEncoding::Empty,
-                regions: vec![],
-                clusters: vec![],
-                query_fn: None,
-                streaming_output: false,
-                histogram_interval: 0,
-                search_type: None,
-                timezone: None,
-                raw_streams: None,
-            }),
         )
         .await;
         assert_unauthorized(resp).await;

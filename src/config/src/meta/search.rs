@@ -1319,38 +1319,6 @@ impl From<SearchEventContext> for proto::cluster_rpc::SearchEventContext {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct MultiSearchPartitionRequest {
-    pub sql: Vec<String>,
-    pub start_time: i64,
-    pub end_time: i64,
-    #[serde(default)]
-    pub encoding: RequestEncoding,
-    #[serde(default)]
-    pub regions: Vec<String>,
-    #[serde(default)]
-    pub clusters: Vec<String>,
-    #[serde(default)]
-    pub query_fn: Option<String>,
-    #[serde(default)]
-    pub streaming_output: bool,
-    #[serde(default)]
-    pub histogram_interval: i64,
-}
-
-impl MultiSearchPartitionRequest {
-    #[inline]
-    pub fn decode(&mut self) -> Result<(), std::io::Error> {
-        if self.encoding == RequestEncoding::Base64 {
-            for sql in self.sql.iter_mut() {
-                *sql = base64::decode_url(sql)?;
-            }
-        }
-        self.encoding = RequestEncoding::Empty;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct SqlQuery {
     pub sql: String,
     #[serde(default)]
@@ -3155,33 +3123,6 @@ mod tests {
         assert_eq!(query.end_time, Some(200));
         assert_eq!(query.query_fn, Some("test_fn".to_string()));
         assert!(!query.is_old_format);
-    }
-
-    #[test]
-    fn test_multi_search_partition_request() {
-        let request = MultiSearchPartitionRequest {
-            sql: vec![
-                "SELECT * FROM table1".to_string(),
-                "SELECT * FROM table2".to_string(),
-            ],
-            start_time: 100,
-            end_time: 200,
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            query_fn: Some("test_fn".to_string()),
-            streaming_output: true,
-            histogram_interval: 3600,
-        };
-        assert_eq!(request.sql.len(), 2);
-        assert_eq!(request.start_time, 100);
-        assert_eq!(request.end_time, 200);
-        assert_eq!(request.encoding, RequestEncoding::Base64);
-        assert_eq!(request.regions.len(), 1);
-        assert_eq!(request.clusters.len(), 1);
-        assert_eq!(request.query_fn, Some("test_fn".to_string()));
-        assert!(request.streaming_output);
-        assert_eq!(request.histogram_interval, 3600);
     }
 
     #[test]
