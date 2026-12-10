@@ -144,6 +144,10 @@ pub enum SavedError {
     SlackUnreadable,
     #[error("This AutoResolve changed; reload it and try again.")]
     Changed,
+    #[error(
+        "{name} already starts when this alert fires. An alert that opens incidents can start only one AutoResolve."
+    )]
+    AlertHasAutoResolve { name: String },
     #[error("This AutoResolve already has a run in progress.")]
     RunInProgress,
     #[error(
@@ -201,6 +205,7 @@ pub(crate) struct AlertFacts {
     pub name: String,
     pub is_real_time: bool,
     pub enabled: bool,
+    pub creates_incident: bool,
 }
 
 /// The production [SavedFacts]: the Slack insights settings and the alert store.
@@ -224,6 +229,7 @@ impl SavedFacts for LiveSavedFacts {
             name: alert.name,
             is_real_time: alert.is_real_time,
             enabled: alert.enabled,
+            creates_incident: alert.creates_incident,
         })
     }
 }
@@ -250,6 +256,7 @@ struct Valid {
     connections: Vec<AutoResolveConnectionRef>,
     kind: TriggerKind,
     alert_id: Option<String>,
+    alert: Option<AlertFacts>,
 }
 
 impl Valid {
@@ -440,6 +447,7 @@ pub(crate) async fn save_with(
             "The run this AutoResolve is saved from was not found.",
         ));
     }
+    require_single_automatic(seams.approve.db, org, &valid, None).await?;
     require_approve(seams, org, email, &valid.connections).await?;
     let triggered = valid.kind != TriggerKind::Person;
     if triggered {
@@ -479,6 +487,7 @@ pub(crate) async fn update_with(
         .await?
         .ok_or(SavedError::NotFound)?;
     let valid = validate(seams, org, &input, &stored_names(&row)?).await?;
+    require_single_automatic(db, org, &valid, Some(id)).await?;
     require_approve(seams, org, email, &valid.connections).await?;
     let ids = valid.ids();
     let mut stored = stored_ids(&row)?;
@@ -543,11 +552,15 @@ pub(crate) async fn set_trigger_on(
         let (ids, known) = (stored_ids(&row)?, stored_names(&row)?);
         let connections =
             validate_connections(seams.approve.connections, org, &ids, &known).await?;
-        let alert_id = row.trigger_alert_id.as_deref().unwrap_or_default();
-        if seams.facts.alert(org, alert_id).await.is_none() {
+        let alert_id = row.trigger_alert_id.clone().unwrap_or_default();
+        let Some(alert) = seams.facts.alert(org, &alert_id).await else {
             return Err(invalid(
                 "The alert that starts this AutoResolve no longer exists.",
             ));
+        };
+        if row.trigger_kind == TriggerKind::Alert.as_str() {
+            let db = seams.approve.db;
+            single_automatic(db, org, &alert_id, &alert, Some(&row.id)).await?;
         }
         require_approve(seams, org, email, &connections).await?;
         require_slack_channel(seams.facts, org).await?;
@@ -610,6 +623,47 @@ async fn require_alert(
     Ok(alert)
 }
 
+/// [single_automatic] for a checked input; only an alert trigger starts a run by itself.
+async fn require_single_automatic(
+    db: &DatabaseConnection,
+    org: &str,
+    valid: &Valid,
+    except_id: Option<&str>,
+) -> Result<(), SavedError> {
+    match (valid.kind, &valid.alert_id, &valid.alert) {
+        (TriggerKind::Alert, Some(alert_id), Some(alert)) => {
+            single_automatic(db, org, alert_id, alert, except_id).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// An incident takes one run, so an alert that opens incidents starts one AutoResolve; read
+/// then write with no lock, and the firing order settles two saves that both pass.
+async fn single_automatic(
+    db: &DatabaseConnection,
+    org: &str,
+    alert_id: &str,
+    alert: &AlertFacts,
+    except_id: Option<&str>,
+) -> Result<(), SavedError> {
+    if !alert.creates_incident {
+        return Ok(());
+    }
+    let region = crate::downtimes::notify::this_region();
+    let rows = table::list_for_alerts_with(db, org, &[alert_id.to_string()]).await?;
+    let other = rows.into_iter().find(|row| {
+        row.region == region
+            && row.trigger_enabled
+            && row.trigger_kind == TriggerKind::Alert.as_str()
+            && Some(row.id.as_str()) != except_id
+    });
+    match other {
+        Some(row) => Err(SavedError::AlertHasAutoResolve { name: row.name }),
+        None => Ok(()),
+    }
+}
+
 fn invalid(message: &str) -> SavedError {
     SavedError::Invalid(message.to_string())
 }
@@ -646,12 +700,12 @@ async fn validate(
         .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty());
-    let alert_id = match (input.trigger_kind, alert_id) {
-        (TriggerKind::Person, _) => None,
+    let (alert_id, alert) = match (input.trigger_kind, alert_id) {
+        (TriggerKind::Person, _) => (None, None),
         (_, None) => return Err(invalid("Choose the alert that starts this AutoResolve.")),
         (_, Some(id)) => {
-            require_alert(seams.facts, org, id).await?;
-            Some(id.to_string())
+            let alert = require_alert(seams.facts, org, id).await?;
+            (Some(id.to_string()), Some(alert))
         }
     };
     Ok(Valid {
@@ -660,6 +714,7 @@ async fn validate(
         connections,
         kind: input.trigger_kind,
         alert_id,
+        alert,
     })
 }
 
@@ -812,6 +867,7 @@ mod tests {
     const ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz";
     const REAL_TIME_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWr";
     const PAUSED_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWp";
+    const INCIDENT_ALERT: &str = "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWi";
     const ON: Slack = Slack::Channel;
     const OFF: Slack = Slack::NoChannel;
     const UNREADABLE: Slack = Slack::Unreadable;
@@ -901,11 +957,12 @@ mod tests {
         }
 
         async fn alert(&self, _org: &str, alert_id: &str) -> Option<AlertFacts> {
-            let known = [ALERT, REAL_TIME_ALERT, PAUSED_ALERT].contains(&alert_id);
+            let known = [ALERT, REAL_TIME_ALERT, PAUSED_ALERT, INCIDENT_ALERT].contains(&alert_id);
             known.then(|| AlertFacts {
                 name: "Checkout errors".to_string(),
                 is_real_time: alert_id == REAL_TIME_ALERT,
                 enabled: alert_id != PAUSED_ALERT,
+                creates_incident: alert_id == INCIDENT_ALERT,
             })
         }
     }
@@ -1156,5 +1213,55 @@ mod tests {
             assert_eq!(trigger.alert_enabled, want, "{alert_id}");
             assert_eq!(trigger.alert_name.is_some(), want.is_some(), "{alert_id}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_alert_that_opens_incidents_starts_one_autoresolve() {
+        use TriggerKind::{Alert, Incident};
+        let refused = |got: &Result<AutoResolveRow, SavedError>| {
+            matches!(got, Err(SavedError::AlertHasAutoResolve { .. }))
+        };
+        let named = |name: &str, alert: &str, kind| SavedInput {
+            name: name.into(),
+            trigger_alert_id: Some(alert.to_string()),
+            ..input(kind, &["c1", "c2"])
+        };
+        let db = memory_db().await;
+        let (org, turns) = (
+            Org {
+                slack: ON,
+                removed: None,
+            },
+            RecordingTurns::default(),
+        );
+        let seams = seams(&db, &turns, &org);
+        let first = named("first", INCIDENT_ALERT, Alert);
+        let first = save_with(&seams, ORG, ADA, first).await.unwrap();
+
+        let second = save_with(&seams, ORG, ADA, named("second", INCIDENT_ALERT, Alert)).await;
+        assert!(refused(&second), "save: {second:?}");
+        let sentence = second.unwrap_err().to_string();
+        assert!(sentence.starts_with("first already starts"), "{sentence}");
+        let proposed = named("proposed", INCIDENT_ALERT, Incident);
+        let proposed = save_with(&seams, ORG, ADA, proposed).await;
+        assert!(proposed.is_ok(), "an incident trigger only proposes");
+
+        let elsewhere = save_with(&seams, ORG, ADA, named("elsewhere", ALERT, Alert)).await;
+        let also = save_with(&seams, ORG, ADA, named("also", ALERT, Alert)).await;
+        assert!(also.is_ok(), "the alert opens no incident: {also:?}");
+        let moved = named("elsewhere", INCIDENT_ALERT, Alert);
+        let moved = update_with(&seams, ORG, ADA, &elsewhere.unwrap().id, moved).await;
+        assert!(refused(&moved), "edit: {moved:?}");
+        let renamed = named("first again", INCIDENT_ALERT, Alert);
+        let renamed = update_with(&seams, ORG, ADA, &first.id, renamed).await;
+        let kept_on = renamed.as_ref().is_ok_and(|f| f.trigger_enabled);
+        assert!(kept_on, "its own row is not counted: {renamed:?}");
+
+        let off = set_trigger_with(&seams, ORG, ADA, &first.id, false).await;
+        assert!(off.is_ok(), "{off:?}");
+        let taker = save_with(&seams, ORG, ADA, named("taker", INCIDENT_ALERT, Alert)).await;
+        assert!(taker.is_ok(), "the first one is off: {taker:?}");
+        let on = set_trigger_with(&seams, ORG, ADA, &first.id, true).await;
+        assert!(refused(&on), "turn on: {on:?}");
     }
 }

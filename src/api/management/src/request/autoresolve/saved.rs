@@ -121,7 +121,7 @@ pub async fn list_saved(
         (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not approve on a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "An AutoResolve with this name already exists", content_type = "application/json", body = Object),
+        (status = 409, description = "An AutoResolve with this name already exists, or its alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
         (status = 422, description = "Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The Slack settings could not be read", content_type = "application/json", body = Object),
@@ -203,7 +203,7 @@ pub async fn get_saved(Path((org_id, autoresolve_id)): Path<(String, String)>) -
         (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not approve on a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "An AutoResolve with this name already exists, or it changed since it was read", content_type = "application/json", body = Object),
+        (status = 409, description = "An AutoResolve with this name already exists, it changed since it was read, or its alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -283,7 +283,7 @@ pub async fn delete_saved(Path((org_id, autoresolve_id)): Path<(String, String)>
         (status = 400, description = "The body is not valid, the AutoResolve has no trigger, or a connection was removed (named in `connection`)", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not approve on a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The AutoResolve changed since it was read", content_type = "application/json", body = Object),
+        (status = 409, description = "The AutoResolve changed since it was read, or its alert opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
         (status = 422, description = "Slack approval is off on this deployment, or no Slack channel is chosen for approvals", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The Slack settings could not be read", content_type = "application/json", body = Object),
@@ -485,9 +485,10 @@ fn saved_error(context: &str, e: SavedError) -> Response {
         }
         SavedError::Invalid(_) => refusal(StatusCode::BAD_REQUEST, message),
         SavedError::NotFound => MetaHttpResponse::not_found(message),
-        SavedError::NameTaken | SavedError::Changed | SavedError::RunInProgress => {
-            refusal(StatusCode::CONFLICT, message)
-        }
+        SavedError::NameTaken
+        | SavedError::Changed
+        | SavedError::RunInProgress
+        | SavedError::AlertHasAutoResolve { .. } => refusal(StatusCode::CONFLICT, message),
         SavedError::SlackOff | SavedError::NoSlackChannel => {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, message)
         }
