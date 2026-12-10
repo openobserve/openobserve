@@ -1822,11 +1822,12 @@ pub struct Synthetics {
         help = "Cap on jobs the dispatcher leases across all pools in one 2s tick. Must be greater than 0."
     )]
     pub max_inflight_per_tick: i64,
-    /// Keep false until every super-cluster region runs code with the same-name rival rule.
+    /// On by default. Set false while super-cluster regions still run a release without the
+    /// same-name rival rule.
     #[env_config(
         name = "ZO_SYNTHETICS_ENV_RANDOM_ID",
-        default = false,
-        help = "Give each new synthetics environment a random id instead of one built from its name. Turn on only after every super-cluster region runs a release that supports it."
+        default = true,
+        help = "Give each new synthetics environment a random id instead of one built from its name. Set false while any super-cluster region runs an older release."
     )]
     pub env_random_id: bool,
 }

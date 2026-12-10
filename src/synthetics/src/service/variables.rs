@@ -2887,10 +2887,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_environment_id_comes_from_the_org_and_name() {
+    fn a_duplicate_gets_a_fresh_id_not_one_built_from_its_name() {
         let prod = env_record("e-prod", "prod");
         let copy = duplicate_target(&prod, "prod-eu", "asha@acme.com", 7);
-        assert_eq!(copy.id, "acme/prod-eu");
+        assert_ne!(copy.id, "acme/prod-eu");
+        assert_ne!(copy.id, prod.id);
+        assert!(!copy.id.contains("prod"));
     }
 
     /// One connection: separate connections to `sqlite::memory:` are separate databases.

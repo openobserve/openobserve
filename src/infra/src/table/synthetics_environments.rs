@@ -396,13 +396,12 @@ mod tests {
     }
 
     #[test]
-    fn with_the_flag_off_an_id_comes_from_the_org_and_name() {
-        assert!(!config::get_config().synthetics.env_random_id);
-        assert_eq!(new_environment_id("acme", "prod"), "acme/prod");
-        assert_ne!(
-            new_environment_id("a_b", "c"),
-            new_environment_id("a", "b_c")
-        );
+    fn by_default_each_new_environment_gets_a_fresh_random_id() {
+        assert!(config::get_config().synthetics.env_random_id);
+        let first = new_environment_id("acme", "prod");
+        let second = new_environment_id("acme", "prod");
+        assert_ne!(first, second);
+        assert!(!first.contains("prod"));
         assert_ne!(
             new_environment_id("acme", "global"),
             global_environment_id("acme")
