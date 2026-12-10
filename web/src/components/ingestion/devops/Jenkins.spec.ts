@@ -1,226 +1,66 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
-import { createRouter, createWebHistory } from "vue-router";
+import { createI18n } from "vue-i18n";
+import { ref } from "vue";
 import Jenkins from "./Jenkins.vue";
-import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
+import { getDataSourceCard } from "@/components/ingestion/setupCard/registry";
+import { gt } from "@/types/i18n";
 
-vi.mock("../../../aws-exports", () => ({
-  default: { API_ENDPOINT: "http://localhost:5080", region: "us-east-1" },
-}));
-
-vi.mock("../../../utils/zincutils", () => ({
-  getImageURL: vi.fn((path) => `mock-image-url-${path}`),
-  getEndPoint: vi.fn(() => ({
-    url: "http://localhost:5080",
-    host: "localhost",
-    port: "5080",
-    protocol: "http",
-    tls: false,
-  })),
-  getIngestionURL: vi.fn(() => "http://localhost:5080"),
-}));
-
+const mockEndpoint = ref({
+  url: "https://test.openobserve.ai",
+  host: "h",
+  port: 443,
+  protocol: "https",
+  tls: true,
+});
 vi.mock("@/composables/useIngestion", () => ({
-  default: vi.fn(() => ({
-    endpoint: {
-      url: "http://localhost:5080",
-      host: "localhost",
-      port: "5080",
-      protocol: "http",
-      tls: false,
-    },
-    devopsContent: `HTTP Endpoint: http://localhost:5080/api/test-org/[STREAM_NAME]/_json\nAccess Key: [BASIC_PASSCODE]`,
-    devopsDocURLs: {
-      jenkins: "https://short.openobserve.ai/devops/jenkins",
-      ansible: "https://short.openobserve.ai/devops/ansible",
-      terraform: "https://short.openobserve.ai/devops/terraform",
-      githubactions: "https://short.openobserve.ai/devops/github-actions",
-    },
-  })),
+  default: vi.fn(() => ({ endpoint: mockEndpoint })),
 }));
-
-vi.mock("@/components/ingestion/CredentialCodeBlock.vue", () => ({
+vi.mock("@/components/ingestion/setupCard/SetupCardRenderer.vue", () => ({
   default: {
-    name: "CredentialCodeBlock",
-    template: '<div data-test="copy-content">{{ content }}</div>',
-    props: ["content"],
+    name: "SetupCardRenderer",
+    props: ["content", "subs", "logoUrl", "logoUrlDark"],
+    template: '<div data-test="rich-card-stub" />',
   },
 }));
-
 const mockStore = createStore({
   state: {
-    selectedOrganization: { identifier: "test-org", name: "Test Organization" },
-    userInfo: { email: "test@example.com" },
+    selectedOrganization: { identifier: "test-org" },
+    userInfo: { email: "t@e.com" },
+    organizationData: { organizationPasscode: "pc" },
+    theme: "light",
   },
 });
+const mockI18n = createI18n({ locale: "en", messages: { en: {} } });
+const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: btoa("test@token") };
 
-const mockRouter = createRouter({
-  history: createWebHistory(),
-  routes: [{ path: "/", component: { template: "<div>Home</div>" } }],
-});
-
-describe("Jenkins.vue Comprehensive Coverage", () => {
-  let wrapper: VueWrapper;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
+describe("Jenkins.vue", () => {
+  let wrapper: VueWrapper<any>;
   afterEach(() => {
-    if (wrapper) {
-      wrapper.unmount();
-    }
-    vi.clearAllMocks();
+    if (wrapper) wrapper.unmount();
   });
 
-  const createWrapper = (props = {}) => {
-    const defaultProps = { currOrgIdentifier: "test-org", currUserEmail: "test@example.com" };
-    return mount(Jenkins, {
-      props: { ...defaultProps, ...props },
-      global: {
-        plugins: [mockRouter],
-        provide: { store: mockStore },
-        components: { CredentialCodeBlock },
-      },
-    });
-  };
-
-  describe("Component Rendering Tests", () => {
-    it("should render CredentialCodeBlock component", () => {
-      wrapper = createWrapper();
-      const copyContent = wrapper.findComponent(CredentialCodeBlock);
-      expect(copyContent.exists()).toBe(true);
-    });
-
-    it("should render documentation link", () => {
-      wrapper = createWrapper();
-      const docLink = wrapper.find("a");
-      expect(docLink.exists()).toBe(true);
-      expect(docLink.attributes("target")).toBe("_blank");
-    });
-
-    it("should apply correct styling to documentation link", () => {
-      wrapper = createWrapper();
-      const docLink = wrapper.find("a");
-      expect(docLink.classes()).toContain("text-text-link");
-      expect(docLink.classes()).toContain("underline");
-    });
-
-    it("should render documentation text correctly", () => {
-      wrapper = createWrapper();
-      const text = wrapper.text();
-      expect(text).toContain("Click");
-      expect(text).toContain("here");
-      expect(text).toContain("to check further documentation");
-    });
-  });
-
-  describe("Props Validation Tests", () => {
-    it("should accept currOrgIdentifier string prop", () => {
-      wrapper = createWrapper({ currOrgIdentifier: "custom-org" });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should accept currUserEmail string prop", () => {
-      wrapper = createWrapper({ currUserEmail: "custom@example.com" });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle undefined currOrgIdentifier", () => {
-      wrapper = createWrapper({ currOrgIdentifier: undefined });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle undefined currUserEmail", () => {
-      wrapper = createWrapper({ currUserEmail: undefined });
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
-  describe("Setup Function Tests", () => {
-    it("should initialize content as a string", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(typeof vm.content).toBe("string");
-    });
-
-    it("should not contain [STREAM_NAME] in content", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).not.toContain("[STREAM_NAME]");
-    });
-
-    it("should expose docURL as a defined string", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.docURL).toBeDefined();
-      expect(typeof vm.docURL).toBe("string");
-    });
-
-    it("should expose content", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toBeDefined();
-    });
-  });
-
-  describe("Content Processing Tests", () => {
-    it("should replace [STREAM_NAME] with jenkins in content", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("jenkins");
-      expect(vm.content).not.toContain("[STREAM_NAME]");
-    });
-
-    it("should generate content with HTTP Endpoint structure", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("HTTP Endpoint:");
-    });
-
-    it("should produce content with Access Key field", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("Access Key:");
-    });
-  });
-
-  describe("Component Props Passing Tests", () => {
-    it("should pass content prop to CredentialCodeBlock that is defined", () => {
-      wrapper = createWrapper();
-      const copyContent = wrapper.findComponent(CredentialCodeBlock);
-      expect(copyContent.props("content")).toBeDefined();
-    });
-
-    it("should pass href to documentation link that is defined", () => {
-      wrapper = createWrapper();
-      const docLink = wrapper.find("a");
-      expect(docLink.attributes("href")).toBeDefined();
-    });
-
-    it("should pass the correct jenkins doc URL as href", () => {
-      wrapper = createWrapper();
-      const docLink = wrapper.find("a");
-      expect(docLink.attributes("href")).toBe("https://short.openobserve.ai/devops/jenkins");
-    });
-  });
-
-  describe("Component Lifecycle Tests", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should unmount without errors", () => {
-      wrapper = createWrapper();
-      expect(() => wrapper.unmount()).not.toThrow();
-    });
-
-    it("should handle props updates", async () => {
-      wrapper = createWrapper({ currOrgIdentifier: "initial-org" });
-      await wrapper.setProps({ currOrgIdentifier: "updated-org" });
-      expect(wrapper.exists()).toBe(true);
-    });
+  it("renders the shared setup card for the jenkins slug", () => {
+    expect(getDataSourceCard("jenkins", SUBS, gt)?.provider.name).toBe("Jenkins");
+    wrapper = mount(Jenkins, { global: { plugins: [mockStore, mockI18n] } });
+    const card = wrapper.findComponent({ name: "SetupCardRenderer" });
+    expect(card.exists()).toBe(true);
+    expect(card.props("content").provider.id).toBe("jenkins");
   });
 });

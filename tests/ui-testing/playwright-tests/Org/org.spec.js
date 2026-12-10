@@ -48,7 +48,7 @@ test.describe("Organization Management - CRUD Operations", () => {
             await pageManager.createOrgPage.clickSaveOrg();
 
             // Assert the success toast fires and the drawer closes on success.
-            await pageManager.createOrgPage.verifyOrgAddedSuccessfully('Organization added successfully.');
+            await pageManager.createOrgPage.verifyOrgAddedSuccessfully(`${orgName} is ready to use.`);
             await expect(pageManager.createOrgPage.addUpdateDialog).not.toBeVisible({ timeout: 10000 });
 
             // Search and verify organization appears in the list

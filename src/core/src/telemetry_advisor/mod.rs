@@ -18,14 +18,14 @@
 #[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
+pub mod sample_io;
 pub mod sensitive_patterns;
 #[cfg(feature = "enterprise")]
 pub mod service;
 
 use config::{
-    ider,
+    QUERY_WITH_NO_LIMIT, ider,
     meta::{
-        cluster::RoleGroup,
         search::{Query, Request, RequestEncoding, SearchEventType},
         self_reporting::protected_streams::{ProtectedReader, as_reader},
         stream::StreamType,
@@ -71,7 +71,8 @@ pub async fn read_rows(
     let request = Request {
         query: Query {
             sql,
-            size: -1,
+            // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
+            size: QUERY_WITH_NO_LIMIT,
             start_time,
             end_time,
             ..Default::default()
@@ -90,16 +91,10 @@ pub async fn read_rows(
         raw_streams: None,
     };
     let trace_id = ider::generate_trace_id();
+    // In process: the reader mark is task-local and is never carried over gRPC.
     let response = as_reader(
         ProtectedReader::TelemetryAdvisor,
-        crate::search::grpc_search::grpc_search(
-            &trace_id,
-            org_id,
-            StreamType::Logs,
-            None,
-            &request,
-            Some(RoleGroup::Background),
-        ),
+        search_service::search(&trace_id, org_id, StreamType::Logs, None, &request),
     )
     .await?;
     if response.is_partial {
@@ -155,6 +150,9 @@ mod tests {
             streams_failed: 0,
             duration_ms: 12,
             error: error.map(str::to_string),
+            draw_sampled: None,
+            draw_failed: None,
+            draw_left: None,
         }
     }
 

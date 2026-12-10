@@ -320,12 +320,11 @@ describe("bounded payloads (untrusted data is capped)", () => {
     });
   });
 
-  it("reads credits only when the server counts them", () => {
-    expect(footerUsage({ total_tokens: 18954, llm_calls: 3 })).toEqual({
-      totalTokens: 18954,
-      llmCalls: 3,
-    });
-    expect(footerUsage({ credits: 2 })).toEqual({ credits: 2 });
+  it("reads only the credit count of a usage, and only when the server counts one", () => {
+    expect(footerUsage({ total_tokens: 18954, llm_calls: 3 })).toBeUndefined();
+    expect(footerUsage({ credits: 2, total_tokens: 18954 })).toEqual({ credits: 2 });
+    expect(footerUsage({ credits: 0 })).toEqual({ credits: 0 });
+    expect(footerUsage(undefined)).toBeUndefined();
   });
 });
 

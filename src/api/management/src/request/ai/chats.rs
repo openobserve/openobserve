@@ -1383,6 +1383,7 @@ pub async fn get(
     if history.partial_from_seq.is_none() && !history.has_more {
         prepend_imported(&row, &mut turns);
     }
+    openobserve_core::ai_chat::projection::drop_usage_counts(&mut turns);
     annotate_turns(&mut turns, &records, &feedback);
     let approvals: Option<Vec<Value>> = cards.map(|rows| rows.iter().map(approval_view).collect());
     for turn in turns.iter_mut() {

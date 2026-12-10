@@ -72,6 +72,11 @@ vi.mock("@openobserve/browser-rum", () => ({
   },
 }));
 
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
+
 const node = document.createElement("div");
 node.setAttribute("id", "app");
 document.body.appendChild(node);

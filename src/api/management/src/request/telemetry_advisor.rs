@@ -29,8 +29,8 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
     telemetry_advisor::read::{
-        FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page, StreamParams,
-        StreamView, SummaryView, UsageView,
+        AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page,
+        StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
     },
 };
 use serde::Serialize;
@@ -371,7 +371,7 @@ pub async fn get_advisor_stream_usage(
     tag = "Telemetry Advisor",
     operation_id = "ListTelemetryAdvisorStreamFields",
     summary = "Fields of one stream with how searches use them",
-    description = "Lists the stream's fields with their type, index settings and the searches in the window that filtered, grouped or selected on each. `sampled` is false: no field sizes exist until the stream is sampled.",
+    description = "Lists the stream's fields with their type, index settings and the searches in the window that filtered, grouped or selected on each. Once the stream is sampled, each field also has its estimated size and share of the sampled files, its empty ratio, average value size, distinct values in the sample and the patterns its values matched; `sample` says when and from how many files. `flag` keeps fields the last run judged unused or sensitive; `sort` is size, name or queries.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -411,6 +411,105 @@ pub async fn list_advisor_stream_fields(
     #[cfg(not(feature = "enterprise"))]
     {
         drop((org_id, stream_type, stream_name, params, user));
+        not_enterprise()
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "ListTelemetryAdvisorValueFields",
+    summary = "Fields with few values in one stream's latest sample",
+    description = "Lists the fields with at most 50 distinct values and at most half of the rows empty in the stream's latest sample. The values themselves are not stored; an unsampled stream answers `sampled: false`.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("stream_type" = String, Path, description = "logs, metrics or traces"),
+        ("stream_name" = String, Path, description = "Stream name"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = ValueFieldsView),
+        (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
+    )
+)]
+pub async fn list_advisor_value_fields(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let stream_type = match analysed_type(&stream_type) {
+            Ok(stream_type) => stream_type,
+            Err(response) => return response,
+        };
+        let fields = service::value_fields_of(&org_id, &user.user_id, stream_type, &stream_name);
+        read_response(fields.await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, user));
+        not_enterprise()
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
+    context_path = "/api",
+    tag = "Telemetry Advisor",
+    operation_id = "AnalyseTelemetryAdvisorStream",
+    summary = "Sample one stream now",
+    description = "Starts the same sample the scheduled run takes, for one logs or metrics stream: 28 files of the last 7 days, their footers and 1,000 rows of each. It computes no query history. Refused within an hour of the stream's last sample or while it is already running; it waits for one of the node's sampling slots. Needs read access to the stream, not update access.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("stream_type" = String, Path, description = "logs or metrics"),
+        ("stream_name" = String, Path, description = "Stream name"),
+    ),
+    responses(
+        (status = 202, description = "Started", content_type = "application/json", body = AnalyseView),
+        (status = 400, description = "A stream type that is not sampled, or the Advisor is off for this organization", content_type = "application/json", body = Object),
+        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
+        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
+        (status = 409, description = "Sampled less than an hour ago, or being sampled now", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false})),
+        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "create"}))
+    )
+)]
+pub async fn analyse_advisor_stream(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let stream_type = match analysed_type(&stream_type) {
+            Ok(stream_type) => stream_type,
+            Err(response) => return response,
+        };
+        match service::analyse(&org_id, &user.user_id, stream_type, &stream_name).await {
+            Ok(body) => (axum::http::StatusCode::ACCEPTED, axum::Json(body)).into_response(),
+            Err(error) => read_error(error),
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, user));
         not_enterprise()
     }
 }
@@ -649,6 +748,8 @@ mod tests {
             list_advisor_streams(org(), Query(StreamParams::default()), user()).await,
             get_advisor_stream_usage(stream(), user()).await,
             list_advisor_stream_fields(stream(), Query(FieldParams::default()), user()).await,
+            list_advisor_value_fields(stream(), user()).await,
+            analyse_advisor_stream(stream(), user()).await,
             list_advisor_ignores(org(), user()).await,
             restore_advisor_finding(Path(("acme".into(), "i1".into())), user()).await,
         ];

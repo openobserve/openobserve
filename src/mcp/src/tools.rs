@@ -823,6 +823,7 @@ pub(crate) fn loopback_client_builder() -> Result<(reqwest::ClientBuilder, url::
     let mut client_builder = reqwest::Client::builder()
         .user_agent(format!("openobserve/{}", config::VERSION))
         .timeout(std::time::Duration::from_secs(30))
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
     if zo_config.http.tls_enabled {
         // Loopback to our own listener, whose cert is issued for the service name, not localhost
