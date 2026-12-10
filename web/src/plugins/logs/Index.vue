@@ -5403,7 +5403,20 @@ export default defineComponent({
         clearTimeout(this.updateColumnsTimeout);
       }
       this.updateColumnsTimeout = setTimeout(() => {
-        this.updateGridColumns();
+        // Removing a column already rebuilt the grid; a second rebuild here would redo the same columns.
+        const ts = this.store.state.zoConfig.timestamp_column;
+        const { columns } = this.searchObj.data.resultGrid;
+        const built = columns
+          .map((c: any) => c.id)
+          .filter((id: string) => id !== ts && id !== "_stream_name" && id !== "source");
+        const wanted = [...new Set(this.searchObj.data.stream.selectedFields)].filter(
+          (f) => f !== ts,
+        );
+        const upToDate =
+          columns.length > 0 &&
+          built.length === wanted.length &&
+          built.every((id: string, i: number) => id === wanted[i]);
+        if (!upToDate) this.updateGridColumns();
       }, 50);
     },
     runQuery() {

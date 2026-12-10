@@ -957,6 +957,54 @@ describe("SearchResult Component", () => {
     });
   });
 
+  describe("Column filler and removal (o2-enterprise #4049)", () => {
+    const setupColumns = (fields: string[]) => {
+      const { data, meta } = wrapper.vm.searchObj;
+      meta.sqlMode = false;
+      meta.isFtsDefaultColumn = false;
+      data.stream.selectedStream = ["app"];
+      data.resultGrid.colOrder = {};
+      data.resultGrid.colSizes = {};
+      data.queryResults = {
+        hits: [{ _timestamp: 1, severity: "", service_name: "api", host: "h1" }],
+      };
+      data.stream.selectedFields = [...fields];
+      wrapper.vm.updateGridColumns();
+    };
+    const columnIds = () => wrapper.vm.searchObj.data.resultGrid.columns.map((c: any) => c.id);
+    const fillerIds = () =>
+      wrapper.vm.searchObj.data.resultGrid.columns
+        .filter((c: any) => c.meta?.fillRemaining)
+        .map((c: any) => c.id);
+
+    it("moves the filler to the new last column after a drag", () => {
+      setupColumns(["severity", "host"]);
+      expect(fillerIds()).toEqual(["host"]);
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("goes straight to the final columns when the last column is removed", () => {
+      setupColumns(["severity", "service_name"]);
+
+      wrapper.vm.closeColumn({ id: "service_name" });
+
+      expect(columnIds()).toEqual(["_timestamp", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("shows source at once when the only added column is removed", () => {
+      setupColumns(["severity"]);
+
+      wrapper.vm.closeColumn({ id: "severity" });
+
+      expect(columnIds()).toEqual(["_timestamp", "source"]);
+    });
+  });
+
   describe("Additional Methods Coverage", () => {
     it("should handle recordsPerPage with streaming and jobId", async () => {
       wrapper.vm.searchObj.communicationMethod = "streaming";
