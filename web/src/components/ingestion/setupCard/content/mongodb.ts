@@ -457,7 +457,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
 export OTEL_SERVICE_NAME="my-app"
 export OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`;
 
-const APP_TRACE_SNIPPETS: { id: string; label: string; icon: string; code: string }[] = [
+export const APP_TRACE_SNIPPETS: { id: string; label: string; icon: string; code: string }[] = [
   {
     id: "nodejs",
     label: "Node.js",

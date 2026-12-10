@@ -39,6 +39,9 @@ export const MSSQL_HOSTINGS = [
 ];
 
 export const MONGO_HOSTINGS = ['self-hosted', 'docker', 'kubernetes', 'atlas'];
+export const CLICKHOUSE_HOSTINGS = ['self-hosted', 'docker', 'kubernetes', 'cloud'];
+// DocumentDB's tabs are where the collector runs, so its first tab, the one with bare step ids, is ec2.
+export const DOCUMENTDB_HOSTINGS = ['ec2', 'docker', 'kubernetes'];
 
 const CODE_BLOCK = 'ingestion-setup-code-block';
 
@@ -106,13 +109,13 @@ export class DbmSetupCardPage {
     await expect(this.machine(id)).toHaveAttribute('aria-pressed', 'true');
   }
 
-  /** Step id for `base` on `tab` — the base id alone on self-hosted. */
-  static stepId(tab, base) {
-    return tab === 'self-hosted' ? base : `${base}-${tab}`;
+  /** Step id for `base` on `tab` — the base id alone on the card's first tab (self-hosted unless given). */
+  static stepId(tab, base, firstTab = 'self-hosted') {
+    return tab === firstTab ? base : `${base}-${tab}`;
   }
 
-  step(tab, base) {
-    return this.page.locator(`[data-test="ai-step-${DbmSetupCardPage.stepId(tab, base)}"]`);
+  step(tab, base, firstTab) {
+    return this.page.locator(`[data-test="ai-step-${DbmSetupCardPage.stepId(tab, base, firstTab)}"]`);
   }
 
   /**
