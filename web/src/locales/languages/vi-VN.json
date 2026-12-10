@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Bỏ chặn thất bại.",
       "organizationUpdated": "Cập nhật tổ chức thành công.",
       "organizationAdded": "Thêm tổ chức thành công.",
+      "organizationCreated": "Đã tạo tổ chức",
+      "organizationReady": "{name} đã sẵn sàng để sử dụng.\nID: {identifier}",
       "requestCompleted": "Yêu cầu hoàn thành thành công.",
       "apiKeyCopied": "Đã sao chép khóa API thành công!",
       "apiKeyCopyError": "Lỗi khi sao chép khóa API."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "Xóa {name} khỏi yêu thích",
     "favoritesLimitReached": "Tối đa {max} mục yêu thích",
     "manageOrganizations": "Quản lý tổ chức",
-    "switchToIt": "Chuyển sang",
+    "switchToNamed": "Chuyển sang {name}",
     "switchToNewFailed": "Tổ chức mới chưa có trong danh sách. Hãy làm mới danh sách và chuyển từ hàng của tổ chức đó."
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "bắt đầu thu thập, sau đó kiểm tra chỉ số",
       "startIngestingTestForSpans": "bắt đầu tiếp nhận dữ liệu, sau đó kiểm tra span",
       "streamNameError": "Chỉ sử dụng chữ cái, số và _.",
+      "hostingTabsLabel": "Cơ sở dữ liệu của bạn chạy ở đâu?",
+      "machinePickerLabel": "Collector sẽ chạy ở đâu?",
+      "modeNeedsOtherMachine": "Trình cài đặt một lệnh cần máy chủ Linux hoặc macOS; hãy dùng các bước thủ công ở đây.",
       "streamNameLabel": "Tên Stream",
       "stuck": "Bị kẹt?",
       "taglineDatabricks": "Gửi log notebook Databricks đến OpenObserve qua logs API.",
@@ -7755,7 +7760,7 @@
       "viewStreams": "Xem stream",
       "viewTraces": "Xem trace",
       "whatTheInstallerDoes": "Trình cài đặt làm gì",
-      "windowsAgentFixBody": "Trình cài đặt đăng ký agent như một dịch vụ Windows. Nếu không có gì đến, hãy xác nhận nó đang chạy và đọc các mục gần nhất từ log của nó:",
+      "windowsAgentFixBody": "Trình cài đặt đăng ký agent dưới dạng dịch vụ Windows. Nếu không có dữ liệu nào đến, hãy xác nhận agent đang chạy và đọc các sự kiện Windows gần nhất của nó:",
       "windowsTroubleScriptA": "PowerShell chặn các tập lệnh chưa ký theo mặc định. Chạy console **với quyền Quản trị viên** và, nếu cần, cho phép tập lệnh cho phiên đó bằng `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "Tập lệnh hoàn toàn không chạy được",
       "writesTheseKeysTo": "Ghi các khóa này vào",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "Mở **Infra → Databases** và chọn một tab bên dưới. Deadlock và các truy vấn bị chặn xuất hiện ngay khi cơ sở dữ liệu của bạn báo cáo một sự kiện; tab Hoạt động được điền với các phiên được lấy mẫu trong vòng một phút sau khi collector khởi động, và các kế hoạch ước tính xuất hiện trên trang chi tiết truy vấn trên MySQL 8.0.22 và mới hơn. Sức khỏe bảng được điền sau ảnh chụp 60 giây đầu tiên.",
       "dbmDatabaseLabel": "Cơ sở dữ liệu",
       "dbmPgLogPathLabel": "Tệp nhật ký Postgres",
-      "dbmPgLogPathHelp": "Collector phải có thể đọc tệp này. Tìm nó bằng: SHOW log_directory;",
+      "dbmPgLogPathHelp": "Vị trí mà `log_directory` ở bước tham số đặt tệp log; collector phải đọc được tệp này. `SHOW log_directory;` xác nhận điều đó sau khi khởi động lại.",
       "dbmMysqlLogPathLabel": "Nhật ký lỗi MySQL",
       "dbmMariadbLogPathLabel": "Nhật ký lỗi MariaDB",
       "dbmMysqlLogPathHelp": "Collector phải có thể đọc tệp này. Tìm nó bằng: SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "Mở **Infra → Databases** và chọn một tab bên dưới. Deadlock và truy vấn bị chặn xuất hiện ngay khi cơ sở dữ liệu của bạn báo cáo; tab Activity sẽ đầy các phiên được lấy mẫu trong vòng một phút sau khi bộ thu khởi động, và các kế hoạch thực thi xuất hiện trên trang chi tiết của truy vấn. Sức khỏe bảng được điền sau khi chụp nhanh 60 giây đầu tiên.",
       "dbmVerifyFullSlowTableHealthDesc": "Mở **Infra → Databases** và chọn một tab bên dưới. Deadlock và truy vấn bị chặn xuất hiện ngay khi cơ sở dữ liệu của bạn báo cáo; tab Activity sẽ đầy các phiên được lấy mẫu trong vòng một phút sau khi bộ thu khởi động, và các kế hoạch ước tính xuất hiện trên trang chi tiết của truy vấn. Sức khỏe bảng mất tối đa năm phút — việc đọc kích thước bảng chậm hơn khi schema của bạn phát triển, vì vậy nó chạy ít thường xuyên hơn phần còn lại.",
       "dbmVerifyTableHealthDesc": "Mở **Infra → Databases** và chọn một tab bên dưới. Deadlock và truy vấn bị chặn xuất hiện ngay khi cơ sở dữ liệu của bạn báo cáo — một tab trống ở đó cho bạn biết liệu không có gì xảy ra hay không có gì đang được thu thập. Sức khỏe bảng được điền sau khi chụp nhanh 60 giây đầu tiên.",
+      "coverageOptional": "{signal} · tùy chọn",
       "gpuPlatformDocker": "Docker (máy chủ GPU)",
       "gpuTagline": "Mức sử dụng, bộ nhớ, nhiệt độ, công suất, xung nhịp và lỗi XID từ mọi GPU NVIDIA, được DCGM Exporter thu thập và gửi đi bằng OpenTelemetry Collector.",
       "gpuRuntime": "Máy chủ GPU",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "Gỡ wrapper Terraform",
       "uninstallDesc": "Xóa `o2-terraform` và `terraform.env`, chỉ khi trình cài đặt đã ghi chúng. Terraform, các bản sao lưu và dữ liệu đã có trong OpenObserve vẫn được giữ nguyên. Hãy thu hồi token tiếp nhận dữ liệu trong OpenObserve nếu không còn gì khác dùng đến nó."
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "Tự triển khai",
+    "pgHostingSelfHostedDesc": "Mọi thứ đều hoạt động ở đây: chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng qua mạng, cùng deadlock, mẫu câu lệnh chậm và plan đã thực thi từ log máy chủ.",
+    "pgHostingDockerDesc": "Mọi thứ đều hoạt động ở đây. Deadlock, mẫu câu lệnh chậm và plan đã thực thi lấy từ log trong volume dữ liệu của container, nên collector phải đọc được thư mục đó.",
+    "pgHostingKubernetesDesc": "Chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng hoạt động qua mạng từ một collector trong cluster. Deadlock, mẫu câu lệnh chậm và plan đã thực thi lấy từ tệp log máy chủ, mà một pod collector riêng không thể truy cập.",
+    "pgHostingRdsDesc": "Chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng hoạt động qua mạng. Deadlock, mẫu câu lệnh chậm và plan đã thực thi cần tệp log máy chủ, mà RDS không cung cấp; plan ước lượng vẫn hiển thị.",
+    "pgHostingAuroraDesc": "Chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng hoạt động qua mạng. Trỏ collector vào endpoint **instance** writer, không phải endpoint cluster. Deadlock, mẫu câu lệnh chậm và plan đã thực thi cần tệp log máy chủ, mà Aurora không cung cấp; plan ước lượng vẫn hiển thị.",
+    "pgHostingCloudSqlDesc": "Chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng hoạt động qua mạng. Deadlock, mẫu câu lệnh chậm và plan đã thực thi cần tệp log máy chủ, mà Cloud SQL không cung cấp; plan ước lượng vẫn hiển thị.",
+    "pgHostingAlloydbDesc": "Chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng hoạt động qua mạng. Deadlock, mẫu câu lệnh chậm và plan đã thực thi cần tệp log máy chủ, mà AlloyDB không cung cấp; plan ước lượng vẫn hiển thị.",
+    "pgHostingAzureDesc": "OpenTelemetry Collector kết nối tới Flexible Server qua mạng để lấy chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn và tình trạng bảng. Một pipeline ARM template tùy chọn (Diagnostic Settings → Event Hub → Function, không dùng collector) bổ sung deadlock, câu lệnh chậm và plan đã thực thi từ log máy chủ.",
+    "pgPrepareTitle": "Tạo role giám sát",
+    "pgPrepareDesc": "Một khối SQL làm tất cả: role, `pg_monitor` để collector đọc được truy vấn của các session khác, và extension `pg_stat_statements` mà truy vấn hàng đầu phía máy chủ đọc. Chạy nó với quyền superuser **trong cơ sở dữ liệu bạn sẽ giám sát** — extension tồn tại theo từng cơ sở dữ liệu — trong một SQL client, **không phải** shell của bạn.",
+    "pgPrepareManagedDesc": "Kết nối với tư cách admin tới endpoint **primary**, trong cơ sở dữ liệu bạn sẽ giám sát, và chạy lệnh này một lần: nó tạo role, cấp `pg_monitor` để collector đọc được truy vấn của các session khác, và tạo extension `pg_stat_statements` mà truy vấn hàng đầu phía máy chủ đọc (extension tồn tại theo từng cơ sở dữ liệu).",
+    "pgPrepareK8sDesc": "Chạy nó bên trong pod primary, trong cơ sở dữ liệu bạn sẽ giám sát. Nó tạo role, cấp `pg_monitor` để collector đọc được truy vấn của các session khác, và tạo extension `pg_stat_statements` mà truy vấn hàng đầu phía máy chủ đọc (extension tồn tại theo từng cơ sở dữ liệu).",
+    "pgAzurePrepareNote": "Flexible Server trên Postgres 16 trở lên có thể từ chối `GRANT pg_monitor`; thay vào đó hãy cấp `pg_read_all_settings` và `pg_read_all_stats` cho role. Trên Single Server đã ngừng hỗ trợ, tài khoản đăng nhập là `myuser{'@'}<server>`.",
+    "pgParamsTitle": "Đặt các tham số máy chủ",
+    "pgParamsSelfHostedDesc": "Thêm những dòng này vào `postgresql.conf`, sau đó **khởi động lại** Postgres (`sudo systemctl restart postgresql`; trên Windows khởi động lại dịch vụ postgresql từ Services hoặc `pg_ctl restart -D <data directory>`). Những dòng đầu là thứ truy vấn hàng đầu và hoạt động cần; các dòng logging là thứ đổ dữ liệu cho trang Deadlocks và Slowest-calls.",
+    "pgParamsDockerDesc": "Thêm các cờ này sau tên image trong lệnh `docker run` (hoặc `command:` của compose) khởi động Postgres, rồi tạo lại container — chỉ khởi động lại thì các cờ cũ vẫn được giữ. Log nằm trong volume dữ liệu dưới `log/`.",
+    "pgParamsKubernetesDesc": "Đặt chúng trên resource mà operator của bạn quản lý; nó tải lại ngay và chỉ khởi động lại vòng cho các tham số tĩnh. CloudNativePG cũng nạp sẵn `pg_stat_statements` và tự tạo extension trong mọi cơ sở dữ liệu. Các dòng logging được cố ý bỏ qua — xem ghi chú.",
+    "pgParamsRdsDesc": "Instance phải dùng một parameter group **tùy chỉnh** (nhóm mặc định là chỉ đọc). Áp dụng các tham số, rồi khởi động lại instance để các tham số tĩnh có hiệu lực. RDS for PostgreSQL 10 trở lên nạp sẵn `pg_stat_statements` theo mặc định, nên lệnh không đụng tới `shared_preload_libraries` — nếu bạn đã tùy chỉnh danh sách đó, hãy giữ `pg_stat_statements` trong đó.",
+    "pgParamsAuroraDesc": "Aurora nhận chúng trên parameter group của **cluster**; khởi động lại writer cho các tham số tĩnh. Aurora nạp sẵn `pg_stat_statements` theo mặc định, nên lệnh không đụng tới `shared_preload_libraries` — nếu bạn đã tùy chỉnh danh sách đó, hãy giữ `pg_stat_statements` trong đó.",
+    "pgParamsCloudSqlDesc": "`pg_stat_statements` đã được nạp sẵn trên Cloud SQL, nên chỉ cần các cờ này. `--database-flags` **thay thế** toàn bộ danh sách cờ — hãy thêm mọi cờ mà instance đã có. gcloud sẽ khởi động lại instance khi một cờ cần điều đó.",
+    "pgParamsAlloydbDesc": "`pg_stat_statements` đã được nạp sẵn trên AlloyDB, nên chỉ cần các cờ này. `--database-flags` **thay thế** toàn bộ danh sách cờ — hãy thêm mọi cờ mà instance đã có. Bản cập nhật sẽ khởi động lại instance khi một cờ cần điều đó.",
+    "pgParamsAzureDesc": "Flexible Server: mỗi tham số một lệnh, sau đó khởi động lại máy chủ. Mọi Flexible Server đều đã nạp sẵn `pg_stat_statements`, nên `shared_preload_libraries` được để nguyên; `azure.extensions` là danh sách cho phép để `CREATE EXTENSION pg_stat_statements` thành công.",
+    "pgCheckTitle": "Kiểm tra cơ sở dữ liệu đã sẵn sàng",
+    "pgCheckDesc": "Chạy nó sau khi khởi động lại, với bất kỳ user nào. Mọi dòng đều phải ghi OK — dòng FAIL sẽ nêu cách khắc phục. Các dòng được đánh dấu khuyến nghị không chặn gì cả.",
+    "pgCheckLogsDesc": "Chạy nó sau khi khởi động lại, với bất kỳ user nào. Mọi dòng đều phải ghi OK — dòng FAIL sẽ nêu cách khắc phục; các dòng được đánh dấu khuyến nghị không chặn gì cả. Những dòng cuối báo cáo hợp đồng logging mà bộ phân tích deadlock phụ thuộc vào, và các thiết lập volume quyết định chi phí của log.",
+    "pgConfigureDesc": "Ghi một tệp `config.yaml` — đặt vị trí cơ sở dữ liệu của bạn ở bên dưới. Nó chạy `postgresql` (Metrics), `postgresql/dbm_events` (Activity, Queries), `sqlquery/pg_blocking` (Blocked queries) và `sqlquery/pg_table_stats` + `pg_index_stats` (Table health). Không có log receiver — deadlock, câu lệnh chậm và plan đã thực thi không được thu thập ở đây.",
+    "pgConfigureLogDesc": "Ghi một tệp `config.yaml` — đặt vị trí cơ sở dữ liệu của bạn và tệp log cần tail. Nó chạy `postgresql` (Metrics), `postgresql/dbm_events` (Activity, Queries), `sqlquery/pg_blocking` (Blocked queries), `sqlquery/pg_table_stats` + `pg_index_stats` (Table health) và `filelog/pg_deadlocks` trên tệp log (Deadlocks, Samples, plan đã thực thi).",
+    "pgRunDesc": "Khởi động collector với thông tin đăng nhập của role giám sát. Cấu hình đọc chúng từ `PGUSER` và `PGPASS`, nên mật khẩu không bao giờ nằm trong tệp.",
+    "pgEndpointLabel": "Endpoint cơ sở dữ liệu",
+    "pgAdminUserLabel": "Đăng nhập quản trị",
+    "pgAdminUserHelp": "Chỉ dùng một lần, để tạo role giám sát.",
+    "pgQuickInstallSslDesc": "Cài đặt, cấu hình và khởi động OpenTelemetry Collector bằng **một lệnh duy nhất** — đặt vị trí cơ sở dữ liệu của bạn và chạy lệnh. **Trình cài đặt kết nối bằng SSL.** Nếu máy chủ của bạn không có SSL (mặc định với image `postgres` và nhiều bản tự triển khai), hãy dùng đường thủ công hoặc bật SSL trước; nếu đoán sai, log collector sẽ hiện `SSL is not enabled on the server`, và chỉ có Activity và Top queries được đổ dữ liệu.",
+    "pgVerifyExplainNoise": "`failed to explain statement … syntax error at or near \"$n\"` trong log collector là do receiver truy vấn hàng đầu đang explain chính câu SQL có tham số của nó; hãy bỏ qua.",
+    "pgTagline": "Chỉ số và Giám sát cơ sở dữ liệu cho PostgreSQL — hoạt động, truy vấn hàng đầu, chặn, deadlock và tình trạng bảng, được thu thập bởi OpenTelemetry Collector.",
+    "pgUserLabel": "Role giám sát",
+    "pgUserHelp": "Được tạo ở đây; mọi lệnh sau đó đều dùng tên này.",
+    "pgDatabaseHelp": "Cơ sở dữ liệu cần giám sát; role và extension được tạo ở đây (CREATE EXTENSION tính theo từng cơ sở dữ liệu).",
+    "pgVerifyTableHealthPerInstance": "Tình trạng bảng tính theo từng instance; nếu hai card cùng trỏ tới một máy chủ, bạn sẽ chỉ thấy các bảng của nó một lần.",
+    "k8sPgNamespaceLabel": "Namespace cơ sở dữ liệu",
+    "pgHostIdentityHelp": "Nên dùng hostname của máy chủ (`hostname -f`) thay vì `localhost` nếu có thể: đó là tên instance mà mọi trang nhóm theo, và `localhost` khiến dữ liệu SQL và log rơi vào một instance thứ hai.",
+    "pgDockerHostHelp": "`host.docker.internal` giúp container khác truy cập Postgres publish trên máy Docker host (Linux cần cờ `--add-host` mà bước chạy thêm vào); từ chính máy host hãy dùng `localhost`. Bất cứ gì bạn nhập ở đây chính là tên instance mà mọi trang nhóm theo.",
+    "dbmPgWinLogPathHelp": "Postgres trên Windows ghi log dưới `<data directory>\\log`; `SHOW data_directory;` cho biết thư mục đó.",
+    "pgCollectorInstallDesc": "Tải bản Contrib — các database receiver chỉ có trong bản này. Trong container, hãy pull image; trong Kubernetes, tạo namespace mà collector chạy trong đó và xác nhận bạn được phép triển khai ở đó.",
+    "pgRunServiceTitle": "Giữ nó chạy như một dịch vụ (tùy chọn)",
+    "pgRunServiceDesc": "Lệnh ở trên sẽ dừng khi terminal của bạn đóng. Trên Linux, hãy cài collector như một unit systemd (bên dưới) để nó tồn tại qua các lần đăng xuất và khởi động lại; trên macOS chạy nó dưới launchd, trên Windows đăng ký nó như một dịch vụ (ví dụ với `sc.exe create`).",
+    "pgVerifyLogTitle": "Giám sát cơ sở dữ liệu · Xem deadlock, truy vấn bị chặn và hoạt động",
+    "pgVerifyNetworkTitle": "Giám sát cơ sở dữ liệu · Xem hoạt động, truy vấn bị chặn và tình trạng bảng",
+    "pgSectionPrepare": "Chuẩn bị máy chủ",
+    "pgSectionCollector": "OpenTelemetry Collector — chỉ số, hoạt động, truy vấn hàng đầu, truy vấn bị chặn, tình trạng bảng",
+    "pgSectionAzureLogs": "Nhật ký máy chủ qua Azure — tùy chọn, không cần collector",
+    "pgSectionVerify": "Xác minh Giám sát cơ sở dữ liệu",
+    "pgAzureLogsParamsTitle": "Azure log pipeline (mẫu ARM) · 1/2 — tham số máy chủ",
+    "pgAzureLogsParamsDesc": "Flexible Server không có tệp nhật ký để collector đọc, nhưng Diagnostic Settings của nó có thể truyền nhật ký máy chủ tới OpenObserve, giúp điền Deadlocks, Slowest calls và các kế hoạch thực thi trên trang của một truy vấn. Các tham số này làm cho nhật ký mang dữ liệu đó: `auto_explain` ở định dạng JSON, thời lượng câu lệnh, thời gian chờ khóa. Lệnh đầu tiên nối thêm vào `shared_preload_libraries` và khởi động lại máy chủ; các lệnh còn lại áp dụng ngay.",
+    "pgAzureLogsDeployTitle": "Azure log pipeline (mẫu ARM) · 2/2 — triển khai",
+    "pgAzureLogsDeployDesc": "Việc này triển khai các tài nguyên Azure (Event Hub, một Function serverless, Diagnostic Settings) bằng mẫu ARM — đây không phải collector và không cần collector; nó hoạt động cùng hoặc không cùng collector ở trên. Nó chỉ gửi nhật ký máy chủ, bổ sung Deadlocks, Samples (câu lệnh chậm) và kế hoạch thực thi; chỉ số, hoạt động và truy vấn hàng đầu vẫn đến từ collector. Nó tạo một không gian tên Event Hub (Standard), một Function App gói tiêu thụ cùng tài khoản lưu trữ, và một Diagnostic Setting trên máy chủ (danh mục `PostgreSQLLogs`). Function biến mỗi dòng nhật ký thành cùng các bản ghi mà tail nhật ký của collector tạo ra và gửi chúng tới `_o2_dbm_server`. Đây là các tài nguyên Azure có tính phí; Function chạy từ gói đã xuất bản, nên không có gì cần tải lên.",
+    "pgAzureLogsDeployNote": "Hãy dùng tài khoản dịch vụ để đăng nhập OpenObserve thay vì tài khoản của bạn. Mẫu không thể gắn máy chủ ở đăng ký khác — hãy chạy `configure-diagnostic-settings.sh` từ kho lưu trữ khi đã đăng nhập vào đăng ký đó. Các bản ghi đầu tiên mất vài phút, và sẽ không có gì đến cho đến khi các tham số ở trên được đặt.",
+    "pgAzureLogsDocLink": "Azure PostgreSQL log pipeline (o2-datasource)",
+    "azureLogsRgLabel": "Nhóm tài nguyên pipeline",
+    "azureLocationLabel": "Vị trí",
+    "pgPlacementSelfHosted": "Thường là chính máy chủ cơ sở dữ liệu; bất kỳ máy chủ nào có thể kết nối tới nó trên cổng 5432 đều được.",
+    "pgPlacementDocker": "Máy chủ Docker, hoặc một container trên cùng mạng với container cơ sở dữ liệu.",
+    "pgPlacementKubernetes": "Một Deployment trong cùng cụm; nó kết nối tới cơ sở dữ liệu thông qua Service của nó.",
+    "pgPlacementAws": "Một VM Linux hoặc workload Kubernetes trong cùng VPC, với lưu lượng ra cổng 5432 tới endpoint được security group cho phép.",
+    "pgPlacementGcp": "Một VM hoặc workload GKE trong cùng VPC (hoặc qua Auth Proxy) có thể kết nối tới IP riêng.",
+    "pgPlacementAzure": "Một VM hoặc workload AKS trong cùng VNet, hoặc một máy chủ được quy tắc tường lửa của máy chủ cho phép.",
+    "pgCoverageMetrics": "Chỉ số",
+    "pgCoverageActivity": "Hoạt động",
+    "pgCoverageTopQueries": "Truy vấn hàng đầu",
+    "pgCoverageBlockedQueries": "Truy vấn bị chặn",
+    "pgCoverageTableHealth": "Tình trạng bảng",
+    "pgCoverageDeadlocks": "Deadlock",
+    "pgCoverageSlowStatements": "Câu lệnh chậm",
+    "pgCoverageExecutedPlans": "Kế hoạch thực thi",
+    "pgCoverageWhyK8s": "Nhật ký máy chủ nằm trong pod cơ sở dữ liệu",
+    "pgCoverageWhyManaged": "Cần tệp nhật ký máy chủ, mà {provider} không cung cấp",
+    "pgCoverageWhyManagedPlans": "Cần tệp nhật ký máy chủ, mà {provider} không cung cấp; kế hoạch ước tính vẫn xuất hiện trên trang chi tiết của truy vấn",
+    "pgCoverageWhyAzure": "Qua pipeline nhật ký Azure ở phần bên dưới",
+    "pgInstallerNoLogCaveat": "Trên {hosting}, tail nhật ký không tìm thấy tệp nào, nên deadlock, câu lệnh chậm và kế hoạch thực thi sẽ không đến từ lệnh này.",
+    "pgInstallerNoLogCaveatAzure": "Trên {hosting}, tail nhật ký không tìm thấy tệp nào, nên deadlock, câu lệnh chậm và kế hoạch thực thi sẽ không đến từ lệnh này — hãy dùng phần pipeline nhật ký Azure cho những mục đó.",
+    "k8sHostLabel": "Tên DNS của Service",
+    "k8sPgPodLabel": "Pod chính",
+    "k8sPgPodHelp": "CloudNativePG đặt tên pod chính là `<cluster>-1` lúc đầu; `kubectl cnpg status <cluster>` hiển thị pod hiện tại.",
+    "rdsParamGroupLabel": "Nhóm tham số",
+    "rdsInstanceLabel": "Mã định danh phiên bản DB",
+    "auroraClusterParamGroupLabel": "Nhóm tham số cụm",
+    "auroraInstanceLabel": "Mã định danh phiên bản writer",
+    "cloudSqlInstanceLabel": "Tên phiên bản",
+    "alloydbInstanceLabel": "ID phiên bản",
+    "alloydbClusterLabel": "ID cụm",
+    "alloydbRegionLabel": "Khu vực",
+    "azureRgLabel": "Nhóm tài nguyên",
+    "azureServerLabel": "Tên máy chủ",
+    "dbmPgDockerLogPathHelp": "Đường dẫn trên máy chủ Docker Linux (`docker volume inspect pgdata` hiển thị nó; đọc nó cần quyền root). Trên Docker Desktop, đường dẫn đó không tồn tại và Docker gắn một thư mục trống, nên tail không đọc được gì: hãy bind volume dữ liệu vào một thư mục trên máy chủ khi bạn khởi động Postgres (`-v ./pgdata:/var/lib/postgresql/data`) và đặt giá trị này thành `./pgdata/log/postgresql-*.log`.",
+    "dbmVerifyNetworkDesc": "Mở **Hạ tầng → Cơ sở dữ liệu** và chọn một tab bên dưới. Truy vấn bị chặn xuất hiện ngay khi một truy vấn được lấy mẫu; tab Hoạt động chứa đầy các phiên được lấy mẫu trong vòng một phút kể từ khi collector khởi động, và kế hoạch ước tính xuất hiện trên trang chi tiết của truy vấn. Tình trạng bảng mất tới năm phút — việc đọc kích thước bảng chậm dần khi lược đồ của bạn phát triển, nên nó chạy ít thường xuyên hơn phần còn lại. Deadlock và mẫu câu lệnh chậm đến từ tệp nhật ký máy chủ, mà hosting này không cung cấp.",
+    "dbmEnterpriseTabsNote": "Truy vấn bị chặn, Deadlock và Tình trạng bảng cần bản OpenObserve Enterprise; trên bản mã nguồn mở, các tab này hiển thị ở trạng thái khóa.",
+    "dbInstallerDbmNoteAbove": "Thêm `--dbm`: mẫu hoạt động và truy vấn hàng đầu (Hoạt động, Truy vấn), chuỗi chặn (Truy vấn bị chặn), thống kê bảng và chỉ mục (Tình trạng bảng), cùng phần cuối nhật ký máy chủ cho deadlock, câu lệnh chậm và kế hoạch thực thi. Phải thực hiện trước các bước về role, tham số và tự kiểm tra ở trên; đã chạy rồi? Hãy hoàn tất các bước đó rồi chạy lại với cùng tên dịch vụ — nó sẽ cập nhật tại chỗ.",
+    "dbInstallerMetricsOnlyNoteAbove": "Chỉ lấy chỉ số: receiver `postgresql` — kết nối, commit, kích thước, block, khóa — cho trang Chỉ số và bảng điều khiển. Không có trang Giám sát cơ sở dữ liệu."
   },
   "dashboard": {
     "panelDraft": {
@@ -12642,6 +12748,7 @@
       "anomalyImportSuccess": "Phát hiện bất thường - {index}: \"{name}\" đã được nhập thành công",
       "anomalyImportFailed": "Phát hiện bất thường - {index}: nhập \"{name}\" thất bại — {reason}",
       "nameRequired": "Cảnh báo - {index}: Tên là bắt buộc và phải là chuỗi hợp lệ.",
+      "nameExists": "Cảnh báo - {index}: \"{name}\" đã tồn tại trong thư mục này. Nhập tên mới.",
       "streamTypeInvalid": "Cảnh báo - {index}: Loại Stream là bắt buộc và phải là một trong: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Cảnh báo - {index}: Tên stream là bắt buộc, phải tồn tại trong danh sách stream và phải là chuỗi hợp lệ.",
       "destinationsArray": "Cảnh báo - {index}: Đích phải là một mảng.",
@@ -15892,6 +15999,10 @@
       "reviewSetUp": "Xem lại gói",
       "reviewSetUpLabel": "Xem lại gói {title}",
       "bestStart": "Nơi tốt nhất để bắt đầu",
+      "setUpCard": {
+        "title": "Thiết lập gói khởi đầu",
+        "description": "Bảng điều khiển và cảnh báo được xây dựng cho dữ liệu của bạn."
+      },
       "cards": {
         "andMore": "{list} và {count} mục khác",
         "panels": "{count} panel | {count} panel",
@@ -18689,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Tìm kiếm dịch vụ",
       "noStreamsDetected": "Không phát hiện stream nào. Đảm bảo chỉ số đồ thị dịch vụ bao gồm nhãn stream_name.",
-      "borderColor": "Màu viền",
-      "borderColorMetric": "Lỗi",
       "dashedRingInferred": "Vòng nét đứt: phụ thuộc được suy ra",
       "nodeSize": "Kích thước nút",
       "nodeSizeMetric": "Yêu cầu",
@@ -18708,11 +18817,9 @@
         "warning": "5 – 10%",
         "critical": "> 10%"
       },
-      "entities": "thực thể",
-      "distribution": "Phân phối",
-      "total": "Tổng",
-      "showTypes": "Hiển thị loại",
       "typesFiltered": "Một số loại bị ẩn. Mở để thay đổi những gì hiển thị.",
+      "entityCount": "{count} thực thể | {count} thực thể",
+      "healthTiersInfo": "Màu viền thể hiện tỷ lệ lỗi: ổn định {healthy}, suy giảm {degraded}, cảnh báo {warning}, nghiêm trọng {critical}",
       "zoomIn": "Phóng to",
       "zoomOut": "Thu nhỏ",
       "fitToScreen": "Vừa màn hình",
@@ -19771,6 +19878,36 @@
     "delayMessage": "Lịch sử sử dụng & chi phí có thể bị trễ"
   },
   "correlation": {
+    "alertMarker": "Cảnh báo",
+    "alertMarkerCount": "{count} cảnh báo",
+    "alertWatchedBy": "Được theo dõi bởi {names}",
+    "alertWatchesMetric": "Cảnh báo theo dõi chỉ số này",
+    "alertFiresAt": "kích hoạt khi {condition}",
+    "alertFilteredBy": "Được lọc bởi",
+    "alertScopeNotApplied": "Không áp dụng: không thể thêm bộ lọc này vào truy vấn của cảnh báo một cách an toàn, nên biểu đồ hiển thị mọi giá trị",
+    "alertEdited": "Cảnh báo đã được chỉnh sửa {time}, sau khi sự cố này bắt đầu. Biểu đồ dùng truy vấn hiện tại.",
+    "alertDeleted": "Cảnh báo này đã bị xóa, nên không thể chạy truy vấn của nó. Biểu đồ hiển thị giá trị trung bình của chỉ số.",
+    "alertDeletedScoped": "Cảnh báo này đã bị xóa, nên không thể chạy truy vấn của nó. Biểu đồ hiển thị giá trị trung bình của chỉ số cho {scope}.",
+    "alertQueryFailed": "Không thể tải {stream}",
+    "alertQueryFailedMore": "Không thể tải {stream} và {count} mục khác",
+    "alertQueryFailedIn": "Truy vấn của {alerts} trong tab {group} đã thất bại: {error}",
+    "alertQueryFailedDetail": "Truy vấn của {alerts} đã thất bại: {error}",
+    "groupNoDataTitleOne": "Không có dữ liệu cho {metric} trong {scope}",
+    "groupNoDataTitleMany": "Không có dữ liệu cho {count} chỉ số trong {scope}",
+    "groupNoDataTitleOneUnscoped": "Không có dữ liệu cho {metric}",
+    "groupNoDataTitleManyUnscoped": "Không có dữ liệu cho {count} chỉ số",
+    "groupNoDataChecked": "Chúng tôi đã kiểm tra {list} trong {window}.",
+    "groupNoDataMore": "{count} mục khác",
+    "groupNoDataNoneOne": "Nó không có dữ liệu cho {scope}.",
+    "groupNoDataNoneTwo": "Cả hai đều không có dữ liệu cho {scope}.",
+    "groupNoDataNoneMany": "Không có mục nào có dữ liệu cho {scope}.",
+    "groupNoDataNoneOneUnscoped": "Nó không có dữ liệu trong khoảng thời gian này.",
+    "groupNoDataNoneTwoUnscoped": "Cả hai đều không có dữ liệu trong khoảng thời gian này.",
+    "groupNoDataNoneManyUnscoped": "Không có mục nào có dữ liệu trong khoảng thời gian này.",
+    "groupNoDataShowOne": "Hiển thị chỉ số",
+    "groupNoDataShowMany": "Hiển thị {count} chỉ số",
+    "groupNoDataWiden": "Mở rộng đến {scope}",
+    "alertLogsBlocked": "{stream} bị loại ra: không thể đưa điều kiện của cảnh báo vào tìm kiếm này, nên các hàng của nó sẽ không phải là những hàng mà cảnh báo đã đếm.",
     "unstableDimensionNote": "Thứ nguyên không ổn định - thay đổi khi pod khởi động lại. Mặc định: Tất cả giá trị.",
     "streamsSelectedCount": "Đã chọn {selected} trên {total}",
     "importSemanticGroupsTitle": "Nhập nhóm ngữ nghĩa",
@@ -28203,7 +28340,8 @@
       "reload": "Làm mới",
       "lastRefreshed": "Làm mới lần cuối {age}",
       "loadFailed": "Không thể tải dữ liệu cơ sở dữ liệu. Hãy thử lại hoặc thu hẹp phạm vi thời gian.",
-      "actions": "Hành động"
+      "actions": "Hành động",
+      "createAlert": "Tạo cảnh báo"
     },
     "header": {
       "title": "Cơ sở dữ liệu",
@@ -28219,18 +28357,22 @@
       "blockingFixHint": "Gửi câu lệnh của phiên gốc, thời gian rảnh và số phiên bị kẹt phía sau nó đến @:{'brand.autobot'}."
     },
     "filters": {
+      "all": "Tất cả",
       "allEngines": "Tất cả engine",
       "allInstances": "Tất cả cơ sở dữ liệu",
       "allNamespaces": "Tất cả lược đồ",
       "allEnvs": "Tất cả môi trường",
       "allServices": "Tất cả dịch vụ",
       "scope": "Bộ lọc",
+      "moreFilters": "Thêm bộ lọc",
+      "setByInstance": "Được đặt bởi instance đã chọn",
+      "failedOnly": "Chỉ lỗi",
       "clearScope": "Xóa tất cả",
       "removeScope": "Xóa bộ lọc này",
       "popoverTitle": "Thu hẹp phạm vi này",
       "dimension": {
         "system": "Công cụ",
-        "instance": "Cơ sở dữ liệu",
+        "instance": "Instance",
         "namespace": "Lược đồ",
         "env": "Môi trường",
         "service": "Dịch vụ",
@@ -28264,7 +28406,7 @@
         "p99": "1% chậm nhất",
         "services": "Được sử dụng bởi",
         "load": "Thời gian cơ sở dữ liệu",
-        "attention": "Cần chú ý"
+        "attention": "Tình trạng"
       },
       "summary": {
         "databases": "Cơ sở dữ liệu",
@@ -28273,10 +28415,9 @@
         "failed": "Thất bại"
       },
       "databaseCount": "1 cơ sở dữ liệu | {count} cơ sở dữ liệu",
-      "openQueries": "Xem truy vấn của nó",
-      "viewMetrics": "Xem chỉ số",
-      "alertMe": "Cảnh báo tôi",
+      "openTopQueries": "Mở Truy vấn hàng đầu",
       "columnHints": {
+        "instance": "Mở rộng một cơ sở dữ liệu để xem các schema của nó, sau đó xem các ứng dụng truy vấn từng schema.",
         "qps": "Lời gọi mỗi giây — số lời gọi trong cửa sổ này chia cho độ dài của nó, để chế độ xem 15 phút và chế độ xem 4 giờ vẫn so sánh được.",
         "p50": "Một nửa số lệnh gọi hoàn tất nhanh hơn mức này. Được đo từ các lệnh gọi đã hoàn tất trong trace của ứng dụng của bạn.",
         "p95": "Phần đuôi chậm — 1 trong 20 lệnh gọi mất ít nhất từng này thời gian. Được đo từ các lệnh gọi đã hoàn tất trong trace của ứng dụng của bạn.",
@@ -28286,17 +28427,12 @@
       },
       "failedChip": "{count} thất bại",
       "columnSubLabels": {
-        "attention": "từ cơ sở dữ liệu",
-        "load": "từ ứng dụng của bạn",
         "calls": "từ ứng dụng của bạn"
-      },
-      "attention": {
-        "connections": "kết nối",
-        "noLimit": "không có giới hạn được công bố",
-        "unknown": "không được đo"
       }
     },
     "queries": {
+      "allFromApp": "Tất cả truy vấn ở đây đều đến từ {app}.",
+      "allOnInstance": "Tất cả truy vấn ở đây chạy trên {instance}.",
       "searchPlaceholder": "Tìm kiếm văn bản truy vấn, bảng hoặc dịch vụ…",
       "trendLabel": "Thời gian của truy vấn này đã thay đổi như thế nào trong phạm vi",
       "otherRow": "Tất cả truy vấn khác",
@@ -28361,23 +28497,19 @@
       "errorsNone": "không có",
       "errorsAll": "tất cả",
       "actions": {
-        "open": "Mở chi tiết",
         "traces": "Xem các trace mẫu",
         "copy": "Sao chép truy vấn",
         "copied": "Đã sao chép truy vấn",
-        "copyFailed": "Không thể sao chép truy vấn.",
-        "alert": "Cảnh báo tôi nếu điều này chậm lại"
+        "copyFailed": "Không thể sao chép truy vấn."
       },
       "otherRowTextFor": "Tất cả các truy vấn khác trên {database}",
-      "otherRowDetailShort": "— {calls} cuộc gọi.",
-      "columnSubLabels": {
-        "calls": "máy chủ nơi được báo cáo",
-        "load": "máy chủ nơi được báo cáo"
-      }
+      "otherRowDetailShort": "— {calls} cuộc gọi."
     },
     "insights": {
+      "title": "Thông tin chi tiết",
+      "empty": "Không có gì nổi bật so với kỳ so sánh này.",
       "showRows": "Hiển thị truy vấn này | Hiển thị {count} truy vấn này",
-      "clearFilter": "Xóa bộ lọc",
+      "clearFilter": "Xóa bộ lọc thông tin chi tiết",
       "alsoAffects": "và {count} truy vấn khác | và {count} truy vấn khác",
       "showLess": "Hiển thị ít hơn",
       "more": "{count} nữa | {count} nữa",
@@ -28426,29 +28558,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "Không có gì để đo trong phạm vi và bộ lọc bạn đã chọn.",
-      "lineHealthy": "Bạn đang xem {percent}% thời gian của cơ sở dữ liệu này — {count} loại truy vấn nặng nhất.",
-      "lineRemainder": "Bạn đang xem {percent}% thời gian của cơ sở dữ liệu này. Phần còn lại nằm trong các truy vấn nhẹ hơn mà chúng tôi không liệt kê từng cái.",
-      "lineStale": "Việc đếm của chúng tôi chậm {minutes} phút, vì vậy các truy vấn gần đây nhất có thể chưa có ở đây.",
+      "lineStale": "Việc đếm của chúng tôi bị trễ {lag}, vì vậy các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
       "lineTruncated": "Có nhiều dữ liệu hơn trong đoạn cuối so với những gì chúng tôi có thể tiếp nhận, vì vậy các con số mới nhất bị đếm thiếu.",
-      "lineTruncatedStale": "Có nhiều dữ liệu hơn trong đoạn cuối so với những gì chúng tôi có thể tiếp nhận, và việc đếm của chúng tôi chậm {minutes} phút — các con số mới nhất bị đếm thiếu, và các truy vấn gần đây nhất có thể chưa có ở đây.",
+      "lineTruncatedStale": "Có nhiều dữ liệu trong giai đoạn gần nhất hơn mức chúng tôi có thể tiếp nhận, và việc đếm của chúng tôi bị trễ {lag} — các số mới nhất bị đếm thiếu, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
       "lineGap": "{minutes} phút bị thiếu trong cửa sổ này. Việc đếm của chúng tôi dừng lúc {stopped} và chỉ có thể lùi lại {reach} phút, vì vậy không có gì bao phủ {from}–{to}.",
-      "lineSubset": "Bạn đã lọc theo {filter}, vì vậy các tỷ lệ phần trăm này mô tả các hàng được hiển thị, không phải toàn bộ cơ sở dữ liệu.",
-      "lineHealthyAll": "Bạn đang xem mọi truy vấn đã chạy. Tốc độ ở đây được đo trên mọi lệnh gọi, vì vậy chúng chính xác.",
-      "lineHealthyAllEstimated": "Bạn đang xem mọi truy vấn đã chạy. Tốc độ ở đây được kết hợp từ một số khoảng thời gian, vì vậy chúng gần đúng nhưng không chính xác.",
-      "lineCountedTo": "Đã đếm đến {time}; nửa phút cuối vẫn đang được cập nhật.",
-      "lineExact": "Tất cả cơ sở dữ liệu đang báo cáo. Tốc độ ở đây được đo trên mọi lệnh gọi, vì vậy chúng chính xác.",
-      "lineExactEstimated": "Tất cả cơ sở dữ liệu đang báo cáo. Tốc độ ở đây được kết hợp từ một số khoảng thời gian, vì vậy chúng gần đúng nhưng không chính xác.",
-      "lineExactSlowestSchema": "Tất cả cơ sở dữ liệu đều đang gửi dữ liệu. Tốc độ chính xác theo từng lược đồ; cơ sở dữ liệu có nhiều lược đồ sẽ hiển thị lược đồ chậm nhất.",
-      "lineSubsetUnnamed": "Bộ lọc của bạn thu hẹp phạm vi này xuống dưới mức mà các tổng này cộng lại, vì vậy tỷ lệ phần trăm mô tả các hàng được hiển thị thay vì toàn bộ cơ sở dữ liệu.",
-      "lineQuery": "Thời gian được đo từ ứng dụng của bạn, vì vậy chúng bao gồm thời gian mạng và thời gian chờ kết nối trống.",
       "lineUncodedErrors": "{percent} số lỗi ở đây trả về mà không có mã lý do, vì vậy chúng có thể được đếm nhưng không giải thích được.",
-      "lineSubsetStale": "Bạn đã lọc theo {filter}, và việc đếm của chúng tôi chậm {minutes} phút — các tỷ lệ phần trăm này mô tả các hàng được hiển thị, và các truy vấn gần đây nhất có thể chưa có ở đây.",
-      "lineSubsetUnnamedStale": "Bộ lọc của bạn thu hẹp phạm vi này xuống dưới mức mà các tổng này cộng lại, và việc đếm của chúng tôi chậm {minutes} phút — các tỷ lệ phần trăm mô tả các hàng được hiển thị, và các truy vấn gần đây nhất có thể chưa có ở đây.",
-      "lineCountedToBehind": "Đã đếm đến {time}; chúng tôi chậm {minutes} phút."
+      "lineSubsetStale": "Bạn đã lọc theo {filter}, và việc đếm của chúng tôi bị trễ {lag} — các tỷ lệ phần trăm này mô tả các hàng được hiển thị, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
+      "lineSubsetUnnamedStale": "Các bộ lọc của bạn thu hẹp phạm vi này xuống dưới mức mà các tổng này được tính gộp, và việc đếm của chúng tôi bị trễ {lag} — các tỷ lệ phần trăm mô tả các hàng được hiển thị, và các truy vấn gần nhất có thể chưa xuất hiện ở đây.",
+      "details": "Chi tiết",
+      "bannerYesterday": "hôm qua {time}",
+      "bannerToday": "hôm nay {time}",
+      "bannerGapToday": "Không có dữ liệu từ {from} đến {to} hôm nay ({minutes} phút). Quá trình thu thập có thể đã dừng.",
+      "bannerGap": "Không có dữ liệu từ {from} đến {to} ({minutes} phút). Quá trình thu thập có thể đã dừng.",
+      "bannerNeverAggregated": "Vẫn đang đếm phạm vi này. Các số đầu tiên thường xuất hiện trong vòng 15 phút.",
+      "bannerStale": "Việc đếm bị trễ {lag}. Các truy vấn mới nhất có thể bị thiếu.",
+      "bannerTruncated": "Quá nhiều dữ liệu gần đây để tiếp nhận. Các số mới nhất bị đếm thiếu.",
+      "bannerTruncatedStale": "Các số mới nhất bị đếm thiếu, và việc đếm bị trễ {lag}.",
+      "bannerUncodedErrors": "Có {percent} lỗi không có mã lý do.",
+      "tipBlendedSpeeds": "Trong các phạm vi dài hơn, các giá trị này được tổng hợp chéo qua các cửa sổ thời gian, nên chúng gần đúng nhưng không chính xác tuyệt đối.",
+      "tipSlowestSchema": "Một cơ sở dữ liệu có nhiều schema sẽ hiển thị schema chậm nhất.",
+      "tipRowsShown": "Tỷ lệ phần trăm mô tả các hàng được hiển thị.",
+      "tipQueryTimings": "Thời gian bao gồm thời gian mạng và thời gian chờ một kết nối rảnh.",
+      "lagMinutes": "{n} phút",
+      "lagHours": "{n} giờ",
+      "lagDays": "{n} ngày",
+      "lagMinutesShort": "{n} phút",
+      "lagHoursShort": "{n} giờ",
+      "lagDaysShort": "{n} ngày"
     },
     "breakdown": {
       "loading": "Đang tính toán thời gian đã đi đâu…",
+      "kindApp": "Ứng dụng",
+      "worstQuerySpeed": "Truy vấn chậm nhất trong ứng dụng này. Không thể kết hợp tốc độ giữa các truy vấn, vì vậy đây là giá trị của truy vấn chậm nhất, không phải tốc độ tổng thể của ứng dụng.",
+      "kindSchema": "Schema",
+      "shareOf": "Tỷ trọng của {parent}",
       "noSchema": "Không có lược đồ nào được báo cáo",
       "noService": "Không xác định được bên gọi",
       "nothingToAttribute": "Chúng tôi có tổng của cơ sở dữ liệu này nhưng không có dữ liệu theo từng truy vấn trong phạm vi này, vì vậy không thể biết dịch vụ nào đã dành thời gian.",
@@ -28553,9 +28696,9 @@
       "ambiguousStream": "Tổ chức này có nhiều hơn một stream trace, và chúng tôi không thể biết truy vấn này chạy trên stream nào. Hãy chọn một stream để tải caller và trace mẫu.",
       "pickStream": "Chọn một stream trace",
       "invalidStream": "Tên stream trace đó không phải là tên chúng tôi nhận ra, vì vậy chúng tôi đã không chạy tìm kiếm.",
-      "firstSeen": "Xuất hiện lần đầu trong danh sách này lúc {time}",
+      "firstSeen": "Xuất hiện lần đầu {time}",
       "firstSeenHint": "Điểm sớm nhất trong khoảng thời gian này mà truy vấn này đủ nặng để theo dõi riêng.",
-      "lastSeen": "Xuất hiện lần cuối lúc {time}",
+      "lastSeen": "Xuất hiện lần cuối {time}",
       "lastSeenHint": "Điểm gần đây nhất trong khoảng thời gian này mà truy vấn này đủ nặng để theo dõi riêng. Nó có thể vẫn đang chạy — đây là lần cuối cùng nó lọt vào danh sách.",
       "errorsByCode": {
         "title": "Lỗi theo mã lý do",
@@ -28641,6 +28784,8 @@
         "noPlanForQuery": "Không có kế hoạch cho truy vấn này",
         "noPlanForQueryHint": "Chúng tôi đang ghi lại kế hoạch cho cơ sở dữ liệu này — truy vấn này chỉ là không có kế hoạch. Điều đó bình thường đối với các câu lệnh mà cơ sở dữ liệu không thể giải thích, như COMMIT, ROLLBACK và SHOW.",
         "planHash": "Kế hoạch",
+        "planLabel": "Kế hoạch {n}",
+        "capturedCount": "Đã ghi lại {count} kế hoạch trong cửa sổ này. | Đã ghi lại {count} kế hoạch trong cửa sổ này.",
         "firstSeen": "Lần đầu thấy",
         "lastSeen": "Lần cuối thấy",
         "noTree": "Không thể đọc kế hoạch",
@@ -28824,8 +28969,8 @@
       "triageOrder": "sắp xếp theo mức độ liên quan khi xử lý sự cố",
       "sections": {
         "featured": "Chỉ số sức khỏe chính",
-        "postgresql": "Chỉ số PostgreSQL",
-        "mysql": "Chỉ số MySQL và MariaDB"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28920,7 +29065,8 @@
         "columnHints": {
           "took": "Thời gian trong cơ sở dữ liệu từ khi bắt đầu đến khi hoàn thành câu lệnh, theo phép đo của engine. Không phải thời gian mà người gọi trải nghiệm — thời gian chờ mạng và kết nối không được bao gồm."
         }
-      }
+      },
+      "allInNamespace": "Tất cả lệnh gọi ở đây chạy trong {namespace}."
     },
     "rowChips": {
       "new": "Mới xuất hiện trong danh sách này",
@@ -28941,7 +29087,12 @@
         "eventsHint": "Một hàng cho mỗi deadlock, mới nhất trước — dùng khi bạn cần một thời điểm cụ thể."
       },
       "columns": {
-        "pair": "Hai truy vấn gây deadlock lẫn nhau",
+        "pair": "Cặp truy vấn",
+        "pairHint": "Hai truy vấn gây deadlock lẫn nhau.",
+        "cause": "Nguyên nhân",
+        "causeLine": "Nguyên nhân: {cause}",
+        "allCause": "Tất cả deadlock ở đây đều có cùng nguyên nhân: {cause}.",
+        "allOnInstance": "Tất cả deadlock ở đây đều trên {instance}.",
         "applications": "Ứng dụng",
         "objects": "Các hàng tranh chấp",
         "lastSeen": "Lần cuối",
@@ -28964,14 +29115,14 @@
       },
       "rowActions": {
         "topQueries": "Tìm các truy vấn này trong Top queries",
-        "copy": "Sao chép cả hai truy vấn",
-        "alert": "Cảnh báo tôi về deadlock"
+        "copy": "Sao chép cả hai truy vấn"
       },
       "detail": {
-        "mostRecent": "Gần nhất · {time}",
+        "eventAt": "Deadlock lúc {time}",
         "nthOf": "{index} trên {total}",
-        "earlier": "Trước đó",
-        "later": "Sau đó",
+        "spanLabel": "{count} deadlock trong {span}",
+        "earlier": "Deadlock trước đó",
+        "later": "Deadlock sau đó",
         "victim": "Bị hủy bởi cơ sở dữ liệu",
         "survivor": "Được phép hoàn thành",
         "pid": "pid {pid}",
@@ -28983,18 +29134,14 @@
         "waitingFor": "Đang chờ {target} hoàn thành.",
         "waitingForRow": "Đang chờ {target} hoàn thành — phiên khác đã thay đổi hàng mà nó muốn.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Điều gì đã xảy ra, theo thứ tự.",
+        "plainTitle": "Chuyện gì đã xảy ra.",
         "plainBody": "{a} đã thay đổi một hàng và giữ nó. {b} đã thay đổi một hàng khác và giữ nó. Sau đó, mỗi bên cố gắng thay đổi hàng của bên kia, nên không bên nào có thể di chuyển. Cơ sở dữ liệu đã phá vỡ thế bế tắc bằng cách hủy {victim} — ứng dụng đó nhận được lỗi và toàn bộ giao dịch của nó đã bị rollback.",
-        "fixTitle": "Cách khắc phục nằm trong mã của bạn, không phải trong cơ sở dữ liệu.",
-        "fixBody": "Hai câu lệnh này chạm vào các hàng {object} theo thứ tự ngược nhau. Hãy để cả hai phía cập nhật theo cùng một thứ tự — id thấp nhất trước — và cặp này sẽ không thể deadlock nữa.",
+        "fixTitle": "Cách khắc phục.",
+        "fixBody": "Hai câu lệnh này chạm vào các hàng {object} theo thứ tự ngược nhau. Hãy để cả hai bên cập nhật theo cùng một thứ tự, id nhỏ nhất trước, và cặp này sẽ không thể deadlock nữa.",
         "fixGeneric": "Cả hai bên đều giữ thứ mà bên kia muốn. Hãy để mọi giao dịch lấy các khóa này theo cùng một thứ tự và cặp này sẽ không thể deadlock nữa.",
         "copyForSlack": "Sao chép",
-        "occurrencesTitle": "Tất cả {count} lần cặp này deadlock",
-        "occurrencesHint": "Chọn một điểm để tải cái ở trên",
-        "lostLabel": "{pid} đã thua",
-        "bothSidesLose": "Cả hai bên đều bị hủy gần như tương đương — {a} so với {b}. Không ứng dụng nào là vấn đề; thứ tự mới là vấn đề.",
-        "oneSideLoses": "{pid} bị hủy mỗi lần.",
-        "showAbove": "Hiển thị ở trên",
+        "bothSidesLose": "{a} bị hủy {x} lần, {b} {y} lần.",
+        "oneSideLoses": "{app} luôn bị hủy.",
         "copy": "Sao chép SQL",
         "seeInTopQueries": "Xem trong Top queries",
         "whichService": "Dịch vụ nào?",
@@ -29002,13 +29149,14 @@
         "partialBody": "MySQL ghi mỗi phía của một deadlock thành một mục nhật ký riêng. Mục đối tác chưa đến — nó có thể nằm ngoài cửa sổ này, hoặc nhật ký có thể đã bị xoay vòng giữa hai mục. Những gì hiển thị là thật; câu lệnh còn lại chỉ đơn giản là thiếu.",
         "copyHint": "Sao chép chỉ câu lệnh của phía này.",
         "copySqlTooltip": "Sao chép câu lệnh của phía này",
-        "copyForSlackHint": "Cả hai câu lệnh, tần suất cặp này deadlock và lần cuối xảy ra — được viết thành tin nhắn bạn có thể dán vào kênh hoặc ticket."
+        "copyForSlackHint": "Cả hai câu lệnh, tần suất cặp này deadlock và lần cuối xảy ra — được viết thành tin nhắn bạn có thể dán vào kênh hoặc ticket.",
+        "victimIs": "{side} đã bị hủy."
       },
       "storm": {
-        "title": "Bão deadlock.",
-        "body": "{count} trong cửa sổ này — bình thường không có.",
-        "copyForSlack": "Sao chép",
-        "biasWarning": "Hãy mong đợi tab Top queries trông yên bình hơn thực tế ngay bây giờ. Một truy vấn bị hủy vẫn hoàn thành, nhưng những truy vấn xếp hàng sau các khóa này thì chưa — vì vậy số lần gọi ở đó thấp hơn những gì người dùng của bạn đang trải qua."
+        "short": "{count} deadlock trong khoảng này, bình thường thì không có.",
+        "truncated": "Chỉ đọc được {count} cái đầu tiên, nên con số thực tế còn cao hơn.",
+        "biasWarning": "Hãy mong đợi tab Top queries trông yên bình hơn thực tế ngay bây giờ. Một truy vấn bị hủy vẫn hoàn thành, nhưng những truy vấn xếp hàng sau các khóa này thì chưa — vì vậy số lần gọi ở đó thấp hơn những gì người dùng của bạn đang trải qua.",
+        "copyForSlack": "Sao chép"
       },
       "summary": {
         "deadlocks": "Deadlock",
@@ -29098,11 +29246,15 @@
         "waiting": "Đang chờ",
         "sessionQuery": "Phiên và những gì nó đang chạy",
         "application": "Ứng dụng",
-        "blocking": "Đang chặn"
+        "blocking": "Đang chặn",
+        "allOnInstance": "Tất cả lượt chờ ở đây đều trên {instance}.",
+        "allInApp": "Tất cả lượt chờ ở đây đều đến từ {app}.",
+        "waitingHint": "Đỏ: chờ từ {red} trở lên. Hổ phách: từ {amber} trở lên. Độ dài thanh tương ứng với lượt chờ dài nhất được hiển thị."
       },
       "coverage": {
         "summary": "Thời gian chờ dài nhất là {longest}. Mỗi lần chờ đều bắt nguồn từ {roots} đang giữ khóa mở.",
-        "summaryCapped": "Có nhiều phiên đang chờ hơn mức chúng tôi có thể đọc cùng lúc. Trong số các phiên chúng tôi có, thời gian chờ dài nhất là {longest} và chúng bắt nguồn từ {roots} đang giữ khóa mở.",
+        "summaryCapped": "Trong số những gì có được, lượt chờ dài nhất là {longest} và chúng bắt nguồn từ {roots} đang giữ khóa.",
+        "cappedShort": "Số phiên đang chờ nhiều hơn số đọc được.",
         "summaryOneRoot": "một phiên",
         "summaryManyRoots": "{count} phiên",
         "checked": "Kiểm tra mỗi {interval} giây; lần kiểm tra cuối {time}.",
@@ -29110,8 +29262,7 @@
       },
       "rowActions": {
         "showChain": "Hiển thị chuỗi",
-        "copy": "Sao chép truy vấn",
-        "alertMe": "Cảnh báo tôi về tình trạng chờ khóa"
+        "copy": "Sao chép truy vấn"
       },
       "waitEvent": {
         "transaction": "một giao dịch khác hoàn thành",
@@ -29123,7 +29274,10 @@
         "buffer": "một trang dữ liệu được đọc",
         "lock": "một khóa"
       },
-      "deep": "sâu {count}",
+      "deep": "{count} phía trước",
+      "deepHint": "Đang chờ sau {count} phiên khác trong chuỗi này. | Đang chờ sau {count} phiên khác trong chuỗi này.",
+      "lockType": "Loại khóa: {type}",
+      "blockerState": "Trạng thái: {state}",
       "notWaiting": "không chờ",
       "longestWait": "Thời gian chờ lâu nhất",
       "holdsTheLock": "Giữ khóa mà mọi người đều muốn",
@@ -29232,8 +29386,8 @@
         "application": "Ứng dụng",
         "state": "Trạng thái",
         "waitEvent": "Đang chờ",
-        "running": "Thời gian chạy",
-        "lastQuery": "Truy vấn gần nhất",
+        "time": "Thời gian",
+        "timeHint": "Phiên đang chạy hiển thị thời gian truy vấn hiện tại đã chạy. Phiên nhàn rỗi hiển thị thời gian truy vấn trước đó đã mất.",
         "query": "Truy vấn",
         "blockedBy": "Bị chặn bởi"
       },
@@ -29244,13 +29398,19 @@
         "idleInTransaction": "Nhàn rỗi trong giao dịch"
       },
       "state": {
-        "unknown": "Trạng thái không được báo cáo"
+        "unknown": "Trạng thái không được báo cáo",
+        "active": "đang hoạt động"
       },
       "counts": {
         "capped": "Có nhiều phiên được lấy mẫu hơn mức chúng tôi có thể đọc cùng lúc. Đây là {count} phiên chúng tôi có.",
         "filtered": "Hiển thị {count} trong tổng số {total} phiên."
       },
-      "transactionOpen": "giao dịch mở {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· mở {age}",
+      "timeRunning": "Đã chạy {duration}",
+      "timeSnapshot": "Tính đến mẫu mới nhất{age}. Hoạt động là một chuỗi ảnh chụp, nên giá trị này không tự tăng liên tục theo thời gian thực.",
+      "timeLast": "Nhàn rỗi · lần trước mất {duration}",
+      "allOnInstance": "Tất cả phiên ở đây chạy trên {instance}.",
       "healthy": {
         "title": "Không có gì đang chạy ngay bây giờ",
         "description": "Chúng tôi đã lấy mẫu các bảng phiên của cơ sở dữ liệu của bạn và không tìm thấy phiên hoạt động nào. Đó là trạng thái bình thường lành mạnh của một cơ sở dữ liệu nhàn rỗi, không phải là khoảng trống trong dữ liệu chúng tôi thu thập.",
@@ -29297,18 +29457,28 @@
             "noDetail": "Các mẫu phiên đến từ bộ thu thập của bạn: bật db.server.query_sample trong công thức bộ thu thập trên máy chủ cơ sở dữ liệu — trang thiết lập sẽ hướng dẫn. OpenObserve chấp nhận nguồn dữ liệu này khi giám sát cơ sở dữ liệu được bật, vì vậy cách khắc phục nằm ở phía bộ thu thập."
           }
         }
-      }
+      },
+      "pidUnknown": "không rõ",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "Tình trạng instance",
-      "columnHint": "Số kết nối so với giới hạn, từ các chỉ số mà bộ thu thập của bạn đã gửi. Trống cho đến khi một bộ thu nhận báo cáo instance này.",
       "connectionsOf": "{used} trên {limit} kết nối",
       "connectionsNoLimit": "{used} kết nối",
+      "connectionsIssue": "{percent} kết nối",
+      "connectionsInUse": "{percent} kết nối đang được sử dụng",
+      "connectionsOfPercent": "{used} trên {limit} ({percent})",
+      "rowConnections": "Kết nối",
+      "rowCacheHit": "Trúng bộ đệm",
+      "rowDeadlocks": "Deadlock",
+      "status": {
+        "healthy": "Bình thường",
+        "warningIssues": "Cảnh báo · {count} vấn đề | Cảnh báo · {count} vấn đề",
+        "criticalIssues": "Nghiêm trọng · {count} vấn đề | Nghiêm trọng · {count} vấn đề",
+        "notAssessed": "Chưa đánh giá"
+      },
       "noLimitHint": "Bộ thu nhận cho công cụ này không tự công bố giới hạn kết nối, vì vậy chỉ hiển thị số lượng. Công thức giới hạn kết nối của thẻ thiết lập (sqlquery/mysql_limits) thu thập max_connections và chuyển thành phần trăm.",
       "trendLabel": "Các kết nối trong khoảng thời gian đã chọn",
       "cacheHit": "Cache hit {percent}",
-      "lagBytes": "Bản sao tụt lại {value}",
-      "lagSeconds": "Bản sao tụt lại {value}",
       "deadlocks": "{count} deadlock | {count} deadlock",
       "noTraffic": "Không có lưu lượng ứng dụng trong khoảng thời gian này",
       "noTrafficHint": "Bộ thu thập của bạn báo cáo instance này, nhưng không có ứng dụng nào truy vấn nó trong khoảng thời gian này. Các cột truy vấn của nó trống vì không có gì đo chúng, không phải vì nó nhanh.",
@@ -29347,10 +29517,12 @@
       "checkRange": "Mở rộng khoảng thời gian — công thức báo cáo 60 giây một lần.",
       "columns": {
         "relation": "Bảng",
-        "instance": "Instance",
+        "allOnInstance": "Tất cả bảng ở đây đều nằm trên {instance}.",
         "totalBytes": "Tổng kích thước",
         "heapBytes": "Kích thước heap",
         "overheadBytes": "Chỉ mục + TOAST",
+        "overheadBytesHint": "Dung lượng được các chỉ mục của bảng và TOAST sử dụng, nơi Postgres lưu trữ các giá trị lớn ngoài dòng.",
+        "deadTupPctHint": "Tỷ lệ hàng chết, ước tính. Màu hổ phách khi từ 10% trở lên, màu đỏ khi từ 20% trở lên, ngưỡng mà Postgres lên kế hoạch chạy vacuum.",
         "liveTuples": "Hàng đang hoạt động",
         "deadTuples": "Hàng đã chết",
         "deadTupPct": "Phình",
@@ -29366,10 +29538,7 @@
       }
     },
     "recommendations": {
-      "title": "Khuyến nghị",
-      "subtitle": "Các kiểm tra xác định dựa trên những gì bộ thu thập đã báo cáo. Mỗi kiểm tra nêu rõ phép đo và ngưỡng mà nó vượt qua.",
       "countersCumulative": "Số lần quét chỉ mục là tổng tích lũy kể từ lần đặt lại thống kê gần nhất, không phải số lần trong khoảng thời gian đã chọn.",
-      "andMore": "và {count} mục khác tương tự",
       "unused-index": {
         "title": "Chỉ mục không được quét",
         "body": "{index} trên {relation} không có bản ghi quét nào và chiếm {size}.",
@@ -29394,7 +29563,16 @@
       "enginePartialTitle": "Một số kiểm tra không chạy",
       "enginePartialDescription": "Kiểm tra chỉ mục chưa sử dụng cần bộ đếm quét chỉ mục, không được thu thập cho công cụ này, vì vậy danh sách trống ở đây không có nghĩa là tất cả đều ổn.",
       "allClearTitle": "Không có gì vượt ngưỡng",
-      "allClearDescription": "Mọi kiểm tra đã chạy và không có kiểm tra nào vượt ngưỡng trong khoảng thời gian này."
+      "allClearDescription": "Mọi kiểm tra đã chạy và không có kiểm tra nào vượt ngưỡng trong khoảng thời gian này.",
+      "menuEmpty": "Hiện không có đề xuất nào.",
+      "menuEmptyTables": "Không có đề xuất nào cho các bảng này.",
+      "menuEmptyBlocked": "Không có phiên nào đang chặn cần xử lý."
+    },
+    "age": {
+      "seconds": "{n} giây trước",
+      "minutes": "{n} phút trước",
+      "hours": "{n} giờ trước",
+      "days": "{n} ngày trước"
     }
   },
   "oncall": {
@@ -37878,7 +38056,6 @@
       "theLastDays": "{n} ngày qua | {n} ngày qua",
       "theLastHours": "{n} giờ qua",
       "theLastMinutes": "{n} phút qua",
-      "tokens": "{tokens} token · {count} lần gọi mô hình | {tokens} token · {count} lần gọi mô hình",
       "tryWider": "Thử {duration} gần nhất"
     },
     "fork": {
@@ -38787,7 +38964,8 @@
         "retypeNotice": "Phiên bản máy chủ này yêu cầu nhập lại mọi bí mật khi bạn lưu.",
         "saveFailed": "Không thể lưu bộ công cụ.",
         "skillTemplate": "## Khi nào sử dụng\n\n## Các bước\n\n## Ví dụ\n",
-        "updated": "Đã cập nhật bộ công cụ"
+        "updated": "Đã cập nhật bộ công cụ",
+        "viewTitle": "Xem bộ công cụ"
       },
       "healthUnsupported": "Trạng thái, lần sử dụng gần nhất và việc bật/tắt theo từng bộ công cụ cần phiên bản máy chủ mới hơn.",
       "kinds": {

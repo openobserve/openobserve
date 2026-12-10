@@ -18,6 +18,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+/// The rollup's bookkeeping gauge: written by the product, read only by the service graph.
+pub const PROCESSED_TIMESTAMP_STREAM: &str = "traces_service_graph_processed_timestamp";
+
 /// Graph format for frontend visualization
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ServiceGraphData {

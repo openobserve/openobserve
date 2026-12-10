@@ -3251,6 +3251,14 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_stream_fields),
         )
         .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
+            get(telemetry_advisor::list_advisor_value_fields),
+        )
+        .route(
+            "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
+            post(telemetry_advisor::analyse_advisor_stream),
+        )
+        .route(
             "/{org_id}/advisor/ignores",
             get(telemetry_advisor::list_advisor_ignores).post(telemetry_advisor::ignore_advisor_finding),
         )

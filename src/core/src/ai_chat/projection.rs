@@ -1705,6 +1705,29 @@ pub fn drop_list_previews(turns: &mut [Value]) {
     }
 }
 
+/// [`keep_usage_credits`] on every frame of `turns`; a recorded chat may hold o2-ai's counters.
+pub fn drop_usage_counts(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(Value::as_object_mut);
+    for frame in frames {
+        keep_usage_credits(frame);
+    }
+}
+
+/// Keeps only `credits` in a `usage` or `complete` frame's `usage`; token counts stay server-side.
+pub fn keep_usage_credits(frame: &mut Map<String, Value>) {
+    let kind = frame.get("type").and_then(Value::as_str);
+    if !matches!(kind, Some("usage" | "complete")) {
+        return;
+    }
+    if let Some(Value::Object(usage)) = frame.get_mut("usage") {
+        usage.retain(|key, _| key == "credits");
+    }
+}
+
 /// `text` with model ids replaced the way viewer transcripts read them.
 pub fn scrub_model_names(text: &str) -> String {
     let (pattern, replacement) = &*MODEL_NAME;
@@ -7454,5 +7477,30 @@ mod tests {
         for ok in ["GetDestination", "mcp.server-tool_1", "infra · search_logs"] {
             assert_eq!(tool_description(ok), format!("Executing {ok}"));
         }
+    }
+
+    #[test]
+    fn served_turns_keep_credits_but_no_token_counts() {
+        let counters = json!({
+            "input_tokens": 434, "output_tokens": 141, "total_tokens": 575,
+            "cached_tokens": 29184, "reasoning_tokens": 7, "llm_calls": 1,
+            "cost": 0.0002, "tokens_in": 434, "credits": 1,
+        });
+        let mut turns = vec![json!({"frames": [
+            {"type": "usage", "usage": counters, "model": "m"},
+            {"type": "tool_result", "usage": counters},
+            {"type": "complete", "usage": counters, "trace_id": "t"},
+        ]})];
+        drop_usage_counts(&mut turns);
+        let frames = &turns[0]["frames"];
+        assert_eq!(
+            frames[0],
+            json!({"type": "usage", "usage": {"credits": 1}, "model": "m"})
+        );
+        assert_eq!(frames[1]["usage"], counters);
+        assert_eq!(
+            frames[2],
+            json!({"type": "complete", "usage": {"credits": 1}, "trace_id": "t"})
+        );
     }
 }

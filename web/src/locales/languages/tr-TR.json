@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Engel kaldırılamadı.",
       "organizationUpdated": "Kuruluş başarıyla güncellendi.",
       "organizationAdded": "Kuruluş başarıyla eklendi.",
+      "organizationCreated": "Kuruluş oluşturuldu",
+      "organizationReady": "{name} kullanıma hazır.\nID: {identifier}",
       "requestCompleted": "İstek başarıyla tamamlandı.",
       "apiKeyCopied": "API Anahtarı Başarıyla Kopyalandı!",
       "apiKeyCopyError": "API Anahtarı kopyalanırken hata oluştu."
@@ -5385,7 +5387,7 @@
     "removeNamedFromFavorites": "{name} öğesini sık kullanılanlardan kaldır",
     "favoritesLimitReached": "En fazla {max} sık kullanılan",
     "manageOrganizations": "Kuruluşları yönet",
-    "switchToIt": "Ona geç",
+    "switchToNamed": "{name} kuruluşuna geç",
     "switchToNewFailed": "Yeni kuruluş henüz listede değil. Listeyi yenileyin ve kendi satırından geçiş yapın."
   },
   "template": {
@@ -7698,6 +7700,9 @@
       "startIngestingTestForMetrics": "Veri almaya başlayın, ardından metrikleri test edin",
       "startIngestingTestForSpans": "veri alımına başlayın, ardından span'ları test edin",
       "streamNameError": "Yalnızca harfler, sayılar ve _ kullanın.",
+      "hostingTabsLabel": "Veritabanınız nerede çalışıyor?",
+      "machinePickerLabel": "Toplayıcı nerede çalışacak?",
+      "modeNeedsOtherMachine": "Tek komutlu yükleyici bir Linux veya macOS ana bilgisayarı gerektirir; burada manuel adımları kullanın.",
       "streamNameLabel": "Akış Adı",
       "stuck": "Takıldınız mı?",
       "taglineDatabricks": "Databricks not defteri günlüklerini günlük API'si üzerinden OpenObserve'e gönderin.",
@@ -7755,7 +7760,7 @@
       "viewStreams": "Akışları görüntüle",
       "viewTraces": "İzleri görüntüle",
       "whatTheInstallerDoes": "Yükleyici ne yapar",
-      "windowsAgentFixBody": "Yükleyici, aracıyı bir Windows hizmeti olarak kaydeder. Hiçbir şey gelmezse, çalıştığını doğrulayın ve logundan en son kayıtları okuyun:",
+      "windowsAgentFixBody": "Yükleyici, ajanı bir Windows hizmeti olarak kaydeder. Hiçbir veri gelmezse, çalıştığını doğrulayın ve en son Windows olaylarını okuyun:",
       "windowsTroubleScriptA": "PowerShell, imzasız betikleri varsayılan olarak engeller. Konsolu **Yönetici olarak** çalıştırın ve gerekirse, `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` ile betiğin o oturum için çalıştırılmasına izin verin.",
       "windowsTroubleScriptQ": "Betik hiç çalışmıyor",
       "writesTheseKeysTo": "Bu anahtarları şuraya yazar",
@@ -7801,7 +7806,7 @@
       "dbmVerifyFullDesc": "**Altyapı → Veritabanları**'nı açın ve aşağıdan bir sekme seçin. Deadlock'lar ve engellenen sorgular, veritabanınız bir tane bildirdiğinde görünür; Etkinlik sekmesi, collector başladıktan sonra bir dakika içinde örneklenmiş oturumlarla dolar ve tahmini planlar, MySQL 8.0.22 ve daha yeni sürümlerde bir sorgunun ayrıntı sayfasında görünür. Tablo sağlığı, ilk 60 saniyelik anlık görüntüden sonra dolar.",
       "dbmDatabaseLabel": "Veritabanı",
       "dbmPgLogPathLabel": "Postgres Günlük Dosyası",
-      "dbmPgLogPathHelp": "Collector bu dosyayı okuyabilmelidir. Şu komutla bulun: SHOW log_directory;",
+      "dbmPgLogPathHelp": "Parametreler adımındaki `log_directory` günlüğü nereye koyar; toplayıcı onu okuyabilmelidir. Yeniden başlatmadan sonra `SHOW log_directory;` bunu doğrular.",
       "dbmMysqlLogPathLabel": "MySQL Hata Günlüğü",
       "dbmMariadbLogPathLabel": "MariaDB Hata Günlüğü",
       "dbmMysqlLogPathHelp": "Collector bu dosyayı okuyabilmelidir. Şu komutla bulun: SHOW VARIABLES LIKE 'log_error';",
@@ -7815,6 +7820,7 @@
       "dbmVerifyFullPlainPlansDesc": "**Altyapı → Veritabanları** bölümünü açın ve aşağıdan bir sekme seçin. Kilitlenmeler ve engellenen sorgular, veritabanınız bir tane bildirdiğinde görünür; Etkinlik sekmesi, toplayıcı başladıktan sonra bir dakika içinde örneklenen oturumlarla dolar ve yürütme planları bir sorgunun ayrıntı sayfasında görünür. Tablo sağlığı, ilk 60 saniyelik anlık görüntüden sonra dolar.",
       "dbmVerifyFullSlowTableHealthDesc": "**Altyapı → Veritabanları** bölümünü açın ve aşağıdan bir sekme seçin. Kilitlenmeler ve engellenen sorgular, veritabanınız bir tane bildirdiğinde görünür; Etkinlik sekmesi, toplayıcı başladıktan sonra bir dakika içinde örneklenen oturumlarla dolar ve tahmini planlar bir sorgunun ayrıntı sayfasında görünür. Tablo sağlığı beş dakikaya kadar sürer — tablo boyutlarını okumak, şemanız büyüdükçe yavaşlar, bu nedenle geri kalanından daha az sıklıkta çalışır.",
       "dbmVerifyTableHealthDesc": "**Altyapı → Veritabanları** bölümünü açın ve aşağıdan bir sekme seçin. Kilitlenmeler ve engellenen sorgular, veritabanınız bir tane bildirdiğinde görünür — oradaki boş bir sekme, hiçbir şeyin olmadığını veya hiçbir şeyin toplanmadığını söyler. Tablo sağlığı, ilk 60 saniyelik anlık görüntüden sonra dolar.",
+      "coverageOptional": "{signal} · isteğe bağlı",
       "gpuPlatformDocker": "Docker (GPU ana bilgisayarı)",
       "gpuTagline": "Her NVIDIA GPU'dan kullanım, bellek, sıcaklık, güç, saat hızları ve XID hataları; DCGM Exporter tarafından toplanır ve OpenTelemetry Collector ile gönderilir.",
       "gpuRuntime": "GPU ana bilgisayarları",
@@ -8507,6 +8513,106 @@
       "uninstallLabel": "Terraform sarmalayıcısını kaldır",
       "uninstallDesc": "`o2-terraform` ve `terraform.env` dosyalarını yalnızca kurulum betiği bunları yazdıysa kaldırır. Terraform, yedekler ve OpenObserve'da zaten bulunan veriler kalır. Başka hiçbir şey kullanmıyorsa OpenObserve'daki veri alımı token'ını iptal edin."
     }
+  },
+  "dbmSources": {
+    "hostingSelfHosted": "Kendi sunucunuzda",
+    "pgHostingSelfHostedDesc": "Burada her şey çalışır: ağ üzerinden metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı; ayrıca sunucu günlüğünden kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar.",
+    "pgHostingDockerDesc": "Burada her şey çalışır. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar konteynerin veri birimindeki günlükten gelir; bu nedenle toplayıcı o dizini okuyabilmelidir.",
+    "pgHostingKubernetesDesc": "Metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı, kümedeki bir toplayıcıdan ağ üzerinden çalışır. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar, ayrı bir toplayıcı podunun erişemediği sunucu günlük dosyasından gelir.",
+    "pgHostingRdsDesc": "Metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı ağ üzerinden çalışır. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar sunucu günlük dosyasını gerektirir; RDS bunu sunmaz; tahmini planlar yine de görünür.",
+    "pgHostingAuroraDesc": "Metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı ağ üzerinden çalışır. Toplayıcıyı küme uç noktasına değil, yazıcı **örnek** uç noktasına yönlendirin. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar sunucu günlük dosyasını gerektirir; Aurora bunu sunmaz; tahmini planlar yine de görünür.",
+    "pgHostingCloudSqlDesc": "Metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı ağ üzerinden çalışır. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar sunucu günlük dosyasını gerektirir; Cloud SQL bunu sunmaz; tahmini planlar yine de görünür.",
+    "pgHostingAlloydbDesc": "Metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı ağ üzerinden çalışır. Kilitlenmeler, yavaş ifade örnekleri ve yürütülen planlar sunucu günlük dosyasını gerektirir; AlloyDB bunu sunmaz; tahmini planlar yine de görünür.",
+    "pgHostingAzureDesc": "OpenTelemetry Collector, metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular ve tablo sağlığı için Flexible Server'a ağ üzerinden erişir. İsteğe bağlı bir ARM şablonu işlem hattı (Tanılama Ayarları → Event Hub → Function, toplayıcı içermez) sunucu günlüğünden kilitlenmeler, yavaş ifadeler ve yürütülen planlar ekler.",
+    "pgPrepareTitle": "İzleme rolünü oluşturun",
+    "pgPrepareDesc": "Tek bir SQL bloğu her şeyi yapar: rolü oluşturur, toplayıcının diğer oturumların sorgularını okuyabilmesi için `pg_monitor` verir ve sunucudaki en çok kullanılan sorguların okuduğu `pg_stat_statements` uzantısını oluşturur. Bunu bir SQL istemcisinde, kabuğunuzda **değil**, süper kullanıcı olarak **izleyeceğiniz veritabanında** çalıştırın — uzantı veritabanı başına bulunur.",
+    "pgPrepareManagedDesc": "Yönetici girişiyle **birincil** uç noktasına, izleyeceğiniz veritabanında bağlanın ve bunu bir kez çalıştırın: rolü oluşturur, toplayıcının diğer oturumların sorgularını okuyabilmesi için `pg_monitor` verir ve sunucudaki en çok kullanılan sorguların okuduğu `pg_stat_statements` uzantısını oluşturur (uzantı veritabanı başına bulunur).",
+    "pgPrepareK8sDesc": "Bunu birincil podun içinde, izleyeceğiniz veritabanında çalıştırın. Rolü oluşturur, toplayıcının diğer oturumların sorgularını okuyabilmesi için `pg_monitor` verir ve sunucudaki en çok kullanılan sorguların okuduğu `pg_stat_statements` uzantısını oluşturur (uzantı veritabanı başına bulunur).",
+    "pgAzurePrepareNote": "Postgres 16 ve üzeri sürümlerde Flexible Server `GRANT pg_monitor` komutunu reddedebilir; bunun yerine role `pg_read_all_settings` ve `pg_read_all_stats` izinlerini verin. Kullanımdan kaldırılmış Single Server'da oturum açma adı `myuser{'@'}<server>` şeklindedir.",
+    "pgParamsTitle": "Sunucu parametrelerini ayarlayın",
+    "pgParamsSelfHostedDesc": "Bunları `postgresql.conf` dosyasına ekleyin, ardından Postgres'i **yeniden başlatın** (`sudo systemctl restart postgresql`; Windows'ta postgresql hizmetini Hizmetler'den veya `pg_ctl restart -D <data directory>` ile yeniden başlatın). İlk satırlar en çok kullanılan sorguların ve etkinliğin ihtiyaç duyduğu satırlardır; günlükleme satırları Kilitlenmeler ve En Yavaş Çağrılar sayfalarını dolduran satırlardır.",
+    "pgParamsDockerDesc": "Bu bayrakları Postgres'i başlatan `docker run` komutunda (veya compose `command:` satırında) imaj adından sonra ekleyin, ardından konteyneri yeniden oluşturun — düz bir yeniden başlatma eski bayrakları korur. Günlük, veri birimindeki `log/` altına düşer.",
+    "pgParamsKubernetesDesc": "Bunları operatörünüzün yönettiği kaynakta ayarlayın; operatör bunları hemen yeniden yükler ve yalnızca statik olanlar için yeniden başlatma uygular. CloudNativePG ayrıca `pg_stat_statements` öğesini önceden yükler ve uzantıyı her veritabanında kendisi oluşturur. Günlükleme satırları bilerek atlanmıştır — nota bakın.",
+    "pgParamsRdsDesc": "Örnek **özel** bir parametre grubu kullanmalıdır (varsayılan olan salt okunurdur). Parametreleri uygulayın, ardından statik olanların etkili olması için örneği yeniden başlatın. PostgreSQL 10 ve üzeri için RDS, `pg_stat_statements` öğesini varsayılan olarak önceden yükler; bu nedenle komut `shared_preload_libraries` ayarına dokunmaz — bu listeyi özelleştirdiyseniz içinde `pg_stat_statements` tutun.",
+    "pgParamsAuroraDesc": "Aurora bunları **küme** parametre grubunda alır; statik olanlar için yazıcıyı yeniden başlatın. Aurora `pg_stat_statements` öğesini varsayılan olarak önceden yükler; bu nedenle komut `shared_preload_libraries` ayarına dokunmaz — bu listeyi özelleştirdiyseniz içinde `pg_stat_statements` tutun.",
+    "pgParamsCloudSqlDesc": "`pg_stat_statements` Cloud SQL'de önceden yüklenmiştir; bu nedenle yalnızca bu bayraklar gerekir. `--database-flags` tüm bayrak listesini **değiştirir** — örnekte zaten bulunan bayrakları da ekleyin. Bir bayrak gerektirdiğinde gcloud örneği yeniden başlatır.",
+    "pgParamsAlloydbDesc": "`pg_stat_statements` AlloyDB'de önceden yüklenmiştir; bu nedenle yalnızca bu bayraklar gerekir. `--database-flags` tüm bayrak listesini **değiştirir** — örnekte zaten bulunan bayrakları da ekleyin. Bir bayrak gerektirdiğinde güncelleme örneği yeniden başlatır.",
+    "pgParamsAzureDesc": "Flexible Server: her parametre için bir komut, ardından sunucuyu yeniden başlatın. Her Flexible Server `pg_stat_statements` öğesini zaten önceden yükler; bu nedenle `shared_preload_libraries` ayarına dokunulmaz; `azure.extensions`, `CREATE EXTENSION pg_stat_statements` komutunun başarılı olmasını sağlayan izin listesidir.",
+    "pgCheckTitle": "Veritabanının hazır olduğunu kontrol edin",
+    "pgCheckDesc": "Yeniden başlatmadan sonra herhangi bir kullanıcı olarak çalıştırın. Her satır OK demelidir — bir FAIL satırı düzeltmesini belirtir. Önerilen olarak işaretlenen satırlar hiçbir şeyi engellemez.",
+    "pgCheckLogsDesc": "Yeniden başlatmadan sonra herhangi bir kullanıcı olarak çalıştırın. Her satır OK demelidir — bir FAIL satırı düzeltmesini belirtir; önerilen olarak işaretlenen satırlar hiçbir şeyi engellemez. Son satırlar, kilitlenme ayrıştırıcısının bağlı olduğu günlükleme sözleşmesini ve günlüğün maliyetini belirleyen birim ayarlarını bildirir.",
+    "pgConfigureDesc": "Bir `config.yaml` yazar — aşağıda veritabanınızın nerede olduğunu ayarlayın. `postgresql` (Metrikler), `postgresql/dbm_events` (Etkinlik, Sorgular), `sqlquery/pg_blocking` (Engellenen sorgular) ve `sqlquery/pg_table_stats` + `pg_index_stats` (Tablo sağlığı) bileşenlerini çalıştırır. Günlük alıcısı yok — kilitlenmeler, yavaş ifadeler ve yürütülen planlar burada toplanmaz.",
+    "pgConfigureLogDesc": "Bir `config.yaml` yazar — veritabanınızın nerede olduğunu ve takip edilecek günlük dosyasını ayarlayın. `postgresql` (Metrikler), `postgresql/dbm_events` (Etkinlik, Sorgular), `sqlquery/pg_blocking` (Engellenen sorgular), `sqlquery/pg_table_stats` + `pg_index_stats` (Tablo sağlığı) ve günlük dosyası üzerinde `filelog/pg_deadlocks` (Kilitlenmeler, Örnekler, yürütülen planlar) bileşenlerini çalıştırır.",
+    "pgRunDesc": "Toplayıcıyı izleme rolünün kimlik bilgileriyle başlatır. Yapılandırma bunları `PGUSER` ve `PGPASS` ortam değişkenlerinden okur; böylece parola hiçbir zaman dosyaya yazılmaz.",
+    "pgEndpointLabel": "Veritabanı uç noktası",
+    "pgAdminUserLabel": "Yönetici girişi",
+    "pgAdminUserHelp": "İzleme rolünü oluşturmak için bir kez kullanılır.",
+    "pgQuickInstallSslDesc": "OpenTelemetry Collector'ı **tek bir komutla** yükleyin, yapılandırın ve başlatın — veritabanınızın nerede olduğunu ayarlayıp çalıştırın. **Yükleyici SSL ile bağlanır.** Sunucunuzda SSL yoksa (`postgres` imajı ve birçok kendi sunucunuzda barındırılan kurulum için varsayılan budur), Manuel yolu kullanın veya önce SSL'i etkinleştirin; yanlış bir tahmin, toplayıcı günlüğünde `SSL is not enabled on the server` olarak görünür ve yalnızca Etkinlik ile En Çok Kullanılan Sorgular dolar.",
+    "pgVerifyExplainNoise": "Toplayıcı günlüğündeki `failed to explain statement … syntax error at or near \"$n\"` ifadesi, en çok kullanılan sorgu alıcısının kendi parametreli SQL'ini açıklamaya çalışmasıdır; yok sayın.",
+    "pgTagline": "PostgreSQL için Metrikler ve Veritabanı İzleme — etkinlik, en çok kullanılan sorgular, engelleme, kilitlenmeler ve tablo sağlığı; OpenTelemetry Collector tarafından toplanır.",
+    "pgUserLabel": "İzleme rolü",
+    "pgUserHelp": "Burada oluşturulur; sonraki tüm komutlar bu adı kullanır.",
+    "pgDatabaseHelp": "İzlenecek veritabanı; rol ve uzantı burada oluşturulur (CREATE EXTENSION veritabanı başına çalışır).",
+    "pgVerifyTableHealthPerInstance": "Tablo sağlığı örnek başına tutulur; iki kart aynı sunucuyu gösteriyorsa o sunucunun tablolarını bir kez görürsünüz.",
+    "k8sPgNamespaceLabel": "Veritabanı ad alanı",
+    "pgHostIdentityHelp": "Mümkünse `localhost` yerine sunucunun ana bilgisayar adını (`hostname -f`) kullanın: her sayfanın gruplandığı örnek adı budur ve `localhost`, SQL ve günlük verilerinin ikinci bir örnek altında toplanmasına neden olur.",
+    "pgDockerHostHelp": "`host.docker.internal`, Docker ana bilgisayarında yayımlanan bir Postgres'e başka bir konteynerden erişir (Linux, çalıştırma adımının eklediği `--add-host` bayrağını gerektirir); ana bilgisayarın kendisinden `localhost` kullanın. Buraya girdiğiniz değer, her sayfanın gruplandığı örnek adıdır.",
+    "dbmPgWinLogPathHelp": "Windows'ta Postgres, `<data directory>\\log` altına günlük yazar; `SHOW data_directory;` bunu gösterir.",
+    "pgCollectorInstallDesc": "Contrib derlemesini indirin — veritabanı alıcıları yalnızca ondadır. Konteynerde imajı çekin; Kubernetes'te toplayıcının çalışacağı ad alanını oluşturun ve oraya dağıtım yapabileceğinizi doğrulayın.",
+    "pgRunServiceTitle": "Bir hizmet olarak çalışır durumda tutun (isteğe bağlı)",
+    "pgRunServiceDesc": "Yukarıdaki komut terminalinizle birlikte durur. Linux'ta toplayıcıyı bir systemd birimi olarak (aşağıda) kurun; böylece oturum kapanmalarına ve yeniden başlatmalara dayanır; macOS'ta launchd altında çalıştırın, Windows'ta bir hizmet olarak kaydedin (örneğin `sc.exe create` ile).",
+    "pgVerifyLogTitle": "Veritabanı İzleme · Kilitlenmeleri, engellenen sorguları ve etkinliği görün",
+    "pgVerifyNetworkTitle": "Veritabanı İzleme · Etkinliği, engellenen sorguları ve tablo sağlığını görün",
+    "pgSectionPrepare": "Sunucuyu hazırlayın",
+    "pgSectionCollector": "OpenTelemetry Collector — metrikler, etkinlik, en çok kullanılan sorgular, engellenen sorgular, tablo sağlığı",
+    "pgSectionAzureLogs": "Azure üzerinden sunucu günlüğü — isteğe bağlı, toplayıcı gerekmez",
+    "pgSectionVerify": "Veritabanı İzlemeyi doğrulayın",
+    "pgAzureLogsParamsTitle": "Azure günlük işlem hattı (ARM şablonu) · 1/2 — sunucu parametreleri",
+    "pgAzureLogsParamsDesc": "Flexible Server'ın bir toplayıcının okuyabileceği günlük dosyası yoktur, ancak Tanılama Ayarları sunucu günlüğünü OpenObserve'a akıtabilir; bu da Kilitlenmeler, En Yavaş Çağrılar ve sorgu sayfasındaki yürütülen planlar doldurur. Bu parametreler günlüğün bu verileri taşımasını sağlar: JSON biçiminde `auto_explain`, ifade süreleri, kilit beklemeleri. İlk komut `shared_preload_libraries` öğesine ekleme yapar ve sunucuyu yeniden başlatır; kalanlar hemen uygulanır.",
+    "pgAzureLogsDeployTitle": "Azure günlük işlem hattı (ARM şablonu) · 2/2 — dağıt",
+    "pgAzureLogsDeployDesc": "Bu, bir ARM şablonuyla Azure kaynaklarını (Event Hub, sunucusuz bir Function, Tanılama Ayarları) dağıtır — toplayıcı değildir ve hiçbirine ihtiyaç duymaz; yukarıdaki toplayıcıyla veya toplayıcı olmadan çalışır. Yalnızca sunucu günlüğünü gönderir; bu da Kilitlenmeler, Örnekler (yavaş ifadeler) ve yürütülen planlar ekler; metrikler, etkinlik ve en çok kullanılan sorgular hâlâ toplayıcıdan gelir. Bir Event Hub ad alanı (Standard), depolama hesabıyla birlikte tüketim planlı bir Function Uygulaması ve sunucuda bir Tanılama Ayarı (kategori `PostgreSQLLogs`) oluşturur. Function, her günlük satırını toplayıcının günlük takibinin ürettiği aynı kayıtlara dönüştürür ve bunları `_o2_dbm_server` adresine gönderir. Bunlar ücretlendirilen Azure kaynaklarıdır; Function yayımlanmış bir paketten çalışır, bu nedenle yüklenecek bir şey yoktur.",
+    "pgAzureLogsDeployNote": "OpenObserve oturumu için kendinizinki yerine bir hizmet hesabı kullanın. Başka bir abonelikteki sunucu şablon tarafından eklenemez — o aboneliğe giriş yapmışken depodan `configure-diagnostic-settings.sh` betiğini çalıştırın. İlk kayıtlar birkaç dakika sürer ve yukarıdaki parametreler ayarlanana kadar hiçbir şey gelmez.",
+    "pgAzureLogsDocLink": "Azure PostgreSQL günlük işlem hattı (o2-datasource)",
+    "azureLogsRgLabel": "İşlem hattı kaynak grubu",
+    "azureLocationLabel": "Konum",
+    "pgPlacementSelfHosted": "Genellikle veritabanı sunucusunun kendisi; 5432 üzerinden ona erişebilen herhangi bir ana bilgisayar işe yarar.",
+    "pgPlacementDocker": "Docker ana bilgisayarı veya veritabanı kapsayıcısıyla aynı ağdaki bir kapsayıcı.",
+    "pgPlacementKubernetes": "Aynı kümede bir Deployment; veritabanına kendi Service'i üzerinden erişir.",
+    "pgPlacementAws": "Aynı VPC'de, güvenlik grubunun uç noktaya giden 5432 trafiğine izin verdiği bir Linux VM'si veya Kubernetes iş yükü.",
+    "pgPlacementGcp": "Özel IP'ye erişebilen, aynı VPC'deki (veya Auth Proxy üzerinden) bir VM veya GKE iş yükü.",
+    "pgPlacementAzure": "Aynı VNet'teki bir VM veya AKS iş yükü ya da sunucunun güvenlik duvarı kuralının izin verdiği bir ana bilgisayar.",
+    "pgCoverageMetrics": "Metrikler",
+    "pgCoverageActivity": "Etkinlik",
+    "pgCoverageTopQueries": "En çok kullanılan sorgular",
+    "pgCoverageBlockedQueries": "Engellenen sorgular",
+    "pgCoverageTableHealth": "Tablo sağlığı",
+    "pgCoverageDeadlocks": "Kilitlenmeler",
+    "pgCoverageSlowStatements": "Yavaş ifadeler",
+    "pgCoverageExecutedPlans": "Yürütülen planlar",
+    "pgCoverageWhyK8s": "Sunucu günlüğü veritabanı pod'unun içinde kalır",
+    "pgCoverageWhyManaged": "Sunucu günlük dosyasına ihtiyaç duyar; {provider} bunu sunmaz.",
+    "pgCoverageWhyManagedPlans": "Sunucu günlük dosyasına ihtiyaç duyar; {provider} bunu sunmaz; tahmini planlar yine de bir sorgunun ayrıntı sayfasında görünür.",
+    "pgCoverageWhyAzure": "Aşağıdaki bölümdeki Azure günlük işlem hattı aracılığıyla",
+    "pgInstallerNoLogCaveat": "{hosting} üzerinde günlük takibi hiçbir dosya bulamaz; bu nedenle kilitlenmeler, yavaş ifadeler ve yürütülen planlar bu komuttan gelmez.",
+    "pgInstallerNoLogCaveatAzure": "{hosting} üzerinde günlük takibi hiçbir dosya bulamaz; bu nedenle kilitlenmeler, yavaş ifadeler ve yürütülen planlar bu komuttan gelmez — bunlar için Azure günlük işlem hattı bölümünü kullanın.",
+    "k8sHostLabel": "Service DNS adı",
+    "k8sPgPodLabel": "Birincil pod",
+    "k8sPgPodHelp": "CloudNativePG birincil podu başlangıçta `<cluster>-1` olarak adlandırır; `kubectl cnpg status <cluster>` geçerli olanı gösterir.",
+    "rdsParamGroupLabel": "Parametre grubu",
+    "rdsInstanceLabel": "DB örneği tanımlayıcısı",
+    "auroraClusterParamGroupLabel": "Küme parametre grubu",
+    "auroraInstanceLabel": "Yazıcı örneği tanımlayıcısı",
+    "cloudSqlInstanceLabel": "Örnek adı",
+    "alloydbInstanceLabel": "Örnek kimliği",
+    "alloydbClusterLabel": "Küme kimliği",
+    "alloydbRegionLabel": "Bölge",
+    "azureRgLabel": "Kaynak grubu",
+    "azureServerLabel": "Sunucu adı",
+    "dbmPgDockerLogPathHelp": "Linux Docker ana bilgisayar yolu (`docker volume inspect pgdata` bunu gösterir; okumak için root gerekir). Docker Desktop'ta bu yol yoktur ve Docker boş bir dizin bağlar, bu yüzden takip hiçbir şey okumaz: Postgres'i başlatırken veri birimini bir ana bilgisayar dizinine bağlayın (`-v ./pgdata:/var/lib/postgresql/data`) ve bunu `./pgdata/log/postgresql-*.log` olarak ayarlayın.",
+    "dbmVerifyNetworkDesc": "**Altyapı → Veritabanları** bölümünü açın ve aşağıdan bir sekme seçin. Engellenen sorgular, biri örneklendiği anda görünür; Etkinlik sekmesi, toplayıcı başladıktan sonraki bir dakika içinde örneklenen oturumlarla dolar ve tahmini planlar bir sorgunun ayrıntı sayfasında görünür. Tablo sağlığı beş dakikaya kadar sürer — şemanız büyüdükçe tablo boyutlarını okumak yavaşlar, bu nedenle diğerlerinden daha seyrek çalışır. Kilitlenmeler ve yavaş ifade örnekleri sunucu günlük dosyasından gelir; bu barındırma bunu sunmaz.",
+    "dbmEnterpriseTabsNote": "Engellenen sorgular, Kilitlenmeler ve Tablo sağlığı için OpenObserve Enterprise sürümü gerekir; açık kaynak sürümünde bu sekmeler kilitli görünür.",
+    "dbInstallerDbmNoteAbove": "`--dbm` ekler: etkinlik örnekleri ve en çok kullanılan sorgular (Etkinlik, Sorgular), engelleme zincirleri (Engellenen sorgular), tablo ve dizin istatistikleri (Tablo sağlığı) ile kilitlenmeler, yavaş sorgular ve yürütülen planlar için sunucu günlüğünün son kısmı. Yukarıdaki rol, parametreler ve öz denetim adımları önce tamamlanmalıdır; zaten çalıştırdınız mı? Bunları tamamlayın ve aynı hizmet adıyla yeniden çalıştırın — yerinde güncellenir.",
+    "dbInstallerMetricsOnlyNoteAbove": "Yalnızca metrikler: Metrikler sayfası ve gösterge panoları için `postgresql` alıcısı — bağlantılar, commit'ler, boyut, bloklar, kilitler. Veritabanı İzleme sayfaları yok."
   },
   "dashboard": {
     "panelDraft": {
@@ -12642,6 +12748,7 @@
       "anomalyImportSuccess": "Anomali Tespiti - {index}: \"{name}\" başarıyla içe aktarıldı",
       "anomalyImportFailed": "Anomali Tespiti - {index}: \"{name}\" içe aktarılamadı — {reason}",
       "nameRequired": "Uyarı - {index}: Ad zorunludur ve geçerli bir dize olmalıdır.",
+      "nameExists": "Uyarı - {index}: \"{name}\" bu klasörde zaten mevcut. Yeni bir ad girin.",
       "streamTypeInvalid": "Uyarı - {index}: Akış Türü zorunludur ve şunlardan biri olmalıdır: 'logs', 'metrics', 'traces'.",
       "streamNameInvalid": "Uyarı - {index}: Akış Adı zorunludur, akış listesinde bulunmalı ve geçerli bir dize olmalıdır.",
       "destinationsArray": "Uyarı - {index}: Hedefler bir dizi olmalıdır.",
@@ -15892,6 +15999,10 @@
       "reviewSetUp": "Paketi incele",
       "reviewSetUpLabel": "{title} paketini incele",
       "bestStart": "Başlamak için en iyi yer",
+      "setUpCard": {
+        "title": "Başlangıç paketlerini kur",
+        "description": "Verileriniz için hazırlanmış gösterge panoları ve uyarılar."
+      },
       "cards": {
         "andMore": "{list} ve {count} tane daha",
         "panels": "{count} panel | {count} panel",
@@ -18689,8 +18800,6 @@
     "serviceGraph": {
       "searchPlaceholder": "Hizmetleri ara",
       "noStreamsDetected": "Akış algılanmadı. Hizmet grafiği metriklerinin akış_adı etiketleri içerdiğinden emin olun.",
-      "borderColor": "Kenarlık Rengi",
-      "borderColorMetric": "Hatalar",
       "dashedRingInferred": "Kesikli halka: çıkarsanan bağımlılık",
       "nodeSize": "Düğüm Boyutu",
       "nodeSizeMetric": "İstekler",
@@ -18708,11 +18817,9 @@
         "warning": "%5 — %10",
         "critical": ">% 10"
       },
-      "entities": "işletmeler",
-      "distribution": "Dağıtım",
-      "total": "Toplam",
-      "showTypes": "Türleri göster",
       "typesFiltered": "Bazı türler gizlidir. Gösterilen şeyi değiştirmek için açın.",
+      "entityCount": "{count} varlık | {count} varlık",
+      "healthTiersInfo": "Kenarlık rengi hata oranını gösterir: sağlıklı {healthy}, düşmüş {degraded}, uyarı {warning}, kritik {critical}",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
       "fitToScreen": "Ekrana sığdır",
@@ -19771,6 +19878,36 @@
     "delayMessage": "Kullanım ve maliyet geçmişi gecikebilir:"
   },
   "correlation": {
+    "alertMarker": "Uyarı",
+    "alertMarkerCount": "{count} uyarı",
+    "alertWatchedBy": "{names} tarafından izleniyor",
+    "alertWatchesMetric": "Uyarı bu metriği izliyor",
+    "alertFiresAt": "{condition} değerinde tetiklenir",
+    "alertFilteredBy": "Filtreleyen",
+    "alertScopeNotApplied": "Uygulanmadı: bu filtre uyarının sorgusuna güvenli şekilde eklenemiyor, bu nedenle grafik tüm değerleri gösteriyor",
+    "alertEdited": "Uyarı, bu vaka başladıktan sonra {time} tarihinde düzenlendi. Grafik güncel sorguyu kullanıyor.",
+    "alertDeleted": "Bu uyarı silindi, bu nedenle sorgusu çalıştırılamıyor. Grafik metriğin ortalamasını gösteriyor.",
+    "alertDeletedScoped": "Bu uyarı silindi, bu nedenle sorgusu çalıştırılamıyor. Grafik, {scope} için metriğin ortalamasını gösteriyor.",
+    "alertQueryFailed": "{stream} yüklenemedi",
+    "alertQueryFailedMore": "{stream} ve {count} tane daha yüklenemedi",
+    "alertQueryFailedIn": "{group} sekmesindeki {alerts} sorgusu başarısız oldu: {error}",
+    "alertQueryFailedDetail": "{alerts} sorgusu başarısız oldu: {error}",
+    "groupNoDataTitleOne": "{scope} içinde {metric} için veri yok",
+    "groupNoDataTitleMany": "{scope} içinde {count} metrik için veri yok",
+    "groupNoDataTitleOneUnscoped": "{metric} için veri yok",
+    "groupNoDataTitleManyUnscoped": "{count} metrik için veri yok",
+    "groupNoDataChecked": "{list} listesini {window} boyunca kontrol ettik.",
+    "groupNoDataMore": "{count} tane daha",
+    "groupNoDataNoneOne": "{scope} için verisi yoktu.",
+    "groupNoDataNoneTwo": "İkisinin de {scope} için verisi yoktu.",
+    "groupNoDataNoneMany": "Hiçbirinin {scope} için verisi yoktu.",
+    "groupNoDataNoneOneUnscoped": "Bu zaman aralığında verisi yoktu.",
+    "groupNoDataNoneTwoUnscoped": "İkisinin de bu zaman aralığında verisi yoktu.",
+    "groupNoDataNoneManyUnscoped": "Hiçbirinin bu zaman aralığında verisi yoktu.",
+    "groupNoDataShowOne": "Metriği göster",
+    "groupNoDataShowMany": "{count} metriği göster",
+    "groupNoDataWiden": "{scope} olarak genişlet",
+    "alertLogsBlocked": "{stream} hariç tutuldu: uyarının koşulu bu aramaya taşınamıyor, bu nedenle satırları uyarının saydıkları olmazdı.",
     "unstableDimensionNote": "Kararsız boyut - pod yeniden başlatıldığında değişir. Varsayılan: Tüm değerler.",
     "streamsSelectedCount": "{selected} / {total} seçildi",
     "importSemanticGroupsTitle": "Semantik Grupları İçe Aktar",
@@ -28203,7 +28340,8 @@
       "reload": "Yenile",
       "lastRefreshed": "Son yenileme {age}",
       "loadFailed": "Veritabanı verileri yüklenemedi. Tekrar deneyin veya zaman aralığını daraltın.",
-      "actions": "Eylemler"
+      "actions": "Eylemler",
+      "createAlert": "Uyarı Oluştur"
     },
     "header": {
       "title": "Veritabanları",
@@ -28219,18 +28357,22 @@
       "blockingFixHint": "Kök oturumun ifadesini, boşta kalma süresini ve arkasında bekleyen oturum sayısını @:{'brand.autobot'} hizmetine gönderir."
     },
     "filters": {
+      "all": "Tümü",
       "allEngines": "Tüm motorlar",
       "allInstances": "Tüm veritabanları",
       "allNamespaces": "Tüm şemalar",
       "allEnvs": "Tüm ortamlar",
       "allServices": "Tüm hizmetler",
       "scope": "Filtreler",
-      "clearScope": "Tümünü temizle",
+      "moreFilters": "Daha Fazla Filtre",
+      "setByInstance": "Seçili örnek tarafından ayarlanır",
+      "failedOnly": "Yalnızca Başarısız",
+      "clearScope": "Tümünü Temizle",
       "removeScope": "Bu filtreyi kaldır",
       "popoverTitle": "Bunu daralt",
       "dimension": {
         "system": "Motor",
-        "instance": "Veritabanı",
+        "instance": "Örnek",
         "namespace": "Şema",
         "env": "Ortam",
         "service": "Hizmet",
@@ -28264,7 +28406,7 @@
         "p99": "En yavaş %1",
         "services": "Kullanan",
         "load": "Veritabanı süresi",
-        "attention": "Dikkat gerektiriyor"
+        "attention": "Sağlık"
       },
       "summary": {
         "databases": "Veritabanları",
@@ -28273,10 +28415,9 @@
         "failed": "Başarısız"
       },
       "databaseCount": "1 veritabanı | {count} veritabanı",
-      "openQueries": "Sorgularını gör",
-      "viewMetrics": "Metrikleri görüntüle",
-      "alertMe": "Beni uyar",
+      "openTopQueries": "En Çok Kullanılan Sorguları Aç",
       "columnHints": {
+        "instance": "Şemalarını görmek için bir veritabanını genişletin, ardından her şemayı sorgulayan uygulamaları görün.",
         "qps": "Saniye başına çağrı — bu penceredeki çağrıların pencere uzunluğuna bölünmesiyle hesaplanır, böylece 15 dakikalık bir görünüm ile 4 saatlik bir görünüm karşılaştırılabilir kalır.",
         "p50": "Tüm çağrıların yarısı bundan daha hızlı tamamlandı. Uygulamanızın izlerindeki tamamlanmış çağrılardan ölçülmüştür.",
         "p95": "Yavaş kuyruk — 20 çağrıdan 1'i en az bu kadar sürdü. Uygulamanızın izlerindeki tamamlanmış çağrılardan ölçülmüştür.",
@@ -28286,17 +28427,12 @@
       },
       "failedChip": "{count} başarısız",
       "columnSubLabels": {
-        "attention": "veritabanından",
-        "load": "uygulamalarınızdan",
         "calls": "uygulamalarınızdan"
-      },
-      "attention": {
-        "connections": "bağlantılar",
-        "noLimit": "limit yayınlanmadı",
-        "unknown": "ölçülmedi"
       }
     },
     "queries": {
+      "allFromApp": "Buradaki tüm sorgular {app} uygulamasından gelir.",
+      "allOnInstance": "Buradaki tüm sorgular {instance} üzerinde çalışır.",
       "searchPlaceholder": "Sorgu metni, tablo veya hizmet ara…",
       "trendLabel": "Bu sorgunun süresinin aralık boyunca nasıl değiştiği",
       "otherRow": "Diğer tüm sorgular",
@@ -28361,23 +28497,19 @@
       "errorsNone": "yok",
       "errorsAll": "tümü",
       "actions": {
-        "open": "Ayrıntıları aç",
         "traces": "Örnek izleri görüntüle",
         "copy": "Sorguyu kopyala",
         "copied": "Sorgu kopyalandı",
-        "copyFailed": "Sorgu kopyalanamadı.",
-        "alert": "Bu yavaşlarsa beni uyar"
+        "copyFailed": "Sorgu kopyalanamadı."
       },
       "otherRowTextFor": "{database} üzerindeki diğer tüm sorgular",
-      "otherRowDetailShort": "— {calls} çağrı.",
-      "columnSubLabels": {
-        "calls": "raporlandığı sunucu",
-        "load": "raporlandığı sunucu"
-      }
+      "otherRowDetailShort": "— {calls} çağrı."
     },
     "insights": {
+      "title": "İçgörüler",
+      "empty": "Bu karşılaştırma dönemine göre öne çıkan bir şey yok.",
       "showRows": "Bu sorguyu göster | Bu {count} sorguyu göster",
-      "clearFilter": "Filtreyi temizle",
+      "clearFilter": "İçgörü Filtresini Temizle",
       "alsoAffects": "ve {count} diğer sorgu | ve {count} diğer sorgu",
       "showLess": "Daha az göster",
       "more": "{count} daha | {count} daha",
@@ -28426,29 +28558,40 @@
       }
     },
     "coverage": {
-      "unknownNote": "Seçtiğiniz aralık ve filtrelerde ölçülecek bir şey yok.",
-      "lineHealthy": "Bu veritabanının süresinin %{percent}'ini görüyorsunuz — en ağır {count} sorgu türü.",
-      "lineRemainder": "Bu veritabanının süresinin %{percent}'ini görüyorsunuz. Geri kalanı tek tek listelemediğimiz daha hafif sorgularda.",
-      "lineStale": "Sayımımız {minutes} dakika geride, bu yüzden en yeni sorgular henüz burada olmayabilir.",
+      "lineStale": "Sayımımız {lag} geride, bu nedenle en son sorgular henüz burada olmayabilir.",
       "lineTruncated": "Son bölümde alabileceğimizden daha fazla veri vardı, bu yüzden en yeni sayılar eksik hesaplandı.",
-      "lineTruncatedStale": "Son bölümde alabileceğimizden daha fazla veri vardı ve sayımımız {minutes} dakika geride — en yeni sayılar eksik hesaplandı ve en son sorgular henüz burada olmayabilir.",
+      "lineTruncatedStale": "Son dönemde alabileceğimizden daha fazla veri vardı ve sayımımız {lag} geride — en yeni sayılar eksik sayımlardır ve en son sorgular henüz burada olmayabilir.",
       "lineGap": "Bu pencerede {minutes} dakika eksik. Sayımımız {stopped} saatinde durdu ve yalnızca {reach} dakika geriye gidebiliyor, bu yüzden {from}–{to} aralığını hiçbir şey kapsamıyor.",
-      "lineSubset": "{filter} filtresini uyguladınız, bu yüzden bu yüzdeler gösterilen satırları tanımlıyor, tüm veritabanını değil.",
-      "lineHealthyAll": "Çalışan her sorguyu görüyorsunuz. Buradaki hızlar her çağrı üzerinden ölçülür, bu yüzden tamdırlar.",
-      "lineHealthyAllEstimated": "Çalışan her sorguyu görüyorsunuz. Buradaki hızlar birkaç zaman diliminden harmanlanır, bu yüzden yaklaşıktır ancak tam değildir.",
-      "lineCountedTo": "{time} saatine kadar sayıldı; son yarım dakika hâlâ işleniyor.",
-      "lineExact": "Tüm veritabanları raporluyor. Buradaki hızlar her çağrı üzerinden ölçülür, bu yüzden tamdırlar.",
-      "lineExactEstimated": "Tüm veritabanları raporluyor. Buradaki hızlar birkaç zaman diliminden harmanlanır, bu yüzden yaklaşıktır ancak tam değildir.",
-      "lineExactSlowestSchema": "Tüm veritabanları rapor veriyor. Hızlar şema başına kesindir; birden çok şeması olan bir veritabanı en yavaş olanı gösterir.",
-      "lineSubsetUnnamed": "Filtreleriniz bunu bu toplamların toplandığı seviyenin altına daraltıyor, bu yüzden yüzdeler tüm veritabanı yerine gösterilen satırları tanımlıyor.",
-      "lineQuery": "Zamanlamalar uygulamanızdan ölçülür, bu yüzden ağ süresini ve boş bir bağlantı için bekleme süresini içerir.",
       "lineUncodedErrors": "Buradaki hataların %{percent}'i bir neden kodu olmadan döndü, bu yüzden sayılabilirler ancak açıklanamazlar.",
-      "lineSubsetStale": "{filter} filtresini uyguladınız ve sayımımız {minutes} dakika geride — bu yüzdeler gösterilen satırları tanımlıyor ve en son sorgular henüz burada olmayabilir.",
-      "lineSubsetUnnamedStale": "Filtreleriniz bunu bu toplamların toplandığı seviyenin altına daraltıyor ve sayımımız {minutes} dakika geride — yüzdeler gösterilen satırları tanımlıyor ve en son sorgular henüz burada olmayabilir.",
-      "lineCountedToBehind": "{time} saatine kadar sayıldı; {minutes} dakika gerideyiz."
+      "lineSubsetStale": "{filter} için filtre uyguladınız ve sayımımız {lag} geride — bu yüzdeler gösterilen satırları açıklar ve en son sorgular henüz burada olmayabilir.",
+      "lineSubsetUnnamedStale": "Filtreleriniz bunu, bu toplamların toplandığı düzeyin altına indiriyor ve sayımımız {lag} geride — yüzdeler gösterilen satırları açıklar ve en son sorgular henüz burada olmayabilir.",
+      "details": "Ayrıntılar",
+      "bannerYesterday": "dün {time}",
+      "bannerToday": "bugün {time}",
+      "bannerGapToday": "Bugün {from} ile {to} arasında veri yok ({minutes} dk). Veri toplama durmuş olabilir.",
+      "bannerGap": "{from} ile {to} arasında veri yok ({minutes} dk). Veri toplama durmuş olabilir.",
+      "bannerNeverAggregated": "Bu aralık hâlâ sayılıyor. İlk sayılar genellikle 15 dakika içinde görünür.",
+      "bannerStale": "Sayım {lag} geride. En yeni sorgular eksik olabilir.",
+      "bannerTruncated": "Son veriler alınamayacak kadar fazla. En yeni sayılar eksik sayımlardır.",
+      "bannerTruncatedStale": "En yeni sayılar eksik sayımlardır ve sayım {lag} geride.",
+      "bannerUncodedErrors": "Başarısızlıkların {percent} kadarının neden kodu yok.",
+      "tipBlendedSpeeds": "Daha uzun aralıklarda bunlar zaman pencereleri arasında harmanlanır; bu nedenle yakındırlar ancak tam değildirler.",
+      "tipSlowestSchema": "Birden çok şeması olan bir veritabanı en yavaş olanı gösterir.",
+      "tipRowsShown": "Yüzdeler gösterilen satırları açıklar.",
+      "tipQueryTimings": "Süreler, ağ süresini ve boş bir bağlantı beklemesini içerir.",
+      "lagMinutes": "{n} dakika",
+      "lagHours": "{n} saat",
+      "lagDays": "{n} gün",
+      "lagMinutesShort": "{n} dk",
+      "lagHoursShort": "{n} sa",
+      "lagDaysShort": "{n} g"
     },
     "breakdown": {
       "loading": "Zamanın nereye gittiği hesaplanıyor…",
+      "kindApp": "Uygulama",
+      "worstQuerySpeed": "Bu uygulama altındaki en yavaş sorgu. Hızlar sorgular arasında birleştirilemez, bu nedenle bu, uygulamanın genel hızı değil, en kötü sorgunun değeridir.",
+      "kindSchema": "Şema",
+      "shareOf": "{parent} payı",
       "noSchema": "Şema bildirilmedi",
       "noService": "Çağıran tanımlanmadı",
       "nothingToAttribute": "Bu veritabanının toplamları var ancak bu aralıkta sorgu başına satır yok, bu yüzden hangi hizmetin zaman harcadığını söyleyemiyoruz.",
@@ -28553,9 +28696,9 @@
       "ambiguousStream": "Bu kuruluşun birden fazla iz akışı var ve bu sorgunun hangisinde çalıştığını söyleyemiyoruz. Çağıranları ve örnek izleri yüklemek için bir akış seçin.",
       "pickStream": "Bir iz akışı seçin",
       "invalidStream": "Bu iz akışı adı tanıdığımız bir ad değil, bu yüzden aramayı çalıştırmadık.",
-      "firstSeen": "Bu listede ilk kez {time} görüldü",
+      "firstSeen": "İlk görülme {time}",
       "firstSeenHint": "Bu sorgunun kendi başına izlenecek kadar ağır olduğu bu aralıktaki en erken nokta.",
-      "lastSeen": "Son görülme: {time}",
+      "lastSeen": "Son görülme {time}",
       "lastSeenHint": "Bu sorgunun kendi başına izlenecek kadar ağır olduğu bu aralıktaki en son nokta. Hâlâ çalışıyor olabilir — listeye girdiği son zaman budur.",
       "errorsByCode": {
         "title": "Sebep koduna göre hatalar",
@@ -28641,6 +28784,8 @@
         "noPlanForQuery": "Bu sorgu için plan yok",
         "noPlanForQueryHint": "Bu veritabanı için planları yakalıyoruz — bu sorgunun sadece planı yok. Bu, veritabanının açıklayamadığı COMMIT, ROLLBACK ve SHOW gibi ifadeler için normaldir.",
         "planHash": "Plan",
+        "planLabel": "Plan {n}",
+        "capturedCount": "{count} plan bu pencerede yakalandı. | {count} plan bu pencerede yakalandı.",
         "firstSeen": "İlk görülme",
         "lastSeen": "Son görülme",
         "noTree": "Plan okunamadı",
@@ -28824,8 +28969,8 @@
       "triageOrder": "triyaj önemine göre sıralanmış",
       "sections": {
         "featured": "Temel sağlık metrikleri",
-        "postgresql": "PostgreSQL metrikleri",
-        "mysql": "MySQL ve MariaDB metrikleri"
+        "postgresql": "PostgreSQL",
+        "mysql": "MySQL / MariaDB"
       },
       "roleTitle": "{role} · {engine}",
       "roles": {
@@ -28920,7 +29065,8 @@
         "columnHints": {
           "took": "İfade başlangıcından tamamlanmasına kadar veritabanı içi süre, motorun ölçtüğü şekliyle. Hiçbir çağıranın deneyimlediği süre değildir — ağ ve bağlantı beklemesi dahil değildir."
         }
-      }
+      },
+      "allInNamespace": "Buradaki tüm çağrılar {namespace} içinde çalışır."
     },
     "rowChips": {
       "new": "Bu listede yeni",
@@ -28935,13 +29081,18 @@
       "pairCount": "sorgu çifti yok | {count} sorgu çifti | {count} sorgu çifti",
       "searchPlaceholder": "Sorgu metni, tablo veya uygulama ara…",
       "grouping": {
-        "pairs": "Sorgu çiftine göre grupla",
+        "pairs": "Sorgu Çiftine Göre Grupla",
         "pairsHint": "Birbirini kilitleyen sorgu çifti başına bir satır, ne sıklıkla olduğuyla birlikte.",
-        "events": "Her olay",
+        "events": "Her Olay",
         "eventsHint": "Her deadlock için bir satır, en yeni en üstte — belirli bir zaman gerektiğinde bunu kullanın."
       },
       "columns": {
-        "pair": "Birbirini kilitleyen iki sorgu",
+        "pair": "Sorgu Çifti",
+        "pairHint": "Birbirini kilitleyen iki sorgu.",
+        "cause": "Neden",
+        "causeLine": "Neden: {cause}",
+        "allCause": "Buradaki tüm kilitlenmelerin nedeni aynı: {cause}.",
+        "allOnInstance": "Buradaki tüm kilitlenmeler {instance} üzerinde.",
         "applications": "Uygulamalar",
         "objects": "Çekişilen satırlar",
         "lastSeen": "Son",
@@ -28964,14 +29115,14 @@
       },
       "rowActions": {
         "topQueries": "Bunları En İyi Sorgular'da bulun",
-        "copy": "Her iki sorguyu kopyala",
-        "alert": "Deadlock'lar hakkında beni uyar"
+        "copy": "Her iki sorguyu kopyala"
       },
       "detail": {
-        "mostRecent": "En son · {time}",
+        "eventAt": "{time} anında kilitlenme",
         "nthOf": "{index} / {total}",
-        "earlier": "Daha önce",
-        "later": "Daha sonra",
+        "spanLabel": "{span} boyunca {count} kilitlenme",
+        "earlier": "Önceki Kilitlenme",
+        "later": "Sonraki Kilitlenme",
         "victim": "Veritabanı tarafından iptal edildi",
         "survivor": "Bitirmesine izin verildi",
         "pid": "pid {pid}",
@@ -28983,18 +29134,14 @@
         "waitingFor": "{target} tamamlanmasını bekliyordu.",
         "waitingForRow": "{target} tamamlanmasını bekliyordu — diğer oturum istediği satırı zaten değiştirmişti.",
         "rawLock": "{mode} · {target}",
-        "plainTitle": "Sırayla ne oldu.",
+        "plainTitle": "Ne oldu.",
         "plainBody": "{a} bir satırı değiştirdi ve onu tuttu. {b} başka bir satırı değiştirdi ve onu tuttu. Sonra her biri diğerinin satırını değiştirmeye çalıştı, bu yüzden ikisi de ilerleyemedi. Veritabanı, {victim} iptal ederek beraberliği bozdu — bu uygulama bir hata aldı ve tüm transaction'ı geri alındı.",
-        "fixTitle": "Çözüm kodunuzda, veritabanında değil.",
-        "fixBody": "Bu iki ifade {object} satırlarına ters sırada dokunuyor. Her iki tarafın da aynı sırada güncellemesini sağlayın — önce en düşük id — ve bu çift artık deadlock olamaz.",
+        "fixTitle": "Nasıl düzeltilir.",
+        "fixBody": "Bu iki ifade {object} satırlarına zıt sırayla erişiyor. Her iki tarafın da en düşük id önce olacak şekilde aynı sırada güncelleme yapmasını sağlayın; bu çift artık kilitlenemez.",
         "fixGeneric": "Her iki taraf da diğerinin istediğini tutuyor. Her transaction'ın bu kilitleri aynı sırada almasını sağlayın ve bu çift artık deadlock olamaz.",
         "copyForSlack": "Kopyala",
-        "occurrencesTitle": "Bu çiftin deadlock olduğu tüm {count} kez",
-        "occurrencesHint": "Yukarıdakini yüklemek için bir nokta seçin",
-        "lostLabel": "{pid} kaybetti",
-        "bothSidesLose": "Her iki taraf da yaklaşık eşit şekilde iptal ediliyor — {a} vs {b}. Hiçbir uygulama sorun değil; sorun sıralama.",
-        "oneSideLoses": "{pid} her seferinde iptal ediliyor.",
-        "showAbove": "Yukarıda göster",
+        "bothSidesLose": "{a} {x} kez iptal edildi, {b} {y} kez.",
+        "oneSideLoses": "{app} her seferinde iptal ediliyor.",
         "copy": "SQL'i kopyala",
         "seeInTopQueries": "En çok sorgularda gör",
         "whichService": "Hangi hizmet?",
@@ -29002,13 +29149,14 @@
         "partialBody": "MySQL, bir deadlock'un her bir tarafını ayrı bir günlük girdisi olarak yazar. Eş girdi ulaşmadı — bu pencerenin dışında kalabilir veya günlük ikisi arasında döndürülmüş olabilir. Gösterilen gerçektir; diğer ifade basitçe eksiktir.",
         "copyHint": "Yalnızca bu tarafın ifadesini kopyalar.",
         "copySqlTooltip": "Bu tarafın ifadesini kopyala",
-        "copyForSlackHint": "Her iki ifade, bu çiftin ne sıklıkla deadlock'a girdiği ve son gerçekleşme zamanı — bir kanala veya bilete yapıştırabileceğiniz bir mesaj olarak yazılır."
+        "copyForSlackHint": "Her iki ifade, bu çiftin ne sıklıkla deadlock'a girdiği ve son gerçekleşme zamanı — bir kanala veya bilete yapıştırabileceğiniz bir mesaj olarak yazılır.",
+        "victimIs": "{side} iptal edildi."
       },
       "storm": {
-        "title": "Deadlock fırtınası.",
-        "body": "Bu pencerede {count} — normalde hiç yok.",
-        "copyForSlack": "Kopyala",
-        "biasWarning": "En çok sorgular sekmesinin şu anda gerçekte olduğundan daha sakin görünmesini bekleyin. İptal edilen bir sorgu yine de tamamlanır, ancak bu kilitlerin arkasında kuyruğa alınanlar tamamlanmadı — bu yüzden oradaki çağrı sayıları, kullanıcılarınızın deneyimlediğinden daha düşüktür."
+        "short": "Bu pencerede {count} kilitlenme var; normalde hiç olmaz.",
+        "truncated": "Yalnızca ilk {count} tanesi okunabildi, bu nedenle gerçek sayı daha yüksek.",
+        "biasWarning": "En çok sorgular sekmesinin şu anda gerçekte olduğundan daha sakin görünmesini bekleyin. İptal edilen bir sorgu yine de tamamlanır, ancak bu kilitlerin arkasında kuyruğa alınanlar tamamlanmadı — bu yüzden oradaki çağrı sayıları, kullanıcılarınızın deneyimlediğinden daha düşüktür.",
+        "copyForSlack": "Kopyala"
       },
       "summary": {
         "deadlocks": "Deadlock'lar",
@@ -29085,9 +29233,9 @@
       "sessionCount": "oturum yok | {count} oturum | {count} oturum",
       "searchPlaceholder": "Sorgu metni, tablo veya uygulama ara…",
       "perspective": {
-        "waiting": "Kim takıldı?",
+        "waiting": "Kim Takıldı",
         "waitingHint": "Kilit üzerinde bekleyen her oturum için bir satır, en uzun bekleme ilk sırada.",
-        "blocking": "Kim engelliyor?",
+        "blocking": "Kim Engelliyor",
         "blockingHint": "Kilidi tutan oturum, arkasına takılan her şeyle birlikte."
       },
       "columns": {
@@ -29098,11 +29246,15 @@
         "waiting": "Bekliyor",
         "sessionQuery": "Oturum ve çalıştırdığı",
         "application": "Uygulama",
-        "blocking": "Engelliyor"
+        "blocking": "Engelliyor",
+        "allOnInstance": "Buradaki tüm beklemeler {instance} üzerinde.",
+        "allInApp": "Buradaki tüm beklemeler {app} kaynaklı.",
+        "waitingHint": "Kırmızı: {red} veya daha uzun bekliyor. Amber: {amber} veya daha uzun. Çubuklar, gösterilen en uzun beklemeye göre boyutlandırılır."
       },
       "coverage": {
         "summary": "En uzun bekleme {longest}. Her bekleme, bir kilidi açık tutan {roots} kaynağına kadar uzanır.",
-        "summaryCapped": "Aynı anda okuyabildiğimizden daha fazla oturum bekliyordu. Elde ettiklerimiz arasında en uzun bekleme {longest} ve bunlar bir kilidi açık tutan {roots} kaynağına kadar uzanıyor.",
+        "summaryCapped": "Elimizdekiler arasında en uzun bekleme {longest}; bunlar kilidi açık tutan {roots} kök engelleyiciye kadar uzanıyor.",
+        "cappedShort": "Okunabildiğinden daha fazla oturum bekliyordu.",
         "summaryOneRoot": "bir oturum",
         "summaryManyRoots": "{count} oturum",
         "checked": "Her {interval} saniyede bir kontrol edildi; son bakış {time}.",
@@ -29110,8 +29262,7 @@
       },
       "rowActions": {
         "showChain": "Zinciri göster",
-        "copy": "Sorguyu kopyala",
-        "alertMe": "Kilit beklemeleri hakkında beni uyar"
+        "copy": "Sorguyu kopyala"
       },
       "waitEvent": {
         "transaction": "başka bir işlemin bitmesini",
@@ -29123,7 +29274,10 @@
         "buffer": "bir veri sayfasının okunmasını",
         "lock": "bir kilit"
       },
-      "deep": "{count} derin",
+      "deep": "{count} önde",
+      "deepHint": "Bu zincirde {count} başka oturumun arkasında bekliyor. | Bu zincirde {count} başka oturumun arkasında bekliyor.",
+      "lockType": "Kilit türü: {type}",
+      "blockerState": "Durum: {state}",
       "notWaiting": "beklemiyor",
       "longestWait": "En uzun bekleme",
       "holdsTheLock": "Herkesin istediği kilidi tutuyor",
@@ -29232,8 +29386,8 @@
         "application": "Uygulama",
         "state": "Durum",
         "waitEvent": "Beklenen",
-        "running": "Çalışma süresi",
-        "lastQuery": "Son sorgu",
+        "time": "Zaman",
+        "timeHint": "Çalışan oturumlar, mevcut sorgularının ne kadar süredir çalıştığını gösterir. Boştaki oturumlar, son sorgularının ne kadar sürdüğünü gösterir.",
         "query": "Sorgu",
         "blockedBy": "Engelleyen"
       },
@@ -29244,13 +29398,19 @@
         "idleInTransaction": "İşlemde boşta"
       },
       "state": {
-        "unknown": "Durum bildirilmedi"
+        "unknown": "Durum bildirilmedi",
+        "active": "aktif"
       },
       "counts": {
         "capped": "Aynı anda okuyabildiğimizden daha fazla oturum örneklendi. Elimizdeki {count} oturum bunlar.",
         "filtered": "{total} oturumdan {count} tanesi gösteriliyor."
       },
-      "transactionOpen": "işlem açık {age}",
+      "transactionAgeIdle": "· {age}",
+      "transactionAgeActive": "· açık {age}",
+      "timeRunning": "{duration} süredir çalışıyor",
+      "timeSnapshot": "Son örnek{age} itibarıyla. Etkinlik bir dizi anlık görüntüdür, bu nedenle canlı olarak artmaz.",
+      "timeLast": "Boşta · son çalışma {duration} sürdü",
+      "allOnInstance": "Buradaki tüm oturumlar {instance} üzerinde çalışıyor.",
       "healthy": {
         "title": "Şu anda hiçbir şey çalışmıyor",
         "description": "Veritabanlarınızın oturum tablolarını örnekledik ve etkin oturum bulamadık. Bu, boş bir veritabanı için sağlıklı normaldir, topladıklarımızda bir boşluk değil.",
@@ -29297,18 +29457,28 @@
             "noDetail": "Oturum örnekleri toplayıcınızdan gelir: veritabanı ana bilgisayarındaki toplayıcı tarifinde db.server.query_sample'ı etkinleştirin — kurulum sayfası bunu adım adım anlatır. OpenObserve bu akışı veritabanı izleme açık olduğunda kabul eder, bu yüzden çözüm toplayıcı tarafındadır."
           }
         }
-      }
+      },
+      "pidUnknown": "bilinmiyor",
+      "snapshotAge": " ({age})"
     },
     "instanceMetrics": {
-      "columnHeader": "Örnek sağlığı",
-      "columnHint": "Toplayıcınızın zaten gönderdiği metriklerden, sınıra karşı bağlantılar. Bu örneği bir alıcı raporlayana kadar boş.",
       "connectionsOf": "{used} / {limit} bağlantı",
       "connectionsNoLimit": "{used} bağlantı",
+      "connectionsIssue": "{percent} bağlantı",
+      "connectionsInUse": "Bağlantıların {percent} kadarı kullanımda",
+      "connectionsOfPercent": "{used} / {limit} ({percent})",
+      "rowConnections": "Bağlantılar",
+      "rowCacheHit": "Önbellek İsabeti",
+      "rowDeadlocks": "Kilitlenmeler",
+      "status": {
+        "healthy": "Sağlıklı",
+        "warningIssues": "Uyarı · {count} sorun | Uyarı · {count} sorun",
+        "criticalIssues": "Kritik · {count} sorun | Kritik · {count} sorun",
+        "notAssessed": "Değerlendirilmedi"
+      },
       "noLimitHint": "Bu motorun alıcısı kendi başına bir bağlantı limiti yayınlamaz, bu yüzden yalnızca sayı gösterilir. Kurulum kartının bağlantı limiti tarifi (sqlquery/mysql_limits) max_connections'ı toplar ve bunu yüzdeye dönüştürür.",
       "trendLabel": "Seçilen zaman aralığındaki bağlantılar",
       "cacheHit": "Önbellek isabeti {percent}",
-      "lagBytes": "Replica {value} geride",
-      "lagSeconds": "Replica {value} geride",
       "deadlocks": "{count} kilitlenme | {count} kilitlenme",
       "noTraffic": "Bu zaman aralığında uygulama trafiği yok",
       "noTrafficHint": "Toplayıcınız bu örneği raporluyor, ancak bu zaman aralığında hiçbir uygulama onu sorgulamadı. Sorgu sütunları boş çünkü hiçbir şey onları ölçmedi, hızlı olduğu için değil.",
@@ -29347,10 +29517,12 @@
       "checkRange": "Zaman aralığını genişletin — tarif her 60 saniyede bir rapor verir.",
       "columns": {
         "relation": "Tablo",
-        "instance": "Örnek",
+        "allOnInstance": "Buradaki tüm tablolar {instance} üzerinde.",
         "totalBytes": "Toplam boyut",
         "heapBytes": "Yığın boyutu",
         "overheadBytes": "İndeks + TOAST",
+        "overheadBytesHint": "Tablonun dizinlerinin ve Postgres'in büyük değerleri satır dışında sakladığı TOAST'ın kullandığı alan.",
+        "deadTupPctHint": "Ölü satırların tahmini oranı. %10 veya üzerinde amber, Postgres'in vacuum planladığı eşik olan %20 veya üzerinde kırmızı.",
         "liveTuples": "Canlı satırlar",
         "deadTuples": "Ölü satırlar",
         "deadTupPct": "Şişkinlik",
@@ -29366,10 +29538,7 @@
       }
     },
     "recommendations": {
-      "title": "Öneriler",
-      "subtitle": "Toplayıcının zaten raporladığı veriler üzerinde deterministik kontroller. Her biri ölçümü ve aştığı eşiği belirtir.",
       "countersCumulative": "İndeks tarama sayıları, son istatistik sıfırlamasından bu yana toplam değerlerdir; seçilen zaman aralığı için sayılar değildir.",
-      "andMore": "ve {count} benzeri daha",
       "unused-index": {
         "title": "Taranmamış indeks",
         "body": "{index}, {relation} üzerinde kayıtlı taramaya sahip değil ve {size} yer kaplıyor.",
@@ -29394,7 +29563,16 @@
       "enginePartialTitle": "Bazı kontroller çalışmadı",
       "enginePartialDescription": "Kullanılmayan indeks kontrolü, bu motor için toplanmayan bir indeks tarama sayacı gerektirir; bu nedenle buradaki boş bir liste tamamen temiz anlamına gelmez.",
       "allClearTitle": "Hiçbir şey bir eşiği aşmadı",
-      "allClearDescription": "Tüm kontroller çalıştı ve bu zaman aralığında hiçbiri eşiğini aşmadı."
+      "allClearDescription": "Tüm kontroller çalıştı ve bu zaman aralığında hiçbiri eşiğini aşmadı.",
+      "menuEmpty": "Şu anda öneri yok.",
+      "menuEmptyTables": "Bu tablolar için öneri yok.",
+      "menuEmptyBlocked": "Dikkat gerektiren engelleyici oturum yok."
+    },
+    "age": {
+      "seconds": "{n} sn önce",
+      "minutes": "{n} dk önce",
+      "hours": "{n} sa önce",
+      "days": "{n} gün önce"
     }
   },
   "oncall": {
@@ -37878,7 +38056,6 @@
       "theLastDays": "son {n} gün | son {n} gün",
       "theLastHours": "son {n} sa",
       "theLastMinutes": "son {n} dk",
-      "tokens": "{tokens} token · {count} model çağrısı | {tokens} token · {count} model çağrısı",
       "tryWider": "Son {duration} aralığını deneyin"
     },
     "fork": {
@@ -38787,7 +38964,8 @@
         "retypeNotice": "Bu sunucu sürümü, kaydettiğinizde her gizli değerin yeniden girilmesini gerektirir.",
         "saveFailed": "Araç seti kaydedilemedi.",
         "skillTemplate": "## Ne zaman kullanılır\n\n## Adımlar\n\n## Örnekler\n",
-        "updated": "Araç seti güncellendi"
+        "updated": "Araç seti güncellendi",
+        "viewTitle": "Araç setini görüntüle"
       },
       "healthUnsupported": "Durum, son kullanım ve araç seti başına etkinleştirme daha yeni bir sunucu sürümü gerektirir.",
       "kinds": {
