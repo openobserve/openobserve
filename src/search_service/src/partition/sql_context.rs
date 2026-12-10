@@ -26,11 +26,13 @@ use infra::errors::Error;
 use proto::cluster_rpc;
 
 use crate::{
-    cache::{
-        cacher::get_ts_col_order_by,
-        result_utils::{is_ranked_by_non_timestamp, is_ts_order_field, normalize_ts_order_by},
+    partition::{
+        aggregate::agg_cache_group_by_fields,
+        ts_order::{
+            get_ts_col_order_by, is_ranked_by_non_timestamp, is_ts_order_field,
+            normalize_ts_order_by,
+        },
     },
-    partition::aggregate::agg_cache_group_by_fields,
     sql::Sql,
 };
 

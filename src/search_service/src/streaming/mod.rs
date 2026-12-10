@@ -52,7 +52,7 @@ use self::{
 };
 pub use self::{
     multi::{QueryError, stream_multi_search},
-    vrl::apply_result_array_vrl,
+    vrl::{apply_result_array_vrl, is_result_array_skip_vrl},
 };
 use crate::{
     cache::rows::RowsCacheKey,

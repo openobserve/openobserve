@@ -28,9 +28,9 @@ use futures::StreamExt;
 use infra::errors::Error;
 
 use crate::{
-    cache,
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
+    streaming,
 };
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
@@ -58,7 +58,7 @@ pub async fn extract(
     (req.use_cache, req.clear_cache) = (false, false);
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
-        cache::is_result_array_skip_vrl(
+        streaming::is_result_array_skip_vrl(
             &config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()),
         )
     }) {

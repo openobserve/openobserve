@@ -18,6 +18,7 @@ pub mod by_time;
 pub mod cpu_cores;
 pub mod sql_context;
 pub mod stream_files;
+pub mod ts_order;
 
 use config::{
     get_config,

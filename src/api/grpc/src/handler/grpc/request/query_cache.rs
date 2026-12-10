@@ -18,7 +18,7 @@ use proto::cluster_rpc::{
     DeleteResultCacheRequest, DeleteResultCacheResponse, PublicDashboardStatusRequest,
     PublicDashboardStatusResponse, query_cache_server::QueryCache,
 };
-use search_service::cache::cacher;
+use search_service::cache::delete;
 use tonic::{Request, Response, Status};
 
 #[derive(Default)]
@@ -36,7 +36,7 @@ impl QueryCache for QueryCacheServerImpl {
                 "cache path must start with an org id and must not contain '.' or '..' segments",
             ));
         }
-        let deleted = cacher::delete_cache(&req.path, req.ts, None, None)
+        let deleted = delete::delete_cache(&req.path, req.ts, None, None)
             .await
             .is_ok();
 
