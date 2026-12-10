@@ -1214,6 +1214,7 @@ async fn run_panels(
             variable_keys,
             values_dependencies,
             panels: vec![],
+            values_outage: !values.outage.is_empty(),
             retention_outage: BTreeSet::new(),
         };
     };
@@ -1252,6 +1253,7 @@ async fn run_panels(
         variable_keys,
         values_dependencies,
         panels: runs,
+        values_outage: !values.outage.is_empty(),
         retention_outage: BTreeSet::new(),
     }
 }
