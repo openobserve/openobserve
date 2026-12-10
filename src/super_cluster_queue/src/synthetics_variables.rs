@@ -123,20 +123,24 @@ async fn apply_ops<C: ConnectionTrait + TransactionTrait>(
         }
     }
     let txn = conn.begin().await?;
+    let mut lost = Vec::new();
     for write in writes {
         match write {
             Write::Environment(record) => {
-                synthetics_environments::apply_upsert(&txn, record).await?;
+                if !synthetics_environments::apply_upsert(&txn, record).await? {
+                    lost.push(record.id.as_str());
+                }
             }
             Write::Variable(record) => {
-                // A rival region's environment can lose its name; a failed foreign key would
-                // roll back the batch and the queue would redeliver it forever.
-                if synthetics_environments::get_by_id(&txn, org_id, &record.env)
-                    .await?
-                    .is_none()
+                // A variable of an environment that lost its name would fail the foreign key, roll
+                // back the batch, and the queue would redeliver it forever.
+                if lost.contains(&record.env.as_str())
+                    && synthetics_environments::get_by_id(&txn, org_id, &record.env)
+                        .await?
+                        .is_none()
                 {
                     log::warn!(
-                        "[SUPER_CLUSTER:DB] synthetics variable {} skipped: environment {} is gone",
+                        "[SUPER_CLUSTER:DB] synthetics variable {} skipped: environment {} lost its name",
                         record.id,
                         record.env
                     );

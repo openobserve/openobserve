@@ -69,10 +69,14 @@ pub fn global_environment_id(org_id: &str) -> String {
     format!("{GLOBAL_ENVIRONMENT_NAME}_{org_id}")
 }
 
-/// A fresh id per environment life, so a recreate under an old name never reuses the dead id.
-/// Rows made before this change keep their `{org_id}/{name}` ids; both forms are opaque.
-pub fn new_environment_id() -> String {
-    config::ider::ksuid()
+/// The id for a new environment: random with `ZO_SYNTHETICS_ENV_RANDOM_ID`, else `{org_id}/{name}`.
+/// Both forms are opaque; rows keep the id they were made with.
+pub fn new_environment_id(org_id: &str, name: &str) -> String {
+    if config::get_config().synthetics.env_random_id {
+        config::ider::ksuid()
+    } else {
+        format!("{org_id}/{name}")
+    }
 }
 
 pub async fn add<C: ConnectionTrait>(
@@ -392,10 +396,17 @@ mod tests {
     }
 
     #[test]
-    fn every_new_environment_gets_its_own_id() {
-        let first = new_environment_id();
-        assert_ne!(first, new_environment_id());
-        assert_ne!(first, global_environment_id("acme"));
+    fn with_the_flag_off_an_id_comes_from_the_org_and_name() {
+        assert!(!config::get_config().synthetics.env_random_id);
+        assert_eq!(new_environment_id("acme", "prod"), "acme/prod");
+        assert_ne!(
+            new_environment_id("a_b", "c"),
+            new_environment_id("a", "b_c")
+        );
+        assert_ne!(
+            new_environment_id("acme", "global"),
+            global_environment_id("acme")
+        );
         assert!(!global_environment_id("acme").contains('/'));
     }
 

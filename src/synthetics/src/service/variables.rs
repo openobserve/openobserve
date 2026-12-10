@@ -282,7 +282,7 @@ pub async fn create_environment(
     let now = config::utils::time::now_micros();
     let name = req.name.trim().to_string();
     let record = SyntheticsEnvironmentRecord {
-        id: synthetics_environments::new_environment_id(),
+        id: synthetics_environments::new_environment_id(org_id, &name),
         org_id: org_id.to_string(),
         name,
         description: req.description,
@@ -1863,7 +1863,7 @@ fn duplicate_target(
     now: i64,
 ) -> SyntheticsEnvironmentRecord {
     SyntheticsEnvironmentRecord {
-        id: synthetics_environments::new_environment_id(),
+        id: synthetics_environments::new_environment_id(&source.org_id, name),
         org_id: source.org_id.clone(),
         name: name.to_string(),
         description: source.description.clone(),
@@ -2887,13 +2887,10 @@ mod tests {
     }
 
     #[test]
-    fn a_duplicate_gets_a_fresh_id_not_one_built_from_its_name() {
+    fn a_new_environment_id_comes_from_the_org_and_name() {
         let prod = env_record("e-prod", "prod");
-        let first = duplicate_target(&prod, "prod-eu", "asha@acme.com", 7);
-        let again = duplicate_target(&prod, "prod-eu", "asha@acme.com", 7);
-        assert_ne!(first.id, again.id);
-        assert_ne!(first.id, prod.id);
-        assert!(!first.id.contains("prod-eu"));
+        let copy = duplicate_target(&prod, "prod-eu", "asha@acme.com", 7);
+        assert_eq!(copy.id, "acme/prod-eu");
     }
 
     /// One connection: separate connections to `sqlite::memory:` are separate databases.
@@ -2966,7 +2963,7 @@ mod tests {
                 .0;
         }
         let record = SyntheticsEnvironmentRecord {
-            id: synthetics_environments::new_environment_id(),
+            id: synthetics_environments::new_environment_id(org, name),
             org_id: org.into(),
             name: name.into(),
             description: String::new(),
