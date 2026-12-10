@@ -82,6 +82,12 @@ const PG_IDENTITY: &str = "service_instance_id";
 /// mysqlreceiver's endpoint — the only MySQL column worth joining on.
 const MYSQL_IDENTITY: &str = "mysql_instance_endpoint";
 
+/// sqlserverreceiver's configured server; `service_instance_id` swaps loopback for a hostname.
+const MSSQL_IDENTITY: &str = "host_name";
+
+/// mongodbreceiver's endpoint; its `service_instance_id` is a UUID for some deployments.
+const MONGODB_IDENTITY: &str = "server_address";
+
 /// The metrics the health column reads.
 ///
 /// Stream names are the metric names after OpenObserve's sanitisation (every
@@ -221,6 +227,69 @@ pub(crate) const DBM_INSTANCE_METRICS: &[DbmMetricSpec] = &[
         series_columns: &[],
         identity_column: MYSQL_IDENTITY,
         filter: None,
+    },
+    DbmMetricSpec {
+        system: "mssql",
+        role: "connections",
+        stream: "sqlserver_user_connection_count",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MSSQL_IDENTITY,
+        filter: None,
+    },
+    // A percentage gauge, not hit/read counters; sqlserverreceiver publishes no connection limit.
+    DbmMetricSpec {
+        system: "mssql",
+        role: "cacheHitPercent",
+        stream: "sqlserver_page_buffer_cache_hit_ratio",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MSSQL_IDENTITY,
+        filter: None,
+    },
+    // One server-wide reading repeated per `db_namespace`; limit = current + available.
+    DbmMetricSpec {
+        system: "mongodb",
+        role: "connections",
+        stream: "mongodb_connection_count",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MONGODB_IDENTITY,
+        filter: Some(("type", "current")),
+    },
+    DbmMetricSpec {
+        system: "mongodb",
+        role: "connectionsAvailable",
+        stream: "mongodb_connection_count",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MONGODB_IDENTITY,
+        filter: Some(("type", "available")),
+    },
+    // WiredTiger hits and misses partition the cache requests, like Postgres's blks_hit/blks_read.
+    DbmMetricSpec {
+        system: "mongodb",
+        role: "cacheHit",
+        stream: "mongodb_cache_operations",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MONGODB_IDENTITY,
+        filter: Some(("type", "hit")),
+    },
+    DbmMetricSpec {
+        system: "mongodb",
+        role: "cacheRead",
+        stream: "mongodb_cache_operations",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: MONGODB_IDENTITY,
+        filter: Some(("type", "miss")),
     },
 ];
 
@@ -782,10 +851,20 @@ mod tests_instance_metrics_contract {
             CLIENT_SPEC.contains("MYSQL_IDENTITY = \"mysql_instance_endpoint\""),
             "the client's MySQL identity column moved; see above"
         );
+        assert!(
+            CLIENT_SPEC.contains("MSSQL_IDENTITY = \"host_name\""),
+            "the client's SQL Server identity column moved; see above"
+        );
+        assert!(
+            CLIENT_SPEC.contains("MONGODB_IDENTITY = \"server_address\""),
+            "the client's MongoDB identity column moved; see above"
+        );
         for spec in DBM_INSTANCE_METRICS {
             let expected = match spec.system {
                 "postgresql" => PG_IDENTITY,
                 "mysql" => MYSQL_IDENTITY,
+                "mssql" => MSSQL_IDENTITY,
+                "mongodb" => MONGODB_IDENTITY,
                 other => panic!("unknown engine in the catalog: {other}"),
             };
             assert_eq!(

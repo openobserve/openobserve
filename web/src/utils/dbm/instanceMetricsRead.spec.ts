@@ -21,7 +21,8 @@ import {
   foldServerInstanceMetrics,
   type DbmMetricStreamReader,
 } from "./instanceMetricsRead";
-import { DBM_INSTANCE_METRICS } from "./instanceMetrics";
+import { DBM_INSTANCE_METRICS, type DbmMetricRole } from "./instanceMetrics";
+import { unionFleetRows } from "./fleetRows";
 
 const WINDOW = { startTime: 1_000_000, endTime: 2_000_000 };
 
@@ -565,5 +566,109 @@ describe("foldServerInstanceMetrics", () => {
   it("is empty, not thrown, for an empty sweep", () => {
     expect(foldServerInstanceMetrics([], []).metricsByKey.size).toBe(0);
     expect(foldServerInstanceMetrics([], []).failedStreams).toEqual([]);
+  });
+});
+
+describe("SQL Server and MongoDB instance health", () => {
+  const hit = (role: string, system: string, instance: string, value: number, ts: number) => ({
+    role,
+    system,
+    instance,
+    series: null,
+    value,
+    _timestamp: ts,
+  });
+
+  const declared = (stream: string, role: DbmMetricRole) => {
+    const spec = DBM_INSTANCE_METRICS.find(
+      (candidate) => candidate.stream === stream && candidate.role === role,
+    );
+    if (!spec) throw new Error(`no ${role} spec for ${stream}`);
+    return {
+      stream,
+      role,
+      system: spec.system,
+      cumulative: spec.cumulative,
+      aggregate: spec.aggregate,
+    };
+  };
+
+  const SWEPT = [
+    declared("sqlserver_user_connection_count", "connections"),
+    declared("sqlserver_page_buffer_cache_hit_ratio", "cacheHitPercent"),
+    declared("mongodb_connection_count", "connections"),
+    declared("mongodb_connection_count", "connectionsAvailable"),
+    declared("mongodb_cache_operations", "cacheHit"),
+    declared("mongodb_cache_operations", "cacheRead"),
+  ];
+
+  const HITS = [
+    hit("connections", "mssql", "mssql-docker", 8, 1_000),
+    hit("connections", "mssql", "mssql-docker", 10, 2_000),
+    hit("cacheHitPercent", "mssql", "mssql-docker", 99, 2_000),
+    hit("connections", "mongodb", "127.0.0.1", 6, 2_000),
+    hit("connectionsAvailable", "mongodb", "127.0.0.1", 194, 2_000),
+    hit("connections", "mongodb", "d3-mongo-rs", 28, 2_000),
+    hit("connectionsAvailable", "mongodb", "d3-mongo-rs", 72, 2_000),
+    hit("cacheHit", "mongodb", "d3-mongo-rs", 1_000, 1_000),
+    hit("cacheHit", "mongodb", "d3-mongo-rs", 1_900, 2_000),
+    hit("cacheRead", "mongodb", "d3-mongo-rs", 30, 1_000),
+    hit("cacheRead", "mongodb", "d3-mongo-rs", 130, 2_000),
+  ];
+
+  it("joins every catalog engine on the column its receiver writes the endpoint to", () => {
+    const columns = new Map(DBM_INSTANCE_METRICS.map((spec) => [spec.system, spec.identityColumn]));
+    expect(columns.get("mssql")).toBe("host_name");
+    expect(columns.get("mongodb")).toBe("server_address");
+  });
+
+  it("keys SQL Server under mssql, the token the client and server vantages use", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    expect(metricsByKey.get("mssql|mssql-docker")?.connections?.latest).toBe(10);
+    expect(metricsByKey.has("sqlserver|mssql-docker")).toBe(false);
+  });
+
+  it("states SQL Server connections without a limit and its cache hit as a ratio", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const [row] = unionFleetRows([], metricsByKey, { system: "mssql" });
+    expect(row.metrics?.saturation).toEqual({
+      state: "no-limit",
+      used: 10,
+      limit: null,
+      ratio: null,
+    });
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(0.99);
+  });
+
+  it("measures MongoDB saturation against current + available and its cache from hits and misses", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const row = unionFleetRows([], metricsByKey, { system: "mongodb" }).find(
+      (candidate) => candidate.db_instance === "d3-mongo-rs",
+    )!;
+    expect(row.trafficless).toBe(true);
+    expect(row.metrics?.saturation).toEqual({
+      state: "measured",
+      used: 28,
+      limit: 100,
+      ratio: 0.28,
+    });
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(900 / 1_000);
+  });
+
+  it("gives the traced MongoDB row health only where its address matches a receiver endpoint", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const traced = {
+      db_system: "mongodb",
+      db_instance: "127.0.0.1",
+      db_namespace: "",
+      calls: 10,
+      errors: 0,
+      total_time_ns: 1,
+    };
+    const unmatched = { ...traced, db_instance: "mongo.elsewhere" };
+    const rows = unionFleetRows([traced, unmatched], metricsByKey, { system: "mongodb" });
+    expect(rows.filter((row) => row.db_instance === "127.0.0.1")).toHaveLength(1);
+    expect(rows[0].metrics?.saturation.ratio).toBeCloseTo(0.03);
+    expect(rows[1].metrics?.state).toBe("unmatched");
   });
 });

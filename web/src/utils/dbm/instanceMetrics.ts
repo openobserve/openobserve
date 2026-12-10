@@ -49,7 +49,14 @@ import type { DbTotalsRow } from "@/services/db_monitoring";
 export type DbmMetricAggregate = "sum" | "single" | "max";
 
 export type DbmMetricRole =
-  "connections" | "connectionLimit" | "replicationLag" | "cacheHit" | "cacheRead" | "deadlocks";
+  | "connections"
+  | "connectionLimit"
+  | "connectionsAvailable"
+  | "replicationLag"
+  | "cacheHit"
+  | "cacheRead"
+  | "cacheHitPercent"
+  | "deadlocks";
 
 export interface DbmMetricSpec {
   /** Canonical engine token, matching the client vantage's `db_system`. */
@@ -157,6 +164,8 @@ export type DbmUnmatchedReason = "pooler" | "loopback" | "no-receiver" | "unread
 const PG = "postgresql";
 const MYSQL = "mysql";
 const MARIADB = "mariadb";
+const MSSQL = "mssql";
+const MONGODB = "mongodb";
 
 /**
  * Engines that RIDE another engine's metric streams.
@@ -185,6 +194,10 @@ export const metricSystemFor = (system: string | null | undefined): string => {
 const PG_IDENTITY = "service_instance_id";
 /** mysqlreceiver's endpoint — the only MySQL column worth joining on. */
 const MYSQL_IDENTITY = "mysql_instance_endpoint";
+/** sqlserverreceiver's configured server; `service_instance_id` swaps loopback for a hostname. */
+const MSSQL_IDENTITY = "host_name";
+/** mongodbreceiver's endpoint; its `service_instance_id` is a UUID for some deployments. */
+const MONGODB_IDENTITY = "server_address";
 
 /**
  * The metrics we read, and everything about each the reader cannot infer.
@@ -342,12 +355,79 @@ export const DBM_INSTANCE_METRICS: readonly DbmMetricSpec[] = [
     aggregate: "single",
     identityColumn: MYSQL_IDENTITY,
   },
+  {
+    system: MSSQL,
+    role: "connections",
+    stream: "sqlserver_user_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MSSQL_IDENTITY,
+  },
+  // A percentage gauge, not hit/read counters; sqlserverreceiver publishes no connection limit.
+  {
+    system: MSSQL,
+    role: "cacheHitPercent",
+    stream: "sqlserver_page_buffer_cache_hit_ratio",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MSSQL_IDENTITY,
+  },
+  // One server-wide reading repeated per `db_namespace`, so `single`; limit = current + available.
+  {
+    system: MONGODB,
+    role: "connections",
+    stream: "mongodb_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "current" },
+  },
+  {
+    system: MONGODB,
+    role: "connectionsAvailable",
+    stream: "mongodb_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "available" },
+  },
+  // WiredTiger hits and misses partition the cache requests, like Postgres's blks_hit/blks_read.
+  {
+    system: MONGODB,
+    role: "cacheHit",
+    stream: "mongodb_cache_operations",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "hit" },
+  },
+  {
+    system: MONGODB,
+    role: "cacheRead",
+    stream: "mongodb_cache_operations",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "miss" },
+  },
 ];
 
 const IDENTITY_COLUMNS: Record<string, string> = {
   [PG]: PG_IDENTITY,
   [MYSQL]: MYSQL_IDENTITY,
+  [MSSQL]: MSSQL_IDENTITY,
+  [MONGODB]: MONGODB_IDENTITY,
 };
+
+/** The column an engine's receiver writes its endpoint to; `null` for an engine never read. */
+export const identityColumnFor = (system: string | null | undefined): string | null =>
+  IDENTITY_COLUMNS[metricSystemFor(system)] ?? null;
 
 /** The key's separator. Not a colon — an IPv6 host is full of those. */
 const KEY_SEPARATOR = "|";
@@ -699,13 +779,32 @@ const lagUnitFor = (system: string): "bytes" | "seconds" =>
 const cacheHitRatioFor = (system: string) =>
   metricSystemFor(system) === MYSQL ? overlappingCacheHitRatio : cacheHitRatio;
 
+/** A published limit wins; otherwise mongod's free slots plus the open ones are its ceiling. */
+const connectionLimitOf = (set: DbmInstanceMetricSet): number | null | undefined => {
+  const published = set.connectionLimit?.latest;
+  if (published !== null && published !== undefined) return published;
+  const open = set.connections?.latest;
+  const free = set.connectionsAvailable?.latest;
+  if (!Number.isFinite(open as number) || !Number.isFinite(free as number)) return null;
+  return (open as number) + (free as number);
+};
+
+/** A receiver-computed hit percentage as a 0..1 ratio; out of range is no reading. */
+const cacheHitPercentRatio = (percent: number | null | undefined): number | null => {
+  if (!Number.isFinite(percent as number)) return null;
+  const value = percent as number;
+  return value >= 0 && value <= 100 ? value / 100 : null;
+};
+
 /** The row-shaped view of one instance's metrics. */
 export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRowMetrics => {
   const lag = set.replicationLag?.latest;
   return {
     state: "matched",
-    saturation: connectionSaturation(set.connections?.latest, set.connectionLimit?.latest),
-    cacheHitRatio: cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest),
+    saturation: connectionSaturation(set.connections?.latest, connectionLimitOf(set)),
+    cacheHitRatio:
+      cacheHitPercentRatio(set.cacheHitPercent?.latest) ??
+      cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest),
     replicationLag:
       lag === null || lag === undefined ? null : { value: lag, unit: lagUnitFor(system) },
     deadlocks: set.deadlocks?.latest ?? null,

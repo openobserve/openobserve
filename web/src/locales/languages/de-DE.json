@@ -29477,6 +29477,7 @@
         "notAssessed": "Nicht bewertet"
       },
       "noLimitHint": "Der Receiver für diese Engine veröffentlicht selbst keine Verbindungsgrenze, daher wird nur die Anzahl angezeigt. Das Connection-Limit-Rezept der Einrichtungskarte (sqlquery/mysql_limits) erfasst max_connections und wandelt dies in einen Prozentsatz um.",
+      "noLimitPublishedHint": "Der Receiver dieser Engine veröffentlicht kein Verbindungslimit, daher wird nur die Anzahl angezeigt.",
       "trendLabel": "Verbindungen im ausgewählten Zeitraum",
       "cacheHit": "Cache-Treffer {percent}",
       "deadlocks": "{count} Deadlock | {count} Deadlocks",
@@ -29491,7 +29492,7 @@
         "noReceiverHint": "Ihre Anwendungen fragen diese Datenbank ab, aber kein {engine}-Receiver sendet Servermetriken für sie. Fügen Sie den {engine}-Receiver zu Ihrem Collector hinzu, um diese Spalte zu füllen.",
         "noReceiverMariadbHint": "Ihre Anwendungen fragen diesen MariaDB-Server ab, aber nichts sendet Servermetriken für ihn. Es gibt keinen separaten MariaDB-Receiver – richten Sie einen MySQL-Receiver auf diese Instanz aus, und seine Metriken füllen diese Spalte.",
         "engineUnsupported": "Nicht für {engine} erfasst",
-        "engineUnsupportedHint": "Instanzmetriken werden für PostgreSQL, MySQL und MariaDB erfasst – für {engine} ist noch kein Receiver eingerichtet, daher bleibt diese Spalte leer. Das ist ein Hinweis auf die Abdeckung, kein Gesundheitsurteil.",
+        "engineUnsupportedHint": "Instanzmetriken werden für PostgreSQL, MySQL, MariaDB, SQL Server und MongoDB erfasst – für {engine} ist noch kein Receiver eingerichtet, daher bleibt diese Spalte leer. Das ist ein Hinweis auf die Abdeckung, kein Gesundheitsurteil.",
         "unreadable": "Instanzmetriken konnten nicht gelesen werden",
         "unreadableHint": "Die Metrik-Streams existieren, konnten aber nicht gelesen werden. Das ist in der Regel ein Berechtigungsproblem und kein Anzeichen für ein Problem mit der Datenbank."
       },

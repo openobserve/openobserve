@@ -29477,6 +29477,7 @@
         "notAssessed": "Non évalué"
       },
       "noLimitHint": "Le récepteur pour ce moteur ne publie pas de limite de connexion par lui-même, donc seul le nombre est affiché. La recette de limite de connexion de la carte de configuration (sqlquery/mysql_limits) collecte max_connections et la convertit en pourcentage.",
+      "noLimitPublishedHint": "Le récepteur de ce moteur ne publie pas de limite de connexions ; seul le nombre est donc affiché.",
       "trendLabel": "Connexions sur la fenêtre sélectionnée",
       "cacheHit": "Taux de succès du cache {percent}",
       "deadlocks": "{count} interblocage | {count} interblocages",
@@ -29491,7 +29492,7 @@
         "noReceiverHint": "Vos applications interrogent cette base de données, mais aucun récepteur {engine} n'envoie de métriques serveur pour elle. Ajoutez le récepteur {engine} à votre collecteur pour remplir cette colonne.",
         "noReceiverMariadbHint": "Vos applications interrogent ce serveur MariaDB, mais rien n'envoie de métriques serveur pour lui. Il n'existe pas de récepteur MariaDB distinct : pointez un récepteur MySQL vers cette instance et ses métriques rempliront cette colonne.",
         "engineUnsupported": "Non collecté pour {engine}",
-        "engineUnsupportedHint": "Les métriques d'instance sont collectées pour PostgreSQL, MySQL et MariaDB — aucun récepteur n'est encore configuré pour {engine}, donc cette colonne reste vide. C'est une note de couverture, pas un verdict de santé.",
+        "engineUnsupportedHint": "Les métriques d'instance sont collectées pour PostgreSQL, MySQL, MariaDB, SQL Server et MongoDB — aucun récepteur n'est encore configuré pour {engine}, donc cette colonne reste vide. C'est une note de couverture, pas un verdict de santé.",
         "unreadable": "Les métriques d'instance n'ont pas pu être lues",
         "unreadableHint": "Les flux de métriques existent mais n'ont pas pu être lus. Il s'agit généralement d'un problème d'autorisations plutôt que d'un problème de la base de données."
       },
