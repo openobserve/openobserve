@@ -19,7 +19,7 @@ import analytics from "./product_analytics";
 export type ToolsetKind = "mcp" | "skill" | "generic";
 
 /** What the caller must hold on a toolset for the list to include it; `update` also means approve through it. */
-export type ToolsetPermission = "list" | "update";
+export type ToolsetPermission = "list" | "update" | "delete";
 
 export interface ToolsetCreateRequest {
   name: string;

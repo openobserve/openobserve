@@ -1386,3 +1386,40 @@ describe("AssistantMessage", () => {
     });
   });
 });
+
+describe("AssistantMessage credit", () => {
+  afterEach(() => (document.body.innerHTML = ""));
+
+  const mountStopped = (slots: Record<string, string> = {}) => {
+    const evidence = fakeEvidence({ creditMode: "pay_as_you_go" });
+    return mount(AssistantMessage, {
+      props: {
+        message: answer([{ type: "footer", footer: { usage: { credits: 0 } } }]),
+        turnId: "t1",
+        turn: evidence.turn({ outcome: "stopped" }),
+      },
+      slots,
+      global: { provide: evidence.provide },
+    });
+  };
+
+  it("puts the credit after the feedback buttons", () => {
+    const wrapper = mountStopped({
+      actions: '<button data-test="assistant-msg-not-helpful">no</button>',
+    });
+    const line = wrapper.get('[data-test="assistant-answer-line"]');
+    const thumb = line.get('[data-test="assistant-msg-not-helpful"]').element;
+    const credit = line.get('[data-test="assistant-turn-footer-credits"]').element;
+    expect(thumb.compareDocumentPosition(credit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.find('[data-test="assistant-turn-credits-separator"]').exists()).toBe(true);
+  });
+
+  it("shows the credit on an answer that has no actions", () => {
+    const wrapper = mountStopped();
+    expect(wrapper.get('[data-test="assistant-turn-footer-credits"]').text()).toBe(
+      "0 credits · refunded",
+    );
+    expect(wrapper.text()).not.toMatch(/token/i);
+    expect(wrapper.find('[data-test="assistant-turn-credits-separator"]').exists()).toBe(false);
+  });
+});

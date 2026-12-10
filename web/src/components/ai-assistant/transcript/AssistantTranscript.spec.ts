@@ -100,7 +100,6 @@ function liveSession(
       firstByteAt: null,
       traceId: null,
       lastSeq: null,
-      usage: null,
       contextUsed: null,
       lastFrameAt: Date.now(),
     },

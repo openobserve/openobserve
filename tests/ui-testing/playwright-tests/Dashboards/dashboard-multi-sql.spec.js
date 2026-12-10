@@ -99,7 +99,7 @@ async function enterVrlForActiveQuery(page, vrlProgram) {
 
   const monacoInput = vrlEditor.getByRole("code");
   await monacoInput.click({ clickCount: 3 });
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
   await page.keyboard.type(vrlProgram, { delay: 20 });
   await page.keyboard.press("Escape");

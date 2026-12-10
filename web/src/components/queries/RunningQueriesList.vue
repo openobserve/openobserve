@@ -13,368 +13,304 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
-<template>
-  <template v-if="isMetaOrg">
-    <OTable
-      :frame="false"
-      data-test="running-queries-table"
-      :data="rows"
-      :columns="columns"
-      row-key="row_key"
-      :loading="loadingState"
-      :forbidden="forbidden"
-      :selected-ids="selectedRowIds"
-      selection="multiple"
-      pagination="client"
-      :page-size="20"
-      :page-size-options="[5, 10, 20, 50, 100]"
-      sorting="client"
-      filter-mode="client"
-      :default-columns="false"
-      show-index
-      :enable-column-resize="true"
-      :persist-columns="true"
-      table-id="settings-query-management"
-      :show-global-filter="false"
-      :row-actions="rowActions"
-      row-actions-more-data-test="running-queries-row-more-actions"
-      @update:selected-ids="handleSelectedIdsUpdate"
-    >
-      <template #toolbar>
-        <div class="flex min-w-0 flex-1 items-center gap-3 max-md:flex-wrap">
-          <slot name="filters" />
-          <OToggleGroup
-            v-if="searchTypes && searchTypes.length"
-            :model-value="searchType"
-            @update:model-value="$emit('update:searchType', $event)"
-            data-test="running-queries-search-type-tabs"
-          >
-            <OToggleGroupItem
-              v-for="visual in searchTypes"
-              :key="visual as string"
-              :value="visual as string"
-              size="sm"
-            >
-              {{ getSearchTypeLabel(visual as string) }}
-            </OToggleGroupItem>
-          </OToggleGroup>
-        </div>
-      </template>
-      <template #toolbar-trailing>
-        <ORefreshButton
-          layout="inline"
-          variant="outline"
-          :last-run-at="lastRefreshedAt"
-          data-test="running-queries-refresh-btn"
-          @click="$emit('refresh')"
-        />
-      </template>
-      <template #empty>
-        <OEmptyState
-          size="hero"
-          preset="no-queries"
-          :filtered="filtered"
-          :hide-action="!filtered"
-          @action="(id) => id === 'clear-filters' && $emit('clear:filters')"
-        />
-      </template>
-      <template #cell-user_id="{ row }">
-        <OUserCell :value="row.user_id" />
-      </template>
-      <template #cell-duration="{ row }">
-        {{ durationFormatter(row.duration) }}
-      </template>
-      <template #cell-queryRange="{ row }">
-        {{ durationFormatter(row.queryRange) }}
-      </template>
-      <template #cell-status="{ row }">
-        <OTag type="queryStatus" :value="row.status" />
-      </template>
 
-      <template #selection-actions>
-        <OButton
-          data-test="qm-multiple-cancel-query-btn"
-          variant="outline-destructive"
-          size="sm"
-          @click="handleMultiQueryCancel"
-        >
-          {{ t("queries.cancelQuery") }}
-        </OButton>
-      </template>
-    </OTable>
-    <ODrawer bleed v-model:open="showListSchemaDialog" size="lg" data-test="list-schema-dialog">
-      <QueryList :schemaData="schemaData" @close="showListSchemaDialog = false" />
-    </ODrawer>
-  </template>
+<template>
+  <OTable
+    :frame="false"
+    data-test="running-queries-table"
+    :data="rows"
+    :columns="columns"
+    row-key="row_key"
+    :loading="loading"
+    :forbidden="forbidden"
+    :error="error"
+    :selected-ids="selectedIds"
+    selection="multiple"
+    pagination="client"
+    :page-size="50"
+    :page-size-options="[20, 50, 100]"
+    sorting="client"
+    :default-columns="false"
+    :enable-column-resize="true"
+    :persist-columns="true"
+    :column-visibility="defaultColumnVisibility"
+    table-id="settings-query-management-queries"
+    :show-global-filter="false"
+    :row-actions="rowActions"
+    row-actions-more-data-test="running-queries-row-more-actions"
+    @row-click="(row: RunningQueryRow) => $emit('open', row)"
+    @update:selected-ids="$emit('update:selectedIds', $event)"
+    @retry="$emit('retry')"
+  >
+    <template #toolbar>
+      <slot name="toolbar" />
+    </template>
+    <template #toolbar-trailing>
+      <slot name="toolbar-trailing" />
+    </template>
+    <template #empty>
+      <OEmptyState
+        size="hero"
+        preset="no-queries"
+        :filtered="filtered"
+        :hide-action="!filtered"
+        @action="(id) => id === 'clear-filters' && $emit('clear:filters')"
+      />
+    </template>
+    <template #cell-user_id="{ row }">
+      <OUserCell :value="row.user_id" :empty-label="t('queries.noUser')" />
+    </template>
+    <template #cell-sql="{ row }">
+      <OTruncatedText class="font-mono text-xs">{{ row.sql }}</OTruncatedText>
+    </template>
+    <template #cell-source="{ row }">{{ sourceLabel(row.source) }}</template>
+    <template #cell-source_detail="{ row }">
+      <OTruncatedText v-if="row.source_detail">{{ row.source_detail }}</OTruncatedText>
+      <span v-else class="text-text-muted">—</span>
+    </template>
+    <template #cell-queued="{ row }">
+      <RunningDuration :seconds="queuedSeconds(row, now)" />
+    </template>
+    <template #cell-running_for="{ row }">
+      <OTag v-if="row.status === 'waiting'" type="queryStatus" value="waiting" />
+      <RunningDuration v-else :seconds="runSeconds(row, now)" />
+    </template>
+    <template #cell-query_range="{ row }">
+      <span class="tabular-nums">
+        {{ shortDuration(row.query_range) }}
+        <OTooltip :content="rangeTooltip(row)" />
+      </span>
+    </template>
+    <template #cell-status="{ row }">
+      <OTag type="queryStatus" :value="row.status" />
+    </template>
+
+    <template #selection-actions>
+      <OButton
+        data-test="qm-multiple-cancel-query-btn"
+        variant="outline-destructive"
+        size="sm"
+        @click="$emit('cancel:selected')"
+      >
+        {{ t("queries.cancelQueries") }}
+      </OButton>
+    </template>
+  </OTable>
 </template>
 
-<script lang="ts">
-import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { ref, defineComponent, computed, type PropType } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+<script setup lang="ts">
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import { useStore } from "vuex";
-import QueryList from "@/components/queries/QueryList.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
-import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
-import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
-import { getDuration, durationFormatter } from "@/utils/zincutils";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import type { ForbiddenState } from "@/utils/featureGate";
+import { useStore } from "vuex";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { durationFormatter } from "@/utils/formatters";
+import RunningDuration from "./RunningDuration.vue";
+import {
+  queryWindow,
+  queuedSeconds,
+  runSeconds,
+  shortDuration,
+  type RunningQueryRow,
+} from "./queryRows";
+import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
-export default defineComponent({
-  name: "RunningQueriesList",
-  components: {
-    QueryList,
-    OEmptyState,
-    OButton,
-    ORefreshButton,
-    OToggleGroup,
-    OToggleGroupItem,
-    ODrawer,
-    OTable,
-    OUserCell,
-    OTag,
+defineProps<{
+  rows: RunningQueryRow[];
+  now: number;
+  selectedIds: string[];
+  loading?: boolean;
+  forbidden?: ForbiddenState;
+  error?: I18nText | null;
+  filtered?: boolean;
+}>();
+
+const emit = defineEmits<{
+  open: [row: RunningQueryRow];
+  cancel: [row: RunningQueryRow];
+  "cancel:selected": [];
+  "update:selectedIds": [ids: string[]];
+  "clear:filters": [];
+  retry: [];
+}>();
+
+const { t } = useI18nTyped();
+
+const store = useStore();
+const sourceLabel = useQuerySourceLabel();
+
+const rangeTooltip = (row: RunningQueryRow) =>
+  raw(
+    [durationFormatter(row.query_range), queryWindow(row, store.state.timezone)]
+      .filter(Boolean)
+      .join(" · "),
+  );
+
+const defaultColumnVisibility = {
+  sql: false,
+  stream_type: false,
+  trace_id: false,
+  // Running for already tags the waiting queries, and processing is the norm.
+  status: false,
+};
+
+const columns: OTableColumnDef<RunningQueryRow>[] = [
+  {
+    id: "user_id",
+    header: t("queries.user"),
+    accessorKey: "user_id",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 170,
+    minSize: 160,
+    meta: { align: "left" },
   },
-  props: {
-    rows: {
-      type: Array,
-      required: true,
-    },
-    selectedRows: {
-      type: Array,
-      required: false,
-    },
-    filtered: {
-      type: Boolean,
-      default: false,
-    },
-    forbidden: {
-      type: [Boolean, Array] as PropType<ForbiddenState>,
-      default: false,
-    },
-    lastRefreshedAt: {
-      type: Number as PropType<number | null>,
-      default: null,
-    },
-    searchType: {
-      type: String,
-      default: "",
-    },
-    searchTypes: {
-      type: Array,
-      default: () => [],
-    },
-    searchTypeLabels: {
-      type: Object,
-      default: () => ({}),
-    },
+  {
+    id: "org_id",
+    header: t("queries.organization"),
+    accessorKey: "org_id",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 110,
+    meta: { align: "left" },
   },
-  emits: [
-    "update:searchType",
-    "update:selectedRows",
-    "delete:queries",
-    "delete:query",
-    "show:schema",
-    "clear:filters",
-    "refresh",
-  ],
-  setup(props, { emit }) {
-    const store = useStore();
-    const schemaData = ref({});
-    const { isMetaOrg } = useIsMetaOrg();
-    const loadingState = ref(false);
-
-    const { t } = useI18nTyped();
-    const showListSchemaDialog = ref(false);
-
-    const listSchema = (row: any) => {
-      emit("show:schema", row);
-    };
-
-    const columns: OTableColumnDef[] = [
-      {
-        id: "user_id",
-        header: t("user.email"),
-        accessorKey: "user_id",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: COL.email,
-        minSize: 160,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "org_id",
-        header: t("organization.id"),
-        accessorKey: "org_id",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: COL.owner,
-        minSize: 148,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "search_type",
-        header: t("queries.searchType"),
-        accessorKey: "search_type",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 130,
-        minSize: 118,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "query_source",
-        header: t("queries.querySource"),
-        accessorKey: "query_source",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 140,
-        minSize: 124,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "duration",
-        header: t("queries.duration"),
-        accessorKey: "duration",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 150,
-        minSize: 138,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "queryRange",
-        header: t("queries.queryRange"),
-        accessorKey: "queryRange",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 130,
-        minSize: 118,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "work_group",
-        header: t("queries.queryType"),
-        accessorKey: "work_group",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 130,
-        minSize: 110,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "status",
-        header: t("queries.status"),
-        accessorKey: "status",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: COL.status,
-        minSize: 84,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "stream_type",
-        header: t("queries.streamType"),
-        accessorKey: "stream_type",
-        sortable: true,
-        resizable: true,
-        hideable: true,
-        size: 130,
-        minSize: 118,
-        meta: { align: "left", flex: true },
-      },
-      {
-        id: "actions",
-        header: t("common.actions"),
-        isAction: true,
-        pinned: "right",
-        size: 100,
-      },
-    ];
-
-    const rowActions: OTableRowAction[] = [
-      {
-        id: "query-list",
-        label: t("queries.queryList"),
-        icon: "format-list-bulleted",
-        onSelect: (row) => listSchema(row),
-        dataTest: () => "queryList-btn",
-      },
-      {
-        id: "cancel",
-        label: t("queries.cancelQuery"),
-        icon: "close",
-        tone: "destructive",
-        onSelect: (row) => confirmDeleteAction(row),
-        dataTest: () => "cancelQuery-btn",
-      },
-    ];
-
-    const selectedRowIds = computed(() =>
-      ((props.selectedRows as any[]) || []).map((r: any) => r.row_key),
-    );
-
-    const handleSelectedIdsUpdate = (ids: string[]) => {
-      const rows = (props.rows as any[]) || [];
-      const map = new Map(rows.map((r: any) => [r.row_key, r]));
-      const selected = ids.map((id: any) => map.get(id)).filter(Boolean);
-      emit("update:selectedRows", selected);
-    };
-
-    const selectedRowsModel = computed(() => props.selectedRows);
-
-    const confirmDeleteAction = (row: any) => {
-      emit("delete:query", row);
-    };
-
-    const handleMultiQueryCancel = () => {
-      emit("delete:queries");
-    };
-
-    const getSearchTypeLabel = (visual: string) =>
-      (props.searchTypeLabels as Record<string, string>)?.[visual] ?? visual;
-
-    return {
-      t,
-      store,
-      columns,
-      rowActions,
-      confirmDeleteAction,
-      listSchema,
-      showListSchemaDialog,
-      schemaData,
-      loadingState,
-      isMetaOrg,
-      selectedRowsModel,
-      selectedRowIds,
-      handleSelectedIdsUpdate,
-      handleMultiQueryCancel,
-      getDuration,
-      durationFormatter,
-      getSearchTypeLabel,
-    };
+  {
+    id: "sql",
+    header: t("queries.query"),
+    accessorKey: "sql",
+    resizable: true,
+    hideable: true,
+    size: 360,
+    minSize: 200,
+    meta: { align: "left" },
   },
-});
+  {
+    id: "source",
+    header: t("queries.source"),
+    accessorFn: (row) => sourceLabel(row.source),
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 120,
+    minSize: 100,
+    meta: { align: "left" },
+  },
+  {
+    id: "source_detail",
+    header: t("queries.querySource"),
+    accessorKey: "source_detail",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 150,
+    minSize: 120,
+    meta: { align: "left", flex: true },
+  },
+  {
+    id: "queued",
+    header: t("queries.queuedFor"),
+    // Sort values are cached per fetch, so waiting queries rank above started ones by a clock-free key.
+    accessorFn: (row) =>
+      row.started_at ? row.started_at - row.created_at : Number.MAX_SAFE_INTEGER - row.created_at,
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 100,
+    minSize: 90,
+    meta: { align: "left" },
+  },
+  {
+    id: "running_for",
+    header: t("queries.runningFor"),
+    // Longest run first when sorted descending; queries still waiting sort last.
+    accessorFn: (row) => (row.started_at ? -row.started_at : Number.NEGATIVE_INFINITY),
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 110,
+    minSize: 100,
+    meta: { align: "left" },
+  },
+  {
+    id: "query_range",
+    header: t("queries.queryRange"),
+    accessorKey: "query_range",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 120,
+    meta: { align: "left" },
+  },
+  {
+    id: "status",
+    header: t("queries.status"),
+    accessorKey: "status",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: COL.status,
+    minSize: 100,
+    meta: { align: "left" },
+  },
+  {
+    id: "stream_type",
+    header: t("queries.streamType"),
+    accessorKey: "stream_type",
+    sortable: true,
+    hideable: true,
+    size: 120,
+    meta: { align: "left" },
+  },
+  {
+    id: "work_group",
+    header: t("queries.workGroup"),
+    accessorKey: "work_group",
+    sortable: true,
+    hideable: true,
+    size: 120,
+    meta: { align: "left" },
+  },
+  {
+    id: "trace_id",
+    header: t("queries.traceId"),
+    accessorKey: "trace_id",
+    hideable: true,
+    size: 220,
+    meta: { align: "left" },
+  },
+  {
+    id: "actions",
+    header: raw(""),
+    isAction: true,
+    pinned: "right",
+    size: 90,
+  },
+];
+
+const rowActions: OTableRowAction<RunningQueryRow>[] = [
+  {
+    id: "details",
+    label: t("queries.viewDetails"),
+    icon: "visibility",
+    onSelect: (row) => emit("open", row),
+    dataTest: () => "queryList-btn",
+  },
+  {
+    id: "cancel",
+    label: t("queries.cancelQueryAction"),
+    icon: "cancel",
+    tone: "destructive",
+    onSelect: (row) => emit("cancel", row),
+    dataTest: () => "cancelQuery-btn",
+  },
+];
 </script>
-
-<style scoped>
-/* keep(lib-override): empty-state image spacing (child EmptyState DOM) */
-:deep(.no-data-image) {
-  margin-bottom: 0.5rem;
-}
-</style>

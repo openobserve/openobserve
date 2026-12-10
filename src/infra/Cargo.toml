@@ -34,6 +34,7 @@ log.workspace = true
 http.workspace = true
 async-nats.workspace = true
 object_store.workspace = true
+openobserve-tls.workspace = true
 parking_lot.workspace = true
 parquet.workspace = true
 serde.workspace = true

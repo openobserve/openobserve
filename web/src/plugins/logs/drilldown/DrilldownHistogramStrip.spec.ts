@@ -21,6 +21,23 @@ import store from "@/test/unit/helpers/store";
 import DrilldownHistogramStrip from "./DrilldownHistogramStrip.vue";
 import type { DrillDownRange } from "./types";
 
+// Stands in for the ECharts instance ChartRenderer exposes; its size is what the canvas was last drawn at.
+const fakeChart = {
+  size: { width: 800, height: 96 },
+  getWidth: () => fakeChart.size.width,
+  getHeight: () => fakeChart.size.height,
+  resize: vi.fn(),
+  on: () => {},
+  off: () => {},
+};
+
+const viewport = vi.hoisted(() => ({ lgUp: true }));
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed, reactive } = await import("vue");
+  const state = reactive(viewport);
+  return { default: () => ({ lgUp: computed(() => state.lgUp) }) };
+});
+
 // `__esModule` is load-bearing: the strip reaches this through defineAsyncComponent.
 vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
   __esModule: true,
@@ -28,6 +45,7 @@ vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
     name: "ChartRenderer",
     props: ["data", "label"],
     emits: ["updated:dataZoom", "click", "finished"],
+    setup: () => ({ chart: fakeChart }),
     template: '<div class="chart-renderer-stub" />',
   },
 }));
@@ -113,4 +131,140 @@ describe("DrilldownHistogramStrip time zones", () => {
       expect(wrapper!.emitted("update:selection")?.[0]).toEqual([selection]);
     },
   );
+});
+
+describe("DrilldownHistogramStrip resize", () => {
+  const observed: { notify: () => void; target: Element | null; connected: boolean }[] = [];
+  const frames: FrameRequestCallback[] = [];
+  const realObserver = globalThis.ResizeObserver;
+  const realFrame = globalThis.requestAnimationFrame;
+  const realCancelFrame = globalThis.cancelAnimationFrame;
+
+  class FakeResizeObserver {
+    private entry: { notify: () => void; target: Element | null; connected: boolean };
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = {
+        notify: () => callback([], this as unknown as ResizeObserver),
+        target: null,
+        connected: false,
+      };
+      observed.push(this.entry);
+    }
+    observe(target: Element) {
+      this.entry.target = target;
+      this.entry.connected = true;
+    }
+    unobserve() {}
+    disconnect() {
+      this.entry.connected = false;
+    }
+  }
+
+  const plotObserver = () => {
+    const plot = wrapper!.find('[data-test="logs-drilldown-strip-plot"]').element;
+    return observed.find((entry) => entry.target === plot && entry.connected);
+  };
+
+  // The strip's box after a layout change, e.g. the field list collapsing beside it.
+  const sizePlot = (width: number, height: number) => {
+    const plot = wrapper!.find('[data-test="logs-drilldown-strip-plot"]').element;
+    Object.defineProperty(plot, "clientWidth", { configurable: true, value: width });
+    Object.defineProperty(plot, "clientHeight", { configurable: true, value: height });
+  };
+
+  const runFrames = () => frames.splice(0).forEach((frame) => frame(0));
+
+  beforeEach(() => {
+    observed.length = 0;
+    frames.length = 0;
+    fakeChart.size = { width: 800, height: 96 };
+    fakeChart.resize.mockClear();
+    viewport.lgUp = true;
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      if (frames[id - 1]) frames[id - 1] = () => {};
+    });
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    vi.stubGlobal("ResizeObserver", realObserver);
+    vi.stubGlobal("requestAnimationFrame", realFrame);
+    vi.stubGlobal("cancelAnimationFrame", realCancelFrame);
+  });
+
+  it("redraws the chart when only its container changes width", async () => {
+    mountStrip();
+    await chart();
+    sizePlot(1000, 96);
+
+    plotObserver()!.notify();
+    runFrames();
+
+    expect(fakeChart.resize).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the next frame to redraw, outside the observer's callback", async () => {
+    mountStrip();
+    await chart();
+    sizePlot(1000, 96);
+
+    plotObserver()!.notify();
+    expect(fakeChart.resize).not.toHaveBeenCalled();
+    runFrames();
+    expect(fakeChart.resize).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a chart that already fills its box", async () => {
+    mountStrip();
+    await chart();
+    sizePlot(800, 96);
+
+    plotObserver()!.notify();
+    runFrames();
+
+    expect(fakeChart.resize).not.toHaveBeenCalled();
+  });
+
+  it("observes a plot that appears after mount, as on a first load", async () => {
+    wrapper = mount(DrilldownHistogramStrip, {
+      props: { buckets: [], interval: STEP, loading: true, range, selection: null },
+      global: { plugins: [i18n, store] },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-test="logs-drilldown-strip-plot"]').exists()).toBe(false);
+
+    await wrapper.setProps({ buckets, loading: false });
+    await chart();
+    sizePlot(1000, 96);
+    plotObserver()!.notify();
+    runFrames();
+
+    expect(fakeChart.resize).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the redraw to ChartRenderer's own observer below lg", async () => {
+    viewport.lgUp = false;
+    mountStrip();
+    await chart();
+    sizePlot(1000, 96);
+
+    plotObserver()!.notify();
+    runFrames();
+
+    expect(fakeChart.resize).not.toHaveBeenCalled();
+  });
+
+  it("stops observing when the strip unmounts", async () => {
+    mountStrip();
+    await chart();
+    const observer = plotObserver()!;
+
+    wrapper!.unmount();
+    wrapper = null;
+
+    expect(observer.connected).toBe(false);
+  });
 });

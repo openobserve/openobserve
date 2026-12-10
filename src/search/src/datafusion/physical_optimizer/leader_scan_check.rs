@@ -127,20 +127,24 @@ mod tests {
     #[test]
     fn test_scan_left_on_leader_is_an_error() -> Result<()> {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
-        // RemoteScanRule has no arm for SortMergeJoinExec: it scans the coalesced side only.
-        let join: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(
-            scan_t(&schema),
+        let mut file_id_lists = HashMap::new();
+        file_id_lists.insert("t".into(), vec![]);
+        let config = ConfigOptions::new();
+        let sent = RemoteScanRule::new_test(file_id_lists, false).optimize(
             Arc::new(CoalescePartitionsExec::new(scan_t(&schema))),
+            &config,
+        )?;
+
+        // Only the right side was sent to the followers; the left scan stays on the leader.
+        let plan: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(
+            scan_t(&schema),
+            sent,
             vec![(col("a", &schema)?, col("a", &schema)?)],
             None,
             JoinType::Inner,
             vec![SortOptions::default()],
             NullEquality::NullEqualsNothing,
         )?);
-        let mut file_id_lists = HashMap::new();
-        file_id_lists.insert("t".into(), vec![]);
-        let config = ConfigOptions::new();
-        let plan = RemoteScanRule::new_test(file_id_lists, false).optimize(join, &config)?;
         assert!(has_empty_exec(&plan)?);
 
         let err = LeaderScanCheckRule::new(String::new())

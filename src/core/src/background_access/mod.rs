@@ -814,7 +814,7 @@ fn vrl_compile_candidates(source: &str) -> Vec<String> {
     use config::meta::function::RESULT_ARRAY_SKIP_VRL;
 
     let mut bases = vec![source.to_string()];
-    // `apply_vrl_to_response` strips the marker from the trimmed text before it compiles.
+    // `apply_result_array_vrl` strips the marker from the trimmed text before it compiles.
     let trimmed = source.trim();
     if RESULT_ARRAY_SKIP_VRL.is_match(trimmed) {
         bases.push(RESULT_ARRAY_SKIP_VRL.replace(trimmed, "").to_string());

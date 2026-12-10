@@ -703,7 +703,7 @@ mod tests {
         alert.template = Some(name.to_string());
         ALERTS.write().await.insert(
             format!("tpl_scope_other/{name}"),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         assert!(check_not_in_use(META_ORG_ID, name).await.is_ok());
         assert!(matches!(

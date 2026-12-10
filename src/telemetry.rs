@@ -23,7 +23,7 @@
 //! compiles in parallel with the API crates instead, so the same work costs less
 //! wall clock.
 
-use std::{collections::HashMap, str::FromStr, time::Duration};
+use std::{collections::HashMap, str::FromStr, sync::Arc, time::Duration};
 
 use config::{META_ORG_ID, cluster::LOCAL_NODE, get_config};
 #[cfg(feature = "enterprise")]
@@ -31,9 +31,11 @@ use o2_enterprise::enterprise::ai;
 use opentelemetry::{KeyValue, global, trace::TracerProvider};
 use opentelemetry_otlp::{WithExportConfig, WithHttpConfig, WithTonicConfig};
 use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use tonic::{
     codec::CompressionEncoding,
     metadata::{MetadataKey, MetadataMap, MetadataValue},
+    transport::{Certificate, Channel, ClientTlsConfig, Endpoint},
 };
 use tracing::instrument::WithSubscriber;
 use tracing_opentelemetry::OpenTelemetryLayer;
@@ -308,6 +310,7 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
     opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
 
     let mut tracer_builder = opentelemetry_sdk::trace::SdkTracerProvider::builder();
+    let mut otlp_in_use = false;
 
     // Add main OpenObserve OTLP exporter (if general tracing is enabled)
     if cfg.common.tracing_enabled || cfg.common.tracing_search_enabled {
@@ -322,15 +325,10 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
                     );
                     opentelemetry_otlp::SpanExporter::builder()
                         .with_http()
-                        .with_http_client(
-                            reqwest::Client::builder()
-                        .danger_accept_invalid_certs(true)
-                        .timeout(Duration::from_secs(10))           // Overall request timeout
-                        .connect_timeout(Duration::from_secs(5))    // Connection establishment timeout
-                        .pool_idle_timeout(Duration::from_secs(60)) // How long to keep idle connections
-                        .pool_max_idle_per_host(10) // How many idle connections to keep per host
-                        .build()?,
-                        )
+                        .with_http_client(otlp_http_client(
+                            cfg.common.tracing_tls_skip_verify,
+                            &cfg.common.tracing_tls_ca_bundle_path,
+                        )?)
                         .with_endpoint(&cfg.common.otel_otlp_url)
                         .with_headers(headers)
                         .build()?
@@ -359,7 +357,11 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
                     );
                     opentelemetry_otlp::SpanExporter::builder()
                         .with_tonic()
-                        .with_endpoint(&cfg.common.otel_otlp_grpc_url)
+                        .with_channel(otlp_grpc_channel(
+                            &cfg.common.otel_otlp_grpc_url,
+                            cfg.common.tracing_tls_skip_verify,
+                            &cfg.common.tracing_tls_ca_bundle_path,
+                        )?)
                         .with_metadata(metadata)
                         .with_protocol(opentelemetry_otlp::Protocol::Grpc)
                         .build()?
@@ -370,6 +372,7 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
         )
         };
         log::info!("Main OpenObserve OTLP exporter configured");
+        otlp_in_use = true;
     }
 
     // Handle AI tracing (enterprise feature)
@@ -396,15 +399,10 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
 
                 let oo_exporter = opentelemetry_otlp::SpanExporter::builder()
                     .with_http()
-                    .with_http_client(
-                        reqwest::Client::builder()
-                            .danger_accept_invalid_certs(true)
-                            .timeout(Duration::from_secs(10))
-                            .connect_timeout(Duration::from_secs(5))
-                            .pool_idle_timeout(Duration::from_secs(60))
-                            .pool_max_idle_per_host(10)
-                            .build()?,
-                    )
+                    .with_http_client(otlp_http_client(
+                        cfg.common.tracing_tls_skip_verify,
+                        &cfg.common.tracing_tls_ca_bundle_path,
+                    )?)
                     .with_endpoint(&cfg.common.otel_otlp_url)
                     .with_headers(headers)
                     .build()?;
@@ -426,6 +424,7 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
                     "AI traces (ai.* spans only) will be sent to OpenObserve: {}",
                     cfg.common.otel_otlp_url
                 );
+                otlp_in_use = true;
             } else if !cfg.common.otel_otlp_grpc_url.is_empty() {
                 let mut metadata = MetadataMap::new();
                 metadata.insert(
@@ -435,7 +434,11 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
 
                 let oo_exporter = opentelemetry_otlp::SpanExporter::builder()
                     .with_tonic()
-                    .with_endpoint(&cfg.common.otel_otlp_grpc_url)
+                    .with_channel(otlp_grpc_channel(
+                        &cfg.common.otel_otlp_grpc_url,
+                        cfg.common.tracing_tls_skip_verify,
+                        &cfg.common.tracing_tls_ca_bundle_path,
+                    )?)
                     .with_metadata(metadata)
                     .with_protocol(opentelemetry_otlp::Protocol::Grpc)
                     .build()?;
@@ -457,6 +460,7 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
                     "AI traces (ai.* spans only) will be sent to OpenObserve (gRPC): {}",
                     cfg.common.otel_otlp_grpc_url
                 );
+                otlp_in_use = true;
             } else {
                 log::warn!(
                     "AI tracing enabled but ZO_OTEL_OTLP_URL not configured - AI traces will not be exported"
@@ -479,8 +483,11 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
 
             let eval_exporter = opentelemetry_otlp::SpanExporter::builder()
                 .with_tonic()
-                .with_endpoint(endpoint)
-                .with_timeout(std::time::Duration::from_secs(10))
+                .with_channel(otlp_grpc_channel(
+                    &endpoint,
+                    cfg.common.tracing_tls_skip_verify,
+                    &cfg.common.tracing_tls_ca_bundle_path,
+                )?)
                 .build()?;
 
             let eval_processor = opentelemetry_sdk::trace::span_processor_with_async_runtime::BatchSpanProcessor::builder(
@@ -494,6 +501,7 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
                 FilteringSpanProcessor::new(eval_processor, Some("ai.".to_string()));
 
             tracer_builder = tracer_builder.with_span_processor(filtered_eval_processor);
+            otlp_in_use = true;
             log::info!(
                 "AI evaluation OTLP exporter configured - AI traces (ai.* spans only) will be sent to evaluation platform"
             );
@@ -596,7 +604,198 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
         )
         .init();
     config::meta::logger::mark_otel_layer_installed();
+    if otlp_in_use {
+        log_otlp_tls_mode(
+            cfg.common.tracing_tls_skip_verify,
+            &cfg.common.tracing_tls_ca_bundle_path,
+        );
+    }
 
     // Return the tracer provider
     Ok(tracer)
+}
+
+/// Client for the OTLP HTTP exporters; trusts the webpki roots plus the PEM bundle.
+fn otlp_http_client(skip_verify: bool, ca_bundle_path: &str) -> anyhow::Result<reqwest::Client> {
+    let bundle = read_ca_bundle(ca_bundle_path)?;
+    let mut roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|cert| reqwest::Certificate::from_der(cert))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(pem) = bundle {
+        roots.extend(reqwest::Certificate::from_pem_bundle(&pem)?);
+    }
+    // Only these roots, never the OS store, so hosts without one still start.
+    Ok(reqwest::Client::builder()
+        .tls_certs_only(roots)
+        .danger_accept_invalid_certs(skip_verify)
+        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(5))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .pool_max_idle_per_host(10)
+        .build()?)
+}
+
+/// Lazy channel for the OTLP gRPC exporters; TLS applies only to `https` endpoints.
+fn otlp_grpc_channel(
+    endpoint: &str,
+    skip_verify: bool,
+    ca_bundle_path: &str,
+) -> anyhow::Result<Channel> {
+    let bundle = read_ca_bundle(ca_bundle_path)?;
+    // A custom channel bypasses the exporter's own timeout, so its 10s default is set here.
+    let mut channel = Endpoint::from_shared(endpoint.to_string())?.timeout(Duration::from_secs(10));
+    if channel.uri().scheme_str() == Some("https") {
+        channel = if skip_verify {
+            // The verifier reads only signature algorithms, which both key exchange modes share.
+            let provider = openobserve_tls::crypto_provider(true);
+            let verifier = Arc::new(openobserve_tls::AcceptAnyCert(provider));
+            channel.tls_config_with_verifier(ClientTlsConfig::new(), verifier)?
+        } else {
+            // Webpki roots rather than the OS store, so hosts without one still start.
+            let mut tls = ClientTlsConfig::new().with_webpki_roots();
+            if let Some(pem) = bundle {
+                tls = tls.ca_certificate(Certificate::from_pem(pem));
+            }
+            channel.tls_config(tls)?
+        };
+    }
+    Ok(channel.connect_lazy())
+}
+
+/// The bundle's PEM, or `None` when no path is set; read before any skip so a bad path always
+/// fails.
+fn read_ca_bundle(path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let pem = std::fs::read(path)
+        .map_err(|e| anyhow::anyhow!("Failed to read ZO_TRACING_TLS_CA_BUNDLE_PATH {path}: {e}"))?;
+    let certs = CertificateDer::pem_slice_iter(&pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| anyhow::anyhow!("Invalid PEM in ZO_TRACING_TLS_CA_BUNDLE_PATH {path}: {e}"))?;
+    if certs.is_empty() {
+        anyhow::bail!("ZO_TRACING_TLS_CA_BUNDLE_PATH {path} holds no PEM certificate");
+    }
+    Ok(Some(pem))
+}
+
+fn log_otlp_tls_mode(skip_verify: bool, ca_bundle_path: &str) {
+    if skip_verify {
+        log::warn!(
+            "ZO_TRACING_TLS_SKIP_VERIFY is on; OTLP trace export over https skips certificate checks"
+        );
+    } else if ca_bundle_path.is_empty() {
+        log::info!(
+            "OTLP trace export over https verifies server certificates; set ZO_TRACING_TLS_CA_BUNDLE_PATH to trust a private CA"
+        );
+    } else {
+        log::info!(
+            "OTLP trace export over https verifies server certificates and also trusts {ca_bundle_path}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    use rustls::pki_types::PrivateKeyDer;
+
+    use super::*;
+
+    fn install_provider() {
+        let _ = rustls::crypto::CryptoProvider::install_default(
+            openobserve_tls::crypto_provider(true).as_ref().clone(),
+        );
+    }
+
+    /// HTTPS server on 127.0.0.1 with a self-signed certificate; returns its port and PEM.
+    fn serve_self_signed() -> (u16, String) {
+        let key = rcgen::generate_simple_self_signed(["127.0.0.1".to_string()]).unwrap();
+        let der = PrivateKeyDer::try_from(key.signing_key.serialize_der()).unwrap();
+        let server_cfg = Arc::new(
+            rustls::ServerConfig::builder_with_provider(openobserve_tls::crypto_provider(true))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![key.cert.der().clone()], der)
+                .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming().take(3).flatten() {
+                let conn = rustls::ServerConnection::new(server_cfg.clone()).unwrap();
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                if tls.read(&mut [0u8; 1024]).is_ok() {
+                    let ok = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                    let _ = tls.write_all(ok);
+                    tls.conn.send_close_notify();
+                    let _ = tls.flush();
+                }
+            }
+        });
+        (port, key.cert.pem())
+    }
+
+    #[tokio::test]
+    async fn otlp_http_client_verification() {
+        install_provider();
+        let (port, pem) = serve_self_signed();
+        let bundle = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(bundle.path(), pem).unwrap();
+        let bundle = bundle.path().to_str().unwrap();
+        for (skip_verify, ca_bundle_path, accepted) in
+            [(false, "", false), (true, "", true), (false, bundle, true)]
+        {
+            let client = otlp_http_client(skip_verify, ca_bundle_path).unwrap();
+            let res = client
+                .get(format!("https://127.0.0.1:{port}/"))
+                .send()
+                .await;
+            let row = format!("skip_verify={skip_verify} ca={ca_bundle_path:?}: {res:?}");
+            match res {
+                Ok(_) => assert!(accepted, "{row}"),
+                Err(e) => {
+                    assert!(
+                        !accepted && openobserve_tls::is_certificate_error(&e),
+                        "{row}"
+                    );
+                    let chain = openobserve_tls::error_chain(&e);
+                    assert!(chain.contains("invalid peer certificate"), "{row}: {chain}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn otlp_grpc_channel_schemes() {
+        install_provider();
+        let key = rcgen::generate_simple_self_signed(["127.0.0.1".to_string()]).unwrap();
+        let bundle = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(bundle.path(), key.cert.pem()).unwrap();
+        let bundle = bundle.path().to_str().unwrap();
+        for (endpoint, skip_verify, ca_bundle_path, ok) in [
+            ("https://127.0.0.1:4317", false, "", true),
+            ("https://127.0.0.1:4317", true, "", true),
+            ("https://127.0.0.1:4317", false, bundle, true),
+            ("https://127.0.0.1:4317", true, "/nonexistent/ca.pem", false),
+            ("http://127.0.0.1:4317", false, "", true),
+        ] {
+            let res = otlp_grpc_channel(endpoint, skip_verify, ca_bundle_path);
+            assert_eq!(
+                res.is_ok(),
+                ok,
+                "{endpoint} skip_verify={skip_verify} ca={ca_bundle_path:?}: {:?}",
+                res.err()
+            );
+        }
+        let channel = otlp_grpc_channel("https://127.0.0.1:4317", false, "").unwrap();
+        let exporter = opentelemetry_otlp::SpanExporter::builder()
+            .with_tonic()
+            .with_channel(channel)
+            .build();
+        assert!(exporter.is_ok(), "{:?}", exporter.err());
+    }
 }

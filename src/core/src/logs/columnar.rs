@@ -50,6 +50,9 @@ use crate::{
 /// The field `_bulk` sets from an action line's `_id`.
 const BULK_ID_COL: &str = "_id";
 
+/// A record as the JSON path flattens it.
+type Row = json::Map<String, json::Value>;
+
 /// Builds `_json` or `_bulk` records straight into Arrow columns of the stream's current schema.
 pub struct JsonColumnar {
     stream_name: String,
@@ -64,6 +67,7 @@ pub struct JsonColumnar {
     /// The action `_id` of each accepted `_bulk` record, for its response item.
     bulk_ids: Vec<Option<String>>,
     bulk_id_col: Option<usize>,
+    alerts: Option<ColumnarAlerts>,
 }
 
 impl JsonColumnar {
@@ -87,6 +91,13 @@ impl JsonColumnar {
         if settings.partition_keys.iter().any(|key| !key.disabled) {
             return None;
         }
+        let mut columnar = Self::for_schema(
+            stream_name,
+            &schema,
+            flatten_level,
+            time_range,
+            get_config().db_monitoring.enabled && is_dbm_server_stream(stream_name),
+        )?;
         // A protected stream evaluates no realtime alerts, so cached ones do not apply.
         if !config::meta::self_reporting::protected_streams::is_read_protected_stream(stream_name) {
             let mut alerts = HashMap::new();
@@ -95,17 +106,13 @@ impl JsonColumnar {
                 &mut alerts,
             )
             .await;
-            if alerts.values().any(|alerts| !alerts.is_empty()) {
-                return None;
+            if let Some(alerts) = alerts.into_values().find(|alerts| !alerts.is_empty()) {
+                let mut request = super::RequestAlerts::new(org_id, alerts);
+                request.prepare_all().await;
+                columnar.alerts = Some(ColumnarAlerts::new(request));
             }
         }
-        Self::for_schema(
-            stream_name,
-            &schema,
-            flatten_level,
-            time_range,
-            get_config().db_monitoring.enabled && is_dbm_server_stream(stream_name),
-        )
+        Some(columnar)
     }
 
     pub fn stream_name(&self) -> &str {
@@ -183,6 +190,11 @@ impl JsonColumnar {
         std::mem::take(&mut self.bulk_ids)
     }
 
+    /// The realtime alerts this request evaluated with what they matched; `None` without any.
+    pub(super) fn take_alerts(&mut self) -> Option<ColumnarAlerts> {
+        self.alerts.take()
+    }
+
     pub fn into_entries(self, org_id: &str) -> Result<Vec<ingester::Entry>> {
         let schema = self.buckets.schema();
         let mut columns = self.buckets.filled_columns();
@@ -224,6 +236,7 @@ impl JsonColumnar {
             input_bytes: 0,
             bulk_ids: Vec::new(),
             bulk_id_col,
+            alerts: None,
         })
     }
 
@@ -239,6 +252,39 @@ impl JsonColumnar {
             .column(self.ts_col, ColumnKind::Int64)
             .append_i64(timestamp);
         bucket.finish_row(json_size);
+    }
+}
+
+/// A stream's realtime alerts, evaluated against each record the columns accept.
+pub(super) struct ColumnarAlerts {
+    request: super::RequestAlerts,
+    /// Per alert, each condition column with the flat-record keys it resolves through.
+    columns: Vec<Vec<(String, Vec<String>)>>,
+}
+
+impl ColumnarAlerts {
+    /// Takes a request whose alerts are prepared, so a match is filed without awaiting.
+    pub(super) fn new(request: super::RequestAlerts) -> Self {
+        let columns = request
+            .alerts
+            .iter()
+            .map(|alert| {
+                crate::alerts::realtime_condition_columns(&alert.query_condition)
+                    .into_iter()
+                    .filter(|column| !column.is_empty())
+                    .map(|column| {
+                        let keys = crate::alerts::flat_record_keys(&column);
+                        (column, keys)
+                    })
+                    .collect()
+            })
+            .collect();
+        Self { request, columns }
+    }
+
+    /// The request's alerts with what the columnar records matched, for the row path to finish.
+    pub(super) fn into_request(self) -> super::RequestAlerts {
+        self.request
     }
 }
 
@@ -311,6 +357,18 @@ impl Leaf<'_> {
                 ),
                 _ => builder.append_f64(n.as_f64().unwrap_or(0.0)),
             },
+        }
+    }
+
+    /// The value the JSON path holds for this leaf once the record is flattened.
+    fn to_json(&self) -> json::Value {
+        match self {
+            Self::Str(s) => json::Value::String(s.to_string()),
+            Self::Bool(b) => json::Value::Bool(*b),
+            Self::Num(Num::I64(i)) => json::Value::from(*i),
+            Self::Num(Num::U64(u)) => json::Value::from(*u),
+            // serde_json produced the text, or `is_json_number` vetted a literal number token
+            Self::Num(Num::Text(s)) => json::from_str(s).expect("a columnar number is JSON"),
         }
     }
 
@@ -403,11 +461,16 @@ struct RecordState<'c, 'de> {
     /// Whether a top-level key such as `@timestamp` or `_timestamp` flattens into `_timestamp`.
     top_timestamp: bool,
     fallback: bool,
+    /// Realtime alerts read the record back, so its entries are kept in input order.
+    track: bool,
+    slots: Vec<Slot>,
+    null_paths: Vec<String>,
 }
 
 impl<'c, 'de> RecordState<'c, 'de> {
     fn new(columnar: &'c mut JsonColumnar) -> Self {
         let columns = columnar.columns.len();
+        let track = columnar.alerts.is_some();
         Self {
             columnar,
             path: String::new(),
@@ -426,6 +489,9 @@ impl<'c, 'de> RecordState<'c, 'de> {
             raw_timestamp: false,
             top_timestamp: false,
             fallback: false,
+            track,
+            slots: Vec::new(),
+            null_paths: Vec::new(),
         }
     }
 
@@ -448,6 +514,8 @@ impl<'c, 'de> RecordState<'c, 'de> {
         self.raw_timestamp = false;
         self.top_timestamp = false;
         self.fallback = false;
+        self.slots.clear();
+        self.null_paths.clear();
     }
 
     /// Takes a flattened value at the current path, returning its `estimate_json_bytes` size.
@@ -466,6 +534,9 @@ impl<'c, 'de> RecordState<'c, 'de> {
         }
         self.marks[col] = self.serial;
         if col == self.columnar.ts_col {
+            if self.track {
+                self.slots.push(Slot::Timestamp);
+            }
             self.timestamp = Some(leaf);
             return bytes;
         }
@@ -475,6 +546,9 @@ impl<'c, 'de> RecordState<'c, 'de> {
                 .inferred_type(&self.path)
                 .is_some_and(|inferred| column_accepts(&meta.data_type, &inferred));
         if accepted {
+            if self.track {
+                self.slots.push(Slot::Leaf(self.leaves.len()));
+            }
             self.leaves.push((col, leaf, bytes));
         } else {
             self.fallback = true;
@@ -502,6 +576,9 @@ impl<'c, 'de> RecordState<'c, 'de> {
                 }
                 self.null_marks[col] = self.serial;
                 self.null_cols.push(col);
+                if self.track {
+                    self.slots.push(Slot::NullCol(col));
+                }
             }
             None => {
                 let hash = self.hasher.hash_one(self.path.as_str());
@@ -511,6 +588,10 @@ impl<'c, 'de> RecordState<'c, 'de> {
                 }
                 self.null_names.push(hash);
                 self.null_names_dbm |= may_canonicalize_key(&self.path);
+                if self.track {
+                    self.slots.push(Slot::NullPath(self.null_paths.len()));
+                    self.null_paths.push(self.path.clone());
+                }
             }
         }
         if self.path != TIMESTAMP_COL_NAME && !is_size_excluded_column(&self.path) {
@@ -561,7 +642,7 @@ impl<'c, 'de> RecordState<'c, 'de> {
         }
         let (min_ts, max_ts) = self.columnar.time_range;
         let parsed = self.timestamp.as_ref().map(Leaf::timestamp);
-        let Ok((timestamp, _)) = super::resolve_timestamp(parsed, min_ts, max_ts) else {
+        let Ok((timestamp, rewrite)) = super::resolve_timestamp(parsed, min_ts, max_ts) else {
             return false;
         };
         let mut json_size =
@@ -578,7 +659,113 @@ impl<'c, 'de> RecordState<'c, 'de> {
         json_size -= 1;
         self.columnar.append(timestamp, &self.leaves, json_size);
         self.columnar.input_bytes += input_bytes;
+        if self.track {
+            self.match_alerts(timestamp, rewrite, keeps_nulls);
+        }
         true
+    }
+
+    /// Evaluates the accepted record against each alert still evaluating, keeping what matched.
+    fn match_alerts(&mut self, timestamp: i64, rewrite: bool, keeps_nulls: bool) {
+        let Some(mut alerts) = self.columnar.alerts.take() else {
+            return;
+        };
+        // The JSON path keeps a valid `_timestamp` as sent and writes the resolved one otherwise.
+        let ts_value = match (&self.timestamp, rewrite) {
+            (Some(leaf), false) => leaf.to_json(),
+            _ => json::Value::from(timestamp),
+        };
+        for idx in 0..alerts.columns.len() {
+            if alerts.request.is_done(idx) {
+                continue;
+            }
+            let view = self.alert_view(&alerts.columns[idx], keeps_nulls, &ts_value);
+            if crate::alerts::realtime_matches(&alerts.request.alerts[idx].query_condition, &view) {
+                let record = self.full_record(keeps_nulls, &ts_value);
+                alerts.request.push_prepared(idx, record);
+            }
+        }
+        self.columnar.alerts = Some(alerts);
+    }
+
+    /// The record as the JSON path flattens it, narrowed to the columns an alert reads. [pure]
+    fn alert_view(
+        &self,
+        columns: &[(String, Vec<String>)],
+        keeps_nulls: bool,
+        ts_value: &json::Value,
+    ) -> Row {
+        let mut view = json::Map::with_capacity(columns.len());
+        for (column, keys) in columns {
+            if let Some(value) = keys
+                .iter()
+                .find_map(|key| self.flat_value(key, keeps_nulls, ts_value))
+            {
+                view.insert(column.clone(), value);
+            }
+        }
+        view
+    }
+
+    /// The value the flattened JSON record holds under `key`, `None` when it has no such key.
+    fn flat_value(
+        &self,
+        key: &str,
+        keeps_nulls: bool,
+        ts_value: &json::Value,
+    ) -> Option<json::Value> {
+        let Some(&col) = self.columnar.col_index.get(key) else {
+            return (keeps_nulls && self.null_paths.iter().any(|path| path == key))
+                .then_some(json::Value::Null);
+        };
+        if col == self.columnar.ts_col {
+            return Some(ts_value.clone());
+        }
+        if self.marks[col] == self.serial {
+            return self
+                .leaves
+                .iter()
+                .find(|(leaf_col, ..)| *leaf_col == col)
+                .map(|(_, leaf, _)| leaf.to_json());
+        }
+        (keeps_nulls && self.null_marks[col] == self.serial).then_some(json::Value::Null)
+    }
+
+    /// The whole record as the JSON path flattens it, entries in input order. [pure]
+    fn full_record(&self, keeps_nulls: bool, ts_value: &json::Value) -> Row {
+        let schema = self.columnar.buckets.schema();
+        let name = |col: usize| schema.field(col).name().clone();
+        let mut record = json::Map::with_capacity(self.slots.len() + 1);
+        let mut has_timestamp = false;
+        for slot in &self.slots {
+            match slot {
+                Slot::Leaf(idx) => {
+                    let (col, leaf, _) = &self.leaves[*idx];
+                    record.insert(name(*col), leaf.to_json());
+                }
+                Slot::Timestamp => {
+                    has_timestamp = true;
+                    record.insert(TIMESTAMP_COL_NAME.to_string(), ts_value.clone());
+                }
+                // a kept null `_timestamp` is rewritten where it stands
+                Slot::NullCol(col) if keeps_nulls && *col == self.columnar.ts_col => {
+                    has_timestamp = true;
+                    record.insert(TIMESTAMP_COL_NAME.to_string(), ts_value.clone());
+                }
+                Slot::NullCol(col) if keeps_nulls => {
+                    record.insert(name(*col), json::Value::Null);
+                }
+                Slot::NullPath(idx) if keeps_nulls => {
+                    record.insert(self.null_paths[*idx].clone(), json::Value::Null);
+                }
+                Slot::NullCol(_) | Slot::NullPath(_) => {}
+            }
+        }
+        // the JSON path appends a `_timestamp` the record did not carry
+        if !has_timestamp {
+            record.insert(TIMESTAMP_COL_NAME.to_string(), ts_value.clone());
+        }
+        record
     }
 
     /// `finish` after `_bulk`'s own step: check `_timestamp` as sent, set the action's `_id`.
@@ -682,6 +869,14 @@ impl<'c, 'de> RecordState<'c, 'de> {
         }
         Ok(bytes - 1)
     }
+}
+
+/// Where one flattened entry of a record sits among the parsed values.
+enum Slot {
+    Leaf(usize),
+    Timestamp,
+    NullCol(usize),
+    NullPath(usize),
 }
 
 struct Records<'s, 'c, 'de> {

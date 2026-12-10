@@ -17,6 +17,7 @@ mod plan;
 mod query;
 mod response;
 mod stream;
+mod topk;
 
 use axum::response::Response;
 use config::meta::{search::Response as SearchResponse, stream::StreamType};
