@@ -21,7 +21,12 @@ import starterPacksService from "@/services/starter_packs";
 import appStore from "@/stores";
 import catalog from "@/test/unit/fixtures/starterPacksCatalog.json";
 
-vi.mock("@/constants/starterPacks", () => ({ STARTER_PACKS_ENABLED: true }));
+const packs = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/constants/starterPacks", () => ({
+  get STARTER_PACKS_ENABLED() {
+    return packs.enabled;
+  },
+}));
 vi.mock("@/composables/useBreakpoint", async () => {
   const { computed } = await import("vue");
   const yes = computed(() => true);
@@ -103,6 +108,20 @@ describe("Header starter-pack chip loading", () => {
       expect(chipLoads.count).toBe(1);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("fetches the pack code on idle even when the chip is off, because Home imports it", async () => {
+    packs.enabled = false;
+    const idle = vi.fn((cb: () => void) => cb());
+    vi.stubGlobal("requestIdleCallback", idle);
+    try {
+      render();
+      await flushPromises();
+      expect(idle).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      packs.enabled = true;
     }
   });
 
