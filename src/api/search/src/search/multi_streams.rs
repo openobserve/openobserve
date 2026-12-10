@@ -29,7 +29,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    input::SearchInput,
+    input::{CacheMode, SearchInput},
     streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
@@ -43,9 +43,7 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            client_search_type, get_clear_cache_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-            get_use_cache_from_request,
+            client_search_type, get_search_event_context_from_request, get_search_type_from_request,
         },
     },
     search::{
@@ -557,11 +555,7 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
-    let clear_cache = get_clear_cache_from_request(&ctx.url_query);
-    let use_cache = get_use_cache_from_request(&ctx.url_query) && !clear_cache;
     for req in queries.iter_mut() {
-        req.use_cache = use_cache;
-        req.clear_cache = clear_cache;
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
         req.decode()
@@ -583,7 +577,7 @@ async fn prepare_multi(
             .into_iter()
             .chain(req.query.query_fn.as_deref())
             .collect::<Vec<_>>();
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
         let resource = StreamPermissionResourceType::Search;
         context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
 
@@ -603,7 +597,7 @@ async fn prepare_multi(
     Ok(MultiSearch {
         inputs: queries
             .into_iter()
-            .map(|req| ctx.search_input(req))
+            .map(|req| ctx.search_input(req, ctx.cache))
             .collect(),
         post_vrl,
         per_query_response: multi_req.per_query_response,

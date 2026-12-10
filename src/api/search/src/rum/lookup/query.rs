@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 use infra::errors::{Error, ErrorCodes};
-use search_service::input::SearchInput;
+use search_service::input::{CacheMode, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -98,13 +98,10 @@ impl RumQuery {
 
     /// Asks for one row past the limit to detect truncation.
     fn request(self, sql: String, range: (i64, i64), budget: Duration) -> Request {
-        Request {
-            use_cache: default_use_cache(),
-            ..Request::new(sql, range.0, range.1)
-                .size(self.limit() as i64 + 1)
-                .timeout(budget.as_millis().div_ceil(1000) as i64)
-                .search_type(SearchEventType::RUM)
-        }
+        Request::new(sql, range.0, range.1)
+            .size(self.limit() as i64 + 1)
+            .timeout(budget.as_millis().div_ceil(1000) as i64)
+            .search_type(SearchEventType::RUM)
     }
 }
 
@@ -244,6 +241,7 @@ impl LookupContext {
         let request = query.request(sql, range, remaining);
         let search = search_service::search(
             SearchInput::new(&trace_id, &self.org_id, StreamType::Logs, request)
+                .with_cache(CacheMode::from_flags(default_use_cache(), false))
                 .with_user_id(Some(self.user_id.as_str())),
         );
 

@@ -45,7 +45,7 @@ use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -387,11 +387,11 @@ async fn search_index_window(
     let request = Request::new(sql, start_time, end_time.saturating_add(1))
         .size(50_000)
         .timeout(remaining.as_secs().max(1) as i64)
-        .search_type(SearchEventType::UI)
-        .use_cache();
+        .search_type(SearchEventType::UI);
     let internal_trace_id = config::ider::generate_trace_id();
     let search = search_service::search(
         SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)
+            .with_cache(CacheMode::Use)
             .with_range_limit(RangeLimit::Skip),
     );
     match tokio::time::timeout(remaining, search).await {

@@ -1086,11 +1086,9 @@ pub fn dbm_search_request(
     end_time: i64,
     size: i64,
     timeout: i64,
-    use_cache: bool,
 ) -> Request {
     // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
     Request {
-        use_cache,
         local_mode: Some(false),
         ..Request::new(sql, start_time, end_time)
             .size(size)
@@ -1105,7 +1103,7 @@ async fn run_rollup_search(
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300, false);
+    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300);
     let trace_id = config::ider::generate();
     let resp = grpc_search(SearchInput::internal(
         &trace_id,

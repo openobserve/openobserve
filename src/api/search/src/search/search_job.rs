@@ -143,10 +143,6 @@ pub async fn submit_job(
             return MetaHttpResponse::bad_request(e);
         }
 
-        req.use_cache = get_use_cache_from_request(&query);
-        // search jobs never refresh the shared aggregation cache
-        req.clear_cache = false;
-
         // update timeout
         if req.timeout == 0 {
             req.timeout = cfg.limit.search_job_timeout;

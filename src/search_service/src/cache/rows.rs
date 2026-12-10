@@ -31,7 +31,9 @@ use config::{
 use infra::cache::file_data::disk;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest, input::SearchInput, sql::Sql,
+    datafusion::physical_optimizer::sdr_redact::redaction_digest,
+    input::{CacheMode, SearchInput},
+    sql::Sql,
 };
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
@@ -66,7 +68,7 @@ impl RowsCacheKey {
         let query = &req.query;
         // Startup turns the result cache off whenever the disk cache is off. A later page skips
         // `from` rows across partitions, so its partitions fetch more than a first-page cell holds.
-        if !req.use_cache
+        if input.cache == CacheMode::Skip
             || query.from != 0
             || !get_config().common.result_cache_enabled
             || query.track_total_hits
@@ -131,7 +133,7 @@ impl RowsCacheKey {
 
         let (start, end) = sql.time_range;
         // A cleared cache still writes the cells it searches, so the next search reads them.
-        let cached = if planned.req.clear_cache {
+        let cached = if planned.cache == CacheMode::Refresh {
             key.clear(start, end).await;
             Vec::new()
         } else {
@@ -359,8 +361,8 @@ mod tests {
     }
 
     fn page(sql: &str, size: i64, from: i64) -> SearchInput {
-        let req = Request::new(sql, 0, 0).size(size).from(from).use_cache();
-        SearchInput::new("t", "o", StreamType::Logs, req)
+        let req = Request::new(sql, 0, 0).size(size).from(from);
+        SearchInput::new("t", "o", StreamType::Logs, req).with_cache(CacheMode::Use)
     }
 
     fn disk_key(sql_limit: i64) -> RowsCacheKey {
@@ -603,7 +605,7 @@ mod tests {
         input.req.query.track_total_hits = true;
         assert!(key(&input, StreamType::Logs).is_none());
         input.req.query.track_total_hits = false;
-        input.req.use_cache = false;
+        input.cache = CacheMode::Skip;
         assert!(key(&input, StreamType::Logs).is_none());
     }
 }

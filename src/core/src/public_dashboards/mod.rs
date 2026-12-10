@@ -72,7 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::input::SearchInput;
+use search_service::input::{CacheMode, SearchInput};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -92,6 +92,8 @@ const HEATMAP_MAX_COLUMNS: f64 = 120.0;
 const HEATMAP_MIN_STEP_SECS: f64 = 15.0;
 /// A lost compare-and-set re-reads and re-applies the edit at most this many times.
 const EDIT_ATTEMPTS: usize = 5;
+/// Every SQL panel and variable search reads through the cache, as the live panel does.
+const SQL_CACHE: CacheMode = CacheMode::Use;
 /// Refusal for a dashboard the build can't render; the admin API maps it to 400.
 pub const OLDER_FORMAT_ERROR: &str =
     "This dashboard uses an older format. Open it and save it once, then publish.";
@@ -258,6 +260,7 @@ impl PanelSearch for SearchEngine {
         // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
         search_service::search(
             SearchInput::new(trace_id, org, stream_type, req.clone())
+                .with_cache(SQL_CACHE)
                 .with_user_id(Some(user))
                 .with_dashboard_info(info)
                 .with_raw_streams(search::RawStreams::default()),
@@ -2209,7 +2212,6 @@ fn sql_request(
         ..search::Request::new(sql, start, end)
             // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
             .size(-1)
-            .use_cache()
             .timeout(ctx.timeout())
             .search_type(search::SearchEventType::PublicDashboard)
     };
@@ -2298,7 +2300,6 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
         search_event_context: Some(ctx.event_context(None)),
         ..search::Request::new(q.sql.clone(), ctx.start, ctx.end)
             .size(q.size)
-            .use_cache()
             .timeout(ctx.timeout())
             .search_type(search::SearchEventType::PublicDashboard)
     };
@@ -3208,7 +3209,7 @@ mod tests {
         assert_eq!(req.query.query_fn.as_deref(), Some("del(.email)"));
         assert_eq!((req.query.start_time, req.query.end_time), (10, 20));
         assert_eq!(req.query.size, -1);
-        assert!(req.use_cache);
+        assert_eq!(SQL_CACHE, CacheMode::Use);
         assert_eq!(req.timeout, 60);
         assert_eq!(
             req.search_type,

@@ -29,7 +29,11 @@ use config::{
 use infra::{client::grpc::make_grpc_search_client, cluster::get_node_by_uuid, errors::ErrorCodes};
 use proto::cluster_rpc::GetLicenseUsageResponse;
 
-use crate::search::{self as SearchService, grpc_search::grpc_search, input::SearchInput};
+use crate::search::{
+    self as SearchService,
+    grpc_search::grpc_search,
+    input::{CacheMode, SearchInput},
+};
 
 pub async fn get_usage(
     sql: String,
@@ -62,14 +66,14 @@ pub async fn get_usage_as(
     let req = SearchRequest {
         regions,
         clusters,
-        use_cache: default_use_cache(),
         ..SearchRequest::new(sql, start_time, end_time)
             .size(-1)
             .search_type(search_type)
     };
 
     let trace_id = ider::ksuid();
-    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
     let resp = if LOCAL_NODE.is_querier() {
         SearchService::search(input).await?
     } else {

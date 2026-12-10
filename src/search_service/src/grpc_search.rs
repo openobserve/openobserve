@@ -31,7 +31,7 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-use crate::input::SearchInput;
+use crate::input::{CacheMode, SearchInput};
 
 /// What a querier hands back.
 #[derive(Debug)]
@@ -117,6 +117,9 @@ pub async fn grpc_search_multi(
                 request: req,
                 raw_streams: Vec::new(),
                 use_partition: false,
+                // the receiver splits the queries and picks their cache itself
+                use_cache: false,
+                clear_cache: false,
             });
             let node = Arc::new(node) as _;
             let timeout = in_req.timeout as u64;
@@ -205,6 +208,8 @@ fn search_request(input: &SearchInput) -> Result<proto::cluster_rpc::SearchReque
         request: json::to_vec(&input.req)?,
         raw_streams: raw_streams_of(input.raw_streams.as_ref()),
         use_partition: false,
+        use_cache: input.cache == CacheMode::Use,
+        clear_cache: input.cache == CacheMode::Refresh,
     })
 }
 

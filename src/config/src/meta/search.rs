@@ -77,19 +77,10 @@ pub struct Request {
     pub search_type: Option<SearchEventType>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub search_event_context: Option<SearchEventContext>,
-    /// HTTP entries take this from the `use_cache` URL param; the body carries it for gRPC and
-    /// jobs.
-    #[serde(default = "default_use_cache")]
-    #[schema(ignore)]
-    pub use_cache: bool,
     /// Set to false to skip the inverted index for this query.
     #[serde(default = "default_use_index")]
     #[schema(default = true)]
     pub use_index: bool,
-    /// HTTP entries take this from the `clear_cache` URL param, like `use_cache`.
-    #[serde(default)]
-    #[schema(ignore)]
-    pub clear_cache: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub local_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -106,9 +97,7 @@ impl Default for Request {
             timeout: 0,
             search_type: None,
             search_event_context: None,
-            use_cache: false,
             use_index: default_use_index(),
-            clear_cache: false,
             local_mode: None,
             agent_options: None,
         }
@@ -321,11 +310,6 @@ impl Request {
 
     pub fn search_type(mut self, search_type: SearchEventType) -> Self {
         self.search_type = Some(search_type);
-        self
-    }
-
-    pub fn use_cache(mut self) -> Self {
-        self.use_cache = true;
         self
     }
 
@@ -770,9 +754,7 @@ impl SearchHistoryRequest {
             timeout: 0,
             search_type: Some(SearchEventType::Other),
             search_event_context: None,
-            use_cache: default_use_cache(),
             use_index: default_use_index(),
-            clear_cache: false,
             local_mode: None,
             agent_options: None,
         };
@@ -1400,9 +1382,7 @@ impl MultiStreamRequest {
                 timeout: self.timeout,
                 search_type: self.search_type,
                 search_event_context: self.search_event_context.clone(),
-                use_cache: default_use_cache(),
                 use_index: self.use_index,
-                clear_cache: false,
                 local_mode: None,
                 agent_options: None,
             });

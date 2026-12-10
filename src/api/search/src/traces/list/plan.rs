@@ -23,6 +23,7 @@ use config::{
     utils::time::now_micros,
 };
 use hashbrown::HashMap;
+use search_service::input::CacheMode;
 
 use super::{
     query::{
@@ -51,7 +52,6 @@ pub struct TraceListPlan {
 impl TraceListPlan {
     pub fn request(&self, stream_name: &str) -> Request {
         Request {
-            use_cache: self.options.use_cache,
             search_type: match self.mode {
                 TraceListMode::Complete => None,
                 TraceListMode::Streaming => Some(SearchEventType::UI),
@@ -140,7 +140,7 @@ pub struct TraceListOptions {
     pub size: i64,
     pub range: (i64, i64),
     timeout: i64,
-    pub use_cache: bool,
+    pub cache: CacheMode,
     pub range_error: String,
 }
 
@@ -178,7 +178,7 @@ impl TraceListOptions {
             timeout: query
                 .get("timeout")
                 .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
-            use_cache: get_use_cache_from_request(query),
+            cache: CacheMode::from_flags(get_use_cache_from_request(query), false),
             range_error: String::new(),
         };
         let trace_time = query

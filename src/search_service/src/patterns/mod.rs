@@ -57,8 +57,6 @@ pub async fn extract(
     stream_names: &[String],
 ) -> Result<Option<json::Value>, Error> {
     let config = mine::pattern_config(trace_id, org_id, stream_names, req.query.size).await;
-    // A slice belongs to one extraction, so neither it nor the extraction is cached.
-    (req.use_cache, req.clear_cache) = (false, false);
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
         streaming::is_result_array_skip_vrl(

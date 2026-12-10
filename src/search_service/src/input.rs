@@ -39,6 +39,7 @@ pub struct SearchInput {
     pub(crate) raw_streams: Option<RawStreams>,
     /// The SQL calls a saved VRL function, so the result hits get flattened; set by the plan.
     pub(crate) uses_zo_fn: bool,
+    pub(crate) cache: CacheMode,
 }
 
 impl SearchInput {
@@ -63,6 +64,7 @@ impl SearchInput {
             mode: SearchMode::Partitions,
             raw_streams: None,
             uses_zo_fn: false,
+            cache: CacheMode::Skip,
         }
     }
 
@@ -103,9 +105,18 @@ impl SearchInput {
         self
     }
 
+    pub fn with_cache(mut self, cache: CacheMode) -> Self {
+        self.cache = cache;
+        self
+    }
+
     pub fn with_fallback_order_by_col(mut self, col: Option<String>) -> Self {
         self.fallback_order_by_col = col;
         self
+    }
+
+    pub fn cache(&self) -> CacheMode {
+        self.cache
     }
 }
 
@@ -119,6 +130,29 @@ pub enum SearchMode {
     /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
     /// limit, so the result can report that the limit cut rows off.
     FoldedPartitions,
+}
+
+/// How a search uses the aggregation and row caches.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CacheMode {
+    /// Reads cached results and writes what it searches.
+    Use,
+    /// Neither reads nor writes them.
+    #[default]
+    Skip,
+    /// Drops what the cache holds for this search, then writes what it searches.
+    Refresh,
+}
+
+impl CacheMode {
+    /// The mode the `use_cache` and `clear_cache` request flags ask for; a clear wins.
+    pub fn from_flags(use_cache: bool, clear_cache: bool) -> Self {
+        match (use_cache, clear_cache) {
+            (_, true) => Self::Refresh,
+            (true, false) => Self::Use,
+            (false, false) => Self::Skip,
+        }
+    }
 }
 
 /// Which searches write a usage row.

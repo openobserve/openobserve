@@ -40,7 +40,7 @@ use {
 
 use crate as SearchService;
 use crate::{
-    input::{RangeLimit, SearchInput},
+    input::{CacheMode, RangeLimit, SearchInput},
     search, search_by_partitions, search_multi,
     searcher::Searcher,
     streaming::collect::FailOn,
@@ -75,7 +75,8 @@ impl Search for Searcher {
             // The sender resolved the permission; an old sender without the field gets redaction.
             .with_raw_streams(search::RawStreams::from(std::mem::take(
                 &mut req.raw_streams,
-            )));
+            )))
+            .with_cache(CacheMode::from_flags(req.use_cache, req.clear_cache));
 
         let ret = if is_job {
             let res = search_by_partitions(input).await;
@@ -144,6 +145,7 @@ impl Search for Searcher {
             inputs.push(
                 SearchInput::new(&trace_id, &req.org_id, stream_type, query)
                     .with_range_limit(RangeLimit::Skip)
+                    .with_cache(CacheMode::from_flags(search::default_use_cache(), false))
                     .with_raw_streams(raw_streams.clone()),
             );
         }

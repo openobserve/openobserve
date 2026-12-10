@@ -40,7 +40,7 @@ use usage_reporting::report_request_usage_stats;
 use crate::{
     LeaderInfo, SEARCH_SERVER,
     datafusion::physical_plan::streaming_aggs_exec,
-    input::SearchInput,
+    input::{CacheMode, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition,
     sql::Sql,
@@ -137,7 +137,7 @@ pub(crate) async fn search(
         Some((query.start_time, query.end_time)),
         in_req.search_type.map(|v| v.to_string()),
         in_req.query.histogram_interval,
-        in_req.clear_cache,
+        input.cache == CacheMode::Refresh,
     );
     if let Some(streaming) = &streaming
         && !in_req.query.track_total_hits
@@ -148,7 +148,7 @@ pub(crate) async fn search(
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
     }
-    request.set_use_cache(in_req.use_cache);
+    request.set_use_cache(input.cache == CacheMode::Use);
     request.set_use_index(in_req.use_index);
     request.set_analyze_profile(in_req.query.analyze_profile);
     let raw_streams = match &input.raw_streams {

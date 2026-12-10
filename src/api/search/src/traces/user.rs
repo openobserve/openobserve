@@ -27,7 +27,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -201,16 +201,15 @@ pub async fn get_latest_users(
         return response;
     }
 
-    let mut req = Request {
-        use_cache: get_use_cache_from_request(&query),
-        ..Request::new(query_sql, start_time, end_time)
-            .from(from)
-            .size(size)
-            .timeout(timeout)
-    };
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .from(from)
+        .size(size)
+        .timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let resp_search = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -287,6 +286,7 @@ pub async fn get_latest_users(
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
     let resp = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )

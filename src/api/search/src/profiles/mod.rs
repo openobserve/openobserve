@@ -40,7 +40,7 @@ pub use meta::get_profiles_meta;
 use openobserve_core::profiles::query::{
     INSTANCE_KEY_COLUMNS, is_filterable_column, is_safe_filter_key, normalize_tag_key,
 };
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 pub use series::{profiles_series, profiles_series_get};
 pub use tag_values::get_profiles_tag_values;
@@ -509,8 +509,7 @@ pub(crate) async fn run_profiles_sql(
     let request = Request::new(sql, params.start_time, params.end_time)
         .size(size)
         .timeout(params.timeout)
-        .search_type(SearchEventType::UI)
-        .use_cache();
+        .search_type(SearchEventType::UI);
 
     match search_service::search(
         SearchInput::new(
@@ -519,6 +518,7 @@ pub(crate) async fn run_profiles_sql(
             StreamType::Profiles,
             request,
         )
+        .with_cache(CacheMode::Use)
         .with_user_id(Some(params.user_id))
         .with_range_limit(RangeLimit::Skip),
     )

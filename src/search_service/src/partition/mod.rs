@@ -31,7 +31,9 @@ use self::{
     stream_files::collect_stream_files,
 };
 use crate::{
-    cache::rows::RowsCacheKey, datafusion::physical_plan::streaming_aggs_exec, input::SearchInput,
+    cache::rows::RowsCacheKey,
+    datafusion::physical_plan::streaming_aggs_exec,
+    input::{CacheMode, SearchInput},
 };
 
 /// How a search's window is cut.
@@ -90,7 +92,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
             total_secs,
             files.max_query_range,
         );
-        let planned = req.use_cache.then_some(input);
+        let planned = (input.cache != CacheMode::Skip).then_some(input);
         let (parts, rows_cache) =
             time_ordered_partitions(trace_id, &ctx, planned, &raw_streams, step).await;
         return Ok(PartitionPlan::ByTime { parts, rows_cache });
@@ -106,7 +108,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
     }
 
     let Some((streaming_id, strategy)) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams).await?
+        prepare_streaming_aggregate(trace_id, input, &ctx, fields, &raw_streams).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"

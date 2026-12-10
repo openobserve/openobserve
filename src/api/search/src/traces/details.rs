@@ -289,6 +289,7 @@ pub async fn get_trace_details(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use search_service::input::CacheMode;
     use serde_json::json;
 
     use super::*;
@@ -463,7 +464,8 @@ mod tests {
     fn test_details_request_bypasses_the_result_cache() {
         // A cache merge re-sorts through f64 and truncates, which can drop an earlier span.
         let request = details_request("SELECT 1".to_string(), 10, (1, 2), 30);
-        assert!(!request.use_cache);
+        let input = SearchInput::new("t", "o", StreamType::Traces, request.clone());
+        assert_eq!(input.cache(), CacheMode::Skip);
         assert_eq!(request.query.size, 11);
         assert_eq!(request.query.from, 0);
         assert_eq!((request.query.start_time, request.query.end_time), (1, 3));

@@ -15,7 +15,7 @@
 
 use config::{
     meta::{
-        search::{self, Response},
+        search::{self, Response, default_use_cache},
         stream::StreamType,
     },
     utils::json,
@@ -39,6 +39,7 @@ use tokio::sync::mpsc;
 use crate::{
     grpc_search::{GrpcOutput, grpc_search},
     grpc_server::generate_result_path,
+    input::{CacheMode, SearchInput},
 };
 
 /// Why a running job stopped before its search finished.
@@ -126,7 +127,9 @@ async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let stream_type = StreamType::from(job.stream_type.as_str());
     let input = SearchInput::internal(&job.trace_id, &job.org_id, stream_type, req)
         .with_user_id(Some(&job.user_id))
-        .with_raw_streams(raw_streams);
+        .with_raw_streams(raw_streams)
+        // a job's flags are not kept in its payload, so it runs with the default
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
     Ok(grpc_search(input).await?)
 }
 
@@ -182,8 +185,6 @@ async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams
 /// Parses the job request with named zones pinned at the job end, so partitions share one offset.
 fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
-    // jobs queued before submit dropped `clear_cache` may still carry it
-    req.clear_cache = false;
     crate::sql::Sql::normalize_query(&mut req.query)?;
     Ok(req)
 }
