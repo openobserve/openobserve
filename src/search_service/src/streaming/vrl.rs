@@ -35,6 +35,11 @@ pub(super) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
     })
 }
 
+/// Whether the VRL is marked `#ResultArray#SkipVRL#`, so it runs on the whole result, not per row.
+pub fn is_result_array_skip_vrl(vrl_fn: &str) -> bool {
+    RESULT_ARRAY_SKIP_VRL.is_match(vrl_fn)
+}
+
 /// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
 /// reported in the chunk's function errors.
 pub fn apply_result_array_vrl(
@@ -96,7 +101,7 @@ pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::{apply_result_array_vrl, flatten_vrl_result};
+    use super::{apply_result_array_vrl, flatten_vrl_result, is_result_array_skip_vrl};
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
         let mut res = Response {
@@ -181,5 +186,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![json::json!({"nested_value": 42})]
         );
+    }
+
+    #[test]
+    fn test_is_result_array_skip_vrl() {
+        let query_fn = r#"#ResultArray#SkipVRL#
+        arr1_final = []
+        for_each(array!(.)) -> |index, value| {
+            value.arr = {"a": 4}
+            arr1_final = push(arr1_final,value)
+        }
+        . = arr1_final"#;
+        assert!(is_result_array_skip_vrl(query_fn));
+    }
+
+    #[test]
+    fn test_is_result_array_skip_vrl_no_marker() {
+        let query_fn = "just a normal query";
+        assert!(!is_result_array_skip_vrl(query_fn));
     }
 }

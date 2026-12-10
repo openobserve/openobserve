@@ -30,9 +30,8 @@ use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    cache::is_result_array_skip_vrl,
-    streaming::{EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, stream_search},
+use search_service::streaming::{
+    EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, is_result_array_skip_vrl, stream_search,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
