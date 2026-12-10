@@ -139,6 +139,14 @@ async fn run() -> Result<(), anyhow::Error> {
 
     log::info!("Starting OpenObserve {}", config::VERSION);
     log::info!(
+        "TLS key exchange: {}",
+        if cfg.common.tls_post_quantum_enabled {
+            "post-quantum hybrid"
+        } else {
+            "classical only"
+        }
+    );
+    log::info!(
         "System info: CPU cores {}, MEM total {}, Disk total {}, free {}",
         cfg.limit.real_cpu_num,
         bytes_to_human_readable(cfg.limit.mem_total as f64),
@@ -153,13 +161,6 @@ async fn run() -> Result<(), anyhow::Error> {
     log::info!("{}", budget.report());
     for warning in budget.warnings() {
         log::warn!("{warning}");
-    }
-
-    // install ring as the default crypto provider if TLS is enabled
-    if cfg.http.tls_enabled || cfg.grpc.tls_enabled {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .expect("Failed to install rustls crypto provider");
     }
 
     // init backend jobs

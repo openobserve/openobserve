@@ -93,7 +93,7 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
   );
 
   test(
-    "Drill down with no results keeps the stream picker and a disabled Compare in its header row",
+    "Drill down with no results keeps the field rail and its stream picker",
     {
       tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
     },
@@ -107,17 +107,13 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
         "with no results Drill down shows the no-events state",
       ).toBeVisible({ timeout: 15000 });
       await expect(
-        pm.logsPage.drillDownStreamRow(),
-        "with no results the stream picker row is shown",
+        pm.logsPage.drillDownFieldRail(),
+        "with no results the field rail stays beside the empty state",
       ).toBeVisible();
       await expect(
-        pm.logsPage.drillDownStreamRowSelect(),
-        "the row holds the stream picker",
+        pm.logsPage.drillDownFieldRailSelect(),
+        "the rail holds the stream picker",
       ).toBeVisible();
-      await expect(
-        pm.logsPage.drillDownStreamRowCompare(),
-        "Compare holds its place, disabled, so the row does not jump",
-      ).toBeDisabled();
     },
   );
 

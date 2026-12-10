@@ -318,7 +318,7 @@ describe("markdown.ts strict profile", () => {
 
   it("escapes inline code and renders it in the code chip classes", () => {
     const html = htmlOf(render("Run `<b onclick=x>` now").parts);
-    expect(html).toContain("bg-code-bg");
+    expect(html).toContain("bg-surface-subtle-hover");
     const wrapper = mountHtml(html);
     expect(wrapper.element.querySelectorAll("b")).toHaveLength(0);
     expect(wrapper.find("code").text()).toBe("<b onclick=x>");
@@ -2103,7 +2103,9 @@ describe("assistant answer styling (K1, K2)", () => {
       expect.arrayContaining(["text-sm", "font-semibold", "text-text-heading"]),
     );
     expect(wrapper.get("strong").classes()).toEqual(["font-semibold", "text-text-heading"]);
-    expect(wrapper.get("code").classes()).toEqual(expect.arrayContaining(["bg-code-bg"]));
+    expect(wrapper.get("code").classes()).toEqual(
+      expect.arrayContaining(["bg-surface-subtle-hover"]),
+    );
     expect(wrapper.get("code").classes()).not.toContain("border");
   });
 

@@ -310,6 +310,7 @@ async fn run(
         ),
         Err(e) => (0, 0, Some(e.to_string())),
     };
+    let draw = stages.as_ref().ok().and_then(|report| report.draw.as_ref());
     let summary = RunSummary {
         _timestamp: now_micros(),
         run_id: context.run_id,
@@ -319,6 +320,9 @@ async fn run(
         streams_failed,
         duration_ms: (now_micros() - started_at) / 1_000,
         error,
+        draw_sampled: draw.map(|d| d.draw_sampled),
+        draw_failed: draw.map(|d| d.draw_failed),
+        draw_left: draw.map(|d| d.draw_left),
     };
     write_run_summary(&GrpcTransport, &token, &summary).await?;
     seed_retention(&trigger.org).await;

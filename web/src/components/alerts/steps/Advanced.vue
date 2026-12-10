@@ -235,6 +235,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
 
+          <!-- Composite alerts store no runbook, so the field would save nothing there. -->
+          <div v-if="!isComposite">
+            <div
+              class="subsection-label text-text-secondary mb-2 flex items-center text-xs font-semibold"
+            >
+              <span>{{ t("alerts.runbookUrl") }}</span>
+              <OIcon name="info" size="sm" class="ms-1 cursor-pointer" />
+              <OTooltip :content="t('alerts.runbookUrlTooltip')" side="right" />
+            </div>
+            <OFormInput
+              name="runbook_url"
+              type="url"
+              :aria-label="t('alerts.runbookUrl')"
+              :placeholder="raw('https://')"
+              class="max-w-field-width-lg"
+              data-test="alert-runbook-url-input"
+              :validators="runbookValidators"
+              :listeners="runbookListeners"
+            />
+          </div>
+
           <!-- Row Template -->
           <div>
             <div class="mb-2 flex items-center justify-between">
@@ -321,6 +342,7 @@ import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
+import { runbookUrlError } from "@/components/alerts/AddAlert.schema";
 import AlertSettingsHelpDrawer from "@/components/alerts/AlertSettingsHelpDrawer.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import { oncallTeamsQuery } from "@/services/oncall.queries";
@@ -331,6 +353,11 @@ export interface Variable {
   id: string;
   key: string;
   value: string;
+}
+
+interface RunbookFieldApi {
+  state: { meta: { isBlurred: boolean } };
+  validate: (_cause: "change") => unknown;
 }
 
 export default defineComponent({
@@ -433,9 +460,21 @@ export default defineComponent({
     const descriptionValue = form.useStore((s: any) => (s.values?.description ?? "") as string);
     const rowTemplateValue = form.useStore((s: any) => (s.values?.row_template ?? "") as string);
     const isForecastMode = form.useStore((s: any) => !!s.values?._ui?.forecast);
+    const isComposite = form.useStore(
+      (s: { values?: { is_real_time?: string } }) => s.values?.is_real_time === "composite",
+    );
     const rowTemplateTypeValue = form.useStore(
       (s: any) => (s.values?.row_template_type ?? "String") as string,
     );
+
+    // Checked once the field is left, then on every edit, with the same messages Save gives.
+    const runbookValidators = {
+      onChange: ({ value, fieldApi }: { value: unknown; fieldApi: RunbookFieldApi }) =>
+        fieldApi.state.meta.isBlurred ? (runbookUrlError(value, t) ?? undefined) : undefined,
+    };
+    const runbookListeners = {
+      onBlur: ({ fieldApi }: { fieldApi: RunbookFieldApi }) => fieldApi.validate("change"),
+    };
 
     const formattedTemplates = computed(() => props.templates.map((tpl: any) => tpl.name));
 
@@ -557,6 +596,7 @@ export default defineComponent({
       descriptionValue,
       rowTemplateValue,
       isForecastMode,
+      isComposite,
       rowTemplateTypeValue,
       formattedTemplates,
       rowTemplatePlaceholder,
@@ -568,6 +608,8 @@ export default defineComponent({
       previewFacts,
       previewExtra,
       onApplyTemplate,
+      runbookValidators,
+      runbookListeners,
     };
   },
 });

@@ -13,12 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
+import { isBrowserRumStarted } from "@/utils/rum/initBrowserRum";
+import { callRum } from "@/utils/rum/rumSdk";
 
 export default {
   track(event: string, properties?: object) {
     // RUM already records every click wherever it runs, so a named action adds no new data; telemetry_enabled only gates third-party analytics.
-    if (!openobserveRum.getInitConfiguration()) return;
-    openobserveRum.addAction(event, properties);
+    if (!isBrowserRumStarted()) return;
+    // The SDK declines to init when something else injects RUM, so ask it again once it has loaded.
+    callRum((rum) => {
+      if (rum.getInitConfiguration()) rum.addAction(event, properties);
+    });
   },
 };
