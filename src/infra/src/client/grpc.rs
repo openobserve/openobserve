@@ -237,27 +237,6 @@ pub async fn make_grpc_search_client<T>(
     >,
     Error,
 > {
-    let max_message_bytes = get_config().grpc.max_message_size * 1024 * 1024;
-    make_grpc_search_client_with_limit(trace_id, request, node, timeout, max_message_bytes).await
-}
-
-/// A search client whose codec limit is `max_message_bytes`, so a caller can send the same
-/// snapshot to the server as the largest reply it decodes.
-pub async fn make_grpc_search_client_with_limit<T>(
-    trace_id: &str,
-    request: &mut Request<T>,
-    node: &Arc<dyn NodeInfo>,
-    timeout: u64,
-    max_message_bytes: usize,
-) -> Result<
-    SearchClient<
-        InterceptedService<
-            GrpcChannel,
-            impl Fn(Request<()>) -> Result<Request<()>, Status> + use<T>,
-        >,
-    >,
-    Error,
-> {
     let cfg = get_config();
     let timeout = if timeout > 0 {
         timeout
@@ -292,8 +271,8 @@ pub async fn make_grpc_search_client_with_limit<T>(
     Ok(client
         .send_compressed(CompressionEncoding::Gzip)
         .accept_compressed(CompressionEncoding::Gzip)
-        .max_decoding_message_size(max_message_bytes)
-        .max_encoding_message_size(max_message_bytes))
+        .max_decoding_message_size(cfg.grpc.max_message_size * 1024 * 1024)
+        .max_encoding_message_size(cfg.grpc.max_message_size * 1024 * 1024))
 }
 
 pub async fn make_grpc_metrics_client<T>(

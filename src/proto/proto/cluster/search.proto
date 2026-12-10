@@ -50,10 +50,8 @@ message SearchRequest {
     optional string     user_id = 4;
     bytes               request = 5;
     repeated string raw_streams = 6;
-    // run the partitioned search and return the folded response inline
+    // run the partitioned search on the receiving querier
     bool        fold_partitions = 7;
-    // the largest reply body, in bytes, that the client decodes; 0 means unknown
-    uint64      max_reply_bytes = 8;
 }
 
 message SearchResponse {
@@ -61,8 +59,6 @@ message SearchResponse {
     bytes              response = 2;
     // set when the result was written to storage and `response` is empty
     optional string result_path = 3;
-    // set by a folded search whose reply does not fit in one gRPC message; `response` is empty
-    bool         reply_too_large = 4;
 }
 
 message DeleteResultRequest {

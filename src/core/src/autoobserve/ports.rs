@@ -49,10 +49,6 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect::search_by_partitions,
-};
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -605,8 +601,8 @@ async fn streamed_within(
     }
 }
 
-/// The partitioned search folded into one answer, led by a Background querier when it fits one
-/// reply; a clamped range or cut answer fails.
+/// The partitioned search folded into one answer, led by a Background querier; a clamped range or
+/// cut answer fails.
 async fn search_streamed(
     trace_id: &str,
     org: &str,
@@ -616,9 +612,8 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
-    let started = std::time::Instant::now();
     let req = engine_request(sql, range, (0, size), timeout);
-    let folded = search_service::grpc_search::fold_on_querier(
+    let resp = search_service::grpc_search::grpc_search_partitioned(
         trace_id,
         org,
         stream_type,
@@ -626,17 +621,6 @@ async fn search_streamed(
         timeout.as_secs().max(1),
     )
     .await?;
-    let resp = match folded {
-        Some(resp) => resp,
-        None => {
-            // the outer timeout still bounds the read, so the local search gets what is left
-            let left = timeout.saturating_sub(started.elapsed());
-            let req = engine_request(sql, range, (0, size), left);
-            let input = SearchInput::new(trace_id, org, stream_type, req)
-                .with_range_limit(RangeLimit::Skip);
-            search_by_partitions(input).await?
-        }
-    };
     if resp.is_partial {
         return Err(InfraError::Message(format!(
             "partial streamed search: {}",

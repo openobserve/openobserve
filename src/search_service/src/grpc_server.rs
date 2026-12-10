@@ -82,7 +82,6 @@ impl Search for Searcher {
                 res
             })
         } else if req.fold_partitions {
-            // the caller keeps its own row limit, as its local fold did
             search_by_partitions(input).await
         } else {
             collect::search(input).await
@@ -99,11 +98,11 @@ impl Search for Searcher {
                 trace_id: req.trace_id,
                 response: Vec::new(),
                 result_path: Some(result_path),
-                reply_too_large: false,
             }));
         }
         if req.fold_partitions {
-            return folded_reply(req.trace_id, ret, req.max_reply_bytes);
+            let ret = ret.map_err(|e| typed_error_status(&e))?;
+            return search_reply(req.trace_id, Ok(ret));
         }
         search_reply(req.trace_id, ret)
     }
@@ -507,41 +506,7 @@ fn search_reply<T: serde::Serialize>(
         trace_id,
         response,
         result_path: None,
-        reply_too_large: false,
     }))
-}
-
-/// A folded reply carries typed errors, and an empty body when it would not fit the smaller
-/// of the installed server codec limit and the client's decoding limit.
-fn folded_reply(
-    trace_id: String,
-    ret: Result<search::Response, infra::errors::Error>,
-    client_max_bytes: u64,
-) -> Result<Response<SearchResponse>, Status> {
-    let ret = ret.map_err(|e| folded_error_status(&e))?;
-    let body = json::to_vec(&ret)
-        .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
-    let limit = config::grpc_limits::folded_reply_limit(
-        config::grpc_limits::search_server_max_encoding_bytes(),
-        client_max_bytes,
-    );
-    Ok(Response::new(folded_response(trace_id, body, limit)))
-}
-
-pub(crate) fn folded_response(trace_id: String, body: Vec<u8>, limit: usize) -> SearchResponse {
-    let reply_too_large = body.len() > limit;
-    if reply_too_large {
-        log::warn!(
-            "[trace_id {trace_id}] folded search reply of {} bytes exceeds the {limit}-byte limit",
-            body.len()
-        );
-    }
-    SearchResponse {
-        trace_id,
-        response: if reply_too_large { Vec::new() } else { body },
-        result_path: None,
-        reply_too_large,
-    }
 }
 
 /// A 503 stays decodable by the caller; other errors keep the text callers already parse.
@@ -550,8 +515,8 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
-/// A folded search sends the bare error code JSON, so the client decodes the same code.
-pub(crate) fn folded_error_status(e: &infra::errors::Error) -> Status {
+/// A partitioned search sends the bare error code JSON, so the caller decodes the same code.
+fn typed_error_status(e: &infra::errors::Error) -> Status {
     match (e.to_unavailable_status(), e) {
         (Some(status), _) => status,
         (None, infra::errors::Error::ErrorCode(code)) => Status::internal(code.to_json()),
@@ -604,32 +569,6 @@ mod tests {
         assert_eq!(status.message(), format!("search failed: {timeout}"));
     }
 
-    #[test]
-    fn a_folded_error_carries_the_bare_code_json() {
-        let missing = ErrorCodes::SearchStreamNotFound("logs/x".into());
-        let status = folded_error_status(&Error::ErrorCode(missing.clone()));
-        assert_eq!(status.code(), tonic::Code::Internal);
-        assert_eq!(status.message(), missing.to_json());
-
-        let overload = folded_error_status(&Error::ResourceError("full".into()));
-        assert_eq!(overload.code(), tonic::Code::Unavailable);
-
-        let other = Error::Message("node slot wait timed out".into());
-        assert_eq!(
-            folded_error_status(&other).message(),
-            format!("search failed: {other}")
-        );
-    }
-
-    #[test]
-    fn a_folded_body_over_the_limit_is_sent_empty_with_the_flag() {
-        let fits = folded_response("t".into(), vec![b'x'; 10], 10);
-        assert_eq!((fits.response.len(), fits.reply_too_large), (10, false));
-        assert_eq!(fits.result_path, None);
-        let over = folded_response("t".into(), vec![b'x'; 11], 10);
-        assert!(over.response.is_empty() && over.reply_too_large);
-    }
-
     async fn search_missing_stream(fold_partitions: bool) -> Result<SearchResponse, Status> {
         let request = search::Request {
             query: search::Query {
@@ -649,6 +588,7 @@ mod tests {
             fold_partitions,
             ..Default::default()
         };
+
         Searcher::new()
             .search(Request::new(req))
             .await
@@ -656,18 +596,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_folded_search_sends_a_typed_error() {
-        let folded = search_missing_stream(true).await.unwrap_err();
+    async fn only_a_partitioned_search_sends_a_typed_error() {
+        let partitioned = search_missing_stream(true).await.unwrap_err();
         assert!(matches!(
-            ErrorCodes::from_json(folded.message()).unwrap(),
+            ErrorCodes::from_json(partitioned.message()).unwrap(),
             ErrorCodes::SearchStreamNotFound(stream) if stream == "no_such_stream_4025"
         ));
+
         let plain = search_missing_stream(false).await.unwrap_err();
         assert!(plain.message().starts_with("search failed: "), "{plain:?}");
-        assert!(matches!(
-            ErrorCodes::from_json(plain.message()).unwrap(),
-            ErrorCodes::ServerInternalError(_)
-        ));
+    }
+
+    #[test]
+    fn a_typed_error_keeps_503_and_the_plain_message() {
+        let overload = typed_error_status(&Error::ResourceError("full".into()));
+        assert_eq!(overload.code(), tonic::Code::Unavailable);
+
+        let other = Error::Message("node slot wait timed out".into());
+        assert_eq!(
+            typed_error_status(&other).message(),
+            format!("search failed: {other}")
+        );
     }
 
     #[cfg(not(feature = "enterprise"))]

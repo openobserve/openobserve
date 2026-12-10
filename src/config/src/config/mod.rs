@@ -3437,12 +3437,6 @@ pub struct Limit {
     )]
     pub scheduler_query_reco_interval: i64,
     #[env_config(
-        name = "ZO_ANOMALY_SEARCH_ON_QUERIER",
-        default = true,
-        help = "Anomaly detection and AutoObserve send each partitioned search to a Background querier leader. false runs the search on the scheduler node."
-    )]
-    pub anomaly_search_on_querier: bool,
-    #[env_config(
         name = "ZO_ANOMALY_SEARCH_DEADLINE_SECS",
         default = 3300,
         help = "gRPC deadline in seconds for one anomaly training or detection search on a querier. Each partition still uses the request timeout."

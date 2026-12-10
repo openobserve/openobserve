@@ -42,10 +42,6 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect::search_by_partitions,
-};
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3468,20 +3464,14 @@ async fn anomaly_search(
     req: config::meta::search::Request,
 ) -> std::result::Result<config::meta::search::Response, infra::errors::Error> {
     let deadline_secs = config::get_config().limit.anomaly_search_deadline_secs;
-    let folded = search_service::grpc_search::fold_on_querier(
+    search_service::grpc_search::grpc_search_partitioned(
         trace_id,
         org_id,
         stream_type,
         &req,
         deadline_secs,
     )
-    .await?;
-    if let Some(resp) = folded {
-        return Ok(resp);
-    }
-    let input =
-        SearchInput::new(trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
-    search_by_partitions(input).await
+    .await
 }
 
 /// Rows a complete series fits in: every bucket the window meets, never below the legacy size.
