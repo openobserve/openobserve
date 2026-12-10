@@ -141,6 +141,7 @@ export {
   hostOrgName,
   markSignedIn,
   runtimeHandle,
+  setLifecycleDialogsHost,
   useAssistantGate,
   useOtherAccountSignedIn,
   useSignedOutElsewhere,
