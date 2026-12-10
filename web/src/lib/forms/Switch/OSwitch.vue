@@ -108,9 +108,8 @@ const slots = useSlots();
 const autoId = useId();
 const buttonId = computed(() => props.id ?? autoId);
 const labelId = computed(() => `${buttonId.value}-label`);
-const hasLabel = computed(
-  () => Boolean(slots.label) || props.label !== undefined || Boolean(slots.tooltip),
-);
+// A tooltip alone renders only an aria-hidden icon, so it cannot name the switch.
+const hasLabel = computed(() => Boolean(slots.label) || props.label !== undefined);
 onMounted(() =>
   warnIfUnlabelled(
     "OSwitch",
