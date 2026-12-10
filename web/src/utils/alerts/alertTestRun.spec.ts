@@ -113,7 +113,7 @@ describe("testRunReport", () => {
       promqlFiredEarlier,
       {
         summary:
-          "Over the last 24 hours this would have fired in 1 of 3 checks and notified 1 time (09:50).",
+          "Over the last 24 hours this would have fired in 1 of 3 checks and sent 1 notification (09:50).",
         latestGroups: "At the latest check (10:00), no series was above the threshold.",
       },
     ],
@@ -133,7 +133,7 @@ describe("testRunReport", () => {
       pausedAfterNotify(true),
       {
         summary:
-          "Over the last 24 hours this would have fired in 1 of 2 checks and notified 1 time (09:50).",
+          "Over the last 24 hours this would have fired in 1 of 2 checks and sent 1 notification (09:50).",
         paused:
           "Notify at most every paused the other check: after a notification the alert waits 30 minutes before it checks again.",
         latestGroups: "At the latest check (10:00), no series was above the threshold.",
@@ -144,7 +144,7 @@ describe("testRunReport", () => {
       pausedAfterNotify(),
       {
         summary:
-          "Over the last 24 hours this would have fired in 2 of 3 checks and notified 1 time (09:50).",
+          "Over the last 24 hours this would have fired in 2 of 3 checks and sent 1 notification (09:50).",
         held: "The other firing came within 30 minutes of a notification, so Notify at most every held it back.",
         latestGroups: "At the latest check (10:00), no series was above the threshold.",
       },
@@ -226,6 +226,26 @@ describe("testRunReport", () => {
     expect(String(lines(empty).matchedNothing.text)).toBe(
       "Your filters matched nothing in 24 hours. Check the filter values.",
     );
+    // Without a filter the stream itself was quiet, as the 24-hour row says.
+    expect(String(lines(empty, { filtered: false }).matchedNothing.text)).toBe("No data in 24 h");
+  });
+
+  it("says a firing reaches no one when no destination is chosen", () => {
+    const many = {
+      ...grouped,
+      summary: {
+        ...grouped.summary,
+        notifications: 5,
+        notified_at: [1, 2, 3, 4, 5].map((h) => grouped.end - h * 3_600_000_000).reverse(),
+        groups_fired: [],
+      },
+    };
+    expect(String(lines(many, { noDestination: true }).summary.text)).toBe(
+      "Over the last 24 hours this would have fired 5 times (the latest at 09:00); no destination chosen.",
+    );
+    expect(String(lines(grouped, { noDestination: true }).summary.text)).toContain(
+      "would have fired in 2 checks, for 2 groups",
+    );
   });
 
   it.each([
@@ -267,7 +287,7 @@ describe("testRunReport", () => {
       },
     };
     expect(String(lines(many).summary.text)).toBe(
-      "Over the last 24 hours this would have fired in 3 of 6 checks and notified 5 times (the latest at 09:00).",
+      "Over the last 24 hours this would have fired in 3 of 6 checks and sent 5 notifications (the latest at 09:00).",
     );
   });
 
@@ -399,6 +419,18 @@ describe("testRunDay", () => {
     expect(day.hourTallies[0]).toMatchObject({ checks: 0, fired: 0 });
     expect(day.events).toBeUndefined();
     expect(day.untestedHours).toBe(0);
+  });
+
+  it("counts a PromQL day whose metrics have no series as empty, so no threshold advice follows", () => {
+    const quiet = noSeries.checks.map((c) => ({ ...c, reason: "below_threshold" }));
+    const noData = {
+      ...noSeries,
+      checks: quiet,
+      diagnostics: { metrics: [{ name: "m", series: 0 }] },
+    };
+    expect(testRunDay(noData as EvaluateAlertResponse).events).toBe(0);
+    const withData = { ...noData, diagnostics: { metrics: [{ name: "m", series: 2 }] } };
+    expect(testRunDay(withData as EvaluateAlertResponse).events).toBeUndefined();
   });
 
   it("counts a paused check as neither a firing nor a refire, and leaves a cut run's early hours untested", () => {

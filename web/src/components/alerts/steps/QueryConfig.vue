@@ -514,7 +514,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       message-data-test="alert-condition-message"
                       @operator="onTriggerOperatorChange"
                       @value="onTriggerThresholdChange($event)"
-                      @value-blur="restoreDefaultThreshold"
                       @add-warning="addCountWarning"
                       @remove-warning="removeCountWarning"
                     ></AlertThresholdLevels>
@@ -705,7 +704,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           fit-content
                           data-test="add-alert-group-limit-threshold"
                           @update:model-value="onTriggerThresholdChange($event)"
-                          @blur="restoreDefaultThreshold"
                         >
                           <template #error />
                         </OFormInput>
@@ -794,7 +792,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   message-data-test="alert-condition-message"
                   @operator="onTriggerOperatorChange"
                   @value="onTriggerThresholdChange($event)"
-                  @value-blur="restoreDefaultThreshold"
                   @add-warning="addCountWarning"
                   @remove-warning="removeCountWarning"
                 ></AlertThresholdLevels>
@@ -821,7 +818,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="add-alert-group-limit"
                   @operator="onTriggerOperatorChange"
                   @value="onTriggerThresholdChange($event)"
-                  @value-blur="restoreDefaultThreshold"
                   @add-warning="addCountWarning"
                   @remove-warning="removeCountWarning"
                 ></AlertThresholdLevels>
@@ -985,7 +981,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         fit-content
                         :data-test="countTestIds.threshold"
                         @update:model-value="onTriggerThresholdChange($event)"
-                        @blur="restoreDefaultThreshold"
                       >
                         <template #error />
                       </OFormInput>
@@ -2940,18 +2935,6 @@ export default defineComponent({
       emitTriggerUpdate();
     };
 
-    const restoreDefaultThreshold = () => {
-      if (
-        triggerThreshold.value === null ||
-        triggerThreshold.value === "" ||
-        triggerThreshold.value === undefined ||
-        Number.isNaN(Number(triggerThreshold.value))
-      ) {
-        triggerThreshold.value = 1;
-        emitTriggerUpdate();
-      }
-    };
-
     // Check every — evaluation frequency.
     //
     // TWO values, deliberately separate (pre-migration parity):
@@ -3961,7 +3944,6 @@ export default defineComponent({
       triggerThreshold,
       onTriggerOperatorChange,
       onTriggerThresholdChange,
-      restoreDefaultThreshold,
       hasLogGroupByFields,
       hasMetricGroupByFields,
       groupByLabels,

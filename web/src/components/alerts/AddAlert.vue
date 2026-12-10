@@ -2552,6 +2552,7 @@ export default defineComponent({
       openSetting: (id: string) => findSetting(id),
       conditionNote: ref(null),
       thresholdGuide: shallowRef(null),
+      conditionWaits: ref(null),
       previewStatus: activeEvaluationStatus,
     });
 

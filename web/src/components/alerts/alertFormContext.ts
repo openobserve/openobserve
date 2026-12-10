@@ -53,6 +53,8 @@ export interface AlertFormContext {
   conditionNote?: Ref<AlertLineNote | null>;
   /** Filled by step 2 once it mounts. */
   thresholdGuide?: ShallowRef<ThresholdGuide | null>;
+  /** What the starter sentence still waits for, set while it hides the threshold for a missing pick. */
+  conditionWaits?: Ref<I18nText | null>;
   /** The preview's verdict at the latest window: how many groups would fire now. */
   previewStatus?: ComputedRef<{
     wouldTrigger: boolean;

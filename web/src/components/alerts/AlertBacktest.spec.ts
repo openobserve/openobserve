@@ -148,6 +148,7 @@ describe("AlertBacktest", () => {
     expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain(
       "Would have alerted 2 times in the last 24 h",
     );
+    expect(wrapper.find('[data-test="add-alert-backtest-source"]').exists()).toBe(false);
     expect(signal.value).toEqual({
       checks: 288,
       alerts: 2,
@@ -178,6 +179,17 @@ describe("AlertBacktest", () => {
       i18n.global.t("alerts.sections.backtest.changeMustLast"),
     );
     wrapper.unmount();
+  });
+
+  it("offers Change Must last once: the panel leaves it to the Would Have Fired row", async () => {
+    const held = {
+      ...grouped,
+      summary: { ...grouped.summary, notifications: 0, pending: 2 },
+    } as any;
+    const panel = mountBacktest("", ref(null), { tested: held });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(panel.text()).not.toContain(i18n.global.t("alerts.sections.backtest.changeMustLast"));
+    panel.unmount();
   });
 
   it("says the filters matched nothing, alone, instead of an empty day and a threshold", async () => {
@@ -319,6 +331,8 @@ describe("AlertBacktest", () => {
     expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain(
       "Would have alerted 2 times in the last 24 h",
     );
+    // The row says its estimate was swapped for Test it's answer.
+    expect(wrapper.find('[data-test="add-alert-backtest-source"]').text()).toBe("From Test it");
     // Suggestions read the same day, so a flapping note can't outlive an answer that says otherwise.
     expect(signal.value).toMatchObject({ checks: 6, alerts: 2, refires: 1, singleCheckSpikes: 1 });
     expect(wrapper.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(1);

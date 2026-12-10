@@ -463,7 +463,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
 </template>
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, toRefs, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, toRefs, watch } from "vue";
 import { get } from "lodash-es";
 import { useStore } from "vuex";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -1104,7 +1104,8 @@ const submitAttempted = form?.useStore(
 const missingShown = computed(() => (submitAttempted?.value ? missingSlot.value : null));
 
 // ── The threshold: step 2's own form fields, typed at the end of the sentence ──
-const guide = inject(ALERT_FORM_CONTEXT_KEY, null)?.thresholdGuide;
+const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
+const guide = formContext?.thresholdGuide;
 const formValues = form?.useStore((s: { values: unknown }) => s.values);
 const read = (path: string) => get(formValues?.value, path);
 const DURATION_PATH = "_ui.durationValue";
@@ -1125,6 +1126,26 @@ const threshold = computed(() => {
   if (type === "promql") return paths;
   const aggregated = paths.value.startsWith("query_condition.aggregation");
   return aggregated === !!read("query_condition.aggregation") ? paths : null;
+});
+// The sentence says "Pick what is missing above first", so the preview's Test it waits with the same words.
+const thresholdWaits = computed(
+  () =>
+    props.sentence &&
+    !!props.active &&
+    !!thresholdKind.value &&
+    !threshold.value &&
+    needsChoice.value,
+);
+watch(
+  thresholdWaits,
+  (waits) => {
+    if (formContext?.conditionWaits)
+      formContext.conditionWaits.value = waits ? t("alerts.intent.rows.thresholdWaits") : null;
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (formContext?.conditionWaits) formContext.conditionWaits.value = null;
 });
 const thresholdValue = computed(() => (threshold.value ? read(threshold.value.value) : undefined));
 const thresholdMissing = computed(

@@ -380,12 +380,8 @@ const emptyDay = computed(
 const hint = computed<DayHint | null>(() => {
   const key = hintKey.value;
   if (!key || emptyDay.value) return null;
-  // Test it's own lines already say the day matched nothing or Must last held it; its action stays.
-  if (inPanel.value && SAID_BY_TEST_IT.includes(key)) {
-    return key === "alerts.sections.backtest.heldByMustLast"
-      ? { text: null, action: t("alerts.sections.backtest.changeMustLast"), setting: "holdFor" }
-      : null;
-  }
+  // Test it's own lines say it, and the form's Would Have Fired row already offers the Must last action.
+  if (inPanel.value && SAID_BY_TEST_IT.includes(key)) return null;
   if (key === "alerts.sections.backtest.neverNoBaseline")
     return { text: t(key, { offset: props.baselineEmpty ?? "" }), action: null };
   if (
@@ -633,6 +629,13 @@ const hourTip = (index: number) => {
       </span>
       <span v-else data-test="add-alert-backtest-result-text">
         {{ verdict }} {{ valueClause }}
+      </span>
+      <span
+        v-if="server"
+        class="text-text-secondary ms-1 text-xs"
+        data-test="add-alert-backtest-source"
+      >
+        {{ t("alerts.sections.backtest.fromTestIt") }}
       </span>
       <OButton
         v-if="waitInline"

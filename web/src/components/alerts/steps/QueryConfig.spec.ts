@@ -3064,6 +3064,21 @@ describe("QueryConfig.vue", () => {
       });
     });
 
+    it("keeps a cleared threshold empty on blur, so Test it can hold for it", async () => {
+      remount({ ...sectioned, columns });
+      await flushPromises();
+      const picker = () => host.findComponent({ name: "AlertGroupByPicker" });
+      picker().vm.$emit("update:modelValue", ["service", "status"]);
+      await flushPromises();
+      await host.find('[data-test="add-alert-group-question-one"]').trigger("click");
+      await flushPromises();
+      const input = host.find('[data-test="add-alert-group-limit-threshold"] input');
+      await input.setValue("");
+      await input.trigger("blur");
+      await flushPromises();
+      expect([null, ""]).toContain(hostForm().getFieldValue("trigger_condition.threshold"));
+    });
+
     it("One alert over the picked fields can send once N groups cross, saved and read back like main's having-groups", async () => {
       remount({ ...sectioned, columns });
       await flushPromises();

@@ -23,6 +23,7 @@ import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import type { IntentFill } from "@/utils/alerts/alertIntents";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
+import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
 
 const SERIES = ["a", "b", "c", "d"].map((host) => ({ __name__: "m", host }));
 
@@ -76,7 +77,7 @@ vi.mock("@/composables/alerts/useStreamDiscovery", async (importOriginal) => {
 });
 
 // Stands in for AddAlert: it writes what a chip fills into the form and folds step 1 away and back.
-const mountStep = (stream: "metrics" | "logs" = "metrics") => {
+const mountStep = (stream: "metrics" | "logs" = "metrics", formContext?: object) => {
   const values = reactive<Record<string, unknown>>({});
   const form = { useStore: <R>(pick: (s: any) => R) => computed(() => pick({ values })) };
   const shown = ref(true);
@@ -86,6 +87,7 @@ const mountStep = (stream: "metrics" | "logs" = "metrics") => {
   const Host = defineComponent({
     setup() {
       provide(FORM_CONTEXT_KEY, form as never);
+      if (formContext) provide(ALERT_FORM_CONTEXT_KEY, formContext as never);
       return () =>
         shown.value
           ? h(AlertIntentStart, {
@@ -174,6 +176,23 @@ describe("AlertIntentStart", () => {
     await flushPromises();
     await toggleStep();
     expect(select("label").props("modelValue")).toBe("host");
+  });
+
+  it("tells the form what the sentence waits for, so Test it can wait with the same words", async () => {
+    const conditionWaits = ref<unknown>(null);
+    const { wrapper, select } = mountStep("logs", { conditionWaits });
+    await flushPromises();
+    await wrapper.find('[data-test="add-alert-intent-countWhere"]').trigger("click");
+    await flushPromises();
+    expect(conditionWaits.value).toBeNull();
+    select("value").vm.$emit("update:modelValue", []);
+    await flushPromises();
+    expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').exists()).toBe(true);
+    expect(String(conditionWaits.value)).toBe("Pick what is missing above first");
+    select("value").vm.$emit("update:modelValue", ["Killing"]);
+    await flushPromises();
+    expect(conditionWaits.value).toBeNull();
+    wrapper.unmount();
   });
 
   it("leaves which events a per-event alert fires on to the user, and flags a typed value no event carried", async () => {

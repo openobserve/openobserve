@@ -21,7 +21,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="rangeTarget === undefined && 'border-border-default border'"
   >
     <Teleport v-if="rangeTarget !== null" :to="rangeTarget ?? 'body'" :disabled="!rangeTarget">
-      <div :class="rangeTarget ? 'contents' : 'flex shrink-0 justify-end px-2 pt-2'">
+      <!-- Test it answers for 24 h whatever the range, so the range hides but keeps its room. -->
+      <div
+        :class="[
+          rangeTarget ? 'contents' : 'flex shrink-0 justify-end px-2 pt-2',
+          testOpen && 'invisible',
+        ]"
+        :aria-hidden="testOpen || undefined"
+      >
         <OToggleGroup
           :model-value="shownRange"
           :aria-label="t('alerts.form.preview.range')"
@@ -143,8 +150,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="link"
           size="xs"
           class="shrink-0"
-          :disabled="!!testGap"
-          :focusable-unavailable="!!testGap"
+          :disabled="!!testGapText"
+          :focusable-unavailable="!!testGapText"
           :description-id="testGapId"
           :loading="testRun.state.value === 'running'"
           data-test="alert-preview-test-it"
@@ -207,6 +214,7 @@ import {
 } from "@/utils/alerts/alertTestRun";
 import { useAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import AlertTestRun from "./AlertTestRun.vue";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 import {
   chartUnit,
   gaugeValueUnit,
@@ -318,6 +326,8 @@ const sqlPerGroup = (): boolean =>
 const currentLimits = (): [unknown, unknown] => {
   // A real-time alert fires per event, so it has no count to draw a limit for.
   if (props.formData.is_real_time === "true") return [undefined, undefined];
+  // A rule still missing a piece has no threshold to check against yet.
+  if (formContext?.conditionWaits?.value) return [undefined, undefined];
   const qc = props.formData.query_condition;
   const tc = props.formData.trigger_condition;
   if (props.selectedTab === "promql") {
@@ -535,16 +545,24 @@ const testable = computed(
     props.formData.is_real_time !== "composite" &&
     !["anomaly_detection", "composite"].includes(props.formData.alert_type),
 );
+const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
 // Test it judges a rule, so an unfinished condition holds it with the step's own reason.
-const testGap = computed(() =>
-  props.formData.is_real_time === "true"
-    ? null
-    : conditionGap(props.formData as any, { aggregationEnabled: props.isAggregationEnabled }),
-);
-const testGapText = computed(() => (testGap.value ? t(CONDITION_GAP_KEYS[testGap.value]) : null));
+const testGapText = computed((): I18nText | null => {
+  if (props.formData.is_real_time === "true") return null;
+  const gap = conditionGap(props.formData as any, {
+    aggregationEnabled: props.isAggregationEnabled,
+  });
+  // An empty threshold box has nothing to fix, only something to fill in.
+  const blank =
+    gap === "fixLimit" && String(props.formData.trigger_condition?.threshold ?? "").trim() === "";
+  if (gap) return t(CONDITION_GAP_KEYS[blank ? "noThreshold" : gap]);
+  return formContext?.conditionWaits?.value ?? null;
+});
+// The line follows the condition as it becomes complete or incomplete.
+watch(() => formContext?.conditionWaits?.value, applyThresholds);
 const testGapId = `${useId()}-test-reason`;
 const testBody = computed(() => {
-  if (!testable.value || testGap.value) return null;
+  if (!testable.value || testGapText.value) return null;
   try {
     return evaluateAlertBody(props.formData as any, {
       store,

@@ -16,7 +16,7 @@
 import { getIntlLocale } from "@/locales";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import { durationWords, formatNumber, joinList, thresholdSide, valueWithUnit } from "./alertCopy";
-import { realtimeNotifications, type EventWindow } from "./alertBacktest";
+import { emptyDayHintKey, realtimeNotifications, type EventWindow } from "./alertBacktest";
 import { alertConditionsPayload } from "./alertConditionsLoad";
 import { getAlertPayload, type PayloadContext, type PayloadFormData } from "./alertPayload";
 import type { EvaluateAlertBody, EvaluateAlertResponse } from "./alertEvaluate.types";
@@ -232,6 +232,10 @@ export interface TestRunReportOptions {
   /** Check every, in minutes; absent for a cron schedule. */
   checkEveryMinutes?: number;
   previewPeak?: PreviewPeak | null;
+  /** The query filters events, so an empty day means the filters, not the stream, found nothing; default true. */
+  filtered?: boolean;
+  /** No one would be told, so a firing is not a notification. */
+  noDestination?: boolean;
 }
 
 // A few times are listed; past that only the latest says when, since the first ones are a day old.
@@ -284,11 +288,19 @@ function realtimeSummary(r: EvaluateAlertResponse, o: TestRunReportOptions): Tes
     text:
       wait > 0
         ? t(
-            "alerts.testRun.realtimeSentWait",
+            o.noDestination
+              ? "alerts.testRun.realtimeNoDestinationWait"
+              : "alerts.testRun.realtimeSentWait",
             { ...params, wait: durationWords(wait, t) },
             v.notifications,
           )
-        : t("alerts.testRun.realtimeSent", params, v.notifications),
+        : t(
+            o.noDestination
+              ? "alerts.testRun.realtimeNoDestination"
+              : "alerts.testRun.realtimeSent",
+            params,
+            v.notifications,
+          ),
     tone: "body",
   };
 }
@@ -316,27 +328,28 @@ function summaryLine(r: EvaluateAlertResponse, o: TestRunReportOptions): TestRun
     ...(span ? { span } : {}),
   };
   const groupTotal = Math.max(s.groups_fired_total, s.groups_fired.length);
-  if (!s.groups_fired.length)
-    return {
-      id: "summary",
-      text: t(
-        span ? "alerts.testRun.firedInChecksSpan" : "alerts.testRun.firedInChecks",
-        params,
-        s.notifications,
-      ),
-      tone: "body",
-    };
+  if (!s.groups_fired.length) {
+    const key: I18nKey = o.noDestination
+      ? span
+        ? "alerts.testRun.firedNoDestinationSpan"
+        : "alerts.testRun.firedNoDestination"
+      : span
+        ? "alerts.testRun.firedInChecksSpan"
+        : "alerts.testRun.firedInChecks";
+    return { id: "summary", text: t(key, params, s.notifications), tone: "body" };
+  }
   const groups = t("alerts.testRun.groupCount", { count: formatNumber(groupTotal) }, groupTotal);
   // One check can notify many groups, so the count is of checks that sent, not of notifications.
+  const key: I18nKey = o.noDestination
+    ? span
+      ? "alerts.testRun.firedGroupsNoDestinationSpan"
+      : "alerts.testRun.firedGroupsNoDestination"
+    : span
+      ? "alerts.testRun.firedInChecksGroupsSentSpan"
+      : "alerts.testRun.firedInChecksGroupsSent";
   return {
     id: "summary",
-    text: t(
-      span
-        ? "alerts.testRun.firedInChecksGroupsSentSpan"
-        : "alerts.testRun.firedInChecksGroupsSent",
-      { ...params, groups },
-      s.notifications,
-    ),
+    text: t(key, { ...params, groups }, s.notifications),
     tone: "body",
   };
 }
@@ -533,7 +546,11 @@ export function testRunReport(r: EvaluateAlertResponse, o: TestRunReportOptions)
   if (closest) lines.push(closest);
   const answered = r.checks.filter((c) => !c.error);
   if (r.query_type !== "promql" && answered.length && answered.every((c) => c.reason === "no_data"))
-    lines.push({ id: "matchedNothing", text: t("alerts.guard.matchedNothing"), tone: "secondary" });
+    lines.push({
+      id: "matchedNothing",
+      text: t(emptyDayHintKey(o.filtered !== false)),
+      tone: "secondary",
+    });
   const latestGroups = latestGroupsLine(r, o);
   if (latestGroups) lines.push(latestGroups);
   const paused = pausedLine(r, o);
@@ -602,7 +619,15 @@ export function testRunDay(r: EvaluateAlertResponse): TestRunDay {
           : Math.max(slot.peak, check.value);
   }
   const answered = r.checks.filter((c) => !c.error);
-  const empty = answered.length > 0 && answered.every((c) => c.reason === "no_data");
+  const metrics = r.diagnostics?.metrics ?? [];
+  // A PromQL check reads "below threshold" on an empty result, so its metrics say whether there was data.
+  const promqlEmpty =
+    r.query_type === "promql" &&
+    metrics.length > 0 &&
+    metrics.every((m) => m.series === 0) &&
+    answered.every((c) => !c.fired && c.matched === 0);
+  const empty =
+    answered.length > 0 && (promqlEmpty || answered.every((c) => c.reason === "no_data"));
   const events = r.is_real_time
     ? answered.reduce((sum, c) => sum + (c.value ?? 0), 0)
     : empty

@@ -77,6 +77,7 @@ import searchService from "@/services/search";
 import { compareFunction } from "@/utils/alerts/alertIntents";
 import alertsService from "@/services/alerts";
 import { queryClient } from "@/composables/query/queryClient";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 
 const baseFormData = () => ({
   stream_name: "test-stream",
@@ -3793,6 +3794,72 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
     w.unmount();
   });
 
+  it("holds Test it with Needs a threshold when the count threshold box is empty", async () => {
+    const formData = baseFormData() as any;
+    formData.trigger_condition.threshold = "";
+    const w = await mountComp({ query: "SELECT 1", formData });
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-test-it"]').attributes("aria-disabled")).toBe("true");
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').text()).toBe("Needs a threshold");
+    w.unmount();
+  });
+
+  it("holds Test it while the starter sentence waits for a missing pick", async () => {
+    const { ref } = await import("vue");
+    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: { [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits } },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+      },
+    });
+    await flushPromises();
+    const button = () => w.find('[data-test="alert-preview-test-it"]');
+    expect(button().attributes("aria-disabled")).toBe("true");
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').text()).toBe(
+      "Pick what is missing above first",
+    );
+    conditionWaits.value = null;
+    await flushPromises();
+    expect(button().attributes("aria-disabled")).toBeUndefined();
+    w.unmount();
+  });
+
+  it("draws no threshold line while the condition still waits for a pick", async () => {
+    const { ref } = await import("vue");
+    const conditionWaits = ref<string | null>("Pick what is missing above first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: { [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits } },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+      },
+    });
+    await flushPromises();
+    const vm = w.vm as any;
+    vm.applyThresholds();
+    expect(vm.dashboardPanelData.data.config.mark_line ?? []).toHaveLength(0);
+    conditionWaits.value = null;
+    vm.applyThresholds();
+    expect(vm.dashboardPanelData.data.config.mark_line.length).toBeGreaterThan(0);
+    w.unmount();
+  });
+
   it("covers Test it with its panel and hands focus back to it on close", async () => {
     vi.spyOn(alertsService, "evaluate").mockReturnValue(new Promise(() => {}));
     const w = mount(PreviewAlert, {
@@ -3808,12 +3875,26 @@ describe("PreviewAlert - value alerts without a value, span durations and Test i
       },
     });
     await flushPromises();
+    expect(
+      w.find('[data-test="alert-preview-range"]').element.parentElement?.classList,
+    ).not.toContain("invisible");
     await w.find('[data-test="alert-preview-test-it"]').trigger("click");
     expect(w.find('[data-test="alert-test-run"]').exists()).toBe(true);
     expect(w.find('[data-test="alert-preview-test-it"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(w.find('[data-test="alert-test-run-title"]').element);
+    // The answer covers 24 h whatever the range, so the range hides but keeps its room.
+    expect(w.find('[data-test="alert-preview-range"]').element.parentElement?.classList).toContain(
+      "invisible",
+    );
 
     await w.find('[data-test="alert-test-run-close"]').trigger("click");
     await flushPromises();
+    expect(document.activeElement).toBe(w.find('[data-test="alert-preview-test-it"]').element);
+
+    await w.find('[data-test="alert-preview-test-it"]').trigger("click");
+    await w.find('[data-test="alert-test-run"]').trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(w.find('[data-test="alert-test-run"]').exists()).toBe(false);
     expect(document.activeElement).toBe(w.find('[data-test="alert-preview-test-it"]').element);
     w.unmount();
     vi.restoreAllMocks();

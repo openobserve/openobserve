@@ -29,6 +29,7 @@ import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatNumber, joinList, joinListMore } from "@/utils/alerts/alertCopy";
 import { crossesOnlyWhenEverySampleDoes } from "@/utils/alerts/checkCadence";
+import { reachesSomeone } from "@/utils/alerts/deliveryTarget";
 import type { EvaluateAlertBody } from "@/utils/alerts/alertEvaluate.types";
 import {
   conditionsRoot,
@@ -73,10 +74,16 @@ const run = () => {
   if (props.body) void testRun.run(org(), props.body, t, props.folder);
 };
 
+const headingRef = ref<HTMLElement | null>(null);
 // Opening the panel is the click on Test it, so it always tests; a run still going is kept.
 onMounted(() => {
+  // The panel replaces Test it, so focus moves into it instead of falling to the page.
+  headingRef.value?.focus();
   if (testRun.state.value !== "running") run();
 });
+const closeOnEscape = () => {
+  if (!confirmOpen.value) emit("close");
+};
 
 const DAY_MS = 24 * 3_600_000;
 const split = useAlertStreamQuery();
@@ -152,6 +159,13 @@ const splitText = computed(() =>
 const splitTotal = computed(() =>
   splitText.value ? split.hits.value.reduce((sum, row) => sum + (Number(row.n) || 0), 0) : null,
 );
+// Matches the 24-hour row: without a WHERE, an empty day means the stream itself was quiet.
+const filtered = computed(() => {
+  const qc = props.body?.query_condition;
+  if (!qc) return true;
+  if (qc.type === "sql") return /\bWHERE\b/i.test(qc.sql ?? "");
+  return !!generateWhereClause(conditionsRoot(qc.conditions), {}).trim();
+});
 // A re-run of the same alert keeps its last answer, dimmed; another alert's answer is not shown.
 const report = computed(() => {
   const result = testRun.result.value;
@@ -171,6 +185,8 @@ const report = computed(() => {
         : { ...testRun.eventDay.value, events: splitTotal.value },
     checkEveryMinutes: tc?.frequency_type === "cron" ? 0 : Number(tc?.frequency) || 0,
     previewPeak: props.previewPeak,
+    filtered: filtered.value,
+    noDestination: !!props.body && !reachesSomeone(props.body, store.state.zoConfig),
   });
 });
 
@@ -265,8 +281,32 @@ const send = async () => {
     :aria-label="t('alerts.testRun.region')"
     :aria-busy="running"
     data-test="alert-test-run"
+    @keydown.esc="closeOnEscape"
   >
     <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pt-2 pb-3">
+      <div class="flex items-start gap-2">
+        <div class="flex min-w-0 flex-1 flex-col">
+          <h3
+            ref="headingRef"
+            tabindex="-1"
+            class="text-text-heading rounded-default focus:ring-focus-ring m-0 text-sm font-semibold focus:ring-2 focus:outline-none"
+            data-test="alert-test-run-title"
+          >
+            {{ t("alerts.testRun.title") }}
+          </h3>
+          <p class="text-text-secondary m-0 text-xs" data-test="alert-test-run-subtitle">
+            {{ t("alerts.testRun.subtitle") }}
+          </p>
+        </div>
+        <OButton
+          variant="ghost"
+          size="icon-xs"
+          icon-left="close"
+          :aria-label="t('common.close')"
+          data-test="alert-test-run-close"
+          @click="emit('close')"
+        />
+      </div>
       <div class="flex items-start gap-2">
         <div class="flex min-w-0 flex-1 flex-col gap-1" aria-live="polite">
           <p
@@ -317,14 +357,6 @@ const send = async () => {
             </p>
           </template>
         </div>
-        <OButton
-          variant="ghost"
-          size="icon-xs"
-          icon-left="close"
-          :aria-label="t('common.close')"
-          data-test="alert-test-run-close"
-          @click="emit('close')"
-        />
       </div>
       <AlertBacktest
         v-if="body && shownResult"
@@ -384,23 +416,27 @@ const send = async () => {
       data-test="alert-test-run-actions"
     >
       <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
-        <OButton
-          v-if="destinations.length"
-          variant="outline"
-          size="xs"
-          :loading="sending"
-          data-test="alert-test-run-send"
-          @click="confirmOpen = true"
-        >
-          {{ t("alerts.testRun.sendTest") }}
-        </OButton>
+        <template v-if="destinations.length">
+          <OButton
+            variant="outline"
+            size="xs"
+            :loading="sending"
+            data-test="alert-test-run-send"
+            @click="confirmOpen = true"
+          >
+            {{ t("alerts.testRun.sendReal") }}
+          </OButton>
+          <span class="text-text-secondary text-xs" data-test="alert-test-run-send-note">
+            {{ t("alerts.testRun.sendRealNote", { targets }) }}
+          </span>
+        </template>
         <span v-else class="text-text-secondary text-xs" data-test="alert-test-run-no-destination">
           {{ t("alerts.testRun.noDestination") }}
         </span>
       </div>
       <OButton
         class="shrink-0"
-        :variant="stale ? 'primary' : 'outline'"
+        variant="outline"
         size="xs"
         :loading="running"
         :disabled="!body"
@@ -414,7 +450,7 @@ const send = async () => {
       v-model="confirmOpen"
       :title="t('alert_templates.testSendConfirmTitle')"
       :message="t('alerts.testRun.sendConfirm', { targets })"
-      :ok-label="t('alerts.testRun.sendTest')"
+      :ok-label="t('alerts.testRun.sendReal')"
       data-test="alert-test-run-send-confirm"
       @update:ok="send"
     />

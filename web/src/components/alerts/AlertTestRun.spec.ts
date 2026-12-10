@@ -19,6 +19,7 @@ import { nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import grouped from "@/test/fixtures/alerts/evaluate-grouped-fired.json";
+import noSeries from "@/test/fixtures/alerts/evaluate-promql-no-series.json";
 import { ALERT_TEST_RUN_KEY, createAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import { testRunKey } from "@/utils/alerts/alertTestRun";
 import AlertTestRun from "./AlertTestRun.vue";
@@ -85,7 +86,9 @@ describe("AlertTestRun", () => {
     expect(evaluate).toHaveBeenCalledWith("default", { alert: BODY }, "f1", expect.anything(), {
       track: true,
     });
-    expect(text(wrapper, "summary")).toContain("sent notifications in 2 of them");
+    // No destination is chosen, so the day is told as firings, not notifications.
+    expect(text(wrapper, "summary")).toContain("would have fired in 2 checks, for 2 groups");
+    expect(text(wrapper, "summary")).toContain("no destination chosen");
     expect(text(wrapper, "groups")).toContain("checkout");
     expect(text(wrapper, "groups")).toContain("2 checks");
     // The day's strip lives in this panel, so Test it never adds a row to the form.
@@ -129,6 +132,70 @@ describe("AlertTestRun", () => {
     expect(text(wrapper, "summary")).toContain("900 matching events");
   });
 
+  it("states its promise, takes focus on open and closes on Escape", async () => {
+    evaluate.mockReturnValue(new Promise(() => {}));
+    const run = createAlertTestRun();
+    const wrapper = mount(AlertTestRun, {
+      attachTo: document.body,
+      props: { body: BODY, destinations: [] },
+      global: { plugins: [i18n, store], provide: { [ALERT_TEST_RUN_KEY]: run } },
+    });
+    expect(text(wrapper, "title")).toBe("Dry Run");
+    expect(text(wrapper, "subtitle")).toBe(
+      "How this alert would have behaved over the last 24 hours. Nothing is sent or saved.",
+    );
+    expect(document.activeElement).toBe(wrapper.find('[data-test="alert-test-run-title"]').element);
+    await wrapper.find('[data-test="alert-test-run"]').trigger("keydown", { key: "Escape" });
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("says the stream had no data when an unfiltered day found nothing", async () => {
+    const empty = {
+      ...grouped,
+      checks: grouped.checks.map((c) => ({
+        ...c,
+        state: "quiet",
+        fired: false,
+        reason: "no_data",
+        value: 0,
+      })),
+      summary: {
+        ...grouped.summary,
+        fired: 0,
+        notifications: 0,
+        notified_at: [],
+        groups_fired: [],
+      },
+    };
+    evaluate.mockResolvedValue({ data: empty });
+    const { wrapper } = mountRun();
+    await flushPromises();
+    expect(text(wrapper, "matchedNothing")).toBe("No data in 24 h");
+  });
+
+  it("says a PromQL query returned no data instead of advising a threshold change", async () => {
+    const body = {
+      ...BODY,
+      query_condition: { type: "promql", promql: "http_requests_total" },
+    };
+    const noData = {
+      ...noSeries,
+      checks: noSeries.checks.map((c) => ({ ...c, reason: "below_threshold" })),
+      diagnostics: { metrics: [{ name: "http_requests_total", series: 0 }] },
+    };
+    evaluate.mockResolvedValue({ data: noData });
+    const run = createAlertTestRun();
+    run.currentKey.value = testRunKey(body);
+    const wrapper = mount(AlertTestRun, {
+      props: { body, destinations: [] },
+      global: { plugins: [i18n, store], provide: { [ALERT_TEST_RUN_KEY]: run } },
+    });
+    await flushPromises();
+    expect(text(wrapper, "noSeries")).toContain("has no data");
+    expect(wrapper.text()).not.toContain("threshold");
+  });
+
   it("says in red what stopped the test", async () => {
     evaluate.mockRejectedValue(blocked);
     const { wrapper } = mountRun();
@@ -150,6 +217,10 @@ describe("AlertTestRun", () => {
     await flushPromises();
     expect(run.fresh.value).toBeNull();
     expect(wrapper.find('[data-test="alert-test-run-stale"]').exists()).toBe(true);
+    // Only the page's Save is primary, so Run again stays outline when the answer is old.
+    expect(wrapper.findComponent('[data-test="alert-test-run-rerun"]').props("variant")).toBe(
+      "outline",
+    );
   });
 
   it("keeps only the latest of two runs", async () => {
@@ -199,6 +270,8 @@ describe("AlertTestRun", () => {
     );
     const { wrapper } = mountRun({ destinations: ["slack", "pager", "mail"] });
     await flushPromises();
+    expect(wrapper.find('[data-test="alert-test-run-send"]').text()).toBe("Send Real Test Message");
+    expect(text(wrapper, "send-note")).toBe("Delivers a message to slack, pager, and mail now.");
 
     await wrapper.find('[data-test="alert-test-run-send"]').trigger("click");
     expect(testSend).not.toHaveBeenCalled();
