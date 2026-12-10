@@ -40314,6 +40314,7 @@
       "metricLevel": "Metric level only; which labels queries use is shown on Labels."
     },
     "sensitive": {
+      "about": "About these results",
       "caveat": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks; an empty list is not proof of absence. Nested fields are not scanned and no values are stored.",
       "coverage": "Covers {count} log stream sampled in the last 7 days | Covers {count} log streams sampled in the last 7 days",
       "sampleLine": "Sample: rows from the files sampled in the last 7 days",

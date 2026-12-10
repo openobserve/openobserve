@@ -35,7 +35,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @pagination-change="onPageChange"
     >
       <template #toolbar>
-        <OText variant="meta" class="flex-1">{{ coverage }}</OText>
+        <div class="flex min-w-0 flex-1 items-center gap-1">
+          <OText variant="meta">{{ coverage }}</OText>
+          <OPopover
+            v-model:open="aboutOpen"
+            side="bottom"
+            align="start"
+            :aria-label="t('telemetryAdvisor.sensitive.about')"
+          >
+            <template #trigger>
+              <OButton
+                variant="ghost"
+                size="xs"
+                icon-left="info-outline"
+                data-test="telemetry-advisor-sensitive-about"
+              >
+                <span class="max-md:sr-only">{{ t("telemetryAdvisor.sensitive.about") }}</span>
+              </OButton>
+            </template>
+            <p
+              class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+              data-test="telemetry-advisor-sensitive-caveat"
+            >
+              <OText variant="meta">{{ t("telemetryAdvisor.sensitive.caveat") }}</OText>
+            </p>
+          </OPopover>
+        </div>
       </template>
       <template #toolbar-trailing>
         <OButton
@@ -91,6 +116,7 @@ import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
@@ -112,6 +138,7 @@ const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
 const page = ref(1);
 const pageSize = ref(20);
+const aboutOpen = ref(false);
 
 const summaryQuery = useQuery(() =>
   Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),

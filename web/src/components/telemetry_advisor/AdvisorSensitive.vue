@@ -16,22 +16,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <OBanner
-      variant="warning"
-      dense
-      class="mx-4 mt-3 shrink-0"
-      data-test="telemetry-advisor-sensitive-caveat"
-    >
-      {{ t("telemetryAdvisor.sensitive.caveat") }}
-    </OBanner>
     <AdvisorSensitiveTable />
   </div>
 </template>
 
 <script setup lang="ts">
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
-import { useI18nTyped } from "@/types/i18n";
 import AdvisorSensitiveTable from "./AdvisorSensitiveTable.vue";
-
-const { t } = useI18nTyped();
 </script>
