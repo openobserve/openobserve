@@ -1059,7 +1059,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-model="showVrl"
                       :aria-label="t('alerts.queryConfig.showVrlEditor')"
                     >
-                      <OTooltip :content="t('alerts.queryConfig.showVrlEditor')" />
+                      <template #tooltip>
+                        <OTooltip :content="t('alerts.queryConfig.showVrlEditor')" />
+                      </template>
                     </OSwitch>
                     <OToggleGroup
                       v-if="localTab === 'promql'"
@@ -1179,7 +1181,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         v-model="showVrl"
                         :aria-label="t('alerts.queryConfig.hideVrlEditor')"
                       >
-                        <OTooltip :content="t('alerts.queryConfig.hideVrlEditor')" />
+                        <template #tooltip>
+                          <OTooltip :content="t('alerts.queryConfig.hideVrlEditor')" />
+                        </template>
                       </OSwitch>
                     </div>
                   </div>
