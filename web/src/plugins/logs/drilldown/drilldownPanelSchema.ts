@@ -71,10 +71,13 @@ interface SchemaOptions {
 export const widestLabelWidth = (labels: string[]): number =>
   labels.reduce((widest, label) => Math.max(widest, calculateWidthText(label)), 0);
 
+// A multi-line value would stack its label lines over the next category's, and the axis hides overlaps.
+const singleLine = (label: string): string => label.replace(/\s+/g, " ").trim();
+
 // The converter's own width follows the longest string, which cuts a wider one of equal length.
 const categoryLabelWidth = (options: SchemaOptions) =>
   options.type === "h-bar" && options.labels && options.labels.length > 0
-    ? { category_label_width: widestLabelWidth(options.labels) + 2 }
+    ? { category_label_width: widestLabelWidth(options.labels.map(singleLine)) + 2 }
     : {};
 
 const field = (alias: string, label: string) => ({ label, alias, column: alias, args: [] });
@@ -270,6 +273,7 @@ export const sidesPanelSchema = (options: SchemaOptions) => {
       legends_position: "bottom",
       show_gridlines: true,
       axis_label_mode: "hide",
+      ...(options.type === "h-bar" ? { axis_label_show_all: true } : {}),
       ...(options.barWidth ? { bar_width: options.barWidth } : {}),
       ...categoryLabelWidth(options),
       ...customChartOptions(options),
@@ -304,7 +308,7 @@ export const sidesInjectedData = (
 ): DrilldownInjectedData => ({
   data: [
     rows.map((row) => ({
-      [X_ALIAS]: row.label,
+      [X_ALIAS]: singleLine(row.label),
       [BASELINE_ALIAS]: round(row.baseline * scale),
       [SELECTION_ALIAS]: round(row.selection * scale),
     })),

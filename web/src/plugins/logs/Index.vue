@@ -714,7 +714,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @action="() => searchBarRef?.handleRunQueryFn?.()"
                   />
                   <LogsNoEventsState
-                    v-else-if="searchObj.meta.searchApplied === true"
+                    v-else-if="searchObj.meta.searchApplied === true && !drillDownCleared"
                     data-test="logs-drill-down-no-events-found-text"
                     :sql-mode="shownResultsQuery.sqlMode"
                     :query="shownResultsQuery.query"
@@ -1263,6 +1263,8 @@ export default defineComponent({
       searchObj.data.queryResults?.hits ?? [],
     );
     const drillDownRunKey = ref(0);
+    // Set when the query is cleared, so Drill down waits for the next run instead of showing the old search.
+    const drillDownCleared = ref(false);
     // Identifies a page histogram request, so Drill down only reuses one built from the search it analyses.
     const histogramQueryKey = (): string | null => {
       const query = searchObj.data.histogramQuery?.query;
@@ -1304,6 +1306,11 @@ export default defineComponent({
       clearSelectionOutside(drillDownRange.value);
       drillDownRunKey.value++;
     };
+    // A clear supersedes a search that finished off-tab but was never shown.
+    const clearDrillDownForClearedQuery = () => {
+      drillDownCleared.value = true;
+      drillDownOutOfDate = false;
+    };
     watch(
       () => searchObj.loading,
       (loading) => {
@@ -1312,6 +1319,7 @@ export default defineComponent({
           runningSearchQuery = searchObj.data.query;
           return;
         }
+        drillDownCleared.value = false;
         if (searchObj.meta.logsVisualizeToggle !== "drilldown") {
           drillDownOutOfDate = true;
           return;
@@ -2474,6 +2482,7 @@ export default defineComponent({
         : searchObj.data.queryResults.hits?.length > 0;
       return (
         !searchObj.meta.sqlMode &&
+        !drillDownCleared.value &&
         drillDownBaseFilter.value !== null &&
         !noStreamsInOrg &&
         !noStreamSelected &&
@@ -3042,6 +3051,8 @@ export default defineComponent({
       searchObj.data.datetime.startTime = fromUs;
       searchObj.data.datetime.endTime = toUs;
       searchObj.data.datetime.type = "absolute";
+      // setAbsoluteTime only moves the picker's fields; without this it still holds the old relative range as applied.
+      searchBarRef.value?.dateTimeRef?.setDateType("absolute");
       // The `runQuery` flag only drives the logs table search. Patterns are
       // extracted through handleRunQueryFn (the same path as the Run query
       // button), so a jump from the patterns empty state must route there —
@@ -5114,6 +5125,8 @@ export default defineComponent({
       drillDownStream,
       drillDownStreamSamples,
       drillDownRunKey,
+      drillDownCleared,
+      clearDrillDownForClearedQuery,
       drillDownFields,
       drillDownSummary,
       drillDownExplainDoor,
@@ -5423,6 +5436,7 @@ export default defineComponent({
           // Only clear when not in NLP mode (i.e., switching to Quick mode or other modes)
           this.searchObj.data.query = "";
           this.searchObj.data.editorValue = "";
+          this.clearDrillDownForClearedQuery();
         }
 
         if (
