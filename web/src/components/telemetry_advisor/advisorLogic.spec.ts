@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
@@ -29,6 +30,7 @@ import {
 } from "./advisorRoute";
 import { rotationDays } from "./advisorAnalyse";
 import { changedSettings } from "./AdvisorSettings.schema";
+import { useAdvisorSort } from "./useAdvisorSort";
 
 const DAY = 86_400_000_000;
 
@@ -214,5 +216,15 @@ describe("changedSettings", () => {
     expect(changedSettings(base, { ...base, window_days: "60" as unknown as number })).toEqual({
       window_days: 60,
     });
+  });
+});
+
+describe("useAdvisorSort", () => {
+  it("starts from the given sort and goes back to page 1 on a header click", () => {
+    const page = ref(3);
+    const { sortBy, sortOrder, onSortChange } = useAdvisorSort(page, "volume", "desc");
+    expect([sortBy.value, sortOrder.value]).toEqual(["volume", "desc"]);
+    onSortChange({ column: "name", order: "asc" });
+    expect([sortBy.value, sortOrder.value, page.value]).toEqual(["name", "asc", 1]);
   });
 });

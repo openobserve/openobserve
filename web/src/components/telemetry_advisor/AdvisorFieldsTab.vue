@@ -47,14 +47,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :page-size="pageSize"
         :page-size-options="PAGE_SIZES"
         :total-count="total"
-        sorting="none"
+        sorting="server"
+        :sort-by="sortBy"
+        :sort-order="sortOrder"
+        :sort-clearable="false"
+        :sort-field-map="{ avg: 'avg_value' }"
         :show-global-filter="false"
         :loading="fieldsQuery.isPending.value"
-        :loading-reset-key="`${flag}/${sort}`"
+        :loading-reset-key="`${flag}/${sortBy}/${sortOrder}`"
         :error="loadError"
         :persist-columns="true"
         :table-id="labels ? 'telemetry-advisor-labels' : 'telemetry-advisor-fields'"
         @pagination-change="onPageChange"
+        @sort-change="onSortChange"
       >
         <template #toolbar>
           <div class="flex flex-1 items-center gap-2 max-md:contents">
@@ -88,16 +93,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="telemetry-advisor-fields-search"
               />
             </div>
-            <div class="w-44 shrink-0 max-md:w-36">
-              <OSelect
-                :model-value="sort"
-                :options="sortOptions"
-                :searchable="false"
-                size="sm"
-                data-test="telemetry-advisor-fields-sort"
-                @update:model-value="onSort"
-              />
-            </div>
           </div>
         </template>
         <template #toolbar-trailing>
@@ -111,6 +106,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
           </OButton>
+          <AdvisorAboutButton
+            :label="t('telemetryAdvisor.fields.about')"
+            data-test="telemetry-advisor-fields-about"
+          >
+            <OText variant="meta" as="p">{{ periodLine }}</OText>
+          </AdvisorAboutButton>
         </template>
         <template #cell-name="{ row }">
           <span class="inline-flex min-w-0 items-center gap-1.5">
@@ -140,9 +141,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #error="{ message }">
           <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
         </template>
-        <template #footer-note>
-          <span>{{ periodLine }}</span>
-        </template>
       </OTable>
     </div>
   </div>
@@ -160,7 +158,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
-import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
@@ -170,12 +167,15 @@ import {
   serverMessage,
   type AdvisorStreamType,
   type FieldParams,
+  type FieldSort,
   type FieldView,
 } from "@/services/telemetry_advisor";
 import { advisorFieldsQuery } from "@/services/telemetry_advisor.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
+import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
 import { formatShare } from "./advisorFormat";
+import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
 
@@ -185,11 +185,11 @@ const { t } = useI18nTyped();
 const orgId = useOrgId();
 const labels = computed(() => props.streamType === "metrics");
 const flag = ref<NonNullable<FieldParams["flag"]>>("all");
-const sort = ref<NonNullable<FieldParams["sort"]>>("size");
 const search = ref("");
 const q = ref("");
 const page = ref(1);
 const pageSize = ref(20);
+const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FieldSort>(page, "size", "desc");
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(search, (value) => {
   clearTimeout(timer);
@@ -209,7 +209,8 @@ const fieldsQuery = useQuery(() =>
     advisorFieldsQuery(orgId.value, props.streamType, props.stream, {
       q: q.value || undefined,
       flag: flag.value,
-      sort: sort.value,
+      sort: sortBy.value,
+      order: sortOrder.value,
       page: page.value,
       page_size: pageSize.value,
     }),
@@ -222,12 +223,6 @@ const total = computed(() => fieldsView.value?.fields.total ?? 0);
 const loadError = computed(() =>
   fieldsQuery.isError.value ? (serverMessage(fieldsQuery.error.value) ?? "") : null,
 );
-
-const sortOptions = computed(() => [
-  { value: "size", label: t("telemetryAdvisor.fields.sortSize") },
-  { value: "queries", label: t("telemetryAdvisor.fields.sortQueries") },
-  { value: "name", label: t("telemetryAdvisor.fields.sortName") },
-]);
 
 const dash = "—";
 const bytes = (n: number | null) => (n == null ? dash : formatBytes(n));
@@ -242,6 +237,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
         ? t("telemetryAdvisor.columns.label")
         : t("telemetryAdvisor.columns.field"),
       size: 280,
+      sortable: true,
     },
   ];
   if (!labels.value) {
@@ -250,6 +246,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.type"),
       accessorKey: "data_type",
       size: 100,
+      sortable: true,
       hideable: true,
     });
   }
@@ -259,6 +256,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.storedSize"),
       accessorFn: (r) => bytes(r.compressed_bytes),
       size: 120,
+      sortable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.storedSizeHelp") },
     },
     {
@@ -273,6 +271,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.empty"),
       accessorFn: (r) => formatShare(r.empty_ratio),
       size: 90,
+      sortable: true,
       meta: num,
     },
   );
@@ -282,6 +281,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.distinct"),
       accessorFn: (r) => count(r.distinct_in_sample),
       size: 130,
+      sortable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.distinctHelp") },
     });
   } else {
@@ -291,6 +291,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
         header: t("telemetryAdvisor.columns.avgValue"),
         accessorFn: (r) => bytes(r.avg_value_bytes == null ? null : Math.round(r.avg_value_bytes)),
         size: 100,
+        sortable: true,
         hideable: true,
         meta: num,
       },
@@ -303,6 +304,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.filterRefs"),
       accessorFn: (r) => formatCount(r.filtered),
       size: 120,
+      sortable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.filterRefsHelp") },
     },
     {
@@ -310,6 +312,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.grouped"),
       accessorFn: (r) => formatCount(r.grouped),
       size: 110,
+      sortable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.groupedHelp") },
     },
   );
@@ -319,6 +322,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.selected"),
       accessorFn: (r) => formatCount(r.selected),
       size: 110,
+      sortable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.selectedHelp") },
     });
   }
@@ -338,10 +342,6 @@ const periodLine = computed(() => {
 
 const onFlag = (value: unknown) => {
   flag.value = (value as typeof flag.value) || "all";
-  page.value = 1;
-};
-const onSort = (value: unknown) => {
-  sort.value = (value as typeof sort.value) || "size";
   page.value = 1;
 };
 const clearFilters = () => {

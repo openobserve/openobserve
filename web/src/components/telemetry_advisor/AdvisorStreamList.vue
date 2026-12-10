@@ -27,12 +27,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :page-size="pageSize"
       :page-size-options="PAGE_SIZES"
       :total-count="total"
-      sorting="none"
+      sorting="server"
+      :sort-by="sortBy"
+      :sort-order="sortOrder"
+      :sort-clearable="false"
+      :sort-field-map="{ lastQueried: 'last_queried' }"
       :show-global-filter="false"
       :loading="streamsQuery.isPending.value"
       :loading-reset-key="`${unused}`"
       :error="loadError"
       @pagination-change="onPageChange"
+      @sort-change="onSortChange"
     >
       <template #toolbar>
         <div class="flex flex-1 items-center gap-2 max-md:contents">
@@ -115,9 +120,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #error="{ message }">
         <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
       </template>
-      <template #footer-note>
-        <span>{{ note }}</span>
-      </template>
     </OTable>
   </div>
 </template>
@@ -141,10 +143,12 @@ import { formatBytes, formatCount, formatOrgDay } from "@/utils/formatters";
 import {
   serverMessage,
   type AdvisorStreamType,
+  type StreamSort,
   type StreamView,
 } from "@/services/telemetry_advisor";
 import { advisorStreamsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import { streamLocation } from "./advisorRoute";
+import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
 
@@ -157,6 +161,7 @@ const search = ref("");
 const q = ref("");
 const page = ref(1);
 const pageSize = ref(20);
+const { sortBy, sortOrder, onSortChange } = useAdvisorSort<StreamSort>(page, "volume", "desc");
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(search, (value) => {
   clearTimeout(timer);
@@ -176,6 +181,8 @@ const streamsQuery = useQuery(() =>
       stream_type: props.streamType,
       q: q.value || undefined,
       unused: unused.value || undefined,
+      sort: sortBy.value,
+      order: sortOrder.value,
       page: page.value,
       page_size: pageSize.value,
     }),
@@ -197,6 +204,7 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
         ? t("telemetryAdvisor.columns.metric")
         : t("telemetryAdvisor.columns.stream"),
     size: 280,
+    sortable: true,
     meta: { isName: true },
   },
   {
@@ -204,6 +212,7 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
     header: t("telemetryAdvisor.columns.volumePerDay"),
     accessorFn: (row) => formatBytes(row.bytes_per_day),
     size: 140,
+    sortable: true,
     meta: { align: "right" },
   },
   {
@@ -214,14 +223,21 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
         : t("telemetryAdvisor.columns.rowsPerDay"),
     accessorFn: (row) => formatCount(row.rows_per_day),
     size: 130,
+    sortable: true,
     meta: { align: "right" },
   },
-  { id: "lastQueried", header: t("telemetryAdvisor.columns.lastQueried"), size: 140 },
+  {
+    id: "lastQueried",
+    header: t("telemetryAdvisor.columns.lastQueried"),
+    size: 140,
+    sortable: true,
+  },
   {
     id: "queries",
     header: t("telemetryAdvisor.columns.queries", { days: windowDays.value }),
     accessorFn: (row) => formatCount(row.query_count),
     size: 130,
+    sortable: true,
     meta: { align: "right" },
   },
   {
@@ -229,17 +245,17 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
     header: t("telemetryAdvisor.columns.savedObjects"),
     accessorFn: (row) => formatCount(row.object_refs),
     size: 120,
+    sortable: true,
     hideable: true,
     meta: { align: "right" },
   },
-  { id: "open", header: t("telemetryAdvisor.columns.recommendations"), size: 150 },
+  {
+    id: "open",
+    header: t("telemetryAdvisor.columns.recommendations"),
+    size: 150,
+    sortable: true,
+  },
 ]);
-
-const note = computed(() => {
-  if (props.streamType === "traces")
-    return t("telemetryAdvisor.streams.noteTraces", { days: windowDays.value });
-  return t("telemetryAdvisor.streams.note", { days: windowDays.value });
-});
 
 const onFilter = (value: unknown) => {
   unused.value = value === "unused";

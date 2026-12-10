@@ -15,7 +15,10 @@
 
 //! What the Advisor's pages read: the last run's rows, kept to the streams the caller can read.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 use config::meta::{
     stream::StreamType,
@@ -41,6 +44,14 @@ pub type StreamSet = HashSet<(StreamType, String)>;
 pub struct PageParams {
     pub page: Option<usize>,
     pub page_size: Option<usize>,
+}
+
+/// A list's direction; without one, names sort ascending and figures descending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    Asc,
+    Desc,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -120,6 +131,10 @@ pub struct FindingParams {
     pub stream_name: Option<String>,
     #[param(inline)]
     pub state: IgnoreState,
+    #[param(inline)]
+    pub sort: FindingSort,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -131,6 +146,15 @@ impl FindingParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingSort {
+    Kind,
+    Stream,
+    #[default]
+    Volume,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -150,6 +174,10 @@ pub struct StreamParams {
     /// Part of the stream name.
     pub q: Option<String>,
     pub unused: Option<bool>,
+    #[param(inline)]
+    pub sort: StreamSort,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -161,6 +189,19 @@ impl StreamParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamSort {
+    Name,
+    #[default]
+    Volume,
+    Rows,
+    LastQueried,
+    Queries,
+    Objects,
+    Open,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
@@ -245,6 +286,13 @@ pub enum FieldSort {
     Size,
     Name,
     Queries,
+    Type,
+    Empty,
+    AvgValue,
+    Distinct,
+    Filtered,
+    Grouped,
+    Selected,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -256,6 +304,8 @@ pub struct FieldParams {
     pub flag: FieldFlag,
     #[param(inline)]
     pub sort: Option<FieldSort>,
+    #[param(inline)]
+    pub order: Option<SortOrder>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -462,7 +512,7 @@ pub fn finding_views(
 }
 
 pub fn select_findings(views: Vec<FindingView>, params: &FindingParams) -> Vec<FindingView> {
-    views
+    let mut views: Vec<FindingView> = views
         .into_iter()
         .filter(|view| params.kind.is_none_or(|kind| view.finding.kind == kind))
         .filter(|view| params.stream_type.is_none_or(|t| view.stream_type == t))
@@ -477,7 +527,23 @@ pub fn select_findings(views: Vec<FindingView>, params: &FindingParams) -> Vec<F
             IgnoreState::Ignored => view.ignore.is_some(),
             IgnoreState::All => true,
         })
-        .collect()
+        .collect();
+    let named = matches!(params.sort, FindingSort::Kind | FindingSort::Stream);
+    views.sort_by(|a, b| {
+        let first = match params.sort {
+            FindingSort::Kind => a.finding.kind.as_str().cmp(b.finding.kind.as_str()),
+            FindingSort::Stream => {
+                (&a.stream_name, &a.finding.field).cmp(&(&b.stream_name, &b.finding.field))
+            }
+            FindingSort::Volume => a
+                .finding
+                .est_bytes_per_day
+                .total_cmp(&b.finding.est_bytes_per_day),
+        };
+        directed(first, params.order, named)
+            .then_with(|| a.finding.finding_key.cmp(&b.finding.finding_key))
+    });
+    views
 }
 
 /// Open judgments by kind, which is what an ignore takes out of the counts.
@@ -533,9 +599,17 @@ pub fn stream_views(
         })
         .collect();
     views.sort_by(|a, b| {
-        b.volume
-            .bytes_per_day
-            .total_cmp(&a.volume.bytes_per_day)
+        let (x, y) = (&a.volume, &b.volume);
+        let first = match params.sort {
+            StreamSort::Name => a.stream_name.cmp(&b.stream_name),
+            StreamSort::Volume => x.bytes_per_day.total_cmp(&y.bytes_per_day),
+            StreamSort::Rows => x.rows_per_day.total_cmp(&y.rows_per_day),
+            StreamSort::LastQueried => x.last_queried_at.cmp(&y.last_queried_at),
+            StreamSort::Queries => x.query_count.cmp(&y.query_count),
+            StreamSort::Objects => x.object_refs.cmp(&y.object_refs),
+            StreamSort::Open => a.open_findings.cmp(&b.open_findings),
+        };
+        directed(first, params.order, params.sort == StreamSort::Name)
             .then_with(|| a.stream_name.cmp(&b.stream_name))
     });
     views
@@ -635,16 +709,22 @@ pub fn field_views(
     } else {
         FieldSort::Queries
     });
+    let figure = |v: Option<f64>| v.unwrap_or(-1.0);
     views.sort_by(|a, b| {
         let first = match sort {
-            FieldSort::Size => b
-                .compressed_bytes
-                .unwrap_or(0)
-                .cmp(&a.compressed_bytes.unwrap_or(0)),
-            FieldSort::Queries => queries(b).cmp(&queries(a)),
-            FieldSort::Name => std::cmp::Ordering::Equal,
+            FieldSort::Size => a.compressed_bytes.cmp(&b.compressed_bytes),
+            FieldSort::Queries => queries(a).cmp(&queries(b)),
+            FieldSort::Name => a.name.cmp(&b.name),
+            FieldSort::Type => a.data_type.cmp(&b.data_type),
+            FieldSort::Empty => figure(a.empty_ratio).total_cmp(&figure(b.empty_ratio)),
+            FieldSort::AvgValue => figure(a.avg_value_bytes).total_cmp(&figure(b.avg_value_bytes)),
+            FieldSort::Distinct => a.distinct_in_sample.cmp(&b.distinct_in_sample),
+            FieldSort::Filtered => a.filtered.cmp(&b.filtered),
+            FieldSort::Grouped => a.grouped.cmp(&b.grouped),
+            FieldSort::Selected => a.selected.cmp(&b.selected),
         };
-        first.then_with(|| a.name.cmp(&b.name))
+        let named = matches!(sort, FieldSort::Name | FieldSort::Type);
+        directed(first, params.order, named).then_with(|| a.name.cmp(&b.name))
     });
     paged(views, &params.paging())
 }
@@ -706,6 +786,12 @@ fn ignore_key(ignore: &Ignore) -> String {
         ),
         Err(_) => String::new(),
     }
+}
+
+/// Applies the asked direction to an ascending comparison, or the column's natural one.
+fn directed(ascending: Ordering, order: Option<SortOrder>, named: bool) -> Ordering {
+    let asc = order.map_or(named, |o| o == SortOrder::Asc);
+    if asc { ascending } else { ascending.reverse() }
 }
 
 #[cfg(test)]
@@ -811,6 +897,17 @@ mod tests {
             state: IgnoreState::All,
             ..Default::default()
         };
+        let by_stream = FindingParams {
+            sort: FindingSort::Stream,
+            state: IgnoreState::All,
+            ..Default::default()
+        };
+        let order: Vec<(String, String)> = select_findings(views.clone(), &by_stream)
+            .into_iter()
+            .map(|v| (v.stream_name, v.finding.field))
+            .collect();
+        let expected = [("app", ""), ("app", "host"), ("big", "")];
+        assert_eq!(order, expected.map(|(s, f)| (s.to_string(), f.to_string())));
         let streams: HashSet<_> = select_findings(views, &one_stream)
             .into_iter()
             .map(|v| v.stream_name)
@@ -854,6 +951,22 @@ mod tests {
         assert_eq!(
             stream_views(&rows, &open, &None, &search)[0].stream_name,
             "web"
+        );
+        let smallest = StreamParams {
+            order: Some(SortOrder::Asc),
+            ..Default::default()
+        };
+        assert_eq!(
+            stream_views(&rows, &open, &None, &smallest)[0].stream_name,
+            "app"
+        );
+        let by_name = StreamParams {
+            sort: StreamSort::Name,
+            ..Default::default()
+        };
+        assert_eq!(
+            stream_views(&rows, &open, &None, &by_name)[0].stream_name,
+            "app"
         );
         let page = paged(
             views,
@@ -1063,6 +1176,24 @@ mod tests {
                 .name,
             "level"
         );
+        let names_desc = FieldParams {
+            sort: Some(FieldSort::Name),
+            order: Some(SortOrder::Desc),
+            ..Default::default()
+        };
+        let names: Vec<String> = field_views(
+            &fields,
+            &HashMap::new(),
+            &refs,
+            Some(&latest),
+            &flags,
+            &names_desc,
+        )
+        .items
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+        assert_eq!(names, vec!["new", "msg", "level"]);
         let few: Vec<String> = value_fields(&latest).into_iter().map(|f| f.field).collect();
         assert_eq!(few, vec!["level"]);
     }

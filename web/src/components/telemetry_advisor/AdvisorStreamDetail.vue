@@ -35,14 +35,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ stream }}
       </OText>
-      <OText v-if="volume" variant="meta">
-        {{
-          t("telemetryAdvisor.detail.volume", {
-            bytes: raw(formatBytes(volume.bytes_per_day)),
-            rows: raw(formatCount(volume.rows_per_day)),
-          })
-        }}
-      </OText>
       <OButton
         variant="outline"
         size="sm"
@@ -171,7 +163,7 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
+import { formatOrgTime } from "@/utils/formatters";
 import {
   serverMessage,
   type AdvisorStreamType,

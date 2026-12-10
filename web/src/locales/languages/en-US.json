@@ -40234,12 +40234,9 @@
       "searchMetric": "Search metric",
       "notQueried": "Not queried",
       "openCount": "{count} open | {count} open",
-      "empty": "No streams match",
-      "note": "Volume and queries are averages and counts over the last {days} days.",
-      "noteTraces": "Volume and queries over the last {days} days. Traces get a volume ranking only, no recommendations."
+      "empty": "No streams match"
     },
     "detail": {
-      "volume": "{bytes} and {rows} rows per day",
       "ignoredLine": "Ignored by {by}, {time}. {reason}",
       "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
     },
@@ -40255,9 +40252,7 @@
       "sensitive": "Sensitive",
       "search": "Search field name",
       "searchLabel": "Search label name",
-      "sortSize": "Largest first",
-      "sortQueries": "Most queried",
-      "sortName": "Name",
+      "about": "About these figures",
       "unusedTag": "unused",
       "sensitiveTag": "sensitive",
       "empty": "No field matches",

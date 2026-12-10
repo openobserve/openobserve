@@ -27,13 +27,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :page-size="pageSize"
       :page-size-options="PAGE_SIZES"
       :total-count="total"
-      sorting="none"
+      sorting="server"
+      :sort-by="sortBy"
+      :sort-order="sortOrder"
+      :sort-clearable="false"
+      :sort-field-map="{ target: 'stream' }"
       :show-global-filter="false"
       :loading="findingsQuery.isPending.value"
       :loading-reset-key="kind"
       :error="loadError"
       :row-actions="rowActions"
       @pagination-change="onPageChange"
+      @sort-change="onSortChange"
     >
       <template #toolbar>
         <div class="flex flex-1 items-center gap-2 max-md:contents">
@@ -120,12 +125,14 @@ import {
   FINDING_KINDS,
   serverMessage,
   type FindingKind,
+  type FindingSort,
   type FindingView,
 } from "@/services/telemetry_advisor";
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorTarget from "./AdvisorTarget.vue";
 import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
 
@@ -136,6 +143,7 @@ const { canPost } = useAdvisorRights();
 const kind = ref<FindingKind | "all">("all");
 const page = ref(1);
 const pageSize = ref(20);
+const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FindingSort>(page, "volume", "desc");
 
 const summaryQuery = useQuery(() =>
   Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),
@@ -144,6 +152,8 @@ const findingsQuery = useQuery(() =>
   Object.assign(
     advisorFindingsQuery(orgId.value, {
       kind: kind.value === "all" ? undefined : kind.value,
+      sort: sortBy.value,
+      order: sortOrder.value,
       page: page.value,
       page_size: pageSize.value,
     }),
@@ -171,13 +181,14 @@ const chips = computed(() => {
 });
 
 const columns = computed<OTableColumnDef<FindingView>[]>(() => [
-  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 150 },
-  { id: "target", header: t("telemetryAdvisor.columns.target"), size: 260 },
+  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 150, sortable: true },
+  { id: "target", header: t("telemetryAdvisor.columns.target"), size: 260, sortable: true },
   { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 420 },
   {
     id: "volume",
     header: t("telemetryAdvisor.columns.estVolume"),
     size: 150,
+    sortable: true,
     meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.estVolumeHelp") },
   },
   { id: "actions", header: raw(""), isAction: true },

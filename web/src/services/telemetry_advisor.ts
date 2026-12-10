@@ -230,11 +230,29 @@ export interface IgnoreBody {
   reason?: string;
 }
 
+export type SortOrder = "asc" | "desc";
+export type FindingSort = "kind" | "stream" | "volume";
+export type StreamSort =
+  "name" | "volume" | "rows" | "last_queried" | "queries" | "objects" | "open";
+export type FieldSort =
+  | "size"
+  | "name"
+  | "queries"
+  | "type"
+  | "empty"
+  | "avg_value"
+  | "distinct"
+  | "filtered"
+  | "grouped"
+  | "selected";
+
 export interface FindingParams {
   kind?: FindingKind;
   stream_type?: AdvisorStreamType;
   stream_name?: string;
   state?: "open" | "ignored" | "all";
+  sort?: FindingSort;
+  order?: SortOrder;
   page?: number;
   page_size?: number;
 }
@@ -243,6 +261,8 @@ export interface StreamParams {
   stream_type: AdvisorStreamType;
   q?: string;
   unused?: boolean;
+  sort?: StreamSort;
+  order?: SortOrder;
   page?: number;
   page_size?: number;
 }
@@ -250,7 +270,8 @@ export interface StreamParams {
 export interface FieldParams {
   q?: string;
   flag?: "all" | "unused" | "sensitive";
-  sort?: "size" | "name" | "queries";
+  sort?: FieldSort;
+  order?: SortOrder;
   page?: number;
   page_size?: number;
 }
