@@ -111,6 +111,11 @@ vi.mock("@openobserve/browser-rum", () => ({
   openobserveRum: { setViewName: vi.fn() },
 }));
 
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
+
 vi.mock("@/aws-exports", () => ({
   default: {
     isCloud: "false",

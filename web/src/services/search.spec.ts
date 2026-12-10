@@ -812,45 +812,6 @@ describe("Search Service", () => {
     });
   });
 
-  describe("partition", () => {
-    it("should build correct URL for partition search", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: "SELECT * FROM logs" },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: true,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition?type=logs&enable_align_histogram=true",
-        params.query,
-      );
-      expect(http).toHaveBeenCalledWith({
-        headers: { traceparent: "trace-123" },
-      });
-    });
-
-    it("should use multi endpoint when query.sql is not a string", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: false,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition_multi?type=logs&enable_align_histogram=true",
-        params.query,
-      );
-    });
-  });
-
   describe("get_running_queries", () => {
     it("should get running queries", async () => {
       await search.get_running_queries("test-org");

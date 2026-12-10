@@ -93,7 +93,7 @@ infra.workspace = true
 futures-util.workspace = true
 hyper-util = { version = "0.1", optional = true, features = ["http1", "http2", "server-auto", "service", "tokio"] }
 ppp = { version = "2", optional = true }
-tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["logging", "ring", "tls12"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["logging", "aws-lc-rs", "tls12"] }
 
 [dev-dependencies]
 base64.workspace = true

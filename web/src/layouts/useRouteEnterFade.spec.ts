@@ -17,8 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { defineComponent, effectScope, h, type VNode } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
-import { ENTER_FADE } from "@/lib/styles/motion";
-import { useRouteEnterFade } from "./useRouteEnterFade";
+import { ENTER_FADE, useRouteEnterFade } from "./useRouteEnterFade";
 
 const view = (name: string) => defineComponent({ name, render: () => h("div") });
 const Kept = view("AppTraces");

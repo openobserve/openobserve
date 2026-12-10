@@ -2202,12 +2202,12 @@ export class TracesPage {
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 
-  /** @returns {Promise<{ name: string }[]>} the field panels in render order, most different first */
+  /** @returns {Promise<{ name: string, kind: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
     // Panels draw just after the grid appears, so read them once the first one is there.
     await this.page.locator(this.comparisonFieldCards).first().waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
-      cards.map((c) => ({ name: c.getAttribute('data-field') || '' })),
+      cards.map((c) => ({ name: c.getAttribute('data-field') || '', kind: c.getAttribute('data-kind') || '' })),
     );
   }
 

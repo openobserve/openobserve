@@ -1,0 +1,118 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+use config::meta::{dashboards::usage_report::DashboardInfo, search::Request, stream::StreamType};
+
+/// One search: who runs it, its request, and how the engine runs it.
+pub struct SearchInput {
+    pub req: Request,
+    pub(crate) trace_id: String,
+    pub(crate) org_id: String,
+    /// None for a background search that runs as no user.
+    pub(crate) user_id: Option<String>,
+    pub(crate) stream_type: StreamType,
+    pub(crate) range_limit: RangeLimit,
+    /// The dashboard panel its usage rows name.
+    pub(crate) dashboard_info: Option<DashboardInfo>,
+    /// Streaming search only: the column to order by when the SQL has no ORDER BY.
+    pub(crate) fallback_order_by_col: Option<String>,
+    /// Set by the engine entry the search goes through.
+    pub(crate) mode: SearchMode,
+}
+
+impl SearchInput {
+    /// A search of `req` as no user, cut to its streams' max query range.
+    pub fn new(
+        trace_id: impl Into<String>,
+        org_id: impl Into<String>,
+        stream_type: StreamType,
+        req: Request,
+    ) -> Self {
+        Self {
+            req,
+            trace_id: trace_id.into(),
+            org_id: org_id.into(),
+            user_id: None,
+            stream_type,
+            range_limit: RangeLimit::Apply,
+            dashboard_info: None,
+            fallback_order_by_col: None,
+            mode: SearchMode::Partitions,
+        }
+    }
+
+    /// An empty id is no user, as it always was for callers holding a bare string.
+    pub fn with_user_id(mut self, user_id: Option<&str>) -> Self {
+        self.user_id = user_id.filter(|id| !id.is_empty()).map(str::to_string);
+        self
+    }
+
+    pub fn with_range_limit(mut self, range_limit: RangeLimit) -> Self {
+        self.range_limit = range_limit;
+        self
+    }
+
+    pub fn with_dashboard_info(mut self, dashboard_info: Option<DashboardInfo>) -> Self {
+        self.dashboard_info = dashboard_info;
+        self
+    }
+
+    pub fn with_fallback_order_by_col(mut self, col: Option<String>) -> Self {
+        self.fallback_order_by_col = col;
+        self
+    }
+}
+
+/// How the engine runs a search's window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SearchMode {
+    /// Partition by partition, each page sent as soon as it is searched.
+    Partitions,
+    /// The whole window as one search: no partitions, paging or re-sorting.
+    WholeWindow,
+    /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
+    /// limit, so the result can report that the limit cut rows off.
+    FoldedPartitions,
+}
+
+/// How a search applies the max query range of its streams.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RangeLimit {
+    /// Cuts the window to the newest max query range hours and reports the cut.
+    Apply,
+    /// Reads the whole window, as background jobs and callers that cut it themselves do.
+    Skip,
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::{search::Request, stream::StreamType};
+
+    use super::{RangeLimit, SearchInput};
+
+    #[test]
+    fn a_search_cuts_its_range_and_runs_as_no_user_unless_told() {
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        assert_eq!(input.range_limit, RangeLimit::Apply);
+        assert_eq!(input.user_id, None);
+
+        let input = input
+            .with_user_id(Some("u"))
+            .with_range_limit(RangeLimit::Skip);
+        assert_eq!(input.user_id.as_deref(), Some("u"));
+        assert_eq!(input.range_limit, RangeLimit::Skip);
+        assert_eq!(input.with_user_id(Some("")).user_id, None);
+    }
+}
