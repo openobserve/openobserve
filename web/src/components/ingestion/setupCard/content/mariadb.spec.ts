@@ -382,3 +382,14 @@ describe("the self-check names every FAIL's fix", () => {
     expect(mariadbCheckSql({ log: false, event: false })).not.toContain("@@log_error");
   });
 });
+
+// Verified on a replica (contrib 0.158.0): the metric is off by default, and instance health reads it for replica lag.
+describe("the metrics receiver enables replica lag", () => {
+  it.each(TABS)("%s: every configure variant turns mysql.replica.time_behind_source on", (tab) => {
+    for (const v of variants(step(tab, "configure")).filter((x) => x.code)) {
+      expect(v.code.raw).toMatch(
+        /\n( +)mysql\.replica\.time_behind_source:\n\1 {2}enabled: true\n/,
+      );
+    }
+  });
+});

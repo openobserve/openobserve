@@ -224,7 +224,7 @@ describe("log-file steps never leak into hostings without a readable log", () =>
     const docker = visible(card, "docker").find((s) => s.id === "params-docker")!.code!.raw;
     expect(docker).not.toContain("log_directory");
     expect(checkSql("docker")).not.toContain("log_directory");
-    expect(checkSql("docker")).not.toContain("log_file_mode");
+    expect(checkSql("docker")).toContain("log_file_mode lets the collector read the log");
   });
 
   it("gives a Windows collector a Windows log path and never the Linux field", () => {
@@ -942,15 +942,20 @@ describe("the fixes the Postgres regression run proved on the rig", () => {
     for (const prefix of PG_DBM_LOG_LINE_PREFIXES) expect(checkSql(tab)).toContain(`'${prefix}'`);
   });
 
-  it("runs the Docker tab's collector as root, the only uid that can read the 0700 log directory", () => {
+  // Verified on the rig: the image creates log/ 0700 and files 0600 for uid 999, and the contrib image runs as 10001.
+  it("opens the Docker tab's log to a collector that does not run as root", () => {
     const run = (tab: PgHostingId) =>
       (
         visible(card, tab)
           .find((s) => s.id === sid(tab, "run"))!
           .variants!.find((v) => v.id === "docker") as RichCardStepVariant
       ).code.raw;
-    expect(run("docker").split("\n")[0]).toContain("--restart unless-stopped --user 0 ");
-    for (const tab of TABS.filter((t) => t !== "docker")) expect(run(tab)).not.toContain("--user");
+    for (const tab of TABS) expect(run(tab)).not.toContain("--user");
+    const params = visible(card, "docker").find((s) => s.id === "params-docker")!.code!.raw;
+    expect(params).toContain("  -c log_file_mode=0644\n");
+    expect(params.trim().split("\n").pop()).toBe(
+      "until docker exec postgres sh -c 'chmod 755 /var/lib/postgresql/data/log && chmod 644 /var/lib/postgresql/data/log/*.log' 2>/dev/null; do sleep 1; done",
+    );
   });
 
   it.each(TABS)("%s: enables the receiver's off-by-default health metrics", (tab) => {

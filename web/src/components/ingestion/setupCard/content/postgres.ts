@@ -128,7 +128,6 @@ const PREPARE_NOTE = raw(
 
 const PG_LOG_PATH = "/var/log/postgresql/postgresql*.log";
 const COLLECTOR_NAME = "o2-postgres-collector";
-const DOCKER_RESTART_FLAG = "--restart unless-stopped";
 const K8S_NAMESPACE = "o2-collectors";
 
 interface PgHosting extends DbHosting<PgHostingId> {
@@ -319,7 +318,9 @@ docker run -d --name postgres --restart unless-stopped -p 5432:5432 \\
   -v pgdata:/var/lib/postgresql/data \\
   postgres:16 \\
 ${pgParamsDockerFlags()} \\
-${pgLogSettingsDockerFlags()}`),
+${pgLogSettingsDockerFlags()}
+# Postgres creates log/ owner-only and log_file_mode covers only new files; open both once for the non-root collector.
+until docker exec postgres sh -c 'chmod 755 /var/lib/postgresql/data/log && chmod 644 /var/lib/postgresql/data/log/*.log' 2>/dev/null; do sleep 1; done`),
         note: LOGGING_NOTE,
       },
     },
@@ -553,8 +554,8 @@ az postgres flexible-server restart -g {azureRg} -n {azureServer}`),
 
 const stepId = (h: PgHosting, base: string) => tabStepId(h.id, base);
 
-const runCommands = (h: PgHosting) => {
-  const cmds = collectorRunCommands({
+const runCommands = (h: PgHosting) =>
+  collectorRunCommands({
     collectorName: COLLECTOR_NAME,
     namespace: K8S_NAMESPACE,
     collectorNameInputId: COLLECTOR_NAME_INPUT_ID,
@@ -565,14 +566,6 @@ const runCommands = (h: PgHosting) => {
     network: h.id === "self-hosted" ? "host" : h.id === "docker" ? "gateway" : "none",
     logPathId: h.logPath?.id,
   });
-  // The image's Postgres keeps log/ at 0700 and its files at 0600 for its own uid; the contrib image runs as 10001.
-  return h.id === "docker"
-    ? {
-        ...cmds,
-        docker: cmds.docker.replace(DOCKER_RESTART_FLAG, `${DOCKER_RESTART_FLAG} --user 0`),
-      }
-    : cmds;
-};
 
 const SYSTEMD_SERVICE = systemdServiceScript({
   service: "otelcol-postgres",

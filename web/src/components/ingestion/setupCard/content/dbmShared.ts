@@ -1744,6 +1744,10 @@ const MYSQL_METRICS_RECEIVERS = `  mysql:
     password: \${env:MYSQL_PASSWORD}
     collection_interval: 10s
     initial_delay: 1s
+    # Off by default in the receiver; instance health reads it for replica lag.
+    metrics:
+      mysql.replica.time_behind_source:
+        enabled: true
   sqlquery/mysql_limits:
     driver: mysql
     datasource: "\${env:MYSQL_USER}:\${env:MYSQL_PASSWORD}@tcp({host}:{port})/{database}"
@@ -2266,6 +2270,7 @@ export const PG_DBM_LOG_SETTINGS: readonly { name: string; value: string }[] = [
   { name: "deadlock_timeout", value: "500ms" },
   { name: "log_lock_waits", value: "on" },
   { name: "log_min_duration_statement", value: "100ms" },
+  { name: "log_file_mode", value: "0644" },
 ];
 
 /** Every log_line_prefix the card sets: the parameters step's, and the auto_explain step's with `qid=%Q`. */
@@ -2355,11 +2360,6 @@ export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string 
           `${pgSetting("log_directory")} = '${opts.logDirectory}'`,
           `set log_directory = '${opts.logDirectory}' so the collector's log path is right`,
         ),
-        pgCheckRow(
-          "log_file_mode lets the collector read the log",
-          `right(${pgSetting("log_file_mode")}, 1) IN ('4', '5', '6', '7')`,
-          "set log_file_mode = 0644 and restart: the collector runs as another user",
-        ),
       ]
     : [];
   return `${PG_CHECK_HEADER}${pgCheckRows([
@@ -2378,6 +2378,11 @@ export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string 
       `${pgSetting("log_min_duration_statement")}::int >= 0`,
       "-1 logs no statement; set 100ms",
     ),
+    pgCheckRow(
+      "log_file_mode lets the collector read the log",
+      `right(${pgSetting("log_file_mode")}, 1) IN ('4', '5', '6', '7')`,
+      "set log_file_mode = 0644 and restart: the collector runs as another user",
+    ),
     ...logDirectoryRow,
   ])};
 -- Settings a plain SHOW reports: compare with the parameters step.
@@ -2387,9 +2392,9 @@ SHOW log_min_duration_statement; -- 100ms (what governs the Slowest-calls page)
 ${PG_DBM_LOGGING_VERIFY_SQL.slice(PG_DBM_LOGGING_VERIFY_SQL.indexOf("-- THE VOLUME CHECK"))}`;
 }
 
-/** The Docker tab's check: the container's own `log/` directory is right and the collector reads it as root, so no file rows. */
+/** The Docker tab's check: the container's own `log/` directory is right, so no log_directory row. */
 export const PG_DBM_CHECK_LOGGING_SQL = pgCheckLoggingSql();
-/** The self-hosted check adds the log_directory and log_file_mode rows, since the card's default log path depends on them. */
+/** The self-hosted check adds the log_directory row, since the card's default log path depends on it. */
 export const PG_DBM_CHECK_SELF_HOSTED_SQL = pgCheckLoggingSql({
   logDirectory: PG_DBM_LOG_DIRECTORY,
 });
