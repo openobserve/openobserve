@@ -40296,6 +40296,7 @@
       "addEffect": "Faster queries; not counted as savings"
     },
     "services": {
+      "about": "About trace volume",
       "note": "Trace volume is reduced in the service itself (exclude noisy routes, lower the sampling rate) or with tail sampling in a gateway collector. The Advisor makes no recommendation for traces.",
       "other": "Other services",
       "empty": "No spans in the last 24 hours",

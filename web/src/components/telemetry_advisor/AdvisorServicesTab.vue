@@ -17,7 +17,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex min-h-0 flex-1 flex-col gap-2 p-4" data-test="telemetry-advisor-services">
     <div class="flex items-center gap-2">
-      <OText variant="meta" as="p" class="flex-1">{{ t("telemetryAdvisor.period.spans") }}</OText>
+      <div class="flex min-w-0 flex-1 items-center gap-1">
+        <OText variant="meta" as="p">{{ t("telemetryAdvisor.period.spans") }}</OText>
+        <OPopover
+          v-model:open="aboutOpen"
+          side="bottom"
+          align="start"
+          :aria-label="t('telemetryAdvisor.services.about')"
+        >
+          <template #trigger>
+            <OButton
+              variant="ghost"
+              size="xs"
+              icon-left="info-outline"
+              data-test="telemetry-advisor-services-about"
+            >
+              <span class="max-md:sr-only">{{ t("telemetryAdvisor.services.about") }}</span>
+            </OButton>
+          </template>
+          <p
+            class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+            data-test="telemetry-advisor-services-note"
+          >
+            <OText variant="meta">{{ t("telemetryAdvisor.services.note") }}</OText>
+          </p>
+        </OPopover>
+      </div>
       <OButton
         variant="outline"
         size="icon-sm"
@@ -29,7 +54,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
       </OButton>
     </div>
-    <OBanner variant="default" dense>{{ t("telemetryAdvisor.services.note") }}</OBanner>
     <OBanner
       v-if="live.partial.value"
       variant="warning"
@@ -80,12 +104,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref } from "vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -102,6 +127,7 @@ import { formatShare, groupTotal } from "./advisorFormat";
 const props = defineProps<{ stream: string; bytesPerDay: number | null }>();
 
 const { t } = useI18nTyped();
+const aboutOpen = ref(false);
 const orgId = useOrgId();
 const live = useAdvisorLiveSearch(() => orgId.value);
 const run = () => live.run(liveSearchPath.traceVolume(props.stream));
