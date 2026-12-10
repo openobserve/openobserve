@@ -101,7 +101,7 @@ const TAKEN_OVERLAP_MICROS: i64 = 600 * SECOND_MICRO_SECS;
 
 // Counts whose files are in the file list, waiting for the next staging flush.
 static STAGED: LazyLock<Mutex<Partials>> = LazyLock::new(Default::default);
-static ROOM: LazyLock<Arc<Room>> = LazyLock::new(|| Arc::new(Room::new(partials_quota())));
+static ROOM: LazyLock<Arc<Room>> = LazyLock::new(|| Arc::new(Room::new(ingest_quota())));
 // Rows written or failed, kept until a taken record names them and written again meanwhile.
 static OUTBOX: LazyLock<Mutex<Vec<Held>>> = LazyLock::new(Default::default);
 static BATCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -322,11 +322,14 @@ impl Drop for Pending {
     }
 }
 
-/// The partials quota, shared by the node's committed counts and every merge's pending counts.
+/// The ingest quota, one byte count shared by the committed counts, every merge's pending counts
+/// and the outbox's held rows.
 struct Room {
     quota: usize,
     /// What the committed counts held when they last changed.
     staged: AtomicUsize,
+    /// What the outbox held when it last changed.
+    outbox: AtomicUsize,
     pending: Mutex<usize>,
 }
 
@@ -335,6 +338,7 @@ impl Room {
         Self {
             quota,
             staged: AtomicUsize::new(0),
+            outbox: AtomicUsize::new(0),
             pending: Mutex::new(0),
         }
     }
@@ -343,7 +347,7 @@ impl Room {
     /// and the bytes taken.
     fn pend(&self, partials: &mut Partials, batch: Partials) -> (Dropped, usize) {
         let mut pending = self.pending.lock().expect("service signals pending bytes");
-        let held = self.staged.load(Ordering::Relaxed).saturating_add(*pending);
+        let held = self.counts_and_outbox().saturating_add(*pending);
         let room = self.quota.saturating_sub(held);
         let mut budget = room;
         let dropped = partials.absorb_within(batch, &mut budget);
@@ -357,7 +361,11 @@ impl Room {
     fn commit(&self, staged: &mut Partials, partials: Partials, held: usize) -> Dropped {
         let mut pending = self.pending.lock().expect("service signals pending bytes");
         *pending = pending.saturating_sub(held);
-        let dropped = staged.absorb(partials, self.quota.saturating_sub(*pending));
+        let outbox = self.outbox.load(Ordering::Relaxed);
+        let dropped = staged.absorb(
+            partials,
+            self.quota.saturating_sub(pending.saturating_add(outbox)),
+        );
         self.note(staged);
         dropped
     }
@@ -371,9 +379,24 @@ impl Room {
         self.staged.store(staged.bytes(), Ordering::Relaxed);
     }
 
+    fn note_outbox(&self, held: usize) {
+        self.outbox.store(held, Ordering::Relaxed);
+    }
+
+    /// The bytes the outbox may hold: what the committed and pending counts leave.
+    fn outbox_room(&self) -> usize {
+        let pending = *self.pending.lock().expect("service signals pending bytes");
+        let staged = self.staged.load(Ordering::Relaxed);
+        self.quota.saturating_sub(staged.saturating_add(pending))
+    }
+
+    fn counts_and_outbox(&self) -> usize {
+        self.staged.load(Ordering::Relaxed) + self.outbox.load(Ordering::Relaxed)
+    }
+
     fn bytes(&self) -> usize {
         let pending = *self.pending.lock().expect("service signals pending bytes");
-        self.staged.load(Ordering::Relaxed) + pending
+        self.counts_and_outbox() + pending
     }
 }
 
@@ -562,9 +585,10 @@ pub async fn flush() {
         sender: &SENDER,
         wait: confirm_wait(),
         cutover: sender_cutover().await,
-        quota: outbox_quota(),
+        quota: ROOM.outbox_room(),
     };
     let due = stage_rows(&OUTBOX, fresh, &stage, &taken);
+    ROOM.note_outbox(outbox_bytes());
     // Saved before the write, so a restart resends these rows under the same batch ids.
     save_now().await;
     let bytes = write_due(&OUTBOX, due, now, write_rows).await;
@@ -679,14 +703,8 @@ where
     bytes
 }
 
-/// Bytes the rows this node holds for the staging stream take.
-pub fn outbox_bytes() -> usize {
-    let held = OUTBOX.lock().expect("service signals outbox");
-    outbox_size(&held, held.capacity())
-}
-
-/// Bytes the counts this node merged and has not staged yet take, pending merges included.
-pub fn partials_bytes() -> usize {
+/// Bytes the node's ingest quota holds: unstaged counts, pending merges and held staging rows.
+pub fn used_bytes() -> usize {
     ROOM.bytes()
 }
 
@@ -730,12 +748,13 @@ fn hold_within(held: &mut Vec<Held>, quota: usize, aged: &mut BTreeMap<String, u
     held.shrink_to_fit();
 }
 
-fn partials_quota() -> usize {
-    memory_budget().quota(MemoryConsumer::ServiceSignalsPartials)
+fn ingest_quota() -> usize {
+    memory_budget().quota(MemoryConsumer::ServiceVersionsIngest)
 }
 
-fn outbox_quota() -> usize {
-    memory_budget().quota(MemoryConsumer::ServiceSignalsOutbox)
+fn outbox_bytes() -> usize {
+    let held = OUTBOX.lock().expect("service signals outbox");
+    outbox_size(&held, held.capacity())
 }
 
 fn row_cells(row: &StagedRow) -> u64 {
@@ -809,7 +828,7 @@ async fn load_once() {
                 saved.held.len(),
                 saved.staged.cells()
             );
-            take_back(saved, (&STAGED, &ROOM), &OUTBOX, outbox_quota());
+            take_back(saved, (&STAGED, &ROOM), &OUTBOX);
         }
         Ok(Ok(None)) => {}
         Ok(Err(error)) => log::warn!("[ServiceSignals] saved staging rows unreadable: {error}"),
@@ -817,13 +836,8 @@ async fn load_once() {
     }
 }
 
-/// Puts what the previous process saved back into the buffers, each under its quota.
-fn take_back(
-    saved: Saved,
-    (staged, room): (&Mutex<Partials>, &Room),
-    outbox: &Mutex<Vec<Held>>,
-    quota: usize,
-) {
+/// Puts what the previous process saved back into the buffers, the counts first, under one quota.
+fn take_back(saved: Saved, (staged, room): (&Mutex<Partials>, &Room), outbox: &Mutex<Vec<Held>>) {
     let mut partials = staged.lock().expect("service signals staged counts");
     room.commit(&mut partials, saved.staged, 0).count();
     drop(partials);
@@ -831,7 +845,8 @@ fn take_back(
     held.extend(saved.held);
     held.sort_by_key(|kept| kept.row.first_sent);
     let mut aged = BTreeMap::new();
-    hold_within(&mut held, quota, &mut aged);
+    hold_within(&mut held, room.outbox_room(), &mut aged);
+    room.note_outbox(outbox_size(&held, held.capacity()));
     for (org, n) in aged {
         super::writer::count_dropped(&org, KIND_STAGE_DROPPED, n);
     }
@@ -2293,7 +2308,7 @@ mod tests {
         for n in 0..1_000 {
             burst.absorb(requests(&format!("burst {n}"), 1), usize::MAX);
         }
-        stage_rows(&outbox, burst, &stage(usize::MAX), &[]);
+        stage_rows(&outbox, burst.clone(), &stage(usize::MAX), &[]);
         let saved = outbox.lock().unwrap().clone();
         let held = saved.len();
         let quota = outbox_size(&saved, held) / 100;
@@ -2301,17 +2316,20 @@ mod tests {
         let kept = outbox.into_inner().unwrap();
         assert!(!kept.is_empty() && kept.len() < held / 50);
         assert!(outbox_size(&kept, kept.capacity()) <= quota);
-        // A restart takes the saved rows back under the same quota.
-        let restored = Mutex::new(Vec::new());
+        // A restart takes the saved rows back under the same quota, and the rows they hold leave
+        // the merges' counts only the rest of it.
+        let (restored, room) = (Mutex::new(Vec::new()), Room::new(quota));
         let saved = Saved {
             staged: Partials::default(),
             held: saved,
         };
-        let staged = (&Mutex::new(Partials::default()), &*unbounded());
-        take_back(saved, staged, &restored, quota);
+        take_back(saved, (&Mutex::new(Partials::default()), &room), &restored);
         let restored = restored.into_inner().unwrap();
+        let held = outbox_size(&restored, restored.capacity());
         assert_eq!(restored.len(), kept.len());
-        assert!(outbox_size(&restored, restored.capacity()) <= quota);
+        assert!(held <= quota && room.bytes() == held);
+        let (dropped, took) = room.pend(&mut Partials::default(), burst);
+        assert!(dropped.total() > 0 && took <= quota - held);
     }
 
     #[tokio::test]
@@ -2341,7 +2359,7 @@ mod tests {
             .map(|key| key.0.as_str())
             .collect();
         assert!(orgs.contains("committed"));
-        // A test node has no partials quota, so the file's counts are taken back as drops.
+        // A test node has no ingest quota, so the file's counts are taken back as drops.
         assert!(orgs.contains("saved earlier") || dropped() > before);
     }
 }

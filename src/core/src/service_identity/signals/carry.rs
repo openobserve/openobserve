@@ -177,6 +177,8 @@ impl Carried {
         arm.bytes = arm.size(read);
         let stands = self.runs.get(&read.org).is_some_and(|r| r.epoch == epoch);
         if !stands || arm.bytes > quota / 4 {
+            // The quota shrinks as deploy history grows, so a refused arm still evicts down to it.
+            while self.used() > quota && self.evict() {}
             return;
         }
         let key = (read.org.clone(), read.selector.clone());
@@ -617,10 +619,10 @@ pub fn used_bytes() -> usize {
     carried().used()
 }
 
-/// Bytes the carried arms of this node may hold.
+/// Bytes the carried arms of this node may hold: what deploy history leaves of their shared quota.
 #[cfg(feature = "enterprise")]
 pub fn quota() -> usize {
-    config::memory::memory_budget().quota(config::memory::MemoryConsumer::ServiceVerdictArms)
+    super::deploys::history_quota().saturating_sub(super::deploys::history_bytes())
 }
 
 fn carried() -> MutexGuard<'static, Carried> {
@@ -1118,6 +1120,20 @@ mod tests {
         let held = carried.order.len();
         assert!(held > 16 && held < 64, "{held} arms held");
         assert!(carried.used() <= quota);
+        // Deploy history has first claim on the quota the arms fill: its day is kept, and the
+        // arms evict under what it leaves at their next insert, even a refused one.
+        #[cfg(feature = "enterprise")]
+        {
+            use super::super::deploys::{history_held, keep};
+            let (detect, mut days, mut skipped) = (carried.used(), HashMap::new(), HashMap::new());
+            assert_eq!(
+                keep((&mut days, &mut skipped), "o", Default::default(), detect),
+                0
+            );
+            let history = history_held(&days, &skipped);
+            carried.put(&read_of(72), epoch + 1, empty(), detect - history);
+            assert!(history > 0 && carried.used() <= detect - history);
+        }
         assert!(
             carried.take(&read_of(0)).is_none(),
             "the oldest arm was kept"

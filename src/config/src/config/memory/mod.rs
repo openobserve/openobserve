@@ -47,18 +47,14 @@ pub enum MemoryConsumer {
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSample,
     #[cfg(feature = "enterprise")]
-    ServiceSignalsOutbox,
+    ServiceVersionsIngest,
     #[cfg(feature = "enterprise")]
-    ServiceVerdictArms,
-    #[cfg(feature = "enterprise")]
-    ServiceSignalsPartials,
-    #[cfg(feature = "enterprise")]
-    ServiceDeployHistory,
+    ServiceVersionsDetect,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 6 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 4 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -76,13 +72,9 @@ impl MemoryConsumer {
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample,
         #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceSignalsOutbox,
+        MemoryConsumer::ServiceVersionsIngest,
         #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceVerdictArms,
-        #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceSignalsPartials,
-        #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceDeployHistory,
+        MemoryConsumer::ServiceVersionsDetect,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -185,32 +177,20 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
                 ..spec
             },
+            // The staging outbox and the merged partials share one byte count.
             #[cfg(feature = "enterprise")]
-            MemoryConsumer::ServiceSignalsOutbox => ConsumerSpec {
-                name: "service_signals_outbox",
+            MemoryConsumer::ServiceVersionsIngest => ConsumerSpec {
+                name: "service_versions_ingest",
                 enabled_on: EnabledOn::ServiceVersionsIngester,
-                ratio_env: "ZO_MEMORY_RATIO_SERVICE_SIGNALS_OUTBOX",
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERSIONS_INGEST",
                 ..spec
             },
+            // Deploy history has first claim; carried verdict reads use what it leaves.
             #[cfg(feature = "enterprise")]
-            MemoryConsumer::ServiceVerdictArms => ConsumerSpec {
-                name: "service_verdict_arms",
+            MemoryConsumer::ServiceVersionsDetect => ConsumerSpec {
+                name: "service_versions_detect",
                 enabled_on: EnabledOn::ServiceVersionsScheduler,
-                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERDICT_ARMS",
-                ..spec
-            },
-            #[cfg(feature = "enterprise")]
-            MemoryConsumer::ServiceSignalsPartials => ConsumerSpec {
-                name: "service_signals_partials",
-                enabled_on: EnabledOn::ServiceVersionsIngester,
-                ratio_env: "ZO_MEMORY_RATIO_SERVICE_SIGNALS_PARTIALS",
-                ..spec
-            },
-            #[cfg(feature = "enterprise")]
-            MemoryConsumer::ServiceDeployHistory => ConsumerSpec {
-                name: "service_deploy_history",
-                enabled_on: EnabledOn::ServiceVersionsScheduler,
-                ratio_env: "ZO_MEMORY_RATIO_SERVICE_DEPLOY_HISTORY",
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
                 ..spec
             },
         }
@@ -982,9 +962,9 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn test_service_signal_buffers_need_service_versions_and_their_role() {
+    fn test_service_versions_pools_need_service_versions_and_their_role() {
         use MemoryConsumer::*;
-        for (node_role, outbox, arms) in [
+        for (node_role, ingest, detect) in [
             ("ingester", true, false),
             ("alertmanager", false, true),
             ("all", true, true),
@@ -996,10 +976,8 @@ mod tests {
                 let allocation = allocate(&case).unwrap();
                 let enabled = |consumer| allocation.item(consumer).unwrap().enabled;
                 for (consumer, role) in [
-                    (ServiceSignalsOutbox, outbox),
-                    (ServiceSignalsPartials, outbox),
-                    (ServiceVerdictArms, arms),
-                    (ServiceDeployHistory, arms),
+                    (ServiceVersionsIngest, ingest),
+                    (ServiceVersionsDetect, detect),
                 ] {
                     assert_eq!(enabled(consumer), on && role, "{node_role} {on}");
                 }
@@ -1226,13 +1204,9 @@ mod tests {
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
-            (ServiceSignalsOutbox, 0, 0, Scope::Process, false, ""),
+            (ServiceVersionsIngest, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
-            (ServiceVerdictArms, 0, 0, Scope::Process, false, ""),
-            #[cfg(feature = "enterprise")]
-            (ServiceSignalsPartials, 0, 0, Scope::Process, false, ""),
-            #[cfg(feature = "enterprise")]
-            (ServiceDeployHistory, 0, 0, Scope::Process, false, ""),
+            (ServiceVersionsDetect, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

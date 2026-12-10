@@ -531,7 +531,7 @@ impl OrgHistory {
 /// A skipped org: the bytes its day needed, and its staged K8s images by written window that the
 /// ring's span pods may still join; `held` is their bytes.
 #[derive(Debug, Default)]
-struct Skipped {
+pub(super) struct Skipped {
     needs: usize,
     images: Vec<(i64, K1Observation)>,
     held: usize,
@@ -985,19 +985,12 @@ pub(super) fn remember_event(org: &str, end: i64, row: &serde_json::Value) -> bo
 
 /// Bytes the deploy histories of this node hold.
 pub fn history_bytes() -> usize {
-    let held: usize = HISTORY
-        .lock()
-        .expect("service signals history")
-        .values()
-        .map(|history| history.held)
-        .sum();
-    let skipped: usize = HISTORY_SKIPPED
-        .lock()
-        .expect("service signals skipped histories")
-        .values()
-        .map(|entry| entry.held)
-        .sum();
-    held + skipped
+    history_held(
+        &HISTORY.lock().expect("service signals history"),
+        &HISTORY_SKIPPED
+            .lock()
+            .expect("service signals skipped histories"),
+    )
 }
 
 /// Drops the history of every org `keep` rejects.
@@ -1073,9 +1066,54 @@ pub(super) fn restore(org: &str, kept: Kept, quota: usize) {
     }
 }
 
-/// Bytes the deploy histories of this node may hold.
+/// Bytes the deploy histories of this node may hold: the whole detection quota; the carried arms
+/// get only what the days leave.
 pub(super) fn history_quota() -> usize {
-    memory_budget().quota(MemoryConsumer::ServiceDeployHistory)
+    memory_budget().quota(MemoryConsumer::ServiceVersionsDetect)
+}
+
+/// Bytes the kept days and the skipped orgs' held images take.
+pub(super) fn history_held(
+    histories: &HashMap<String, OrgHistory>,
+    skipped: &HashMap<String, Skipped>,
+) -> usize {
+    histories
+        .values()
+        .map(|history| history.held)
+        .sum::<usize>()
+        + skipped.values().map(|entry| entry.held).sum::<usize>()
+}
+
+/// Keeps the org's day trimmed to the room the other orgs leave in `quota`; a day that still
+/// does not fit is dropped and its org skipped. Returns the entries dropped.
+pub(super) fn keep(
+    (histories, skipped): (
+        &mut HashMap<String, OrgHistory>,
+        &mut HashMap<String, Skipped>,
+    ),
+    org: &str,
+    mut history: OrgHistory,
+    quota: usize,
+) -> u64 {
+    let others = histories
+        .iter()
+        .filter(|(held, _)| held.as_str() != org)
+        .map(|(_, kept)| kept.held)
+        .sum::<usize>()
+        + skipped_bytes(skipped, org);
+    let room = quota.saturating_sub(others);
+    let (trimmed, bytes) = history.trim_to(room);
+    if bytes > room {
+        log::warn!(
+            "[ServiceSignals] org={org} deploy history needs {bytes} bytes, {room} free in its quota; deploy detection is skipped until it fits"
+        );
+        skipped.entry(org.to_string()).or_default().needs = bytes;
+        return trimmed + history.entries();
+    }
+    skipped.remove(org);
+    history.held = bytes;
+    histories.insert(org.to_string(), history);
+    trimmed
 }
 
 pub(super) fn transition(row: &Model) -> anyhow::Result<Transition> {
@@ -1659,38 +1697,6 @@ fn remember(
         overflow => overflow,
     };
     (!skipped.contains_key(org), dropped)
-}
-
-/// Keeps the org's day trimmed to the room the other orgs leave in `quota`; a day that still
-/// does not fit is dropped and its org skipped. Returns the entries dropped.
-fn keep(
-    (histories, skipped): (
-        &mut HashMap<String, OrgHistory>,
-        &mut HashMap<String, Skipped>,
-    ),
-    org: &str,
-    mut history: OrgHistory,
-    quota: usize,
-) -> u64 {
-    let others = histories
-        .iter()
-        .filter(|(held, _)| held.as_str() != org)
-        .map(|(_, kept)| kept.held)
-        .sum::<usize>()
-        + skipped_bytes(skipped, org);
-    let room = quota.saturating_sub(others);
-    let (trimmed, bytes) = history.trim_to(room);
-    if bytes > room {
-        log::warn!(
-            "[ServiceSignals] org={org} deploy history needs {bytes} bytes, {room} free in its quota; deploy detection is skipped until it fits"
-        );
-        skipped.entry(org.to_string()).or_default().needs = bytes;
-        return trimmed + history.entries();
-    }
-    skipped.remove(org);
-    history.held = bytes;
-    histories.insert(org.to_string(), history);
-    trimmed
 }
 
 fn pod_bytes(key: &PodKey, row: &PodRow) -> usize {

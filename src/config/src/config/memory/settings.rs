@@ -47,7 +47,7 @@ pub struct Memory {
     #[cfg(feature = "enterprise")]
     pub telemetry_advisor: TelemetryAdvisorSample,
     #[cfg(feature = "enterprise")]
-    pub service_signals: ServiceSignalsMemory,
+    pub service_versions: ServiceVersionsMemory,
     pub allocation: Allocation,
 }
 
@@ -230,31 +230,19 @@ pub struct TelemetryAdvisorSample {
 
 #[cfg(feature = "enterprise")]
 #[derive(Serialize, EnvConfig, Default)]
-pub struct ServiceSignalsMemory {
+pub struct ServiceVersionsMemory {
     #[env_config(
-        name = "ZO_MEMORY_RATIO_SERVICE_SIGNALS_OUTBOX",
-        default = 3,
-        help = "Share of the memory budget for the service signal rows an ingester keeps until the rollup takes them, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it the oldest rows are dropped and counted."
+        name = "ZO_MEMORY_RATIO_SERVICE_VERSIONS_INGEST",
+        default = 1,
+        help = "Share of the memory budget for the service signal counts an ingester merges and the rows it keeps until the rollup takes them, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it new counts and the oldest rows are dropped and counted."
     )]
-    pub outbox_ratio: u32,
+    pub ingest_ratio: u32,
     #[env_config(
-        name = "ZO_MEMORY_RATIO_SERVICE_VERDICT_ARMS",
-        default = 2,
-        help = "Share of the memory budget for the deploy verdict reads a scheduler carries from one window to the next, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it the read unused longest is read whole again."
+        name = "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
+        default = 1,
+        help = "Share of the memory budget for the day of pods, images and verdict events a scheduler keeps per org for deploy detection, and the verdict reads it carries between windows, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. The day comes first: an org whose day does not fit reads it from storage every window, and carried reads use what the days leave."
     )]
-    pub verdict_arms_ratio: u32,
-    #[env_config(
-        name = "ZO_MEMORY_RATIO_SERVICE_SIGNALS_PARTIALS",
-        default = 3,
-        help = "Share of the memory budget for the service signal counts an ingester merges before it stages them, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it new counts are dropped and counted."
-    )]
-    pub partials_ratio: u32,
-    #[env_config(
-        name = "ZO_MEMORY_RATIO_SERVICE_DEPLOY_HISTORY",
-        default = 2,
-        help = "Share of the memory budget for the day of pods, images and verdict events a scheduler keeps per org for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is on: an integer 0-100. Past it an org reads its day from storage every window."
-    )]
-    pub deploy_history_ratio: u32,
+    pub detect_ratio: u32,
 }
 
 #[expect(
@@ -349,13 +337,9 @@ fn consumer_setting(
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
         #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceSignalsOutbox => memory.service_signals.outbox_ratio,
+        MemoryConsumer::ServiceVersionsIngest => memory.service_versions.ingest_ratio,
         #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceVerdictArms => memory.service_signals.verdict_arms_ratio,
-        #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceSignalsPartials => memory.service_signals.partials_ratio,
-        #[cfg(feature = "enterprise")]
-        MemoryConsumer::ServiceDeployHistory => memory.service_signals.deploy_history_ratio,
+        MemoryConsumer::ServiceVersionsDetect => memory.service_versions.detect_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -609,13 +593,9 @@ mod tests {
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, "1"),
             #[cfg(feature = "enterprise")]
-            (ServiceSignalsOutbox, "3"),
+            (ServiceVersionsIngest, "1"),
             #[cfg(feature = "enterprise")]
-            (ServiceVerdictArms, "2"),
-            #[cfg(feature = "enterprise")]
-            (ServiceSignalsPartials, "3"),
-            #[cfg(feature = "enterprise")]
-            (ServiceDeployHistory, "2"),
+            (ServiceVersionsDetect, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {
