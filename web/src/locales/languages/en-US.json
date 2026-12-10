@@ -670,7 +670,8 @@
     },
     "noSavedAutoResolve": {
       "title": "No saved AutoResolves yet",
-      "description": "Open a finished run and choose Save as AutoResolve to run its goal again, or to start it when an alert fires."
+      "description": "Save a goal to run it again, or to start it when an alert fires.",
+      "action": "New AutoResolve"
     }
   },
   "accessBoundary": {
@@ -36347,6 +36348,8 @@
       "productData": "{product} data",
       "canUse": "{mcps} and {data} | {mcps}, and {data}",
       "start": "Start",
+      "save": "Save",
+      "saveCannotApprove": "You can't approve changes through {mcps}, so you can't save this goal.",
       "asksFirst": "It can look freely. It asks you before it changes anything.",
       "addConnection": "Add an MCP",
       "connectionsLabel": "MCPs this run can use"
@@ -36586,7 +36589,9 @@
     "saved": {
       "back": "Saved AutoResolves",
       "newTitle": "Save as AutoResolve",
+      "newBlankTitle": "New AutoResolve",
       "saveAsAutoResolve": "Save as AutoResolve",
+      "newAutoResolve": "New AutoResolve",
       "runNow": "Run now",
       "deleteTitle": "Delete this AutoResolve?",
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",

@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { NAME_MAX } from "@/components/autoresolve/AutoResolveSavedForm.schema";
 import { getIntlLocale } from "@/locales";
 import {
   autoresolveErrorApprovers,
@@ -553,6 +554,18 @@ export function connectionLimitText(chosen: number, cap: number, t: TranslateFn)
   return chosen >= cap ? t("autoresolve.connectionPicker.upTo", { mcps: mcpCount(cap, t) }) : null;
 }
 
+/** A saved AutoResolve's name: the goal's first words within the server's limit, numbered while taken. */
+export function nameFromGoal(goal: string, taken: readonly string[]): string {
+  const base = firstWords(goal, NAME_MAX);
+  const used = new Set(taken);
+  let name = base;
+  for (let n = 2; used.has(name); n += 1) {
+    const suffix = ` ${n}`;
+    name = `${firstWords(base, NAME_MAX - suffix.length)}${suffix}`;
+  }
+  return name;
+}
+
 /** A picker with no MCPs: the org has none yet, or none this person may use. */
 export const noMcpsText = (t: TranslateFn, mayAdd: boolean): I18nText =>
   mayAdd
@@ -795,6 +808,18 @@ function cutLine(line: string, more: boolean): string {
   if (!cut && !more) return chars.join("");
   const kept = chars.slice(0, cut ? EVIDENCE_LINE_CHARS - 1 : chars.length).join("");
   return `${kept.trimEnd().replace(/[.,;:]+$/, "")}…`;
+}
+
+const DANGLING = /[\s.,;:\-\u2013\u2014]+$/;
+
+// Counted in code points, as the server counts a name.
+function firstWords(text: string, max: number): string {
+  const chars = [...text.trim().replace(/\s+/g, " ")];
+  if (chars.length <= max) return chars.join("");
+  const kept = chars.slice(0, max);
+  const wordEnd = chars[max] === " " ? max : kept.lastIndexOf(" ");
+  const words = wordEnd > 0 ? kept.slice(0, wordEnd) : kept;
+  return words.join("").replace(DANGLING, "") || kept.join("");
 }
 
 function cannotApproveText(mcp: string, approvers: I18nText, t: TranslateFn): I18nText {
