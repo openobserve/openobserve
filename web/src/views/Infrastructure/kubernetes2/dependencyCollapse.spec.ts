@@ -55,8 +55,26 @@ const edge = (source: FlowEnd, target: FlowEnd, over: Partial<FlowEdge> = {}): F
   response: 3,
   unknown: 1,
   total: 12,
+  failed: 0,
+  failedBy: {},
+  failedForward: 0,
+  failedBackward: 0,
   ...over,
 });
+
+// An edge with no bytes, as withFailures draws a pair that only failed.
+const failing = (source: FlowEnd, target: FlowEnd, attempts: number): FlowEdge =>
+  edge(source, target, {
+    forward: 0,
+    backward: 0,
+    request: 0,
+    response: 0,
+    unknown: 0,
+    total: 0,
+    failed: attempts,
+    failedBy: { refused: attempts },
+    failedForward: attempts,
+  });
 
 const state = (over: Partial<Parameters<typeof collapseNamespaces>[1]> = {}) => ({
   mode: "collapsed" as const,
@@ -222,6 +240,58 @@ describe("collapseNamespaces", () => {
       }),
     );
     expect(out[0]).toBe(original);
+  });
+
+  it("adds up the failed attempts of merged edges by reason, keeping each direction's count", () => {
+    const [e] = collapseNamespaces(
+      [
+        edge(web, api, { failed: 3, failedForward: 3, failedBy: { "timed-out": 2, refused: 1 } }),
+        edge(web2, api, { failed: 2, failedForward: 2, failedBy: { "timed-out": 2 } }),
+        edge(api, web2, { failed: 2, failedForward: 2, failedBy: { refused: 2 } }),
+      ],
+      state(),
+    );
+    expect(e.source.namespace).toBe("frontend");
+    expect(e).toMatchObject({
+      failed: 7,
+      failedBy: { "timed-out": 4, refused: 3 },
+      failedForward: 5,
+      failedBackward: 2,
+    });
+  });
+
+  it("orients failures against the merged edge's direction, not each edge's own", () => {
+    // ns1 → ns2 carries the bytes; a smaller ns2 → ns1 edge is where the connects failed.
+    const [e] = collapseNamespaces(
+      [
+        edge(web, api, { forward: 1000, backward: 0, total: 1000 }),
+        edge(api, web2, { forward: 5, backward: 0, total: 5, failed: 3, failedForward: 3 }),
+      ],
+      state(),
+    );
+    expect(e.source.namespace).toBe("frontend");
+    expect(e).toMatchObject({ directed: true, failed: 3, failedForward: 0, failedBackward: 3 });
+  });
+
+  it("keeps a merge of failure-only edges directed, from the side that failed more", () => {
+    const [e] = collapseNamespaces([failing(web, api, 2), failing(api, web2, 5)], state());
+    expect(e.source.namespace).toBe("backend");
+    expect(e).toMatchObject({
+      directed: true,
+      total: 0,
+      failed: 7,
+      failedForward: 5,
+      failedBackward: 2,
+    });
+    const [one] = collapseNamespaces([failing(web, api, 2)], state());
+    expect(one).toMatchObject({ directed: true, failedForward: 2, failedBackward: 0 });
+    expect(one.source.namespace).toBe("frontend");
+  });
+
+  it("draws no arrow on a failure-only merge whose sides failed equally", () => {
+    const [e] = collapseNamespaces([failing(web, api, 3), failing(api, web2, 3)], state());
+    expect(e).toMatchObject({ directed: false, total: 0, failedForward: 3, failedBackward: 3 });
+    expect(e.source.id < e.target.id).toBe(true);
   });
 
   it("gives the same ids whatever the input order", () => {

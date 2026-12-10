@@ -22,4 +22,4 @@ pub(super) use distinct::has_distinct;
 pub(super) use subquery::has_subquery;
 pub use timestamp::TimestampVisitor;
 pub(super) use timestamp::has_timestamp;
-pub(super) use union::{has_union, is_multi_search_eligible_for_histogram};
+pub(super) use union::has_union;

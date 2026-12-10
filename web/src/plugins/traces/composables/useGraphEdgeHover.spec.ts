@@ -1,0 +1,156 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it, vi } from "vitest";
+import { createHoverScheduler, dedupeHoverEdges, hoverLinks } from "./useGraphEdgeHover";
+
+const edges = [
+  { from: "a", to: "b", total_requests: 5 },
+  { from: null, to: "a", total_requests: 1 },
+  { from: "a", to: "b", total_requests: 9 },
+  { from: "b", to: "c", total_requests: 2 },
+];
+
+const manualFrames = () => {
+  const queue: Array<() => void> = [];
+  return {
+    schedule: (cb: () => void) => queue.push(cb),
+    cancel: vi.fn(),
+    run: () => queue.splice(0).forEach((cb) => cb()),
+  };
+};
+
+describe("dedupeHoverEdges", () => {
+  it("keeps the busiest edge per pair in first-seen order", () => {
+    expect(dedupeHoverEdges(edges)).toEqual([edges[2], edges[1], edges[3]]);
+  });
+});
+
+describe("hoverLinks", () => {
+  it("writes the same links the node hover always wrote", () => {
+    expect(hoverLinks(dedupeHoverEdges(edges), "b")).toEqual([
+      {
+        source: "a",
+        target: "b",
+        tooltip: { show: false },
+        lineStyle: { width: 4, type: "dashed", opacity: 1 },
+      },
+      {
+        source: null,
+        target: "a",
+        tooltip: { show: false },
+        lineStyle: { width: 4, type: "solid", opacity: 0.15 },
+      },
+      {
+        source: "b",
+        target: "c",
+        tooltip: { show: false },
+        lineStyle: { width: 4, type: "dashed", opacity: 1 },
+      },
+    ]);
+    expect(hoverLinks([edges[0]], null)[0].lineStyle).toEqual({
+      width: 4,
+      type: "solid",
+      opacity: 0.6,
+    });
+  });
+});
+
+describe("createHoverScheduler", () => {
+  it("applies only the last state requested within a frame", () => {
+    const frames = manualFrames();
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request("a");
+    frames.run();
+    hover.request(null);
+    hover.request("b");
+    frames.run();
+
+    expect(apply.mock.calls).toEqual([["a"], ["b"]]);
+  });
+
+  it("skips a state the chart already shows", () => {
+    const frames = manualFrames();
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request("a");
+    frames.run();
+    hover.request(null);
+    hover.request("a");
+    frames.run();
+
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies again after the chart's links were replaced", () => {
+    const frames = manualFrames();
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request(null);
+    frames.run();
+    hover.reset();
+    hover.request(null);
+    frames.run();
+
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a state it could not write", () => {
+    const frames = manualFrames();
+    const apply = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request("a");
+    frames.run();
+    hover.request("a");
+    frames.run();
+
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a pending state on dispose", () => {
+    const frames = manualFrames();
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request("a");
+    hover.dispose();
+    frames.run();
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(frames.cancel).toHaveBeenCalled();
+  });
+});
+
+describe("createHoverScheduler default timing", () => {
+  it("applies the last state of one dispatch on a microtask, before any animation frame", async () => {
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame");
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply);
+
+    hover.request(null);
+    hover.request("b");
+    expect(apply).not.toHaveBeenCalled();
+    await Promise.resolve();
+
+    expect(apply.mock.calls).toEqual([["b"]]);
+    expect(raf).not.toHaveBeenCalled();
+    raf.mockRestore();
+  });
+});

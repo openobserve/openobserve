@@ -28,10 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <!-- Output Section with Pipeline-specific Error Display -->
     <template #output-content>
-      <div
-        class="border-border-default flex h-full w-full flex-col border-s max-md:min-w-0!"
-        style="min-width: 25rem"
-      >
+      <div class="border-border-default flex h-full w-full flex-col border-s">
         <div
           v-if="pipelineErrorsToDisplay.length > 0"
           class="text-text-heading shrink-0 py-3 text-center text-sm font-semibold"

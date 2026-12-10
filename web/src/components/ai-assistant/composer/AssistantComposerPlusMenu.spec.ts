@@ -131,7 +131,9 @@ describe("AssistantComposerPlusMenu", () => {
     const plus = wrapper.get('[data-test="assistant-composer-plus"]');
     expect(plus.attributes("aria-label")).toBe("Add to message");
     expect(wrapper.get('[data-test="assistant-attach-image"]').text().trim()).toBe("Photo");
-    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain("AI Toolsets");
+    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain(
+      `${locale.brand.autobot} Toolsets`,
+    );
     expect(wrapper.html().indexOf("assistant-attach-image")).toBeLessThan(
       wrapper.html().indexOf("assistant-composer-connectors"),
     );

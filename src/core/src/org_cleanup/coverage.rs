@@ -423,7 +423,6 @@ pub const COVERAGE: &[Coverage] = &[
     covered(Kind::Cache, "ORG_USERS", "delete_users"),
     covered(Kind::Cache, "PIPELINE_REFS", DB),
     covered(Kind::Cache, "QUERY_FUNCTIONS", DB),
-    covered(Kind::Cache, "QUERY_RESULT_CACHE", DB),
     covered(Kind::Cache, "REGISTRY", DB),
     covered(Kind::Cache, "SHORT_URLS", DB),
     covered(Kind::Cache, "STREAM_ALERTS", DB),

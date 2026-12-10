@@ -163,6 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             icon-key="icon"
             :aria-label="t('oncall.statusFilterLabel')"
             width="sm"
+            class="min-w-max"
             data-test="oncall-responses-filter-tabs"
             @update:model-value="(v) => selectFilterTab(v as FilterTab)"
           >
@@ -195,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <OSearchInput
             v-model="search"
-            class="min-w-40 flex-1 basis-40 max-md:min-w-24 max-md:basis-24"
+            class="min-w-32 flex-1 basis-32 max-md:min-w-24 max-md:basis-24"
             clearable
             :placeholder="t('oncall.searchResponses')"
             data-test="oncall-responses-search"
@@ -1462,6 +1463,7 @@ function selectFilterTab(tab: FilterTab) {
     handled: tabShows(tab, "handled"),
     resolved: showsResolved,
   };
+  if (openRowsSkipped && tab !== "resolved") void fetchResponses({ background: true });
   if (!showsResolved) {
     // Left with the tab: over an open list a cause matches nothing, and
     // would read as "there is nothing here" rather than "this filter cannot
@@ -1875,6 +1877,32 @@ function responseFilters() {
 // The newest read: a slower answer for a filter the reader has already left must not overwrite the rows.
 let latestResponsesRead = 0;
 
+type ResponsesWalk = { rows: OnCallResponse[]; truncated: boolean };
+// A capped walk read behind the Resolved tab skipped the open-only read; showing open pages again owes it.
+let openRowsSkipped = false;
+
+/// The server orders by priority before age, so a capped walk with resolved pages drops older open ones; an open-only walk fills them in.
+async function withOpenRows(
+  walk: ResponsesWalk,
+  filters: ReturnType<typeof responseFilters>,
+  force: boolean,
+): Promise<ResponsesWalk> {
+  openRowsSkipped = false;
+  if (!walk.truncated || !filters.include_resolved || "cause" in filters) return walk;
+  if (!OPEN_SECTIONS.some((section) => tabShows(activeFilter.value, section))) {
+    openRowsSkipped = true;
+    return walk;
+  }
+  // The capped walk already answered; failing to fill in open rows must not throw it away.
+  const open = await readQuery(
+    pagedResponsesQuery(orgId.value, { ...filters, include_resolved: false }),
+    force,
+  ).catch(() => null);
+  if (!open) return walk;
+  const seen = new Set(walk.rows.map((row) => row.id));
+  return { rows: [...walk.rows, ...open.rows.filter((row) => !seen.has(row.id))], truncated: true };
+}
+
 async function fetchResponses(opts: { background?: boolean; force?: boolean } = {}) {
   const busy = opts.background ? backgroundLoading : loading;
   busy.value = true;
@@ -1882,7 +1910,7 @@ async function fetchResponses(opts: { background?: boolean; force?: boolean } = 
   try {
     const filters = responseFilters();
     const options = pagedResponsesQuery(orgId.value, filters);
-    const walk = await readQuery(options, !!opts.force);
+    const walk = await withOpenRows(await readQuery(options, !!opts.force), filters, !!opts.force);
     if (readId !== latestResponsesRead) return;
     responses.value = walk.rows;
     responsesNarrowed.value = "team_id" in filters || "cause" in filters;
