@@ -154,4 +154,26 @@ describe("SearchBar — toolbar controls match the view-mode toggle height", () 
       Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
     }
   });
+
+  it("keeps the pinned Function Editor switch one size at every toolbar width, so the measured right side cannot feed back", async () => {
+    if (!isPinned("functionEditor")) {
+      togglePin("functionEditor");
+      pinnedByTest.push("functionEditor");
+    }
+    const switchSize = () =>
+      wrapper!
+        .get('[data-test="logs-search-bar-function-editor-pinned-btn"]')
+        .findComponent({ name: "OSwitch" })
+        .props("size");
+    wrapper = mountSearchBar(1600);
+    await flushPromises();
+    expect(wrapper.vm.toolbarToggleIconOnly).toBe(false);
+    const wide = switchSize();
+    wrapper.unmount();
+    vi.restoreAllMocks();
+    wrapper = mountSearchBar();
+    await flushPromises();
+    expect(wrapper.vm.toolbarToggleIconOnly).toBe(true);
+    expect(switchSize()).toBe(wide);
+  });
 });

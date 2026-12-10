@@ -87,4 +87,21 @@ describe("useToolbarResponsive", () => {
     expect(api.availableLeftWidth.value).toBe(0);
     wrapper.unmount();
   });
+
+  it("does not flip back when the right section grows and shrinks by a few px around a threshold", () => {
+    const { wrapper, api } = mountBar();
+    const bar = wrapper.element as HTMLElement;
+    const right = bar.lastElementChild!;
+    resize(bar, 1414);
+    resize(right, 778);
+    const settled = api.availableLeftWidth.value;
+    resize(right, 782);
+    expect(api.availableLeftWidth.value).toBe(settled - 4);
+    resize(right, 778);
+    expect(api.availableLeftWidth.value).toBe(settled - 4);
+    // 8px of room (e.g. a shorter date label) is enough to expand again.
+    resize(right, 774);
+    expect(api.availableLeftWidth.value).toBe(1414 - 774 - 14);
+    wrapper.unmount();
+  });
 });
