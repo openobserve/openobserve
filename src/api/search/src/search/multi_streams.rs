@@ -49,6 +49,7 @@ use crate::{
         utils::http::{
             client_search_type, get_clear_cache_from_request,
             get_search_event_context_from_request, get_search_type_from_request,
+            get_use_cache_from_request,
         },
     },
     search::{
@@ -678,10 +679,9 @@ async fn prepare_multi(
     }
 
     let clear_cache = get_clear_cache_from_request(&ctx.url_query);
+    let use_cache = get_use_cache_from_request(&ctx.url_query) && !clear_cache;
     for req in queries.iter_mut() {
-        // Multi-stream search never reads the aggregation cache (#9249); `clear_cache` still
-        // refreshes it.
-        req.use_cache = false;
+        req.use_cache = use_cache;
         req.clear_cache = clear_cache;
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
