@@ -43,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</OText>
       </AdvisorAboutButton>
     </div>
-    <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
+    <div class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-auto py-3">
       <div v-if="usageQuery.isPending.value" class="flex flex-col gap-2">
         <OSkeleton class="rounded-default h-16 w-full" />
         <OSkeleton class="rounded-default h-32 w-full" />
@@ -55,9 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @action="refresh"
       />
       <template v-else-if="usage">
-        <div
-          class="rounded-surface border-border-default bg-surface-base flex flex-col gap-2 border p-3"
-        >
+        <div class="flex flex-col gap-2">
           <div class="flex items-baseline gap-2">
             <OText variant="panel-title">{{ t("telemetryAdvisor.usage.perDay") }}</OText>
             <OText variant="meta">
