@@ -44,3 +44,9 @@ export const deniedOrgAdmin = (state: any): boolean => {
     !!selected && fullConfigLoad.failedOrg === selected && fullConfigLoad.loadedOrg !== selected
   );
 };
+
+/** Visibility only (the server is the gate): the explicit admin flag wins over the login role. */
+export const isOrgAdminUser = (state: any): boolean => {
+  const role = String(state?.currentuser?.role ?? state?.userInfo?.role ?? "");
+  return orgAdminFlag(state) ?? ["admin", "root"].includes(role.toLowerCase());
+};

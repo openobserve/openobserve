@@ -181,6 +181,25 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
     expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
   });
 
+  it("lights the rail item of the locked feature on the embedded locked page", async () => {
+    mockRoute.name = "aiFeatureLocked";
+    const wrapper = await mountShell();
+    const agents = item(wrapper, "agents") as RailItem & { featureKey: string };
+    mockRoute.query = { feature: agents.featureKey };
+    await nextTick();
+    expect((wrapper.vm as any).$.setupState.activeSection).toBe("agents");
+    mockRoute.query = {};
+    await nextTick();
+    expect((wrapper.vm as any).$.setupState.activeSection).toBe("");
+  });
+
+  it("lights a tabbed item when a later tab's own feature is the locked one", async () => {
+    mockRoute.name = "aiFeatureLocked";
+    mockRoute.query = { feature: "agentBehavior" };
+    const wrapper = await mountShell();
+    expect((wrapper.vm as any).$.setupState.activeSection).toBe("agents");
+  });
+
   it("leaves the sections OSS serves for real unlocked", async () => {
     const wrapper = await mountShell();
     for (const key of ["llmInsights", "sessions", "costUsage"]) {
@@ -222,13 +241,18 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
     });
   });
 
-  it("sends a locked tab to the enterprise features page, not its route", async () => {
+  it("sends a locked tab to its feature's locked page, not its route", async () => {
     mockRoute.name = "aiEvaluations";
     mockRoute.query = { tab: "quality" };
     const wrapper = await mountShell();
     expect(wrapper.find('[data-tab="jobs"]').attributes("data-suffix")).toBe("lock");
     wrapper.findComponent(OTabsStub).vm.$emit("change", "jobs");
-    expect(mockPush).toHaveBeenCalledWith({ name: "enterpriseFeatures" });
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "enterpriseFeatureLocked",
+        query: expect.objectContaining({ feature: "evaluations", source: "ai" }),
+      }),
+    );
   });
 });
 

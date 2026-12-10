@@ -30,12 +30,11 @@ import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
 
-const { fake, track, openUpgrade } = vi.hoisted(() => ({
+const { fake, track } = vi.hoisted(() => ({
   fake: {
     current: null as ReturnType<typeof import("../__tests__/fakeAssistant").fakeAssistant> | null,
   },
   track: vi.fn(),
-  openUpgrade: vi.fn(),
 }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => ({
@@ -45,9 +44,6 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
 vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: track,
-}));
-vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
-  useEnterpriseUpgradeDialog: () => ({ open: openUpgrade }),
 }));
 
 const mountGate = (props: Partial<AssistantGateStateProps> = {}) =>
@@ -75,7 +71,6 @@ afterEach(() => {
   io.restore();
   document.body.innerHTML = "";
   track.mockClear();
-  openUpgrade.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -119,11 +114,17 @@ describe("AssistantGateState", () => {
     expect(wrapper.find('[data-test="assistant-gate-state"]').exists()).toBe(false);
   });
 
-  it("pitches with three capability lines and opens the upgrade dialog from See plans", async () => {
+  it("pitches with three capability lines and opens the assistant's locked page from See plans", async () => {
     const wrapper = mountGate({ reason: "not_entitled", size: "hero" });
+    const push = vi.spyOn(wrapper.vm.$router, "push").mockResolvedValue(undefined);
     expect(wrapper.findAll('[data-test="assistant-gate-capabilities"] li')).toHaveLength(3);
     await wrapper.get('[data-test="assistant-gate-see-plans"]').trigger("click");
-    expect(openUpgrade).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "enterpriseFeatureLocked",
+        query: expect.objectContaining({ feature: "aiAssistant", source: "ai" }),
+      }),
+    );
     expect(track).toHaveBeenCalledWith("ai_gate_blocked", {
       reason: "not_entitled",
       cta: "see_plans",

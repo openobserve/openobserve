@@ -251,12 +251,12 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(organizationsRoute.path).toBe("organizations");
     });
 
-    // Test 19: 6 base children + groups/editGroup/roles/editRole/quota (RBAC),
-    // always registered now — locked in OSS rather than absent.
-    it("should have 11 children in basic configuration", () => {
+    // Test 19: 6 base children + groups/editGroup/roles/editRole/quota (RBAC, locked in OSS
+    // rather than absent) + the embedded locked page.
+    it("should have 12 children in basic configuration", () => {
       const routes = useEnterpriseRoutes();
       const iamRoute = routes.find((route: any) => route.name === "iam");
-      expect(iamRoute.children.length).toBe(11);
+      expect(iamRoute.children.length).toBe(12);
     });
 
     // Test 19a: MCP setup is served by every edition, so it must be present on
@@ -332,6 +332,19 @@ describe("useEnterpriseRoutes.ts", () => {
     });
   });
 
+  describe("embedded locked page", () => {
+    it("registers a locked child the iam parent names in meta", () => {
+      const iamRoute = useEnterpriseRoutes().find((route: any) => route.name === "iam");
+      const child = iamRoute.children.find((c: any) => c.name === "iamFeatureLocked");
+      expect(iamRoute.meta.lockedRouteName).toBe("iamFeatureLocked");
+      expect(iamRoute.meta.lockedFeatureKeys).toEqual(["rbac", "rateLimiting"]);
+      expect(child.path).toBe("locked");
+      const next = vi.fn();
+      child.beforeEnter({ query: {} }, {}, next);
+      expect(next).toHaveBeenCalledWith();
+    });
+  });
+
   describe("Cloud Configuration", () => {
     beforeEach(async () => {
       const config = await import("@/aws-exports");
@@ -403,14 +416,14 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(quotaRoute).toBeDefined();
     });
 
-    // Test 33: Should have 12 children in cloud configuration
-    it("should have 12 children in cloud configuration", () => {
+    // Test 33: the 12 OSS children plus invitations
+    it("should have 13 children in cloud configuration", () => {
       const routes = useEnterpriseRoutes();
       const iamRoute = routes.find((route: any) => route.name === "iam");
-      expect(iamRoute.children.length).toBe(12);
+      expect(iamRoute.children.length).toBe(13);
     });
 
-    // Test 34: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + workflows + onboarding = 19
+    // Test 34: Cloud registers one route more than the 19 every other edition has
     it("should have 20 routes in cloud configuration", () => {
       const routes = useEnterpriseRoutes();
       expect(routes.length).toBe(20);
@@ -428,7 +441,7 @@ describe("useEnterpriseRoutes.ts", () => {
     it("should add enterprise IAM routes", () => {
       const routes = useEnterpriseRoutes();
       const iamRoute = routes.find((route: any) => route.name === "iam");
-      expect(iamRoute.children.length).toBe(11);
+      expect(iamRoute.children.length).toBe(12);
     });
 
     it.each([
@@ -518,7 +531,7 @@ describe("useEnterpriseRoutes.ts", () => {
     it("should have all IAM children when both flags are true", () => {
       const routes = useEnterpriseRoutes();
       const iamRoute = routes.find((route: any) => route.name === "iam");
-      expect(iamRoute.children.length).toBe(12);
+      expect(iamRoute.children.length).toBe(13);
     });
   });
 
@@ -817,7 +830,7 @@ describe("useEnterpriseRoutes.ts", () => {
       find(useEnterpriseRoutes(), "synthetic-private-location").beforeEnter(to, {}, next);
       expect(next).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "privateLocations", org_identifier: "acme", redirect: to.fullPath },
+        query: { feature: "privateLocations", org_identifier: "acme" },
       });
     });
 

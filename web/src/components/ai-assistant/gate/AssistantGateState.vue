@@ -216,11 +216,12 @@ type ButtonInstance = ComponentPublicInstance & { $el: HTMLElement };
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 import { provideAssistantSurface } from "@/components/ai-assistant/common/assistantUi";
 import AssistantMark from "@/components/ai-assistant/common/AssistantMark.vue";
 import { useAssistantCapability, useAssistantName } from "@/composables/assistant";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { featureLockedLocation } from "@/utils/enterpriseFeatures";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { capabilitiesQuery } from "@/services/assistant.queries";
@@ -260,7 +261,7 @@ defineSlots<{ extra?: () => unknown }>();
 const { t } = useI18nTyped();
 const { product } = useAssistantName();
 const capability = useAssistantCapability();
-const upgrade = useEnterpriseUpgradeDialog();
+const router = useRouter();
 const root = ref<HTMLElement | null>(null);
 const primaryButton = ref<HTMLElement | null>(null);
 
@@ -402,7 +403,8 @@ function reprobe(): void {
 
 function onAction(cta: GateCta): void {
   if (cta !== "close") track(cta);
-  if (cta === "see_plans") upgrade.open();
+  if (cta === "see_plans" && router)
+    void router.push(featureLockedLocation("aiAssistant", router.currentRoute.value, "ai"));
   if (cta === "setup") window.open(SETUP_DOCS_URL, "_blank", "noopener,noreferrer");
   if (cta === "reload") reprobe();
   if (cta === "try_again") void capabilities.refetch();

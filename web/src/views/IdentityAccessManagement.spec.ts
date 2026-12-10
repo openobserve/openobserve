@@ -96,6 +96,67 @@ describe("IdentityAccessManagement.vue Component", () => {
     });
   });
 
+  describe("embedded locked page", () => {
+    it("lights the entry of the locked feature", async () => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = {
+        ...originalRoute,
+        name: "iamFeatureLocked",
+        query: { feature: "rbac" },
+      } as any;
+      const w = mount(IdentityAccessManagement, {
+        global: { provide: { store }, plugins: [i18n, router], stubs: defaultStubs },
+      });
+      await flushPromises();
+      const first = allItems(w.vm.sectionGroups).find((item: any) => item.featureKey === "rbac");
+      expect(first).toBeDefined();
+      expect(w.vm.activeSection).toBe(first.key);
+      w.unmount();
+      router.currentRoute.value = originalRoute;
+    });
+
+    it("points the quota entry at the rate limiting page, not at permissions", () => {
+      const quota = allItems(wrapper.vm.sectionGroups).find((item: any) => item.key === "quota");
+      expect(quota).toMatchObject({ featureKey: "rateLimiting", locked: true });
+      const rbacKeys = allItems(wrapper.vm.sectionGroups)
+        .filter((item: any) => item.featureKey === "rbac")
+        .map((item: any) => item.key);
+      expect(rbacKeys).toEqual(["groups", "roles"]);
+    });
+
+    it("lights the quota entry for a rate limiting locked page", async () => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = {
+        ...originalRoute,
+        name: "iamFeatureLocked",
+        query: { feature: "rateLimiting" },
+      } as any;
+      const w = mount(IdentityAccessManagement, {
+        global: { provide: { store }, plugins: [i18n, router], stubs: defaultStubs },
+      });
+      await flushPromises();
+      expect(w.vm.activeSection).toBe("quota");
+      w.unmount();
+      router.currentRoute.value = originalRoute;
+    });
+
+    it.each(["groups", "roles"])("keeps %s lit when it opened the page", async (item) => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = {
+        ...originalRoute,
+        name: "iamFeatureLocked",
+        query: { feature: "rbac", item },
+      } as any;
+      const w = mount(IdentityAccessManagement, {
+        global: { provide: { store }, plugins: [i18n, router], stubs: defaultStubs },
+      });
+      await flushPromises();
+      expect(w.vm.activeSection).toBe(item);
+      w.unmount();
+      router.currentRoute.value = originalRoute;
+    });
+  });
+
   describe("Setup Function Tests", () => {
     it("should have setup function defined", () => {
       expect(typeof wrapper.vm.$options.setup).toBe("function");

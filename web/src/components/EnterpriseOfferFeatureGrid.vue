@@ -14,12 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!--
-  The feature-grid half of the enterprise offer — shared between
-  `EnterpriseUpgradeDialog` (the modal's right panel) and the full-page
-  `EnterpriseFeatures` view a locked nav item now routes to, so the two never
-  drift into two different feature catalogs.
--->
 <template>
   <div
     class="bg-surface-base flex flex-1 flex-col overflow-hidden"
@@ -39,146 +33,84 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <!-- Cloud 3-column layout -->
     <div
-      v-if="isCloudLayout"
-      data-test="enterprise-upgrade-features-list-cloud"
-      class="grid flex-1 grid-cols-3 content-start gap-x-[0.875rem] gap-y-[0.4375rem] overflow-y-auto px-8 pt-2 pb-4"
+      :data-test="
+        isCloudLayout
+          ? 'enterprise-upgrade-features-list-cloud'
+          : 'enterprise-upgrade-features-list-standard'
+      "
+      class="grid flex-1 content-start gap-x-[0.875rem] gap-y-[0.4375rem] overflow-y-auto px-8 pt-2 pb-4"
+      :class="isCloudLayout ? 'grid-cols-3' : 'grid-cols-2'"
     >
-      <!-- Column 1: Core Features -->
-      <div
-        v-for="feature in coreFeatures"
-        :key="feature.name"
-        data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
-        :class="[
-          'border-border-default',
-          openable(feature)
-            ? isDark
-              ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-              : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-            : isDark
-              ? 'hover:bg-[rgba(255,255,255,0.05)]'
-              : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
-        ]"
-        @click="openable(feature) && emit('open', feature)"
-      >
-        <div
-          class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
+      <template v-if="isCloudLayout">
+        <OButton
+          v-for="feature in coreFeatures"
+          :key="feature.name"
+          variant="row"
+          block
+          :class="ROW_CLASS"
+          data-test="enterprise-upgrade-feature-item"
+          @click="feature.link && openFeatureLink(feature.link)"
         >
-          <OIcon :name="feature.icon" size="sm" />
-        </div>
-        <div class="min-w-0 flex-1">
           <div
-            class="text-compact mb-0.5 flex items-center gap-1.5 leading-[1.25] font-semibold"
-            :class="'text-text-heading'"
+            class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
           >
-            {{ feature.name }}
-            <OIcon
-              v-if="feature.link"
-              name="open-in-new"
-              size="xs"
-              class="ms-1 align-middle opacity-60"
-            />
+            <OIcon :name="feature.icon" size="sm" />
           </div>
-          <div class="text-2xs leading-[1.25]" :class="'text-text-secondary'">
-            {{ feature.note }}
+          <div class="min-w-0 flex-1 text-start">
+            <div
+              class="text-compact text-text-heading mb-0.5 flex items-center gap-1.5 leading-[1.25] font-semibold"
+            >
+              {{ feature.name }}
+              <OIcon
+                v-if="feature.link"
+                name="open-in-new"
+                size="xs"
+                class="ms-1 align-middle opacity-60"
+              />
+            </div>
+            <div class="text-2xs text-text-secondary leading-[1.25] font-normal">
+              {{ feature.note }}
+            </div>
           </div>
-        </div>
-      </div>
+        </OButton>
+      </template>
 
-      <!-- Columns 2 & 3: Enterprise Features -->
-      <div
+      <OEmptyState
+        v-if="!enterpriseFeatures.length"
+        size="inline"
+        icon="check-circle"
+        class="col-span-full"
+        :title="t('enterpriseFeature.catalog.allIncludedTitle')"
+        :description="t('enterpriseFeature.catalog.allIncludedDescription')"
+        data-test="enterprise-upgrade-features-empty"
+      />
+      <OButton
         v-for="feature in enterpriseFeatures"
-        v-show="!feature.cloudHidden"
         :key="feature.name"
+        variant="row"
+        block
+        :class="ROW_CLASS"
         data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
-        :class="[
-          'border-border-default',
-          openable(feature)
-            ? isDark
-              ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-              : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-            : isDark
-              ? 'hover:bg-[rgba(255,255,255,0.05)]'
-              : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
-        ]"
-        @click="openable(feature) && emit('open', feature)"
+        @click="emit('open-feature', feature.key)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
         >
           <OIcon :name="feature.icon" size="sm" />
         </div>
-        <div class="min-w-0 flex-1">
-          <div
-            class="text-compact mb-0.5 flex items-center gap-1.5 leading-[1.25] font-semibold"
-            :class="'text-text-heading'"
-          >
-            {{ feature.name }}
-            <OIcon
-              v-if="feature.link"
-              name="open-in-new"
-              size="xs"
-              class="ms-1 align-middle opacity-60"
-            />
-            <OTag
-              v-if="feature.beta"
-              type="featureFlag"
-              value="beta"
-              data-test="enterprise-upgrade-feature-beta-badge"
-            />
-          </div>
-          <div class="text-2xs leading-[1.25]" :class="'text-text-secondary'">
-            {{ feature.note }}
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Standard 2-column layout for non-Cloud -->
-    <div
-      v-else
-      data-test="enterprise-upgrade-features-list-standard"
-      class="grid flex-1 grid-cols-2 content-start gap-x-[0.875rem] gap-y-[0.4375rem] overflow-y-auto px-8 pt-2 pb-4"
-    >
-      <div
-        v-for="feature in enterpriseFeatures"
-        v-show="!feature.cloudOnly"
-        :key="feature.name"
-        data-test="enterprise-upgrade-feature-item"
-        class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
-        :class="[
-          'border-border-default',
-          openable(feature)
-            ? isDark
-              ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-              : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
-            : isDark
-              ? 'hover:bg-[rgba(255,255,255,0.05)]'
-              : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
-        ]"
-        @click="openable(feature) && emit('open', feature)"
-      >
-        <div
-          class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
-        >
-          <OIcon :name="feature.icon" size="sm" />
-        </div>
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 text-start">
           <div
             data-test="enterprise-upgrade-feature-name"
-            class="text-compact mb-0.5 flex items-center gap-1.5 leading-[1.25] font-semibold"
-            :class="'text-text-heading'"
+            class="text-compact text-text-heading mb-0.5 flex items-center gap-1.5 leading-[1.25] font-semibold"
           >
             {{ feature.name }}
             <OIcon
-              v-if="feature.link"
+              v-if="!feature.locked && feature.docsUrl"
               name="open-in-new"
               size="xs"
-              data-test="enterprise-upgrade-feature-external-link"
               class="ms-1 align-middle opacity-60"
+              data-test="enterprise-upgrade-feature-external-link"
             />
             <OTag
               v-if="feature.beta"
@@ -196,32 +128,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </span>
           </div>
-          <div class="text-2xs leading-[1.25]" :class="'text-text-secondary'">
+          <div class="text-2xs text-text-secondary leading-[1.25] font-normal">
             {{ feature.note }}
           </div>
         </div>
-      </div>
+      </OButton>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import type { RouteLocationRaw } from "vue-router";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import type { FeatureKey } from "@/utils/enterpriseFeatures";
 
 interface OfferFeature {
   name: string;
   note: string;
   icon: string;
   link?: string;
-  to?: RouteLocationRaw;
   requiresHA?: boolean;
   beta?: boolean;
-  cloudOnly?: boolean;
-  cloudHidden?: boolean;
+}
+
+interface GatedOfferFeature extends OfferFeature {
+  key: FeatureKey;
+  locked: boolean;
+  docsUrl?: string;
 }
 
 defineProps<{
@@ -229,13 +166,17 @@ defineProps<{
   featuresTitle: I18nText;
   featuresSubtitle: I18nText;
   coreFeatures: OfferFeature[];
-  enterpriseFeatures: OfferFeature[];
-  isDark: boolean;
+  enterpriseFeatures: GatedOfferFeature[];
 }>();
-
-const emit = defineEmits<{ (e: "open", feature: OfferFeature): void }>();
 
 const { t } = useI18nTyped();
 
-const openable = (feature: OfferFeature) => !!(feature.link || feature.to);
+const emit = defineEmits<{ "open-feature": [key: FeatureKey] }>();
+
+const ROW_CLASS =
+  "rounded-default! h-auto! items-start! justify-start! gap-2.5! border border-border-default px-3! py-2! whitespace-normal!";
+
+const openFeatureLink = (url: string) => {
+  window.open(url, "_blank");
+};
 </script>

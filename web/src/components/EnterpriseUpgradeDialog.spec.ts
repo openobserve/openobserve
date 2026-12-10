@@ -51,7 +51,10 @@ vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
 // Mock vue-router.
 const mockRouterPush = vi.fn();
 vi.mock("vue-router", () => ({
-  useRouter: () => ({ push: mockRouterPush }),
+  useRouter: () => ({
+    push: mockRouterPush,
+    currentRoute: { value: { query: { org_identifier: "acme" } } },
+  }),
 }));
 
 // Whether the user has the assistant; the composable's own rule is pinned in its spec.
@@ -71,6 +74,14 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 import config from "@/aws-exports";
 import EnterpriseUpgradeDialog from "@/components/EnterpriseUpgradeDialog.vue";
 import enUS from "@/locales/languages/en-US.json";
+import {
+  ALL_FEATURE_KEYS,
+  checkFeatureAccess,
+  featureDocsUrl,
+  offeredFeatureKeys,
+} from "@/utils/enterpriseFeatures";
+
+const OSS_CONTEXT = { isEnterprise: false, isCloud: false, rbac: true };
 
 // ── Shared store fixture ──────────────────────────────────────────────────────
 
@@ -265,8 +276,17 @@ describe("EnterpriseUpgradeDialog", () => {
       const cfg = (wrapper.vm as any).dialogConfig;
       expect(cfg.isCloudLayout).toBe(true);
       expect(cfg.badgeIcon).toBe("bolt");
-      expect(cfg.primaryButtonIcon).toBe("download");
+      expect(cfg.primaryButtonIcon).toBe("support-agent");
       expect(cfg.showPrimaryButton).toBe(true);
+    });
+
+    it("words the offer for a Cloud customer, with no download or own-environment claim", () => {
+      const cfg = (createWrapper().vm as any).dialogConfig;
+      for (const text of [cfg.offerText, cfg.badgeText, cfg.primaryButtonText]) {
+        expect(text.toLowerCase()).not.toContain("download");
+        expect(text.toLowerCase()).not.toContain("your own environment");
+      }
+      expect(cfg.primaryButtonText).toBe("Contact us");
     });
 
     it("hides the hero panel and shows the cloud 3-column layout", () => {
@@ -445,29 +465,37 @@ describe("EnterpriseUpgradeDialog", () => {
   });
 
   describe("Feature lists", () => {
-    it("exposes coreFeatures and enterpriseFeatures arrays with expected sizes", () => {
+    it("exposes coreFeatures and one enterprise entry per feature the edition offers", () => {
       const wrapper = createWrapper();
       const vm = wrapper.vm as any;
       expect(Array.isArray(vm.coreFeatures)).toBe(true);
       expect(vm.coreFeatures.length).toBe(11);
       expect(Array.isArray(vm.enterpriseFeatures)).toBe(true);
-      expect(vm.enterpriseFeatures.length).toBe(17);
+      expect(vm.enterpriseFeatures.map((f: any) => f.key)).toEqual(offeredFeatureKeys(OSS_CONTEXT));
+      expect(vm.enterpriseFeatures.length).toBe(ALL_FEATURE_KEYS.length);
+    });
+
+    it("also lists a feature the build already allows, marked as not locked", () => {
+      const features = (createWrapper().vm as any).enterpriseFeatures;
+      expect(features.find((f: any) => f.key === "nodes")?.locked).toBe(false);
+      expect(features.find((f: any) => f.key === "incidents")?.locked).toBe(true);
     });
 
     it("renders one feature-list-item per enterprise feature in Open Source layout", () => {
       const wrapper = createWrapper();
       const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
-      // Open Source variant renders only enterprise features (17).
-      expect(items.length).toBe(17);
+      expect(items.length).toBe(offeredFeatureKeys(OSS_CONTEXT).length);
     });
 
     it("renders core + enterprise features for the Cloud layout", () => {
       (config as any).isCloud = "true";
-      (config as any).isEnterprise = "true";
+      (config as any).isEnterprise = "false";
       const wrapper = createWrapper();
       const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
-      // Cloud renders 11 core + 17 enterprise.
-      expect(items.length).toBe(28);
+      // Cloud renders 11 core + every feature it offers, included or not.
+      const cloud = { isEnterprise: false, isCloud: true, rbac: true };
+      expect(items.length).toBe(11 + offeredFeatureKeys(cloud).length);
+      expect(offeredFeatureKeys(cloud)).not.toContain("cipherKeys");
     });
   });
 
@@ -521,11 +549,98 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(openSpy).toHaveBeenCalledWith("https://o2.ws/contact_us", "_blank");
     });
 
-    it("clicking a feature item opens its doc link in a new tab", () => {
+    it("clicking a locked feature opens its in-product page and closes the dialog", async () => {
+      openSpy.mockClear();
       const wrapper = createWrapper();
+      const keys = offeredFeatureKeys(OSS_CONTEXT);
+      const index = keys.findIndex(
+        (key) => !!featureDocsUrl(key) && !checkFeatureAccess(key, OSS_CONTEXT).allowed,
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
       const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
-      items[0].trigger("click");
-      expect(openSpy).toHaveBeenCalledWith("https://o2.ws/sso", "_blank");
+      await items[index].trigger("click");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(mockRouterPush).toHaveBeenCalledWith({
+        name: "enterpriseFeatureLocked",
+        query: { feature: keys[index], org_identifier: "acme", source: "dialog" },
+      });
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
+    });
+
+    it("clicking a feature the build allows opens its docs in a new tab and keeps the dialog", async () => {
+      openSpy.mockClear();
+      const wrapper = createWrapper();
+      const keys = offeredFeatureKeys(OSS_CONTEXT);
+      const index = keys.indexOf("nodes");
+      expect(checkFeatureAccess("nodes", OSS_CONTEXT).allowed).toBe(true);
+      const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
+      expect(
+        items[index].find('[data-test="enterprise-upgrade-feature-external-link"]').exists(),
+      ).toBe(true);
+      await items[index].trigger("click");
+      expect(openSpy).toHaveBeenCalledWith(featureDocsUrl("nodes"), "_blank");
+      expect(mockRouterPush).not.toHaveBeenCalled();
+    });
+
+    it("clicking an allowed feature without a docs page opens its in-product page", async () => {
+      (config as any).isEnterprise = "true";
+      openSpy.mockClear();
+      const wrapper = createWrapper();
+      const context = { isEnterprise: true, isCloud: false, rbac: true };
+      const keys = offeredFeatureKeys(context);
+      expect(featureDocsUrl("passwordPolicy")).toBeUndefined();
+      const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
+      await items[keys.indexOf("passwordPolicy")].trigger("click");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "enterpriseFeatureLocked",
+          query: expect.objectContaining({ feature: "passwordPolicy", source: "dialog" }),
+        }),
+      );
+    });
+
+    it("sends every locked row to its in-product page", async () => {
+      openSpy.mockClear();
+      const wrapper = createWrapper();
+      const keys = offeredFeatureKeys(OSS_CONTEXT);
+      const items = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
+      for (const [index, key] of keys.entries()) {
+        if (checkFeatureAccess(key, OSS_CONTEXT).allowed) continue;
+        mockRouterPush.mockClear();
+        await items[index].trigger("click");
+        expect(mockRouterPush).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: "enterpriseFeatureLocked",
+            query: expect.objectContaining({ feature: key, source: "dialog" }),
+          }),
+        );
+      }
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it("renders each feature row as an OButton row so the keyboard can open it", () => {
+      const wrapper = createWrapper();
+      const rows = wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]');
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.element.tagName).toBe("BUTTON");
+        expect(row.attributes("data-variant")).toBe("row");
+      }
+    });
+
+    it.each([
+      ["standard", "false"],
+      ["cloud", "true"],
+    ])("lists every offered feature in the %s layout on an Enterprise build", (_, cloud) => {
+      (config as any).isEnterprise = "true";
+      (config as any).isCloud = cloud;
+      const wrapper = createWrapper();
+      const context = { isEnterprise: true, isCloud: cloud === "true", rbac: true };
+      expect(wrapper.find('[data-test="enterprise-upgrade-features-empty"]').exists()).toBe(false);
+      expect(wrapper.findAll('[data-test="enterprise-upgrade-feature-item"]').length).toBe(
+        (cloud === "true" ? 11 : 0) + offeredFeatureKeys(context).length,
+      );
     });
 
     const autobotCard = (wrapper: ReturnType<typeof createWrapper>) =>
@@ -535,7 +650,7 @@ describe("EnterpriseUpgradeDialog", () => {
           item
             .get('[data-test="enterprise-upgrade-feature-name"]')
             .text()
-            .startsWith(enUS.brand.autobot),
+            .startsWith(enUS.brand.askAutobot),
         )!;
 
     it("opens Home's assistant tab in the app from the assistant card when the user has it", async () => {
@@ -560,15 +675,21 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
     });
 
-    it("keeps the assistant card on its docs link when the user does not have the assistant", async () => {
+    it("sends the assistant card to its in-product page when the user does not have the assistant", async () => {
       const wrapper = createWrapper();
       const card = autobotCard(wrapper);
       expect(card.find('[data-test="enterprise-upgrade-feature-external-link"]').exists()).toBe(
-        true,
+        false,
       );
+      openSpy.mockClear();
       await card.trigger("click");
-      expect(openSpy).toHaveBeenCalledWith("https://o2.ws/ai_assistant", "_blank");
-      expect(mockRouterPush).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "enterpriseFeatureLocked",
+          query: expect.objectContaining({ feature: "aiAssistant", source: "dialog" }),
+        }),
+      );
     });
 
     it("getProgressColor returns red for >= 80, orange for 60-79, green for < 60", () => {
@@ -590,12 +711,12 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(openSpy).toHaveBeenCalledWith("https://o2.ws/download_resources", "_blank");
     });
 
-    it("opens the download page for Cloud", () => {
+    it("opens the contact page for Cloud, not a download", () => {
       (config as any).isCloud = "true";
       (config as any).isEnterprise = "true";
       const wrapper = createWrapper();
       (wrapper.vm as any).handlePrimaryButtonClick();
-      expect(openSpy).toHaveBeenCalledWith("https://o2.ws/download_resources", "_blank");
+      expect(openSpy).toHaveBeenCalledWith("https://o2.ws/contact_us", "_blank");
     });
 
     it("navigates to the license page for Enterprise without license", () => {

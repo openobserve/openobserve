@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="button"
               class="o2-hub-card group rounded-default border-border-default bg-surface-panel hover:border-accent hover:bg-surface-subtle focus-visible:ring-accent flex items-start gap-3 border p-4 text-left transition-colors outline-none focus-visible:ring-2"
               :data-test="item.dataTest || `section-hub-card-${item.key}`"
-              @click="item.locked ? openUpgradeDialog() : router.push(item.to)"
+              @click="openItem(item)"
             >
               <span
                 class="rounded-default bg-surface-subtle text-text-secondary group-hover:bg-tabs-hover-bg group-hover:text-accent mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center transition-colors"
@@ -79,6 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     size="xs"
                     class="lock-chip"
                   />
+                  <OTooltip v-if="lockTip(item)" side="top" :content="lockTip(item)" />
                 </span>
                 <span
                   v-if="item.description"
@@ -100,10 +101,13 @@ import { computed } from "vue";
 import { useRouter, type RouteLocationRaw } from "vue-router";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ConstrainedPage from "@/components/common/ConstrainedPage.vue";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { useI18nTyped } from "@/types/i18n";
+import { featureLockedLocation, type FeatureKey } from "@/utils/enterpriseFeatures";
+import { featureLockTip } from "@/utils/featureLockTip";
 
 const router = useRouter();
-const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
+const { t } = useI18nTyped();
 
 export interface SectionHubItem {
   key: string;
@@ -116,10 +120,12 @@ export interface SectionHubItem {
    * Present but unreachable — an enterprise/cloud-only section in a build
    * that doesn't unlock it. Shown normally (gold lock badge, no dimming)
    * instead of being filtered out (see `visible`); clicking opens the
-   * enterprise upgrade dialog instead of routing to `to`. Set from
+   * feature's locked page (`featureKey`) instead of routing to `to`. Set from
    * `checkFeatureAccess()` in utils/enterpriseFeatures.ts.
    */
   locked?: boolean;
+  /** The gate behind `locked`: where the click goes and what the lock tooltip names. */
+  featureKey?: FeatureKey;
   lockedMessage?: I18nText;
   lockedShowUpgradeCta?: boolean;
   /** The license lacks this feature: shows the lock but still opens `to`, whose page shows the license banner. */
@@ -142,6 +148,20 @@ const props = defineProps<{
 }>();
 
 const isImg = (icon: string) => icon.startsWith("img:");
+
+const lockTip = (item: SectionHubItem) =>
+  item.locked && item.featureKey ? featureLockTip(t, item.featureKey) : undefined;
+
+function openItem(item: SectionHubItem) {
+  if (!item.locked) {
+    router.push(item.to);
+    return;
+  }
+  const target = item.featureKey
+    ? featureLockedLocation(item.featureKey, router.currentRoute.value, "hub")
+    : { name: "enterpriseFeatures" };
+  router.push(target).catch(() => {});
+}
 
 // Drop items hidden by feature flags, then drop now-empty groups.
 const visibleGroups = computed(() =>

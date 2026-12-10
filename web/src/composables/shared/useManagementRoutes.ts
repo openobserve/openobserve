@@ -1,15 +1,35 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import { withFeatureGate } from "@/utils/enterpriseFeatures";
+import {
+  buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
+  withFeatureGate,
+  type FeatureKey,
+} from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
+import { embeddedLockedRoute } from "./embeddedLockedRoute";
 
 const Settings = () => import("@/components/settings/index.vue");
 const ASSISTANT_TAB_PAGES = new Map([
   ["toolsets", "aiToolsets"],
   ["memory", "aiMemory"],
 ]);
+
+const SETTINGS_LOCKABLE_FEATURES: FeatureKey[] = [
+  "regexPatterns",
+  "domainManagement",
+  "passwordPolicy",
+  "pipelineDestinations",
+  "oncall",
+  "storageSettings",
+  "correlationSettings",
+  "queryManagement",
+  "nodes",
+  "license",
+];
 
 const useManagementRoutes = () => {
   const routes: any = [
@@ -20,6 +40,8 @@ const useManagementRoutes = () => {
       meta: {
         keepAlive: true,
         titleKey: "menu.settings",
+        lockedRouteName: "settingsFeatureLocked",
+        lockedFeatureKeys: SETTINGS_LOCKABLE_FEATURES,
       },
       redirect: (to: any) => ({ name: "general", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
@@ -108,6 +130,8 @@ const useManagementRoutes = () => {
       query: to.query,
     }),
   });
+
+  routes[0].children.push(embeddedLockedRoute("settingsFeatureLocked"));
 
   // Shared stand-in page for any enterprise/cloud-only route this build
   // doesn't unlock — every `withFeatureGate` redirect lands here.

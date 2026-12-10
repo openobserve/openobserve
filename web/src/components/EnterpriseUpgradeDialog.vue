@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="dialog-split-layout flex max-h-[92vh] max-[56.25rem]:flex-col"
+        class="dialog-split-layout flex max-h-[90vh] max-[56.25rem]:flex-col"
         :class="{ 'cloud-layout': dialogConfig.isCloudLayout }"
       >
         <!-- Left Panel - Hero Section (hidden for Cloud) -->
@@ -197,8 +197,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :features-subtitle="dialogConfig.featuresSubtitle"
           :core-features="coreFeatures"
           :enterprise-features="enterpriseFeatures"
-          :is-dark="isDark"
-          @open="openFeature"
+          @open-feature="openFeaturePage"
         />
       </div>
     </div>
@@ -261,7 +260,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
-      openFeature,
+      openFeaturePage,
       navigateToLicense,
       handlePrimaryButtonClick,
     } = useEnterpriseOfferContent({ onBeforeNavigateAway: onDialogHide });
@@ -324,7 +323,7 @@ export default defineComponent({
       openDownloadPage,
       openDocsLink,
       contactSales,
-      openFeature,
+      openFeaturePage,
       navigateToLicense,
       handlePrimaryButtonClick,
       getProgressColor,

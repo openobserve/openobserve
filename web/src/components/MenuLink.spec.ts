@@ -445,6 +445,37 @@ describe("MenuLink", async () => {
     });
   });
 
+  describe("edition-locked tile", () => {
+    const mountLocked = (props: Record<string, unknown> = {}) =>
+      mount(MenuLink, {
+        props: { title: "Incidents", link: "/incidents", locked: true, ...props },
+        global: { plugins: [i18n, mockRouter], provide: { store } },
+      });
+
+    it("opens the feature's own locked page instead of navigating", async () => {
+      const push = vi.spyOn(mockRouter, "push").mockResolvedValue(undefined);
+      const w = mountLocked({ featureKey: "incidents" });
+      await w.get('[data-test="menu-link-/incidents-item-locked"]').trigger("click");
+      expect(push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "enterpriseFeatureLocked",
+          query: expect.objectContaining({ feature: "incidents", source: "nav" }),
+        }),
+      );
+      push.mockRestore();
+      w.unmount();
+    });
+
+    it("falls back to the catalog when the gate key is unknown", async () => {
+      const push = vi.spyOn(mockRouter, "push").mockResolvedValue(undefined);
+      const w = mountLocked();
+      await w.get('[data-test="menu-link-/incidents-item-locked"]').trigger("click");
+      expect(push).toHaveBeenCalledWith({ name: "enterpriseFeatures" });
+      push.mockRestore();
+      w.unmount();
+    });
+  });
+
   describe("license-locked tile screen-reader text", () => {
     it("names the lock with the supplied label and paints it gold", () => {
       const w = mount(MenuLink, {

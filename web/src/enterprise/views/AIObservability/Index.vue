@@ -118,7 +118,11 @@ import SectionRail from "@/components/common/SectionRail.vue";
 import type { SectionHubGroup, SectionHubItem } from "@/components/common/SectionHub.vue";
 import { navSection } from "./navSection";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import {
+  buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
+} from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
   AI_OBSERVABILITY_TABBED_ITEMS,
@@ -235,6 +239,7 @@ const sectionEntries = computed<SectionEntry[]>(() => {
       tabOf: section.tabOf,
       footer: section.footer,
       locked,
+      featureKey: section.featureKey ?? undefined,
       lockedMessage,
       lockedLabel: locked ? lockedMessage : undefined,
     };
@@ -271,6 +276,7 @@ const railItems = computed<SectionEntry[]>(() => {
       dataTest: item.dataTest,
       group: entry.group,
       locked: !open || undefined,
+      featureKey: open ? undefined : entry.featureKey,
       lockedMessage: open ? undefined : entry.lockedMessage,
       lockedLabel: open ? undefined : entry.lockedMessage,
     });
@@ -292,17 +298,28 @@ const toolsOpen = ref(false);
 
 // A locked entry goes where a locked rail item does (see SectionRail).
 function openEntry(entry: SectionEntry) {
-  Promise.resolve(router.push(entry.locked ? { name: "enterpriseFeatures" } : entry.to)).catch(
-    () => {},
-  );
+  Promise.resolve(router.push(entry.locked ? lockedTarget(entry) : entry.to)).catch(() => {});
+}
+
+function lockedTarget(entry: SectionEntry) {
+  return entry.featureKey
+    ? featureLockedLocation(entry.featureKey, route, "ai")
+    : { name: "enterpriseFeatures" };
 }
 
 // Looked up in the full table so a deep link to a hidden section still lights its rail item.
 const TAB_OF_SECTION = new Map(AI_OBSERVABILITY_SECTIONS.map((s) => [s.key, s.tabOf]));
 
-const activeSection = computed<string>(
-  () => TAB_OF_SECTION.get(activeTab.value) ?? activeTab.value,
-);
+// On the embedded locked page the lit item is the one that carries the locked feature, any tab of it included.
+const activeSection = computed<string>(() => {
+  if (route.name === "aiFeatureLocked") {
+    const entry = sectionEntries.value.find(
+      (candidate) => !!candidate.featureKey && candidate.featureKey === route.query.feature,
+    );
+    return entry ? (entry.tabOf ?? entry.key) : "";
+  }
+  return TAB_OF_SECTION.get(activeTab.value) ?? activeTab.value;
+});
 
 const activeTabs = computed<SectionEntry[]>(() => {
   const item = TAB_OF_SECTION.get(activeTab.value);
@@ -314,9 +331,7 @@ function openTab(key: string | number) {
   if (key === activeTab.value) return;
   const tab = activeTabs.value.find((entry) => entry.key === key);
   if (!tab) return;
-  Promise.resolve(router.push(tab.locked ? { name: "enterpriseFeatures" } : tab.to)).catch(
-    () => {},
-  );
+  Promise.resolve(router.push(tab.locked ? lockedTarget(tab) : tab.to)).catch(() => {});
 }
 
 const ITEM_SUBTITLES: Record<AiObservabilityTabbedItemKey, I18nKey> = {

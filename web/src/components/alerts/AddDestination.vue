@@ -592,7 +592,7 @@ import SlackDestinationSetup from "./SlackDestinationSetup.vue";
 import SlackAppDestinationForm from "./SlackAppDestinationForm.vue";
 import SlackAppSwitchBanner from "./SlackAppSwitchBanner.vue";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
-import { orgAdminFlag } from "@/components/ai-assistant/share/chatShare";
+import { orgAdminFlag } from "@/utils/orgAdmin";
 import type { SlackDisabledReason } from "@/types/slack";
 import {
   isSlackAppDestination,

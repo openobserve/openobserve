@@ -75,6 +75,7 @@ import { useFeatureNames } from "@/composables/useFeatureLock";
 import {
   buildFeatureGateContext,
   featureGateLabelKey,
+  featureLockedLocation,
   isFeatureKey,
 } from "@/utils/enterpriseFeatures";
 
@@ -720,7 +721,11 @@ function onChildClick(event: MouseEvent, child: SubnavChild) {
   if (child.locked) {
     event.preventDefault();
     close();
-    router.push({ name: "enterpriseFeatures" }).catch(() => {});
+    const target =
+      child.gate && isFeatureKey(child.gate)
+        ? featureLockedLocation(child.gate, router.currentRoute.value, "nav")
+        : { name: "enterpriseFeatures" };
+    router.push(target).catch(() => {});
     return;
   }
   markRailNavigation?.(event);

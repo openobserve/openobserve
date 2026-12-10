@@ -3165,6 +3165,19 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tab.locked).toBe(true);
   });
 
+  it("opens the anomaly detection page, not a dialog, when the locked tab is clicked", async () => {
+    const wrapper: any = await mountAlertList();
+    const push = vi.spyOn(wrapper.vm.$router, "push").mockResolvedValue(undefined as any);
+    await wrapper.vm.onAlertTabChange("anomalyDetection");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "enterpriseFeatureLocked",
+        query: expect.objectContaining({ feature: "anomalyDetection", source: "nav" }),
+      }),
+    );
+    expect(wrapper.vm.activeTab).not.toBe("anomalyDetection");
+  });
+
   it("should show anomalyDetection tab locked by default (no env vars set)", async () => {
     // isEnterprise defaults to "false" → feature locked, not hidden
     const wrapper: any = await mountAlertList();

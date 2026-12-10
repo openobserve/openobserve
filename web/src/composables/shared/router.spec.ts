@@ -1062,7 +1062,7 @@ describe("useRoutes (router.ts)", () => {
       );
       expect(next).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "dbmInsights", org_identifier: undefined, redirect: "/x" },
+        query: { feature: "dbmInsights", org_identifier: undefined },
       });
     });
 
@@ -1088,7 +1088,7 @@ describe("useRoutes (router.ts)", () => {
       );
       expect(next).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "dbmInsights", org_identifier: undefined, redirect: "/x" },
+        query: { feature: "dbmInsights", org_identifier: undefined },
       });
     });
 
@@ -1572,7 +1572,7 @@ describe("useRoutes (router.ts)", () => {
 
       expect(mockNext).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "test_org", redirect: "/x" },
+        query: { feature: "anomalyDetection", org_identifier: "test_org" },
       });
 
       delete (window as any).store;
@@ -1595,7 +1595,7 @@ describe("useRoutes (router.ts)", () => {
 
       expect(mockNext).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "test_org", redirect: "/x" },
+        query: { feature: "anomalyDetection", org_identifier: "test_org" },
       });
 
       delete (window as any).store;
@@ -1660,7 +1660,7 @@ describe("useRoutes (router.ts)", () => {
 
       expect(mockNext).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "my_org", redirect: "/x" },
+        query: { feature: "anomalyDetection", org_identifier: "my_org" },
       });
 
       delete (window as any).store;
@@ -1683,7 +1683,7 @@ describe("useRoutes (router.ts)", () => {
 
       expect(mockNext).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "my_org", redirect: "/x" },
+        query: { feature: "anomalyDetection", org_identifier: "my_org" },
       });
 
       delete (window as any).store;
@@ -3007,7 +3007,7 @@ describe("useRoutes (router.ts)", () => {
       const next = enter(findRoute(useRoutes().homeChildRoutes, name));
       expect(next).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
-        query: { feature, org_identifier: "acme", redirect: to.fullPath },
+        query: { feature, org_identifier: "acme" },
       });
     });
 
@@ -3023,7 +3023,7 @@ describe("useRoutes (router.ts)", () => {
         const next = enter(findRoute(useRoutes().homeChildRoutes, name));
         expect(next).toHaveBeenCalledWith({
           name: "enterpriseFeatureLocked",
-          query: { feature, org_identifier: "acme", redirect: to.fullPath },
+          query: { feature, org_identifier: "acme" },
         });
       } finally {
         store.state.zoConfig = previous;
@@ -3038,7 +3038,7 @@ describe("useRoutes (router.ts)", () => {
         const next = enter(findRoute(useRoutes().homeChildRoutes, "downtimes"));
         expect(next).toHaveBeenCalledWith({
           name: "enterpriseFeatureLocked",
-          query: { feature: "downtimes", org_identifier: "acme", redirect: to.fullPath },
+          query: { feature: "downtimes", org_identifier: "acme" },
         });
       } finally {
         store.state.zoConfig = previous;

@@ -4062,11 +4062,11 @@
     "enterprise_offer": {
       "cloud": {
         "hero_title": "Enterprise Features",
-        "offer_text": "Get all enterprise features completely free when you self-host OpenObserve",
-        "badge_text": "Free up to 50GB / day",
+        "offer_text": "Included in your OpenObserve Cloud subscription. Contact us to switch on anything that is not available to you yet.",
+        "badge_text": "Included in your Cloud subscription",
         "features_title": "OpenObserve Cloud Features",
         "features_subtitle": "All features included in your cloud subscription",
-        "primary_button_text": "Download Now"
+        "primary_button_text": "Contact us"
       },
       "enterprise_without_license": {
         "hero_title": "Enterprise Features",
@@ -4087,12 +4087,12 @@
         "primary_button_text": "Manage License"
       },
       "open_source": {
-        "hero_title": "Get Enterprise Edition",
-        "offer_text": "Download and unlock all enterprise features completely free",
-        "badge_text": "Free up to 50GB / day",
+        "hero_title": "Get Enterprise edition",
+        "offer_text": "Runs in your own environment. Free up to 50 GB per day.",
+        "badge_text": "Free up to 50 GB per day",
         "features_title": "Unlock All Enterprise Features",
         "features_subtitle": "Everything you need for production-ready observability",
-        "primary_button_text": "Download Now"
+        "primary_button_text": "Download now"
       },
       "core_features": {
         "logs_metrics_traces": {
@@ -4137,92 +4137,6 @@
         "multilingual_gui": {
           "name": "Multilingual GUI",
           "note": "Advanced internationalization support"
-        }
-      },
-      "enterprise_features": {
-        "single_sign_on": {
-          "name": "Single Sign On",
-          "note": "Seamless authentication with SSO providers"
-        },
-        "rbac": {
-          "name": "Role Based Access Control",
-          "note": "Granular permissions and user management"
-        },
-        "federated_search": {
-          "name": "Federated Search / Supercluster",
-          "note": "Distribute queries across multiple clusters"
-        },
-        "query_management": {
-          "name": "Query Management",
-          "note": "Advanced query monitoring and optimization"
-        },
-        "workload_management": {
-          "name": "Workload Management",
-          "note": "Priority-based resource allocation and QoS"
-        },
-        "audit_trail": {
-          "name": "Audit Trail",
-          "note": "Complete activity logging for compliance"
-        },
-        "sensitive_data_redaction": {
-          "name": "Sensitive Data Redaction",
-          "note": "Protect PII and sensitive information"
-        },
-        "pipeline_remote_destinations": {
-          "name": "Pipeline Remote Destinations",
-          "note": "Send data to remote destinations"
-        },
-        "query_optimizer": {
-          "name": "Query Optimizer / Aggregation Cache",
-          "note": "TopK aggregation and query optimization"
-        },
-        "incident_management": {
-          "name": "Incident Management",
-          "note": "Track and manage incidents efficiently"
-        },
-        "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
-          "note": "Automated SRE operations and insights"
-        },
-        "ai_assistant": {
-          "name": "@:{'brand.autobot'}",
-          "note": "Intelligent query and analysis assistance"
-        },
-        "anomaly_detection": {
-          "name": "Anomaly Detection",
-          "note": "Automatically detect anomalies in data"
-        },
-        "metrics_auto_downsampling": {
-          "name": "Metrics Auto Downsampling",
-          "note": "Automatic metrics aggregation over time"
-        },
-        "log_patterns": {
-          "name": "Log Patterns",
-          "note": "Discover patterns in log data"
-        },
-        "mcp_server": {
-          "name": "MCP Server",
-          "note": "Model Context Protocol server integration"
-        },
-        "rate_limiting": {
-          "name": "Rate Limiting",
-          "note": "Control query and ingestion rates"
-        },
-        "broadcast_join": {
-          "name": "Broadcast Join",
-          "note": "Optimized distributed join operations"
-        },
-        "logs_metrics_traces_correlation": {
-          "name": "Logs, Metrics & Traces Correlation",
-          "note": "Automated detection and correlation"
-        },
-        "service_maps": {
-          "name": "Service Graph",
-          "note": "Visualize service dependencies"
-        },
-        "byob": {
-          "name": "Bring Your Own Bucket",
-          "note": "Route org data to your own cloud bucket"
         }
       },
       "buttons": {
@@ -6780,8 +6694,8 @@
     },
     "legendBeta": "Early access",
     "legendHa": "High availability",
-    "docsFooter": "Every feature links to its docs.",
-    "viewAllDocs": "View all documentation",
+    "docsFooter": "Select a feature to see what it does and how to get it.",
+    "viewAllDocs": "View all documentation →",
     "locked": "Unlock {feature} with OpenObserve Enterprise.",
     "availableIn": "Available in OpenObserve Enterprise",
     "rbacDisabled": "RBAC is turned off for this organization. Ask your administrator to enable it.",
@@ -6815,7 +6729,787 @@
       "downtimes": "Silence alerts during planned maintenance windows.",
       "alertCalibration": "Review how your alerts perform and tune the noisy ones.",
       "semanticGroups": "Import semantic groups so related alerts correlate into one incident.",
-      "dbmInsights": "Find deadlocks, blocked queries and unhealthy tables in your databases."
+      "dbmInsights": "Find deadlocks, blocked queries and unhealthy tables in your databases.",
+      "cipherKeys": "Search encrypted log fields by decrypting them at query time, never on disk.",
+      "aiToolsets": "Extend the AI agent with your own MCP servers, command-line tools and skills.",
+      "regexPatterns": "Mask, hash or drop sensitive data in logs and traces with regex patterns.",
+      "domainManagement": "Control who can sign in with SSO by email domain or individual address.",
+      "passwordPolicy": "Enforce password rules, expiry, reuse limits and lockout for native accounts.",
+      "pipelineDestinations": "Send pipeline output to other OpenObserve instances or external HTTP endpoints.",
+      "storageSettings": "Store your telemetry in your own S3, Azure Blob or Google Cloud Storage bucket.",
+      "queryManagement": "Monitor running queries across your instance and cancel the ones you choose.",
+      "nodes": "Check the health of every node in your cluster in one table.",
+      "license": "Manage your license key and track ingestion against your limit.",
+      "correlationSettings": "Tune how logs, metrics and traces are matched to the services they belong to.",
+      "llmProviders": "Connect the language models that judge and score your AI traffic.",
+      "slack": "Ask OpenObserve questions from Slack and get read-only answers.",
+      "federatedSearch": "Query every cluster in a supercluster from one place and get a single combined result.",
+      "auditTrail": "Record who did what across every organization, as searchable logs you can alert on.",
+      "metricsDownsampling": "Shrink old metrics into coarser data points to cut storage and speed up historical queries.",
+      "rateLimiting": "Cap API request rates per module and per role to protect against abuse.",
+      "sreAgent": "Run the background service behind AI chat, incident analysis and root cause analysis."
+    },
+    "benefits": {
+      "enterprise": {
+        "first": "See which services call each other and how many requests flow between them.",
+        "second": "Read service health by color, from green for healthy to red for repeated failures.",
+        "third": "Tell inferred dependencies such as databases and queues from instrumented service calls."
+      },
+      "rbac": {
+        "first": "Create custom roles with granular permissions beyond Admin, Editor and Viewer.",
+        "second": "Control access per action: list, get, create, update and delete.",
+        "third": "Manage users, roles, service accounts and user groups from the IAM panel."
+      },
+      "cipherKeys": {
+        "first": "Read original values in encrypted logs with the decrypt and decrypt_path functions.",
+        "second": "Query decrypted values without writing decrypted data to disk.",
+        "third": "Keep keys in OpenObserve or in Akeyless, using AES-256 SIV or Google Tink."
+      },
+      "aiToolsets": {
+        "first": "Connect the AI agent to remote MCP servers that expose tools for your environment.",
+        "second": "Let the agent run approved command-line tools, with an optional confirmation step.",
+        "third": "Teach the agent your runbooks as Markdown skills, scoped to one organization."
+      },
+      "regexPatterns": {
+        "first": "Redact, hash or drop sensitive values before they are stored on disk.",
+        "second": "Protect data you already stored by masking or dropping values at query time.",
+        "third": "Search hashed values with match_all_hash without exposing the original data."
+      },
+      "domainManagement": {
+        "first": "Allow SSO sign-in for everyone on your company email domain.",
+        "second": "Limit a partner domain to the specific email addresses you list.",
+        "third": "Add or remove domains and individual addresses as your team changes."
+      },
+      "passwordPolicy": {
+        "first": "Set password length and require uppercase, lowercase, digit and special characters.",
+        "second": "Expire passwords after a set number of days, with a warning at sign-in beforehand.",
+        "third": "Lock accounts after repeated failed sign-ins, with lockouts that escalate."
+      },
+      "pipelineDestinations": {
+        "first": "Send transformed data to another OpenObserve instance or any HTTP endpoint.",
+        "second": "Choose JSON or NDJSON output to match what the destination expects.",
+        "third": "Queue data on disk and retry delivery when a destination is unreachable."
+      },
+      "storageSettings": {
+        "first": "Keep telemetry in a bucket you own, in your account and region.",
+        "second": "Apply your own access policies, such as IAM, bucket policy and KMS.",
+        "third": "Configure the bucket yourself under Settings, Storage Settings."
+      },
+      "queryManagement": {
+        "first": "See running queries from dashboards, alerts, logs and reports in one place.",
+        "second": "Cancel a running query from the page.",
+        "third": "Group activity by user to see who is running the most work."
+      },
+      "nodes": {
+        "first": "See CPU, memory and TCP connections for every node.",
+        "second": "Spot offline nodes through color-coded status.",
+        "third": "Compare nodes by type, version, region and cluster across a super cluster."
+      },
+      "license": {
+        "first": "See whether your license is active or expired, and its daily ingestion limit.",
+        "second": "Track ingestion usage against the limit your license sets.",
+        "third": "Check a new license key first and see what changes if it lowers your limits."
+      },
+      "correlationSettings": {
+        "first": "Group differently named fields into one semantic dimension, such as a Kubernetes deployment.",
+        "second": "Map alternate field names to a canonical field so telemetry still correlates.",
+        "third": "Correlate streams that lack a service attribute by cluster or namespace instead."
+      },
+      "llmProviders": {
+        "first": "Store the base URL and credentials for the models your LLM judges call.",
+        "second": "Set a default provider and a default model for each one.",
+        "third": "Use the same providers to run judge-based evaluations on your LLM traffic."
+      },
+      "genAiAgentMapping": {
+        "first": "Choose which telemetry attributes name each agent and set its environment and version.",
+        "second": "Add fallback fields for when the standard gen_ai attribute is missing.",
+        "third": "See what share of traces each mapping covers over the past 24 hours."
+      },
+      "incidents": {
+        "first": "Group related alert firings into one incident to cut alert noise.",
+        "second": "Get one incident notification instead of one per repeated alert firing.",
+        "third": "Review root cause analysis next to correlated logs, metrics and traces."
+      },
+      "workflows": {
+        "first": "Run a visual chain of steps automatically when an alert fires.",
+        "second": "Query data, transform it with JavaScript and branch on conditions along the way.",
+        "third": "Send results to a webhook destination or write them into a stream."
+      },
+      "oncall": {
+        "first": "Page responders by email, webhook, SMS or voice call until someone acknowledges.",
+        "second": "Escalate rung by rung through each team's escalation policy.",
+        "third": "See which team members can actually be reached on each channel."
+      },
+      "logPatterns": {
+        "first": "Collapse thousands of similar log lines into a short list of recurring templates.",
+        "second": "See how often each pattern occurs and which values fill its wildcards.",
+        "third": "Filter your logs by a single wildcard value without writing a query."
+      },
+      "correlation": {
+        "first": "Open related logs, metrics and traces for a service from one panel.",
+        "second": "Investigate telemetry of the same service together instead of searching each signal.",
+        "third": "Start from a service graph node and jump to its logs, traces and metrics."
+      },
+      "aiAssistant": {
+        "first": "Ask questions about logs, metrics and traces in natural language.",
+        "second": "Generate SQL, PromQL and VRL queries and validate them before they run.",
+        "third": "Create dashboards and alerts through chat."
+      },
+      "alertInsights": {
+        "first": "Track alert volume over time to see how often alerts fire.",
+        "second": "Filter to failed or silenced alert executions to find the alerts that need work.",
+        "third": "Open an alert from the insights view to edit it or review its history."
+      },
+      "agentGraph": {
+        "first": "See which tools, models, services and datastores each agent interacts with.",
+        "second": "View agent topology per environment and compare versions separately.",
+        "third": "Build the graph from the gen_ai attributes already in your traces."
+      },
+      "agentBehavior": {
+        "first": "Find agents that call the same tool many times in one trace.",
+        "second": "See agent failures grouped by failure class.",
+        "third": "Open the worst traces behind a signal to see the repeated calls or errors."
+      },
+      "discovery": {
+        "first": "Find unhealthy spans, traces and sessions that are worth reviewing.",
+        "second": "Rank traffic by the number of unhealthy score dimensions.",
+        "third": "Send findings to an annotation queue and filter by review status."
+      },
+      "queues": {
+        "first": "Create review queues that pin the score configs reviewers score against.",
+        "second": "Track per-item review progress across spans, traces and sessions.",
+        "third": "Promote human-verified results into a golden dataset."
+      },
+      "datasets": {
+        "first": "Build golden datasets of inputs with human-approved expected outputs.",
+        "second": "Source cases manually, from telemetry or from annotation queue review.",
+        "third": "Keep dataset versions so you can return to an earlier state."
+      },
+      "prompts": {
+        "first": "Save each prompt change as an immutable version with a commit message.",
+        "second": "Release or roll back by moving a label such as production to another version.",
+        "third": "Compare two versions side by side and review traffic, errors, latency and cost."
+      },
+      "playground": {
+        "first": "Run the same cases against several prompt and model variants side by side.",
+        "second": "Stream each answer live, then score it to read the judge's reasoning.",
+        "third": "Share a run to save it, and keep drafts out of your evaluation analytics."
+      },
+      "experiments": {
+        "first": "Run a fixed set of dataset cases through a task and scorers.",
+        "second": "Pin a dataset snapshot so later edits do not change a run in progress.",
+        "third": "Compare two experiments to see which cases regressed or improved."
+      },
+      "remoteTasks": {
+        "first": "Publish an HTTP service once and reference it from experiments by name and version.",
+        "second": "Require a passing test connection before an experiment can use a task version.",
+        "third": "Choose bearer, basic or API key authentication for each task."
+      },
+      "evaluations": {
+        "first": "Score live traces and spans automatically with LLM judge or remote scorers.",
+        "second": "Define healthy and unhealthy thresholds with numeric, categorical or boolean scores.",
+        "third": "Control what is evaluated and how much is sampled with eval jobs."
+      },
+      "scheduledSearch": {
+        "first": "Schedule a search job instead of re-running the query by hand.",
+        "second": "Review the events a scheduled job returns each time it runs.",
+        "third": "Check each job's status and manage jobs from the list."
+      },
+      "customBranding": {
+        "first": "Replace the default OpenObserve logo in the header with your own.",
+        "second": "Set your own logo text next to the logo.",
+        "third": "Manage branding from General Settings in the _meta organization."
+      },
+      "slack": {
+        "first": "Ask questions about your data from Slack, answered with your own permissions.",
+        "second": "Link Slack accounts automatically by company email domain, or with Sign in with Slack.",
+        "third": "Connect with Socket Mode so Slack needs no public URL to reach your instance."
+      },
+      "searchInspector": {
+        "first": "See results returned, events scanned and time taken for a search.",
+        "second": "Break a search down by node, role and operation, each with its duration.",
+        "third": "View the SQL query and trace ID of the job and copy them."
+      },
+      "pipelineBackfill": {
+        "first": "Re-run a pipeline over a time range of past data that you choose.",
+        "second": "Process the range in chunks, with your own chunk size and delay between chunks.",
+        "third": "Optionally delete existing destination data for the range first, after a confirmation."
+      },
+      "privateLocations": {
+        "first": "Run Synthetics checks against internal systems that are not exposed to the internet.",
+        "second": "Deploy several agents under one location name so they share work and survive host loss.",
+        "third": "Use Net agents for HTTP, TCP, TLS and SSH, or Browser agents for journeys."
+      },
+      "downtimes": {
+        "first": "Silence notifications for alerts, anomaly detections, Synthetics checks and SLOs.",
+        "second": "Keep monitoring running during the window while notifications are held back.",
+        "third": "Preview which items a downtime matches before you save it."
+      },
+      "alertCalibration": {
+        "first": "Flag alerts that fail, lack a destination, fire noisily or never fire.",
+        "second": "Get a suggested fix per finding, such as attaching a destination or raising a threshold.",
+        "third": "Review each suggested change in Edit Alert; it applies only when you save."
+      },
+      "anomalyDetection": {
+        "first": "Learn normal behavior with Random Cut Forest models instead of hand-set thresholds.",
+        "second": "Run detection on any logs, metrics or traces stream, with seasonality found automatically.",
+        "third": "Retrain automatically every 1, 7 or 14 days to keep the model current."
+      },
+      "semanticGroups": {
+        "first": "Import semantic groups in bulk from a JSON file.",
+        "second": "Preview which groups are new, modified or unchanged before you apply them.",
+        "third": "Share group definitions across organizations with Export to JSON and Import from JSON."
+      },
+      "dbmInsights": {
+        "first": "Rank your heaviest queries and compare them with earlier activity.",
+        "second": "Find deadlocks and the blocking sessions that hold up other queries.",
+        "third": "Check table health, such as size and vacuum state, where the database supports it."
+      },
+      "federatedSearch": {
+        "first": "Run one query on the Logs page instead of signing in to each cluster.",
+        "second": "Pick one cluster, several, or none to search all clusters at the same time.",
+        "third": "Keep data in the cluster that ingested it."
+      },
+      "auditTrail": {
+        "first": "Capture every non-ingestion API call made by users across all organizations.",
+        "second": "Query audit events in the audit stream of the _meta organization.",
+        "third": "Build dashboards and alerts on audit events. Audit logging is off by default and must be enabled first."
+      },
+      "metricsDownsampling": {
+        "first": "Summarize metrics older than an age you choose into one point per time block.",
+        "second": "Pick the aggregation per rule: average, sum, count, min, max, first or last.",
+        "third": "Target streams with a regular expression and set several rules at once."
+      },
+      "rateLimiting": {
+        "first": "Set request limits for each API module.",
+        "second": "Apply limits per role, so different teams get different ceilings.",
+        "third": "Edit rules as a table or as JSON."
+      },
+      "sreAgent": {
+        "first": "Ask questions about logs, metrics and traces in plain language and get generated queries.",
+        "second": "Analyze incidents with AI root cause analysis that re-runs as the incident changes.",
+        "third": "Extend the agent with custom toolsets and skills that you manage for each organization."
+      }
+    },
+    "chip": {
+      "enterprise": "Enterprise",
+      "beta": "Beta",
+      "ha": "High availability"
+    },
+    "lockedPage": {
+      "notIncluded": "Not included in this edition",
+      "downloadEnterprise": "Download Enterprise",
+      "docsLink": "Read the {feature} docs",
+      "stepsTitle": "Switch this install to Enterprise",
+      "stepsIntro": "Enterprise runs in your own environment. There is no hosted trial.",
+      "stepDownload": "Download the Enterprise build.",
+      "stepRun": "Run it in place of the open-source build, following the install guide.",
+      "stepSignIn": "Sign in. {feature} and the other Enterprise features are available.",
+      "installGuide": "Install guide →",
+      "seeAll": "See all Enterprise features →",
+      "pricing": "Pricing above 50 GB",
+      "stepLabel": "Step {number}",
+      "previewTitle": "What it looks like",
+      "previewIllustration": "Illustration",
+      "previewScreenshot": "Screenshot",
+      "previewBlogLink": "Full walkthrough →",
+      "legendLabel": "Legend",
+      "askAdminTitle": "Ask your administrator",
+      "askAdminBody": "Switching to Enterprise is done by an administrator of this OpenObserve install. Share this page with them.",
+      "copyLink": "Copy link to this page",
+      "illustration": {
+        "security": "Illustration of a shield protecting data",
+        "scale": "Illustration of a cluster of connected servers",
+        "ai": "Illustration of an automated workflow with a spark of intelligence",
+        "analysis": "Illustration of charts and linked data streams",
+        "incidents": {
+          "hint": "Illustration · click an incident",
+          "label": "Illustration of the Incidents page. Select an incident, then open its overview, alert graph, analysis or activity.",
+          "listTitle": "Incidents",
+          "tabsLabel": "Incident views",
+          "tabs": {
+            "overview": "Overview",
+            "graph": "Alert graph",
+            "rca": "Incident analysis",
+            "activity": "Activity"
+          },
+          "severity": {
+            "p1": "P1 - critical",
+            "p2": "P2 - high",
+            "p3": "P3 - medium"
+          },
+          "status": {
+            "open": "Open",
+            "acknowledged": "Acknowledged",
+            "resolved": "Resolved"
+          },
+          "alerts": "{count} alert | {count} alerts",
+          "firings": "{count} firing | {count} firings",
+          "summary": "{firings} firings from {alerts} grouped into this one incident",
+          "chartTitle": "Alert activity",
+          "relatedTitle": "Related alerts",
+          "mark": {
+            "first": "First alert",
+            "peak": "Peak",
+            "latest": "Latest alert"
+          },
+          "graphLabel": "Service chain from frontend to ledger-db with the affected services highlighted",
+          "graphCaption": "The incident traces back to {service}. Services that call it are affected too.",
+          "service": {
+            "frontend": "frontend",
+            "checkout": "checkout",
+            "payments": "payments",
+            "ledgerDb": "ledger-db"
+          },
+          "rcaTitle": "Likely cause",
+          "rcaRerun": "Re-runs as the incident changes",
+          "evidenceTitle": "Correlated telemetry",
+          "signal": {
+            "logs": "Logs",
+            "traces": "Traces",
+            "metrics": "Metrics"
+          },
+          "signalValue": {
+            "logs": "{count} related errors",
+            "traces": "{count} slow traces",
+            "metrics": "{count} anomalies"
+          },
+          "event": {
+            "created": "Incident opened from {alerts} grouped alerts",
+            "analysis": "Incident analysis finished",
+            "acknowledged": "Status changed to acknowledged",
+            "resolved": "Status changed to resolved"
+          },
+          "hintLine": "Select an incident, then switch between its views.",
+          "items": {
+            "paymentFailures": {
+              "title": "Payment failures on checkout",
+              "cause": "The payments service ran out of database connections after the 14:05 deploy. Its calls time out, and checkout keeps retrying them.",
+              "comment": "Rolling back the 14:05 deploy of payments.",
+              "alert": {
+                "errorRate": "payments error rate",
+                "latency": "checkout p99 latency",
+                "restarts": "payments pod restarts"
+              }
+            },
+            "checkoutLatency": {
+              "title": "Checkout latency above 2 s",
+              "cause": "A cache flush in checkout doubled its calls to payments. Retries piled up and slowed every request.",
+              "comment": "Cache warm-up is running. Watching p99 for the next hour.",
+              "alert": {
+                "latency": "checkout p99 latency",
+                "errorRate": "frontend 5xx rate"
+              }
+            },
+            "ledgerDisk": {
+              "title": "Disk usage on ledger-db",
+              "cause": "Write-ahead log files were not rotated, so the disk filled up. Space was freed and rotation was fixed.",
+              "comment": "Rotation fixed and disk back under 60%.",
+              "alert": {
+                "diskUsage": "ledger-db disk usage"
+              }
+            }
+          }
+        },
+        "serviceGraph": {
+          "hint": "Illustration · click a service",
+          "label": "Illustration of a service graph. Select a service to read its status.",
+          "frontend": "frontend",
+          "checkout": "checkout",
+          "inventory": "inventory",
+          "payments": "payments",
+          "ledgerDb": "ledger-db",
+          "requestRate": "{rate} req/s",
+          "errorRate": "{percent}% errors",
+          "status": {
+            "healthy": "Healthy",
+            "degraded": "Degraded",
+            "failing": "Failing"
+          },
+          "legendInferred": "Inferred dependency",
+          "sentence": {
+            "frontend": "Serves every request and calls checkout and inventory without errors.",
+            "checkout": "Slower than usual because most of its calls to payments are failing.",
+            "inventory": "Answers stock lookups quickly and reads from the ledger database.",
+            "payments": "14% of calls from checkout fail. This is the service to open first.",
+            "ledgerDb": "Never instrumented. It is inferred from the calls inventory makes to it."
+          }
+        },
+        "correlation": {
+          "hint": "Illustration · click a service",
+          "label": "Illustration of the correlation panel. Select a service, then switch between its correlated logs, metrics and traces.",
+          "listTitle": "Services",
+          "tabsLabel": "Correlated telemetry",
+          "tabs": {
+            "logs": "Logs",
+            "metrics": "Metrics",
+            "traces": "Traces"
+          },
+          "health": {
+            "healthy": "Healthy",
+            "degraded": "Degraded",
+            "critical": "Critical"
+          },
+          "service": {
+            "frontend": "frontend",
+            "checkout": "checkout",
+            "payments": "payments"
+          },
+          "title": "Correlated streams - {service}",
+          "timeRange": "{start} - {end} ({minutes} min)",
+          "correlatedBy": "Correlated by:",
+          "logsTitle": "Logs - {stream}",
+          "logsDescription": "Correlated logs for service {service}",
+          "logColumns": {
+            "time": "_timestamp",
+            "level": "level",
+            "body": "body"
+          },
+          "metricsTitle": "Time series for {stream}",
+          "group": {
+            "compute": "Compute",
+            "memory": "Memory",
+            "network": "Network"
+          },
+          "tracesTitle": "Dimension-based correlation",
+          "tracesSubtitle": "Traces from service: {service}",
+          "tracesCount": "{count} traces",
+          "traceColumns": {
+            "time": "Timestamp (UTC)",
+            "service": "Service",
+            "operation": "Operation name",
+            "duration": "Duration",
+            "spans": "Spans"
+          },
+          "log": {
+            "frontend": {
+              "a": "GET /cart 200 in 182 ms",
+              "b": "GET /checkout 200 in 241 ms",
+              "c": "Session started for a new visitor"
+            },
+            "checkout": {
+              "a": "Payment request to payments timed out after 3 s",
+              "b": "Retrying payment request, attempt 2 of 3",
+              "c": "Order 4821 created"
+            },
+            "payments": {
+              "a": "Card authorization failed: upstream returned 503",
+              "b": "Connection pool exhausted, 12 requests waiting",
+              "c": "Authorization request received"
+            }
+          },
+          "operation": {
+            "frontend": {
+              "a": "GET /cart",
+              "b": "GET /checkout",
+              "c": "POST /cart/items"
+            },
+            "checkout": {
+              "a": "POST /orders",
+              "b": "POST /payments/authorize",
+              "c": "GET /orders/{id}"
+            },
+            "payments": {
+              "a": "authorize",
+              "b": "capture",
+              "c": "refund"
+            }
+          },
+          "hintLine": "Select a service, then switch between its logs, metrics and traces."
+        },
+        "oncall": {
+          "hint": "Illustration · pick a team",
+          "label": "Illustration of an on-call team page. Select a team, then switch between its escalation policy and who can be reached on each channel.",
+          "listTitle": "Teams",
+          "tabsLabel": "Team views",
+          "tabs": {
+            "policy": "Escalation policy",
+            "members": "Members"
+          },
+          "memberCount": "{count} member | {count} members",
+          "policyTitle": "Who gets paged, and how long after",
+          "atOnce": "At once",
+          "after": "After {count} min",
+          "wholeTeam": "Whole team",
+          "unreachableCount": "{count} of {total} unreachable",
+          "then": "Then",
+          "endsLine": "Nobody else is paged · page shows Nobody answered",
+          "personColumn": "Person",
+          "reachColumn": "Reachable via",
+          "onCallNow": "On call now",
+          "unreachable": "Unreachable",
+          "channel": {
+            "email": "Email",
+            "slack": "Slack",
+            "sms": "SMS",
+            "voice": "Voice call",
+            "webhook": "Chat / webhook"
+          },
+          "seat": {
+            "primary": "Primary",
+            "secondary": "Secondary"
+          },
+          "delivers": "verified, a page lands here",
+          "chipLabel": "{channel}: {reason}",
+          "blocked": {
+            "unverified": "on file, but nobody has verified it",
+            "notLinked": "not linked",
+            "noPhone": "no phone on file",
+            "unavailable": "no provider behind it"
+          },
+          "word": {
+            "noPhone": "No phone",
+            "notVerified": "Not verified",
+            "emailWontArrive": "Email won't arrive"
+          },
+          "team": {
+            "platform": "Platform",
+            "payments": "Payments"
+          },
+          "person": {
+            "mei": "Mei Tanaka",
+            "arjun": "Arjun Rao",
+            "lena": "Lena Fischer",
+            "omar": "Omar Haddad",
+            "priya": "Priya Nair",
+            "diego": "Diego Alvarez",
+            "sam": "Sam Okafor"
+          },
+          "hintLine": "Select a team, then switch between its escalation policy and its members."
+        },
+        "rbac": {
+          "hint": "Illustration · click a role, tick permissions",
+          "label": "Illustration of the role editor. Select a custom role, then tick the permissions it grants on each module, as a table or as JSON.",
+          "listTitle": "Roles",
+          "users": "Users {count}",
+          "serviceAccounts": "Service accounts {count}",
+          "viewLabel": "Permissions view",
+          "view": {
+            "table": "Table",
+            "json": "JSON"
+          },
+          "permissionCount": "{count} permission | {count} permissions",
+          "pendingAdded": "+{count} unsaved",
+          "pendingRemoved": "-{count} unsaved",
+          "moduleColumn": "Module",
+          "cellLabel": "{module}: {action}",
+          "jsonLabel": "Role permissions as JSON",
+          "action": {
+            "all": "All",
+            "list": "List",
+            "get": "Get",
+            "create": "Create",
+            "update": "Update",
+            "delete": "Delete"
+          },
+          "module": {
+            "stream": "Streams",
+            "function": "Functions",
+            "dfolder": "Dashboard folders",
+            "destination": "Destinations",
+            "alert": "Alerts"
+          },
+          "hintLine": "Select a role, then tick permissions or switch to JSON.",
+          "jsonMore": "+{count} more"
+        },
+        "anomalyDetection": {
+          "hint": "Illustration · click an anomaly config",
+          "label": "Illustration of the Alerts page on the Anomalies tab. Select an anomaly detection config to see its status, its expected range and the anomalies detected on its series.",
+          "tabTitle": "Anomaly",
+          "listLabel": "Anomaly detection configs",
+          "detailLabel": "Selected anomaly detection config",
+          "checkEvery": "Check every",
+          "lookBack": "Look back window",
+          "frequencyMins": "{count} Mins",
+          "periodHours": "{count} Hours",
+          "streamName": "Stream Name",
+          "detectionFunction": "Detection Function",
+          "lastTrained": "Last trained",
+          "modelVersion": "Model version",
+          "chartTitle": "Metric and anomalies",
+          "chartHint": "Grey band is the expected range; red marks values outside it",
+          "series": {
+            "value": "Value",
+            "expectedRange": "Expected range",
+            "anomaly": "Anomaly"
+          },
+          "strip": {
+            "ongoing": "Ongoing",
+            "inRange": "In range",
+            "learning": "Learning",
+            "for": "for {duration}",
+            "since": "since {time}",
+            "durationHm": "{h} h {m} min",
+            "actual": "Actual",
+            "expected": "Expected",
+            "change": "Change",
+            "noAnomalies": "No anomalies in the last 7 days",
+            "learningText": "Learning normal behaviour. Alerts start after training."
+          },
+          "noResults": "No detection results in this range yet",
+          "hintLine": "Select an anomaly detection config to see its detected anomalies."
+        },
+        "logPatterns": {
+          "hint": "Illustration · click a pattern, then a value",
+          "label": "Illustration of the log patterns view. Select a recurring pattern to see the values that fill its wildcards, then click a value to add it to the query.",
+          "listTitle": "Patterns",
+          "countHeader": "Count",
+          "patternHeader": "Pattern",
+          "detailTitle": "Pattern details",
+          "slotCount": "{count} variable slot | {count} variable slots",
+          "tabsLabel": "Variable slots",
+          "slotTitle": "Variable slot · {type}",
+          "unique": "unique",
+          "occurrences": "{count} occurrences",
+          "appliedLabel": "Added to the query",
+          "hintLine": "Click a value to add it to the query.",
+          "status": {
+            "error": "Error",
+            "warning": "Warn",
+            "info": "Info",
+            "debug": "Debug"
+          },
+          "items": {
+            "upstreamTimeout": {
+              "template": "ERROR upstream <*> timed out after <*> ms"
+            },
+            "userSignIn": {
+              "template": "INFO user <*> signed in from <*>"
+            },
+            "retryRequest": {
+              "template": "WARN retry <*> of 3 for request <*>"
+            },
+            "cacheRefresh": {
+              "template": "DEBUG cache refreshed for <*> in <*> ms"
+            }
+          }
+        },
+        "workflows": {
+          "hint": "Illustration · click a step",
+          "label": "Illustration of a workflow. A chain of steps runs when an alert fires: select a step to see what it does and its settings.",
+          "hintLine": "Select a step in the chain to see what it does.",
+          "listTitle": "Workflow steps",
+          "kind": {
+            "trigger": "Trigger",
+            "logic": "Logic",
+            "action": "Action"
+          },
+          "step": {
+            "trigger": {
+              "title": "Alert trigger",
+              "desc": "Runs when an associated alert fires"
+            },
+            "function": {
+              "title": "Function",
+              "desc": "Reshape the payload with a function"
+            },
+            "condition": {
+              "title": "Condition",
+              "desc": "Continue only when a rule matches"
+            },
+            "branch": {
+              "title": "Branch",
+              "desc": "Route each record down the first matching path"
+            },
+            "destination": {
+              "title": "Destination",
+              "desc": "Send to a destination"
+            }
+          },
+          "trigger": {
+            "intro": "When a linked alert fires, every downstream step receives this payload.",
+            "fieldsLabel": "Alert payload fields",
+            "field": {
+              "alertName": {
+                "ref": "meta.alert_name",
+                "desc": "Name of the alert that fired."
+              },
+              "streamName": {
+                "ref": "meta.stream_name",
+                "desc": "Stream the alert monitors."
+              },
+              "alertCount": {
+                "ref": "meta.alert_count",
+                "desc": "Number of records that matched and triggered the alert."
+              }
+            }
+          },
+          "function": {
+            "select": "Select function",
+            "name": "tag_severity",
+            "language": "JavaScript",
+            "codeLabel": "Function code",
+            "code": "// row is the trigger event; mutate it in place.\nrow.meta.processed = true;",
+            "rbf": "RBF (run before flattening):",
+            "rbfDesc": "Function executes before data structure is flattened"
+          },
+          "condition": {
+            "ruleLabel": "Rule",
+            "field": "meta.stream_name",
+            "operator": "is",
+            "value": "checkout_logs",
+            "note": "To add a custom column, type its name and press Enter."
+          },
+          "branch": {
+            "pathName": "High severity",
+            "field": "meta.alert_name",
+            "operator": "contains",
+            "value": "critical",
+            "elseTitle": "Everything else",
+            "elseHint": "Records matching no path above leave here.",
+            "note": "Paths are checked top to bottom and the first match wins, so every record leaves by exactly one path."
+          },
+          "destination": {
+            "select": "Destination",
+            "name": "ops-webhook",
+            "method": "POST",
+            "url": "https://hooks.example.com/ops",
+            "headers": "Headers",
+            "headerNames": "Content-Type"
+          }
+        }
+      },
+      "freePrice": "Free",
+      "freeLimit": "up to 50 GB per day",
+      "stepsLabel": "Three steps",
+      "alsoUnlocked": "Also unlocked",
+      "switchBenefit": {
+        "free": {
+          "title": "Free up to 50 GB per day",
+          "body": "No license needed until your ingestion goes above 50 GB per day."
+        },
+        "data": {
+          "title": "Keeps your existing data",
+          "body": "Runs in place of the open-source build. Streams, dashboards and alerts stay as they are."
+        },
+        "private": {
+          "title": "Stays in your environment",
+          "body": "Your telemetry never leaves your infrastructure."
+        }
+      },
+      "notActive": "This feature is part of your edition. If it is not available to you, check your license or ask your administrator."
+    },
+    "catalog": {
+      "fromStrip": "You opened this from {feature}. It is highlighted below.",
+      "backToFeature": "Back to {feature} →",
+      "youAreHere": "You are here",
+      "allIncludedTitle": "Everything here is already included",
+      "allIncludedDescription": "This installation already includes every feature in the Enterprise catalog."
+    },
+    "preview": {
+      "regexPatterns": "The Sensitive Data Redaction page listing regex patterns such as email, SSN and credit card.",
+      "queues": "The AI Observability Queues page showing a review queue with progress and a New Queue button.",
+      "playground": "The Playground with three side-by-side prompt windows for system, user and tool messages and a Run button."
+    },
+    "featureName": {
+      "federatedSearch": "Federated Search / Supercluster",
+      "auditTrail": "Audit Trail",
+      "metricsDownsampling": "Metrics Auto Downsampling",
+      "rateLimiting": "Rate Limiting",
+      "sreAgent": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
+      "logPatterns": "Log patterns",
+      "correlation": "Correlation",
+      "scheduledSearch": "Scheduled search"
     }
   },
   "errorInsights": {

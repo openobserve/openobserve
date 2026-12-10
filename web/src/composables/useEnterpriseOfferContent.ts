@@ -15,7 +15,7 @@
 
 import { ref, computed } from "vue";
 import { useStore } from "vuex";
-import { useRouter, type RouteLocationRaw } from "vue-router";
+import { useRouter } from "vue-router";
 import { useTheme } from "@/composables/useTheme";
 import { licenseQuery } from "@/services/license_server.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -24,9 +24,24 @@ import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { effectiveLimitGb } from "@/utils/featureGate";
 import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
+import { isOrgAdminUser } from "@/utils/orgAdmin";
+import {
+  buildFeatureGateContext,
+  checkFeatureAccess,
+  getFeatureContent,
+  featureLockedLocation,
+  offeredFeatureKeys,
+  type FeatureCategory,
+  type FeatureKey,
+} from "@/utils/enterpriseFeatures";
 
-// Feature documentation links configuration
-const FEATURE_DOCS_BASE_URL = "https://o2.ws/";
+export const ENTERPRISE_DOWNLOAD_URL = "https://o2.ws/download_resources";
+export const ENTERPRISE_INSTALL_GUIDE_URL = "https://o2.ws/ent_install_guide";
+export const ENTERPRISE_LICENSE_GUIDE_URL = "https://o2.ws/license_guide";
+export const ENTERPRISE_CONTACT_URL = "https://o2.ws/contact_us";
+
+// Core (non-gated) feature documentation short links
+const CORE_FEATURE_LINK_BASE_URL = "https://o2.ws/";
 
 const FEATURE_LINKS = {
   // Core Features
@@ -41,32 +56,13 @@ const FEATURE_LINKS = {
   multitenancy: "multitenancy",
   dynamic_schema: "dynamic_schema",
   multilingual_gui: "multilang_gui",
-
-  // Enterprise Features
-  single_sign_on: "sso",
-  rbac: "rbac",
-  federated_search: "fed_search",
-  query_management: "query_mgmt",
-  audit_trail: "audit_trail",
-  sensitive_data_redaction: "data_redact",
-  pipeline_remote_destinations: "pipeline_remote",
-  incident_management: "incident_mgmt",
-  sre_agent: "sre_agent",
-  ai_assistant: "ai_assistant",
-  anomaly_detection: "anomaly_detect",
-  metrics_auto_downsampling: "metrics_downsample",
-  log_patterns: "log_patterns",
-  rate_limiting: "rate_limit",
-  logs_metrics_traces_correlation: "telemetry_corr",
-  service_maps: "service_maps",
-  byob: "byob",
 };
 
-export type EnterpriseFeatureCategory = "security" | "scale" | "ai" | "analysis";
+export type EnterpriseFeatureCategory = FeatureCategory;
 
 /**
- * Shared offer content (hero copy, license-aware badge/CTA, and the 21-feature
- * grid data) behind both `EnterpriseUpgradeDialog` (a modal) and the
+ * Shared offer content (hero copy, license-aware badge/CTA, and the feature
+ * grid data read from the gate registry) behind both `EnterpriseUpgradeDialog` (a modal) and the
  * `/enterprise-features` page a locked nav item now routes to — one catalog
  * instead of two forks drifting apart.
  *
@@ -139,7 +135,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
         featuresTitle: t("about.enterprise_offer.cloud.features_title"),
         featuresSubtitle: t("about.enterprise_offer.cloud.features_subtitle"),
         primaryButtonText: t("about.enterprise_offer.cloud.primary_button_text"),
-        primaryButtonIcon: "download",
+        primaryButtonIcon: "support-agent",
         showPrimaryButton: true,
         isCloudLayout: true,
       };
@@ -217,31 +213,31 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
       name: t("about.enterprise_offer.core_features.logs_metrics_traces.name"),
       note: t("about.enterprise_offer.core_features.logs_metrics_traces.note"),
       icon: "storage",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.logs_metrics_traces,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.logs_metrics_traces,
     },
     {
       name: raw("RUM"),
       note: t("about.enterprise_offer.core_features.rum.note"),
       icon: "visibility",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.rum,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.rum,
     },
     {
       name: t("about.enterprise_offer.core_features.alerts.name"),
       note: t("about.enterprise_offer.core_features.alerts.note"),
       icon: "notifications-active",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.alerts,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.alerts,
     },
     {
       name: t("about.enterprise_offer.core_features.dashboards.name"),
       note: t("about.enterprise_offer.core_features.dashboards.note"),
       icon: "dashboard",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.dashboards,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.dashboards,
     },
     {
       name: t("about.enterprise_offer.core_features.reports.name"),
       note: t("about.enterprise_offer.core_features.reports.note"),
       icon: "description",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.reports,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.reports,
     },
     {
       name: t("about.enterprise_offer.core_features.vrl_functions.name"),
@@ -249,216 +245,68 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
         product: raw("Vector Remap Language"),
       }),
       icon: "functions",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.vrl_functions,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.vrl_functions,
     },
     {
       name: t("about.enterprise_offer.core_features.pipelines.name"),
       note: t("about.enterprise_offer.core_features.pipelines.note"),
       icon: "account-tree",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.pipelines,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.pipelines,
     },
     {
       name: t("about.enterprise_offer.core_features.high_availability.name"),
       note: t("about.enterprise_offer.core_features.high_availability.note"),
       icon: "cloud-done",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.high_availability,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.high_availability,
     },
     {
       name: t("about.enterprise_offer.core_features.multitenancy.name"),
       note: t("about.enterprise_offer.core_features.multitenancy.note"),
       icon: "corporate-fare",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.multitenancy,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.multitenancy,
     },
     {
       name: t("about.enterprise_offer.core_features.dynamic_schema.name"),
       note: t("about.enterprise_offer.core_features.dynamic_schema.note"),
       icon: "schema",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.dynamic_schema,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.dynamic_schema,
     },
     {
       name: t("about.enterprise_offer.core_features.multilingual_gui.name"),
       note: t("about.enterprise_offer.core_features.multilingual_gui.note"),
       icon: "language",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.multilingual_gui,
+      link: CORE_FEATURE_LINK_BASE_URL + FEATURE_LINKS.multilingual_gui,
     },
   ];
 
-  // Enterprise features list - all 21 features
-  const enterpriseFeatures: {
-    name: string;
-    note: string;
-    icon: string;
-    link?: string;
-    /** An in-app page the feature opens instead of its docs. */
-    to?: RouteLocationRaw;
-    requiresHA?: boolean;
-    beta?: boolean;
-    cloudOnly?: boolean;
-    cloudHidden?: boolean;
-    category: EnterpriseFeatureCategory;
-  }[] = [
-    {
-      name: t("about.enterprise_offer.enterprise_features.single_sign_on.name"),
-      note: t("about.enterprise_offer.enterprise_features.single_sign_on.note"),
-      icon: "key",
-      requiresHA: true,
-      category: "security",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.single_sign_on,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.rbac.name"),
-      note: t("about.enterprise_offer.enterprise_features.rbac.note"),
-      icon: "admin-panel-settings",
-      requiresHA: true,
-      category: "security",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.rbac,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.federated_search.name"),
-      note: t("about.enterprise_offer.enterprise_features.federated_search.note"),
-      icon: "hub",
-      requiresHA: true,
-      category: "scale",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.federated_search,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.query_management.name"),
-      note: t("about.enterprise_offer.enterprise_features.query_management.note"),
-      icon: "insights",
-      requiresHA: false,
-      category: "scale",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.query_management,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.audit_trail.name"),
-      note: t("about.enterprise_offer.enterprise_features.audit_trail.note"),
-      icon: "fact-check",
-      requiresHA: false,
-      category: "security",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.audit_trail,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.sensitive_data_redaction.name"),
-      note: t("about.enterprise_offer.enterprise_features.sensitive_data_redaction.note"),
-      icon: "shield",
-      requiresHA: false,
-      category: "security",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.sensitive_data_redaction,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.pipeline_remote_destinations.name"),
-      note: t("about.enterprise_offer.enterprise_features.pipeline_remote_destinations.note"),
-      icon: "alt-route",
-      requiresHA: false,
-      category: "analysis",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.pipeline_remote_destinations,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.incident_management.name"),
-      note: t("about.enterprise_offer.enterprise_features.incident_management.note"),
-      icon: "emergency",
-      requiresHA: true,
-      beta: true,
-      category: "ai",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.incident_management,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.sre_agent.name"),
-      note: t("about.enterprise_offer.enterprise_features.sre_agent.note"),
-      icon: "smart-toy",
-      requiresHA: true,
-      beta: true,
-      category: "ai",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.sre_agent,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.ai_assistant.name"),
-      note: t("about.enterprise_offer.enterprise_features.ai_assistant.note"),
-      icon: "psychology",
-      requiresHA: true,
-      beta: true,
-      category: "ai",
-      // The docs have no assistant page yet, so a user who has the assistant opens it on Home instead.
-      get link() {
-        return autobotAvailable.value
-          ? undefined
-          : FEATURE_DOCS_BASE_URL + FEATURE_LINKS.ai_assistant;
-      },
-      get to() {
-        return autobotAvailable.value
-          ? {
-              name: "home",
-              query: {
-                org_identifier: store.state.selectedOrganization?.identifier,
-                home_tab: "ai",
-              },
-            }
-          : undefined;
-      },
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.anomaly_detection.name"),
-      note: t("about.enterprise_offer.enterprise_features.anomaly_detection.note"),
-      icon: "query-stats",
-      requiresHA: false,
-      beta: true,
-      category: "ai",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.anomaly_detection,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.metrics_auto_downsampling.name"),
-      note: t("about.enterprise_offer.enterprise_features.metrics_auto_downsampling.note"),
-      icon: "compress",
-      requiresHA: false,
-      category: "scale",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.metrics_auto_downsampling,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.log_patterns.name"),
-      note: t("about.enterprise_offer.enterprise_features.log_patterns.note"),
-      icon: "pattern",
-      requiresHA: false,
-      category: "analysis",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.log_patterns,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.rate_limiting.name"),
-      note: t("about.enterprise_offer.enterprise_features.rate_limiting.note"),
-      icon: "speed",
-      requiresHA: false,
-      category: "scale",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.rate_limiting,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.logs_metrics_traces_correlation.name"),
-      note: t("about.enterprise_offer.enterprise_features.logs_metrics_traces_correlation.note"),
-      icon: "auto-graph",
-      requiresHA: false,
-      category: "analysis",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.logs_metrics_traces_correlation,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.service_maps.name"),
-      note: t("about.enterprise_offer.enterprise_features.service_maps.note"),
-      icon: "account-tree",
-      requiresHA: false,
-      category: "analysis",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.service_maps,
-    },
-    {
-      name: t("about.enterprise_offer.enterprise_features.byob.name"),
-      note: t("about.enterprise_offer.enterprise_features.byob.note"),
-      icon: "database",
-      requiresHA: false,
-      beta: true,
-      cloudOnly: true,
-      category: "scale",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.byob,
-    },
-  ];
+  // Every feature the edition offers, straight from the registry; `locked` tells the click target apart.
+  const enterpriseFeatures = computed(() => {
+    const context = buildFeatureGateContext(store.state.zoConfig);
+    return offeredFeatureKeys(context).map((key: FeatureKey) => {
+      const content = getFeatureContent(key);
+      return {
+        key,
+        name: t(content.labelKey),
+        note: t(content.pitchKey),
+        icon: content.icon,
+        requiresHA: content.chips.includes("ha"),
+        beta: content.chips.includes("beta"),
+        category: content.category,
+        locked: !checkFeatureAccess(key, context).allowed,
+        // A user who has the assistant opens it on Home, so the row shows no docs link.
+        docsUrl: key === "aiAssistant" && autobotAvailable.value ? undefined : content.docsUrl,
+      };
+    });
+  });
+
+  // Mirrors the locked page: on open source only an admin can switch the install, so only they get the buttons.
+  const canUseOfferActions = computed(() => {
+    if (config.isEnterprise === "true" || config.isCloud === "true") return true;
+    return isOrgAdminUser(store.state);
+  });
 
   const openDownloadPage = () => {
-    window.open("https://o2.ws/download_resources", "_blank");
+    window.open(ENTERPRISE_DOWNLOAD_URL, "_blank");
   };
 
   const openDocsLink = () => {
@@ -471,31 +319,45 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
 
     // Enterprise without license - redirect to license docs
     if (isEnterprise && !hasLicense) {
-      docsUrl = "https://o2.ws/license_guide";
+      docsUrl = ENTERPRISE_LICENSE_GUIDE_URL;
     }
     // Open Source or Cloud - redirect to enterprise edition installation guide
     else if (!isEnterprise || isCloud) {
-      docsUrl = "https://o2.ws/ent_install_guide";
+      docsUrl = ENTERPRISE_INSTALL_GUIDE_URL;
     }
 
     window.open(docsUrl, "_blank");
   };
 
   const contactSales = () => {
-    window.open("https://o2.ws/contact_us", "_blank");
+    window.open(ENTERPRISE_CONTACT_URL, "_blank");
   };
 
   const openFeatureLink = (url: string) => {
     window.open(url, "_blank");
   };
 
-  const openFeature = (feature: { link?: string; to?: RouteLocationRaw }) => {
-    if (feature.to) {
+  // A feature this build already allows opens its docs when it has any; every other row opens its in-product page.
+  const openFeaturePage = (key: FeatureKey, source: "dialog" | "catalog" = "dialog") => {
+    if (key === "aiAssistant" && autobotAvailable.value) {
       options?.onBeforeNavigateAway?.();
-      router.push(feature.to);
-    } else if (feature.link) {
-      openFeatureLink(feature.link);
+      Promise.resolve(
+        router.push({
+          name: "home",
+          query: { org_identifier: store.state.selectedOrganization?.identifier, home_tab: "ai" },
+        }),
+      ).catch(() => {});
+      return;
     }
+    const feature = enterpriseFeatures.value.find((f) => f.key === key);
+    if (feature && !feature.locked && feature.docsUrl) {
+      window.open(feature.docsUrl, "_blank");
+      return;
+    }
+    options?.onBeforeNavigateAway?.();
+    Promise.resolve(
+      router.push(featureLockedLocation(key, router.currentRoute.value, source)),
+    ).catch(() => {});
   };
 
   const navigateToLicense = () => {
@@ -544,9 +406,8 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     const hasLicense =
       store.state.zoConfig?.license_expiry && store.state.zoConfig.license_expiry !== 0;
 
-    // Cloud - open download page
     if (isCloud) {
-      openDownloadPage();
+      contactSales();
     }
     // Enterprise with license - navigate to license page
     else if (isEnterprise && hasLicense) {
@@ -566,6 +427,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     dialogConfig,
     coreFeatures,
     enterpriseFeatures,
+    canUseOfferActions,
     isDark,
     licenseData,
     isLoadingLicense,
@@ -574,7 +436,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     openDocsLink,
     contactSales,
     openFeatureLink,
-    openFeature,
+    openFeaturePage,
     navigateToLicense,
     handlePrimaryButtonClick,
   };

@@ -97,7 +97,14 @@ const routeToIamTab: Record<string, string> = {
   organizations: "organizations",
   invitations: "invitations",
 };
-const activeSection = computed(() => routeToIamTab[route.name as string] ?? "");
+// Groups and Roles share one feature key, so the clicked item (`item` query) picks the lit entry.
+const activeSection = computed(() => {
+  if (route.name !== "iamFeatureLocked") return routeToIamTab[route.name as string] ?? "";
+  const carriers = sectionGroups.value
+    .flatMap((group) => group.items)
+    .filter((item) => !!item.featureKey && item.featureKey === route.query.feature);
+  return (carriers.find((item) => item.key === route.query.item) ?? carriers[0])?.key ?? "";
+});
 
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 
@@ -122,7 +129,9 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
   const isCloud = config.isCloud == "true";
   const meta = isMetaOrg.value;
   const svc = store.state.zoConfig.service_account_enabled ?? true;
-  const rbacAccess = checkFeatureAccess("rbac", buildFeatureGateContext(store.state.zoConfig));
+  const gateContext = buildFeatureGateContext(store.state.zoConfig);
+  const rbacAccess = checkFeatureAccess("rbac", gateContext);
+  const rateLimitAccess = checkFeatureAccess("rateLimiting", gateContext);
   const rbacLicense = featureState(store.state.zoConfig?.features, "rbac");
   const syntheticsLicense = menuState(
     store.state.zoConfig?.features,
@@ -204,6 +213,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           to: { name: "groups", query: orgQuery.value },
           visible: rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
+          featureKey: "rbac",
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
           licenseLocked: rbacLicense === "locked",
@@ -217,6 +227,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           to: { name: "roles", query: orgQuery.value },
           visible: rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
+          featureKey: "rbac",
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
           licenseLocked: rbacLicense === "locked",
@@ -231,9 +242,10 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           // Meta-org is a cluster-topology restriction, not an edition
           // upsell — stays a hide, not a lock.
           visible: meta && ratelimitLicense !== "hidden",
-          locked: !rbacAccess.allowed,
-          lockedMessage: rbacAccess.message,
-          lockedShowUpgradeCta: rbacAccess.ctaRelevant,
+          locked: !rateLimitAccess.allowed,
+          featureKey: "rateLimiting",
+          lockedMessage: rateLimitAccess.message,
+          lockedShowUpgradeCta: rateLimitAccess.ctaRelevant,
           licenseLocked: ratelimitLicense === "locked",
           dataTest: "iam-quota-tab",
         },

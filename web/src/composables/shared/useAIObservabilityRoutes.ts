@@ -17,6 +17,7 @@ import type { RouteRecordRaw } from "vue-router";
 import { routeGuard } from "@/utils/zincutils";
 import { withFeatureGate, type FeatureKey } from "@/utils/enterpriseFeatures";
 import { promptRoutes } from "@/views/AIObservability/promptRoutes";
+import { embeddedLockedRoute } from "./embeddedLockedRoute";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { I18nKey } from "@/types/i18n";
 
@@ -561,6 +562,7 @@ export function useAIObservabilityRouteChildren(): RouteRecordRaw[] {
       } as RouteRecordRaw);
     }
   }
+  children.push(embeddedLockedRoute("aiFeatureLocked"));
   return children;
 }
 
@@ -583,7 +585,14 @@ export function useAIObservabilityShellRoute(): RouteRecordRaw {
     beforeEnter(to: any, from: any, next: any) {
       routeGuard(to, from, next);
     },
-    meta: { titleKey: "routeTitles.aiMonitoring", keepAlive: false },
+    meta: {
+      titleKey: "routeTitles.aiMonitoring",
+      keepAlive: false,
+      lockedRouteName: "aiFeatureLocked",
+      lockedFeatureKeys: AI_OBSERVABILITY_SECTIONS.flatMap((section) =>
+        section.featureKey ? [section.featureKey] : [],
+      ),
+    },
     children: useAIObservabilityRouteChildren(),
   };
 }

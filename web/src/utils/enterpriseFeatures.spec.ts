@@ -28,12 +28,24 @@ import {
   isFeatureKey,
   withFeatureGate,
   cipherKeysEnabled,
+  featureBlogUrl,
+  FEATURE_BLOG_BASE_URL,
+  getFeatureContent,
 } from "@/utils/enterpriseFeatures";
 
 describe("enterpriseFeatures", () => {
   beforeEach(() => {
     config.isEnterprise = "false";
     config.isCloud = "false";
+  });
+
+  describe("featureBlogUrl", () => {
+    it("joins the blog base and the path, or is undefined without one", () => {
+      expect(FEATURE_BLOG_BASE_URL).toBe("https://openobserve.ai/blog/");
+      expect(featureBlogUrl("incidents")).toBe("https://openobserve.ai/blog/incident-correlation/");
+      expect(featureBlogUrl("cipherKeys")).toBeUndefined();
+      expect(getFeatureContent("cipherKeys").blogUrl).toBeUndefined();
+    });
   });
 
   describe("buildFeatureGateContext", () => {
@@ -53,12 +65,11 @@ describe("enterpriseFeatures", () => {
   });
 
   describe("checkFeatureAccess — isEnterprise-only keys", () => {
-    it("locks an enterprise-only feature in OSS, with a message naming it", () => {
+    it("locks an enterprise-only feature in OSS, with its pitch as the message", () => {
       const ctx = buildFeatureGateContext();
       const result = checkFeatureAccess("cipherKeys", ctx);
       expect(result.allowed).toBe(false);
-      expect(result.message).toMatch(/Cipher Keys/);
-      expect(result.message).toMatch(/Enterprise/);
+      expect(result.message).toBe(enLocale.enterpriseFeature.pitch.cipherKeys);
     });
 
     it("unlocks an enterprise-only feature in a self-hosted enterprise build", () => {
@@ -190,13 +201,10 @@ describe("enterpriseFeatures", () => {
       expect(next).not.toHaveBeenCalled();
     });
 
-    it("redirects to the locked page, preserving org_identifier and the original path", () => {
+    it("redirects to the locked page, preserving org_identifier", () => {
       const guard = vi.fn();
       const next = vi.fn();
-      const to = {
-        query: { org_identifier: "o1" },
-        fullPath: "/settings/cipher_keys?org_identifier=o1",
-      };
+      const to = { query: { org_identifier: "o1" } };
       withFeatureGate("cipherKeys", guard)(to, {}, next);
       expect(guard).not.toHaveBeenCalled();
       expect(next).toHaveBeenCalledWith({
@@ -204,7 +212,6 @@ describe("enterpriseFeatures", () => {
         query: {
           feature: "cipherKeys",
           org_identifier: "o1",
-          redirect: "/settings/cipher_keys?org_identifier=o1",
         },
       });
     });

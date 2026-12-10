@@ -130,7 +130,15 @@ export default defineComponent({
     );
     const { isMetaOrg } = useIsMetaOrg();
 
-    const activeSection = computed(() => routeToSettingsTab[route.name as string] ?? "");
+    // On the embedded locked page the lit entry is the one that carries the locked feature.
+    const activeSection = computed(() =>
+      route.name === "settingsFeatureLocked"
+        ? (sectionGroups.value
+            .flatMap((group) => group.items)
+            .find((item) => !!item.featureKey && item.featureKey === route.query.feature)?.key ??
+          "")
+        : (routeToSettingsTab[route.name as string] ?? ""),
+    );
 
     // Form-style sections render in a centered reading column (ConstrainedPage);
     // table/list sections (nodes, destinations, templates, …) stay full-width.
@@ -142,7 +150,9 @@ export default defineComponent({
       "password_policy",
       "slack",
     ]);
-    const isConstrainedSection = computed(() => CONSTRAINED_SECTIONS.has(activeSection.value));
+    const isConstrainedSection = computed(
+      () => route.name !== "settingsFeatureLocked" && CONSTRAINED_SECTIONS.has(activeSection.value),
+    );
     // Pages without a header of their own that put buttons in the shell's header.
     const HEADER_ACTION_SECTIONS = new Set(["slack"]);
 
@@ -311,6 +321,7 @@ export default defineComponent({
           to: { name: "regexPatterns", query: { org_identifier: org } },
           visible: regexPatternsAccess.visible,
           locked: !regexPatternsAccess.allowed,
+          featureKey: "regexPatterns",
           lockedMessage: regexPatternsAccess.message,
           dataTest: "regex-patterns-tab",
           group: "Access & Security",
@@ -325,6 +336,7 @@ export default defineComponent({
           // (upgrading wouldn't fix it) — stays a hide, not a lock.
           visible: meta && domainManagementAccess.visible,
           locked: !domainManagementAccess.allowed,
+          featureKey: "domainManagement",
           lockedMessage: domainManagementAccess.message,
           dataTest: "domain-management-tab",
           group: "Access & Security",
@@ -357,6 +369,7 @@ export default defineComponent({
           to: { name: "passwordPolicy", query: { org_identifier: org } },
           visible: meta && passwordPolicyAccess.visible,
           locked: !passwordPolicyAccess.allowed,
+          featureKey: "passwordPolicy",
           lockedMessage: passwordPolicyAccess.message,
           dataTest: "password-policy-tab",
           group: "Access & Security",
@@ -373,6 +386,7 @@ export default defineComponent({
           to: { name: "pipelineDestinations", query: { org_identifier: org } },
           visible: pipelineDestinationsAccess.visible,
           locked: !pipelineDestinationsAccess.allowed,
+          featureKey: "pipelineDestinations",
           lockedMessage: pipelineDestinationsAccess.message,
           dataTest: "pipeline-destinations-tab",
           group: "Destinations",
@@ -386,6 +400,7 @@ export default defineComponent({
           // The route guard's rule: only an explicit `oncall_enabled: false` closes it.
           visible: oncallLicense !== "hidden" && oncallAccess.visible,
           locked: !oncallAccess.allowed,
+          featureKey: "oncall",
           lockedMessage: oncallAccess.message,
           licenseLocked: oncallLicense === "locked",
           dataTest: "telephony-settings-tab",
@@ -416,6 +431,7 @@ export default defineComponent({
             (!isCloud ||
               store.state.organizationData.organizationSettings.org_storage_enabled === true),
           locked: !storageSettingsAccess.allowed,
+          featureKey: "storageSettings",
           lockedMessage: storageSettingsAccess.message,
           licenseLocked: byobLicense === "locked",
           dataTest: "storage-settings-tab",
@@ -429,6 +445,7 @@ export default defineComponent({
           to: { name: "correlationSettings", query: { org_identifier: org } },
           visible: correlationLicense !== "hidden" && correlationSettingsAccess.visible,
           locked: !correlationSettingsAccess.allowed,
+          featureKey: "correlationSettings",
           lockedMessage: correlationSettingsAccess.message,
           licenseLocked: correlationLicense === "locked" && alertsLocked,
           dataTest: "correlation-settings-tab",
@@ -442,6 +459,7 @@ export default defineComponent({
           to: `/settings/query_management?org_identifier=${org}`,
           visible: meta && queryManagementAccess.visible && queryManagementLicense !== "hidden",
           locked: !queryManagementAccess.allowed,
+          featureKey: "queryManagement",
           lockedMessage: queryManagementAccess.message,
           licenseLocked: queryManagementLicense === "locked",
           dataTest: "query-management-tab",
@@ -455,6 +473,7 @@ export default defineComponent({
           to: { name: "nodes", query: { org_identifier: org } },
           visible: meta && nodesAccess.visible,
           locked: !nodesAccess.allowed,
+          featureKey: "nodes",
           lockedMessage: nodesAccess.message,
           dataTest: "nodes-tab",
           group: "Operations",
@@ -480,6 +499,7 @@ export default defineComponent({
           to: { name: "license", query: { org_identifier: org } },
           visible: meta && licenseAccess.visible,
           locked: !licenseAccess.allowed,
+          featureKey: "license",
           lockedMessage: licenseAccess.message,
           dataTest: "license-tab",
           group: "Account",

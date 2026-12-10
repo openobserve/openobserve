@@ -16,6 +16,7 @@
 import type { ComputedRef, InjectionKey } from "vue";
 import type { I18nKey, I18nText } from "@/types/i18n";
 import type { FeatureStates } from "@/utils/featureGate";
+import type { FeatureKey } from "@/utils/enterpriseFeatures";
 
 export interface NavItem {
   title: I18nText;
@@ -34,6 +35,8 @@ export interface NavItem {
    */
   locked?: boolean;
   lockedMessage?: I18nText;
+  /** The gate behind `locked`: a click opens that feature's page. */
+  featureKey?: FeatureKey;
   /** The license marks the feature locked: a lock badge, but the link still opens the locked page. */
   licenseLocked?: boolean;
 }

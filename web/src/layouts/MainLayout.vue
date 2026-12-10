@@ -1087,13 +1087,24 @@ export default defineComponent({
       }
 
       if (existingIndex !== -1) {
-        Object.assign(linksList.value[existingIndex], { locked, lockedMessage, licenseLocked });
+        Object.assign(linksList.value[existingIndex], {
+          locked,
+          lockedMessage,
+          licenseLocked,
+          featureKey,
+        });
         return;
       }
 
       const anchor = linksList.value.findIndex((link) => link.name === anchorName);
       if (anchor === -1) return;
-      linksList.value.splice(anchor + 1, 0, { ...entry, locked, lockedMessage, licenseLocked });
+      linksList.value.splice(anchor + 1, 0, {
+        ...entry,
+        locked,
+        lockedMessage,
+        licenseLocked,
+        featureKey,
+      });
     };
 
     const updateIncidentsMenu = () => {

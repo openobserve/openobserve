@@ -268,6 +268,6 @@ const heightClasses = computed<string>(() => {
     >
       <slot name="trailing" />
     </span>
-    <OTooltip v-if="tooltip" :content="tooltip" />
+    <OTooltip v-if="tooltip" :content="tooltip" :side="isVertical ? 'right' : 'top'" />
   </span>
 </template>

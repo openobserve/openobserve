@@ -17,13 +17,27 @@ import { describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import SectionHub from "./SectionHub.vue";
 
-const push = vi.fn();
-vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
-
-const openUpgradeDialog = vi.fn();
-vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
-  useEnterpriseUpgradeDialog: () => ({ open: openUpgradeDialog }),
+const push = vi.fn(() => Promise.resolve());
+vi.mock("vue-router", () => ({
+  useRouter: () => ({ push, currentRoute: { value: { query: {}, fullPath: "/" } } }),
 }));
+
+vi.mock("@/types/i18n", async () => {
+  const actual = await vi.importActual<typeof import("@/types/i18n")>("@/types/i18n");
+  return { ...actual, useI18nTyped: () => ({ t: (key: string) => key }) };
+});
+
+const mountHub = (items: unknown[]) =>
+  mount(SectionHub, {
+    props: { groups: [{ label: "Access", items }] as any },
+    global: {
+      stubs: {
+        ConstrainedPage: { template: "<div><slot /></div>" },
+        OIcon: { props: ["name"], template: "<i :data-icon='name' />" },
+        OTooltip: { name: "OTooltip", props: ["content"], template: "<span />" },
+      },
+    },
+  });
 
 describe("SectionHub", () => {
   it("draws the lock on a license-locked card and still opens its page", async () => {
@@ -53,6 +67,45 @@ describe("SectionHub", () => {
     ).toBe(false);
     await card.trigger("click");
     expect(push).toHaveBeenCalledWith({ name: "roles" });
-    expect(openUpgradeDialog).not.toHaveBeenCalled();
+  });
+
+  it("opens the feature's own locked page from an edition-locked card", async () => {
+    push.mockClear();
+    const wrapper = mountHub([
+      { key: "roles", label: "Roles", to: { name: "roles" }, locked: true, featureKey: "rbac" },
+    ]);
+    await wrapper.get('[data-test="section-hub-card-roles"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "enterpriseFeatureLocked",
+        query: expect.objectContaining({ feature: "rbac", source: "hub" }),
+      }),
+    );
+  });
+
+  it("falls back to the catalog for a locked card without a gate key", async () => {
+    push.mockClear();
+    const wrapper = mountHub([
+      { key: "roles", label: "Roles", to: { name: "roles" }, locked: true },
+    ]);
+    await wrapper.get('[data-test="section-hub-card-roles"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({ name: "enterpriseFeatures" });
+  });
+
+  it("shows the shared lock tooltip on a locked card only", () => {
+    const wrapper = mountHub([
+      { key: "roles", label: "Roles", to: { name: "roles" }, locked: true, featureKey: "rbac" },
+      { key: "users", label: "Users", to: { name: "users" } },
+    ]);
+    const tooltip = wrapper
+      .get('[data-test="section-hub-card-roles"]')
+      .findComponent({ name: "OTooltip" });
+    expect(tooltip.props("content")).toBe("featureLock.availableInEnterprise");
+    expect(
+      wrapper
+        .get('[data-test="section-hub-card-users"]')
+        .findComponent({ name: "OTooltip" })
+        .exists(),
+    ).toBe(false);
   });
 });

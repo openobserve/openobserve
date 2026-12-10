@@ -8,8 +8,9 @@ import SectionRail from "./SectionRail.vue";
 import FeatureLockBoundary from "./FeatureLockBoundary.vue";
 
 const push = vi.fn();
+const currentRoute: { value: Record<string, unknown> } = { value: { query: {}, fullPath: "/" } };
 vi.mock("vue-router", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, currentRoute }),
 }));
 
 vi.mock("@/types/i18n", async () => {
@@ -143,7 +144,7 @@ describe("SectionRail", () => {
     expect(push).toHaveBeenCalledWith({ name: "a" });
   });
 
-  const lockedGroups = (flags: Record<string, boolean>) => [
+  const lockedGroups = (flags: Record<string, unknown>) => [
     {
       label: "Permissions",
       items: [{ key: "roles", label: "Roles", to: { name: "roles" }, ...flags }],
@@ -164,11 +165,45 @@ describe("SectionRail", () => {
     wrapper.unmount();
   });
 
-  it("routes an edition-locked item to the upgrade page", async () => {
-    const wrapper = mountRail({ groups: lockedGroups({ locked: true }) });
+  it("routes an edition-locked item to its feature's locked page", async () => {
+    const wrapper = mountRail({ groups: lockedGroups({ locked: true, featureKey: "rbac" }) });
     expect(wrapper.findComponent({ name: "OTab" }).props("suffixIcon")).toBe("lock");
     await wrapper.get('[data-name="roles"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "enterpriseFeatureLocked",
+        query: expect.objectContaining({ feature: "rbac", source: "rail" }),
+      }),
+    );
+  });
+
+  it("tells the embedded locked page which item was clicked", async () => {
+    const wrapper = mountRail({ groups: lockedGroups({ locked: true, featureKey: "rbac" }) });
+    currentRoute.value.matched = [
+      { meta: { lockedRouteName: "iamFeatureLocked", lockedFeatureKeys: ["rbac"] } },
+    ];
+    await wrapper.get('[data-name="roles"]').trigger("click");
+    delete currentRoute.value.matched;
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "iamFeatureLocked",
+        query: expect.objectContaining({ feature: "rbac", item: "roles" }),
+      }),
+    );
+  });
+
+  it("falls back to the catalog for a locked item without a gate key", async () => {
+    const wrapper = mountRail({ groups: lockedGroups({ locked: true }) });
+    await wrapper.get('[data-name="roles"]').trigger("click");
     expect(push).toHaveBeenCalledWith({ name: "enterpriseFeatures" });
+  });
+
+  it("explains the lock with the shared tooltip on a locked row", () => {
+    const wrapper = mountRail({ groups: lockedGroups({ locked: true, featureKey: "rbac" }) });
+    // The mocked t() returns the key, so this is the shared lock-tooltip key.
+    expect(wrapper.findComponent({ name: "OTab" }).props("tooltip")).toBe(
+      "featureLock.availableInEnterprise",
+    );
   });
 
   // The licensed page shows its own banner, so the upgrade page would only hide it.

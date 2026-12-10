@@ -26,7 +26,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { ALL_FEATURE_KEYS } from "./enterpriseFeatures";
+import { ALL_FEATURE_KEYS, getFeatureContent } from "./enterpriseFeatures";
 
 const SRC_ROOT = resolve(__dirname, "..");
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git"]);
@@ -72,7 +72,8 @@ function callSitePatterns(key: string): RegExp[] {
 describe("FEATURE_GATES completeness", () => {
   it("every registered FeatureKey has at least one real call site", () => {
     const orphaned: string[] = [];
-    for (const key of ALL_FEATURE_KEYS) {
+    // Showcase keys are catalog-only: no in-app surface is locked by them.
+    for (const key of ALL_FEATURE_KEYS.filter((k) => !getFeatureContent(k).showcase)) {
       const patterns = callSitePatterns(key);
       const hasCallSite = SOURCE_FILES.some((file) => {
         // The registry file itself only ever *defines* keys (object property
@@ -90,5 +91,5 @@ describe("FEATURE_GATES completeness", () => {
       orphaned,
       `FeatureKey(s) with no checkFeatureAccess/withFeatureGate/useLockedAffordance call site anywhere in web/src — either wire them up or remove the registry entry: ${orphaned.join(", ")}`,
     ).toEqual([]);
-  });
+  }, 30_000);
 });

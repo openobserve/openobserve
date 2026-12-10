@@ -107,6 +107,7 @@ import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useIsTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import { RailIndicatorActiveKey } from "@/lib/core/Navbar/ONavbar.types";
+import { featureLockedLocation, type FeatureKey } from "@/utils/enterpriseFeatures";
 
 // A disabled reka tooltip drops its trigger listeners but keeps a pending hover-open timer; onClose() is the only way to cancel it.
 const TooltipSilencer = defineComponent({
@@ -217,6 +218,11 @@ export default defineComponent({
     lockedMessage: {
       type: String as unknown as PropType<I18nText>,
       default: raw(""),
+    },
+    // The gate behind `locked`; the click opens that feature's page.
+    featureKey: {
+      type: String as PropType<FeatureKey>,
+      default: undefined,
     },
     // The license locks the feature: badge only, since the real page renders its own locked state.
     licenseLocked: {
@@ -423,7 +429,10 @@ export default defineComponent({
     const onRootClick = (event: MouseEvent) => {
       if (props.locked) {
         event.preventDefault();
-        router.push({ name: "enterpriseFeatures" }).catch(() => {});
+        const target = props.featureKey
+          ? featureLockedLocation(props.featureKey, router.currentRoute.value, "nav")
+          : { name: "enterpriseFeatures" };
+        router.push(target).catch(() => {});
         return;
       }
       if (props.external) {

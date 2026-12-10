@@ -27,13 +27,13 @@ import { orgUsersQuery } from "@/services/users.queries";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { copyToClipboard } from "@/utils/clipboard";
+import { orgAdminFlag } from "@/utils/orgAdmin";
 import {
   applyVisibility,
   buildCreateRequest,
   defaultShareForm,
   expiryPresetsFor,
   isAdminInMembers,
-  orgAdminFlag,
   otherMode,
   serverMessageOf,
   shareLinkOf,

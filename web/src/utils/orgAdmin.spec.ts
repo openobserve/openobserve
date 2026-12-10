@@ -20,19 +20,19 @@ import {
   markFullConfigFailed,
   markFullConfigLoaded,
 } from "@/composables/useFullConfigLoad";
-import { deniedOrgAdmin, isOrgAdmin, orgAdminFlag } from "./orgAdmin";
+import { deniedOrgAdmin, isOrgAdmin, isOrgAdminUser, orgAdminFlag } from "./orgAdmin";
 
 const inOrg = (identifier: string, zoConfig: Record<string, unknown>) => ({
   selectedOrganization: { identifier },
   zoConfig,
 });
 
-describe("isOrgAdmin", () => {
-  beforeEach(() => {
-    fullConfigLoad.loadedOrg = "";
-    fullConfigLoad.failedOrg = "";
-  });
+beforeEach(() => {
+  fullConfigLoad.loadedOrg = "";
+  fullConfigLoad.failedOrg = "";
+});
 
+describe("isOrgAdmin", () => {
   it("is true only for a known org admin, false for a member or an unknown role", () => {
     markFullConfigLoaded("b");
     expect(isOrgAdmin(inOrg("b", { is_org_admin: true }))).toBe(true);
@@ -67,5 +67,47 @@ describe("isOrgAdmin", () => {
     markFullConfigLoaded("b");
     expect(deniedOrgAdmin(inOrg("b", { is_org_admin: false }))).toBe(true);
     expect(deniedOrgAdmin(inOrg("b", { is_org_admin: true }))).toBe(false);
+  });
+});
+
+describe("orgAdminFlag", () => {
+  it("reads the explicit org admin flag first, then a root login, else unknown", () => {
+    markFullConfigLoaded("o1");
+    expect(orgAdminFlag(inOrg("o1", { is_org_admin: true }))).toBe(true);
+    expect(
+      orgAdminFlag({ ...inOrg("o1", { is_org_admin: false }), userInfo: { role: "root" } }),
+    ).toBe(false);
+    expect(
+      orgAdminFlag({
+        selectedOrganization: { identifier: "o1" },
+        organizations: [{ identifier: "o1", is_org_admin: true }],
+      }),
+    ).toBe(true);
+    expect(orgAdminFlag({ userInfo: { role: "root" } })).toBe(true);
+    expect(orgAdminFlag({ userInfo: { role: "admin" } })).toBeUndefined();
+    expect(orgAdminFlag({})).toBeUndefined();
+  });
+});
+
+describe("isOrgAdminUser", () => {
+  it("lets an explicit flag beat the login role", () => {
+    markFullConfigLoaded("o1");
+    expect(
+      isOrgAdminUser({ ...inOrg("o1", { is_org_admin: false }), currentuser: { role: "admin" } }),
+    ).toBe(false);
+    expect(
+      isOrgAdminUser({ ...inOrg("o1", { is_org_admin: true }), currentuser: { role: "member" } }),
+    ).toBe(true);
+  });
+
+  it("falls back to an admin or root role, case-insensitively, from either user object", () => {
+    expect(isOrgAdminUser({ currentuser: { role: "Admin" } })).toBe(true);
+    expect(isOrgAdminUser({ userInfo: { role: "root" } })).toBe(true);
+    expect(isOrgAdminUser({ userInfo: { role: "member" } })).toBe(false);
+  });
+
+  it("is false when nothing is known", () => {
+    expect(isOrgAdminUser({})).toBe(false);
+    expect(isOrgAdminUser(undefined)).toBe(false);
   });
 });

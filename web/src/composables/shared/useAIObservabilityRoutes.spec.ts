@@ -14,7 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import { useAIObservabilityRouteChildren } from "./useAIObservabilityRoutes";
+import { routeGuard } from "@/utils/zincutils";
+import {
+  useAIObservabilityRouteChildren,
+  useAIObservabilityShellRoute,
+} from "./useAIObservabilityRoutes";
 
 vi.mock("@/utils/zincutils", () => ({ routeGuard: vi.fn() }));
 vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "false", isCloud: "false" } }));
@@ -65,7 +69,23 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
       "modelPricingGaps",
       "modelPricingEditor",
       "genAiAgentMapping",
+      "aiFeatureLocked",
     ]);
+  });
+});
+
+describe("AI shell embedded locked page", () => {
+  it("names a locked child on the shell and registers it with the same guard", () => {
+    const shell = useAIObservabilityShellRoute();
+    const child = (shell.children as any[]).find((c) => c.name === "aiFeatureLocked");
+    expect(shell.meta?.lockedRouteName).toBe("aiFeatureLocked");
+    expect(shell.meta?.lockedFeatureKeys).toEqual(
+      expect.arrayContaining(["agentGraph", "evaluations", "prompts", "queues"]),
+    );
+    expect(shell.meta?.lockedFeatureKeys).not.toContain("rbac");
+    expect(child.path).toBe("locked");
+    child.beforeEnter({ query: {} }, {}, vi.fn());
+    expect(routeGuard).toHaveBeenCalled();
   });
 });
 

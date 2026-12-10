@@ -25,6 +25,7 @@ import {
   buildFeatureGateContext,
 } from "@/utils/enterpriseFeatures";
 import { oncallRouteGuard } from "./oncallRouteGuard";
+import { embeddedLockedRoute } from "./embeddedLockedRoute";
 import { autoObserveAllowed, type ConfigSource } from "@/components/autoobserve/autoObserveGate";
 import { queryClient } from "@/composables/query/queryClient";
 import { configFullQuery } from "@/services/config.queries";
@@ -149,7 +150,11 @@ const useEnterpriseRoutes = () => {
       path: "iam",
       name: "iam",
       component: IdentityAccessManagement,
-      meta: { allowOnEmptyData: true },
+      meta: {
+        allowOnEmptyData: true,
+        lockedRouteName: "iamFeatureLocked",
+        lockedFeatureKeys: ["rbac", "rateLimiting"],
+      },
       // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
       redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
@@ -699,6 +704,8 @@ const useEnterpriseRoutes = () => {
       },
     });
   }
+
+  routes[0].children.push(embeddedLockedRoute("iamFeatureLocked"));
 
   return routes;
 };

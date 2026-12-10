@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, provide, computed } from "vue";
 import { TabsRoot, TabsList } from "reka-ui";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTab from "./OTab.vue";
 import { TABS_CONTEXT_KEY } from "./OTabs.types";
 import type { TabsContext } from "./OTabs.types";
@@ -174,6 +175,13 @@ describe("OTab", () => {
     expect(explicit.get(".sr-only").text()).toBe("Locked: needs Alerts");
     const fallback = mountTab({ label: "Alerts", suffixIcon: "lock", tooltip: "Locked: needs X" });
     expect(fallback.get(".sr-only").text()).toBe("Locked: needs X");
+  });
+
+  it("places the tooltip beside a vertical tab and above a horizontal one", () => {
+    const horizontal = mountTab({ label: "Alerts", tooltip: "tip" });
+    expect(horizontal.findComponent(OTooltip).props("side")).toBe("top");
+    const vertical = mountTab({ label: "Alerts", tooltip: "tip", isVertical: true });
+    expect(vertical.findComponent(OTooltip).props("side")).toBe("right");
   });
 
   // --- Default slot (custom content) ---

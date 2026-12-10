@@ -106,14 +106,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTab
               :name="item.key"
               :label="collapsed ? undefined : item.label"
-              :tooltip="collapsed ? item.label : undefined"
+              :tooltip="lockTip(item) ?? (collapsed ? item.label : undefined)"
               :icon="item.icon"
               :suffix-icon="(item.locked || item.licenseLocked) && !collapsed ? 'lock' : undefined"
               :suffix-label="item.lockedLabel"
               :data-test="item.locked ? `${item.dataTest}-locked` : item.dataTest"
               class="w-full"
               :class="collapsed ? 'justify-center!' : undefined"
-              @click="navigate(item.locked ? { name: 'enterpriseFeatures' } : item.to)"
+              @click="openItem(item)"
             >
               <template v-if="collapsed && (item.locked || item.licenseLocked)" #icon>
                 <span class="relative inline-flex shrink-0">
@@ -150,8 +150,10 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
-import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
+import type { SectionHubGroup, SectionHubItem } from "@/components/common/SectionHub.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
+import { featureLockedLocation } from "@/utils/enterpriseFeatures";
+import { featureLockTip } from "@/utils/featureLockTip";
 
 const router = useRouter();
 const { t } = useI18nTyped();
@@ -160,6 +162,19 @@ const { t } = useI18nTyped();
 // unit-test router without the target registered) must not surface as an error.
 function navigate(to: RouteLocationRaw) {
   Promise.resolve(router.push(to)).catch(() => {});
+}
+
+const lockTip = (item: SectionHubItem) =>
+  item.locked && item.featureKey ? featureLockTip(t, item.featureKey) : undefined;
+
+function openItem(item: SectionHubItem) {
+  if (!item.locked) return navigate(item.to);
+  if (!item.featureKey) return navigate({ name: "enterpriseFeatures" });
+  const to = featureLockedLocation(item.featureKey, router.currentRoute.value, "rail");
+  // Items sharing one feature key need the clicked entry to stay lit on the embedded page.
+  navigate(
+    to.name === "enterpriseFeatureLocked" ? to : { ...to, query: { ...to.query, item: item.key } },
+  );
 }
 
 // OTabs emits change when a tab is clicked; navigation is handled by navigate()

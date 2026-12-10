@@ -397,6 +397,28 @@ describe("SettingsIndex", () => {
     });
   });
 
+  it("lights the entry of the locked feature on the embedded locked page", () => {
+    const originalRoute = router.currentRoute.value;
+    router.currentRoute.value = {
+      ...router.currentRoute.value,
+      name: "settingsFeatureLocked",
+      query: { feature: "passwordPolicy" },
+    } as any;
+    expect(createWrapper().vm.activeSection).toBe("password_policy");
+    router.currentRoute.value = originalRoute;
+  });
+
+  it("leaves the header to the locked page for a form-style section", () => {
+    const originalRoute = router.currentRoute.value;
+    router.currentRoute.value = {
+      ...router.currentRoute.value,
+      name: "settingsFeatureLocked",
+      query: { feature: "passwordPolicy" },
+    } as any;
+    expect(createWrapper().vm.isConstrainedSection).toBe(false);
+    router.currentRoute.value = originalRoute;
+  });
+
   it("maps the telephonySettings route to the telephony section", () => {
     const originalRoute = router.currentRoute.value;
     router.currentRoute.value = {

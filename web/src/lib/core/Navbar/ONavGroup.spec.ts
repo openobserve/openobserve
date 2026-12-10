@@ -1376,6 +1376,11 @@ describe("ONavGroup", () => {
             name: "enterpriseFeatures",
             component: { template: "<div />" },
           },
+          {
+            path: "/enterprise-locked",
+            name: "enterpriseFeatureLocked",
+            component: { template: "<div />" },
+          },
         ],
       });
       router.push(path);
@@ -1441,15 +1446,19 @@ describe("ONavGroup", () => {
     });
 
     // Clicking a locked item must never navigate to its real destination
-    // (Service Graph) — it redirects to the Enterprise Features page instead.
-    it("redirects to the Enterprise Features page, not the real destination, when the locked child is clicked", async () => {
+    // (Service Graph) — it opens that feature's own locked page instead.
+    it("opens the feature's locked page, not the real destination, when the locked child is clicked", async () => {
       const { wrapper: w, router } = await mountLocked("/");
       expect(router.currentRoute.value.fullPath).toBe("/");
 
       await w.get('[data-test="nav-group-item-traces-service-graph-locked"]').trigger("click");
       await flushPromises();
 
-      expect(router.currentRoute.value.name).toBe("enterpriseFeatures");
+      expect(router.currentRoute.value.name).toBe("enterpriseFeatureLocked");
+      expect(router.currentRoute.value.query).toMatchObject({
+        feature: "enterprise",
+        source: "nav",
+      });
       wrapper = w;
     });
 

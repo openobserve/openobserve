@@ -1527,7 +1527,7 @@ import { useReo } from "@/services/reodotdev_analytics";
 import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { featureLockedLocation } from "@/utils/enterpriseFeatures";
 import FolderList from "../common/sidebar/FolderList.vue";
 
 import MoveAcrossFolders from "../common/sidebar/MoveAcrossFolders.vue";
@@ -1953,7 +1953,6 @@ export default defineComponent({
       () =>
         anomalyDetectionEntitled.value && store.state.zoConfig.anomaly_detection_enabled === true,
     );
-    const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
     // Initialize activeTab from URL query parameter, default to "all".
     // Prevent forcing anomalyDetection tab when the feature is not available.
@@ -3319,13 +3318,15 @@ export default defineComponent({
     const onAlertTabChange = async (tab: string) => {
       // OToggleGroup is controlled (`:model-value`), so refusing to advance
       // `activeTab` here is what keeps a locked tab from becoming active —
-      // clicking it opens the upgrade dialog instead of switching.
+      // clicking it opens the feature's locked page instead of switching.
       if (tab === "anomalyDetection" && anomalyLicenseLocked.value) {
         activeTab.value = tab;
         return;
       }
       if (tab === "anomalyDetection" && !isAnomalyDetectionEnabled.value) {
-        openUpgradeDialog();
+        router
+          .push(featureLockedLocation("anomalyDetection", router.currentRoute.value, "nav"))
+          .catch(() => {});
         return;
       }
       activeTab.value = tab;
