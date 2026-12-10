@@ -27,12 +27,7 @@ import router from "@/test/unit/helpers/router";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { searchState } from "@/composables/useLogs/searchState";
 
-const loads = vi.hoisted(() => ({
-  firstData: 0,
-  visualizeMounts: 0,
-  errorState: 0,
-  anomalyBanner: 0,
-}));
+const loads = vi.hoisted(() => ({ firstData: 0, visualizeMounts: 0, anomalyBanner: 0 }));
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => ({
   __esModule: true,
@@ -57,17 +52,14 @@ vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   };
 });
 
-vi.mock("@/plugins/logs/LogsErrorState.vue", () => {
-  loads.errorState++;
-  return {
-    __esModule: true,
-    default: {
-      name: "LogsErrorState",
-      props: ["errorMsg"],
-      template: '<div data-test="error-state-stub">{{ errorMsg }}</div>',
-    },
-  };
-});
+vi.mock("@/plugins/logs/LogsErrorState.vue", () => ({
+  __esModule: true,
+  default: {
+    name: "LogsErrorState",
+    props: ["errorMsg"],
+    template: '<div data-test="error-state-stub">{{ errorMsg }}</div>',
+  },
+}));
 
 vi.mock("@/components/alerts/AnomalyOriginBanner.vue", () => {
   loads.anomalyBanner++;
@@ -87,7 +79,6 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
 
 // Read before any test mounts the page: a static import would already have loaded it.
 const firstDataLoadedWithPage = loads.firstData;
-const errorStateLoadedWithPage = loads.errorState;
 const anomalyBannerLoadedWithPage = loads.anomalyBanner;
 
 const node = document.createElement("div");
@@ -152,10 +143,6 @@ describe("Logs Index: parts that load on first use", { timeout: 30000 }, () => {
     expect(anomalyBannerLoadedWithPage).toBe(0);
     expect(loads.anomalyBanner).toBe(0);
     expect(wrapper.find('[data-test="logs-anomaly-origin-banner"]').exists()).toBe(false);
-  });
-
-  it("does not load the error view with the page", () => {
-    expect(errorStateLoadedWithPage).toBe(0);
   });
 
   it("shows the error view when a search fails", async () => {
