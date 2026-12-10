@@ -21,9 +21,10 @@ use o2_enterprise::enterprise::recommendations::{
     service::{QueryRecommendationEngine, QueryRecommendationService},
 };
 use proto::cluster_rpc::{IngestionData, IngestionRequest, IngestionResponse, IngestionType};
+use search_service::input::SearchInput;
 use stream::get_streams;
 
-use crate::{db::organization, ingestion::ingestion_service, search::search};
+use crate::{db::organization, ingestion::ingestion_service};
 
 #[derive(Clone)]
 pub struct QueryOptimizerContext;
@@ -62,9 +63,8 @@ impl QueryRecommendationEngine for QueryOptimizerContext {
     ) -> Pin<Box<dyn Future<Output = Result<config::meta::search::Response, anyhow::Error>> + Send>>
     {
         Box::pin(async move {
-            search("", &org_id, StreamType::Logs, None, &request)
-                .await
-                .map_err(Into::into)
+            let input = SearchInput::internal("", org_id, StreamType::Logs, request);
+            search_service::search(input).await.map_err(Into::into)
         })
     }
 

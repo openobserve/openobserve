@@ -31,7 +31,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde_json;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -238,7 +238,7 @@ pub async fn get_search_profile(
     }
 
     // run search with cache
-    let res = collect::search(
+    let res = search_service::search(
         SearchInput::new(&trace_id, meta_org_id, stream_type, req.clone())
             .with_user_id(Some(user_id.as_str())),
     )

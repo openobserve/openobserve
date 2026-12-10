@@ -680,90 +680,6 @@ impl Response {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct SearchPartitionRequest {
-    pub sql: String,
-    pub start_time: i64,
-    pub end_time: i64,
-    #[serde(default)]
-    pub encoding: RequestEncoding,
-    #[serde(default)]
-    pub regions: Vec<String>,
-    #[serde(default)]
-    pub clusters: Vec<String>,
-    #[serde(default)]
-    pub query_fn: Option<String>,
-    #[serde(default)]
-    pub streaming_output: bool,
-    #[serde(default)]
-    pub histogram_interval: i64,
-    #[serde(default)]
-    pub search_type: Option<SearchEventType>,
-    #[serde(default)]
-    pub timezone: Option<String>,
-    /// Keys the streaming aggregation cache; resolved like [`Request::raw_streams`].
-    #[serde(skip)]
-    pub raw_streams: Option<RawStreams>,
-}
-
-impl SearchPartitionRequest {
-    #[inline]
-    pub fn decode(&mut self) -> Result<(), std::io::Error> {
-        match self.encoding {
-            RequestEncoding::Base64 => {
-                self.sql = match base64::decode_url(&self.sql) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return Err(e);
-                    }
-                };
-            }
-            RequestEncoding::Empty => {}
-        }
-        self.encoding = RequestEncoding::Empty;
-        Ok(())
-    }
-}
-
-impl From<&Request> for SearchPartitionRequest {
-    fn from(req: &Request) -> Self {
-        SearchPartitionRequest {
-            sql: req.query.sql.clone(),
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
-            encoding: req.encoding,
-            regions: req.regions.clone(),
-            clusters: req.clusters.clone(),
-            query_fn: req.query.query_fn.clone(),
-            streaming_output: req.query.streaming_output,
-            histogram_interval: req.query.histogram_interval,
-            search_type: req.search_type,
-            timezone: req.query.timezone.clone(),
-            raw_streams: req.raw_streams.clone(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
-pub struct SearchPartitionResponse {
-    pub trace_id: String,
-    pub file_num: usize,
-    pub records: usize,
-    pub original_size: usize,
-    pub compressed_size: usize,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub histogram_interval: Option<i64>, // seconds, for histogram
-    pub max_query_range: i64, // hours, for histogram
-    pub partitions: Vec<[i64; 2]>,
-    pub order_by: OrderBy,
-    pub limit: i64,
-    pub streaming_output: bool,
-    pub streaming_aggs: bool,
-    pub streaming_id: Option<String>,
-    #[serde(default)]
-    pub is_histogram_eligible: bool,
-}
-
 /// Request parameters for querying search history
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 pub struct SearchHistoryRequest {
@@ -1959,7 +1875,7 @@ impl StreamResponses {
                 streaming_id,
             } => {
                 log::info!(
-                    "[HTTP2_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
+                    "[SEARCH_STREAM] Chunking search response with {} hits using ResponseChunkIterator",
                     results.hits.len()
                 );
 
@@ -1971,7 +1887,7 @@ impl StreamResponses {
 
                 // Add a log message to show the chunk size being used
                 log::info!(
-                    "[HTTP2_STREAM] Using chunk size of {}MB from configuration",
+                    "[SEARCH_STREAM] Using chunk size of {}MB from configuration",
                     get_config().http_streaming.streaming_response_chunk_size
                 );
 
@@ -2144,10 +2060,6 @@ mod tests {
     fn a_request_body_cannot_ask_for_raw_values() {
         let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1},"raw_streams":["logs/t"]}"#;
         let req: Request = json::from_str(body).unwrap();
-        assert!(req.raw_streams.is_none());
-        let body =
-            r#"{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"raw_streams":["logs/t"]}"#;
-        let req: SearchPartitionRequest = json::from_str(body).unwrap();
         assert!(req.raw_streams.is_none());
 
         let resolved = Request {
@@ -2367,58 +2279,6 @@ mod tests {
         assert_eq!(took1.wait_in_queue, 15);
         assert_eq!(took1.idx_took, 35);
         assert_eq!(took1.search_took, 180);
-    }
-
-    #[test]
-    fn test_search_partition_request_decode() {
-        let mut req = SearchPartitionRequest {
-            sql: "c2VsZWN0ICogZnJvbSB0ZXN0".to_string(),
-            start_time: 0,
-            end_time: 1000,
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            query_fn: Some("fn1".to_string()),
-            streaming_output: false,
-            histogram_interval: 0,
-            search_type: None,
-            timezone: None,
-            raw_streams: None,
-        };
-
-        req.decode().unwrap();
-        assert_eq!(req.sql, "select * from test");
-        assert_eq!(req.encoding, RequestEncoding::Empty);
-    }
-
-    #[test]
-    fn test_search_partition_request_from_request() {
-        let request = Request {
-            query: Query {
-                sql: "SELECT * FROM test".to_string(),
-                start_time: 100,
-                end_time: 200,
-                query_fn: Some("test_fn".to_string()),
-                streaming_output: true,
-                histogram_interval: 3600,
-                ..Default::default()
-            },
-            encoding: RequestEncoding::Base64,
-            regions: vec!["region1".to_string()],
-            clusters: vec!["cluster1".to_string()],
-            ..Default::default()
-        };
-
-        let partition_req: SearchPartitionRequest = (&request).into();
-        assert_eq!(partition_req.sql, "SELECT * FROM test");
-        assert_eq!(partition_req.start_time, 100);
-        assert_eq!(partition_req.end_time, 200);
-        assert_eq!(partition_req.encoding, RequestEncoding::Base64);
-        assert_eq!(partition_req.regions, vec!["region1".to_string()]);
-        assert_eq!(partition_req.clusters, vec!["cluster1".to_string()]);
-        assert_eq!(partition_req.query_fn, Some("test_fn".to_string()));
-        assert!(partition_req.streaming_output);
-        assert_eq!(partition_req.histogram_interval, 3600);
     }
 
     #[test]

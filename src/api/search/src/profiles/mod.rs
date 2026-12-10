@@ -40,10 +40,7 @@ pub use meta::get_profiles_meta;
 use openobserve_core::profiles::query::{
     INSTANCE_KEY_COLUMNS, is_filterable_column, is_safe_filter_key, normalize_tag_key,
 };
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 pub use series::{profiles_series, profiles_series_get};
 pub use tag_values::get_profiles_tag_values;
@@ -135,9 +132,10 @@ pub(crate) async fn check_stream_permission(
     user_id: &str,
 ) -> Result<(), Response> {
     #[cfg(feature = "enterprise")]
-    if let Err(e) =
-        search_service::check_search_allowed(org_id, Some((stream_name, StreamType::Profiles)))
-    {
+    if let Err(e) = search_service::gate::check_search_allowed(
+        org_id,
+        Some((stream_name, StreamType::Profiles)),
+    ) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
     if let Some(response) = check_stream_permissions(org_id, stream_name, user_id).await {
@@ -530,7 +528,7 @@ pub(crate) async fn run_profiles_sql(
         raw_streams: None,
     };
 
-    match collect::search(
+    match search_service::search(
         SearchInput::new(
             params.request_trace_id,
             params.org_id,
