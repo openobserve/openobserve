@@ -242,6 +242,18 @@ describe("analyzeTracesSql: query features", () => {
     ).toEqual(["service_name", "spans", "d"]);
   });
 
+  it("lists the select names that are time buckets", () => {
+    expect(
+      info(
+        `SELECT histogram(_timestamp,'1 hour') AS t, date_trunc('hour', _timestamp) AS h, date_bin(interval '5 minutes', _timestamp) AS b, '2026-11-25T18:00:00' AS lit, count(*) AS n FROM "a" GROUP BY t, h, b`,
+      ).timeBucketNames,
+    ).toEqual(["t", "h", "b"]);
+    expect(
+      info(`WITH x AS (SELECT * FROM "a") SELECT histogram(_timestamp) AS t FROM x GROUP BY t`)
+        .timeBucketNames,
+    ).toEqual([]);
+  });
+
   it("lists the computed select names that read no duration or span time column", () => {
     expect(
       info(
@@ -483,6 +495,28 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "p.service_name = 'a'",
       keepsSubquery: false,
     });
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names the second table's WHERE as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT a.trace_id, b.service_name AS down FROM "default" a JOIN "default" b ON a.span_id = b.reference_parent_span_id WHERE b.service_name = 'payment-service' LIMIT 50`,
+    );
+    expect(s).toMatchObject({ subject: "joinLeft", where: "" });
+    expect(s.dropped).toEqual(["limit", "rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names a WHERE across both sides as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.duration > c.duration`,
+    );
+    expect(s.dropped).toEqual(["bothSidesWhere", "join"]);
+  });
+
+  it("rule 9 (a): a join with no WHERE on the second table reports the join only", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.service_name = 'a'`,
+    );
     expect(s.dropped).toEqual(["join"]);
   });
 
@@ -561,7 +595,7 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "a.duration > 5",
       keepsSubquery: true,
     });
-    expect(s.dropped).toEqual(["join"]);
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
   });
 
   it("rule 9: a join whose left CTE reads no traces stream gives that reason", () => {

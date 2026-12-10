@@ -144,7 +144,8 @@ pub fn rebuild_field_not_found(inner: &str, schema_fields: &[String]) -> Option<
 /// wrapped in backticks and/or qualified (`table.field`).
 fn parse_field_not_found(inner: &str) -> Option<(String, Vec<String>)> {
     let rest = inner.split("No field named ").nth(1)?;
-    let field_raw = rest.split('.').next()?.trim();
+    // The name ends at ". ", not the first dot: an alias-qualified `a.field` has one inside.
+    let field_raw = rest.split(". ").next()?.trim().trim_end_matches('.');
     let field = normalize_ident(field_raw);
     if field.is_empty() {
         return None;
@@ -252,6 +253,20 @@ mod tests {
         .unwrap();
         assert_eq!(field, "nonexist");
         assert_eq!(valid, vec!["_timestamp", "status", "message"]);
+    }
+
+    #[test]
+    fn parses_alias_qualified_missing_field() {
+        let (field, _) = parse_field_not_found(
+            "Schema error: No field named a.servce_name. Valid fields are a.service_name, a.flags.",
+        )
+        .unwrap();
+        assert_eq!(field, "servce_name");
+        let (field, _) = parse_field_not_found(
+            "No field named `t`.`operaton_name`. Valid fields are `t`.`operation_name`.",
+        )
+        .unwrap();
+        assert_eq!(field, "operaton_name");
     }
 
     #[test]

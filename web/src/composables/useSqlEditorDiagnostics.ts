@@ -43,7 +43,7 @@
  *   Add them inside onBlur — all pages pick up the change automatically.
  */
 
-import { watch, type Ref } from "vue";
+import { watch, type Ref, type WatchSource } from "vue";
 import { debounce } from "lodash-es";
 import { validateSql, type SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 
@@ -59,6 +59,8 @@ interface Options {
   externalErrors?: Ref<SqlErrorRange[]>;
   /** Page checks on SQL that parses, run on blur in SQL mode only. */
   sqlChecks?: (query: string) => SqlErrorRange[];
+  /** A change re-runs the blur checks in SQL mode, for checks that read page state such as the time range. */
+  recheckOn?: WatchSource;
 }
 
 export function useSqlEditorDiagnostics({
@@ -68,6 +70,7 @@ export function useSqlEditorDiagnostics({
   streamName,
   externalErrors,
   sqlChecks,
+  recheckOn,
 }: Options) {
   // ── Push ranges into Monaco ──────────────────────────────────────────────────
   function pushToEditor(ranges: SqlErrorRange[]) {
@@ -127,6 +130,8 @@ export function useSqlEditorDiagnostics({
     if (!runMarkersShown) clearAll();
   };
 
+  let checkCount = 0;
+
   /**
    * Bind to @blur on the query editor.
    * Validates the query client-side without firing a search:
@@ -146,6 +151,7 @@ export function useSqlEditorDiagnostics({
     }
 
     let range: SqlErrorRange | null = null;
+    const check = ++checkCount;
 
     if (sqlMode.value) {
       range = await validateSql(q);
@@ -153,6 +159,8 @@ export function useSqlEditorDiagnostics({
       const prefix = `select * from "${streamName.value}" WHERE `;
       range = await validateSql(prefix + q, 0, prefix.length);
     }
+    // A newer check started, or the text changed, while this one awaited; its result is stale.
+    if (check !== checkCount || rawQuery().trim() !== q) return;
 
     const ranges = range ? [range] : sqlMode.value && sqlChecks ? sqlChecks(rawQuery()) : [];
 
@@ -172,6 +180,12 @@ export function useSqlEditorDiagnostics({
     if (unchangedSinceRun()) return;
     clearAll();
   }, 500);
+
+  if (recheckOn) {
+    watch(recheckOn, () => {
+      if (sqlMode.value) onBlur();
+    });
+  }
 
   return { onFocus, onBlur, onQueryChange };
 }

@@ -1455,15 +1455,16 @@ describe("SearchBar", () => {
       expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(false);
     });
 
-    it("should not emit searchdata when searchObj.loading is true", async () => {
+    it("emits searchdata during a load so Cmd+Enter restarts the run with the new text", async () => {
       searchObjInstance.loading = true;
       wrapper = mountSearchBar({ isLoading: false });
       await flushPromises();
 
-      await wrapper.find('[data-test="logs-search-bar-refresh-btn"]').trigger("click");
+      (wrapper.vm as any).searchData();
+      await wrapper.vm.$nextTick();
 
-      // The searchData method guards on loading == false
-      expect(wrapper.emitted("searchdata")).toBeFalsy();
+      expect(wrapper.emitted("searchdata")).toBeTruthy();
+      searchObjInstance.loading = false;
     });
 
     it("should emit searchdata when searchData() is called directly", async () => {
@@ -1862,6 +1863,27 @@ describe("SearchBar", () => {
       );
       expect(rows[2][4]).toBe("a,b");
       expect(toastMock).not.toHaveBeenCalled();
+    });
+
+    it("exports a typed SQL result as its table shows it: no hidden columns, exact-ns end_time", async () => {
+      downloadFileMock.mockReturnValue(true);
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.data.queryResults.sql = `SELECT trace_id, end_time FROM "default" LIMIT 1`;
+      searchObjInstance.data.queryResults.hits = [
+        { _timestamp: 1, trace_id: "t-1", end_time: 1, _end_time_ns: "1764000000123604922" },
+      ];
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      (wrapper.vm as any).downloadLogs();
+
+      const [fileName, csv] = downloadFileMock.mock.calls[0];
+      expect(fileName).toBe("traces-data.csv");
+      expect(csvToRows(csv)).toEqual([
+        ["trace_id", "end_time"],
+        ["t-1", "1764000000123604922"],
+      ]);
+      delete searchObjInstance.data.queryResults.sql;
     });
 
     it("should not download or throw when there are no hits", async () => {
@@ -4048,6 +4070,25 @@ describe("SearchBar", () => {
       expect(searchObjInstance.searchApplied).toBe(false);
       expect(searchObjInstance.data.queryResults.hits?.length ?? 0).toBe(0);
       expect(wrapper.emitted("searchdata")).toBeUndefined();
+    });
+
+    it("Reset Filters in SQL Mode drops the SQL run's count, so no 0 count shows before a run", async () => {
+      searchObjInstance.meta.searchMode = "spans";
+      searchObjInstance.meta.sqlMode = true;
+      searchObjInstance.data.groupsRequest = null;
+      searchObjInstance.data.editorValue = `SELECT * FROM "default"`;
+      searchObjInstance.data.queryResults = {
+        hits: [{ span_id: "s1" }],
+        total: 1,
+        sql: "x",
+      } as any;
+      searchObjInstance.searchApplied = true;
+      wrapper = mountSearchBar();
+      await flushPromises();
+      (wrapper.vm as any).resetFilters();
+      expect(searchObjInstance.searchApplied).toBe(false);
+      expect(searchObjInstance.data.queryResults.total).toBeUndefined();
+      searchObjInstance.meta.sqlMode = false;
     });
 
     it("Reset Filters keeps a shown span search applied when no Group by ran", async () => {

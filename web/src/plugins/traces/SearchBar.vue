@@ -931,6 +931,7 @@ import {
   tracesEditorIsStaged,
   tracesQueryNotRun,
   tracesRunIsStaged,
+  tracesSqlExportRows,
   tracesToolbarLayout,
   TRACES_TOOLBAR_WIDTHS,
 } from "./tracesSearchBar.utils";
@@ -1071,9 +1072,8 @@ export default defineComponent({
   },
   methods: {
     searchData(source: "auto" | "run" = "run") {
-      if (this.searchObj?.loading == false) {
-        this.$emit("searchdata", source);
-      }
+      // A run started during a load replaces it; the page cancels the in-flight stream.
+      this.$emit("searchdata", source);
     },
     cancelQueryData() {
       // Drill down's queries run outside the page search, so the page cancels them.
@@ -1132,13 +1132,14 @@ export default defineComponent({
           ...(guard.kind === "joinLongRange" ? { severity: "warning" as const } : {}),
         }));
       },
+      recheckOn: () => searchObj.data.datetime.endTime - searchObj.data.datetime.startTime,
     });
 
     const queryEditorBoxRef = ref<HTMLElement | null>(null);
     const recentFocusRef = ref<InstanceType<typeof RecentSearchesFocusDropdown> | null>(null);
     const recentDrawerRef = ref<InstanceType<typeof RecentSearchesDrawer> | null>(null);
     const recentFocusOpen = ref(false);
-    // Pending when auto-run is off and the state differs from the last Run, or the editor differs from the last applied query.
+    // Pending when the state differs from the last Run and will not auto-run, or the editor differs from the last applied query.
     const showRunQueryPending = computed(() => {
       if (tracesRunIsStaged(searchObj, store.state.zoConfig?.auto_query_enabled)) return true;
       return tracesEditorIsStaged(searchObj);
@@ -1722,9 +1723,15 @@ export default defineComponent({
     const downloadLogs = () => {
       const hits = searchObj.data.queryResults.hits;
       if (!hits?.length) return;
+      const sql = searchObj.data.queryResults.sql;
       let downloaded = false;
       try {
-        downloaded = downloadFile("traces-data.csv", toCsv(hits), "text/csv");
+        // Typed SQL's rows export as its result table shows them; whole-span rows export as spans.
+        const rows =
+          searchObj.meta.searchMode === "spans" && typeof sql === "string" && sql
+            ? tracesSqlExportRows(hits, sql, tracesParser.value)
+            : null;
+        downloaded = downloadFile("traces-data.csv", toCsv(rows ?? hits), "text/csv");
       } catch (e) {
         console.error("Error exporting traces:", e);
       }
@@ -1794,10 +1801,11 @@ export default defineComponent({
     const resetFilters = () => {
       appliedSavedView.value = null;
       resetSqlTexts();
+      const sqlResultsShown = searchObj.meta.sqlMode && !!searchObj.data.queryResults?.sql;
       searchObj.meta.sqlMode = false;
       searchObj.meta.scope = "all";
-      // A Groups run has a count but no rows, so its count must not stay over the empty span list.
-      if (searchObj.data.groupsRequest) {
+      // A Groups or SQL run's count does not describe the cleared search, so no count shows until a run.
+      if (searchObj.data.groupsRequest || sqlResultsShown) {
         searchObj.data.queryResults = {};
         searchObj.searchApplied = false;
       }
@@ -2233,6 +2241,7 @@ export default defineComponent({
       openRedDashboardDialog,
       setEditorValue,
       offerSqlBack,
+      applySqlEdit,
       autoCompleteKeywords,
       effectiveKeywords,
       resolveFieldValues,

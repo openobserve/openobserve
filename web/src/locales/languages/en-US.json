@@ -20012,8 +20012,10 @@
       "matchAllEmpty": {
         "title": "No spans found",
         "description": "Nothing matched this query in the selected window. The stream may have no populated full-text fields, so match_all may have nothing to search.",
+        "descriptionNoMatch": "Nothing matched this query in the selected window. match_all searches full-text fields only, so the text may be in another field.",
         "searchOneField": "Search one field instead",
-        "searchOneFieldDesc": "Runs {call}"
+        "searchOneFieldDesc": "Runs {call}",
+        "replaced": "Replaced match_all with {call}"
       },
       "strayKeyword": "The server ignores {word} between the stream name and WHERE. Remove it, or move the condition into the WHERE.",
       "joinLongRange": "A JOIN over more than 1 hour can run out of memory. Narrow the time range if the query fails.",
@@ -20063,6 +20065,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "outer WHERE",
         "bothSidesWhere": "WHERE across both sides",
+        "rightWhere": "WHERE on the joined table",
         "join": "join"
       }
     },
