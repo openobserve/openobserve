@@ -672,3 +672,119 @@ describe("SQL Server and MongoDB instance health", () => {
     expect(rows[1].metrics?.state).toBe("unmatched");
   });
 });
+
+describe("Oracle and ClickHouse instance health", () => {
+  const hit = (role: string, system: string, instance: string, value: number, ts: number) => ({
+    role,
+    system,
+    instance,
+    series: null,
+    value,
+    _timestamp: ts,
+  });
+
+  const declared = (stream: string, role: DbmMetricRole) => {
+    const spec = DBM_INSTANCE_METRICS.find(
+      (candidate) => candidate.stream === stream && candidate.role === role,
+    );
+    if (!spec) throw new Error(`no ${role} spec for ${stream}`);
+    return {
+      stream,
+      role,
+      system: spec.system,
+      cumulative: spec.cumulative,
+      aggregate: spec.aggregate,
+    };
+  };
+
+  const SWEPT = [
+    declared("oracledb_processes_usage", "connections"),
+    declared("oracledb_processes_limit", "connectionLimit"),
+    declared("oracledb_logical_reads", "cacheHit"),
+    declared("oracledb_physical_reads", "cacheRead"),
+    declared("oracledb_enqueue_deadlocks", "deadlocks"),
+    declared("clickhousemetrics_tcpconnection", "connections"),
+    declared("clickhousemetrics_httpconnection", "connectionsExtra"),
+    declared("clickhouseprofileevents_markcachehits", "cacheHit"),
+    declared("clickhouseprofileevents_markcachemisses", "cacheRead"),
+  ];
+
+  const HITS = [
+    hit("connections", "oracle", "d4-oracle", 60, 1_000),
+    hit("connections", "oracle", "d4-oracle", 75, 2_000),
+    hit("connectionLimit", "oracle", "d4-oracle", 300, 2_000),
+    hit("cacheHit", "oracle", "d4-oracle", 10_000, 1_000),
+    hit("cacheHit", "oracle", "d4-oracle", 20_000, 2_000),
+    hit("cacheRead", "oracle", "d4-oracle", 500, 1_000),
+    hit("cacheRead", "oracle", "d4-oracle", 1_500, 2_000),
+    hit("deadlocks", "oracle", "d4-oracle", 2, 1_000),
+    hit("deadlocks", "oracle", "d4-oracle", 3, 2_000),
+    hit("connections", "clickhouse", "d4-ch", 2, 1_000),
+    hit("connections", "clickhouse", "d4-ch", 3, 2_000),
+    hit("connectionsExtra", "clickhouse", "d4-ch", 4, 1_000),
+    hit("connectionsExtra", "clickhouse", "d4-ch", 5, 2_000),
+    hit("cacheHit", "clickhouse", "d4-ch", 100, 1_000),
+    hit("cacheHit", "clickhouse", "d4-ch", 400, 2_000),
+    hit("cacheRead", "clickhouse", "d4-ch", 10, 1_000),
+    hit("cacheRead", "clickhouse", "d4-ch", 110, 2_000),
+  ];
+
+  it("joins Oracle on host_name and ClickHouse on the scrape target", () => {
+    const columns = new Map(DBM_INSTANCE_METRICS.map((spec) => [spec.system, spec.identityColumn]));
+    expect(columns.get("oracle")).toBe("host_name");
+    expect(columns.get("clickhouse")).toBe("service_instance_id");
+  });
+
+  it("measures Oracle processes against their limit and reads cache hits as 1 - physical/logical", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const [row] = unionFleetRows([], metricsByKey, { system: "oracle" });
+    expect(row.db_instance).toBe("d4-oracle");
+    expect(row.trafficless).toBe(true);
+    expect(row.metrics?.saturation).toEqual({
+      state: "measured",
+      used: 75,
+      limit: 300,
+      ratio: 0.25,
+    });
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(1 - 1_000 / 10_000);
+    expect(row.metrics?.deadlocks).toBe(1);
+  });
+
+  it("adds ClickHouse's HTTP connections to its native ones and states no limit", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const [row] = unionFleetRows([], metricsByKey, { system: "clickhouse" });
+    expect(row.metrics?.saturation).toEqual({
+      state: "no-limit",
+      used: 8,
+      limit: null,
+      ratio: null,
+    });
+    expect(row.metrics?.connectionPoints).toEqual([
+      { timestamp: 1_000, value: 6 },
+      { timestamp: 2_000, value: 8 },
+    ]);
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(300 / 400);
+  });
+
+  it("keeps the native count when the HTTP gauge is missing", () => {
+    const tcpOnly = HITS.filter((h) => h.role !== "connectionsExtra");
+    const { metricsByKey } = foldServerInstanceMetrics(tcpOnly, SWEPT);
+    const [row] = unionFleetRows([], metricsByKey, { system: "clickhouse" });
+    expect(row.metrics?.saturation.used).toBe(3);
+  });
+
+  it("gives a traced Oracle row the health of the receiver at its address", () => {
+    const { metricsByKey } = foldServerInstanceMetrics(HITS, SWEPT);
+    const traced = {
+      db_system: "oracle",
+      db_instance: "d4-oracle",
+      db_namespace: "FREEPDB1",
+      calls: 10,
+      errors: 0,
+      total_time_ns: 1,
+    };
+    const rows = unionFleetRows([traced], metricsByKey, { system: "oracle" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].metrics?.saturation.ratio).toBeCloseTo(0.25);
+  });
+});

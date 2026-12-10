@@ -155,6 +155,15 @@ describe("DBM_INSTANCE_METRICS", () => {
         "mongodb_connection_count",
         "mongodb_cache_operations",
         "mongodb_cache_operations",
+        "oracledb_processes_usage",
+        "oracledb_processes_limit",
+        "oracledb_logical_reads",
+        "oracledb_physical_reads",
+        "oracledb_enqueue_deadlocks",
+        "clickhousemetrics_tcpconnection",
+        "clickhousemetrics_httpconnection",
+        "clickhouseprofileevents_markcachehits",
+        "clickhouseprofileevents_markcachemisses",
       ].sort(),
     );
   });
@@ -172,6 +181,11 @@ describe("DBM_INSTANCE_METRICS", () => {
         "mysql_buffer_pool_operations",
         "mongodb_cache_operations",
         "mongodb_cache_operations",
+        "oracledb_logical_reads",
+        "oracledb_physical_reads",
+        "oracledb_enqueue_deadlocks",
+        "clickhouseprofileevents_markcachehits",
+        "clickhouseprofileevents_markcachemisses",
       ].sort(),
     );
   });
@@ -210,6 +224,15 @@ describe("DBM_INSTANCE_METRICS", () => {
       "mongodb/connectionsAvailable": "single",
       "mongodb/cacheHit": "single",
       "mongodb/cacheRead": "single",
+      "oracle/connections": "single",
+      "oracle/connectionLimit": "single",
+      "oracle/cacheHit": "sum",
+      "oracle/cacheRead": "sum",
+      "oracle/deadlocks": "sum",
+      "clickhouse/connections": "single",
+      "clickhouse/connectionsExtra": "single",
+      "clickhouse/cacheHit": "single",
+      "clickhouse/cacheRead": "single",
     });
   });
 
@@ -238,6 +261,16 @@ describe("DBM_INSTANCE_METRICS", () => {
       sqlserver_page_buffer_cache_hit_ratio: [],
       mongodb_connection_count: [],
       mongodb_cache_operations: [],
+      oracledb_processes_usage: [],
+      oracledb_processes_limit: [],
+      // Opt-in upstream: without it each metric is one instance-wide point.
+      oracledb_logical_reads: ["oracle_db_pdb"],
+      oracledb_physical_reads: ["oracle_db_pdb"],
+      oracledb_enqueue_deadlocks: ["oracle_db_pdb"],
+      clickhousemetrics_tcpconnection: [],
+      clickhousemetrics_httpconnection: [],
+      clickhouseprofileevents_markcachehits: [],
+      clickhouseprofileevents_markcachemisses: [],
     });
   });
 
@@ -250,6 +283,8 @@ describe("DBM_INSTANCE_METRICS", () => {
       mysql: "mysql_instance_endpoint",
       mssql: "host_name",
       mongodb: "server_address",
+      oracle: "host_name",
+      clickhouse: "service_instance_id",
     });
   });
 });

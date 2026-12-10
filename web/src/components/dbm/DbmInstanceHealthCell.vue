@@ -186,13 +186,21 @@ const { t } = useI18nTyped();
  */
 const ENGINES_WITHOUT_LIMIT = new Set(["mysql", "mariadb"]);
 // No recipe fills SQL Server's limit, so its hint must not send the reader to install one.
-const ENGINES_WITHOUT_PUBLISHED_LIMIT = new Set(["mssql"]);
+const ENGINES_WITHOUT_PUBLISHED_LIMIT = new Set(["mssql", "clickhouse"]);
 
 /**
  * Engines an OTel receiver recipe exists for — the set the metric catalog
  * (`DBM_INSTANCE_METRICS`) reads. MariaDB rides the mysql receiver.
  */
-const SUPPORTED_METRIC_ENGINES = new Set(["postgresql", "mysql", "mariadb", "mssql", "mongodb"]);
+const SUPPORTED_METRIC_ENGINES = new Set([
+  "postgresql",
+  "mysql",
+  "mariadb",
+  "mssql",
+  "mongodb",
+  "oracle",
+  "clickhouse",
+]);
 
 const tone = computed(() => {
   const ratio = props.metrics.saturation.ratio;

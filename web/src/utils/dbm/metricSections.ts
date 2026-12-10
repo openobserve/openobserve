@@ -113,9 +113,14 @@ const PROMQL_DIMS: Readonly<Record<string, string>> = {
 /**
  * Engines whose server-vantage feed carries none of the per-query counters the
  * `sql-rate`/`sql-server` panels diff: sqlserver top_query rows ship no
- * `o2_dbm_calls`, and mongodb writes no `_o2_dbm_server` rows at all.
+ * `o2_dbm_calls`, and mongodb, oracle and clickhouse write no `_o2_dbm_server` rows at all.
  */
-const NO_SERVER_COUNTER_ENGINES: ReadonlySet<string> = new Set(["mssql", "mongodb"]);
+const NO_SERVER_COUNTER_ENGINES: ReadonlySet<string> = new Set([
+  "mssql",
+  "mongodb",
+  "oracle",
+  "clickhouse",
+]);
 
 /** Dims that can exceed the series cap; only these pay top-N ranking. */
 const UNBOUNDED_SQL_DIMS: ReadonlySet<string> = new Set(["query"]);

@@ -715,6 +715,8 @@ const groupTitle = (system: string): I18nText => {
   if (system === "mysql") return t("dbm.metrics.sections.mysql");
   if (system === "mssql") return t("dbm.metrics.sections.mssql");
   if (system === "mongodb") return t("dbm.metrics.sections.mongodb");
+  if (system === "oracle") return t("dbm.metrics.sections.oracle");
+  if (system === "clickhouse") return t("dbm.metrics.sections.clickhouse");
   return raw(system);
 };
 

@@ -88,6 +88,12 @@ const MSSQL_IDENTITY: &str = "host_name";
 /// mongodbreceiver's endpoint; its `service_instance_id` is a UUID for some deployments.
 const MONGODB_IDENTITY: &str = "server_address";
 
+/// oracledbreceiver's `host:port`; `service_instance_id` swaps loopback for a hostname.
+const ORACLE_IDENTITY: &str = "host_name";
+
+/// The prometheus receiver's scrape target, `host:port` of ClickHouse's /metrics listener.
+const CLICKHOUSE_IDENTITY: &str = "service_instance_id";
+
 /// The metrics the health column reads.
 ///
 /// Stream names are the metric names after OpenObserve's sanitisation (every
@@ -290,6 +296,100 @@ pub(crate) const DBM_INSTANCE_METRICS: &[DbmMetricSpec] = &[
         series_columns: &[],
         identity_column: MONGODB_IDENTITY,
         filter: Some(("type", "miss")),
+    },
+    // Processes, not sessions: v$session rows split by type and status; ORA-00020 is the cap.
+    DbmMetricSpec {
+        system: "oracle",
+        role: "connections",
+        stream: "oracledb_processes_usage",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: ORACLE_IDENTITY,
+        filter: None,
+    },
+    DbmMetricSpec {
+        system: "oracle",
+        role: "connectionLimit",
+        stream: "oracledb_processes_limit",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: ORACLE_IDENTITY,
+        filter: None,
+    },
+    // Logical reads include the physical ones, so the client computes 1 - physical/logical.
+    DbmMetricSpec {
+        system: "oracle",
+        role: "cacheHit",
+        stream: "oracledb_logical_reads",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Sum,
+        series_columns: &["oracle_db_pdb"],
+        identity_column: ORACLE_IDENTITY,
+        filter: None,
+    },
+    DbmMetricSpec {
+        system: "oracle",
+        role: "cacheRead",
+        stream: "oracledb_physical_reads",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Sum,
+        series_columns: &["oracle_db_pdb"],
+        identity_column: ORACLE_IDENTITY,
+        filter: None,
+    },
+    DbmMetricSpec {
+        system: "oracle",
+        role: "deadlocks",
+        stream: "oracledb_enqueue_deadlocks",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Sum,
+        series_columns: &["oracle_db_pdb"],
+        identity_column: ORACLE_IDENTITY,
+        filter: None,
+    },
+    // ClickHouse exports no max_connections; native TCP and HTTP clients hold separate gauges.
+    DbmMetricSpec {
+        system: "clickhouse",
+        role: "connections",
+        stream: "clickhousemetrics_tcpconnection",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: CLICKHOUSE_IDENTITY,
+        filter: None,
+    },
+    DbmMetricSpec {
+        system: "clickhouse",
+        role: "connectionsExtra",
+        stream: "clickhousemetrics_httpconnection",
+        cumulative: false,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: CLICKHOUSE_IDENTITY,
+        filter: None,
+    },
+    // Mark cache hits and misses partition the lookups; the uncompressed cache is off by default.
+    DbmMetricSpec {
+        system: "clickhouse",
+        role: "cacheHit",
+        stream: "clickhouseprofileevents_markcachehits",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: CLICKHOUSE_IDENTITY,
+        filter: None,
+    },
+    DbmMetricSpec {
+        system: "clickhouse",
+        role: "cacheRead",
+        stream: "clickhouseprofileevents_markcachemisses",
+        cumulative: true,
+        aggregate: DbmMetricAggregate::Single,
+        series_columns: &[],
+        identity_column: CLICKHOUSE_IDENTITY,
+        filter: None,
     },
 ];
 
@@ -859,12 +959,22 @@ mod tests_instance_metrics_contract {
             CLIENT_SPEC.contains("MONGODB_IDENTITY = \"server_address\""),
             "the client's MongoDB identity column moved; see above"
         );
+        assert!(
+            CLIENT_SPEC.contains("ORACLE_IDENTITY = \"host_name\""),
+            "the client's Oracle identity column moved; see above"
+        );
+        assert!(
+            CLIENT_SPEC.contains("CLICKHOUSE_IDENTITY = \"service_instance_id\""),
+            "the client's ClickHouse identity column moved; see above"
+        );
         for spec in DBM_INSTANCE_METRICS {
             let expected = match spec.system {
                 "postgresql" => PG_IDENTITY,
                 "mysql" => MYSQL_IDENTITY,
                 "mssql" => MSSQL_IDENTITY,
                 "mongodb" => MONGODB_IDENTITY,
+                "oracle" => ORACLE_IDENTITY,
+                "clickhouse" => CLICKHOUSE_IDENTITY,
                 other => panic!("unknown engine in the catalog: {other}"),
             };
             assert_eq!(

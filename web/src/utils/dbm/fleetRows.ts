@@ -220,6 +220,14 @@ export const unionFleetRows = (
   for (const server of context.serverInstances ?? []) {
     const key = instanceIdentityKey(server.db_system, server.db_instance);
     if (key) {
+      // The receiver cannot tell MariaDB from MySQL, so the server vantage's engine names the metric row.
+      const aliasKey = instanceIdentityKey(metricSystemFor(server.db_system), server.db_instance);
+      const aliased = aliasKey && aliasKey !== key ? discovered.get(aliasKey) : undefined;
+      if (aliasKey && aliased && !discovered.get(key)) {
+        discovered.set(key, aliased);
+        discovered.delete(aliasKey);
+        continue;
+      }
       if (!discovered.has(key)) discovered.set(key, null);
       continue;
     }

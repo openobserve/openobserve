@@ -43,6 +43,7 @@
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import {
   DBM_INSTANCE_METRICS,
+  cacheCountersOverlap,
   identityColumnFor,
   metricSystemFor,
   normalizeInstanceHost,
@@ -95,7 +96,16 @@ const PREFIX_TO_SYSTEM: ReadonlyArray<[string, string]> = [
   ["mysql_", "mysql"],
   ["sqlserver_", "mssql"],
   ["mongodb_", "mongodb"],
+  ["oracledb_", "oracle"],
+  // ClickHouse's /metrics families, lowercased on ingest: clickhousemetrics_, clickhouseprofileevents_, …
+  ["clickhouse", "clickhouse"],
 ];
+
+/** Labels upstream emits only when opted in; as a legend they would usually render as a literal `{label}`. */
+const OPT_IN_SERIES_LABELS: ReadonlySet<string> = new Set(["oracle_db_pdb"]);
+
+/** Engines charted from curated panels only; ClickHouse ships ~2,500 streams, far too many to seed. */
+const CURATED_ONLY_SYSTEMS: ReadonlySet<string> = new Set(["clickhouse"]);
 
 /**
  * Namespace labels per metric system. The instance label is the health
@@ -121,6 +131,8 @@ const ENGINE_NAMES: Readonly<Record<string, string>> = {
   mysql: "MySQL",
   mssql: "SQL Server",
   mongodb: "MongoDB",
+  oracle: "Oracle",
+  clickhouse: "ClickHouse",
 };
 
 /**
@@ -299,6 +311,7 @@ export function buildDbmMetricsSections(
   for (const [, system] of PREFIX_TO_SYSTEM) {
     const curated = buildCurated(system, cardByName, scope, t, consumed);
     const seeded = cards
+      .filter(() => !CURATED_ONLY_SYSTEMS.has(system))
       .filter((card) => !consumed.has(card.name))
       .filter((card) => !opts.excludeStreams?.has(card.name))
       .filter((card) => dbmMetricSystemOf(card.name) === system)
@@ -355,7 +368,11 @@ function buildFeatured(
 
     const conn = spec("connections");
     if (has(conn)) {
-      const queries: DbmPanelQuery[] = [specQuery(conn, scope)];
+      const extra = spec("connectionsExtra");
+      const queries: DbmPanelQuery[] = [
+        has(extra) ? summedSpecQuery(conn, extra, scope) : specQuery(conn, scope),
+      ];
+      if (has(extra)) consume(extra);
       const limit = spec("connectionLimit");
       const available = spec("connectionsAvailable");
       if (has(limit)) {
@@ -380,8 +397,9 @@ function buildFeatured(
     const hit = spec("cacheHit");
     const read = spec("cacheRead");
     if (has(hit) && has(read)) {
-      const query =
-        system === "mysql" ? mysqlOverlapRatio(hit, read, scope) : disjointRatio(hit, read, scope);
+      const query = cacheCountersOverlap(system)
+        ? mysqlOverlapRatio(hit, read, scope)
+        : disjointRatio(hit, read, scope);
       consume(hit, read);
       featured.push(
         rolePanel(
@@ -431,11 +449,29 @@ function specQuery(spec: DbmMetricSpec, scope: DbmMetricsScope): DbmPanelQuery {
   const inner = ratedSelector(spec, scope, spec.cumulative);
   const byLabels = [spec.identityColumn, ...(spec.seriesColumns ?? [])];
   const aggregate = spec.aggregate === "sum" ? "sum" : "max";
-  const legendLabel = spec.seriesColumns?.at(-1) ?? spec.identityColumn;
+  const seriesLabel = spec.seriesColumns?.at(-1);
+  const legendLabel =
+    seriesLabel && !OPT_IN_SERIES_LABELS.has(seriesLabel) ? seriesLabel : spec.identityColumn;
   return {
     query: `${aggregate} by (${byLabels.join(", ")}) (${inner})`,
     stream: spec.stream,
     legend: `{${legendLabel}}`,
+  };
+}
+
+/** Two single-reading gauges of one instance as one series, e.g. ClickHouse's TCP + HTTP connections. */
+function summedSpecQuery(
+  spec: DbmMetricSpec,
+  extra: DbmMetricSpec,
+  scope: DbmMetricsScope,
+): DbmPanelQuery {
+  const by = `max by (${spec.identityColumn})`;
+  return {
+    query:
+      `${by} (${ratedSelector(spec, scope, spec.cumulative)}) + ` +
+      `${by} (${ratedSelector(extra, scope, extra.cumulative)})`,
+    stream: spec.stream,
+    legend: `{${spec.identityColumn}}`,
   };
 }
 
@@ -458,7 +494,7 @@ function disjointRatio(hit: DbmMetricSpec, read: DbmMetricSpec, scope: DbmMetric
 }
 
 /**
- * MySQL's `read_requests` INCLUDES the misses (`reads` ⊂ `read_requests`), so
+ * MySQL's `read_requests` (and Oracle's logical reads) INCLUDE the misses (`reads` ⊂ `read_requests`), so
  * the ratio is 1 - reads/read_requests — the naive hits/(hits+reads) would
  * double-count the misses and understate the ratio on disk-bound instances.
  * Same reasoning as `overlappingCacheHitRatio` in instanceMetrics.ts.
@@ -500,6 +536,25 @@ function rolePanel(
 
 /* ----------------------------- curated engines ---------------------------- */
 
+/** The fixed-series legends under `dbm.metrics.legends`. */
+type DbmCuratedLegendKey =
+  | "compilations"
+  | "recompilations"
+  | "received"
+  | "sent"
+  | "commits"
+  | "rollbacks"
+  | "parses"
+  | "hardParses"
+  | "logicalReads"
+  | "physicalReads"
+  | "queries"
+  | "failedQueries"
+  | "rowsRead"
+  | "rowsWritten"
+  | "delayedInserts"
+  | "rejectedInserts";
+
 /** One series of a curated chart. */
 interface DbmCuratedQueryDef {
   /** The stream the renderer attributes the query to; it must exist for the panel to render. */
@@ -508,7 +563,7 @@ interface DbmCuratedQueryDef {
   promql: (sel: (stream: string) => string) => string;
   /** A `{label}` legend template, or a `dbm.metrics.legends` key for a fixed series. */
   legend: string;
-  legendKey?: "compilations" | "recompilations" | "received" | "sent";
+  legendKey?: DbmCuratedLegendKey;
 }
 
 /** A hand-built chart for an engine whose receiver needs more than the generic rule set. */
@@ -521,9 +576,9 @@ interface DbmCuratedPanelDef {
 }
 
 /**
- * SQL Server and MongoDB panels, in triage order. The instance-health catalog
- * already features connections and the cache hit ratio for both engines; these
- * cover the rest of what a slowness debugger reads.
+ * SQL Server, MongoDB, Oracle and ClickHouse panels, in triage order. The
+ * instance-health catalog already features connections and the cache hit ratio
+ * for each engine; these cover the rest of what a slowness debugger reads.
  *
  * Two upstream quirks the queries encode:
  *  • sqlserverreceiver's `*_rate` streams are typed gauges and labelled `/s`,
@@ -666,6 +721,222 @@ const CURATED_ENGINE_PANELS: Readonly<Record<string, readonly DbmCuratedPanelDef
           promql: (sel) => `sum(${rated(sel("mongodb_network_io_transmit"))})`,
           legend: "",
           legendKey: "sent",
+        },
+      ],
+    },
+  ],
+  oracle: [
+    {
+      key: "executions",
+      unit: "ops-per-sec",
+      queries: [
+        {
+          stream: "oracledb_executions",
+          promql: (sel) => `sum by (host_name) (${rated(sel("oracledb_executions"))})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      key: "transactions",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_user_commits",
+          promql: (sel) => `sum(${rated(sel("oracledb_user_commits"))})`,
+          legend: "",
+          legendKey: "commits",
+        },
+        {
+          stream: "oracledb_user_rollbacks",
+          promql: (sel) => `sum(${rated(sel("oracledb_user_rollbacks"))})`,
+          legend: "",
+          legendKey: "rollbacks",
+        },
+      ],
+    },
+    {
+      // A hard parse share that climbs means statements are not sharing cursors (missing binds).
+      key: "parses",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_parse_calls",
+          promql: (sel) => `sum(${rated(sel("oracledb_parse_calls"))})`,
+          legend: "",
+          legendKey: "parses",
+        },
+        {
+          stream: "oracledb_hard_parses",
+          promql: (sel) => `sum(${rated(sel("oracledb_hard_parses"))})`,
+          legend: "",
+          legendKey: "hardParses",
+        },
+      ],
+    },
+    {
+      key: "reads",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_logical_reads",
+          promql: (sel) => `sum(${rated(sel("oracledb_logical_reads"))})`,
+          legend: "",
+          legendKey: "logicalReads",
+        },
+        {
+          stream: "oracledb_physical_reads",
+          promql: (sel) => `sum(${rated(sel("oracledb_physical_reads"))})`,
+          legend: "",
+          legendKey: "physicalReads",
+        },
+      ],
+    },
+    {
+      key: "sessions",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "oracledb_sessions_usage",
+          promql: (sel) => `sum by (session_status) (${sel("oracledb_sessions_usage")})`,
+          legend: "{session_status}",
+        },
+      ],
+    },
+    {
+      key: "pgaMemory",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "oracledb_pga_memory",
+          promql: (sel) => `sum by (host_name) (${sel("oracledb_pga_memory")})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      key: "tablespaceUsage",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "oracledb_tablespace_size_usage",
+          promql: (sel) => `max by (tablespace_name) (${sel("oracledb_tablespace_size_usage")})`,
+          legend: "{tablespace_name}",
+        },
+      ],
+    },
+  ],
+  clickhouse: [
+    {
+      key: "queries",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_query",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_query"))})`,
+          legend: "",
+          legendKey: "queries",
+        },
+        {
+          stream: "clickhouseprofileevents_failedquery",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_failedquery"))})`,
+          legend: "",
+          legendKey: "failedQueries",
+        },
+      ],
+    },
+    {
+      key: "runningQueries",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhousemetrics_query",
+          promql: (sel) => `max by (service_instance_id) (${sel("clickhousemetrics_query")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "rows",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_selectedrows",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_selectedrows"))})`,
+          legend: "",
+          legendKey: "rowsRead",
+        },
+        {
+          stream: "clickhouseprofileevents_insertedrows",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_insertedrows"))})`,
+          legend: "",
+          legendKey: "rowsWritten",
+        },
+      ],
+    },
+    {
+      key: "memory",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "clickhousemetrics_memorytracking",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhousemetrics_memorytracking")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      // Inserts are throttled, then refused ("Too many parts"), as this climbs toward parts_to_throw_insert.
+      key: "maxParts",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhouseasyncmetrics_maxpartcountforpartition",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhouseasyncmetrics_maxpartcountforpartition")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "insertThrottling",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_delayedinserts",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_delayedinserts"))})`,
+          legend: "",
+          legendKey: "delayedInserts",
+        },
+        {
+          stream: "clickhouseprofileevents_rejectedinserts",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_rejectedinserts"))})`,
+          legend: "",
+          legendKey: "rejectedInserts",
+        },
+      ],
+    },
+    {
+      key: "merges",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhousemetrics_merge",
+          promql: (sel) => `max by (service_instance_id) (${sel("clickhousemetrics_merge")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "replicaDelay",
+      unit: "seconds",
+      queries: [
+        {
+          stream: "clickhouseasyncmetrics_replicasmaxabsolutedelay",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhouseasyncmetrics_replicasmaxabsolutedelay")})`,
+          legend: "{service_instance_id}",
         },
       ],
     },

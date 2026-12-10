@@ -225,7 +225,7 @@ describe("DbmInstanceHealthCell", () => {
     expect(wrapper.attributes("data-test-unmatched")).toBe("no-receiver");
   });
 
-  it.each(["mssql", "mongodb"])(
+  it.each(["mssql", "mongodb", "oracle", "clickhouse"])(
     "treats %s as a collected engine whose receiver is missing",
     (engine) => {
       const wrapper = mountWith({ ...absentMetrics("unmatched", "no-receiver"), engine });
@@ -236,17 +236,20 @@ describe("DbmInstanceHealthCell", () => {
     },
   );
 
-  it("says SQL Server publishes no limit without pointing at a recipe that does not exist", () => {
-    const wrapper = mountWith(
-      metrics({
-        engine: "mssql",
-        saturation: { state: "no-limit", used: 10, limit: null, ratio: null },
-      }),
-    );
-    const hint = wrapper.find("[data-test='tip']").text();
-    expect(hint).toContain("does not publish");
-    expect(hint).not.toMatch(/recipe|mysql_limits|max_connections/i);
-  });
+  it.each(["mssql", "clickhouse"])(
+    "says %s publishes no limit without pointing at a recipe that does not exist",
+    (engine) => {
+      const wrapper = mountWith(
+        metrics({
+          engine,
+          saturation: { state: "no-limit", used: 10, limit: null, ratio: null },
+        }),
+      );
+      const hint = wrapper.find("[data-test='tip']").text();
+      expect(hint).toContain("does not publish");
+      expect(hint).not.toMatch(/recipe|mysql_limits|max_connections/i);
+    },
+  );
 
   // The knob is off or the read never happened: that is not a claim about the
   // instance, so the cell must not accuse anything.

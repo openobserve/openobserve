@@ -52,6 +52,7 @@ export type DbmMetricRole =
   | "connections"
   | "connectionLimit"
   | "connectionsAvailable"
+  | "connectionsExtra"
   | "replicationLag"
   | "cacheHit"
   | "cacheRead"
@@ -166,6 +167,8 @@ const MYSQL = "mysql";
 const MARIADB = "mariadb";
 const MSSQL = "mssql";
 const MONGODB = "mongodb";
+const ORACLE = "oracle";
+const CLICKHOUSE = "clickhouse";
 
 /**
  * Engines that RIDE another engine's metric streams.
@@ -198,6 +201,10 @@ const MYSQL_IDENTITY = "mysql_instance_endpoint";
 const MSSQL_IDENTITY = "host_name";
 /** mongodbreceiver's endpoint; its `service_instance_id` is a UUID for some deployments. */
 const MONGODB_IDENTITY = "server_address";
+/** oracledbreceiver's `host:port` from the datasource; `service_instance_id` swaps loopback for a hostname. */
+const ORACLE_IDENTITY = "host_name";
+/** The prometheus receiver's scrape target (`host:port` of ClickHouse's /metrics listener). */
+const CLICKHOUSE_IDENTITY = "service_instance_id";
 
 /**
  * The metrics we read, and everything about each the reader cannot infer.
@@ -416,6 +423,94 @@ export const DBM_INSTANCE_METRICS: readonly DbmMetricSpec[] = [
     identityColumn: MONGODB_IDENTITY,
     filter: { column: "type", value: "miss" },
   },
+  // Processes, not sessions: v$session rows are split by type and status, and ORA-00020 is the limit users hit.
+  {
+    system: ORACLE,
+    role: "connections",
+    stream: "oracledb_processes_usage",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "connectionLimit",
+    stream: "oracledb_processes_limit",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: ORACLE_IDENTITY,
+  },
+  // Logical reads include the physical ones, so the ratio is 1 - physical/logical, as with InnoDB.
+  {
+    system: ORACLE,
+    role: "cacheHit",
+    stream: "oracledb_logical_reads",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "cacheRead",
+    stream: "oracledb_physical_reads",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "deadlocks",
+    stream: "oracledb_enqueue_deadlocks",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  // ClickHouse exports no max_connections; native TCP and HTTP clients hold separate connection gauges.
+  {
+    system: CLICKHOUSE,
+    role: "connections",
+    stream: "clickhousemetrics_tcpconnection",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  {
+    system: CLICKHOUSE,
+    role: "connectionsExtra",
+    stream: "clickhousemetrics_httpconnection",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  // Mark cache hits and misses partition the lookups; the uncompressed cache is off by default.
+  {
+    system: CLICKHOUSE,
+    role: "cacheHit",
+    stream: "clickhouseprofileevents_markcachehits",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  {
+    system: CLICKHOUSE,
+    role: "cacheRead",
+    stream: "clickhouseprofileevents_markcachemisses",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
 ];
 
 const IDENTITY_COLUMNS: Record<string, string> = {
@@ -423,6 +518,8 @@ const IDENTITY_COLUMNS: Record<string, string> = {
   [MYSQL]: MYSQL_IDENTITY,
   [MSSQL]: MSSQL_IDENTITY,
   [MONGODB]: MONGODB_IDENTITY,
+  [ORACLE]: ORACLE_IDENTITY,
+  [CLICKHOUSE]: CLICKHOUSE_IDENTITY,
 };
 
 /** The column an engine's receiver writes its endpoint to; `null` for an engine never read. */
@@ -777,7 +874,31 @@ const lagUnitFor = (system: string): "bytes" | "seconds" =>
  * streams — gets the InnoDB reading rather than the Postgres one.
  */
 const cacheHitRatioFor = (system: string) =>
-  metricSystemFor(system) === MYSQL ? overlappingCacheHitRatio : cacheHitRatio;
+  cacheCountersOverlap(system) ? overlappingCacheHitRatio : cacheHitRatio;
+
+/** Engines whose `cacheRead` counter is a subset of `cacheHit` (all reads) rather than its complement. */
+const OVERLAPPING_CACHE_SYSTEMS: ReadonlySet<string> = new Set([MYSQL, ORACLE]);
+
+export const cacheCountersOverlap = (system: string | null | undefined): boolean =>
+  OVERLAPPING_CACHE_SYSTEMS.has(metricSystemFor(system));
+
+/** Two gauges sampled by one scrape, summed per timestamp; a lone reading stands for both. */
+const sumSeries = (
+  a: DbmMetricSeries | undefined,
+  b: DbmMetricSeries | undefined,
+): DbmMetricSeries | undefined => {
+  if (!a || !b) return a ?? b;
+  const byTimestamp = new Map<number, number>();
+  for (const point of [...a.points, ...b.points]) {
+    byTimestamp.set(point.timestamp, (byTimestamp.get(point.timestamp) ?? 0) + point.value);
+  }
+  const points = [...byTimestamp.entries()]
+    .sort((x, y) => x[0] - y[0])
+    .map(([timestamp, value]) => ({ timestamp, value }));
+  const latest =
+    a.latest === null || b.latest === null ? (a.latest ?? b.latest) : a.latest + b.latest;
+  return { latest, series: points.map((point) => point.value), points };
+};
 
 /** A published limit wins; otherwise mongod's free slots plus the open ones are its ceiling. */
 const connectionLimitOf = (set: DbmInstanceMetricSet): number | null | undefined => {
@@ -799,17 +920,18 @@ const cacheHitPercentRatio = (percent: number | null | undefined): number | null
 /** The row-shaped view of one instance's metrics. */
 export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRowMetrics => {
   const lag = set.replicationLag?.latest;
+  const connections = sumSeries(set.connections, set.connectionsExtra);
   return {
     state: "matched",
-    saturation: connectionSaturation(set.connections?.latest, connectionLimitOf(set)),
+    saturation: connectionSaturation(connections?.latest, connectionLimitOf(set)),
     cacheHitRatio:
       cacheHitPercentRatio(set.cacheHitPercent?.latest) ??
       cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest),
     replicationLag:
       lag === null || lag === undefined ? null : { value: lag, unit: lagUnitFor(system) },
     deadlocks: set.deadlocks?.latest ?? null,
-    connectionSeries: set.connections?.series ?? [],
-    connectionPoints: set.connections?.points ?? [],
+    connectionSeries: connections?.series ?? [],
+    connectionPoints: connections?.points ?? [],
     unmatchedReason: null,
   };
 };
