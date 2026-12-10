@@ -986,10 +986,32 @@ const cacheHitPercentRatio = (percent: number | null | undefined): number | null
 /** Fewer cache lookups than this in the window is an idle server, too few to judge a hit ratio. */
 export const MIN_CACHE_LOOKUPS = 1_000;
 
+/** Slower than this is an idle server however long the window: about 54/min on an idle ClickHouse, 450+/min on a lightly used one. */
+export const MIN_CACHE_LOOKUPS_PER_MINUTE = 100;
+
+const MICROS_PER_MINUTE = 60_000_000;
+
 /** The window's cache lookups: overlapping engines count them in `cacheHit`, disjoint ones split them. */
 const cacheLookupsOf = (system: string, set: DbmInstanceMetricSet): number => {
   const hit = set.cacheHit?.latest ?? 0;
   return cacheCountersOverlap(system) ? hit : hit + (set.cacheRead?.latest ?? 0);
+};
+
+/** Minutes the two cache counters were sampled across, from their own timestamps (microseconds). */
+const cacheSpanMinutesOf = (set: DbmInstanceMetricSet): number => {
+  const stamps = [...(set.cacheHit?.points ?? []), ...(set.cacheRead?.points ?? [])].map(
+    (point) => point.timestamp,
+  );
+  if (stamps.length < 2) return 0;
+  return (Math.max(...stamps) - Math.min(...stamps)) / MICROS_PER_MINUTE;
+};
+
+/** Enough lookups, and often enough, for a hit ratio to say something about the cache. */
+const cacheBusyEnough = (system: string, set: DbmInstanceMetricSet): boolean => {
+  const lookups = cacheLookupsOf(system, set);
+  const minutes = cacheSpanMinutesOf(set);
+  if (lookups < MIN_CACHE_LOOKUPS) return false;
+  return minutes <= 0 || lookups / minutes >= MIN_CACHE_LOOKUPS_PER_MINUTE;
 };
 
 /** The row-shaped view of one instance's metrics. */
@@ -1001,9 +1023,9 @@ export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRow
     saturation: connectionSaturation(connections?.latest, connectionLimitOf(set)),
     cacheHitRatio:
       cacheHitPercentRatio(set.cacheHitPercent?.latest) ??
-      (cacheLookupsOf(system, set) < MIN_CACHE_LOOKUPS
-        ? null
-        : cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest)),
+      (cacheBusyEnough(system, set)
+        ? cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest)
+        : null),
     replicationLag:
       lag === null || lag === undefined ? null : { value: lag, unit: lagUnitFor(system) },
     deadlocks: set.deadlocks?.latest ?? null,

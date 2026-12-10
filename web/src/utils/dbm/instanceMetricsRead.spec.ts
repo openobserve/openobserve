@@ -21,7 +21,12 @@ import {
   foldServerInstanceMetrics,
   type DbmMetricStreamReader,
 } from "./instanceMetricsRead";
-import { DBM_INSTANCE_METRICS, MIN_CACHE_LOOKUPS, type DbmMetricRole } from "./instanceMetrics";
+import {
+  DBM_INSTANCE_METRICS,
+  MIN_CACHE_LOOKUPS,
+  MIN_CACHE_LOOKUPS_PER_MINUTE,
+  type DbmMetricRole,
+} from "./instanceMetrics";
 import { healthIssues } from "./healthIssues";
 import { unionFleetRows } from "./fleetRows";
 
@@ -951,5 +956,82 @@ describe("two servers on one host", () => {
       serverInstances: [{ db_system: "oracle", db_instance: "host.docker.internal" }],
     });
     expect(rows).toHaveLength(4);
+  });
+});
+
+describe("cache hit judged by lookup rate, on 30-minute and 1-hour windows", () => {
+  const MINUTE = 60_000_000;
+  const swept = [
+    {
+      stream: "clickhouseprofileevents_markcachehits",
+      role: "cacheHit",
+      system: "clickhouse",
+      cumulative: true,
+      aggregate: "single" as const,
+    },
+    {
+      stream: "clickhouseprofileevents_markcachemisses",
+      role: "cacheRead",
+      system: "clickhouse",
+      cumulative: true,
+      aggregate: "single" as const,
+    },
+  ];
+  // First and last counter readings across the window, as the live sweep returned them.
+  const window = (instance: string, minutes: number, hits: number, misses: number) => [
+    {
+      role: "cacheHit",
+      system: "clickhouse",
+      instance,
+      series: null,
+      value: 50_000,
+      _timestamp: 0,
+    },
+    {
+      role: "cacheHit",
+      system: "clickhouse",
+      instance,
+      series: null,
+      value: 50_000 + hits,
+      _timestamp: minutes * MINUTE,
+    },
+    {
+      role: "cacheRead",
+      system: "clickhouse",
+      instance,
+      series: null,
+      value: 9_000,
+      _timestamp: 0,
+    },
+    {
+      role: "cacheRead",
+      system: "clickhouse",
+      instance,
+      series: null,
+      value: 9_000 + misses,
+      _timestamp: minutes * MINUTE,
+    },
+  ];
+  const rowFor = (hits: ReturnType<typeof window>) =>
+    unionFleetRows([], foldServerInstanceMetrics(hits, swept).metricsByKey, {})[0];
+
+  it.each([
+    ["30 minutes", 29, 1_581],
+    ["1 hour", 59, 3_201],
+  ])("does not judge an idle server's ~54 lookups/min over %s", (_label, minutes, misses) => {
+    const row = rowFor(window("clickhouse.dbm4-clickhouse.svc:9363", minutes, 0, misses));
+    expect(misses).toBeGreaterThan(MIN_CACHE_LOOKUPS);
+    expect(misses / minutes).toBeLessThan(MIN_CACHE_LOOKUPS_PER_MINUTE);
+    expect(row.metrics?.cacheHitRatio).toBeNull();
+    expect(healthIssues(row.metrics!)).toEqual([]);
+  });
+
+  it.each([
+    ["30 minutes", 29, 21_137, 2_558],
+    ["1 hour", 59, 38_052, 4_993],
+  ])("still warns on a working server's poor ratio over %s", (_label, minutes, hits, misses) => {
+    const row = rowFor(window("d4-ch-s2:9363", minutes, hits, misses));
+    expect(row.metrics?.cacheHitRatio).toBeCloseTo(hits / (hits + misses));
+    expect(healthIssues(row.metrics!).map((issue) => issue.id)).toEqual(["cache"]);
   });
 });
