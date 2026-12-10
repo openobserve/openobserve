@@ -84,8 +84,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="isNew || editing"
         :saved="saved"
         :from-run="sourceRun"
-        :triggers-fire-here="saved ? saved.triggers_fire_here : triggersFireHere"
-        :slack-approval-available="slackApprovalAvailable"
         :max-connections="maxConnections"
         @saved="onSaved"
         @cancel="onCancel"
@@ -125,86 +123,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </div>
           </ODescriptionItem>
-          <ODescriptionItem :label="t('autoresolve.saved.field.runsWhen')">
-            <span data-test="autoresolve-saved-runs-when">{{ runsWhen }}</span>
-          </ODescriptionItem>
-          <ODescriptionItem v-if="state" :label="t('autoresolve.saved.field.trigger')">
-            <div class="flex flex-col gap-2" data-test="autoresolve-saved-trigger">
-              <div class="flex items-center">
-                <OSwitch
-                  :model-value="switchValue"
-                  :aria-label="t('autoresolve.saved.triggerSwitch')"
-                  :disabled="
-                    setTrigger.isPending.value || (!slackApprovalAvailable && !switchValue)
-                  "
-                  state-text
-                  off-tone="neutral"
-                  data-test="autoresolve-saved-trigger-switch"
-                  @update:model-value="onTrigger"
-                />
-              </div>
-              <div
-                class="grid min-h-6 items-start justify-items-start"
-                data-test="autoresolve-saved-trigger-status"
-              >
-                <OInlineNotice
-                  v-if="triggerRefusal"
-                  variant="error"
-                  wrap
-                  class="col-start-1 row-start-1"
-                  :text="triggerRefusal"
-                  data-test="autoresolve-saved-trigger-refusal"
-                />
-                <span
-                  v-else-if="!slackApprovalAvailable"
-                  class="text-text-secondary col-start-1 row-start-1 text-xs"
-                  data-test="autoresolve-saved-trigger-slack-unavailable"
-                >
-                  {{ slackUnavailableText(switchValue) }}
-                </span>
-                <OInlineNotice
-                  v-else-if="state === 'paused'"
-                  variant="warning"
-                  wrap
-                  class="col-start-1 row-start-1"
-                  :text="t('autoresolve.saved.paused')"
-                  data-test="autoresolve-saved-trigger-paused"
-                />
-                <span
-                  v-else-if="state === 'on' && approvedLine"
-                  class="text-text-secondary col-start-1 row-start-1 text-xs"
-                  data-test="autoresolve-saved-trigger-approved"
-                >
-                  {{ approvedLine }}
-                </span>
-                <span
-                  v-if="!slackApprovalAvailable"
-                  class="text-text-secondary invisible col-start-1 row-start-1 text-xs"
-                  aria-hidden="true"
-                >
-                  {{ slackUnavailableText(true) }}
-                </span>
-                <div
-                  v-for="reserve in reservedStatus"
-                  :key="reserve.text"
-                  class="invisible col-start-1 row-start-1"
-                  aria-hidden="true"
-                  data-test="autoresolve-saved-trigger-status-reserve"
-                >
-                  <OInlineNotice :variant="reserve.variant" wrap :text="reserve.text" />
-                </div>
-              </div>
-              <OBanner
-                v-if="!saved.triggers_fire_here && slackApprovalAvailable"
-                variant="info"
-                dense
-                :content="t('autoresolve.saved.regionNotice')"
-                data-test="autoresolve-saved-region-notice"
-              />
-            </div>
+          <ODescriptionItem :label="t('autoresolve.saved.field.startsFrom')">
+            <AutoResolveSavedStartsFrom
+              :key="saved.id"
+              :saved="saved"
+              :slack-approval-available="slackApprovalAvailable"
+              :has-slack-channel="hasSlackChannel"
+            />
           </ODescriptionItem>
           <ODescriptionItem
-            v-if="state && (slackApprovalAvailable || canApproveLine)"
+            v-if="saved.triggers.length && (slackApprovalAvailable || canApproveLine)"
             :label="t('autoresolve.saved.field.approval')"
           >
             <div class="flex flex-col gap-1" data-test="autoresolve-saved-approval">
@@ -265,11 +193,9 @@ import { useMutation, useQuery } from "@tanstack/vue-query";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import BetaBadge from "@/components/common/BetaBadge.vue";
@@ -278,6 +204,7 @@ import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRe
 import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.vue";
 import AutoResolveSavedCorrections from "@/components/autoresolve/AutoResolveSavedCorrections.vue";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
+import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
@@ -293,18 +220,14 @@ import {
   autoresolveSummaryQuery,
   deleteAutoResolveSavedMutation,
   runAutoResolveSavedMutation,
-  setAutoResolveTriggerMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   approversSentence,
   autoresolveTime,
-  cannotApproveTexts,
   namesSentence,
-  savedRefusal,
   theMcpsStart,
-  triggerState,
 } from "@/utils/autoresolve/autoresolveText";
 
 const SLACK = raw("Slack");
@@ -346,8 +269,8 @@ const correctionsKnown = computed(() => !corrections.isPending.value);
 
 const saved = computed(() => savedQuery.data.value ?? null);
 const sourceRun = computed(() => runQuery.data.value ?? null);
-const triggersFireHere = computed(() => summary.data.value?.triggers_fire_here ?? true);
 const slackApprovalAvailable = computed(() => summary.data.value?.slack_approval_available ?? true);
+const hasSlackChannel = computed(() => summary.data.value?.has_slack_channel ?? true);
 const maxConnections = computed(
   () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
 );
@@ -367,8 +290,11 @@ const loadError = computed<I18nText | null>(() => {
   if (message) return raw(message);
   return isNew.value ? t("autoresolve.saved.runNotLoaded") : t("autoresolve.saved.loadFailed");
 });
+// Whether an alert can be attached depends on the summary, so the details wait for it.
 const loading = computed(() => {
-  if (!isNew.value) return savedQuery.isPending.value || (!editing.value && detailsPending.value);
+  if (!isNew.value) {
+    return savedQuery.isPending.value || (!editing.value && summary.isPending.value);
+  }
   return summary.isPending.value || (!!fromRunId.value && runQuery.isPending.value);
 });
 
@@ -398,62 +324,12 @@ const removedConnections = computed(() =>
 );
 const connectionNames = computed(() => namesSentence(liveConnections.value, t, 5));
 
-// With the switch on, the line says what that trigger's runs can still do.
-const slackUnavailableText = (on: boolean) =>
-  on ? t("autoresolve.saved.slackUnavailableOn") : t("autoresolve.saved.slackUnavailable");
-
-const runsWhen = computed<I18nText>(() => {
-  const trigger = saved.value?.trigger;
-  if (!trigger || trigger.kind === "person") return t("autoresolve.saved.kind.person");
-  const alert = trigger.alert_name ? raw(trigger.alert_name) : null;
-  if (trigger.kind === "incident") {
-    return alert
-      ? t("autoresolve.saved.runsWhenIncident", { alert })
-      : t("autoresolve.saved.runsWhenIncidentGone");
-  }
-  return alert
-    ? t("autoresolve.saved.runsWhenAlert", { alert })
-    : t("autoresolve.saved.runsWhenAlertGone");
-});
-
-const state = computed(() => (saved.value ? triggerState(saved.value.trigger) : null));
-
-const liveRefs = computed(() => (saved.value?.connections ?? []).filter((c) => !c.removed));
 const approvers = computed(() => saved.value?.approvers ?? []);
 const canApproveLine = computed(() =>
   approvers.value.length
     ? t("autoresolve.approval.canApprove", { names: approversSentence(approvers.value, t) })
     : null,
 );
-// Which refusals the trigger status slot reserves depends on the summary, so the details wait for it.
-const detailsPending = computed(() => !!state.value && summary.isPending.value);
-
-const reservedStatus = computed(() => {
-  if (!saved.value || !state.value || state.value === "on" || !slackApprovalAvailable.value) {
-    return [];
-  }
-  const approvable = new Map(
-    (summary.data.value?.connections ?? []).map((c) => [c.id, c.can_approve]),
-  );
-  const reserves: { variant: "error" | "warning"; text: I18nText }[] = cannotApproveTexts(
-    liveRefs.value,
-    approvable,
-    approvers.value,
-    t,
-  ).map((text) => ({ variant: "error", text }));
-  if (state.value === "paused")
-    reserves.push({ variant: "warning", text: t("autoresolve.saved.paused") });
-  return reserves;
-});
-
-const approvedLine = computed(() => {
-  const trigger = saved.value?.trigger;
-  if (!trigger?.approved_by || !trigger.approved_at_us) return null;
-  return t("autoresolve.saved.triggerApproved", {
-    name: raw(trigger.approved_by),
-    time: autoresolveTime(trigger.approved_at_us, DATE_TIME),
-  });
-});
 
 const savedByLine = computed(() =>
   saved.value
@@ -463,30 +339,6 @@ const savedByLine = computed(() =>
       })
     : raw(""),
 );
-
-const setTrigger = useMutation(() => setAutoResolveTriggerMutation(orgId.value));
-const pendingTrigger = ref<boolean | null>(null);
-const triggerRefusal = ref<I18nText | null>(null);
-const switchValue = computed(() => pendingTrigger.value ?? saved.value?.trigger.enabled ?? false);
-watch(
-  () => saved.value?.updated_at_us,
-  () => (triggerRefusal.value = null),
-);
-
-const onTrigger = (value: unknown) => {
-  const current = saved.value;
-  if (!current) return;
-  const enabled = value === true;
-  triggerRefusal.value = null;
-  pendingTrigger.value = enabled;
-  setTrigger.mutate(
-    { id: current.id, enabled },
-    {
-      onError: (err: unknown) => (triggerRefusal.value = savedRefusal(err, t)),
-      onSettled: () => (pendingTrigger.value = null),
-    },
-  );
-};
 
 const runNow = useMutation(() => runAutoResolveSavedMutation(orgId.value));
 const openRun = (id: string) =>

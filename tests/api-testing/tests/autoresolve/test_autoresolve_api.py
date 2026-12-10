@@ -251,13 +251,13 @@ def test_a_connection_the_run_already_has_cannot_be_added_again(api, new_run, to
 
 def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolset, saved_ids):
     name = unique("ar-api-saved")
-    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]], "trigger_kind": "person"}
+    body = {"name": name, "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
 
     resp = api.post("saved", body)
     assert resp.status_code == 201, resp.text
     saved = resp.json()
     saved_ids.append(saved["id"])
-    assert (saved["name"], saved["trigger"]["kind"]) == (name, "person")
+    assert (saved["name"], saved["triggers"]) == (name, [])
     assert [c["id"] for c in saved["connections"]] == [toolset["id"]]
     assert api.post("saved", body).status_code == 409
 
@@ -274,8 +274,8 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     changed = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert changed.status_code == 200, changed.text
     assert changed.json()["goal"] == "Keep the checkout latency down"
-    # A person's AutoResolve has no trigger to turn on.
-    assert api.post(f"saved/{saved['id']}/trigger", {"enabled": True}).status_code == 400
+    # One link per alert replaced the single trigger and its route.
+    assert api.post(f"saved/{saved['id']}/trigger", {"enabled": True}).status_code == 404
     corrections = api.get(f"saved/{saved['id']}/corrections")
     assert corrections.status_code == 200
     assert (corrections.json()["corrections"], corrections.json()["total"]) == ([], 0)
@@ -293,6 +293,69 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     assert api.delete(f"saved/{saved['id']}").status_code == 204
     assert api.get(f"saved/{saved['id']}").status_code == 404
     assert api.delete(f"saved/{saved['id']}").status_code == 404
+
+
+def _person_saved(api, toolset, saved_ids):
+    body = {"name": unique("ar-api-saved"), "goal": "Keep the checkout error rate down", "connection_ids": [toolset["id"]]}
+    resp = api.post("saved", body)
+    assert resp.status_code == 201, resp.text
+    saved_ids.append(resp.json()["id"])
+    return resp.json(), body
+
+
+def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+    summary = api.get("summary").json()
+    link = {"alert_id": alert["id"], "kind": "alert"}
+
+    added = api.post(f"saved/{saved['id']}/triggers", link)
+    if not (summary["slack_approval_available"] and summary["has_slack_channel"]):
+        # A triggered run asks in Slack, so nothing is attached where it could never be approved.
+        assert added.status_code == 422, added.text
+        assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
+        return
+    assert added.status_code == 200, added.text
+    [trigger] = added.json()["triggers"]
+    assert (trigger["alert_id"], trigger["alert_name"], trigger["kind"]) == (alert["id"], alert["name"], "alert")
+    assert (trigger["enabled"], trigger["alert_enabled"], trigger["approved_by"]) == (True, False, ROOT_EMAIL)
+    assert api.post(f"saved/{saved['id']}/triggers", link).status_code == 409
+    of_alert = api.get("saved", params={"alert_id": alert["id"]}).json()["autoresolve"]
+    assert [s["id"] for s in of_alert] == [saved["id"]]
+
+    path = f"saved/{saved['id']}/triggers/{trigger['id']}"
+    paused = api.put(path, {"enabled": False})
+    assert paused.status_code == 200, paused.text
+    assert [(t["enabled"], t["approved_by"]) for t in paused.json()["triggers"]] == [(False, ROOT_EMAIL)]
+    resumed = api.put(path, {"enabled": True})
+    assert resumed.status_code == 200, resumed.text
+    assert [t["enabled"] for t in resumed.json()["triggers"]] == [True]
+    removed = api.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["triggers"] == []
+    assert api.delete(path).status_code == 404
+
+
+def test_a_link_to_an_alert_that_is_gone_is_refused_and_an_unknown_link_is_a_404(api, toolset, saved_ids):
+    saved, body = _person_saved(api, toolset, saved_ids)
+    gone = {"alert_id": "2qJ0Rk1Xh5vBqT2Jd9eM8nV4cWz", "kind": "alert"}
+
+    resp = api.post(f"saved/{saved['id']}/triggers", gone)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["message"] == "The chosen alert no longer exists."
+    inline = api.post("saved", {**body, "name": unique("ar-api-saved"), "triggers": [gone]})
+    assert inline.status_code == 400, inline.text
+    assert api.put(f"saved/{saved['id']}/triggers/nope", {"enabled": False}).status_code == 404
+    assert api.delete(f"saved/{saved['id']}/triggers/nope").status_code == 404
+
+
+def test_a_user_who_may_not_update_the_alert_cannot_attach_to_it(api, toolset, saved_ids, alert, alert_stranger):
+    saved, _ = _person_saved(api, toolset, saved_ids)
+
+    resp = api.as_user(alert_stranger).post(f"saved/{saved['id']}/triggers", {"alert_id": alert["id"], "kind": "alert"})
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["message"] == "You cannot update this alert."
+    assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
 
 
 def test_the_routes_o2_ai_reports_through_refuse_a_person(api, new_run):

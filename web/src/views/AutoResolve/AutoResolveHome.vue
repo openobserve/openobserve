@@ -256,13 +256,11 @@ const onSave = (draft: { goal: string; connectionIds: string[] }) => {
       ),
       goal: draft.goal,
       connection_ids: draft.connectionIds,
-      trigger_kind: "person",
-      trigger_alert_id: null,
       from_run_id: null,
     },
     {
       onSuccess: ({ id }) => {
-        productAnalytics.track("autoresolve_saved", { trigger_kind: "person", from_run: false });
+        productAnalytics.track("autoresolve_saved", { from_run: false });
         void router.push({
           name: "autoresolveSaved",
           params: { id },

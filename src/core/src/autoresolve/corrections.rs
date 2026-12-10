@@ -19,9 +19,7 @@
 use std::collections::HashMap;
 
 use config::{
-    meta::autoresolve::{
-        PersonVerdict, PlanInput, RunState, StepState, TriggerKind, mcp_count, named_mcp,
-    },
+    meta::autoresolve::{PersonVerdict, PlanInput, RunState, StepState, mcp_count, named_mcp},
     utils::time::now_micros,
 };
 use infra::table::{
@@ -322,7 +320,7 @@ pub(crate) async fn remove_with(
 }
 
 /// Checks everything before the first write; the saved AutoResolve is changed before the run, so a
-/// run that moved on meanwhile leaves the connection on the AutoResolve with its trigger off.
+/// run that moved on meanwhile leaves the connection on the AutoResolve.
 pub(crate) async fn add_connection_with(
     seams: &SavedSeams<'_>,
     org: &str,
@@ -346,13 +344,12 @@ pub(crate) async fn add_connection_with(
     if let Some(refused) = add_refusal_with(&seams.approve, &run, email, &connection).await? {
         return Err(refused);
     }
-    let trigger_off = match &run.autoresolve_id {
-        Some(flow_id) => add_to_saved(seams, &run, email, flow_id, &connection.id).await?,
-        None => false,
-    };
+    if let Some(flow_id) = &run.autoresolve_id {
+        add_to_saved(seams, &run, email, flow_id, &connection.id).await?;
+    }
     let txn = db.begin().await?;
     let current = locked_unchanged(&txn, &run).await?;
-    let (ids, names, added) = with_connection(&current, &connection, email, now, trigger_off)?;
+    let (ids, names, added) = with_connection(&current, &connection, email, now)?;
     let row = AddedConnection {
         connection_id: &connection.id,
         connection_ids: &ids,
@@ -438,15 +435,15 @@ fn needed_action(run: &RunRow, name: &str) -> Option<String> {
     (needed == normalize_tool_name(name)).then_some(action)
 }
 
-/// The saved AutoResolve takes the connection through the save path, which checks the cap and the
-/// approvers and turns its trigger off until someone approves it again; true when it is off.
+/// The saved AutoResolve takes the connection through the save path, which checks the cap and
+/// the caller's permission on every MCP; its links stay as they are.
 async fn add_to_saved(
     seams: &SavedSeams<'_>,
     run: &RunRow,
     email: &str,
     flow_id: &str,
     connection_id: &str,
-) -> Result<bool, ApproveError> {
+) -> Result<(), ApproveError> {
     let db = seams.approve.db;
     if autoresolve_runs::live_for_autoresolve_with(db, &run.org, flow_id)
         .await?
@@ -459,36 +456,31 @@ async fn add_to_saved(
         .ok_or_else(not_found)?;
     let mut connection_ids: Vec<String> =
         serde_json::from_str(&flow.connection_ids).map_err(anyhow::Error::from)?;
-    // Edited in since this run started, or a retry after this run's write failed: leave the
-    // AutoResolve as it is, and still report a trigger that is off.
+    // Edited in since this run started, or a retry after this run's write failed.
     if connection_ids.iter().any(|id| id == connection_id) {
-        return Ok(!flow.trigger_enabled && flow.trigger_kind != TriggerKind::Person.as_str());
+        return Ok(());
     }
     connection_ids.push(connection_id.to_string());
-    let was_on = flow.trigger_enabled;
-    let trigger_kind: TriggerKind =
-        serde_json::from_value(Value::String(flow.trigger_kind)).map_err(anyhow::Error::from)?;
     let input = SavedInput {
         name: flow.name,
         goal: flow.goal,
         connection_ids,
-        trigger_kind,
-        trigger_alert_id: flow.trigger_alert_id,
+        triggers: Vec::new(),
         from_run_id: None,
     };
     saved::update_with(seams, &run.org, email, flow_id, input)
         .await
-        .map(|row| was_on && !row.trigger_enabled)
+        .map(|_| ())
         .map_err(from_saved)
 }
 
 /// The run's connection ids, names and added-connection log with `connection` in them, as JSON.
+/// `trigger_off` is written false: only records older than the links say a trigger went off.
 fn with_connection(
     run: &RunRow,
     connection: &AutoResolveConnectionRef,
     email: &str,
     now: i64,
-    trigger_off: bool,
 ) -> Result<(String, String, String), ApproveError> {
     let mut ids = run_connection_ids(run)?;
     ids.push(connection.id.clone());
@@ -504,7 +496,7 @@ fn with_connection(
         "name": connection.name,
         "by": email.trim().to_lowercase(),
         "at_us": now,
-        "trigger_off": trigger_off,
+        "trigger_off": false,
     }));
     Ok((
         serde_json::to_string(&ids).map_err(anyhow::Error::from)?,
@@ -536,13 +528,15 @@ fn from_saved(e: SavedError) -> ApproveError {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::autoresolve::TriggerKind;
+    use infra::table::autoresolve_triggers;
     use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
 
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
         approve::{ApproverFacts, Holders, RoleHolder},
-        saved::SavedFacts,
+        saved::{AttachInput, SavedFacts},
         test_support::{ORG, RecordingTurns, memory_db, new_run, new_step},
     };
 
@@ -654,21 +648,21 @@ mod tests {
         missing: &'static str,
         /// A step of the current plan ran before the run ended.
         ran: bool,
-        /// The saved AutoResolve's trigger is already off.
-        trigger_was_off: bool,
         refused: Option<fn(&ApproveError) -> bool>,
-        /// The saved AutoResolve's connections after, and whether its trigger went off.
-        saved_after: (&'static [&'static str], bool),
+        /// The saved AutoResolve's connections after.
+        saved_after: &'static [&'static str],
     }
 
-    /// A saved AutoResolve over `ids` with its alert trigger on, approved by Ada.
+    /// A saved AutoResolve over `ids` that starts from [ALERT], attached by Ada.
     async fn saved_flow(seams: &SavedSeams<'_>, name: &str, ids: &[&str]) -> String {
         let input = SavedInput {
             name: name.into(),
             goal: "end stuck sessions".into(),
             connection_ids: ids.iter().map(|id| id.to_string()).collect(),
-            trigger_kind: TriggerKind::Alert,
-            trigger_alert_id: Some(ALERT.into()),
+            triggers: vec![AttachInput {
+                alert_id: ALERT.into(),
+                kind: TriggerKind::Alert,
+            }],
             from_run_id: None,
         };
         saved::save_with(seams, ORG, ADA, input).await.unwrap().id
@@ -727,9 +721,8 @@ mod tests {
             flow: Some(TWO),
             missing: NEEDS_POSTGRES,
             ran: false,
-            trigger_was_off: false,
             refused: None,
-            saved_after: (THREE, true),
+            saved_after: THREE,
         }
     }
 
@@ -788,7 +781,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_connection_adds_turns_trigger_off_and_replans() {
+    async fn add_connection_adds_to_the_run_and_its_autoresolve_and_replans() {
         use RunState::{NoChange, WaitingApproval as Waiting, Worked};
         let cap = get_o2_config().autoresolve.max_connections;
         let full: Vec<String> = (0..cap).map(|i| format!("x{i}")).collect();
@@ -798,9 +791,8 @@ mod tests {
         let cases = [
             add_case("editor adds it", GUS, Waiting, "c3"),
             add_case("after a plan with no option", ADA, NoChange, "c3"),
-            AddCase { flow: None, saved_after: (TWO, false), ..add_case("ad-hoc run", GUS, Waiting, "c3") },
-            AddCase { flow: Some(THREE), saved_after: (THREE, false), ..add_case("the AutoResolve has it already", GUS, Waiting, "c3") },
-            AddCase { flow: Some(THREE), trigger_was_off: true, ..add_case("retry after the run write failed", GUS, Waiting, "c3") },
+            AddCase { flow: None, saved_after: TWO, ..add_case("ad-hoc run", GUS, Waiting, "c3") },
+            AddCase { flow: Some(THREE), ..add_case("the AutoResolve has it already", GUS, Waiting, "c3") },
             AddCase { refused: Some(|e| matches!(e, ApproveError::CannotChange { .. }) && e.to_string().contains("the postgres MCP")),
                 ..add_case("not an approver of the new one", BOB, Waiting, "c3") },
             AddCase { ids: full, refused: Some(|e| matches!(e, ApproveError::Refused(m) if m.contains("at most"))),
@@ -830,14 +822,6 @@ mod tests {
                 Some(ids) => Some(saved_flow(&seams, "Sessions", ids).await),
                 None => None,
             };
-            if let (Some(id), true) = (&flow, c.trigger_was_off) {
-                let off = flows_table::AutoResolvePatch {
-                    trigger_enabled: Some(false),
-                    updated_at_us: 3,
-                    ..Default::default()
-                };
-                assert!(flows_table::update_with(&db, ORG, id, off).await.unwrap());
-            }
             run_of(&seams, flow.as_deref(), c.state, &c.ids, c.missing).await;
             if c.ran {
                 let done = autoresolve_steps::NewStep {
@@ -853,6 +837,11 @@ mod tests {
                 Some(id) => flows_table::get_with(&db, ORG, id).await.unwrap(),
                 None => None,
             };
+            let flow_ids: Vec<String> = flow.iter().cloned().collect();
+            let links = autoresolve_triggers::list_for_autoresolves_with(&db, ORG, &flow_ids);
+            let links = links.await.unwrap();
+            assert_eq!(links.len(), flow_ids.len(), "{case}");
+            assert!(links.iter().all(|l| l.enabled), "{case}: its link stays on");
             let run = autoresolve_runs::get_with(&db, ORG, RUN)
                 .await
                 .unwrap()
@@ -861,21 +850,12 @@ mod tests {
             if let Some(is_expected) = c.refused {
                 assert!(got.as_ref().is_err_and(is_expected), "{case}: {got:?}");
                 assert_eq!(run_ids, c.ids, "{case}: the run is unchanged");
-                assert!(
-                    saved.is_none_or(|s| s.trigger_enabled),
-                    "{case}: trigger stays on"
-                );
                 continue;
             }
             assert_eq!(got.unwrap().name, "postgres", "{case}");
-            let (saved_ids, trigger_off) = c.saved_after;
             if let Some(saved) = saved {
                 let ids: Vec<String> = serde_json::from_str(&saved.connection_ids).unwrap();
-                assert_eq!(ids, saved_ids, "{case}");
-                assert_eq!(
-                    saved.trigger_enabled, !trigger_off,
-                    "{case}: off until approved again"
-                );
+                assert_eq!(ids, c.saved_after, "{case}");
             }
             assert_eq!(run_ids, ["c1", "c2", "c3"], "{case}");
             assert_eq!(run.state, "investigating", "{case}");
@@ -883,7 +863,7 @@ mod tests {
                 serde_json::from_str(run.added_connections.as_deref().unwrap()).unwrap();
             assert_eq!(
                 (&added[0]["name"], &added[0]["trigger_off"]),
-                (&json!("postgres"), &json!(trigger_off)),
+                (&json!("postgres"), &json!(false)),
                 "{case}"
             );
             assert_eq!(*turns.planned.lock().unwrap(), 1, "{case}");

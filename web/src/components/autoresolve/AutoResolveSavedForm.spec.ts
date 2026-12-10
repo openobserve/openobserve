@@ -32,30 +32,24 @@ vi.mock("@/services/ai_toolsets", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
 });
-vi.mock("@/services/alerts", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), { default: { listByFolderId: vi.fn() } });
-});
 
 import autoresolve, {
   type AutoResolveConnectionRef,
   type AutoResolveRun,
-  type AutoResolveSaved,
 } from "@/services/autoresolve";
-import alerts from "@/services/alerts";
 import aiToolsets from "@/services/ai_toolsets";
 import {
   autoresolveOption,
   autoresolveRun,
   autoresolveStep,
 } from "@/test/unit/fixtures/autoresolveRun";
+import { autoresolveSaved } from "@/test/unit/fixtures/autoresolveSaved";
 import AutoResolveSavedForm from "./AutoResolveSavedForm.vue";
 
 const CONNECTIONS = [
   { id: "c-git", name: "Code host (infra repo)" },
   { id: "c-k8s", name: "Cluster" },
 ];
-const REGION = '[data-test="autoresolve-saved-form-region-notice"]';
 const REMOVED_LINE = '[data-test="autoresolve-saved-form-connections-removed"]';
 const REMOVED_CHIP = '[data-test="autoresolve-removed-connection"]';
 const CHECKOUT = { id: "c-old", name: "checkout-ops", removed: true };
@@ -93,14 +87,11 @@ const mountForm = async (
   mcps: unknown = CONNECTIONS,
   canCreate = false,
 ) => {
-  vi.mocked(alerts.listByFolderId).mockResolvedValue(
-    axiosReply({ list: [{ alert_id: "a-5xx", name: "Gateway 5xx" }] }),
-  );
   const list = vi.mocked(aiToolsets.list);
   if (mcps instanceof Error) list.mockRejectedValue(mcps);
   else list.mockResolvedValue(axiosReply({ toolsets: mcps, can_create: canCreate }));
   wrapper = mount(AutoResolveSavedForm, {
-    props: { triggersFireHere: true, ...props },
+    props,
     attachTo: document.body,
     global: { plugins: [i18n, store, router], provide: { store } },
   });
@@ -116,30 +107,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const savedWith = (connections: AutoResolveConnectionRef[]): AutoResolveSaved => ({
-  id: "sa-1",
-  name: "Fix the gateway",
-  goal: "Fix the gateway.",
-  connections,
-  trigger: {
-    kind: "person",
-    alert_id: null,
-    alert_name: null,
-    enabled: false,
-    paused_for_reapproval: false,
-    approved_by: null,
-    approved_at_us: null,
-  },
-  created_by: "ana@example.com",
-  created_at_us: 1,
-  updated_at_us: 1,
-  from_run_id: null,
-  triggers_fire_here: true,
-  approvers: [],
-});
+const savedWith = (connections: AutoResolveConnectionRef[]) =>
+  autoresolveSaved({ id: "sa-1", name: "Fix the gateway", goal: "Fix the gateway.", connections });
 
 describe("AutoResolveSavedForm", () => {
-  it("prefills goal, connections and alert from the run it was saved from", async () => {
+  it("is name, goal and MCPs, prefilled from the run it was saved from", async () => {
     const run = finishedRun({
       trigger: {
         kind: "alert",
@@ -152,9 +124,8 @@ describe("AutoResolveSavedForm", () => {
 
     const goal = w.find('[data-test="autoresolve-saved-form-goal"] textarea');
     expect((goal.element as HTMLTextAreaElement).value).toBe(run.goal);
-    expect(selects()[0].props("modelValue")).toEqual(["c-k8s"]);
-    expect(selects()[1].props("modelValue")).toBe("alert");
-    expect(selects()[2].props("modelValue")).toBe("a-5xx");
+    expect(selects().map((select) => select.props("modelValue"))).toEqual([["c-k8s"]]);
+    expect(w.text()).not.toContain("Runs when");
     // Saving needs Update on each MCP, so the form lists only those.
     expect(aiToolsets.list).toHaveBeenCalledWith(
       "default",
@@ -281,77 +252,65 @@ describe("AutoResolveSavedForm", () => {
     );
   });
 
-  it.each(["alert", "incident"])(
-    "requires an alert when Runs when is an %s, and names the connection a 403 refuses",
-    async (kind) => {
-      const service = vi.mocked(autoresolve);
-      service.createSaved.mockRejectedValue({
-        response: {
-          status: 403,
-          data: {
-            code: 403,
-            message: "Refused.",
-            connection: { id: "c-k8s", name: "Cluster" },
-            approvers: [{ kind: "role", name: "sre" }],
-          },
+  it("saves a new one without links and names the connection a 403 refuses", async () => {
+    const service = vi.mocked(autoresolve);
+    service.createSaved.mockRejectedValue({
+      response: {
+        status: 403,
+        data: {
+          code: 403,
+          message: "Refused.",
+          connection: { id: "c-k8s", name: "Cluster" },
+          approvers: [{ kind: "role", name: "sre" }],
         },
-      });
-      const w = await mountForm({
-        fromRun: finishedRun({
-          trigger: { kind, label: "Started by an alert", by: "an alert", alert_id: null },
-        }),
-      });
+      },
+    });
+    const run = finishedRun({
+      trigger: { kind: "alert", label: "Started by an alert", by: "an alert", alert_id: "a-5xx" },
+    });
+    const w = await mountForm({ fromRun: run });
 
-      await w.find("form").trigger("submit");
-      await vi.waitFor(() =>
-        expect(w.find('[data-test="autoresolve-saved-form-alert"]').text()).toContain(
-          i18n.global.t("autoresolve.saved.form.alertRequired"),
-        ),
-      );
-      expect(service.createSaved).not.toHaveBeenCalled();
-
-      selects()[2].vm.$emit("update:modelValue", "a-5xx");
-      await w.find("form").trigger("submit");
-      await vi.waitFor(() =>
-        expect(w.find('[data-test="autoresolve-saved-form-refusal"]').exists()).toBe(true),
-      );
-      expect(service.createSaved).toHaveBeenCalledWith(
+    await w.find("form").trigger("submit");
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="autoresolve-saved-form-refusal"]').exists()).toBe(true),
+    );
+    expect(service.createSaved.mock.calls).toEqual([
+      [
         "default",
-        expect.objectContaining({
-          trigger_kind: kind,
-          trigger_alert_id: "a-5xx",
+        {
+          name: run.goal,
+          goal: run.goal,
           connection_ids: ["c-k8s"],
           from_run_id: "run-1",
-        }),
-      );
-      const refusal = w.find('[data-test="autoresolve-saved-form-refusal"]').text();
-      expect(refusal).toContain("Cluster");
-      expect(refusal).toContain("Role sre");
-    },
-  );
+        },
+      ],
+    ]);
+    const refusal = w.find('[data-test="autoresolve-saved-form-refusal"]').text();
+    expect(refusal).toContain("Cluster");
+    expect(refusal).toContain("Role sre");
+  });
 
-  it.each([
-    { kind: "alert", fires: false, slack: true, shown: true, kindAfter: "alert" },
-    { kind: "incident", fires: true, slack: true, shown: false, kindAfter: "incident" },
-    { kind: "person", fires: false, slack: true, shown: false, kindAfter: "person" },
-    // Without Slack approval a trigger cannot be turned on, so one neutral line says why.
-    { kind: "alert", fires: false, slack: false, shown: false, kindAfter: "person" },
-  ])(
-    "shows the neutral deployment notice ($kind, fires $fires, Slack $slack)",
-    async ({ kind, fires, slack, shown, kindAfter }) => {
-      const w = await mountForm({
-        fromRun: finishedRun({ trigger: { kind, label: "", by: "", alert_id: null } }),
-        triggersFireHere: fires,
-        slackApprovalAvailable: slack,
-      });
-      expect(w.find(REGION).exists()).toBe(shown);
-      const runsWhen = selects()[1];
-      expect(runsWhen.props("modelValue")).toBe(kindAfter);
-      const off = runsWhen.props("options").filter((o: { disabled?: boolean }) => o.disabled);
-      expect(off.map((o: { value: string }) => o.value)).toEqual(
-        slack ? [] : ["alert", "incident"],
-      );
-      expect(w.text().includes(i18n.global.t("autoresolve.saved.slackUnavailable"))).toBe(!slack);
-    },
-  );
+  it("an edit sends only the name, goal and MCPs", async () => {
+    const service = vi.mocked(autoresolve);
+    const saved = savedWith(CONNECTIONS);
+    service.updateSaved.mockResolvedValue(axiosReply(saved));
+    const w = await mountForm({ saved });
+
+    await w
+      .find('[data-test="autoresolve-saved-form-name"] input')
+      .setValue("Fix the gateway fast");
+    await w.find("form").trigger("submit");
+    await vi.waitFor(() => expect(w.emitted("saved")).toEqual([[saved]]));
+    expect(service.updateSaved.mock.calls).toEqual([
+      [
+        "default",
+        "sa-1",
+        {
+          name: "Fix the gateway fast",
+          goal: "Fix the gateway.",
+          connection_ids: ["c-git", "c-k8s"],
+        },
+      ],
+    ]);
+  });
 });

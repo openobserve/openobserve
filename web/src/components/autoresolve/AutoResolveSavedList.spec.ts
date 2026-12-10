@@ -27,7 +27,11 @@ vi.mock("@/services/autoresolve", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
 });
 
-import autoresolve, { type AutoResolveSaved } from "@/services/autoresolve";
+import autoresolve, {
+  type AutoResolveSaved,
+  type AutoResolveSavedTrigger,
+} from "@/services/autoresolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import AutoResolveSavedList from "./AutoResolveSavedList.vue";
 
 const service = vi.mocked(autoresolve);
@@ -39,27 +43,7 @@ router.addRoute({
   component: { render: () => null },
 });
 
-const SAVED: AutoResolveSaved = {
-  id: "s1",
-  name: "Restart payments pods",
-  goal: "Restart the payments pods that are crash-looping",
-  connections: [{ id: "c1", name: "Cluster" }],
-  trigger: {
-    kind: "person",
-    alert_id: null,
-    alert_name: null,
-    enabled: false,
-    paused_for_reapproval: false,
-    approved_by: null,
-    approved_at_us: null,
-  },
-  created_by: "ana@example.com",
-  created_at_us: 1_700_000_000_000_000,
-  updated_at_us: 1_700_000_600_000_000,
-  from_run_id: null,
-  triggers_fire_here: true,
-  approvers: [],
-};
+const SAVED = autoresolveSaved();
 
 // Exact, so a `from_run` that would prefill the blank form fails the match.
 const NEW_PAGE = { name: "autoresolveSavedNew", query: { org_identifier: "default" } };
@@ -100,5 +84,37 @@ describe("AutoResolveSavedList", () => {
 
     await w.find('[data-test="o2-empty-state-action-create"]').trigger("click");
     expect(push.mock.calls).toEqual([[NEW_PAGE]]);
+  });
+
+  const link = (kind: AutoResolveSavedTrigger["kind"], alert_name: string | null) =>
+    autoresolveSavedTrigger({ id: `${kind}-${alert_name}`, kind, alert_name });
+  it.each<[string, AutoResolveSavedTrigger[], string]>([
+    ["no links", [], "A person starts it"],
+    ["one alert", [link("alert", "Gateway 5xx")], "An alert fires: Gateway 5xx"],
+    [
+      "several alerts",
+      [link("alert", "Gateway 5xx"), link("alert", "Latency p99")],
+      "Alerts fire: Gateway 5xx, Latency p99",
+    ],
+    ["an incident link", [link("incident", "Gateway 5xx")], "An incident opens from Gateway 5xx"],
+    ["a deleted alert", [link("alert", null)], "An alert fires, but its alert was deleted"],
+    [
+      "mixed kinds",
+      [link("incident", "Checkout errors"), link("alert", "Gateway 5xx"), link("alert", null)],
+      "An alert fires: Gateway 5xx; An incident opens from Checkout errors; An alert fires, but its alert was deleted",
+    ],
+  ])("Runs when lists every alert for %s", async (_case, triggers, sentence) => {
+    const w = await mountList([autoresolveSaved({ triggers })]);
+
+    const cells = w.findAll("td").map((cell) => cell.text());
+    expect(cells).toContain(sentence);
+  });
+
+  it("has no Trigger column", async () => {
+    const w = await mountList([autoresolveSaved({ triggers: [link("alert", "Gateway 5xx")] })]);
+
+    const headers = w.findAll("th").map((header) => header.text());
+    expect(headers).toContain("Runs when");
+    expect(headers).not.toContain("Trigger");
   });
 });

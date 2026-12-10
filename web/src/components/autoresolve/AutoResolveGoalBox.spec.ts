@@ -301,13 +301,7 @@ describe("AutoResolveGoalBox", () => {
 
     await wrapper.find(SAVE).trigger("click");
     await flushPromises();
-    const body = {
-      goal: "Fix it",
-      connection_ids: ["c2"],
-      trigger_kind: "person",
-      trigger_alert_id: null,
-      from_run_id: null,
-    };
+    const body = { goal: "Fix it", connection_ids: ["c2"], from_run_id: null };
     expect(service.createSaved.mock.calls.map(([, sent]) => sent)).toEqual([
       { ...body, name: "Fix it" },
       { ...body, name: "Fix it 2" },

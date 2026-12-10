@@ -29,7 +29,6 @@ import {
   asksVerdict,
   autoresolveDuration,
   autoresolveWhen,
-  cannotApproveTexts,
   canUseSentence,
   changedSinceText,
   connectionsSentence,
@@ -144,42 +143,6 @@ describe("autoresolveText", () => {
   ])("approversSentence names %s by kind", (_case, approvers, expected) => {
     expect(approversSentence(approvers, gt)).toBe(expected);
   });
-
-  const CODE = { id: "c-git", name: "Code host" };
-  const CLUSTER = { id: "c-k8s", name: "Cluster" };
-  it.each([
-    [
-      "one the summary marks not approvable",
-      [
-        ["c-git", false],
-        ["c-k8s", true],
-      ],
-      ["Code host"],
-    ],
-    ["one missing from the summary", [["c-k8s", true]], ["Code host"]],
-    [
-      "none when every MCP is approvable",
-      [
-        ["c-git", true],
-        ["c-k8s", true],
-      ],
-      [],
-    ],
-  ] as [string, [string, boolean][], string[]][])(
-    "cannotApproveTexts reserves %s, naming who may",
-    (_case, summary, refused) => {
-      expect(
-        cannotApproveTexts([CODE, CLUSTER], new Map(summary), [role("sre"), ADMINS], gt),
-      ).toEqual(
-        refused.map((name) =>
-          gt("autoresolve.approval.cannotApprove", {
-            mcps: theMcps([name], gt),
-            approvers: "Role sre; Org admins",
-          }),
-        ),
-      );
-    },
-  );
 
   it.each<[AutoResolveRunState, number]>([
     ["investigating", 0],
