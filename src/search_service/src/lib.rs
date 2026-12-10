@@ -63,10 +63,10 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
         aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
+        by_time::{RowsCachePlan, time_ordered_partitions, time_step},
         cpu_cores::estimated_secs,
         sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
-        time_partitions,
     },
 };
 
@@ -137,6 +137,24 @@ impl UsageReport<'_> {
                         | search::SearchEventType::PublicDashboard
                 )
             }),
+        }
+    }
+}
+
+/// Which caches a partition plan reads and writes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PartitionCache<'a> {
+    Off,
+    Aggs,
+    /// The aggregation cache, and the row cache keyed on this planned request.
+    AggsAndRows(&'a search::Request),
+}
+
+impl<'a> PartitionCache<'a> {
+    fn rows_request(self) -> Option<&'a search::Request> {
+        match self {
+            Self::AggsAndRows(planned) => Some(planned),
+            Self::Off | Self::Aggs => None,
         }
     }
 }
@@ -371,7 +389,6 @@ pub(crate) async fn search_with_usage(
     }
 }
 
-#[tracing::instrument(name = "service:search_partition", skip(req))]
 pub async fn search_partition(
     trace_id: &str,
     org_id: &str,
@@ -380,6 +397,25 @@ pub async fn search_partition(
     req: &search::SearchPartitionRequest,
     use_cache: bool,
 ) -> Result<search::SearchPartitionResponse, Error> {
+    let cache = if use_cache {
+        PartitionCache::Aggs
+    } else {
+        PartitionCache::Off
+    };
+    let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
+    Ok(resp)
+}
+
+/// Cuts a search's window into partitions; the row cache plan is set when the row cache cut it.
+#[tracing::instrument(name = "service:search_partition", skip(req, cache))]
+pub(crate) async fn plan_partitions(
+    trace_id: &str,
+    org_id: &str,
+    user_id: Option<&str>,
+    stream_type: StreamType,
+    req: &search::SearchPartitionRequest,
+    cache: PartitionCache<'_>,
+) -> Result<(search::SearchPartitionResponse, Option<RowsCachePlan>), Error> {
     let cfg = get_config();
 
     let role_group = req.search_type.map(RoleGroup::from);
@@ -412,7 +448,7 @@ pub async fn search_partition(
     let fields = match &ctx.mode {
         PartitionMode::Single => {
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
-            return Ok(resp);
+            return Ok((resp, None));
         }
         PartitionMode::ByTime => None,
         PartitionMode::AggCache(fields) => Some(fields),
@@ -420,8 +456,11 @@ pub async fn search_partition(
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
     let Some(fields) = fields else {
-        resp.partitions = time_partitions(trace_id, &ctx, total_secs, stream_files.max_query_range);
-        return Ok(resp);
+        let step = time_step(trace_id, &ctx, total_secs, stream_files.max_query_range);
+        let (partitions, rows) =
+            time_ordered_partitions(trace_id, &ctx, cache.rows_request(), &raw_streams, step).await;
+        resp.partitions = partitions;
+        return Ok((resp, rows));
     };
 
     if run_agg_without_cache(
@@ -434,23 +473,24 @@ pub async fn search_partition(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days",
             cfg.limit.aggs_min_num_partition_secs
         );
-        return Ok(resp);
+        return Ok((resp, None));
     }
 
+    let use_cache = !matches!(cache, PartitionCache::Off);
     let Some((streaming_id, strategy)) =
         prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, use_cache).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        return Ok(resp);
+        return Ok((resp, None));
     };
     streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
     resp.streaming_output = true;
     resp.streaming_aggs = true;
     resp.streaming_id = Some(streaming_id);
     resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-    Ok(resp)
+    Ok((resp, None))
 }
 
 #[cfg(feature = "enterprise")]
