@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode">
+        <template v-if="!store.state.kioskMode && !focusMode && assistantHostsMounted">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
@@ -290,6 +290,8 @@ import {
   onBeforeMount,
   provide,
   defineAsyncComponent,
+  shallowRef,
+  type ShallowRef,
 } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
@@ -303,7 +305,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin } from "@/composables/assistant/pure";
+import { askOrigin, isFullThreadRoute, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -710,6 +712,40 @@ export default defineComponent({
 
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
+
+    // The assistant hosts download when the browser is idle, or at once when something shows the assistant sooner.
+    const assistantHostsMounted = ref(false);
+    const assistantLockedPanel: ShallowRef<{ readonly value: unknown } | null> = shallowRef(null);
+    const assistantRuntime = runtimeHandle();
+    const assistantShown = () => {
+      const assistant = assistantRuntime.value?.store;
+      return (
+        !!assistant &&
+        (assistant.anyContainerVisible() || assistant.state.shell.trayOrder.length > 0)
+      );
+    };
+    watch(
+      () =>
+        !!route.query.assistant ||
+        isFullThreadRoute(route) ||
+        assistantShown() ||
+        !!assistantLockedPanel.value?.value,
+      (now) => {
+        if (now) assistantHostsMounted.value = true;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      const mountHosts = () => (assistantHostsMounted.value = true);
+      if (typeof window.requestIdleCallback === "function")
+        window.requestIdleCallback(mountHosts, { timeout: 3000 });
+      else setTimeout(mountHosts, 1500);
+      // The header button already loads this module, so the import adds no download.
+      import("@/components/ai-assistant/shell/shellHelpers")
+        .then(({ useLockedPanel }) => (assistantLockedPanel.value = useLockedPanel()))
+        .catch(() => {});
+    });
+
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
@@ -1920,6 +1956,7 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      assistantHostsMounted,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,
