@@ -80,6 +80,23 @@ describe("streamNameListQuery", () => {
     expect(nameList).toHaveBeenCalledTimes(2);
   });
 
+  it("does not join a request that started before the list was invalidated", async () => {
+    const options = streamNameListQuery("org1", "logs");
+    nameList.mockResolvedValueOnce({ data: { list: [{ name: "old" }] } });
+    await client.fetchQuery(options);
+    // The header's probe starts its read, then a stream is created and the list invalidated.
+    const before = deferred();
+    nameList.mockReturnValueOnce(before.promise);
+    const header = client.fetchQuery(probe("org1", "logs"));
+    await client.invalidateQueries({ queryKey: options.queryKey, exact: true });
+    nameList.mockResolvedValueOnce({ data: { list: [{ name: "old" }, { name: "created" }] } });
+    const page = client.fetchQuery(options);
+    before.resolve({ data: { list: [{ name: "old" }] } });
+    expect(await page).toEqual([{ name: "old" }, { name: "created" }]);
+    expect(await header).toEqual([{ name: "old" }]);
+    expect(nameList).toHaveBeenCalledTimes(3);
+  });
+
   it("gives a failed shared request to both callers, and a retry asks again", async () => {
     const req = deferred();
     nameList.mockReturnValueOnce(req.promise);
