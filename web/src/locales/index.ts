@@ -21,7 +21,10 @@ import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
 // Only the fallback locale (en-us) is bundled into the main chunk. Every other
 // language is code-split and loaded on demand via loadLocaleMessages() so we
 // don't ship every locale file to every user on first load.
-import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation";
+// The other en-US keys load in section chunks with the modules that name them (scripts/localeSplitPlugin.ts).
+import enLocale from "./languages/en-US.json?split";
+import sectionLoaders from "virtual:locale-section-loaders";
+import { loadedLocaleSections, setLocaleSectionSink } from "./sectionRegistry";
 
 // Maps an i18n locale code to its source file name (without extension).
 // Exported so tests can assert it stays in sync with the files on disk — an
@@ -74,6 +77,20 @@ export const getLocale = () => {
   return "en-us";
 };
 
+const requestedSections = new Set<string>();
+
+// Backstop for a key no source file names as a literal: fetch its en-US section; rendered text updates on merge.
+const loadLateSection = (key: string): void => {
+  const section = key.slice(0, key.indexOf("."));
+  const load = sectionLoaders[section];
+  if (!load || loadedLocaleSections.has(section) || requestedSections.has(section)) return;
+  requestedSections.add(section);
+  console.warn(
+    `[i18n] "${key}" was used before its en-US text loaded; loading section "${section}".`,
+  );
+  load().catch(() => requestedSections.delete(section));
+};
+
 const i18n = createI18n({
   locale: getLocale(),
   fallbackLocale: "en-us",
@@ -82,7 +99,11 @@ const i18n = createI18n({
       ...enLocale,
     },
   },
+  // Called once per lookup chain (with the chain's last locale), so it does not filter by locale.
+  missing: (_locale: string, key: string) => loadLateSection(key),
 });
+
+setLocaleSectionSink((messages) => i18n.global.mergeLocaleMessage("en-us", messages as never));
 
 // Wire the badge registry's i18n resolver (OTag labelKey → translated text)
 // without coupling the low-level OTag component to this module graph.
