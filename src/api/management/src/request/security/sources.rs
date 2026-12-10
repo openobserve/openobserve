@@ -65,7 +65,7 @@ use openobserve_core::{
     pipeline::db::PipelineError,
     security::{admit_security_sources_once, readable_sources_in_mode},
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
@@ -874,7 +874,7 @@ async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
     super::guard_stream_reads(org_id, user_id, [stream])
         .await
         .ok()?;
@@ -897,7 +897,7 @@ async fn search_rows(
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    collect::search(input).await.ok().map(|res| res.hits)
+    search_service::search(input).await.ok().map(|res| res.hits)
 }
 
 async fn recent_activity(org_id: &str, user_id: &str, stream: &str, now: i64) -> Option<Activity> {

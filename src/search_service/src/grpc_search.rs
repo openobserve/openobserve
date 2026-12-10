@@ -31,7 +31,7 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-use crate::server_internal_error;
+use crate::error::server_internal_error;
 
 /// What a querier hands back for a search job.
 #[derive(Debug)]

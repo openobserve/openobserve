@@ -39,7 +39,7 @@ use o2_enterprise::enterprise::{
         },
     },
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde_json::Value;
 
 use super::deploys::Ring;
@@ -221,7 +221,7 @@ pub(super) async fn query(
         };
         record_query();
         let input = SearchInput::internal(&config::ider::generate(), org, kind, request);
-        let response = collect::search(input).await?;
+        let response = search_service::search(input).await?;
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits

@@ -33,7 +33,7 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -189,7 +189,7 @@ async fn search_meta(
     };
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
-    collect::search(input)
+    search_service::search(input)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))
 }

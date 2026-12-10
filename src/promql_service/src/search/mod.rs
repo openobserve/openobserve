@@ -47,7 +47,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER, server_internal_error};
+use search_service::{LeaderInfo, SEARCH_SERVER, error::server_internal_error};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
 use {
@@ -87,7 +87,7 @@ pub async fn search(
     timeout: i64,
     is_super_cluster: bool,
 ) -> Result<SearchResponse> {
-    let trace_id = search_service::leader_trace_id(trace_id);
+    let trace_id = search_service::cluster::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
     // callers such as Grafana share one trace_id across concurrent requests
     let registration = SEARCH_SERVER.register_leader(

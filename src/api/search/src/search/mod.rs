@@ -52,11 +52,7 @@ use search::{
     sql::visitor::pickup_where::pickup_where,
 };
 use search_service as SearchService;
-use search_service::{
-    input::SearchInput,
-    query_range::get_max_query_range,
-    streaming::{collect, collect::search_by_partitions},
-};
+use search_service::{input::SearchInput, query_range::get_max_query_range, search_by_partitions};
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
@@ -189,7 +185,7 @@ pub async fn search(
     let res = if use_partition_mode {
         search_by_partitions(input).instrument(http_span).await
     } else {
-        collect::search(input).instrument(http_span).await
+        search_service::search(input).instrument(http_span).await
     };
 
     match res {
@@ -447,7 +443,10 @@ pub async fn values(
         num_fn = query.query_fn.is_some() as u16;
         sql = query.sql.clone();
 
-        let ret = match collect::search(input).instrument(http_span.clone()).await {
+        let ret = match search_service::search(input)
+            .instrument(http_span.clone())
+            .await
+        {
             Ok(res) => res,
             Err(err) => {
                 http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
@@ -468,7 +467,7 @@ pub async fn values(
         // fields run one after another, so their took details add up
         resp.took_detail.add(&ret.took_detail);
         resp.is_partial |= ret.is_partial;
-        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
+        search_service::error::merge_function_errors(&mut resp.function_error, ret.function_error);
         if resp.new_start_time.is_none() {
             (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
         }
@@ -735,7 +734,7 @@ async fn around_inner(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(MetaHttpResponse::error(
@@ -843,9 +842,9 @@ fn search_license_refusal(org_id: &str, sql: &str, stream_type: StreamType) -> O
     // an unparsed query is checked as the whole org, so a parse gap never opens the gate
     let refused = match resolve_typed_stream_names(sql, stream_type) {
         Ok(streams) => streams.iter().find_map(|(stream, stream_type)| {
-            search_service::check_search_allowed(org_id, Some((stream, *stream_type))).err()
+            search_service::gate::check_search_allowed(org_id, Some((stream, *stream_type))).err()
         }),
-        Err(_) => search_service::check_search_allowed(org_id, None).err(),
+        Err(_) => search_service::gate::check_search_allowed(org_id, None).err(),
     };
     refused.map(|e| {
         (
@@ -1242,7 +1241,7 @@ pub async fn search_history(
         search_query_req.clone(),
     )
     .with_user_id(user_id.as_deref());
-    let search_res = collect::search(input).instrument(http_span).await;
+    let search_res = search_service::search(input).instrument(http_span).await;
 
     let mut search_res = match search_res {
         Ok(res) => res,

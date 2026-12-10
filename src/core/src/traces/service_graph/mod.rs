@@ -21,7 +21,7 @@ pub mod v4;
 
 pub use api::{get_current_topology, get_edge_history};
 use config::meta::stream::StreamType;
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 
 /// Default window (in minutes) used when no explicit time range is provided.
 /// The UI has its own time range picker, so this only applies as the server-side fallback.
@@ -69,7 +69,7 @@ pub(crate) async fn run_graph_search(
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
-    let resp = collect::search(input).await?;
+    let resp = search_service::search(input).await?;
     Ok(resp.hits)
 }
 

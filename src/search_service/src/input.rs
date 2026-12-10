@@ -44,7 +44,7 @@ impl SearchInput {
     ) -> Self {
         Self {
             req,
-            trace_id: crate::leader_trace_id(&trace_id.into()),
+            trace_id: crate::cluster::leader_trace_id(&trace_id.into()),
             org_id: org_id.into(),
             user_id: None,
             stream_type,

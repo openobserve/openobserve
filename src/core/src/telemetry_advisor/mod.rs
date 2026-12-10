@@ -32,7 +32,7 @@ use config::{
         telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
     },
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde_json::Value;
 
 use crate::ingestion::feature_writer::{self, FeatureWriter, WriterToken, WriterTransport};
@@ -94,7 +94,11 @@ pub async fn read_rows(
     let trace_id = ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // In process: the reader mark is task-local and is never carried over gRPC.
-    let response = as_reader(ProtectedReader::TelemetryAdvisor, collect::search(input)).await?;
+    let response = as_reader(
+        ProtectedReader::TelemetryAdvisor,
+        search_service::search(input),
+    )
+    .await?;
     if response.is_partial {
         anyhow::bail!("partial result: {}", response.function_error.join(", "));
     }

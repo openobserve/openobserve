@@ -47,9 +47,7 @@ use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
 use openobserve_core::{auth::UserEmail, self_reporting::triggers_schema as trigger_stream};
-use search_service::{
-    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
-};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -1266,7 +1264,7 @@ pub async fn get_workflow_history(
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let search_result = match collect::search(input).await {
+    let search_result = match search_service::search(input).await {
         Ok(result) => result,
         Err(e) => {
             let msg = e.to_string().to_lowercase();

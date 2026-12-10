@@ -56,12 +56,14 @@ pub use self::{
     vrl::apply_result_array_vrl,
 };
 use crate::{
-    self as SearchService, PartitionCache,
     cache::rows::RowsCacheKey,
+    cluster::{self, UsageReport, search_role},
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition::by_time::{RowsPartition, RowsSource},
-    search_role,
+    partition::{
+        self, PartitionCache,
+        by_time::{RowsPartition, RowsSource},
+    },
 };
 
 /// Events buffered between a search and whoever reads its events.
@@ -130,7 +132,7 @@ impl<'a> PartitionedSearch<'a> {
         } else {
             PartitionCache::Off
         };
-        let (partition_resp, rows_plan) = SearchService::plan_partitions(
+        let (partition_resp, rows_plan) = partition::plan_partitions(
             trace_id,
             &input.org_id,
             input.user_id.as_deref(),
@@ -318,7 +320,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Result<Response, infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
-        let mut res = SearchService::search(
+        let mut res = cluster::search(
             trace_id,
             &input.org_id,
             input.stream_type,
@@ -346,10 +348,10 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    fn usage_report(&self) -> SearchService::UsageReport<'a> {
+    fn usage_report(&self) -> UsageReport<'a> {
         match self.input.usage {
-            Usage::Always => SearchService::UsageReport::Always(self.input.dashboard_info.as_ref()),
-            Usage::ByType => SearchService::UsageReport::ByType,
+            Usage::Always => UsageReport::Always(self.input.dashboard_info.as_ref()),
+            Usage::ByType => UsageReport::ByType,
         }
     }
 

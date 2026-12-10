@@ -36,7 +36,7 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 
 use super::security_allowed;
 use crate::{
@@ -89,7 +89,7 @@ pub async fn sweep(
     if req.indicators.len() > MAX_SWEEP_INDICATORS || req.streams.len() > MAX_SWEEP_STREAMS {
         return MetaHttpResponse::bad_request("Too many indicators or streams in one sweep");
     }
-    if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+    if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
 
@@ -231,7 +231,7 @@ pub async fn sightings(
             "At most {MAX_SIGHTING_SERIES} sightings per request"
         ));
     }
-    if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+    if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
     let mut series = Vec::with_capacity(req.sightings.len());
@@ -364,7 +364,7 @@ async fn run_search(
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    collect::search(input)
+    search_service::search(input)
         .await
         .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))
 }

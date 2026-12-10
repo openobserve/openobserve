@@ -76,10 +76,7 @@ pub fn apply_result_array_vrl(
 
     match ret_val {
         json::Value::Array(rows) => {
-            res.hits = rows
-                .into_iter()
-                .filter_map(crate::flatten_vrl_result)
-                .collect();
+            res.hits = rows.into_iter().filter_map(flatten_vrl_result).collect();
         }
         _ => res
             .function_error
@@ -87,11 +84,15 @@ pub fn apply_result_array_vrl(
     }
 }
 
+pub(crate) fn flatten_vrl_result(value: json::Value) -> Option<json::Value> {
+    (!value.is_null()).then(|| config::utils::flatten::flatten(value).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use config::{meta::search::Response, utils::json};
 
-    use super::apply_result_array_vrl;
+    use super::{apply_result_array_vrl, flatten_vrl_result};
 
     fn run(vrl: &str, hits: Vec<json::Value>) -> Response {
         let mut res = Response {
@@ -143,6 +144,27 @@ mod tests {
         assert_eq!(
             res.function_error,
             vec!["the function must return an array".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_flatten_vrl_result_filters_null_and_preserves_nested_records() {
+        assert_eq!(flatten_vrl_result(json::Value::Null), None);
+        assert_eq!(
+            flatten_vrl_result(json::json!({"nested": {"value": 42}})),
+            Some(json::json!({"nested_value": 42}))
+        );
+        let values = vec![
+            json::Value::Null,
+            json::json!({"nested": {"value": 42}}),
+            json::Value::Null,
+        ];
+        assert_eq!(
+            values
+                .into_iter()
+                .filter_map(flatten_vrl_result)
+                .collect::<Vec<_>>(),
+            vec![json::json!({"nested_value": 42})]
         );
     }
 }

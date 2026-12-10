@@ -38,9 +38,7 @@ use openobserve_core::{
     auth::UserEmail,
     self_reporting::triggers_schema::{self as trigger_stream, HISTORY_COLUMNS},
 };
-use search_service::{
-    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
-};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -400,7 +398,10 @@ pub async fn get_alert_history(
         };
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
             .with_user_id(Some(user_email.user_id.as_str()));
-        let total_count = match collect::search(input).instrument(Span::current()).await {
+        let total_count = match search_service::search(input)
+            .instrument(Span::current())
+            .await
+        {
             Ok(r) => r.total,
             Err(e) => {
                 // Triggers stream doesn't exist yet — treat as empty.
@@ -460,7 +461,10 @@ pub async fn get_alert_history(
         };
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
             .with_user_id(Some(user_email.user_id.as_str()));
-        let search_result = match collect::search(input).instrument(Span::current()).await {
+        let search_result = match search_service::search(input)
+            .instrument(Span::current())
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 log::error!("Failed to search anomaly history: {e}");
@@ -723,7 +727,10 @@ pub async fn get_alert_history(
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let total_count = match collect::search(input).instrument(Span::current()).await {
+    let total_count = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(result) => result.total,
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever fired in this org).
@@ -783,7 +790,10 @@ pub async fn get_alert_history(
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let search_result = match collect::search(input).instrument(Span::current()).await {
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search alert history: {}", e);
@@ -1132,7 +1142,10 @@ pub async fn get_all_anomaly_history(
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let search_result = match collect::search(input).instrument(Span::current()).await {
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             let msg = e.to_string().to_lowercase();

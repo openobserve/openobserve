@@ -322,7 +322,7 @@ impl TraceFamily {
     pub async fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         // The prefix itself is never registered, so only the children are aborted.
-        search_service::abort_trace_family(&self.org_id, &self.prefix).await;
+        search_service::query_control::abort_trace_family(&self.org_id, &self.prefix).await;
     }
 }
 

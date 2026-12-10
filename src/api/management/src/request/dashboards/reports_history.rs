@@ -35,9 +35,7 @@ use openobserve_core::{
     dashboards::reports::{TRIGGER_SOURCE_MANUAL, TRIGGER_SOURCE_SCHEDULED},
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service::{
-    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
-};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -790,7 +788,10 @@ async fn run_search(
     };
     let input =
         SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    match collect::search(input).instrument(Span::current()).await {
+    match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.to_string().to_lowercase().contains("not found") => Ok(None),
         Err(e) => {

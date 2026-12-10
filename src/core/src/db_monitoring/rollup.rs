@@ -46,10 +46,7 @@ use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::t
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -1110,7 +1107,7 @@ pub fn dbm_search_request(
 }
 
 /// Run one rollup query through the same search harness as the service-graph
-/// processor (`collect::search`, `StreamType::Traces`). Also used by the
+/// processor (`search_service::search`, `StreamType::Traces`). Also used by the
 /// read API's live tail, which runs the same bounded two-stage SQL over the
 /// un-rolled-up span tail (design D4).
 pub async fn run_dbm_search(
@@ -1141,7 +1138,7 @@ pub async fn run_dbm_search(
     // The cached read API writes a usage row per search; the rollup writer, a background job,
     // reports only by search type.
     let resp = if use_cache {
-        collect::search(
+        search_service::search(
             SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
                 .with_user_id(user_id)
                 .with_range_limit(RangeLimit::Skip),
@@ -1150,7 +1147,7 @@ pub async fn run_dbm_search(
     } else {
         let input =
             SearchInput::internal(&trace_id, org_id, StreamType::Traces, req).with_user_id(user_id);
-        collect::search(input).await?
+        search_service::search(input).await?
     };
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     // This harness feeds the rollup WRITER as well as the read APIs, so a torn

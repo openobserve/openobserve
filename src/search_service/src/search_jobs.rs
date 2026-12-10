@@ -226,7 +226,7 @@ fn job_result_files(job: &Job, retries: &[JobResult]) -> Vec<String> {
 fn job_pause_reason() -> Option<String> {
     // installation-wide like the claim check, so `_meta` and operational-stream jobs wait too
     (!o2_enterprise::enterprise::license::search_allowed()).then(|| {
-        crate::search_blocked_message(
+        crate::gate::search_blocked_message(
             o2_enterprise::enterprise::license::current_license_id().as_deref(),
         )
     })

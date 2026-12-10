@@ -30,8 +30,8 @@ use super::{
     stream_search,
 };
 use crate::{
+    error::merge_function_errors,
     input::{SearchInput, SearchMode},
-    merge_function_errors,
 };
 
 /// Which failed query fails a whole one-shot multi search; any other leaves it partial.

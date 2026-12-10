@@ -29,9 +29,7 @@ use config::{
 use o2_enterprise::enterprise::security::history_summary as summary;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
-};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -189,7 +187,10 @@ pub async fn get_alert_history_summary(
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let result = match collect::search(input).instrument(Span::current()).await {
+    let result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(result) => result,
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever run in this org).

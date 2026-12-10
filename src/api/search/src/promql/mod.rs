@@ -279,7 +279,7 @@ async fn query(
     let trace_id = get_or_create_trace_id(headers, &http_span);
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
         let ast = match promql::parse(&req.query.clone().unwrap_or_default()) {
@@ -609,7 +609,7 @@ async fn query_range(
     }
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
 
@@ -961,7 +961,7 @@ async fn series(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
     }

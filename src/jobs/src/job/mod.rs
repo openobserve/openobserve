@@ -25,7 +25,7 @@ use regex::Regex;
 use {
     o2_enterprise::enterprise::{common::config::get_config as get_o2_config, search::admission},
     o2_openfga::config::get_config as get_openfga_config,
-    search_service::{input::SearchInput, streaming::collect},
+    search_service::input::SearchInput,
 };
 
 use crate::common::meta::user::{UserOrgRole, UserRequest};
@@ -1241,7 +1241,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         stream_type,
                         count_req,
                     );
-                    let count_response = collect::search(input)
+                    let count_response = search_service::search(input)
                         .await
                         .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
@@ -1289,7 +1289,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         stream_type,
                         data_req,
                     );
-                    collect::search(input)
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
@@ -1342,7 +1342,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         stream_type,
                         req,
                     );
-                    collect::search(input)
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {

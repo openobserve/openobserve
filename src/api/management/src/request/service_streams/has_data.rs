@@ -35,7 +35,7 @@ use config::{
     },
 };
 use futures::StreamExt;
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 
 use super::CorrelationRequest;
 
@@ -146,9 +146,9 @@ impl Probe for LiveProbe<'_> {
         let (org_id, trace_id) = (self.org_id.to_string(), trace_id.to_string());
         tokio::spawn(async move {
             #[cfg(feature = "enterprise")]
-            let _ = search_service::cancel_query(&org_id, &trace_id).await;
+            let _ = search_service::query_control::cancel_query(&org_id, &trace_id).await;
             #[cfg(not(feature = "enterprise"))]
-            search_service::abort_trace_family(&org_id, &trace_id).await;
+            search_service::query_control::abort_trace_family(&org_id, &trace_id).await;
         });
     }
 }
@@ -164,8 +164,11 @@ impl LiveProbe<'_> {
         size: usize,
     ) -> Option<(Vec<json::Value>, bool)> {
         for stream in streams {
-            search_service::check_search_allowed(self.org_id, Some((stream, StreamType::Metrics)))
-                .ok()?;
+            search_service::gate::check_search_allowed(
+                self.org_id,
+                Some((stream, StreamType::Metrics)),
+            )
+            .ok()?;
         }
         // Resolved here rather than by `search`, which would write an audit row per probe.
         let raw_streams = search_service::raw_streams::resolve(
@@ -194,7 +197,7 @@ impl LiveProbe<'_> {
         };
         let input = SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
             .with_user_id(Some(self.user_id));
-        let res = collect::search(input).await.ok()?;
+        let res = search_service::search(input).await.ok()?;
         Some((res.hits, res.is_partial))
     }
 }

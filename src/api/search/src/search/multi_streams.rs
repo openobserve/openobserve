@@ -29,12 +29,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService,
-    input::SearchInput,
-    streaming::{
-        collect::{self, FailOn},
-        stream_multi_search,
-    },
+    self as SearchService, input::SearchInput, stream_multi_search, streaming::collect::FailOn,
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -190,7 +185,7 @@ pub async fn search_multi(
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
-            let search = collect::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
+            let search = search_service::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
             match search.instrument(http_span).await {
                 Ok(res) => Json(res).into_response(),
                 Err(e) => {
@@ -307,10 +302,15 @@ pub async fn _search_partition_multi(
         }
     }
 
-    let search_res =
-        SearchService::search_partition_multi(trace_id, org_id, user_id, stream_type, &req)
-            .instrument(http_span)
-            .await;
+    let search_res = SearchService::partition::search_partition_multi(
+        trace_id,
+        org_id,
+        user_id,
+        stream_type,
+        &req,
+    )
+    .instrument(http_span)
+    .await;
 
     let res = match search_res {
         Ok(res) => Json(res).into_response(),

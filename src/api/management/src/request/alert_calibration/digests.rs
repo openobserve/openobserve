@@ -52,7 +52,7 @@ use openobserve_core::alerts::{
     alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
     scheduler::{LastRun, last_run},
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -925,7 +925,7 @@ async fn search_at(
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        collect::search(input),
+        search_service::search(input),
     )
     .await
 }
@@ -1377,7 +1377,7 @@ mod tests {
     #[test]
     fn digests_stay_gated_while_search_is_blocked() {
         // OTLP ingest accepts customer writes here, so it must never join the allowlist
-        assert!(!search_service::is_operational_stream(DIGEST_STREAM));
+        assert!(!search_service::gate::is_operational_stream(DIGEST_STREAM));
     }
 
     fn schema(columns: &[&str]) -> Schema {
@@ -1850,7 +1850,7 @@ mod tests {
             ..Default::default()
         };
         let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
-        let outside = collect::search(input).await;
+        let outside = search_service::search(input).await;
         assert!(
             matches!(
                 outside,

@@ -53,7 +53,8 @@ use {
 };
 
 use crate::{
-    QueryTracker, SearchResult,
+    QueryTracker,
+    cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
         memory_pool::get_peak_memory_from_ctx,

@@ -51,7 +51,7 @@ use promql::utils::absent_label_rejects_all;
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
-use search_service::{self, input::SearchInput, streaming::collect};
+use search_service::{self, input::SearchInput};
 
 use super::{
     columnar, ingest,
@@ -938,7 +938,7 @@ pub async fn get_series(
 
     let req = metadata_search_request(sql, start, end);
     let input = SearchInput::internal("", org_id, StreamType::Metrics, req);
-    let series = match collect::search(input).await {
+    let series = match search_service::search(input).await {
         Err(err) => {
             log::error!("search series error: org_id: {org_id}, error: {err}");
             return Err(err);
@@ -1100,7 +1100,7 @@ pub async fn get_label_values(
 
     let req = metadata_search_request(sql, start, end);
     let input = SearchInput::internal("", org_id, stream_type, req);
-    let mut label_values = match collect::search(input).await {
+    let mut label_values = match search_service::search(input).await {
         Ok(resp) => resp
             .hits
             .iter()

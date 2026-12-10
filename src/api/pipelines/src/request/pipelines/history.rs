@@ -34,9 +34,7 @@ use openobserve_core::{
     auth::UserEmail, pipeline::list_user_pipelines,
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service::{
-    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
-};
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -434,7 +432,10 @@ pub async fn get_pipeline_history(
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let total_count = match collect::search(input).instrument(Span::current()).await {
+    let total_count = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(result) => result.total,
         Err(e) => {
             // Triggers stream doesn't exist yet (no pipeline has ever fired in this org).
@@ -504,7 +505,10 @@ pub async fn get_pipeline_history(
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));
-    let search_result = match collect::search(input).instrument(Span::current()).await {
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
+    {
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search pipeline history: {}", e);

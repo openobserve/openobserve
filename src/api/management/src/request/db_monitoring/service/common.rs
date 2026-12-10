@@ -905,7 +905,7 @@ pub(super) async fn run_stats_search(
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
@@ -1743,7 +1743,7 @@ pub(super) async fn run_events_search(
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
@@ -4192,7 +4192,7 @@ mod tests {
         );
     }
 
-    /// Every `collect::search` in this module hands its response to the
+    /// Every `search_service::search` in this module hands its response to the
     /// guard. Discovered, not listed: a NEW read added with a bare `Ok(resp.hits)`
     /// is exactly the drift this must catch.
     #[test]
@@ -4222,7 +4222,7 @@ mod tests {
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
-            for (i, _) in code.match_indices("collect::search(") {
+            for (i, _) in code.match_indices("search_service::search(") {
                 total += 1;
                 // The guard must appear in the lines that consume the response,
                 // before the function's own closing brace.

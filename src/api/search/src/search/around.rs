@@ -28,7 +28,7 @@ use search::sql::rewriter::{
     add_new_filter::add_new_filters_with_and_operator,
     add_ordering_term::check_or_add_order_by_timestamp,
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 use tracing::{Instrument, Span};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
@@ -117,7 +117,9 @@ pub(crate) async fn around(
     fw_req.query.end_time = around_key;
     let input = SearchInput::internal(trace_id, org_id, stream_type, fw_req)
         .with_user_id(user_id.as_deref());
-    let resp_forward = collect::search(input).instrument(http_span.clone()).await?;
+    let resp_forward = search_service::search(input)
+        .instrument(http_span.clone())
+        .await?;
 
     // search backward
     let mut req = base_req;
@@ -128,7 +130,7 @@ pub(crate) async fn around(
     req.query.end_time = around_end_time;
     let input = SearchInput::internal(trace_id, org_id, stream_type, req.clone())
         .with_user_id(user_id.as_deref());
-    let resp_backward = collect::search(input).instrument(http_span).await?;
+    let resp_backward = search_service::search(input).instrument(http_span).await?;
 
     let resp = merge_around((&resp_forward, &resp_backward), around_size);
 

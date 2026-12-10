@@ -28,7 +28,7 @@ use openobserve_core::{
         ManagedDetector, ServiceVolume, StreamRead,
     },
 };
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::SearchInput;
 
 const CYCLE: Duration = Duration::from_secs(6 * 60 * 60);
 /// Lets the job-cluster election resolve before the first claim check.
@@ -302,7 +302,7 @@ async fn service_volumes(
         };
         let trace_id = config::ider::generate_trace_id();
         let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
-        let resp = match collect::search(input).await {
+        let resp = match search_service::search(input).await {
             Ok(resp) if !resp.is_partial => resp,
             Ok(_) => {
                 log::warn!("[RED insights] org {org_id}: volume search on {stream} was partial");
