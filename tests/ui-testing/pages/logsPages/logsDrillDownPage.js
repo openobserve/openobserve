@@ -27,6 +27,15 @@ export class LogsDrillDownPage {
     ).toBeVisible({ timeout: 30000 });
   }
 
+  /** The "Run a query to start Drill down" state shown while the shown query has not been run. */
+  runQueryPrompt() {
+    return this.page.locator('[data-test="logs-drill-down-apply-search-text"]');
+  }
+
+  panelCards() {
+    return this.page.locator(this.card);
+  }
+
   dimensionCheckbox(field) {
     return this.page.locator(`[data-test="logs-drilldown-dimension-checkbox-${field}"]`);
   }
