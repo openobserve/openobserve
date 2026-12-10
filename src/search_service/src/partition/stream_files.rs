@@ -136,7 +136,9 @@ pub async fn approx_stream_file(
         log::warn!("Data retention is zero, setting to 1 to prevent division by zero");
         data_retention = 1;
     }
-    let query_duration_secs = (end_time - start_time) / 1000 / 1000;
+    let data_start_time = data_end_time - data_retention * 1_000_000;
+    let query_duration_secs =
+        overlap_secs((start_time, end_time), (data_start_time, data_end_time));
     let records = (stats.doc_num as i64 / data_retention) * query_duration_secs;
     let original_size = (stats.storage_size as i64 / data_retention) * query_duration_secs;
     log::info!(
@@ -150,9 +152,45 @@ pub async fn approx_stream_file(
     }
 }
 
+/// Seconds of `window` that fall inside the data's time span; a window outside it scans nothing.
+fn overlap_secs((start, end): (i64, i64), (data_start, data_end): (i64, i64)) -> i64 {
+    (end.min(data_end) - start.max(data_start)).max(0) / 1_000_000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HOUR: i64 = 3_600_000_000;
+
+    #[test]
+    fn a_window_disjoint_from_the_data_scans_nothing() {
+        assert_eq!(overlap_secs((0, 24 * HOUR), (48 * HOUR, 72 * HOUR)), 0);
+        assert_eq!(
+            overlap_secs((96 * HOUR, 120 * HOUR), (48 * HOUR, 72 * HOUR)),
+            0
+        );
+    }
+
+    #[test]
+    fn a_window_partly_over_the_data_counts_only_the_overlap() {
+        assert_eq!(
+            overlap_secs((0, 60 * HOUR), (48 * HOUR, 72 * HOUR)),
+            12 * 3600
+        );
+        assert_eq!(
+            overlap_secs((60 * HOUR, 96 * HOUR), (48 * HOUR, 72 * HOUR)),
+            12 * 3600
+        );
+    }
+
+    #[test]
+    fn a_window_inside_the_data_counts_whole() {
+        assert_eq!(
+            overlap_secs((50 * HOUR, 52 * HOUR), (48 * HOUR, 72 * HOUR)),
+            2 * 3600
+        );
+    }
 
     #[tokio::test]
     async fn an_approximated_stream_reports_its_max_query_range_without_a_file_list() {
