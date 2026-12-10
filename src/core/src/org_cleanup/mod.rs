@@ -1182,7 +1182,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         crate::db::delete_if_exists(&prefix, true, infra::db::NO_NEED_WATCH).await?;
     }
     crate::db::metrics::delete_by_org(org_id).await?;
-    if !search_service::cluster::cacher::delete_cached_results(org_id.to_string(), 0).await {
+    if !search_service::cache::delete::delete_cached_results(org_id.to_string(), 0).await {
         return Err(anyhow::anyhow!(
             "the query result cache delete failed on at least one querier"
         ));
