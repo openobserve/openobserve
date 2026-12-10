@@ -38,8 +38,9 @@ use openobserve_core::{
     auth::UserEmail,
     self_reporting::triggers_schema::{self as trigger_stream, HISTORY_COLUMNS},
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{
+    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
+};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -397,12 +398,9 @@ pub async fn get_alert_history(
             use_cache: false,
             ..Default::default()
         };
-        let total_count = match SearchService::search(
-            &trace_id,
-            &org_id,
-            StreamType::Logs,
-            Some(user_email.user_id.clone()),
-            &count_req,
+        let total_count = match collect::search(
+            SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+                .with_user_id(Some(user_email.user_id.as_str())),
         )
         .instrument(Span::current())
         .await
@@ -464,12 +462,9 @@ pub async fn get_alert_history(
             use_cache: false,
             ..Default::default()
         };
-        let search_result = match SearchService::search(
-            &trace_id,
-            &org_id,
-            StreamType::Logs,
-            Some(user_email.user_id.clone()),
-            &data_req,
+        let search_result = match collect::search(
+            SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+                .with_user_id(Some(user_email.user_id.as_str())),
         )
         .instrument(Span::current())
         .await
@@ -734,12 +729,9 @@ pub async fn get_alert_history(
         ..Default::default()
     };
 
-    let total_count = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &count_req,
+    let total_count = match collect::search(
+        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+            .with_user_id(Some(user_email.user_id.as_str())),
     )
     .instrument(Span::current())
     .await
@@ -801,12 +793,9 @@ pub async fn get_alert_history(
     };
 
     // Execute search against organization's own triggers stream
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
+    let search_result = match collect::search(
+        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+            .with_user_id(Some(user_email.user_id.as_str())),
     )
     .instrument(Span::current())
     .await
@@ -1157,12 +1146,9 @@ pub async fn get_all_anomaly_history(
         ..Default::default()
     };
 
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
+    let search_result = match collect::search(
+        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+            .with_user_id(Some(user_email.user_id.as_str())),
     )
     .instrument(Span::current())
     .await

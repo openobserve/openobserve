@@ -46,7 +46,10 @@ use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::t
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -1107,7 +1110,7 @@ pub fn dbm_search_request(
 }
 
 /// Run one rollup query through the same search harness as the service-graph
-/// processor (`crate::search::search`, `StreamType::Traces`). Also used by the
+/// processor (`collect::search`, `StreamType::Traces`). Also used by the
 /// read API's live tail, which runs the same bounded two-stage SQL over the
 /// un-rolled-up span tail (design D4).
 pub async fn run_dbm_search(
@@ -1136,19 +1139,15 @@ pub async fn run_dbm_search(
 
     let trace_id = config::ider::generate();
     let resp = if use_cache {
-        search_service::streaming::collect::search(
+        collect::search(
             SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
                 .with_user_id(user_id)
                 .with_range_limit(RangeLimit::Skip),
         )
         .await?
     } else {
-        crate::search::search(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            user_id.map(str::to_string),
-            &req,
+        collect::search(
+            SearchInput::internal(&trace_id, org_id, StreamType::Traces, req).with_user_id(user_id),
         )
         .await?
     };

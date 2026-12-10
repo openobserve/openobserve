@@ -38,6 +38,7 @@ use o2_enterprise::enterprise::security::sigma::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
+use search_service::{input::SearchInput, streaming::collect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::{IntoParams, ToSchema};
@@ -563,12 +564,8 @@ pub(super) async fn search_rows(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
+    collect::search(
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
     )
     .await
     .ok()

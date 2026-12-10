@@ -23,6 +23,8 @@
 
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use search_service::{input::SearchInput, streaming::collect};
 use serde::Deserialize;
 
 /// Query params for the agent-signals read endpoint.
@@ -121,7 +123,14 @@ pub async fn get_agent_signals(
     };
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, &org_id, StreamType::Logs, None, &req).await {
+    match collect::search(SearchInput::internal(
+        &trace_id,
+        &org_id,
+        StreamType::Logs,
+        req,
+    ))
+    .await
+    {
         Ok(resp) => MetaHttpResponse::json(serde_json::json!({ "signals": resp.hits })),
         Err(e) => {
             log::error!("[AgentSignals] read query failed for org '{org_id}': {e}");
@@ -419,7 +428,14 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
     };
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, org_id, StreamType::Logs, None, &req).await {
+    match collect::search(SearchInput::internal(
+        &trace_id,
+        org_id,
+        StreamType::Logs,
+        req,
+    ))
+    .await
+    {
         Ok(resp) => aggregate_cost_hits(&resp.hits),
         Err(e) => {
             log::error!("[AgentSignals] compare read query failed for org '{org_id}': {e}");
@@ -485,7 +501,14 @@ async fn fetch_arm_failures(
     };
 
     let trace_id = config::ider::generate();
-    match crate::search::search(&trace_id, org_id, StreamType::Logs, None, &req).await {
+    match collect::search(SearchInput::internal(
+        &trace_id,
+        org_id,
+        StreamType::Logs,
+        req,
+    ))
+    .await
+    {
         Ok(resp) => aggregate_failure_hits(&resp.hits),
         Err(e) => {
             log::error!("[AgentSignals] compare failure query failed for org '{org_id}': {e}");

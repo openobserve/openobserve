@@ -34,8 +34,9 @@ use openobserve_core::{
     auth::UserEmail, pipeline::list_user_pipelines,
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{
+    input::SearchInput, query_range::get_settings_max_query_range, streaming::collect,
+};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -431,12 +432,9 @@ pub async fn get_pipeline_history(
         ..Default::default()
     };
 
-    let total_count = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &count_req,
+    let total_count = match collect::search(
+        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+            .with_user_id(Some(user_email.user_id.as_str())),
     )
     .instrument(Span::current())
     .await
@@ -508,12 +506,9 @@ pub async fn get_pipeline_history(
         ..Default::default()
     };
 
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
+    let search_result = match collect::search(
+        SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+            .with_user_id(Some(user_email.user_id.as_str())),
     )
     .instrument(Span::current())
     .await

@@ -17,7 +17,7 @@
 //!
 //! GET handlers structurally modeled on the service-graph read API
 //! (`src/core/src/traces/service_graph/api.rs`): fixed SQL over the `_o2_db_stats` summary
-//! stream via `crate::search::search`, read as `StreamType::Logs`.
+//! stream via `collect::search`, read as `StreamType::Logs`.
 //!
 //! Most of them carry no `#[cfg]` and serve both builds. Three do not:
 //! `get_dbm_deadlocks`, `get_dbm_blocking` and `get_dbm_table_health` are

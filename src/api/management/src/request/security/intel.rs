@@ -36,6 +36,7 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+use search_service::{input::SearchInput, streaming::collect};
 
 use super::security_allowed;
 use crate::{
@@ -361,12 +362,8 @@ async fn run_search(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
+    collect::search(
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
     )
     .await
     .map_err(|e| log::warn!("Threat-intel sweep query failed: {e}"))

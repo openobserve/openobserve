@@ -58,7 +58,7 @@ pub use self::{
 use crate::{
     self as SearchService, PartitionCache,
     cache::rows::RowsCacheKey,
-    input::{SearchInput, SearchMode},
+    input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::by_time::{RowsPartition, RowsSource},
     search_role,
@@ -320,7 +320,10 @@ impl<'a> PartitionedSearch<'a> {
             input.stream_type,
             input.user_id.clone(),
             req,
-            SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
+            match input.usage {
+                Usage::Always => SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
+                Usage::ByType => SearchService::UsageReport::ByType,
+            },
         )
         .await?;
 

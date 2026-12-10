@@ -42,6 +42,7 @@ use o2_enterprise::enterprise::{
         verdict::Metric,
     },
 };
+use search_service::{input::SearchInput, streaming::collect};
 use serde_json::{Map, Value, json};
 use sketches_ddsketch::DDSketch;
 
@@ -158,13 +159,12 @@ impl Searcher for LiveSearch {
                 use_cache: false,
                 ..Default::default()
             };
-            let response = crate::search::search(
+            let response = collect::search(SearchInput::internal(
                 &config::ider::generate(),
                 &org,
                 StreamType::Logs,
-                None,
-                &request,
-            )
+                request,
+            ))
             .await?;
             anyhow::ensure!(!response.is_partial, "partial RUM drill search");
             Ok(response.hits)

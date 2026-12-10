@@ -52,6 +52,7 @@ use openobserve_core::alerts::{
     alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
     scheduler::{LastRun, last_run},
 };
+use search_service::{input::SearchInput, streaming::collect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -923,7 +924,12 @@ async fn search_at(
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        search_service::search(&trace_id, org_id, StreamType::Logs, None, &request),
+        collect::search(SearchInput::internal(
+            &trace_id,
+            org_id,
+            StreamType::Logs,
+            request,
+        )),
     )
     .await
 }
@@ -1847,8 +1853,13 @@ mod tests {
             },
             ..Default::default()
         };
-        let outside =
-            search_service::search("p5b-probe", "ops", StreamType::Logs, None, &request).await;
+        let outside = collect::search(SearchInput::internal(
+            "p5b-probe",
+            "ops",
+            StreamType::Logs,
+            request,
+        ))
+        .await;
         assert!(
             matches!(
                 outside,

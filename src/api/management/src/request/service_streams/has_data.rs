@@ -35,6 +35,7 @@ use config::{
     },
 };
 use futures::StreamExt;
+use search_service::{input::SearchInput, streaming::collect};
 
 use super::CorrelationRequest;
 
@@ -191,12 +192,9 @@ impl LiveProbe<'_> {
             raw_streams: Some(raw_streams),
             ..Default::default()
         };
-        let res = search_service::search(
-            trace_id,
-            self.org_id,
-            StreamType::Metrics,
-            Some(self.user_id.to_string()),
-            &req,
+        let res = collect::search(
+            SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
+                .with_user_id(Some(self.user_id)),
         )
         .await
         .ok()?;

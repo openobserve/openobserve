@@ -4192,7 +4192,7 @@ mod tests {
         );
     }
 
-    /// Every `crate::search::search` in this module hands its response to the
+    /// Every `collect::search` in this module hands its response to the
     /// guard. Discovered, not listed: a NEW read added with a bare `Ok(resp.hits)`
     /// is exactly the drift this must catch.
     #[test]
@@ -4219,16 +4219,10 @@ mod tests {
                 )),
             ),
         ];
-        // A DBM read reaches the search layer through either entrypoint, and either can return
-        // a partial response.
-        let entrypoints = [
-            "crate::search::search(",
-            "search_service::streaming::collect::search(",
-        ];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
-            for (i, _) in entrypoints.iter().flat_map(|e| code.match_indices(e)) {
+            for (i, _) in code.match_indices("collect::search(") {
                 total += 1;
                 // The guard must appear in the lines that consume the response,
                 // before the function's own closing brace.

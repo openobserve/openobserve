@@ -39,6 +39,7 @@ use config::{
     },
 };
 use lru::LruCache;
+use search_service::{input::SearchInput, streaming::collect};
 
 /// The identity config's implicit service dimension, the one notion shared with discovery.
 pub const SERVICE_DIMENSION: &str = "service";
@@ -323,8 +324,13 @@ impl StreamSource for Live<'_> {
             trace_id: config::ider::generate_trace_id(),
             answered: false,
         };
-        let response =
-            crate::search::search(&pending.trace_id, self.0, stream_type, None, &request).await;
+        let response = collect::search(SearchInput::internal(
+            &pending.trace_id,
+            self.0,
+            stream_type,
+            request,
+        ))
+        .await;
         pending.answered = true;
         let response = response?;
         anyhow::ensure!(!response.is_partial, "partial record search");

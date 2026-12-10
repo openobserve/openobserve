@@ -1235,12 +1235,14 @@ pub async fn search_history(
 
     let history_org_id = META_ORG_ID;
     let stream_type = StreamType::Logs;
-    let search_res = SearchService::search(
-        &trace_id,
-        history_org_id,
-        stream_type,
-        user_id.clone(),
-        &search_query_req,
+    let search_res = collect::search(
+        SearchInput::internal(
+            &trace_id,
+            history_org_id,
+            stream_type,
+            search_query_req.clone(),
+        )
+        .with_user_id(user_id.as_deref()),
     )
     .instrument(http_span)
     .await;

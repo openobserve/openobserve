@@ -65,6 +65,7 @@ use openobserve_core::{
     pipeline::db::PipelineError,
     security::{admit_security_sources_once, readable_sources_in_mode},
 };
+use search_service::{input::SearchInput, streaming::collect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
@@ -894,12 +895,8 @@ async fn search_rows(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
+    collect::search(
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
     )
     .await
     .ok()

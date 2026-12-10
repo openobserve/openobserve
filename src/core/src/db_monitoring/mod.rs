@@ -30,7 +30,7 @@ pub mod server_vantage;
 
 /// The hits of a search, or an error when the read was PARTIAL.
 ///
-/// `crate::search::search` answers `Ok` with `is_partial: true` when part of the
+/// `collect::search` answers `Ok` with `is_partial: true` when part of the
 /// read did not complete (a leaf dropping out, a WAL parquet file rotating under
 /// the query). Its `hits` are then an arbitrary subset of the window — possibly
 /// empty — which every DBM screen would misread as fact:

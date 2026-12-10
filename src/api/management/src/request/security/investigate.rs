@@ -47,6 +47,7 @@ use o2_enterprise::enterprise::security::investigate::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service as SearchService;
+use search_service::{input::SearchInput, streaming::collect};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -511,12 +512,8 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    SearchService::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
+    collect::search(
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id)),
     )
     .await
     .map(|res| Answer {

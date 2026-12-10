@@ -159,26 +159,6 @@ impl<'a> PartitionCache<'a> {
     }
 }
 
-// Please note: `query_fn` which is the vrl needs to be base64::decoded
-// when using this search
-pub async fn search(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-) -> Result<search::Response, Error> {
-    search_with_usage(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id,
-        in_req,
-        UsageReport::ByType,
-    )
-    .await
-}
-
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search_with_usage(
     trace_id: &str,

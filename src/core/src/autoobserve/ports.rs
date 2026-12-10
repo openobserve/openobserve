@@ -49,6 +49,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
+use search_service::{input::SearchInput, streaming::collect};
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -568,7 +569,7 @@ async fn search(
 ) -> Result<SearchPage, InfraError> {
     let req = engine_request(sql, range, page, timeout);
     let trace_id = ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, org, stream_type, None, &req).await?;
+    let resp = collect::search(SearchInput::internal(&trace_id, org, stream_type, req)).await?;
     Ok(SearchPage {
         hits: resp.hits,
         is_partial: resp.is_partial,

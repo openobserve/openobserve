@@ -28,6 +28,7 @@ use openobserve_core::{
         ManagedDetector, ServiceVolume, StreamRead,
     },
 };
+use search_service::{input::SearchInput, streaming::collect};
 
 const CYCLE: Duration = Duration::from_secs(6 * 60 * 60);
 /// Lets the job-cluster election resolve before the first claim check.
@@ -300,8 +301,13 @@ async fn service_volumes(
             raw_streams: None,
         };
         let trace_id = config::ider::generate_trace_id();
-        let resp = match search_service::search(&trace_id, org_id, StreamType::Traces, None, &req)
-            .await
+        let resp = match collect::search(SearchInput::internal(
+            &trace_id,
+            org_id,
+            StreamType::Traces,
+            req,
+        ))
+        .await
         {
             Ok(resp) if !resp.is_partial => resp,
             Ok(_) => {

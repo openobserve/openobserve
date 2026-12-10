@@ -23,7 +23,7 @@ use common::utils::http::{
 };
 use config::{TIMESTAMP_COL_NAME, get_config, meta::search};
 use hashbrown::HashMap;
-use search_service as SearchService;
+use search_service::{input::SearchInput, streaming::collect};
 
 use crate::cli::data::{Context, cli::Cli};
 
@@ -71,7 +71,7 @@ impl Context for Export {
             raw_streams: None,
         };
 
-        match SearchService::search("", &c.org, stream_type, None, &req).await {
+        match collect::search(SearchInput::internal("", &c.org, stream_type, req)).await {
             Ok(res) => {
                 if c.file_type != "json" {
                     eprintln!("No other file types are implemented");
