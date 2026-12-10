@@ -24,12 +24,17 @@ vi.mock("@/stores", async () => {
   return { default: store };
 });
 import router from "@/test/unit/helpers/router";
+import { createRouter, createMemoryHistory } from "vue-router";
 
 vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   throw new Error("chunk failed");
 });
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => {
+  throw new Error("chunk failed");
+});
+
+vi.mock("@/components/alerts/AnomalyOriginBanner.vue", () => {
   throw new Error("chunk failed");
 });
 
@@ -137,6 +142,33 @@ describe("Logs Index: a lazy part that fails to load", { timeout: 30000 }, () =>
       expect(errorHandler.mock.calls.some((c) => c[2] === "async component loader")).toBe(true),
     );
     expect(wrapper.find('[data-test="logs-search-error-state"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
+  });
+
+  it("reports a failed anomaly banner to the app error handler and keeps the search bar", async () => {
+    const linkRouter = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/logs", name: "logs", component: { template: "<div />" } }],
+    });
+    await linkRouter.push({ path: "/logs", query: { from_anomaly: "an-1" } });
+    (store.state as any).logs = { isInitialized: true, logs: {} };
+    vi.spyOn(store, "dispatch").mockResolvedValue(undefined as any);
+    const errorHandler = vi.fn();
+    wrapper = mount(Index, {
+      attachTo: "#app",
+      global: { provide: { store }, plugins: [i18n, linkRouter], config: { errorHandler } },
+    });
+    await flushPromises();
+
+    await vi.waitFor(() =>
+      expect(
+        errorHandler.mock.calls.some(
+          (c) =>
+            c[2] === "async component loader" &&
+            c[1]?.$attrs?.["data-test"] === "logs-anomaly-origin-banner",
+        ),
+      ).toBe(true),
+    );
     expect(wrapper.find('[data-test="logs-search-bar-refresh-btn"]').exists()).toBe(true);
   });
 });

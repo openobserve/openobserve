@@ -31,7 +31,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="mx-2.5 mt-2.5 shrink-0"
       @dismiss="firstDataArrival = null"
     />
-    <AnomalyOriginBanner class="mx-2.5 mt-2.5 shrink-0" data-test="logs-anomaly-origin-banner" />
+    <AnomalyOriginBanner
+      v-if="openedFromAnomaly"
+      class="mx-2.5 mt-2.5 shrink-0"
+      data-test="logs-anomaly-origin-banner"
+    />
     <div id="secondLevel" class="h-full max-h-full min-h-0 flex-1 overflow-hidden">
       <OSplitter
         class="h-full max-h-full overflow-hidden"
@@ -919,7 +923,7 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
-import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
+import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
 import LogsNoFtsPanel from "@/plugins/logs/LogsNoFtsPanel.vue";
@@ -1062,7 +1066,10 @@ export default defineComponent({
     LogsNoDataState,
     // Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
     FirstDataPanel: defineAsyncComponent(() => import("@/components/ingestion/FirstDataPanel.vue")),
-    AnomalyOriginBanner,
+    // Shows only on a page opened from an anomaly link.
+    AnomalyOriginBanner: defineAsyncComponent(
+      () => import("@/components/alerts/AnomalyOriginBanner.vue"),
+    ),
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
     DrilldownStreamRow,
@@ -1401,6 +1408,7 @@ export default defineComponent({
       useNotifications();
 
     provide("dashboardPanelDataPageKey", "logs");
+    const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
     // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
     const visualizeMounted = ref(false);
@@ -5219,6 +5227,7 @@ export default defineComponent({
       handleRunQueryFn,
       visualizeChartData,
       visualizeMounted,
+      openedFromAnomaly,
       handleChartApiError,
       onVisualizeLoadEndedWithoutFetch,
       visualizeErrorData,

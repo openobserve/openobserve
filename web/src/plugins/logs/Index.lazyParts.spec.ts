@@ -24,9 +24,15 @@ vi.mock("@/stores", async () => {
   return { default: store };
 });
 import router from "@/test/unit/helpers/router";
+import { createRouter, createMemoryHistory } from "vue-router";
 import { searchState } from "@/composables/useLogs/searchState";
 
-const loads = vi.hoisted(() => ({ firstData: 0, visualizeMounts: 0, errorState: 0 }));
+const loads = vi.hoisted(() => ({
+  firstData: 0,
+  visualizeMounts: 0,
+  errorState: 0,
+  anomalyBanner: 0,
+}));
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => ({
   __esModule: true,
@@ -63,6 +69,14 @@ vi.mock("@/plugins/logs/LogsErrorState.vue", () => {
   };
 });
 
+vi.mock("@/components/alerts/AnomalyOriginBanner.vue", () => {
+  loads.anomalyBanner++;
+  return {
+    __esModule: true,
+    default: { name: "AnomalyOriginBanner", template: "<div />" },
+  };
+});
+
 vi.mock("@/composables/useLogs/usePatterns", () => ({
   default: () => ({
     extractPatterns: vi.fn().mockResolvedValue(undefined),
@@ -74,6 +88,7 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
 // Read before any test mounts the page: a static import would already have loaded it.
 const firstDataLoadedWithPage = loads.firstData;
 const errorStateLoadedWithPage = loads.errorState;
+const anomalyBannerLoadedWithPage = loads.anomalyBanner;
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -130,6 +145,13 @@ describe("Logs Index: parts that load on first use", { timeout: 30000 }, () => {
 
     expect(wrapper.find('[data-test="first-data-stub"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="logs-search-no-streams-in-org-text"]').exists()).toBe(true);
+  });
+
+  it("does not load the anomaly banner on a page not opened from an anomaly link", async () => {
+    await vi.dynamicImportSettled();
+    expect(anomalyBannerLoadedWithPage).toBe(0);
+    expect(loads.anomalyBanner).toBe(0);
+    expect(wrapper.find('[data-test="logs-anomaly-origin-banner"]').exists()).toBe(false);
   });
 
   it("does not load the error view with the page", () => {
@@ -196,6 +218,33 @@ describe("Logs Index: Visualize deep link", { timeout: 30000 }, () => {
 
     expect(wrapper.vm.visualizeMounted).toBe(true);
     expect(wrapper.findComponent({ name: "VisualizeLogsQuery" }).exists()).toBe(true);
+    wrapper.unmount();
+    vi.restoreAllMocks();
+  });
+});
+
+describe("Logs Index: anomaly deep link", { timeout: 30000 }, () => {
+  it("shows the anomaly banner when the page opens from an anomaly link", async () => {
+    const linkRouter = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/logs", name: "logs", component: { template: "<div />" } }],
+    });
+    await linkRouter.push({ path: "/logs", query: { from_anomaly: "an-1" } });
+    (store.state as any).logs = { isInitialized: true, logs: {} };
+    vi.spyOn(store, "dispatch").mockResolvedValue(undefined as any);
+    const wrapper: any = mount(Index, {
+      attachTo: "#app",
+      global: {
+        provide: { store },
+        plugins: [i18n, linkRouter],
+      },
+    });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+
+    expect(wrapper.findComponent({ name: "AnomalyOriginBanner" }).exists()).toBe(true);
+    expect(wrapper.find('[data-test="logs-anomaly-origin-banner"]').exists()).toBe(true);
     wrapper.unmount();
     vi.restoreAllMocks();
   });
