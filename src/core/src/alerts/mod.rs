@@ -38,7 +38,10 @@ use search::utils::is_permissable_function_error;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-use crate::{search as SearchService, service::setup_tracing_with_trace_id};
+use crate::{
+    search::grpc_search::{grpc_search, grpc_search_multi},
+    service::setup_tracing_with_trace_id,
+};
 
 pub mod ack;
 pub mod alert;
@@ -558,15 +561,9 @@ impl QueryConditionExt for QueryCondition {
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search_multi, {req:?}"
             );
-            SearchService::grpc_search::grpc_search_multi(
-                &trace_id,
-                org_id,
-                stream_type,
-                None,
-                &req,
-            )
-            .instrument(eval_span)
-            .await
+            grpc_search_multi(&trace_id, org_id, stream_type, None, &req)
+                .instrument(eval_span)
+                .await
             // SearchService::search_multi(&trace_id, org_id, stream_type, None, &req).await
         } else {
             let encode_query_fn = if let Some(v) = &self.vrl_function {
@@ -608,7 +605,7 @@ impl QueryConditionExt for QueryCondition {
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
             // SearchService::search(&trace_id, org_id, stream_type, None, &req).await
-            SearchService::grpc_search::grpc_search(&trace_id, org_id, stream_type, None, &req)
+            grpc_search(&trace_id, org_id, stream_type, None, &req)
                 .instrument(eval_span)
                 .await
                 .and_then(|output| output.into_response())
@@ -917,7 +914,7 @@ async fn run_alert_count_query(
         agent_options: None,
         raw_streams: None,
     };
-    let resp = SearchService::grpc_search::grpc_search(trace_id, org_id, stream_type, None, &req)
+    let resp = grpc_search(trace_id, org_id, stream_type, None, &req)
         .await
         .and_then(|output| output.into_response())?;
     alert_count(resp)

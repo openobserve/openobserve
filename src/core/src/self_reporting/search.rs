@@ -31,7 +31,7 @@ use config::{
 use infra::{client::grpc::make_grpc_search_client, cluster::get_node_by_uuid, errors::ErrorCodes};
 use proto::cluster_rpc::GetLicenseUsageResponse;
 
-use crate::search::{self as SearchService, input::SearchInput};
+use crate::search::{self as SearchService, grpc_search::grpc_search, input::SearchInput};
 
 pub async fn get_usage(
     sql: String,
@@ -89,15 +89,9 @@ pub async fn get_usage_as(
         SearchService::search(input).await?
     } else {
         // Off a querier this is a background job, so a Background querier leads it.
-        SearchService::grpc_search::grpc_search(
-            &trace_id,
-            META_ORG_ID,
-            StreamType::Logs,
-            None,
-            &req,
-        )
-        .await
-        .and_then(|output| output.into_response())?
+        grpc_search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+            .await
+            .and_then(|output| output.into_response())?
     };
 
     if resp.is_partial {
