@@ -26,7 +26,7 @@ vi.mock("@/stores", async () => {
 import router from "@/test/unit/helpers/router";
 import { searchState } from "@/composables/useLogs/searchState";
 
-const loads = vi.hoisted(() => ({ firstData: 0, visualizeMounts: 0 }));
+const loads = vi.hoisted(() => ({ firstData: 0, visualizeMounts: 0, errorState: 0 }));
 
 vi.mock("@/plugins/logs/VisualizeLogsQuery.vue", () => ({
   __esModule: true,
@@ -51,6 +51,18 @@ vi.mock("@/components/ingestion/FirstDataPanel.vue", () => {
   };
 });
 
+vi.mock("@/plugins/logs/LogsErrorState.vue", () => {
+  loads.errorState++;
+  return {
+    __esModule: true,
+    default: {
+      name: "LogsErrorState",
+      props: ["errorMsg"],
+      template: '<div data-test="error-state-stub">{{ errorMsg }}</div>',
+    },
+  };
+});
+
 vi.mock("@/composables/useLogs/usePatterns", () => ({
   default: () => ({
     extractPatterns: vi.fn().mockResolvedValue(undefined),
@@ -61,6 +73,7 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
 
 // Read before any test mounts the page: a static import would already have loaded it.
 const firstDataLoadedWithPage = loads.firstData;
+const errorStateLoadedWithPage = loads.errorState;
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -117,6 +130,25 @@ describe("Logs Index: parts that load on first use", { timeout: 30000 }, () => {
 
     expect(wrapper.find('[data-test="first-data-stub"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="logs-search-no-streams-in-org-text"]').exists()).toBe(true);
+  });
+
+  it("does not load the error view with the page", () => {
+    expect(errorStateLoadedWithPage).toBe(0);
+  });
+
+  it("shows the error view when a search fails", async () => {
+    await setStreams(wrapper, [{ label: "app_logs", value: "app_logs" }]);
+    const { searchObj } = wrapper.vm;
+    searchObj.data.stream.selectedStream = ["app_logs"];
+    searchObj.data.errorMsg = "Search field not found: nosuchfield";
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+
+    const panel = wrapper.find('[data-test="logs-search-error-state"]');
+    expect(panel.find('[data-test="error-state-stub"]').text()).toBe(
+      "Search field not found: nosuchfield",
+    );
   });
 
   describe("Visualize view", () => {
