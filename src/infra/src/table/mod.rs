@@ -53,6 +53,7 @@ pub mod autoresolve_runs;
 pub mod autoresolve_steps;
 #[cfg(test)]
 mod autoresolve_test_support;
+pub mod autoresolve_triggers;
 pub mod backfill_jobs;
 pub mod cipher;
 pub mod compactor_manual_jobs;

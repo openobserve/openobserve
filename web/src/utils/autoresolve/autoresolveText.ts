@@ -486,21 +486,7 @@ export function approversSentence(
   return raw(sentenceStart(parts.join(t("autoresolve.approvers.separator")), locale));
 }
 
-/** The refusal a saved AutoResolve's trigger switch shows for each MCP this person cannot approve through. */
-export function cannotApproveTexts(
-  connections: readonly AutoResolveConnectionRef[],
-  canApprove: ReadonlyMap<string, boolean>,
-  approvers: readonly AutoResolveApprover[],
-  t: TranslateFn,
-): I18nText[] {
-  const names = approvers.length ? approversSentence(approvers, t) : t("autoresolve.orgAdmins");
-  // An MCP missing from the summary is one this person cannot read, so cannot approve through.
-  return connections
-    .filter((c) => canApprove.get(c.id) !== true)
-    .map((c) => cannotApproveText(c.name, names, t));
-}
-
-/** Why saving an AutoResolve or switching its trigger was refused, as one sentence. */
+/** Why saving an AutoResolve or changing what it starts from was refused, as one sentence. */
 export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   const connection = autoresolveErrorConnection(error);
   const approvers = autoresolveErrorApprovers(error);
@@ -511,12 +497,32 @@ export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   return message ? raw(message) : t("autoresolve.saved.saveFailed");
 }
 
-/** The state a saved AutoResolve's trigger shows; null for one only a person starts. */
-export const triggerState = (trigger: AutoResolveSavedTrigger): "on" | "off" | "paused" | null => {
-  if (trigger.kind === "person") return null;
-  if (trigger.enabled) return "on";
-  return trigger.paused_for_reapproval ? "paused" : "off";
-};
+/** What starts a saved AutoResolve: one sentence per kind of link, "A person starts it" with none. */
+export function savedRunsWhen(
+  triggers: readonly AutoResolveSavedTrigger[],
+  t: TranslateFn,
+): I18nText {
+  if (!triggers.length) return t("autoresolve.saved.kind.person");
+  const alerts: string[] = [];
+  const incidents: string[] = [];
+  const deleted = new Set<AutoResolveSavedTrigger["kind"]>();
+  for (const link of triggers) {
+    if (link.alert_name === null) deleted.add(link.kind);
+    else (link.kind === "alert" ? alerts : incidents).push(link.alert_name);
+  }
+  const parts: string[] = [];
+  if (alerts.length === 1) {
+    parts.push(t("autoresolve.saved.runsWhenAlert", { alert: raw(alerts[0]) }));
+  } else if (alerts.length) {
+    parts.push(t("autoresolve.saved.runsWhenAlerts", { alerts: raw(alerts.join(", ")) }));
+  }
+  for (const alert of incidents) {
+    parts.push(t("autoresolve.saved.runsWhenIncident", { alert: raw(alert) }));
+  }
+  if (deleted.has("alert")) parts.push(t("autoresolve.saved.runsWhenAlertGone"));
+  if (deleted.has("incident")) parts.push(t("autoresolve.saved.runsWhenIncidentGone"));
+  return raw(parts.join("; "));
+}
 
 /** The connections a run was started with, once each; a run without that list falls back to its steps'. */
 export function runConnections(

@@ -1,0 +1,288 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createMemoryHistory, createRouter } from "vue-router";
+import i18n from "@/locales";
+import store from "@/test/unit/helpers/store";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { queryClient } from "@/composables/query/queryClient";
+import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+
+// vi.mock is hoisted above the imports, so its factory has to load the helper itself.
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { getSaved: vi.fn() } });
+});
+vi.mock("@/services/alerts", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listByFolderId: vi.fn() } });
+});
+
+import autoresolve, { type AutoResolveSaved } from "@/services/autoresolve";
+import alerts from "@/services/alerts";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
+import AutoResolveSavedView from "./AutoResolveSavedView.vue";
+
+const service = vi.mocked(autoresolve);
+
+// A push on the app's router does not settle in a spec, so the page gets a router of its own.
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [
+    { name: "autoresolve", path: "/autoresolve", component: { render: () => null } },
+    { name: "autoresolveSaved", path: "/autoresolve/saved/:id", component: { render: () => null } },
+  ],
+});
+
+const PageLayoutStub = {
+  props: ["title", "back", "icon"],
+  template: "<div><slot name='actions' /><slot /></div>",
+};
+
+const FIRES = autoresolveSavedTrigger({ id: "t-fires" });
+const SUGGESTED = autoresolveSavedTrigger({
+  id: "t-suggested",
+  kind: "incident",
+  alert_id: "a-checkout",
+  alert_name: "Checkout errors",
+  approved_by: null,
+  approved_at_us: null,
+});
+const PAUSED = autoresolveSavedTrigger({
+  id: "t-paused",
+  alert_id: "a-p99",
+  alert_name: "Latency p99",
+  enabled: false,
+});
+const DELETED = autoresolveSavedTrigger({
+  id: "t-deleted",
+  alert_id: "a-gone",
+  alert_name: null,
+  alert_enabled: null,
+});
+const SAVED = autoresolveSaved({ triggers: [FIRES, SUGGESTED, PAUSED, DELETED] });
+
+const ALERTS = [
+  { alert_id: "a-5xx", name: "Gateway 5xx", is_real_time: false },
+  { alert_id: "a-disk", name: "Disk full", is_real_time: false },
+  { alert_id: "a-live", name: "Live errors", is_real_time: true },
+];
+
+const row = (id: string) => wrapper!.find(`[data-test="autoresolve-starts-from-link-${id}"]`);
+const sel = (name: string) => `[data-test="autoresolve-starts-from-${name}"]`;
+const switchOf = (id: string) => row(id).find(`${sel("switch")} button`);
+const refusal = (status: number, message: string) => ({
+  response: { status, data: { code: status, message } },
+});
+
+let wrapper: VueWrapper | undefined;
+
+const mountView = async (
+  saved: AutoResolveSaved = SAVED,
+  summary: { slack_approval_available?: boolean; has_slack_channel?: boolean } = {},
+) => {
+  // Only the first read answers, so what the page shows after a change is the change's own answer.
+  service.getSaved.mockReturnValue(new Promise(() => {}));
+  service.getSaved.mockResolvedValueOnce(axiosReply(saved));
+  service.getSummary.mockResolvedValue(
+    axiosReply({
+      connections: [],
+      region: "local",
+      triggers_fire_here: true,
+      slack_approval_available: true,
+      has_slack_channel: true,
+      max_connections: 20,
+      ...summary,
+    }),
+  );
+  service.listCorrections.mockResolvedValue(
+    axiosReply({ corrections: [], total: 0, can_remove: false }),
+  );
+  vi.mocked(alerts.listByFolderId).mockResolvedValue(axiosReply({ list: ALERTS }));
+  await router.push({ name: "autoresolveSaved", params: { id: saved.id } });
+  wrapper = mount(AutoResolveSavedView, {
+    attachTo: document.body,
+    global: {
+      plugins: [i18n, store, router],
+      provide: { store },
+      stubs: {
+        OPageLayout: PageLayoutStub,
+        AutoResolveRunsTable: true,
+        AutoResolveSavedCorrections: true,
+      },
+    },
+  });
+  await flushPromises();
+  return wrapper;
+};
+
+afterEach(() => {
+  wrapper?.unmount();
+  queryClient.clear();
+  vi.clearAllMocks();
+});
+
+describe("AutoResolveSavedView", () => {
+  it("lists every link under Starts from: alert, incident, paused and deleted alert", async () => {
+    const w = await mountView();
+
+    expect(w.find(sel("person")).exists()).toBe(false);
+    expect(row("t-fires").find(sel("alert-name")).text()).toBe("Gateway 5xx");
+    expect(row("t-fires").find(sel("line")).text()).toContain(
+      "When it fires · Attached by ada@example.com on ",
+    );
+    expect(row("t-fires").find(sel("paused")).exists()).toBe(false);
+    expect(row("t-suggested").find(sel("line")).text()).toBe("Suggested in Slack");
+    expect(row("t-paused").find(sel("paused")).text()).toBe("Paused");
+    expect(switchOf("t-paused").attributes("aria-checked")).toBe("false");
+    expect(row("t-deleted").find(sel("alert-name")).text()).toBe("Alert deleted");
+    expect(row("t-deleted").find(sel("switch")).exists()).toBe(false);
+    expect(row("t-deleted").find(sel("remove")).exists()).toBe(true);
+  });
+
+  it("an AutoResolve without links says a person starts it and offers Add an alert", async () => {
+    const w = await mountView(autoresolveSaved({ triggers_fire_here: false }));
+
+    expect(w.find(sel("person")).text()).toBe("A person starts it");
+    expect(w.find(sel("add")).attributes("disabled")).toBeUndefined();
+    expect(w.find('[data-test="autoresolve-saved-region-notice"]').exists()).toBe(false);
+  });
+
+  it("says alerts do not start it in a region that does not run them", async () => {
+    const w = await mountView(autoresolveSaved({ triggers: [FIRES], triggers_fire_here: false }));
+
+    expect(w.find('[data-test="autoresolve-saved-region-notice"]').text()).toContain(
+      i18n.global.t("autoresolve.saved.regionNotice"),
+    );
+  });
+
+  it("the switch pauses one link at once and shows the returned view", async () => {
+    service.setSavedTriggerEnabled.mockResolvedValue(
+      axiosReply({
+        ...SAVED,
+        triggers: [{ ...FIRES, enabled: false }, SUGGESTED, PAUSED, DELETED],
+      }),
+    );
+    await mountView();
+
+    await switchOf("t-fires").trigger("click");
+    await flushPromises();
+    expect(service.setSavedTriggerEnabled.mock.calls).toEqual([
+      ["default", "s1", "t-fires", false],
+    ]);
+    expect(row("t-fires").find(sel("paused")).exists()).toBe(true);
+  });
+
+  it("Remove asks first, then removes the link", async () => {
+    service.removeSavedTrigger.mockResolvedValue(
+      axiosReply({ ...SAVED, triggers: [FIRES, SUGGESTED, DELETED] }),
+    );
+    const w = await mountView();
+    const confirm = w.findComponent(AutoResolveSavedStartsFrom).findComponent(ConfirmDialog);
+
+    await row("t-paused").find(sel("remove")).trigger("click");
+    expect(confirm.props("modelValue")).toBe(true);
+    expect(confirm.props("message")).toContain("Latency p99");
+    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
+
+    confirm.vm.$emit("update:ok");
+    await flushPromises();
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-paused"]]);
+    expect(row("t-paused").exists()).toBe(false);
+    expect(row("t-fires").exists()).toBe(true);
+  });
+
+  it("Add an alert attaches the chosen alert as kind alert", async () => {
+    const added = autoresolveSavedTrigger({
+      id: "t-new",
+      alert_id: "a-disk",
+      alert_name: "Disk full",
+    });
+    service.addSavedTrigger.mockResolvedValue(
+      axiosReply({ ...SAVED, triggers: [...SAVED.triggers, added] }),
+    );
+    const w = await mountView();
+
+    await w.find(sel("add")).trigger("click");
+    await flushPromises();
+    const picker = w.findComponent(AutoResolveSavedStartsFrom).findComponent(OSelect);
+    // Real-time alerts cannot start an AutoResolve, and Gateway 5xx is attached already.
+    expect(picker.props("options")).toEqual([{ label: "Disk full", value: "a-disk" }]);
+    expect(w.find(sel("add-confirm")).attributes("disabled")).toBeDefined();
+
+    picker.vm.$emit("update:modelValue", "a-disk");
+    await flushPromises();
+    await w.find(sel("add-confirm")).trigger("click");
+    await flushPromises();
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s1", { alert_id: "a-disk", kind: "alert" }],
+    ]);
+    expect(row("t-new").find(sel("alert-name")).text()).toBe("Disk full");
+    expect(w.find(sel("add-form")).exists()).toBe(false);
+  });
+
+  it("says so in the picker when the organization has no alerts", async () => {
+    const w = await mountView();
+    vi.mocked(alerts.listByFolderId).mockResolvedValue(axiosReply({ list: [] }));
+
+    await w.find(sel("add")).trigger("click");
+    await flushPromises();
+    expect(w.find(sel("add-form")).text()).toContain(
+      i18n.global.t("autoresolve.saved.form.alertsNone"),
+    );
+  });
+
+  it("shows the server's sentence when a change is refused", async () => {
+    const taken =
+      "Page the payments lead already starts when this alert fires. An alert that opens incidents can start only one AutoResolve.";
+    service.addSavedTrigger.mockRejectedValue(refusal(409, taken));
+    service.setSavedTriggerEnabled.mockRejectedValue(refusal(403, "You cannot update this alert."));
+    const w = await mountView();
+
+    await w.find(sel("add")).trigger("click");
+    await flushPromises();
+    w.findComponent(AutoResolveSavedStartsFrom)
+      .findComponent(OSelect)
+      .vm.$emit("update:modelValue", "a-disk");
+    await flushPromises();
+    await w.find(sel("add-confirm")).trigger("click");
+    await flushPromises();
+    expect(w.find(sel("refusal")).text()).toBe(taken);
+    expect(w.find(sel("add-form")).exists()).toBe(true);
+
+    await switchOf("t-paused").trigger("click");
+    await flushPromises();
+    expect(w.find(sel("refusal")).text()).toBe("You cannot update this alert.");
+    expect(switchOf("t-paused").attributes("aria-checked")).toBe("false");
+  });
+
+  it.each([
+    ["Slack approval is unavailable", { slack_approval_available: false }, "slackUnavailable"],
+    ["no Slack channel is chosen", { has_slack_channel: false }, "noSlackChannel"],
+  ] as const)("cannot attach or resume while %s", async (_case, summary, key) => {
+    const w = await mountView(SAVED, summary);
+
+    expect(w.find(sel("add")).attributes("disabled")).toBeDefined();
+    expect(w.find(sel("blocked")).text()).toBe(i18n.global.t(`autoresolve.saved.${key}`));
+    // Pausing and removing need no Slack, so only the paused link's switch is held.
+    expect(switchOf("t-paused").attributes("disabled")).toBeDefined();
+    expect(switchOf("t-fires").attributes("disabled")).toBeUndefined();
+    expect(row("t-fires").find(sel("remove")).attributes("disabled")).toBeUndefined();
+  });
+});

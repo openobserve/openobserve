@@ -49,13 +49,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </ODescriptionItem>
       </ODescriptionList>
-      <OInlineNotice
-        v-if="triggerTurnsOff"
-        variant="warning"
-        wrap
-        :text="t('autoresolve.missing.dialogTriggerOff')"
-        data-test="autoresolve-add-connection-trigger-off"
-      />
       <p class="text-text-secondary m-0 text-xs">
         {{ t("autoresolve.missing.dialogThen", { mcp }) }}
       </p>
@@ -83,14 +76,11 @@ import {
   type AutoResolveMissingConnection,
   type AutoResolveRun,
 } from "@/services/autoresolve";
-import {
-  addAutoResolveConnectionMutation,
-  autoresolveSavedQuery,
-} from "@/services/autoresolve.queries";
+import { addAutoResolveConnectionMutation } from "@/services/autoresolve.queries";
 import { aiToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { theMcps, triggerState } from "@/utils/autoresolve/autoresolveText";
+import { theMcps } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{
   open: boolean;
@@ -113,20 +103,6 @@ const description = computed(() => {
     (ts: { id?: string }) => ts?.id === props.missing.connection_id,
   ) as { description?: string } | undefined;
   return found?.description?.trim() || "";
-});
-
-const saved = useQuery(() =>
-  Object.assign(autoresolveSavedQuery(orgId.value, props.run.autoresolve?.id ?? ""), {
-    enabled: props.open && !!orgId.value && !!props.run.autoresolve,
-  }),
-);
-// The server turns the trigger off only when the AutoResolve lacked the connection.
-const triggerTurnsOff = computed(() => {
-  const flow = saved.data.value;
-  if (!flow?.trigger || flow.connections.some((c) => c.id === props.missing.connection_id)) {
-    return false;
-  }
-  return triggerState(flow.trigger) === "on";
 });
 
 const add = useMutation(() => addAutoResolveConnectionMutation(orgId.value));

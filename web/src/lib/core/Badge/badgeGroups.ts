@@ -664,17 +664,6 @@ export const BADGE_GROUPS = {
     fallback: { variant: "default-soft" },
   },
 
-  autoresolveTriggerState: {
-    mode: "dot",
-    shape: "pill",
-    values: {
-      on: { variant: "success-soft", labelKey: "autoresolve.saved.triggerState.on" },
-      off: { variant: "default-soft", labelKey: "autoresolve.saved.triggerState.off" },
-      paused: { variant: "warning-soft", labelKey: "autoresolve.saved.triggerState.paused" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-
   autoresolveStepState: {
     mode: "dot",
     shape: "pill",

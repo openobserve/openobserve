@@ -209,6 +209,71 @@ def saved_ids(api):
 
 
 @pytest.fixture
+def alert(root, base):
+    """A scheduled alert, switched off and with no destination; one ingested row creates its stream."""
+    stream = "ar_api_stream"
+    resp = root.post(f"{base}api/{ORG_ID}/{stream}/_json", json=[{"level": "error", "message": "checkout failed"}])
+    assert resp.status_code == 200, f"ingest: {resp.status_code} {resp.text[:300]}"
+    name = unique("ar_api_alert").replace("-", "_")
+    body = {
+        "name": name,
+        "stream_type": "logs",
+        "stream_name": stream,
+        "is_real_time": False,
+        "query_condition": {
+            "type": "custom",
+            "conditions": {"version": 2, "conditions": {"filterType": "group", "logicalOperator": "AND", "conditions": []}},
+            "sql": None, "promql": None, "promql_condition": None, "aggregation": None,
+            "vrl_function": None, "search_event_type": None, "multi_time_range": [],
+        },
+        "trigger_condition": {
+            "period": 10, "operator": ">=", "threshold": 3, "frequency": 10, "cron": "",
+            "frequency_type": "minutes", "silence": 10, "timezone": "UTC", "align_time": True,
+        },
+        "destinations": [], "context_attributes": {}, "row_template": "", "enabled": False,
+    }
+    resp = root.post(f"{base}api/v2/{ORG_ID}/alerts?folder=default", json=body)
+    assert resp.status_code == 200, f"alert create: {resp.status_code} {resp.text[:300]}"
+    alert_id = resp.json()["id"]
+    yield {"id": alert_id, "name": name}
+    root.delete(f"{base}api/v2/{ORG_ID}/alerts/{alert_id}?folder=default")
+
+
+@pytest.fixture
+def alert_stranger(root, base, toolset):
+    """A user who may edit AutoResolve and change through the toolset, but holds nothing on alerts. Needs OpenFGA."""
+    if root.get(f"{base}api/{ORG_ID}/roles").status_code != 200:
+        skip_or_fail("The roles API is unavailable: OpenFGA is not enabled.")
+    tag = unique("ar_api").replace("-", "_")
+    role = f"{tag}_no_alerts"
+    email = f"{tag}@automation.local"
+    module = f"autoresolve:_all_{ORG_ID}"
+    grants = [(module, "AllowGet"), (module, "AllowPost"), (module, "AllowPut"), (f"ai_toolsets:{toolset['id']}", "AllowPut")]
+    resp = root.post(
+        f"{base}api/{ORG_ID}/users",
+        json={"email": email, "password": USER_PASSWORD, "first_name": "Auto", "last_name": "Resolve", "role": "user"},
+    )
+    assert resp.status_code in (200, 201), f"user create: {resp.status_code} {resp.text[:300]}"
+    try:
+        resp = root.post(f"{base}api/{ORG_ID}/roles", json={"role": role})
+        assert resp.status_code in (200, 201), f"role create: {resp.status_code} {resp.text[:300]}"
+        resp = root.put(
+            f"{base}api/{ORG_ID}/roles/{role}",
+            json={
+                "add": [{"object": obj, "permission": perm} for obj, perm in grants],
+                "remove": [],
+                "add_users": [email],
+                "remove_users": [],
+            },
+        )
+        assert resp.status_code == 200, f"role grant: {resp.status_code} {resp.text[:300]}"
+        yield basic_session(email, USER_PASSWORD)
+    finally:
+        root.delete(f"{base}api/{ORG_ID}/roles/{role}")
+        root.delete(f"{base}api/{ORG_ID}/users/{email}")
+
+
+@pytest.fixture
 def rbac(root, base, toolset):
     """Users and roles for a refused approval. Needs OpenFGA: root bypasses every check.
 

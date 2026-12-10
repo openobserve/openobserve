@@ -33,8 +33,7 @@ pub struct IncidentAutoResolve {
     pub incident_id: String,
     /// The incident's live run, else its newest run.
     pub run: Option<IncidentRun>,
-    /// The saved AutoResolves whose trigger names an alert of the incident, incident-triggered
-    /// first.
+    /// The saved AutoResolves with a link to an alert of the incident, incident-linked first.
     pub related: Vec<IncidentRelated>,
     /// The RCA's probable cause, once an RCA of the incident completed.
     pub suggested_goal: Option<String>,
@@ -60,7 +59,7 @@ pub struct IncidentRelated {
     pub id: String,
     pub name: String,
     pub goal: String,
-    /// `incident`, `alert` or `person`.
+    /// `incident` or `alert`: the kind of its link to the incident's alert.
     pub trigger_kind: String,
     pub alert_id: Option<String>,
     pub alert_name: Option<String>,
@@ -87,15 +86,7 @@ pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, A
         .await
         .map_err(|e| AutoResolveError::Db(anyhow::anyhow!(e)))?
         .into_iter()
-        .map(|v| IncidentRelated {
-            id: v.id,
-            name: v.name,
-            goal: v.goal,
-            trigger_kind: v.trigger.kind,
-            alert_id: v.trigger.alert_id,
-            alert_name: v.trigger.alert_name,
-            connections: v.connections,
-        })
+        .filter_map(|v| related_by(v, &alert_ids))
         .collect();
     related.sort_by_key(|r| kind_rank(&r.trigger_kind));
     Ok(IncidentAutoResolve {
@@ -103,6 +94,25 @@ pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, A
         run,
         related,
         suggested_goal: suggested_goal(org, incident_id).await,
+    })
+}
+
+/// The AutoResolve under its link to one of the incident's `alert_ids`, which are sorted; an
+/// incident link is shown before an alert link to the same incident.
+fn related_by(view: saved::SavedView, alert_ids: &[String]) -> Option<IncidentRelated> {
+    let link = view
+        .triggers
+        .into_iter()
+        .filter(|t| alert_ids.binary_search(&t.alert_id).is_ok())
+        .min_by_key(|t| kind_rank(&t.kind))?;
+    Some(IncidentRelated {
+        id: view.id,
+        name: view.name,
+        goal: view.goal,
+        trigger_kind: link.kind,
+        alert_id: Some(link.alert_id),
+        alert_name: link.alert_name,
+        connections: view.connections,
     })
 }
 
