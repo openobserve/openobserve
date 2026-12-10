@@ -276,6 +276,10 @@ impl<'a> PartitionedSearch<'a> {
         res: &Response,
         started_at: i64,
     ) {
+        if !self.usage_report().reports(req.search_type) {
+            return;
+        }
+
         let input = self.input;
         let query = &req.query;
         let req_stats = RequestStats {
@@ -320,10 +324,7 @@ impl<'a> PartitionedSearch<'a> {
             input.stream_type,
             input.user_id.clone(),
             req,
-            match input.usage {
-                Usage::Always => SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
-                Usage::ByType => SearchService::UsageReport::ByType,
-            },
+            self.usage_report(),
         )
         .await?;
 
@@ -343,6 +344,13 @@ impl<'a> PartitionedSearch<'a> {
         res.set_trace_id(trace_id.to_string());
         add_partial_error_message(&mut res);
         Ok(res)
+    }
+
+    fn usage_report(&self) -> SearchService::UsageReport<'a> {
+        match self.input.usage {
+            Usage::Always => SearchService::UsageReport::Always(self.input.dashboard_info.as_ref()),
+            Usage::ByType => SearchService::UsageReport::ByType,
+        }
     }
 
     /// Cuts a partition result down to its share of the requested page.

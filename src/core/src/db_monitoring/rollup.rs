@@ -1138,6 +1138,8 @@ pub async fn run_dbm_search(
     );
 
     let trace_id = config::ider::generate();
+    // The cached read API writes a usage row per search; the rollup writer, a background job,
+    // reports only by search type.
     let resp = if use_cache {
         collect::search(
             SearchInput::new(&trace_id, org_id, StreamType::Traces, req)

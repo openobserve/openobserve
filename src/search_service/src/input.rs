@@ -34,7 +34,8 @@ pub struct SearchInput {
 }
 
 impl SearchInput {
-    /// A search of `req` as no user, cut to its streams' max query range.
+    /// A search of `req` as no user, cut to its streams' max query range; an empty trace id gets
+    /// one generated.
     pub fn new(
         trace_id: impl Into<String>,
         org_id: impl Into<String>,
@@ -43,7 +44,7 @@ impl SearchInput {
     ) -> Self {
         Self {
             req,
-            trace_id: trace_id.into(),
+            trace_id: crate::leader_trace_id(&trace_id.into()),
             org_id: org_id.into(),
             user_id: None,
             stream_type,
@@ -147,5 +148,13 @@ mod tests {
         assert_eq!(input.range_limit, RangeLimit::Skip);
         assert_eq!(input.usage, Usage::ByType);
         assert_eq!(input.user_id, None);
+    }
+
+    #[test]
+    fn an_empty_trace_id_is_replaced() {
+        let input = SearchInput::new("", "org", StreamType::Logs, Request::default());
+        assert!(!input.trace_id.is_empty());
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        assert_eq!(input.trace_id, "t");
     }
 }
