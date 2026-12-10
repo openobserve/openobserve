@@ -139,6 +139,14 @@ async fn run() -> Result<(), anyhow::Error> {
 
     log::info!("Starting OpenObserve {}", config::VERSION);
     log::info!(
+        "TLS key exchange: {}",
+        if cfg.common.tls_post_quantum_enabled {
+            "post-quantum hybrid"
+        } else {
+            "classical only"
+        }
+    );
+    log::info!(
         "System info: CPU cores {}, MEM total {}, Disk total {}, free {}",
         cfg.limit.real_cpu_num,
         bytes_to_human_readable(cfg.limit.mem_total as f64),
@@ -153,13 +161,6 @@ async fn run() -> Result<(), anyhow::Error> {
     log::info!("{}", budget.report());
     for warning in budget.warnings() {
         log::warn!("{warning}");
-    }
-
-    // install ring as the default crypto provider if TLS is enabled
-    if cfg.http.tls_enabled || cfg.grpc.tls_enabled {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .expect("Failed to install rustls crypto provider");
     }
 
     // init backend jobs
@@ -215,17 +216,12 @@ async fn run() -> Result<(), anyhow::Error> {
             );
             #[cfg(not(feature = "enterprise"))]
             let master_key: Option<String> = None;
-            let cfg = config::get_config();
-            if let Err(e) = infra::table::cipher::boot_with_wraps(
-                master_key.as_deref(),
-                cfg.common.cipher_migrate_wraps,
-                infra::table::cipher::WrapFloor::parse(&cfg.common.cipher_wrap_floor)
-                    .expect("O2_CIPHER_WRAP_FLOOR was validated at startup"),
-            )
-            .await
-            {
+            if let Err(e) = infra::table::cipher::boot(master_key.as_deref()).await {
                 job_init_tx.send(false).ok();
                 panic!("cipher master key boot failed: {e}");
+            }
+            if let Err(e) = infra::db::remove_old_secret_store_keys().await {
+                log::warn!("removing old secret store coordinator keys failed: {e}");
             }
 
             if let Err(e) = bootstrap::init().await {
@@ -503,8 +499,6 @@ async fn run() -> Result<(), anyhow::Error> {
         if let Err(e) = db::service_versions::shutdown().await {
             log::error!("Failed to flush service version registry: {}", e);
         }
-
-        o2_enterprise::enterprise::secret_store::shutdown().await;
     }
 
     let db = infra::db::get_db().await;
@@ -539,11 +533,6 @@ async fn init_enterprise() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::super_cluster::kv::init().await?;
         super_cluster_queue::init().await?;
     }
-
-    // Respell targets register before the store init spawns the respell job.
-    openobserve_core::alerts::destinations::register_respell_targets();
-    // After the super-cluster init: the store mode reads the same setting.
-    o2_enterprise::enterprise::secret_store::init();
 
     // Initialize enterprise AI components (agent and evaluation clients).
     if let Err(e) = o2_enterprise::enterprise::ai::init_ai_components() {

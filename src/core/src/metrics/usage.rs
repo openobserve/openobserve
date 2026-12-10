@@ -16,7 +16,7 @@
 //! Where a metric is used: a scan of an org's dashboards, alerts, SLOs and pipelines.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
 
@@ -122,6 +122,44 @@ pub struct UsageCounts {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
 pub struct OrgMetricUsage {
     pub metrics: HashMap<String, UsageCounts>,
+}
+
+/// A query a saved object runs, with PromQL template tokens swapped so the text parses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedObjectQuery {
+    Sql {
+        sql: String,
+        default_type: String,
+    },
+    PromQl(String),
+    /// A builder query or a declared stream; `None` fields means they could not be read.
+    Stream {
+        stream_type: String,
+        stream: String,
+        fields: Option<Vec<String>>,
+    },
+}
+
+/// One saved object and every query it runs, for a scan made without a caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectQueries {
+    pub kind: &'static str,
+    pub id: String,
+    pub name: String,
+    pub folder_id: String,
+    pub queries: Vec<SavedObjectQuery>,
+}
+
+impl ObjectQueries {
+    fn new(kind: &'static str, id: &str, name: &str, folder_id: &str, queries: &[Query]) -> Self {
+        Self {
+            kind,
+            id: id.to_string(),
+            name: name.to_string(),
+            folder_id: folder_id.to_string(),
+            queries: queries.iter().map(|query| query.saved()).collect(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -254,6 +292,8 @@ enum Query<'a> {
     Stream {
         stream_type: &'a str,
         stream: &'a str,
+        /// The builder settings that name its fields; `None` when they are not known.
+        fields: Option<&'a Value>,
     },
 }
 
@@ -265,7 +305,27 @@ impl Query<'_> {
             Query::Stream {
                 stream_type,
                 stream,
+                ..
             } => outcome_of(stream_type == "metrics" && stream == metric),
+        }
+    }
+
+    fn saved(self) -> SavedObjectQuery {
+        match self {
+            Query::PromQl(query) => SavedObjectQuery::PromQl(parseable_promql(query)),
+            Query::Sql { sql, default_type } => SavedObjectQuery::Sql {
+                sql: sql.to_string(),
+                default_type: default_type.to_string(),
+            },
+            Query::Stream {
+                stream_type,
+                stream,
+                fields,
+            } => SavedObjectQuery::Stream {
+                stream_type: stream_type.to_string(),
+                stream: stream.to_string(),
+                fields: fields.and_then(builder_fields),
+            },
         }
     }
 
@@ -294,6 +354,7 @@ impl Query<'_> {
             Query::Stream {
                 stream_type,
                 stream,
+                ..
             } => {
                 if stream_type == "metrics" && !stream.is_empty() {
                     names.insert(stream.to_string());
@@ -329,11 +390,36 @@ pub async fn org_metric_usage(
     })
 }
 
+/// Every dashboard, alert, SLO and pipeline of `org_id` with its queries, whoever can see it.
+pub async fn org_object_queries(org_id: &str) -> Result<Vec<ObjectQueries>, anyhow::Error> {
+    let (_permit, sources) = load_sources(org_id).await?;
+    Ok(object_queries(&sources))
+}
+
+/// The objects of `org_id` that `user_id` can list, by kind and id.
+pub async fn listable_objects(
+    org_id: &str,
+    user_id: &str,
+) -> Result<HashSet<(&'static str, String)>, anyhow::Error> {
+    let (_permit, sources) = visible_sources(org_id, user_id).await?;
+    Ok(object_queries(&sources)
+        .into_iter()
+        .map(|object| (object.kind, object.id))
+        .collect())
+}
+
 /// Loads what `user_id` can list in `org_id`; the permit is held until the caller's scan ends.
 async fn visible_sources(
     org_id: &str,
     user_id: &str,
 ) -> Result<(OwnedSemaphorePermit, UsageSources), anyhow::Error> {
+    let (permit, sources) = load_sources(org_id).await?;
+    let access = load_access(org_id, user_id, &sources).await?;
+    Ok((permit, visible(org_id, sources, &access)))
+}
+
+/// One load per org at a time; the permit is held until the caller's scan ends.
+async fn load_sources(org_id: &str) -> Result<(OwnedSemaphorePermit, UsageSources), anyhow::Error> {
     let scans = Arc::clone(
         &SCANS
             .entry(org_id.to_string())
@@ -350,8 +436,7 @@ async fn visible_sources(
         slos: infra::table::slos::list(conn, org_id, None).await?,
         pipelines: crate::pipeline::db::list_by_org(org_id).await?,
     };
-    let access = load_access(org_id, user_id, &sources).await?;
-    Ok((permit, visible(org_id, sources, &access)))
+    Ok((permit, sources))
 }
 
 /// Everything is visible without fine-grained permissions, as in the OSS list endpoints.
@@ -619,6 +704,57 @@ fn scan(metric: &str, sources: UsageSources) -> MetricUsage {
     usage
 }
 
+fn object_queries(sources: &UsageSources) -> Vec<ObjectQueries> {
+    let mut objects = Vec::new();
+    for (folder, dashboard) in &sources.dashboards {
+        let inner = dashboard_json(dashboard);
+        objects.push(ObjectQueries::new(
+            "dashboard",
+            dashboard.dashboard_id().unwrap_or_default(),
+            dashboard.title().unwrap_or_default(),
+            &folder.folder_id,
+            &dashboard_queries(&inner),
+        ));
+    }
+    for (folder, alert) in &sources.alerts {
+        let id = alert.id.map(|id| id.to_string()).unwrap_or_default();
+        let condition = serde_json::to_value(&alert.query_condition).unwrap_or_default();
+        let queries = alert_queries(alert, Some(&condition));
+        objects.push(ObjectQueries::new(
+            "alert",
+            &id,
+            &alert.name,
+            &folder.folder_id,
+            &queries,
+        ));
+    }
+    for slo in &sources.slos {
+        let queries = slo_queries(slo);
+        objects.push(ObjectQueries::new(
+            "slo",
+            &slo.id,
+            &slo.name,
+            &slo.folder_id,
+            &queries,
+        ));
+    }
+    for pipeline in &sources.pipelines {
+        let nodes = serde_json::to_value(&pipeline.nodes).unwrap_or_default();
+        let queries: Vec<Query> = pipeline_query(pipeline)
+            .into_iter()
+            .chain(realtime_query(pipeline, &nodes))
+            .collect();
+        objects.push(ObjectQueries::new(
+            "pipeline",
+            &pipeline.id,
+            &pipeline.name,
+            "",
+            &queries,
+        ));
+    }
+    objects
+}
+
 /// One pass over the sources, parsing each query once rather than once per metric.
 fn count_usage(sources: &UsageSources) -> HashMap<String, UsageCounts> {
     let mut counts = HashMap::new();
@@ -629,7 +765,7 @@ fn count_usage(sources: &UsageSources) -> HashMap<String, UsageCounts> {
         });
     }
     for (_, alert) in &sources.alerts {
-        tally(&mut counts, &alert_queries(alert), |c| &mut c.alerts);
+        tally(&mut counts, &alert_queries(alert, None), |c| &mut c.alerts);
     }
     for slo in &sources.slos {
         tally(&mut counts, &slo_queries(slo), |c| &mut c.slos);
@@ -765,6 +901,15 @@ fn selected_names(query: &str) -> Option<HashSet<String>> {
         })
 }
 
+/// The query with its template tokens swapped as `selected_names` swaps them, or as written.
+fn parseable_promql(query: &str) -> String {
+    [VALUE_PLACEHOLDER, SCALAR_PLACEHOLDER]
+        .into_iter()
+        .map(|value| neutralise_tokens(query, value))
+        .find(|text| promql_parser::parser::parse(text).is_ok())
+        .unwrap_or_else(|| query.to_string())
+}
+
 fn promql_outcome(metric: &str, query: Option<&str>) -> Outcome {
     let Some(query) = query.map(str::trim).filter(|query| !query.is_empty()) else {
         return Outcome::NoMatch;
@@ -843,7 +988,35 @@ fn stream_query(fields: &Value) -> Query<'_> {
     Query::Stream {
         stream_type: fields["stream_type"].as_str().unwrap_or_default(),
         stream: fields["stream"].as_str().unwrap_or_default(),
+        fields: Some(fields),
     }
+}
+
+/// The fields builder settings name; `None` when a raw SQL expression may name any field.
+fn builder_fields(settings: &Value) -> Option<Vec<String>> {
+    let mut fields = BTreeSet::new();
+    let mut pending = vec![settings];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                for (key, item) in map {
+                    match (key.as_str(), item) {
+                        ("rawQuery", Value::String(raw)) if !raw.trim().is_empty() => return None,
+                        ("column" | "field", Value::String(name)) if !name.is_empty() => {
+                            fields.insert(name.clone());
+                        }
+                        ("group_by", Value::Array(names)) => {
+                            fields.extend(names.iter().filter_map(Value::as_str).map(String::from));
+                        }
+                        _ => pending.push(item),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(fields.into_iter().collect())
 }
 
 /// A variable with its own query reads only that query; its saved stream is an unused builder
@@ -875,7 +1048,16 @@ fn dashboard_query(query: &Value, promql: bool) -> Option<Query<'_>> {
         return None;
     }
     if query["customQuery"].as_bool() != Some(true) {
-        return Some(stream_query(&query["fields"]));
+        let mut built = stream_query(&query["fields"]);
+        // A join's fields belong to two streams, and the builder does not say which is which.
+        if query["joins"]
+            .as_array()
+            .is_some_and(|joins| !joins.is_empty())
+            && let Query::Stream { fields, .. } = &mut built
+        {
+            *fields = None;
+        }
+        return Some(built);
     }
     let text = query["query"].as_str().unwrap_or_default().trim();
     if text.is_empty() {
@@ -900,7 +1082,7 @@ fn dashboard_hits(metric: &str, dashboard: &Dashboard) -> Hits {
 }
 
 /// An SQL alert is filed under a stream but may join others, so the stream comes first.
-fn alert_queries(alert: &Alert) -> Vec<Query<'_>> {
+fn alert_queries<'a>(alert: &'a Alert, condition_json: Option<&'a Value>) -> Vec<Query<'a>> {
     let condition = &alert.query_condition;
     if condition.query_type == QueryType::PromQL {
         return condition
@@ -910,9 +1092,15 @@ fn alert_queries(alert: &Alert) -> Vec<Query<'_>> {
             .into_iter()
             .collect();
     }
+    // SQL names its fields itself; a builder alert names them in its conditions.
+    let fields = match condition.query_type {
+        QueryType::SQL => Some(&Value::Null),
+        _ => condition_json,
+    };
     let mut queries = vec![Query::Stream {
         stream_type: alert.stream_type.as_str(),
         stream: &alert.stream_name,
+        fields,
     }];
     match condition.sql.as_deref().map(str::trim) {
         Some(sql) if condition.query_type == QueryType::SQL && !sql.is_empty() => {
@@ -929,7 +1117,7 @@ fn alert_queries(alert: &Alert) -> Vec<Query<'_>> {
 /// A match on the alert's own stream settles it before its SQL is read.
 fn alert_outcome(metric: &str, alert: &Alert) -> Outcome {
     let mut outcome = Outcome::NoMatch;
-    for query in alert_queries(alert) {
+    for query in alert_queries(alert, None) {
         outcome = query.outcome(metric);
         if outcome == Outcome::Match {
             break;
@@ -942,6 +1130,7 @@ fn slo_queries<'a>(slo: &'a Slo) -> Vec<Query<'a>> {
     let on_stream = |stream: &'a str, stream_type: &'a str| Query::Stream {
         stream_type,
         stream,
+        fields: None,
     };
     match &slo.definition.sli_config {
         SliConfig::Count {
@@ -996,6 +1185,18 @@ fn pipeline_query(pipeline: &Pipeline) -> Option<Query<'_>> {
     condition.sql.as_deref().map(|sql| Query::Sql {
         sql,
         default_type: derived.stream_type.as_str(),
+    })
+}
+
+/// A realtime pipeline reads its source stream, and its conditions name fields of it.
+fn realtime_query<'a>(pipeline: &'a Pipeline, nodes: &'a Value) -> Option<Query<'a>> {
+    let PipelineSource::Realtime(source) = &pipeline.source else {
+        return None;
+    };
+    Some(Query::Stream {
+        stream_type: source.stream_type.as_str(),
+        stream: source.stream_name.as_str(),
+        fields: Some(nodes),
     })
 }
 
@@ -1770,6 +1971,83 @@ mod tests {
                 "{metric}"
             );
         }
+    }
+
+    #[test]
+    fn every_object_is_handed_over_with_its_queries_and_logs_streams_too() {
+        let objects = object_queries(&mixed_sources());
+        let kinds: Vec<&str> = objects.iter().map(|object| object.kind).collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == "dashboard").count(), 3);
+        assert!(kinds.contains(&"alert") && kinds.contains(&"slo") && kinds.contains(&"pipeline"));
+        let builder = objects
+            .iter()
+            .find(|object| object.id == "d3")
+            .expect("the builder dashboard");
+        assert!(builder.queries.iter().any(|query| matches!(
+            query,
+            SavedObjectQuery::Stream { stream_type, stream, fields: Some(_) }
+                if stream_type == "logs" && stream == "app"
+        )));
+        let joined = objects
+            .iter()
+            .flat_map(|object| &object.queries)
+            .any(|query| matches!(query, SavedObjectQuery::Sql { sql, default_type } if sql.contains("node_load1") && default_type == "logs"));
+        assert!(joined);
+        assert_eq!(
+            parseable_promql("rate(x{a=\"$v\"}[$__interval])"),
+            "rate(x{a=\"__o2_var__\"}[1m])"
+        );
+        assert_eq!(parseable_promql("sum(x"), "sum(x");
+    }
+
+    #[test]
+    fn builder_settings_name_their_fields_unless_a_raw_expression_may_name_any() {
+        let settings = json!({
+            "stream": "app",
+            "x": [{"column": "k8s_pod", "alias": "x_axis_1"}],
+            "y": [{"alias": "y", "args": [{"type": "field", "value": {"field": "bytes"}}]}],
+            "filter": {"conditions": [{"column": {"field": "level"}, "value": "e"}]},
+            "aggregation": {"group_by": ["host"], "having": {"column": "count"}}
+        });
+        assert_eq!(
+            builder_fields(&settings).unwrap(),
+            ["bytes", "count", "host", "k8s_pod", "level"].map(String::from)
+        );
+        let raw = json!({"x": [{"column": "a", "rawQuery": "upper(msg)"}]});
+        assert_eq!(builder_fields(&raw), None);
+        assert_eq!(builder_fields(&Value::Null), Some(Vec::new()));
+        let joined =
+            json!({"fields": {"stream": "a", "x": [{"column": "k"}]}, "joins": [{"stream": "b"}]});
+        assert!(matches!(
+            dashboard_query(&joined, false),
+            Some(Query::Stream {
+                stream: "a",
+                fields: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_realtime_pipeline_reads_its_source_stream_but_counts_for_no_metric() {
+        let realtime = pipeline(
+            "r1",
+            json!({"source_type": "realtime", "org_id": "o", "stream_name": "app", "stream_type": "logs"}),
+        );
+        let sources = UsageSources {
+            pipelines: vec![realtime],
+            ..Default::default()
+        };
+        let objects = object_queries(&sources);
+        assert_eq!(
+            objects[0].queries,
+            vec![SavedObjectQuery::Stream {
+                stream_type: "logs".into(),
+                stream: "app".into(),
+                fields: Some(Vec::new()),
+            }]
+        );
+        assert_eq!(count_usage(&sources).len(), 0);
     }
 
     #[test]

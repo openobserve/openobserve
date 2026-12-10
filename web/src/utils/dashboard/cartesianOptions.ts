@@ -585,7 +585,7 @@ const applyTooltipMode = (options: any, panelSchema: any) => {
 export const applyCartesianOptions = (options: any, panelSchema: any): void => {
   if (!options || !CARTESIAN_CHART_TYPES.has(panelSchema?.type)) return;
   if (!Array.isArray(options.series)) return;
-  const lookup = createSeriesOverrideLookup(panelSchema?.config);
+  const lookup = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
   applyScatterEncoding(options, panelSchema);
   applySortOrder(options, panelSchema);
   applyConnectNullsThreshold(options, panelSchema);

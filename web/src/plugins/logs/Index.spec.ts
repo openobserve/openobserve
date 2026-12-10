@@ -2456,6 +2456,94 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-sql-mode-text"]').exists()).toBe(false);
     });
 
+    it("drops the old panels once SQL mode is turned off and the query is cleared", async () => {
+      await enterDrillDown();
+      expect(dashboard().exists()).toBe(true);
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(searchObj.data.query).toBe("");
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("brings the panels back when the next run finishes", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+
+      const runKey = wrapper.vm.drillDownRunKey;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(false);
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey + 1);
+    });
+
+    it("keeps the panels dropped when a search finished on another tab before SQL mode was turned off", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("drops the old panels when SQL mode is turned off on another tab, before Drill down opens", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(dashboard().exists()).toBe(false);
+    });
+
     it("asks to run a query when no search has been applied yet", async () => {
       await enterDrillDown({ withHits: false, searchApplied: false });
 
@@ -2549,26 +2637,71 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
     });
 
-    it("keeps the stream select above the pick-a-stream state", async () => {
+    it("keeps the stream select in its own row above the pick-a-stream state", async () => {
       await enterDrillDown({ withHits: false, selectedStream: [] });
 
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
       expect(
         wrapper
           .find('[data-test="logs-drill-down-stream-row"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
+      expect(wrapper.findAll('[data-test="logs-drilldown-stream-select-trigger"]')).toHaveLength(1);
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
-    it("holds a disabled Compare button beside the stream select when Drill down is not mounted", async () => {
+    it.each([
+      ["the field list is hidden", { showFields: false, sqlMode: false }],
+      ["SQL mode is on", { showFields: true, sqlMode: true }],
+    ])("keeps the stream select in its own row, not the rail, when %s", async (_, opts) => {
+      wrapper.vm.searchObj.meta.showFields = opts.showFields;
+      await enterDrillDown({ withHits: false, searchApplied: true, sqlMode: opts.sqlMode });
+
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+      expect(
+        wrapper
+          .find('[data-test="logs-drill-down-stream-row"]')
+          .find('[data-test="logs-drilldown-stream-select-trigger"]')
+          .exists(),
+      ).toBe(true);
+      wrapper.vm.searchObj.meta.showFields = true;
+    });
+
+    it("keeps the field rail beside the no-events state and pins a field from it", async () => {
+      wrapper.vm.searchObj.meta.showFields = true;
       await enterDrillDown({ withHits: false, searchApplied: true });
 
-      const row = wrapper.find('[data-test="logs-drill-down-stream-row"]');
-      expect(row.find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(true);
-      const compare = row.find('[data-test="logs-drill-down-stream-row-compare"]');
-      expect(compare.text()).toBe("Compare");
-      expect(compare.attributes("disabled")).toBeDefined();
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(rail.exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
+      wrapper.vm.searchObj.meta.drillDownDimensions = [];
+      rail.vm.$emit("toggle", "level");
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["level"]);
+    });
+
+    it("lists the stream's comparable fields in the rail, sorted, with pins checked", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "service" },
+        { name: "_internal" },
+        { name: "Logs", label: true },
+        { name: "level" },
+      ];
+      wrapper.vm.searchObj.meta.drillDownDimensions = ["service"];
+      wrapper.vm.searchObj.meta.showFields = true;
+      await enterDrillDown({ withHits: false, searchApplied: true });
+
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(
+        rail
+          .props("items")
+          .map((item: { field: string; checked: boolean }) => [item.field, item.checked]),
+      ).toEqual([
+        ["level", false],
+        ["service", true],
+      ]);
     });
 
     it("says what Drill down needs when no query has run yet", async () => {
@@ -2882,6 +3015,7 @@ describe("Logs Index", async () => {
     it("offers the Explain door once Drill down reports its findings", async () => {
       await enterDrillDown();
       expect(wrapper.vm.drillDownSummary).toBeNull();
+      expect(dashboard().vm.$slots["header-end"]).toBeUndefined();
 
       dashboard().vm.$emit("summary", {
         sides: { mode: "none", common: "", selection: "", baseline: "" },

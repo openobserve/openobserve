@@ -5,7 +5,13 @@ import {
   panelQueryChoices,
   type PanelPrefillInput,
 } from "./fromPanel";
-import { normalizePrefill, isPrefillBlocked, needsConfirmation } from "../alertPrefill";
+import {
+  normalizePrefill,
+  isPrefillBlocked,
+  needsConfirmation,
+  prefillWarningText,
+} from "../alertPrefill";
+import { gt } from "@/types/i18n";
 
 let idCounter = 0;
 const makeId = () => `id-${idCounter++}`;
@@ -161,6 +167,22 @@ describe("buildPrefillFromPanel", () => {
   it("warns on a flame graph, which has no row count to alert on", () => {
     const p = buildPrefillFromPanel(sqlPanel({ panelType: "flame-graph" }), makeId);
     expect(p.warnings.map((w) => w.key)).toContain("unsupportedPanelType");
+  });
+
+  it("stores the raw panel type, and the warning text names it by its chart label", () => {
+    const warningFor = (panelType: string) => {
+      const warning = buildPrefillFromPanel(sqlPanel({ panelType }), makeId).warnings.find(
+        (w) => w.key === "unsupportedPanelType",
+      );
+      if (!warning) throw new Error(`no warning for ${panelType}`);
+      return warning;
+    };
+    expect(warningFor("flame-graph").params).toEqual({ type: "flame-graph" });
+    expect(prefillWarningText(warningFor("flame-graph"), gt)).toBe(
+      "Flame graph panels have no row count to alert on; check the query before saving.",
+    );
+    expect(prefillWarningText(warningFor("node-graph"), gt)).toMatch(/^Node graph panels /);
+    expect(prefillWarningText(warningFor("geomap"), gt)).not.toContain("geomap");
   });
 
   it("blocks a panel with no queries", () => {

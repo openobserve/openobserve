@@ -87,6 +87,42 @@ describe("resolveTab", () => {
       expect(resolveTab("devops", "github-actions", "jenkins")).toBe("github-actions");
     });
 
+    it("devops – gitlab", () => {
+      expect(resolveTab("devops", "gitlab", "jenkins")).toBe("gitlab");
+    });
+
+    it("devops – circleci", () => {
+      expect(resolveTab("devops", "circleci", "jenkins")).toBe("circleci");
+    });
+
+    it("devops – buildkite", () => {
+      expect(resolveTab("devops", "buildkite", "jenkins")).toBe("buildkite");
+    });
+
+    it("devops – azure-devops", () => {
+      expect(resolveTab("devops", "azure-devops", "jenkins")).toBe("azure-devops");
+    });
+
+    it("devops – argocd", () => {
+      expect(resolveTab("devops", "argocd", "jenkins")).toBe("argocd");
+    });
+
+    it("devops – argo-rollouts", () => {
+      expect(resolveTab("devops", "argo-rollouts", "jenkins")).toBe("argo-rollouts");
+    });
+
+    it("devops – argo-workflows", () => {
+      expect(resolveTab("devops", "argo-workflows", "jenkins")).toBe("argo-workflows");
+    });
+
+    it("devops – fluxcd", () => {
+      expect(resolveTab("devops", "fluxcd", "jenkins")).toBe("fluxcd");
+    });
+
+    it("devops – tekton", () => {
+      expect(resolveTab("devops", "tekton", "jenkins")).toBe("tekton");
+    });
+
     it("languages – python", () => {
       expect(resolveTab("languages", "python", "python")).toBe("python");
     });
@@ -190,6 +226,12 @@ describe("resolveTab", () => {
     it("recommended – frontendMonitoring", () => {
       expect(resolveTab("recommended", "frontendMonitoring", "ingestFromKubernetes")).toBe(
         "frontendMonitoring",
+      );
+    });
+
+    it("recommended – ingestFromVmware", () => {
+      expect(resolveTab("recommended", "ingestFromVmware", "ingestFromKubernetes")).toBe(
+        "ingestFromVmware",
       );
     });
 
@@ -453,8 +495,8 @@ describe("ROUTE_TAB_MAPS", () => {
       expect(Object.keys(ROUTE_TAB_MAPS.databases)).toHaveLength(12);
     });
 
-    it("devops has all 4 entries", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.devops)).toHaveLength(4);
+    it("devops has all 13 entries", () => {
+      expect(Object.keys(ROUTE_TAB_MAPS.devops)).toHaveLength(13);
     });
 
     it("languages has all 5 entries", () => {
@@ -473,8 +515,8 @@ describe("ROUTE_TAB_MAPS", () => {
       expect(Object.keys(ROUTE_TAB_MAPS.others)).toHaveLength(4);
     });
 
-    it("recommended has 11 entries", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.recommended)).toHaveLength(11);
+    it("recommended has 12 entries", () => {
+      expect(Object.keys(ROUTE_TAB_MAPS.recommended)).toHaveLength(12);
     });
 
     it("security has 7 entries", () => {

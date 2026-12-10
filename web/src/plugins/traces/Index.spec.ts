@@ -7810,7 +7810,7 @@ describe("Index.vue (Main Traces Page)", () => {
             s.name === "default" ? { ...s, settings: { ...s.settings, max_query_range: 1 } } : s,
           ),
         });
-        // The real picker fits its period to a new limit on its own, without a notice.
+        // The picker may fit its period to the new limit first; the page still notes the cut.
         mockGetStream.mockImplementation(() => {
           mockSearchObj.data.datetime.relativeTimePeriod = "1h";
           return new Promise(() => {});

@@ -16,6 +16,8 @@
 //! `/instance_metrics` — the instance-health sweep: the metric catalog and the
 //! single `UNION ALL` that reads every arm in one plan.
 
+use search_service::input::{RangeLimit, SearchInput};
+
 use super::{super::models::*, *};
 
 /// How rows sharing a timestamp combine into one instance's figure.
@@ -534,16 +536,10 @@ async fn run_metrics_search(
     // `user_id` carries the role-derived query-range limit and attribution, NOT
     // authorization — the handler above checked that already.
     let trace_id = config::ider::generate();
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Metrics,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::streaming::collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Metrics, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
     openobserve_core::db_monitoring::hits_or_partial_error(resp, "instance_metrics")

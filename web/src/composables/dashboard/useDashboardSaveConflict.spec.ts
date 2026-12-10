@@ -419,7 +419,6 @@ describe("save helpers do nothing when the id is not found", () => {
       "updateVariable, unknown name",
       () => commons.updateVariable(t, store, DASH, "nope", { name: "nope" }, FOLDER),
     ],
-    ["addPanel, unknown tab", () => commons.addPanel(store, DASH, panel("n", "N"), FOLDER, "nope")],
   ])("%s", async (_label, call) => {
     const before = JSON.stringify(store.state.organizationData.allDashboardData[DASH]);
     await call();
@@ -431,6 +430,13 @@ describe("save helpers do nothing when the id is not found", () => {
   it("updatePanel, unknown panel: rejects without saving or touching the copy", async () => {
     const before = JSON.stringify(store.state.organizationData.allDashboardData[DASH]);
     await expect(updatePanel(store, DASH, panel("nope", "x"), FOLDER, "default")).rejects.toThrow();
+    expect(service.save).not.toHaveBeenCalled();
+    expect(JSON.stringify(store.state.organizationData.allDashboardData[DASH])).toBe(before);
+  });
+
+  it("addPanel, unknown tab: rejects without saving or touching the copy", async () => {
+    const before = JSON.stringify(store.state.organizationData.allDashboardData[DASH]);
+    await expect(commons.addPanel(store, DASH, panel("n", "N"), FOLDER, "nope")).rejects.toThrow();
     expect(service.save).not.toHaveBeenCalled();
     expect(JSON.stringify(store.state.organizationData.allDashboardData[DASH])).toBe(before);
   });

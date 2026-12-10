@@ -20,7 +20,13 @@ import type { IncidentAlert, IncidentTopology } from "@/services/incidents";
 import type { SparklinePoint } from "@/lib/data/Sparkline/OSparkline.types";
 import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import { formatTimestampInTimezone } from "@/utils/date";
-import { histogramBucketFor, incidentAge, incidentTime, isNamedService } from "./incidentUnfold";
+import {
+  histogramBucketFor,
+  incidentAge,
+  incidentRangeEnd,
+  incidentTime,
+  isNamedService,
+} from "./incidentUnfold";
 
 const MINUTE_US = 60_000_000;
 const DAY_US = 24 * 60 * MINUTE_US;
@@ -76,6 +82,19 @@ export const incidentMoment = (t: TranslateFn, zone: string, us: number, nowUs: 
   t("alerts.incidents.overview.moment", {
     time: incidentTime(zone, us),
     age: incidentAge(us, nowUs),
+  });
+
+/** A stretch such as an analysis run: "2026-12-04 05:07 → 05:10 · 9 hours ago", aged from its end. */
+export const incidentSpan = (
+  t: TranslateFn,
+  zone: string,
+  fromUs: number,
+  toUs: number,
+  nowUs: number,
+) =>
+  t("alerts.incidents.overview.moment", {
+    time: `${incidentTime(zone, fromUs)} → ${incidentRangeEnd(zone, fromUs, toUs)}`,
+    age: incidentAge(toUs, nowUs),
   });
 
 /** A planned end such as a downtime's, which may lie ahead: "2026-11-17 18:00 · in 3 hours". */

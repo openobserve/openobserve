@@ -30,7 +30,10 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -153,7 +156,7 @@ fn split_page(mut response: SearchResponse, size: usize) -> TraceDetailsResponse
     }
 }
 
-/// The page query, `size + 1` rows; it bypasses the result cache, whose merge sorts through f64.
+/// The page query, `size + 1` rows.
 fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) -> Request {
     Request {
         query: Query {
@@ -283,16 +286,10 @@ pub async fn get_trace_details(
         (effective_range.start_time, effective_range.end_time),
         timeout,
     );
-    let response = SearchService::cache::search(
-        &request_trace_id,
-        &org_id,
-        StreamType::Traces,
-        Some(user_email.user_id),
-        &request,
-        String::new(),
-        false,
-        None,
-        false,
+    let response = collect::search(
+        SearchInput::new(&request_trace_id, &org_id, StreamType::Traces, request)
+            .with_user_id(Some(user_email.user_id.as_str()))
+            .with_range_limit(RangeLimit::Skip),
     )
     .instrument(http_span)
     .await;

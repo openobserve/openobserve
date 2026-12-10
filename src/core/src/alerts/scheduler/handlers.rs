@@ -1044,6 +1044,9 @@ pub async fn handle_triggers(
             handle_oncall_slack_sync_triggers(trigger).await
         }
         db::scheduler::TriggerModule::AutoObserve => handle_autoobserve_triggers(trigger).await,
+        db::scheduler::TriggerModule::TelemetryAdvisor => {
+            super::telemetry_advisor::handle_triggers(trace_id, trigger).await
+        }
     }
 }
 
@@ -2615,21 +2618,6 @@ pub(crate) async fn page_for_alert_firing(
     page_for_alert_identity(trace_id, alert, &group_dimensions).await;
 }
 
-/// The destinations a firing would page through; a manual trigger checks its sender's use on them.
-#[cfg(feature = "enterprise")]
-pub(crate) async fn page_destinations_for_firing(
-    alert: &config::meta::alerts::alert::Alert,
-    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
-) -> Result<Vec<String>, anyhow::Error> {
-    let groups = alert_identity(alert, rows).await;
-    o2_enterprise::enterprise::oncall::escalation::page_destinations_for_alert_groups(
-        &alert.org_id,
-        alert.oncall_team.as_deref(),
-        &groups,
-    )
-    .await
-}
-
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn unlicensed_reason_for_firing(
@@ -2948,7 +2936,7 @@ pub(crate) async fn downtime_decision_except(
         return None;
     }
     let alert_id = alert.id.as_ref()?.to_string();
-    let identity = downtime_identity(alert, &[]).await;
+    let identity = definition_identity(alert).await;
     muted_in_every_group(&identity, |dims| {
         crate::alerts::downtimes::active_for_alert_except(
             &alert.org_id,
@@ -2972,6 +2960,22 @@ async fn downtime_identity(
         Some(slo_id) => vec![slo_dimensions(&alert.org_id, slo_id).await],
         None => downtime_identities(alert, rows).await,
     }
+}
+
+/// [downtime_identity] with no rows: the stored definition alone, so no service-discovery search.
+#[cfg(feature = "enterprise")]
+async fn definition_identity(
+    alert: &config::meta::alerts::alert::Alert,
+) -> Vec<HashMap<String, String>> {
+    if let Some(slo_id) = identity_slo(alert) {
+        return vec![slo_dimensions(&alert.org_id, slo_id).await];
+    }
+    let semantic_groups =
+        crate::db::system_settings::get_semantic_field_groups(&alert.org_id).await;
+    identities_by_key(alert, &[], &semantic_groups)
+        .into_iter()
+        .map(|(_, dims)| dims)
+        .collect()
 }
 
 /// Every group's downtimes merged when each group has one; else `dispatch_per_group` decides.

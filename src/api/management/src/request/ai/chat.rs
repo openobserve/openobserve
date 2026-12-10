@@ -727,11 +727,12 @@ struct StreamTurn {
     handoff_from: Option<String>,
     /// The caller named `agent_type`, so a different one is a hand-off.
     agent_chosen: bool,
+    /// The door's title, which a new chat takes instead of its prompt's first line.
+    title: Option<String>,
     forward_headers: Option<std::collections::HashMap<String, String>>,
     client: Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     span: Option<opentelemetry::Context>,
     audit: TurnAudit,
-    toolset_principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 /// What a turn's toolsets and memory are loaded for; an OAuth toolset can wait on its token.
@@ -741,13 +742,12 @@ struct TurnTools {
     memory_owner: Option<String>,
     delegated: bool,
     persisted: bool,
-    principal: infra::secret_store::toolset::AgentPrincipal,
 }
 
 #[cfg(feature = "enterprise")]
 impl TurnTools {
     async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id, &self.principal).await;
+        let mut tools = load_agent_tools(org_id).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
@@ -867,6 +867,7 @@ impl TurnMeter {
         }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
+            "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
             "complete" => {
                 let usage = frame
                     .entry("usage")
@@ -874,6 +875,7 @@ impl TurnMeter {
                 if let Some(usage) = usage.as_object_mut() {
                     usage.insert("credits".into(), self.charge.credits.into());
                 }
+                openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
             _ => return line,
         }
@@ -1155,36 +1157,6 @@ fn agent_context(
         }
     }
     context
-}
-
-/// A delegated session never gets an export capability, even when its human holds manage.
-#[cfg(feature = "enterprise")]
-async fn toolset_principal(
-    org_id: &str,
-    user_id: &str,
-    caller: Option<&DelegatedCaller>,
-) -> infra::secret_store::toolset::AgentPrincipal {
-    use infra::secret_store::toolset::AgentPrincipal;
-    if let Some(caller) = caller {
-        return AgentPrincipal::Delegated {
-            user_id: user_id.to_string(),
-            link_id: caller.link_id.clone(),
-        };
-    }
-    // No org role leaves an empty role, which every strict check denies.
-    let role = match openobserve_core::alerts::destinations::SavePrincipal::for_user(
-        org_id, user_id,
-    )
-    .await
-    {
-        Ok(p) if p.role == config::meta::user::UserRole::Root => "root".to_string(),
-        Ok(p) => p.role.to_string(),
-        Err(_) => String::new(),
-    };
-    AgentPrincipal::User {
-        user_id: user_id.to_string(),
-        role,
-    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -3776,13 +3748,7 @@ async fn chat_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            org_id_str,
-            user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
-        let mut tools = load_agent_tools(org_id_str, &principal).await;
+        let mut tools = load_agent_tools(org_id_str).await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
@@ -4207,12 +4173,6 @@ async fn stream_turn(
                 .collect()
         });
 
-        let principal = toolset_principal(
-            &org_id_str,
-            &user_id,
-            parts.extensions.get::<DelegatedCaller>(),
-        )
-        .await;
         // Memory is writable only on a turn that is stored, as `persists_turn` decides below.
         let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
         let tools = TurnTools {
@@ -4220,7 +4180,6 @@ async fn stream_turn(
             memory_owner: memory_owner(&user_id, agent_type).await,
             delegated,
             persisted,
-            principal: principal.clone(),
         };
         let session = forward_headers
             .get(X_O2_ASSISTANT_SESSION_ID.as_str())
@@ -4263,6 +4222,7 @@ async fn stream_turn(
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
             agent_chosen: prompt_body.agent.is_some(),
+            title: prompt_body.title,
             forward_headers: if forward_headers.is_empty() {
                 None
             } else {
@@ -4271,7 +4231,6 @@ async fn stream_turn(
             client,
             span: otel_chat_span,
             audit,
-            toolset_principal: principal,
         };
         // With persistence on, a background task owns the turn; a closed tab drops only its feed.
         if persists_turn(
@@ -4314,11 +4273,11 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         client_id,
         handoff_from,
         agent_chosen,
+        title,
         forward_headers,
         client,
         span,
         mut audit,
-        toolset_principal,
     } = turn;
     let session_id = forward_headers
         .as_ref()
@@ -4358,6 +4317,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             client_id: client_id.as_deref(),
             handoff_from: handoff_from.as_deref(),
             agent_chosen,
+            title: title.as_deref(),
         },
         agent_type,
         &query_req.query,
@@ -4480,7 +4440,6 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
     );
     let rx = spawn_turn(
         TurnSpec {
-            toolset_principal: Some(toolset_principal),
             identity,
             request: query_req,
             caller,
@@ -5511,11 +5470,15 @@ mod tests {
     async fn complete_says_what_the_turn_cost() {
         let mut meter = test_meter(1);
         let out = meter
-            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
+            .feed(b"data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n\ndata: {\"type\":\"usage\",\"usage\":{\"input_tokens\":3,\"llm_calls\":1}}\n\ndata: {\"type\":\"complete\",\"usage\":{\"total_tokens\":5}}\n\n")
             .await;
         let frames = frames_of(&out);
-        assert_eq!(frames[1]["usage"]["credits"], 1);
-        assert_eq!(frames[1]["usage"]["total_tokens"], 5);
+        assert_eq!(
+            frames[1]["usage"],
+            serde_json::json!({}),
+            "no token counts reach the browser"
+        );
+        assert_eq!(frames[2]["usage"], serde_json::json!({"credits": 1}));
         assert_eq!(
             out[0],
             Bytes::from("data: {\"type\":\"message_delta\",\"text\":\"hi\"}\n"),
@@ -7455,7 +7418,7 @@ mod tests {
         if caps.per_user == 0 {
             return;
         }
-        let user = format!("eph-{}", config::ider::ksuid());
+        let user = format!("eph-{}", config::ider::uuid());
         let mut held = Vec::new();
         for n in 0..caps.per_user {
             let turn_key = format!("t{n}");
@@ -7482,8 +7445,8 @@ mod tests {
             return;
         }
         let (email, owner) = (
-            format!("mix-{}@x", config::ider::ksuid()),
-            config::ider::ksuid(),
+            format!("mix-{}@x", config::ider::uuid()),
+            config::ider::uuid(),
         );
         let mut held = Vec::new();
         for n in 0..caps.per_user {
@@ -7537,7 +7500,7 @@ mod tests {
     #[tokio::test]
     async fn a_signed_out_login_starts_no_ephemeral_turn() {
         use o2_enterprise::enterprise::ai::chat::registry;
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         registry::cancel_for_auth_session(&login);
         let session = uuid::Uuid::now_v7().to_string();
         let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
@@ -7555,7 +7518,7 @@ mod tests {
         use std::time::Duration;
 
         use o2_enterprise::enterprise::ai::chat::{CancelReason, registry};
-        let login = format!("login-{}", config::ider::ksuid());
+        let login = format!("login-{}", config::ider::uuid());
         let session = uuid::Uuid::now_v7().to_string();
         let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
             .await

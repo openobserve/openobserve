@@ -115,10 +115,7 @@ const useIngestion = () => {
     postgres: "https://short.openobserve.ai/database/postgres",
     mongoDB: "https://short.openobserve.ai/database/mongodb",
     redis: "https://short.openobserve.ai/database/redis",
-    couchDB: "https://short.openobserve.ai/database/couchdb",
-    elasticsearch: "https://short.openobserve.ai/database/elasticsearch",
     mySQL: "https://short.openobserve.ai/database/mysql",
-    sapHana: "https://short.openobserve.ai/database/sap-hana",
     snowflake: "https://short.openobserve.ai/database/snowflake",
     zookeeper: "https://short.openobserve.ai/database/zookeeper",
     cassandra: "https://short.openobserve.ai/database/cassandra",
@@ -139,16 +136,6 @@ Access Key: [BASIC_PASSCODE]`;
     openvpn: "https://short.openobserve.ai/security/openvpn",
     office365: "https://short.openobserve.ai/security/office365",
     googleworkspace: "https://short.openobserve.ai/security/google-workspace",
-  };
-
-  const devopsContent = `HTTP Endpoint: ${endpoint.value.url}/api/${store.state.selectedOrganization.identifier}/[STREAM_NAME]/_json
-Access Key: [BASIC_PASSCODE]`;
-
-  const devopsDocURLs = {
-    jenkins: "https://short.openobserve.ai/devops/jenkins",
-    ansible: "https://short.openobserve.ai/devops/ansible",
-    terraform: "https://short.openobserve.ai/devops/terraform",
-    githubactions: "https://short.openobserve.ai/devops/github-actions",
   };
 
   const networkingContent = `HTTP Endpoint: ${endpoint.value.url}/api/${store.state.selectedOrganization.identifier}/[STREAM_NAME]/_json
@@ -195,7 +182,6 @@ Access Key: [BASIC_PASSCODE]`;
 
   const othersDocURLs = {
     airflow: "https://short.openobserve.ai/others/airflow",
-    airbyte: "https://short.openobserve.ai/others/airbyte",
     cribl: "https://short.openobserve.ai/cribl",
     vercel: "https://short.openobserve.ai/vercel",
     heroku: "https://short.openobserve.ai/heroku",
@@ -220,8 +206,6 @@ OPENOBSERVE_AUTH_TOKEN=Basic [BASIC_PASSCODE]`;
     databaseDocURLs,
     securityContent,
     securityDocURLs,
-    devopsContent,
-    devopsDocURLs,
     networkingContent,
     networkingDocURLs,
     serverContent,

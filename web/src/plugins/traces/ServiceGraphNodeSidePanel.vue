@@ -3176,9 +3176,14 @@ export default defineComponent({
       try {
         const org = store.state.selectedOrganization.identifier;
 
-        // Fetch semantic groups and build a reverse lookup map (field → alias)
-        const semanticGroupsResponse = await getSemanticGroups(org);
+        // Both are org-wide and independent, so they are read together.
+        const [semanticGroupsResponse, analyticsResp] = await Promise.all([
+          getSemanticGroups(org),
+          getDimensionAnalytics(org),
+        ]);
         if (!isCurrent()) return;
+
+        // Build a reverse lookup map (field → alias) from the semantic groups
         const fieldToAliasMap = new Map<string, FieldAlias>();
         for (const alias of semanticGroupsResponse.data) {
           for (const field of alias.fields) {
@@ -3199,9 +3204,7 @@ export default defineComponent({
         }
         resolvedWorkloadFields.value = matched;
 
-        // Fetch org-wide dimension analytics to discover all available resource groups
-        const analyticsResp = await getDimensionAnalytics(org);
-        if (!isCurrent()) return;
+        // Org-wide dimension analytics list every available resource group
         const allGroups: FoundGroup[] = analyticsResp.data?.available_groups ?? [];
 
         // Filter to groups whose traces (or spans) alias exists in this stream's schema

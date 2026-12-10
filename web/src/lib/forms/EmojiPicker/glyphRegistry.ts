@@ -152,6 +152,12 @@ import categrafUrl from "@/assets/images/ingestion/categraf.png";
 import nightingaleUrl from "@/assets/images/ingestion/nightingale.svg";
 import vmagentUrl from "@/assets/images/ingestion/vmagent.svg";
 import nvidiaUrl from "@/assets/images/ingestion/nvidia.svg";
+import vmwareUrl from "@/assets/images/ingestion/vmware.svg";
+import circleciUrl from "@/assets/images/ingestion/circleci.svg";
+import buildkiteUrl from "@/assets/images/ingestion/buildkite.svg";
+import azureDevopsUrl from "@/assets/images/ingestion/azure-devops.svg";
+import fluxUrl from "@/assets/images/ingestion/flux.svg";
+import tektonUrl from "@/assets/images/ingestion/tekton.svg";
 
 /** Prefix marking a stored icon value as a registry glyph rather than an emoji. */
 export const GLYPH_TOKEN_PREFIX = "o2:";
@@ -206,6 +212,14 @@ export const GLYPH_REGISTRY = {
   ansible: Ansible,
   jenkins: Jenkins,
   githubactions: GitHubActions,
+  circleci: circleciUrl,
+  buildkite: buildkiteUrl,
+  azuredevops: azureDevopsUrl,
+  argocd: Argo,
+  argorollouts: Argo,
+  argoworkflows: Argo,
+  fluxcd: fluxUrl,
+  tekton: tektonUrl,
   vercel: Vercel,
   heroku: Heroku,
   airflow: Airflow,
@@ -243,6 +257,7 @@ export const GLYPH_REGISTRY = {
   nightingale: nightingaleUrl,
   vmagent: vmagentUrl,
   nvidia: nvidiaUrl,
+  vmware: vmwareUrl,
 
   // Languages & frameworks
   java: Java,

@@ -113,7 +113,10 @@ const knownParams = (known?: SharedChatKnown) =>
 const aiChatShare = {
   create: (org: string, sessionId: string, body: CreateShareRequest) =>
     http()
-      .post<ShareView>(`/api/${enc(org)}/ai/chats/${enc(sessionId)}/shares`, body)
+      // Every caller words a 403 itself (role or org policy), so no generic access notice joins it.
+      .post<ShareView>(`/api/${enc(org)}/ai/chats/${enc(sessionId)}/shares`, body, {
+        skipAccessToast: true,
+      })
       .then((res) => {
         analytics.track("shared_chat_created", {
           mode: body.mode,

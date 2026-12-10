@@ -15,15 +15,22 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { openobserveRum } from "@openobserve/browser-rum";
+import { isBrowserRumStarted } from "@/utils/rum/initBrowserRum";
 import analytics from "@/services/product_analytics";
 
 vi.mock("@openobserve/browser-rum", () => ({
   openobserveRum: { addAction: vi.fn(), getInitConfiguration: vi.fn() },
 }));
+vi.mock("@/utils/rum/initBrowserRum", () => ({ isBrowserRumStarted: vi.fn() }));
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
 
 describe("product_analytics", () => {
   beforeEach(() => {
     vi.mocked(openobserveRum.addAction).mockClear();
+    vi.mocked(isBrowserRumStarted).mockReturnValue(true);
     vi.mocked(openobserveRum.getInitConfiguration).mockReturnValue({ applicationId: "app" } as any);
   });
 
@@ -39,8 +46,14 @@ describe("product_analytics", () => {
     expect(openobserveRum.addAction).toHaveBeenCalledWith("alert_created", undefined);
   });
 
-  it("sends nothing while RUM is not initialised", () => {
+  it("sends nothing when the SDK has declined to initialise", () => {
     vi.mocked(openobserveRum.getInitConfiguration).mockReturnValue(undefined);
+    analytics.track("alert_created");
+    expect(openobserveRum.addAction).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while RUM is not initialised", () => {
+    vi.mocked(isBrowserRumStarted).mockReturnValue(false);
     analytics.track("alert_created");
     expect(openobserveRum.addAction).not.toHaveBeenCalled();
   });

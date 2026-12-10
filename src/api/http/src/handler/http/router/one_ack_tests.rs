@@ -247,7 +247,6 @@ async fn impacted_page(origin: &Response, kind: SubjectType, team_id: &str) -> R
         ResponderRole::Impacted,
         infra::table::oncall_responses::Provenance {
             origin_response_id: Some(&origin.id),
-            ..Default::default()
         },
     )
     .await
@@ -531,7 +530,6 @@ async fn incident_with_owner_and_impacted_pages(name: &str) -> IncidentFixture {
         ResponderRole::Impacted,
         infra::table::oncall_responses::Provenance {
             origin_response_id: Some(&owner.id),
-            ..Default::default()
         },
     )
     .await
@@ -792,10 +790,10 @@ async fn cache_alert(alert_id: &str) {
         .await
         .unwrap()
         .unwrap();
-    common::infra::config::ALERTS
-        .write()
-        .await
-        .insert(db::alerts::alert::cache_alert_key(org(), alert_id), found);
+    common::infra::config::ALERTS.write().await.insert(
+        db::alerts::alert::cache_alert_key(org(), alert_id),
+        (found.0, std::sync::Arc::new(found.1)),
+    );
 }
 
 /// AK-18, D25: a mute in the UI snoozes the problem's open page until the mute ends.

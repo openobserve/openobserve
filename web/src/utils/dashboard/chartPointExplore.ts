@@ -38,6 +38,8 @@ export type PointExploreItem =
 /** The slice a clicked point explores, in microseconds. */
 export interface PointTarget {
   queryIndex: number;
+  /** The executed result the point came from; a time-shifted query before it runs as results of its own. */
+  resultIndex: number;
   stream: string;
   streamType: string;
   startTime: number;
@@ -286,6 +288,7 @@ const TIME_TYPES = ["line", "area", "area-stacked", "bar", "stacked", "scatter"]
 const HORIZONTAL_TYPES = ["h-bar", "h-stacked"];
 const CATEGORY_TYPES = ["pie", "donut", "treemap", "sunburst", "funnel"];
 const PATH_TYPES = ["treemap", "sunburst"];
+const LOGS_DRAWER_NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 
 /** How a click on `type` is scoped, or null where the chart has no point menu. */
 export const pointFamily = (type: unknown, timeAxis: boolean): PointFamily | null => {
@@ -400,6 +403,7 @@ export const pointGroupScope = (
   const x: any[] = fields.x ?? [];
   const breakdown: any[] = fields.breakdown ?? [];
   const pairs: [any, unknown][] = [];
+  let unfiltered = false;
   if (family === "heatmap") {
     pairs.push([fields.y?.[0], click.heatmapRow]);
     if (click.heatmapColumn !== undefined) pairs.push([x[0], click.heatmapColumn]);
@@ -421,10 +425,10 @@ export const pointGroupScope = (
               : undefined;
       // The aggregate of every series past the top N is not a value of the field.
       const isOthers = breakdown.includes(field) && label === OTHERS_BREAKDOWN_VALUE;
-      if (!isOthers) pairs.push([field, label]);
+      if (isOthers) unfiltered = true;
+      else pairs.push([field, label]);
     });
   }
-  let unfiltered = false;
   const filters = pairs.flatMap(([field, label]): FieldFilter[] => {
     if (!field || label === undefined) return [];
     // A bucketed heatmap row is a range's lower bound, not a value of the field.
@@ -454,10 +458,16 @@ export const fieldPredicate = ({ field, value }: FieldFilter): string => {
 export const filtersWhere = (baseWhere: string | undefined, filters: FieldFilter[]): string =>
   [...(baseWhere ? [`(${baseWhere})`] : []), ...filters.map(fieldPredicate)].join(" AND ");
 
+/** Whether the logs drawer can query these names; it puts the stream and fields into its SQL as written. */
+export const logsDrawerAccepts = (stream: string, filters: FieldFilter[]): boolean =>
+  LOGS_DRAWER_NAME.test(stream) && filters.every((filter) => LOGS_DRAWER_NAME.test(filter.field));
+
 /** Which logs view a point click can open. */
 export const logsAvailability = (input: {
   queryType?: string;
   streamType?: string;
+  stream: string;
+  filters: FieldFilter[];
   joinsStreams?: boolean;
   isLocked: (feature: string) => boolean;
 }): LogsAvailability => {
@@ -466,10 +476,11 @@ export const logsAvailability = (input: {
   }
   // A JOIN's WHERE and group-by fields span several streams, so no one stream's logs match the point.
   if (input.joinsStreams) return { kind: "blocked" };
+  if (!logsDrawerAccepts(input.stream, input.filters)) return { kind: "blocked" };
   return input.isLocked("logs") ? { kind: "locked", feature: "logs" } : { kind: "enabled" };
 };
 
-/** Which traces view a point click can open. */
+/** Which traces view a point click can open; a lock shows only where the licence would let it open. */
 export const tracesAvailability = (input: {
   queryType?: string;
   streamType?: string;
@@ -477,14 +488,18 @@ export const tracesAvailability = (input: {
   correlationEnabled: boolean;
   isLocked: (feature: string) => boolean;
 }): TracesAvailability => {
-  if (input.isLocked("traces")) return { kind: "locked", feature: "traces" };
   const streamType = input.streamType || "logs";
-  if (input.queryType !== "promql" && streamType === "traces") return { kind: "tracesStream" };
+  if (input.queryType !== "promql" && streamType === "traces") {
+    return input.isLocked("traces")
+      ? { kind: "locked", feature: "traces" }
+      : { kind: "tracesStream" };
+  }
   if (!["logs", "metrics"].includes(streamType) || !input.correlationEnabled) {
     return { kind: "blocked" };
   }
-  if (input.isLocked("correlation")) return { kind: "locked", feature: "correlation" };
   if (!input.hasGroupValues) return { kind: "blocked" };
+  if (input.isLocked("traces")) return { kind: "locked", feature: "traces" };
+  if (input.isLocked("correlation")) return { kind: "locked", feature: "correlation" };
   return { kind: "correlate" };
 };
 
@@ -541,9 +556,12 @@ export const treeOpensPointMenu = (
   const visible = (schema.queries ?? []).filter((q: any) => !q?.config?.hide);
   // The tiles merge every query's rows, so with several queries a tile names no one query.
   if (visible.length !== 1) return false;
+  // The tile's own filters are known only at click time, where they are checked again.
   const input = {
     queryType: schema.queryType,
     streamType: visible[0]?.fields?.stream_type,
+    stream: visible[0]?.fields?.stream ?? "",
+    filters: [],
     hasGroupValues: true,
     ...context,
   };

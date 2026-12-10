@@ -637,6 +637,13 @@ describe("GeoMapRenderer", () => {
       expect(rootDiv.classes()).toContain("h-full");
       expect(rootDiv.classes()).toContain("w-full");
     });
+
+    it("keeps Leaflet's layers below the panel's Data view overlay", () => {
+      wrapper = createWrapper();
+
+      const rootDiv = wrapper.find('[data-test="dashboard-geomap-renderer"]');
+      expect(rootDiv.classes()).toContain("isolate");
+    });
   });
 
   describe("Props Validation", () => {

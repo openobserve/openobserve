@@ -19,7 +19,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use async_trait::async_trait;
 use axum::{
     Json,
     body::Bytes,
@@ -28,27 +27,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::{
-        destinations::{SecretBindInput, SecretBindPin},
-        oncall::confidence::collides_with_first_party_tools,
-        secret_store::{Decision, SecretErrorCode, SecretStoreAuthz, grammar},
-        user::UserRole,
-    },
+    meta::oncall::confidence::collides_with_first_party_tools,
     utils::{
         ssrf_guard::{self, SsrfGuard},
         time::now_micros,
     },
 };
-use infra::{
-    secret_store::{
-        bind::{BindPin, SecretBindOption},
-        toolset::{self, AUTOMATION_ALLOWED},
-        toolset_save::{self, Actor, Refusal, SaveError, SaveRequest},
-    },
-    table::{
-        ai_memory::ToolsetDelete,
-        org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
-    },
+use infra::table::{
+    ai_memory::ToolsetDelete,
+    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -70,7 +57,6 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    alerts::destinations::SavePrincipal,
     auth::{UserEmail, check_permissions, is_ofga_object_visible},
     autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
@@ -99,7 +85,6 @@ const STALE_EDIT: &str = "This toolset was changed by someone else. Reload it an
 // One sentence for every network outcome, so a test never tells hosts or ports apart.
 const TEST_FAILED: &str = "The toolset's server did not list its tools";
 const TEST_INVALID: &str = "The toolset's configuration is not valid";
-const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}} are checked when an AI chat first uses the toolset";
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
@@ -529,6 +514,196 @@ struct UpdatedData {
     replaced: Vec<String>,
 }
 
+// ---------------------------------------------------------------------------
+// Create
+// ---------------------------------------------------------------------------
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ai/toolsets",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "CreateAiToolset",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+    ),
+    summary = "Create an Autobot toolset",
+    description = "Creates a new Autobot toolset (MCP server, skill, or generic config). \
+                   The name must match `^[a-z0-9]+(-[a-z0-9]+)*$` and be at most 64 characters; \
+                   a new MCP toolset's may not be the first word of one of the AI assistant's own \
+                   tools. The `data` field is encrypted at rest using per-org envelope encryption. \
+                   An MCP toolset's `data` may limit what the agent calls: `allowed_tools`, \
+                   `blocked_tools` and `write_tools` (tool name globs, `*` = any characters); \
+                   an omitted key keeps the agent's default, so an omitted `allowed_tools` means \
+                   `[\"*\"]`; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
+                   (the default) or `{\"type\": \"oauth_client_credentials\", \"token_url\", \
+                   \"client_id\", \"client_secret\", \"scope\"?, \"extra_params\"?, \
+                   \"client_auth\": \"basic\" | \"body\"}`: O2 then sends the access token as \
+                   `Authorization`, which `headers` may not hold. \
+                   Only available in enterprise deployments.",
+    request_body(
+        content = inline(ToolsetCreateRequest),
+        description = "Toolset configuration",
+        content_type = "application/json",
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Toolset created", content_type = "application/json", body = ToolsetResponse),
+        (status = 400, description = "Invalid request", content_type = "application/json"),
+        (status = 409, description = "A toolset with this name, or one that normalizes to it, already exists", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn create(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<ToolsetCreateRequest>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    create_toolset(org_id, &user_email.user_id, body).await
+}
+
+/// [`create`] past its caller check.
+pub(crate) async fn create_toolset(
+    org_id: String,
+    user_id: &str,
+    mut body: ToolsetCreateRequest,
+) -> Response {
+    let kind = match body.kind.parse::<ToolsetKind>() {
+        Ok(kind) => kind,
+        Err(e) => return MetaHttpResponse::bad_request(e),
+    };
+    if let Err(e) = validate_name(&body.name) {
+        return MetaHttpResponse::bad_request(e);
+    }
+    // On create only: a toolset that already has such a name keeps working.
+    if kind == ToolsetKind::Mcp && collides_with_first_party_tools(&body.name) {
+        return MetaHttpResponse::bad_request(format!(
+            "toolset name '{}' can't be used: its tools could be named like the AI assistant's own \
+             tools or permissions; choose another name",
+            body.name
+        ));
+    }
+    if let Err(e) = validate_data(kind, &body.data) {
+        return MetaHttpResponse::bad_request(e);
+    }
+    if let Err(refusal) = admit_url(kind, body.data.as_ref()).await {
+        return refusal;
+    }
+    if kind == ToolsetKind::Mcp
+        && let Some(data) = body.data.as_mut()
+    {
+        drop_write_header_names(data);
+    }
+
+    let data_str = body
+        .data
+        .map(|data| without_dropped_keys(kind, data).to_string());
+
+    let now = now_micros();
+    let entry = OrgToolset {
+        id: Ksuid::new(None, None).to_string(),
+        org: org_id.clone(),
+        name: body.name.clone(),
+        kind: kind.to_string(),
+        description: body.description.clone(),
+        data: data_str,
+        created_by: user_id.to_string(),
+        created_at: now,
+        updated_at: now,
+        region_only: body.region_only,
+        origin_region: None,
+        enabled: true,
+        status_state: None,
+        status_since: None,
+        last_error: None,
+        last_used_at: None,
+    };
+
+    let id = entry.id.clone();
+    let clash = |names: &[String]| normalized_clash(names, &body.name).map(str::to_string);
+    match infra::table::org_ai_toolsets::add_checked(entry, clash).await {
+        Ok(None) => {}
+        Ok(Some(existing)) => {
+            return MetaHttpResponse::conflict(format!(
+                "toolset '{existing}' already has the name '{}' once normalized; a second one \
+                 would disable both",
+                body.name
+            ));
+        }
+        Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
+            return MetaHttpResponse::conflict(name_taken(&body.name));
+        }
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    }
+
+    let primary = infra::db::get_orm_client_rw().await;
+    let saved = match infra::table::org_ai_toolsets::get_with(primary, &org_id, &id).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return MetaHttpResponse::internal_error("toolset not found after insert"),
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    db::ai_toolsets::published_put(&saved).await;
+
+    let mut toolsets = [ToolsetResponse::from_toolset(saved)];
+    flag_renames(&org_id, &mut toolsets).await;
+    let [toolset] = toolsets;
+    (StatusCode::OK, Json(toolset)).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Get
+// ---------------------------------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/{id}",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "GetAiToolset",
+    summary = "Get an Autobot toolset",
+    description = "Retrieves a single Autobot toolset by its id. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("id" = String, Path, description = "Toolset id (KSUID)"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Toolset details", content_type = "application/json", body = ToolsetResponse),
+        (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 403, description = "Feature not supported", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn get(
+    Path(path): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    let (org_id, id) = path;
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    match infra::table::org_ai_toolsets::get(&org_id, &id).await {
+        Ok(Some(t)) => {
+            let mut toolsets = [ToolsetResponse::from_toolset(t)];
+            flag_renames(&org_id, &mut toolsets).await;
+            let writer = toolsets[0].kind == ToolsetKind::Mcp
+                && may_on_every_toolset(&org_id, &user_email.user_id, "PUT").await;
+            hide_mcp_urls(&org_id, &user_email.user_id, &mut toolsets, writer).await;
+            let [toolset] = toolsets;
+            Json(toolset).into_response()
+        }
+        Ok(None) => MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// List
+// ---------------------------------------------------------------------------
+
 /// Query parameters accepted by the list endpoint.
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
@@ -538,8 +713,80 @@ pub struct ListQuery {
     pub kind: Option<String>,
     /// Maximum number of results to return; a negative value is rejected with 400.
     pub limit: Option<u64>,
-    /// `list` (default) or `update`: list only the toolsets the caller holds that permission on.
+    /// `list` (default), `update` or `delete`: list only the toolsets the caller holds that
+    /// permission on.
     pub permission: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsets",
+    summary = "List Autobot toolsets",
+    description = "Lists the org's Autobot toolsets the caller may list (or update, or delete), with optional \
+                   filtering. Org admins get every toolset; a caller with no grant gets an empty list. \
+                   Without role-based access only org admins and root may call this (403 otherwise). \
+                   `can_create` says whether the caller may create toolsets. \
+                   Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("name"   = Option<String>, Query, description = "Substring filter on name (case-insensitive)"),
+        ("kind"   = Option<String>, Query, description = "Exact filter on kind: mcp | skill | generic"),
+        ("limit"  = Option<u64>,   Query, description = "Maximum number of results, counted after the permission filter"),
+        ("permission" = Option<String>, Query, description = "list (default): toolsets the caller may list; update: toolsets the caller may update; delete: toolsets the caller may delete"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "List of toolsets", content_type = "application/json", body = ToolsetListResponse),
+        (status = 400, description = "Invalid query parameters, such as a negative limit or an unknown permission"),
+        (status = 403, description = "Feature not supported, or the permissions could not be read", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn list(
+    Path(org_id): Path<String>,
+    Query(params): Query<ListQuery>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    let Some(permission) = list_permission(params.permission.as_deref()) else {
+        return MetaHttpResponse::bad_request("permission must be list, update or delete");
+    };
+    let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
+        Ok(permitted) => permitted,
+        Err(e) => return MetaHttpResponse::forbidden(e),
+    };
+    let writer = may_on_every_toolset(&org_id, &user_email.user_id, "PUT").await;
+    // Without RBAC the gate above already admitted only admins.
+    let can_create = !rbac_on() || may_on_every_toolset(&org_id, &user_email.user_id, "POST").await;
+    if list_refused(permission, permitted.as_deref(), can_create) {
+        return error::permission_denied("No permission to list toolsets");
+    }
+    let filter = infra::table::org_ai_toolsets::ListFilter {
+        name: params.name,
+        kind: params.kind,
+    };
+    let db_limit = params.limit.filter(|_| permitted.is_none());
+    match infra::table::org_ai_toolsets::list(&org_id, filter, db_limit).await {
+        Ok(toolsets) => {
+            let toolsets = permitted_page(&org_id, toolsets, permitted.as_deref(), params.limit);
+            let mut res = ToolsetListResponse {
+                toolsets: toolsets
+                    .into_iter()
+                    .map(ToolsetResponse::from_toolset)
+                    .collect(),
+                can_create,
+            };
+            flag_renames(&org_id, &mut res.toolsets).await;
+            hide_mcp_urls(&org_id, &user_email.user_id, &mut res.toolsets, writer).await;
+            Json(res).into_response()
+        }
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
 }
 
 /// Query parameters of `list_toolsets`.
@@ -559,360 +806,14 @@ impl AgentListQuery {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct ResyncResponse {
-    /// Messages sent: one per replicated toolset, plus one per delete of the last 30 days.
-    pub published: usize,
-}
-
-/// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
-#[derive(Debug)]
-struct UpdateRefusal {
-    message: String,
-    fields: Vec<&'static str>,
-    store_refusal: Option<Refusal>,
-}
-
-impl From<String> for UpdateRefusal {
-    fn from(message: String) -> Self {
-        let fields = if message.contains("gains or loses an entry") {
-            vec!["headers"]
-        } else if message.starts_with("re-enter secrets when the URL changes") {
-            vec!["url"]
-        } else {
-            Vec::new()
-        };
-        Self {
-            message,
-            fields,
-            store_refusal: None,
-        }
-    }
-}
-
-impl From<DestinationChanged> for UpdateRefusal {
-    fn from(changed: DestinationChanged) -> Self {
-        Self {
-            message: changed.to_string(),
-            fields: changed.fields,
-            store_refusal: None,
-        }
-    }
-}
-
-impl From<Refusal> for UpdateRefusal {
-    fn from(refusal: Refusal) -> Self {
-        Self {
-            message: String::new(),
-            fields: Vec::new(),
-            store_refusal: Some(refusal),
-        }
-    }
-}
-
-/// Create body: the toolset fields plus the store fields the toolset form sends.
-#[derive(Deserialize)]
-pub struct CreateBody {
-    #[serde(flatten)]
-    base: ToolsetCreateRequest,
-    #[serde(default)]
-    automation_allowed: Option<bool>,
-    #[serde(default)]
-    secret_binds: Vec<SecretBindInput>,
-}
-
-#[derive(Deserialize)]
-pub struct UpdateBody {
-    #[serde(flatten)]
-    base: ToolsetUpdateBody,
-    #[serde(default)]
-    automation_allowed: Option<bool>,
-    #[serde(default)]
-    secret_binds: Vec<SecretBindInput>,
-}
-
-/// Strict checks through the core authorizer, which maps a root user itself.
-struct CoreAuthz {
-    role: UserRole,
-}
-
-#[async_trait]
-impl SecretStoreAuthz for CoreAuthz {
-    async fn check_strict(
-        &self,
-        org_id: &str,
-        user_id: &str,
-        _role: &str,
-        object: &str,
-        verb: &str,
-    ) -> Result<Decision, SecretErrorCode> {
-        openobserve_core::authz::check_strict(org_id, user_id, self.role.clone(), object, verb)
-            .await
-    }
-
-    async fn list_objects(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> Result<Vec<String>, SecretErrorCode> {
-        Ok(Vec::new())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Create
-// ---------------------------------------------------------------------------
-
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/toolsets",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CreateAiToolset",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Create an AI toolset",
-    description = "Creates a new AI toolset (MCP server, skill, or generic config). \
-                   The name must match `^[a-z0-9]+(-[a-z0-9]+)*$` and be at most 64 characters; \
-                   a new MCP toolset's may not be the first word of one of the AI assistant's own \
-                   tools. The `data` field is encrypted at rest using per-org envelope encryption. \
-                   An MCP toolset's `data` may limit what the agent calls: `allowed_tools`, \
-                   `blocked_tools` and `write_tools` (tool name globs, `*` = any characters); \
-                   an omitted key keeps the agent's default, so an omitted `allowed_tools` means \
-                   `[\"*\"]`; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
-                   (the default) or `{\"type\": \"oauth_client_credentials\", \"token_url\", \
-                   \"client_id\", \"client_secret\", \"scope\"?, \"extra_params\"?, \
-                   \"client_auth\": \"basic\" | \"body\"}`: O2 then sends the access token as \
-                   `Authorization`, which `headers` may not hold. \
-                   `automation_allowed` opts into automated use; `secret_binds` supplies secret \
-                   consumer grants and host pins saved with the toolset. \
-                   Only available in enterprise deployments.",
-    request_body(
-        content = inline(ToolsetCreateRequest),
-        description = "Toolset configuration",
-        content_type = "application/json",
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Toolset created", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request", content_type = "application/json"),
-        (status = 409, description = "A toolset with this name, or one that normalizes to it, already exists", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
-pub async fn create(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-    Json(body): Json<CreateBody>,
-) -> Response {
-    let CreateBody {
-        base,
-        automation_allowed,
-        secret_binds,
-    } = body;
-    let kind = match base.kind.parse::<ToolsetKind>() {
-        Ok(kind) => kind,
-        Err(e) => return MetaHttpResponse::bad_request(e),
-    };
-    if let Err(e) = validate_name(&base.name) {
-        return MetaHttpResponse::bad_request(e);
-    }
-    // On create only: a toolset that already has such a name keeps working.
-    if kind == ToolsetKind::Mcp && collides_with_first_party_tools(&base.name) {
-        return MetaHttpResponse::bad_request(format!(
-            "toolset name '{}' can't be used: its tools could be named like the AI assistant's own \
-             tools or permissions; choose another name",
-            base.name
-        ));
-    }
-    let mut data = base.data;
-    if let Err(refusal) = prepare_data(kind, &mut data, None, automation_allowed) {
-        return refusal_response(&refusal);
-    }
-    if let Err(e) = validate_data(kind, &data) {
-        return MetaHttpResponse::bad_request(e);
-    }
-    if let Err(refusal) = admit_url(kind, data.as_ref()).await {
-        return refusal;
-    }
-    if kind == ToolsetKind::Mcp
-        && let Some(data) = data.as_mut()
-    {
-        drop_write_header_names(data);
-    }
-
-    let data_str = data.map(|data| without_dropped_keys(kind, data).to_string());
-
-    let now = now_micros();
-    let entry = OrgToolset {
-        id: Ksuid::new(None, None).to_string(),
-        org: org_id.clone(),
-        name: base.name.clone(),
-        kind: kind.to_string(),
-        description: base.description.clone(),
-        data: data_str,
-        created_by: user_email.user_id.clone(),
-        created_at: now,
-        updated_at: now,
-        region_only: base.region_only,
-        origin_region: None,
-        enabled: true,
-        status_state: None,
-        status_since: None,
-        last_error: None,
-        last_used_at: None,
-    };
-
-    let id = entry.id.clone();
-    let name = base.name.clone();
-    let clash =
-        Box::new(move |names: &[String]| normalized_clash(names, &name).map(str::to_string));
-    if let Err(error) = persist(&user_email.user_id, &entry, None, secret_binds, Some(clash)).await
-    {
-        return save_error(&entry, error);
-    }
-
-    let primary = infra::db::get_orm_client_rw().await;
-    let saved = match infra::table::org_ai_toolsets::get_with(primary, &org_id, &id).await {
-        Ok(Some(t)) => t,
-        Ok(None) => return MetaHttpResponse::internal_error("toolset not found after insert"),
-        Err(e) => return MetaHttpResponse::internal_error(e),
-    };
-    db::ai_toolsets::published_put(&saved).await;
-
-    (StatusCode::OK, Json(response_body(saved).await)).into_response()
-}
-
-// ---------------------------------------------------------------------------
-// Get
-// ---------------------------------------------------------------------------
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/toolsets/{id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetAiToolset",
-    summary = "Get an AI toolset",
-    description = "Retrieves a single AI toolset by its id. Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "Toolset details", content_type = "application/json", body = ToolsetResponse),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-        (status = 403, description = "Feature not supported", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
-pub async fn get(
-    Path(path): Path<(String, String)>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    let (org_id, id) = path;
-    match infra::table::org_ai_toolsets::get(&org_id, &id).await {
-        Ok(Some(t)) => {
-            let automation = automation_flag(&t);
-            let mut toolsets = [shown(t)];
-            flag_renames(&org_id, &mut toolsets).await;
-            let writer = toolsets[0].kind == ToolsetKind::Mcp
-                && may_update_every_toolset(&org_id, &user_email.user_id).await;
-            hide_mcp_urls(&org_id, &user_email.user_id, &mut toolsets, writer).await;
-            let [toolset] = toolsets;
-            Json(with_automation(toolset, automation)).into_response()
-        }
-        Ok(None) => MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
-        Err(e) => MetaHttpResponse::internal_error(e),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// List
-// ---------------------------------------------------------------------------
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/toolsets",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListAiToolsets",
-    summary = "List AI toolsets",
-    description = "Lists the org's AI toolsets the caller may list (or update), with optional filtering. \
-                   Org admins, and deployments without role-based access, get every toolset; a caller \
-                   with no grant gets an empty list. `can_create` says whether the caller may create \
-                   toolsets. Only available in enterprise deployments.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("name"   = Option<String>, Query, description = "Substring filter on name (case-insensitive)"),
-        ("kind"   = Option<String>, Query, description = "Exact filter on kind: mcp | skill | generic"),
-        ("limit"  = Option<u64>,   Query, description = "Maximum number of results, counted after the permission filter"),
-        ("permission" = Option<String>, Query, description = "list (default): toolsets the caller may list; update: toolsets the caller may update"),
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (status = 200, description = "List of toolsets", content_type = "application/json", body = ToolsetListResponse),
-        (status = 400, description = "Invalid query parameters, such as a negative limit or an unknown permission"),
-        (status = 403, description = "Feature not supported, or the permissions could not be read", content_type = "application/json"),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
-pub async fn list(
-    Path(org_id): Path<String>,
-    Query(params): Query<ListQuery>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    let permission = match params.permission.as_deref() {
-        None | Some("list") => "LIST",
-        Some("update") => "PUT",
-        Some(_) => return MetaHttpResponse::bad_request("permission must be list or update"),
-    };
-    let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
-        Ok(permitted) => permitted,
-        Err(e) => return MetaHttpResponse::forbidden(e),
-    };
-    let writer = may_update_every_toolset(&org_id, &user_email.user_id).await;
-    let filter = infra::table::org_ai_toolsets::ListFilter {
-        name: params.name,
-        kind: params.kind,
-    };
-    let db_limit = params.limit.filter(|_| permitted.is_none());
-    match infra::table::org_ai_toolsets::list(&org_id, filter, db_limit).await {
-        Ok(toolsets) => {
-            let toolsets = permitted_page(&org_id, toolsets, permitted.as_deref(), params.limit);
-            let flags: Vec<bool> = toolsets.iter().map(automation_flag).collect();
-            let mut res = ToolsetListResponse {
-                toolsets: toolsets.into_iter().map(shown).collect(),
-                can_create: !rbac_on() || writer,
-            };
-            flag_renames(&org_id, &mut res.toolsets).await;
-            hide_mcp_urls(&org_id, &user_email.user_id, &mut res.toolsets, writer).await;
-            let items: Vec<_> = res
-                .toolsets
-                .into_iter()
-                .zip(flags)
-                .map(|(toolset, flag)| with_automation(toolset, flag))
-                .collect();
-            Json(serde_json::json!({ "toolsets": items, "can_create": res.can_create }))
-                .into_response()
-        }
-        Err(e) => MetaHttpResponse::internal_error(e),
-    }
-}
-
 #[utoipa::path(
     get,
     path = "/{org_id}/ai/toolsets/_list",
     context_path = "/api",
     tag = "AI",
     operation_id = "list_toolsets",
-    summary = "List AI toolsets for the agent",
-    description = "Lists each AI toolset's tool limits, credential type and health status, without \
+    summary = "List Autobot toolsets for the agent",
+    description = "Lists each Autobot toolset's tool limits, credential type and health status, without \
                    URLs, credentials, skill content or error texts; a turned-off toolset is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
@@ -931,7 +832,7 @@ pub async fn list(
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List the org's AI toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
+            "description": "List the org's Autobot toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
             "category": "ai",
             "pinned": true
         }))
@@ -961,8 +862,8 @@ pub async fn list_for_agent(
     context_path = "/api",
     tag = "AI",
     operation_id = "UpdateAiToolset",
-    summary = "Update an AI toolset",
-    description = "Updates the description and/or data of an existing AI toolset. \
+    summary = "Update an Autobot toolset",
+    description = "Updates the description and/or data of an existing Autobot toolset. \
                    `data` is merged over the stored config, keeping top-level keys it omits, \
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
@@ -974,8 +875,6 @@ pub async fn list_for_agent(
                    send `null` to clear one. A `\"schema\": 2` replacement drops every limit it omits, so it must \
                    resend any it wants to keep. A dropped `allowed_tools` means `[\"*\"]`, and \
                    `blocked_tools` still wins over it. \
-                   `automation_allowed` changes automated use; `secret_binds` supplies secret \
-                   consumer grants and host pins saved with the toolset. \
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -998,36 +897,24 @@ pub async fn list_for_agent(
 pub async fn update(
     Path(path): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
-    Json(body): Json<UpdateBody>,
+    Json(body): Json<ToolsetUpdateBody>,
 ) -> Response {
     let (org_id, id) = path;
-    let UpdateBody {
-        base: ToolsetUpdateBody {
-            update: base,
-            base_updated_at,
-        },
-        automation_allowed,
-        secret_binds,
-    } = body;
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
 
-    let updated = match write_update(
-        &org_id,
-        &id,
-        &user_email.user_id,
-        base,
-        base_updated_at,
-        automation_allowed,
-        secret_binds,
-    )
-    .await
-    {
+    let updated = match write_update(&org_id, &id, body.update, body.base_updated_at).await {
         Ok(t) => t,
         Err(resp) => return resp,
     };
     tokens().forget(&org_id, &id);
     db::ai_toolsets::published_put(&updated).await;
 
-    Json(response_body(updated).await).into_response()
+    let mut toolsets = [ToolsetResponse::from_toolset(updated)];
+    flag_renames(&org_id, &mut toolsets).await;
+    let [toolset] = toolsets;
+    Json(toolset).into_response()
 }
 
 #[utoipa::path(
@@ -1036,7 +923,7 @@ pub async fn update(
     context_path = "/api",
     tag = "AI",
     operation_id = "PatchAiToolset",
-    summary = "Turn an AI toolset on or off",
+    summary = "Turn an Autobot toolset on or off",
     description = "Body `{enabled}` only. A disabled toolset is not given to Autobot or \
                    incident analysis from their next turn on; its status reads `disabled`. \
                    Only available in enterprise deployments.",
@@ -1053,11 +940,19 @@ pub async fn update(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> Response {
+pub async fn patch(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    body: Bytes,
+) -> Response {
+    // A malformed body is refused first: that reads no stored toolset.
     let body: ToolsetPatch = match error::json_body(&body) {
         Ok(body) => body,
         Err(response) => return response,
     };
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
     match infra::table::org_ai_toolsets::set_enabled(&org_id, &id, body.enabled, now_micros()).await
     {
         Ok(true) => {}
@@ -1069,11 +964,10 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     match infra::table::org_ai_toolsets::get_with(primary, &org_id, &id).await {
         // The switch stays in this region: replication carries no `enabled`.
         Ok(Some(t)) => {
-            let automation = automation_flag(&t);
-            let mut toolsets = [shown(t)];
+            let mut toolsets = [ToolsetResponse::from_toolset(t)];
             flag_renames(&org_id, &mut toolsets).await;
             let [toolset] = toolsets;
-            Json(with_automation(toolset, automation)).into_response()
+            Json(toolset).into_response()
         }
         Ok(None) => MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -1086,8 +980,9 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     context_path = "/api",
     tag = "AI",
     operation_id = "TestAiToolset",
-    summary = "Check that an AI toolset works",
-    description = "Org admins and root only. An MCP toolset is asked to list its tools with \
+    summary = "Check that an Autobot toolset works",
+    description = "Needs Update on the toolset; without role-based access, org admins and root \
+                   only. An MCP toolset is asked to list its tools with \
                    its stored credentials; a skill toolset has its configuration \
                    checked, since only Autobot runs it. Creates no chat, spends no \
                    credit and never returns a secret or the server's own text: \
@@ -1104,7 +999,7 @@ pub async fn patch(Path((org_id, id)): Path<(String, String)>, body: Bytes) -> R
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Test result", body = ToolsetTestResult, content_type = "application/json"),
-        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 403, description = "No Update on the toolset, or not an org admin without role-based access", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 429, description = "Tested moments ago (`rate_limited`)", content_type = "application/json"),
     ),
@@ -1114,8 +1009,8 @@ pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can test a toolset");
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
     }
     let admitted = capabilities::admit_test(
         &mut LAST_TEST.lock().unwrap(),
@@ -1137,7 +1032,7 @@ pub async fn test(
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
     let started = Instant::now();
-    let error = check_toolset_at(&toolset, toolset::refs_live().await).await;
+    let error = check_toolset(&toolset).await;
     // A failure's timing would still tell a closed port from a slow one.
     let duration_ms = match error {
         None => u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -1170,7 +1065,7 @@ pub async fn test(
     context_path = "/api",
     tag = "AI",
     operation_id = "ListPrebuiltAiToolsets",
-    summary = "List AI toolset presets",
+    summary = "List Autobot toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
                    URL template, header names, tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
@@ -1184,8 +1079,14 @@ pub async fn test(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
-    Json(config::prebuilt_ai_toolsets::prebuilt_ai_toolsets()).into_response()
+pub async fn prebuilt(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    presets()
 }
 
 // ---------------------------------------------------------------------------
@@ -1207,6 +1108,8 @@ pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
                    client credentials a token is requested first; `token_request_failed` carries the \
                    token endpoint's `error` and `error_description`. A tool with \
                    `name_too_long` has a full name `<toolset>_<tool>` no model is offered. \
+                   A saved toolset's `id` needs Update on it, an unsaved config needs Create; \
+                   without role-based access, org admins and root only. \
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -1220,6 +1123,7 @@ pub async fn prebuilt(Path(_org_id): Path<String>) -> Response {
     responses(
         (status = 200, description = "The server's tools", content_type = "application/json", body = DiscoverResponse),
         (status = 400, description = "`{code, message}`: `url_refused`, `discovery_failed` or `token_request_failed`", content_type = "application/json"),
+        (status = 403, description = "No Update on the named toolset, no Create for an unsaved one, or not an org admin without role-based access", content_type = "application/json"),
         (status = 404, description = "No MCP toolset with this id", content_type = "application/json"),
         (status = 503, description = "`{code, message}`: `ai_service_unavailable` or `internal_secret_required`", content_type = "application/json"),
     ),
@@ -1230,6 +1134,10 @@ pub async fn discover(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<DiscoverRequest>,
 ) -> Response {
+    if let Some(refused) = discover_refused(&org_id, &user_email.user_id, body.id.as_deref()).await
+    {
+        return refused;
+    }
     let target = discover_target(&body);
     let result = run_discovery(&org_id, body).await;
     let (status, outcome, count) = match &result {
@@ -1261,8 +1169,8 @@ pub async fn discover(
     context_path = "/api",
     tag = "AI",
     operation_id = "DeleteAiToolset",
-    summary = "Delete an AI toolset",
-    description = "Permanently deletes an AI toolset and an MCP one's AI memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
+    summary = "Delete an Autobot toolset",
+    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -1275,9 +1183,18 @@ pub async fn discover(
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn delete(Path(path): Path<(String, String)>) -> Response {
-    let (org_id, id) = path;
+pub async fn delete(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
+    delete_toolset(org_id, id).await
+}
 
+/// [`delete`] past its caller check.
+pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
     // Read first: the replication tombstone needs the row's name and "this region only" switch.
     let row = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(row)) => row,
@@ -1317,13 +1234,19 @@ pub async fn delete(Path(path): Path<(String, String)>) -> Response {
         .into_response()
 }
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ResyncResponse {
+    /// Messages sent: one per replicated toolset, plus one per delete of the last 30 days.
+    pub published: usize,
+}
+
 #[utoipa::path(
     post,
     path = "/{org_id}/ai/toolsets/_resync",
     context_path = "/api",
     tag = "AI",
     operation_id = "ResyncAiToolsets",
-    summary = "Re-send the org's AI toolsets to the other regions",
+    summary = "Re-send the org's Autobot toolsets to the other regions",
     description = "Republishes every toolset not marked \"this region only\", without secret \
                    values, plus the deletes of the last 30 days, so a region that missed changes \
                    catches up. Adds and updates only; never deletes a row another region lacks. \
@@ -1337,7 +1260,13 @@ pub async fn delete(Path(path): Path<(String, String)>) -> Response {
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
-pub async fn resync(Path(org_id): Path<String>) -> Response {
+pub async fn resync(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::may_manage_autobot(&org_id, &user_email.user_id).await {
+        return manage_refused();
+    }
     match db::ai_toolsets::resync(&org_id, now_micros()).await {
         Ok(published) => Json(ResyncResponse { published }).into_response(),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -1385,11 +1314,8 @@ fn name_taken(name: &str) -> String {
 async fn write_update(
     org_id: &str,
     id: &str,
-    user_id: &str,
     body: ToolsetUpdateRequest,
     base_updated_at: Option<i64>,
-    automation_allowed: Option<bool>,
-    secret_binds: Vec<SecretBindInput>,
 ) -> Result<OrgToolset, Response> {
     const ATTEMPTS: usize = 3;
     let primary = infra::db::get_orm_client_rw().await;
@@ -1406,13 +1332,8 @@ async fn write_update(
         if is_stale_edit(base_updated_at, existing.updated_at) {
             return Err(MetaHttpResponse::conflict(STALE_EDIT));
         }
-        let update = updated_data(
-            &existing.kind,
-            existing.data.as_deref(),
-            body.data.clone(),
-            automation_allowed,
-        )
-        .map_err(|e| update_refused(org_id, id, e))?;
+        let update = updated_data(&existing.kind, existing.data.as_deref(), body.data.clone())
+            .map_err(|e| update_refused(org_id, id, e))?;
         if let Ok(kind) = existing.kind.parse::<ToolsetKind>() {
             let parsed = update
                 .data
@@ -1430,25 +1351,19 @@ async fn write_update(
         let data = update.data;
         let read_updated_at = existing.updated_at;
         let updated = OrgToolset {
-            description: body.description.clone().or(existing.description.clone()),
+            description: body.description.clone().or(existing.description),
             data,
             updated_at: now_micros().max(read_updated_at + 1),
             region_only: body.region_only.unwrap_or(existing.region_only),
             origin_region: None,
-            ..existing.clone()
+            ..existing
         };
-        match persist(
-            user_id,
-            &updated,
-            Some(existing),
-            secret_binds.clone(),
-            None,
-        )
-        .await
+        match infra::table::org_ai_toolsets::update_if_unchanged(updated.clone(), read_updated_at)
+            .await
         {
-            Ok(()) => return Ok(updated),
-            Err(SaveError::Stale) => continue,
-            Err(error) => return Err(save_error(&updated, error)),
+            Ok(true) => return Ok(updated),
+            Ok(false) => continue,
+            Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         }
     }
     Err(MetaHttpResponse::conflict(format!(
@@ -1485,18 +1400,11 @@ fn updated_data(
     kind: &str,
     stored: Option<&str>,
     incoming: Option<serde_json::Value>,
-    automation_allowed: Option<bool>,
 ) -> Result<UpdatedData, UpdateRefusal> {
     let kind = kind.parse::<ToolsetKind>()?;
     let raw = stored;
     let stored = raw.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
-    let incoming = incoming.or_else(|| {
-        automation_allowed?;
-        stored
-            .clone()
-            .or_else(|| raw.is_none().then(|| serde_json::json!({})))
-    });
-    let Some(mut incoming) = incoming else {
+    let Some(incoming) = incoming else {
         let data = stored
             .map(|data| without_dropped_keys(kind, data).to_string())
             .or_else(|| raw.map(str::to_string));
@@ -1506,20 +1414,6 @@ fn updated_data(
             replaced: Vec::new(),
         });
     };
-    if kind == ToolsetKind::Mcp
-        && let Some(headers) = incoming
-            .get_mut("headers")
-            .and_then(serde_json::Value::as_object_mut)
-    {
-        // Keeps must obey the same destination checks as the redacted values echoed by GET.
-        for value in headers.values_mut() {
-            if value.is_object()
-                && value.get("keep").and_then(serde_json::Value::as_bool) == Some(true)
-            {
-                *value = "***".into();
-            }
-        }
-    }
     let sends_write_headers = incoming.get("write_headers").is_some();
     let mut merge = merge_update_data(kind, stored.as_ref(), incoming)?;
     if kind == ToolsetKind::Mcp {
@@ -1530,8 +1424,7 @@ fn updated_data(
         // Stored write headers stay for `***` or when left out, never for a changed destination.
         keep_stored_write_headers(raw, &mut merge.data)?;
     }
-    let mut merged = Some(merge.data);
-    prepare_data(kind, &mut merged, stored.as_ref(), automation_allowed)?;
+    let merged = Some(merge.data);
     validate_update(kind, stored.as_ref(), &merged)?;
     Ok(UpdatedData {
         data: merged.map(|v| v.to_string()),
@@ -1540,16 +1433,38 @@ fn updated_data(
     })
 }
 
+/// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
+#[derive(Debug)]
+struct UpdateRefusal {
+    message: String,
+    fields: Vec<&'static str>,
+}
+
+impl From<String> for UpdateRefusal {
+    fn from(message: String) -> Self {
+        let fields = if message.contains("gains or loses an entry") {
+            vec!["headers"]
+        } else if message.starts_with("re-enter secrets when the URL changes") {
+            vec!["url"]
+        } else {
+            Vec::new()
+        };
+        Self { message, fields }
+    }
+}
+
+impl From<DestinationChanged> for UpdateRefusal {
+    fn from(changed: DestinationChanged) -> Self {
+        Self {
+            message: changed.to_string(),
+            fields: changed.fields,
+        }
+    }
+}
+
 /// A refused merge; a kept secret that would follow a changed URL or header is the typed 400.
 fn update_refused(org_id: &str, id: &str, refusal: impl Into<UpdateRefusal>) -> Response {
-    let UpdateRefusal {
-        message,
-        fields,
-        store_refusal,
-    } = refusal.into();
-    if let Some(refusal) = store_refusal {
-        return refusal_response(&refusal);
-    }
+    let UpdateRefusal { message, fields } = refusal.into();
     if fields.is_empty() {
         return MetaHttpResponse::bad_request(message);
     }
@@ -1583,7 +1498,7 @@ async fn run_discovery(
         }
         None => None,
     };
-    let (mut entry, auth) = discover_entry_at(stored.as_ref(), body, toolset::refs_live().await)?;
+    let (mut entry, auth) = discover_entry(stored.as_ref(), body)?;
     if let McpAuth::OauthClientCredentials(oauth_client) = &auth {
         // Past the cache: this is the form's connection test.
         entry.authorize(&tokens().fresh(oauth_client).await?);
@@ -1600,10 +1515,9 @@ async fn run_discovery(
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
-fn discover_entry_at(
+fn discover_entry(
     stored: Option<&OrgToolset>,
     body: DiscoverRequest,
-    refs_live: bool,
 ) -> Result<(McpEntry, McpAuth), DiscoverFailure> {
     let name = match stored {
         Some(row) => Some(row.name.as_str()),
@@ -1656,9 +1570,6 @@ fn discover_entry_at(
     validate_data(ToolsetKind::Mcp, &Some(data.clone())).map_err(DiscoverFailure::refused)?;
     let mcp: McpData = serde_json::from_value(data)
         .map_err(|e| DiscoverFailure::refused(format!("invalid mcp data: {e}")))?;
-    if refs_live && sends_store_refs(&mcp) {
-        return Err(DiscoverFailure::refused(STORE_REFS_UNCHECKED));
-    }
     // A `Host` header would send a credential kept for the checked URL to another virtual host.
     if mcp
         .headers
@@ -1794,16 +1705,7 @@ fn record_use(org_id: &str, id: &str, ok: bool) {
 }
 
 /// `None` when the toolset answers; never carries the server's own text.
-// These paths send headers as stored, so a store reference would reach the server as its text.
-// With refs off and no latch the text is a literal, as it is on save and load.
-fn sends_store_refs(mcp: &McpData) -> bool {
-    mcp.headers
-        .values()
-        .chain(mcp.write_headers.values())
-        .any(|value| grammar::parse_refs(value).map_or(true, |refs| !refs.is_empty()))
-}
-
-async fn check_toolset_at(toolset: &OrgToolset, refs_live: bool) -> Option<ToolsetTestError> {
+async fn check_toolset(toolset: &OrgToolset) -> Option<ToolsetTestError> {
     let invalid = || Some(ToolsetTestError::new("invalid_config", TEST_INVALID));
     let Ok(kind) = toolset.kind.parse::<ToolsetKind>() else {
         return invalid();
@@ -1817,10 +1719,6 @@ async fn check_toolset_at(toolset: &OrgToolset, refs_live: bool) -> Option<Tools
     }
     match kind {
         ToolsetKind::Mcp => match data.and_then(|d| serde_json::from_value::<McpData>(d).ok()) {
-            Some(mcp) if refs_live && sends_store_refs(&mcp) => Some(ToolsetTestError::new(
-                "invalid_config",
-                STORE_REFS_UNCHECKED,
-            )),
             Some(mut mcp) => match authorize_test(toolset, &mut mcp).await {
                 Ok(()) => list_mcp_tools(&mcp).await.err(),
                 Err(error) => Some(error),
@@ -1934,6 +1832,46 @@ fn has_jsonrpc_result(body: &str) -> bool {
             .any(|data| has(data.trim()))
 }
 
+fn presets() -> Response {
+    Json(config::prebuilt_ai_toolsets::prebuilt_ai_toolsets()).into_response()
+}
+
+fn manage_refused() -> Response {
+    error::permission_denied("Only organization administrators can manage toolsets")
+}
+
+/// `_discover` has no route check: a saved toolset needs Update on it, an unsaved config needs
+/// Create; without RBAC, only org admins and root.
+fn may_discover(
+    rbac_on: bool,
+    is_org_admin: bool,
+    names_saved: bool,
+    holds_put_on_id: bool,
+    holds_post: bool,
+) -> bool {
+    match (rbac_on, names_saved) {
+        (false, _) => is_org_admin,
+        (true, true) => holds_put_on_id,
+        (true, false) => holds_post,
+    }
+}
+
+/// The list endpoint's `permission` as the verb a toolset grant must carry; `None` is invalid.
+fn list_permission(permission: Option<&str>) -> Option<&'static str> {
+    match permission {
+        None | Some("list") => Some("LIST"),
+        Some("update") => Some("PUT"),
+        Some("delete") => Some("DELETE"),
+        Some(_) => None,
+    }
+}
+
+/// Holding List on no toolset refuses the page, unless Create keeps the empty list reachable;
+/// the update and delete lists are only filters, so an empty one is an answer.
+fn list_refused(permission: &str, permitted: Option<&[String]>, can_create: bool) -> bool {
+    permission == "LIST" && !can_create && permitted.is_some_and(<[String]>::is_empty)
+}
+
 /// The first `limit` of `toolsets` that `permitted` lets the caller see; `None` permits every one.
 fn permitted_page(
     org_id: &str,
@@ -1949,20 +1887,54 @@ fn permitted_page(
         .collect()
 }
 
-/// Whether the caller holds Update on every toolset of the org, as creating one requires.
-async fn may_update_every_toolset(org_id: &str, user_id: &str) -> bool {
+/// Whether the caller holds `verb` on the org-wide toolsets object: POST creates, PUT edits all.
+async fn may_on_every_toolset(org_id: &str, user_id: &str, verb: &str) -> bool {
     check_permissions(
         org_id,
         org_id,
         user_id,
         "ai_toolsets",
-        "PUT",
+        verb,
         None,
         true,
         false,
         false,
     )
     .await
+}
+
+/// The 403 unless [`may_discover`] admits the caller; each grant is read only when it decides.
+async fn discover_refused(org_id: &str, user_id: &str, id: Option<&str>) -> Option<Response> {
+    let rbac = rbac_on();
+    let is_admin = !rbac && capabilities::is_org_admin(org_id, user_id).await;
+    let holds_put = match id {
+        // Self-parent: an org-wide Update grant counts for each toolset.
+        Some(id) if rbac => {
+            check_permissions(
+                id,
+                org_id,
+                user_id,
+                "ai_toolsets",
+                "PUT",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+        }
+        _ => false,
+    };
+    let holds_post = rbac && id.is_none() && may_on_every_toolset(org_id, user_id, "POST").await;
+    if may_discover(rbac, is_admin, id.is_some(), holds_put, holds_post) {
+        return None;
+    }
+    if !rbac {
+        return Some(manage_refused());
+    }
+    Some(error::permission_denied(
+        "Listing a saved toolset's tools needs Update on it; a new one's needs Create",
+    ))
 }
 
 /// An MCP URL can carry its key in the userinfo, path or query; only toolset writers see it whole.
@@ -2002,152 +1974,11 @@ async fn hide_mcp_urls(
     }
 }
 
-/// Resolves write-only keeps and places `automation_allowed` inside the signed `data`.
-fn prepare_data(
-    kind: ToolsetKind,
-    data: &mut Option<serde_json::Value>,
-    stored: Option<&serde_json::Value>,
-    automation_allowed: Option<bool>,
-) -> Result<(), Refusal> {
-    let Some(value) = data.as_mut() else {
-        return Ok(());
-    };
-    toolset::merge_kept(&kind.to_string(), value, stored).map_err(Refusal::from)?;
-    let flag = automation_allowed.or_else(|| {
-        stored
-            .and_then(|s| s.get(AUTOMATION_ALLOWED))
-            .and_then(serde_json::Value::as_bool)
-    });
-    if let (Some(flag), Some(object)) = (flag, value.as_object_mut()) {
-        object.insert(AUTOMATION_ALLOWED.into(), flag.into());
-    }
-    Ok(())
-}
-
-async fn persist(
-    user_id: &str,
-    toolset: &OrgToolset,
-    previous: Option<OrgToolset>,
-    binds: Vec<SecretBindInput>,
-    clash: Option<toolset_save::ClashCheck>,
-) -> Result<(), SaveError> {
-    if binds
-        .iter()
-        .any(|b| matches!(&b.pin, SecretBindPin::Hosts(hosts) if hosts.is_empty()))
-    {
-        return Err(SaveError::Refused(SecretErrorCode::PinHostsEmpty.into()));
-    }
-    let principal = SavePrincipal::for_user(&toolset.org, user_id)
-        .await
-        .map_err(|r| SaveError::Refused(r.code.into()))?;
-    let role = if principal.role == UserRole::Root {
-        "root".to_string()
-    } else {
-        principal.role.to_string()
-    };
-    let authz = CoreAuthz {
-        role: principal.role,
-    };
-    let actor = Actor {
-        user_id,
-        role: &role,
-        authz: &authz,
-    };
-    let request = SaveRequest {
-        toolset: toolset.clone(),
-        previous,
-        clash,
-        binds: binds
-            .into_iter()
-            .map(|b| SecretBindOption {
-                secret_id: b.secret_id,
-                allow_this_consumer: b.allow_this_consumer,
-                expected_policy_rev: b.expected_policy_rev,
-                pin: match b.pin {
-                    SecretBindPin::Keep(_) => BindPin::Keep,
-                    SecretBindPin::Hosts(hosts) => BindPin::Hosts(hosts),
-                },
-            })
-            .collect(),
-    };
-    toolset_save::save(&actor, &request).await.map(|_| ())
-}
-
-fn save_error(toolset: &OrgToolset, error: SaveError) -> Response {
-    match error {
-        SaveError::Refused(refusal) => refusal_response(&refusal),
-        SaveError::NameTaken => MetaHttpResponse::conflict(name_taken(&toolset.name)),
-        SaveError::NameClash(existing) => MetaHttpResponse::conflict(format!(
-            "toolset '{existing}' already has the name '{}' once normalized; a second one \
-             would disable both",
-            toolset.name
-        )),
-        SaveError::Stale => MetaHttpResponse::conflict(format!(
-            "toolset '{}' kept changing while it was being updated; reload it and retry",
-            toolset.id
-        )),
-        SaveError::Infra(error) => MetaHttpResponse::internal_error(error),
-    }
-}
-
-fn refusal_response(refusal: &Refusal) -> Response {
-    let status = StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-    (status, Json(refusal.body())).into_response()
-}
-
-fn automation_flag(t: &OrgToolset) -> bool {
-    toolset::parse_data(t)
-        .map(|d| toolset::automation_allowed(&d))
-        .unwrap_or(false)
-}
-
-/// No `updated_by` column exists, so the creator stands in for the write-only marker.
-fn shown(t: OrgToolset) -> ToolsetResponse {
-    let raw = toolset::parse_data(&t).ok();
-    let (kind, updated_at, by) = (t.kind.clone(), t.updated_at, t.created_by.clone());
-    let mut response = ToolsetResponse::from_toolset(t);
-    if let (Some(raw), Some(redacted)) = (raw, response.data.take()) {
-        response.data = Some(toolset_save::response_data(
-            &kind, &raw, redacted, updated_at, &by,
-        ));
-    }
-    response
-}
-
-fn with_automation(t: ToolsetResponse, flag: bool) -> serde_json::Value {
-    let mut value = serde_json::to_value(t).unwrap_or_default();
-    if let Some(object) = value.as_object_mut() {
-        object.insert(AUTOMATION_ALLOWED.into(), flag.into());
-    }
-    value
-}
-
-async fn response_body(t: OrgToolset) -> serde_json::Value {
-    let org_id = t.org.clone();
-    let flag = automation_flag(&t);
-    let mut toolsets = [shown(t)];
-    flag_renames(&org_id, &mut toolsets).await;
-    let [toolset] = toolsets;
-    with_automation(toolset, flag)
-}
-
 #[cfg(test)]
 mod tests {
-
     use serde_json::{Value, json};
 
     use super::*;
-
-    async fn check_toolset(toolset: &OrgToolset) -> Option<ToolsetTestError> {
-        check_toolset_at(toolset, true).await
-    }
-
-    fn discover_entry(
-        stored: Option<&OrgToolset>,
-        body: DiscoverRequest,
-    ) -> Result<(McpEntry, McpAuth), DiscoverFailure> {
-        discover_entry_at(stored, body, true)
-    }
 
     async fn body_of(resp: Response) -> Value {
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
@@ -2190,160 +2021,6 @@ mod tests {
         serde_json::from_str(&update.data.unwrap()).unwrap()
     }
 
-    #[test]
-    fn store_fields_are_flattened_with_the_base_request() {
-        let create: CreateBody = serde_json::from_value(json!({
-            "name": "github",
-            "kind": "mcp",
-            "data": {"url": "https://mcp.example.com/mcp"},
-            "region_only": true,
-            "automation_allowed": true,
-            "secret_binds": []
-        }))
-        .unwrap();
-        assert_eq!(create.base.kind, "mcp");
-        assert!(create.base.region_only);
-        assert_eq!(create.automation_allowed, Some(true));
-        assert!(create.secret_binds.is_empty());
-        let update: UpdateBody = serde_json::from_value(json!({
-            "description": "updated",
-            "automation_allowed": false,
-            "base_updated_at": 6
-        }))
-        .unwrap();
-        assert_eq!(update.base.update.description.as_deref(), Some("updated"));
-        assert_eq!(update.base.base_updated_at, Some(6));
-        assert_eq!(update.automation_allowed, Some(false));
-        assert!(update.secret_binds.is_empty());
-    }
-
-    #[test]
-    fn automation_is_stored_on_create_and_kept_or_overridden_on_update() {
-        let mut data = Some(json!({
-            "url": "https://mcp.example.com/mcp",
-            "headers": {"Token": "{{secrets.GH}}"},
-            "auth": {"type": "headers"},
-            "max_calls_per_turn": 1
-        }));
-        prepare_data(ToolsetKind::Mcp, &mut data, None, Some(true)).unwrap();
-        let stored = without_dropped_keys(ToolsetKind::Mcp, data.unwrap());
-        assert_eq!(stored[AUTOMATION_ALLOWED], true);
-        assert!(stored.get("auth").is_none());
-        assert!(stored.get("max_calls_per_turn").is_none());
-        let stored = stored.to_string();
-        for incoming in [
-            json!({"timeout_seconds": 45}),
-            json!({"schema": 2, "url": "https://mcp.example.com/mcp"}),
-        ] {
-            let merged = parsed(updated_data("mcp", Some(&stored), Some(incoming), None).unwrap());
-            assert_eq!(merged[AUTOMATION_ALLOWED], true);
-        }
-        let merged = parsed(updated_data("mcp", Some(&stored), None, Some(false)).unwrap());
-        assert_eq!(merged[AUTOMATION_ALLOWED], false);
-        assert_eq!(merged["headers"]["Token"], "{{secrets.GH}}");
-        let empty = parsed(updated_data("generic", None, None, Some(true)).unwrap());
-        assert_eq!(empty, json!({"automation_allowed": true}));
-    }
-
-    #[tokio::test]
-    async fn object_header_keeps_follow_the_same_destination_checks_as_redacted_strings() {
-        let stored = stored_mcp();
-        let kept = updated_data(
-            "mcp",
-            Some(&stored),
-            Some(json!({
-                "headers": {"DD-API-KEY": {"keep": true}}
-            })),
-            None,
-        )
-        .unwrap();
-        assert!(!kept.kept.is_empty());
-        assert!(!kept.kept.join(",").contains("api-secret"));
-        assert_eq!(parsed(kept)["headers"]["DD-API-KEY"], "api-secret");
-        for (incoming, field) in [
-            (
-                json!({
-                    "url": "https://attacker.example/mcp",
-                    "headers": {"DD-API-KEY": {"keep": true}}
-                }),
-                "url",
-            ),
-            (
-                json!({
-                    "headers": {"DD-API-KEY": {"keep": true}, "Extra": "new"}
-                }),
-                "headers",
-            ),
-        ] {
-            let refusal = updated_data("mcp", Some(&stored), Some(incoming), None).unwrap_err();
-            let response = update_refused("org", "t1", refusal);
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-            let body = body_of(response).await;
-            assert_eq!(body["error_code"], "destination_changed");
-            assert_eq!(body["fields"], json!([field]));
-            assert!(!body.to_string().contains("api-secret"));
-        }
-    }
-
-    #[tokio::test]
-    async fn store_slot_refusals_keep_their_code_and_status() {
-        let refusal = updated_data(
-            "mcp",
-            Some(&stored_mcp()),
-            Some(json!({
-                "headers": {"DD-API-KEY": {"set": true}}
-            })),
-            None,
-        )
-        .unwrap_err();
-        let response = update_refused("org", "t1", refusal);
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_of(response).await["code"], "slot_value_required");
-    }
-
-    #[test]
-    fn responses_show_refs_and_automation_without_inline_or_oauth_secrets() {
-        let mut saved = row(
-            "mcp",
-            json!({
-                "url": "https://mcp.example.com/mcp",
-                "headers": {"Token": "{{secrets.GH}}", "Literal": "inline-secret"},
-                "write_headers": {"Action": "{{secrets.WRITE}}", "Literal": "write-secret"},
-                "automation_allowed": true,
-                "auth": {
-                    "type": "oauth_client_credentials",
-                    "token_url": "https://sso.example.com/token",
-                    "client_id": "id",
-                    "client_secret": "oauth-secret"
-                }
-            }),
-        );
-        saved.region_only = true;
-        let flag = automation_flag(&saved);
-        let mut toolsets = [shown(saved)];
-        mark_renames(
-            &["Datadog Prod".to_string(), "datadog-prod".to_string()],
-            &mut toolsets,
-        );
-        let [toolset] = toolsets;
-        let body = with_automation(toolset, flag);
-        assert_eq!(body[AUTOMATION_ALLOWED], true);
-        assert_eq!(body["rename_needed"], true);
-        assert_eq!(body["region_only"], true);
-        assert_eq!(body["data"]["headers"]["Token"], "{{secrets.GH}}");
-        assert_eq!(body["data"]["headers"]["Literal"], "***");
-        assert_eq!(body["data"]["auth"]["client_secret"], "***");
-        assert_eq!(
-            body["data"]["write_header_refs"]["Action"],
-            "{{secrets.WRITE}}"
-        );
-        assert!(body["data"].get("write_headers").is_none());
-        let text = body.to_string();
-        for secret in ["inline-secret", "write-secret", "oauth-secret"] {
-            assert!(!text.contains(secret));
-        }
-    }
-
     #[tokio::test]
     async fn create_rejects_a_name_that_is_not_already_normalized() {
         for name in [
@@ -2354,22 +2031,16 @@ mod tests {
             "a--b",
             &"a".repeat(65),
         ] {
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(CreateBody {
-                    base: ToolsetCreateRequest {
-                        name: name.to_string(),
-                        kind: "skill".to_string(),
-                        description: None,
-                        data: Some(json!({"content": "x"})),
-                        region_only: false,
-                    },
-                    automation_allowed: None,
-                    secret_binds: Vec::new(),
-                }),
+            let resp = create_toolset(
+                "org".to_string(),
+                "u@example.com",
+                ToolsetCreateRequest {
+                    name: name.to_string(),
+                    kind: "skill".to_string(),
+                    description: None,
+                    data: Some(json!({"content": "x"})),
+                    region_only: false,
+                },
             )
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{name}");
@@ -2422,15 +2093,8 @@ mod tests {
                 "invalid mcp data",
             ),
         ] {
-            let request: CreateBody = serde_json::from_value(body.clone()).unwrap();
-            let resp = create(
-                Path("org".to_string()),
-                Headers(UserEmail {
-                    user_id: "u@example.com".to_string(),
-                }),
-                Json(request),
-            )
-            .await;
+            let request: ToolsetCreateRequest = serde_json::from_value(body.clone()).unwrap();
+            let resp = create_toolset("org".to_string(), "u@example.com", request).await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
             let message = body_of(resp).await["message"].to_string();
             assert!(message.contains(needle), "{message}");
@@ -2443,15 +2107,7 @@ mod tests {
         mark_renames(&["record".to_string()], &mut toolsets);
         assert!(!toolsets[0].rename_needed);
         let stored = stored_mcp();
-        assert!(
-            updated_data(
-                "mcp",
-                Some(&stored),
-                Some(json!({"timeout_seconds": 9})),
-                None
-            )
-            .is_ok()
-        );
+        assert!(updated_data("mcp", Some(&stored), Some(json!({"timeout_seconds": 9}))).is_ok());
     }
 
     #[test]
@@ -2471,7 +2127,7 @@ mod tests {
     fn update_without_data_keeps_the_stored_data() {
         let stored = stored_mcp();
         assert_eq!(
-            updated_data("mcp", Some(&stored), None, None).unwrap().data,
+            updated_data("mcp", Some(&stored), None).unwrap().data,
             Some(stored)
         );
     }
@@ -2486,7 +2142,6 @@ mod tests {
                 "headers": {"DD-API-KEY": "***"},
                 "timeout_seconds": 45
             })),
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -2523,7 +2178,6 @@ mod tests {
                 "blocked_tools": null,
                 "max_result_bytes": 5
             })),
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -2538,7 +2192,7 @@ mod tests {
             })
         );
 
-        let untouched = parsed(updated_data("mcp", Some(&stored), None, None).unwrap());
+        let untouched = parsed(updated_data("mcp", Some(&stored), None).unwrap());
         for key in ["max_calls_per_turn", "rate_limit", "max_result_bytes"] {
             assert!(
                 untouched.get(key).is_none(),
@@ -2554,7 +2208,6 @@ mod tests {
             "mcp",
             Some(&stored_mcp()),
             Some(json!({"schema": 2, "url": "https://mcp.datadoghq.com/api/mcp"})),
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -2572,7 +2225,6 @@ mod tests {
                 "url": "https://attacker.example/api/mcp",
                 "headers": {"DD-API-KEY": "***"}
             })),
-            None,
         )
         .unwrap_err();
         assert!(
@@ -2588,7 +2240,6 @@ mod tests {
             "mcp",
             Some(&stored_mcp()),
             Some(json!({"schema": 2, "headers": {}})),
-            None,
         )
         .unwrap_err();
         assert!(err.message.contains("invalid mcp data"), "{err:?}");
@@ -2596,7 +2247,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_presets_route_returns_the_shipped_presets() {
-        let resp = prebuilt(Path("org".to_string())).await;
+        let resp = presets();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -2633,13 +2284,13 @@ mod tests {
     fn every_write_handler_replicates_its_change() {
         let source = include_str!("toolsets.rs");
         let body = |name: &str| {
-            let rest = &source[source.find(&format!("pub async fn {name}(")).unwrap()..];
+            let rest = &source[source.find(&format!(" async fn {name}(")).unwrap()..];
             &rest[..rest.find("\n}\n").unwrap()]
         };
-        assert!(body("create").contains("db::ai_toolsets::published_put(&saved)"));
+        assert!(body("create_toolset").contains("db::ai_toolsets::published_put(&saved)"));
         assert!(body("update").contains("db::ai_toolsets::published_put(&updated)"));
-        assert!(body("delete").contains("db::ai_toolsets::published_delete(&row, "));
-        for name in ["update", "delete"] {
+        assert!(body("delete_toolset").contains("db::ai_toolsets::published_delete(&row, "));
+        for name in ["update", "delete_toolset"] {
             assert!(
                 body(name).contains("tokens().forget(&org_id, &id)"),
                 "{name}"
@@ -2986,7 +2637,7 @@ mod tests {
         if !crate::request::ai::memory::tests::meta_store().await {
             return;
         }
-        let org = format!("toolsets_agent_{}", config::ider::ksuid());
+        let org = format!("toolsets_agent_{}", config::ider::uuid());
         for (name, kind, data) in [
             (
                 "datadog-prod",
@@ -3238,12 +2889,12 @@ mod tests {
         data["auth"]["client_secret"] = json!("");
         let replicated = data.to_string();
         let edit = json!({"allowed_tools": ["a"]});
-        assert!(updated_data("mcp", Some(&replicated), Some(edit.clone()), None).is_ok());
+        assert!(updated_data("mcp", Some(&replicated), Some(edit.clone())).is_ok());
         data["auth"]["client_secret"] = json!("s");
         let mut emptied = edit;
         emptied["auth"] = data["auth"].clone();
         emptied["auth"]["client_secret"] = json!("");
-        let err = updated_data("mcp", Some(&data.to_string()), Some(emptied), None).unwrap_err();
+        let err = updated_data("mcp", Some(&data.to_string()), Some(emptied)).unwrap_err();
         assert!(
             err.message.contains("client_secret` is required"),
             "{err:?}"
@@ -3325,7 +2976,7 @@ mod tests {
         stored: Option<&str>,
         incoming: serde_json::Value,
     ) -> Result<serde_json::Value, UpdateRefusal> {
-        updated_data("mcp", stored, Some(incoming), None).map(parsed)
+        updated_data("mcp", stored, Some(incoming)).map(parsed)
     }
 
     #[test]
@@ -3546,42 +3197,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn store_refs_are_never_sent_as_text_by_test_or_discovery() {
-        for header in ["Bearer {{secrets.GH}}", "{{vars.TENANT}}"] {
-            let data = json!({"url": "https://mcp.acme.test/mcp", "headers": {"A": header}});
-            let error = check_toolset(&row("mcp", data.clone())).await.unwrap();
-            assert_eq!(error.message, STORE_REFS_UNCHECKED);
-            let stored = row("mcp", data);
-            let body = DiscoverRequest {
-                id: Some("t1".into()),
-                ..Default::default()
-            };
-            let Err(failure) = discover_entry(Some(&stored), body) else {
-                panic!("discovery must refuse {header}");
-            };
-            assert_eq!(failure.message, STORE_REFS_UNCHECKED);
-            let literal = DiscoverRequest {
-                id: Some("t1".into()),
-                ..Default::default()
-            };
-            assert!(
-                discover_entry_at(
-                    Some(&row(
-                        "mcp",
-                        json!({"url": "https://mcp.acme.test/mcp", "headers": {"A": header}})
-                    )),
-                    literal,
-                    false
-                )
-                .is_ok()
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn a_patch_with_anything_but_the_switch_is_the_400_envelope() {
         let response = patch(
             Path(("o".to_string(), "t1".to_string())),
+            Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            }),
             Bytes::from_static(br#"{"enabled": false, "name": "x"}"#),
         )
         .await;
@@ -3684,6 +3305,107 @@ mod tests {
             let got = permitted_page("acme", toolsets, permitted, limit);
             let got: Vec<&str> = got.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(got, want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_may_manage_admin_only_without_rbac() {
+        let cases = [
+            ("rbac on, non-admin", true, false, true),
+            ("rbac on, admin", true, true, true),
+            ("rbac off, non-admin", false, false, false),
+            ("rbac off, admin", false, true, true),
+        ];
+        for (case, rbac_on, is_admin, want) in cases {
+            assert_eq!(capabilities::may_manage(rbac_on, is_admin), want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_may_discover_needs_update_on_a_saved_toolset_or_create() {
+        // (case, rbac_on, is_admin, names_saved, holds_put_on_id, holds_post, want)
+        #[rustfmt::skip]
+        let cases = [
+            ("rbac off, admin, saved", false, true, true, false, false, true),
+            ("rbac off, admin, unsaved", false, true, false, false, false, true),
+            ("rbac off, non-admin", false, false, false, true, true, false),
+            ("rbac on, saved, update on it", true, false, true, true, false, true),
+            ("rbac on, saved, only create", true, false, true, false, true, false),
+            ("rbac on, unsaved, create", true, false, false, false, true, true),
+            ("rbac on, unsaved, only update", true, false, false, true, false, false),
+            ("rbac on, admin flag alone", true, true, false, false, false, false),
+        ];
+        for (case, rbac, admin, saved, put, post, want) in cases {
+            assert_eq!(may_discover(rbac, admin, saved, put, post), want, "{case}");
+        }
+    }
+
+    #[test]
+    fn test_list_refused_only_without_any_list_grant_or_create() {
+        let none: &[String] = &[];
+        let one = ["ai_toolsets:t1".to_string()];
+        let cases = [
+            ("no list grant", "LIST", Some(none), false, true),
+            ("no list grant but create", "LIST", Some(none), true, false),
+            ("one toolset listed", "LIST", Some(&one[..]), false, false),
+            ("every toolset", "LIST", None, false, false),
+            ("empty update filter", "PUT", Some(none), false, false),
+            ("empty delete filter", "DELETE", Some(none), false, false),
+        ];
+        for (case, permission, permitted, can_create, want) in cases {
+            assert_eq!(
+                list_refused(permission, permitted, can_create),
+                want,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_list_permission_maps_to_the_grant_verb() {
+        let cases = [
+            (None, Some("LIST")),
+            (Some("list"), Some("LIST")),
+            (Some("update"), Some("PUT")),
+            (Some("delete"), Some("DELETE")),
+            (Some("create"), None),
+            (Some("DELETE"), None),
+        ];
+        for (param, want) in cases {
+            assert_eq!(list_permission(param), want, "{param:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_handlers_refuse_a_non_admin_without_rbac() {
+        if rbac_on() || !crate::request::ai::memory::tests::meta_store().await {
+            return;
+        }
+        let org = "gate_org".to_string();
+        let member = || {
+            Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            })
+        };
+        let path = || Path((org.clone(), "ts_1".to_string()));
+        let skill = ToolsetCreateRequest {
+            name: "notes".to_string(),
+            kind: "skill".to_string(),
+            description: None,
+            data: Some(json!({"content": "x"})),
+            region_only: false,
+        };
+        let responses = [
+            create(Path(org.clone()), member(), Json(skill)).await,
+            get(path(), member()).await,
+            delete(path(), member()).await,
+            patch(path(), member(), Bytes::from_static(b"{\"enabled\":false}")).await,
+            prebuilt(Path(org.clone()), member()).await,
+            resync(Path(org.clone()), member()).await,
+            test(path(), member()).await,
+        ];
+        for resp in responses {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
     }
 }

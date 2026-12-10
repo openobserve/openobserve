@@ -15,8 +15,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
+use config::meta::telemetry_advisor::advisor_concurrency;
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc},
     time,
 };
 
@@ -31,6 +32,8 @@ pub struct ScheduledJob {
     pub trace_id: String,
     pub trigger: Trigger,
     pub stop_keep_alive_tx: mpsc::Sender<()>,
+    /// Held until the job is dropped, so the puller counts its worker as busy until then.
+    pub idle_slot: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 /// Configuration for the scheduler
@@ -41,6 +44,14 @@ pub struct SchedulerConfig {
     pub report_schedule_timeout: i64,
     pub poll_interval_secs: u64,
     pub keep_alive_interval_secs: u64,
+}
+
+impl SchedulerConfig {
+    /// Four renewals per shorter lease, so a late renewal never lets `watch_timeout` hand a
+    /// running job to another node.
+    pub fn renewal_interval_secs(alert_timeout: i64, report_timeout: i64) -> u64 {
+        std::cmp::max(10, std::cmp::min(alert_timeout, report_timeout) / 4) as u64
+    }
 }
 
 /// Per-module pull/dispatch settings (A3/A4). Each module runs its own pull loop, cadence,
@@ -77,6 +88,9 @@ pub struct SchedulerJobPuller {
     /// Module this puller claims. `None` = shared/legacy puller (all modules, global lock).
     pub module: Option<TriggerModule>,
     pub config: SchedulerConfig,
+    /// One permit per idle worker: a claim starts its lease, so nothing is claimed to wait in
+    /// line.
+    idle_workers: Arc<Semaphore>,
 }
 
 /// One isolated pull-loop + worker-pool + channel. The scheduler runs a single lane
@@ -242,16 +256,17 @@ impl SchedulerJobPuller {
         module: Option<TriggerModule>,
         config: SchedulerConfig,
     ) -> Self {
-        Self { tx, module, config }
+        let workers = std::cmp::max(1, config.alert_schedule_concurrency) as usize;
+        let idle_workers = Arc::new(Semaphore::new(workers));
+        Self {
+            tx,
+            module,
+            config,
+            idle_workers,
+        }
     }
 
-    /// Runs the job puller. Pulls jobs from the database and sends them to the workers.
-    /// When pulling jobs, it will only pull as many jobs as the number of available workers
-    /// which is determined by the semaphore and can have the maximum value of
-    /// `alert_schedule_concurrency` The advantage of this approach is that the scheduler does
-    /// not need to wait for all the workers to complete the job before pulling more jobs. It
-    /// will keep pulling jobs at the configured poll interval. The number of jobs pulled will
-    /// be the number of available workers.
+    /// Each poll claims at most as many jobs as the lane has idle workers.
     pub async fn run(&self) -> Result<()> {
         let interval = self.config.poll_interval_secs;
         let mut interval = time::interval(time::Duration::from_secs(interval));
@@ -327,10 +342,12 @@ impl SchedulerJobPuller {
                     self.config.report_schedule_timeout,
                 );
                 let (tx, mut rx) = mpsc::channel::<()>(1);
+                let idle_slot = self.take_idle_slot();
                 let scheduled_job = ScheduledJob {
                     trace_id: trace_id.clone(),
                     trigger,
                     stop_keep_alive_tx: tx,
+                    idle_slot,
                 };
                 jobs.push(scheduled_job);
 
@@ -433,8 +450,12 @@ impl SchedulerJobPuller {
     }
 
     pub async fn pull(&self) -> Result<Vec<Trigger>> {
+        let limit = self.pull_limit();
+        if limit == 0 {
+            return Ok(vec![]);
+        }
         match scheduler_pull(
-            self.config.alert_schedule_concurrency,
+            limit,
             self.config.alert_schedule_timeout,
             self.config.report_schedule_timeout,
             self.module.clone(),
@@ -447,6 +468,18 @@ impl SchedulerJobPuller {
                 Ok(vec![])
             }
         }
+    }
+
+    fn take_idle_slot(&self) -> Option<Arc<OwnedSemaphorePermit>> {
+        self.idle_workers
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .map(Arc::new)
+    }
+
+    fn pull_limit(&self) -> i64 {
+        self.idle_workers.available_permits() as i64
     }
 }
 
@@ -544,6 +577,10 @@ impl Scheduler {
             module_cfg.poll_interval_secs = mc.poll_interval_secs;
             if let Some(secs) = mc.lease_timeout_secs {
                 module_cfg.alert_schedule_timeout = secs;
+                module_cfg.keep_alive_interval_secs = SchedulerConfig::renewal_interval_secs(
+                    secs,
+                    module_cfg.report_schedule_timeout,
+                );
             }
             lanes.push(SchedulerLane::new(
                 Some(mc.module),
@@ -627,6 +664,7 @@ fn keep_alive_lifetime_secs(
         TriggerModule::AlertCalibration => super::calibration::claim_lifetime_secs(),
         TriggerModule::Alert => ALERT_CLAIM_LIFETIME_SECS,
         TriggerModule::AutoObserve => autoobserve_claim_lifetime_secs(alert_timeout),
+        TriggerModule::TelemetryAdvisor => super::telemetry_advisor::claim_lifetime_secs(),
         _ => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
@@ -728,6 +766,9 @@ fn resolve_module_configs(
     if autoobserve_lane_wanted() {
         configs.push(autoobserve_module_config(base));
     }
+    if telemetry_advisor_lane_wanted() {
+        configs.push(telemetry_advisor_module_config(base));
+    }
     configs
 }
 
@@ -753,6 +794,9 @@ fn always_on_module_configs(
     if autoobserve_lane_wanted() {
         lanes.push(autoobserve_module_config(base));
     }
+    if telemetry_advisor_lane_wanted() {
+        lanes.push(telemetry_advisor_module_config(base));
+    }
     lanes
 }
 
@@ -774,6 +818,17 @@ fn autoobserve_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
             autoobserve_lane_interval_secs(),
             base.poll_interval_secs as i64,
         ]) as u64,
+        lease_timeout_secs: None,
+    }
+}
+
+/// Fixed by CPU count, not the alert setting: many org runs at once only queue on each other.
+fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    let cpu_num = config::get_config().limit.cpu_num;
+    ModuleSchedulerConfig {
+        module: TriggerModule::TelemetryAdvisor,
+        concurrency: advisor_concurrency(cpu_num) as i64,
+        poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
 }
@@ -875,6 +930,16 @@ fn autoobserve_lane_wanted() -> bool {
 
 #[cfg(not(feature = "enterprise"))]
 fn autoobserve_lane_wanted() -> bool {
+    false
+}
+
+#[cfg(feature = "enterprise")]
+fn telemetry_advisor_lane_wanted() -> bool {
+    o2_enterprise::enterprise::telemetry_advisor::is_enabled()
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn telemetry_advisor_lane_wanted() -> bool {
     false
 }
 
@@ -1080,8 +1145,10 @@ mod tests {
             TriggerModule::FleetRollout,
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
+            TriggerModule::TelemetryAdvisor,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
+        all.retain(|m| *m != TriggerModule::TelemetryAdvisor || telemetry_advisor_lane_wanted());
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
             configs.iter().map(|c| c.module.clone()).collect();
@@ -1329,6 +1396,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_every_lane_lease_survives_a_missed_renewal() {
+        let cfg = config::get_config();
+        let base = super::super::scheduler_config();
+        let mut modules = resolve_module_configs(&cfg, &base);
+        // OSS builds leave the on-call lease unset; 60 s is the enterprise default.
+        modules.retain(|m| m.module != TriggerModule::OncallEscalation);
+        modules.push(ModuleSchedulerConfig {
+            module: TriggerModule::OncallEscalation,
+            concurrency: 1,
+            poll_interval_secs: 5,
+            lease_timeout_secs: Some(60),
+        });
+        let scheduler = Scheduler::new_with_shared_and_modules(base, modules);
+        for lane in &scheduler.lanes {
+            let c = &lane.job_puller.config;
+            let interval = c.keep_alive_interval_secs as i64;
+            for lease in [c.alert_schedule_timeout, c.report_schedule_timeout] {
+                assert!(
+                    lease >= 2 * interval,
+                    "lane {:?}: lease {lease}s, renewal every {interval}s",
+                    lane.job_puller.module
+                );
+            }
+        }
+    }
+
     /// `ZO_SCHEDULER_ONCALL_CONCURRENCY` is the generic per-module knob and wins when set;
     /// `O2_ONCALL_ESCALATION_CONCURRENCY` is the feature's own and is the fallback. Both are
     /// documented, so neither may be silently ignored.
@@ -1400,6 +1494,9 @@ mod tests {
             ];
             if autoobserve_lane_wanted() {
                 expected.push(TriggerModule::AutoObserve);
+            }
+            if telemetry_advisor_lane_wanted() {
+                expected.push(TriggerModule::TelemetryAdvisor);
             }
             assert_eq!(
                 modules, expected,
@@ -1490,6 +1587,49 @@ mod tests {
         assert_eq!(modules, own);
         let lanes = Scheduler::region_local(make_config()).map(|s| s.lanes.len());
         assert_eq!(lanes, wanted.then_some(1), "no shared lane");
+    }
+
+    #[test]
+    fn test_the_advisor_lane_is_its_own_and_never_region_local() {
+        let lane = telemetry_advisor_module_config(&make_config());
+        assert_eq!(
+            (lane.module.clone(), lane.concurrency),
+            (
+                TriggerModule::TelemetryAdvisor,
+                advisor_concurrency(config::get_config().limit.cpu_num) as i64
+            )
+        );
+        assert!(TriggerModule::TelemetryAdvisor.hidden_from_older_pullers());
+        let wanted = telemetry_advisor_lane_wanted();
+        let has_lane = |lanes: Vec<ModuleSchedulerConfig>| {
+            lanes
+                .iter()
+                .any(|l| l.module == TriggerModule::TelemetryAdvisor)
+        };
+        let cfg = config::Config::default();
+        assert_eq!(
+            has_lane(always_on_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(resolve_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert!(!has_lane(region_local_module_configs(&make_config())));
+    }
+
+    #[test]
+    fn test_a_puller_claims_only_into_idle_workers() {
+        let (tx, _rx) = mpsc::channel(1);
+        for module in [None, Some(TriggerModule::Alert)] {
+            let puller = SchedulerJobPuller::new(tx.clone(), module, make_config());
+            let running: Vec<_> = (0..3).map(|_| puller.take_idle_slot()).collect();
+            assert!(running.iter().all(Option::is_some));
+            assert_eq!(puller.pull_limit(), 0);
+            assert!(puller.take_idle_slot().is_none());
+            drop(running);
+            assert_eq!(puller.pull_limit(), 3);
+        }
     }
 
     #[test]

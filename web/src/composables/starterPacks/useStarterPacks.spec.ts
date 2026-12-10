@@ -1709,7 +1709,7 @@ describe("useStarterPacks", () => {
       ]);
     });
 
-    it("reads a logs stream's schema when traces has a stream of the same name", async () => {
+    it("reads a logs stream's schema over a traces one of the same name, and reads it again to install", async () => {
       const logsPack: StarterPack = {
         ...PACK,
         alerts: [],
@@ -1723,14 +1723,12 @@ describe("useStarterPacks", () => {
               tabs: [
                 {
                   tabId: "t",
-                  panels: [
-                    {
-                      title: "By host",
-                      queryType: "sql",
-                      layout: { x: 0, y: 0, w: 4, h: 4 },
-                      queries: [{ query: 'SELECT host FROM "kube_present"' }],
-                    },
-                  ],
+                  panels: ["host", "pod"].map((field, x) => ({
+                    title: field,
+                    queryType: "sql",
+                    layout: { x: x * 4, y: 0, w: 4, h: 4 },
+                    queries: [{ query: `SELECT ${field} FROM "kube_present"` }],
+                  })),
                 },
               ],
             }),
@@ -1739,10 +1737,15 @@ describe("useStarterPacks", () => {
       };
       library.schemas = { logs: ["value", "host"], traces: ["value"], metrics: ["value"] };
       try {
-        expect((await packs().previewPack(logsPack)).panels).toEqual({ kept: 1, dropped: 0 });
+        const api = packs();
+        expect((await api.previewPack(logsPack)).panels).toEqual({ kept: 1, dropped: 1 });
+        library.schemas.logs.push("pod");
+        await api.installPack(logsPack);
       } finally {
         library.schemas = {};
       }
+      const panels = fake.state.dashboards[0].body.tabs[0].panels;
+      expect(panels.map((p: any) => p.title)).toEqual(["host", "pod"]);
     });
 
     it("still fails a pack with no bundled copy", async () => {

@@ -400,19 +400,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OButton
                     variant="ghost-muted"
                     size="icon"
-                    :title="t('traces.servicesCatalog.viewTraces')"
+                    :aria-label="t('traces.servicesCatalog.viewTraces')"
                     data-test="overview-service-view-traces"
                     @click="goToService(svc, $event)"
                   >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" />
-                      <path
-                        d="M12 16v-4m0-4h.01"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                      />
-                    </svg>
+                    <OIcon name="account-tree" size="sm" />
+                    <OTooltip :content="t('traces.servicesCatalog.viewTraces')" />
                   </OButton>
                 </span>
               </div>

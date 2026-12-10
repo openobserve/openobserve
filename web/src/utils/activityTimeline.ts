@@ -15,6 +15,12 @@
 
 import { formatToDateOnly } from "@/utils/date";
 
+/** One feed row: a lone event, or every step of one run folded together where the run began. */
+export type ActivityRow<E> =
+  { kind: "event"; event: E } | { kind: "run"; key: string; steps: E[]; ordinal: number };
+
+type ActivityRun<E> = Extract<ActivityRow<E>, { kind: "run" }>;
+
 const AVATAR_COLORS = [
   "var(--color-error-500)",
   "var(--color-amber-500)",
@@ -53,4 +59,25 @@ export const formatActivityRelativeTime = (timestampMicros: number): string => {
   if (diff < 604800000) return `${days} day${days === 1 ? "" : "s"} ago`;
 
   return formatToDateOnly(timestampMicros);
+};
+
+/** Rows in feed order; events sharing a run key fold into one run row, numbered in the order runs began. */
+export const activityRows = <E>(
+  events: readonly E[],
+  runKeyOf?: (event: E) => string | null,
+): ActivityRow<E>[] => {
+  const rows: ActivityRow<E>[] = [];
+  const runs = new Map<string, ActivityRun<E>>();
+  for (const event of events) {
+    const key = runKeyOf?.(event) ?? null;
+    const run = key === null ? undefined : runs.get(key);
+    if (key === null) rows.push({ kind: "event", event });
+    else if (run) run.steps.push(event);
+    else {
+      const started: ActivityRun<E> = { kind: "run", key, steps: [event], ordinal: runs.size };
+      runs.set(key, started);
+      rows.push(started);
+    }
+  }
+  return rows;
 };

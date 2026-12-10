@@ -19,13 +19,12 @@ import analytics from "./product_analytics";
 export type ToolsetKind = "mcp" | "skill" | "generic";
 
 /** What the caller must hold on a toolset for the list to include it; `update` also means approve through it. */
-export type ToolsetPermission = "list" | "update";
+export type ToolsetPermission = "list" | "update" | "delete";
 
 export interface ToolsetCreateRequest {
   name: string;
   kind: ToolsetKind;
   description?: string;
-  automation_allowed?: boolean;
   data?: Record<string, any>;
   /** Kept out of super-cluster replication. */
   region_only?: boolean;
@@ -33,7 +32,6 @@ export interface ToolsetCreateRequest {
 
 export interface ToolsetUpdateRequest {
   description?: string;
-  automation_allowed?: boolean;
   data?: Record<string, any>;
   region_only?: boolean;
 }

@@ -2309,6 +2309,17 @@ export default defineComponent({
     const clampToRestriction = (period: string, value: number) => {
       stageRelative(period, value);
       if (props.autoApply || props.applyPresets) saveDate("relative", "host");
+      warnRangeCut();
+    };
+
+    // The cut can follow a stream switch with no click, so it must say why the range changed.
+    const warnRangeCut = () => {
+      toast({
+        variant: "warning",
+        message: t("logs.searchBar.rangeExceedsLimit", {
+          hours: props.queryRangeRestrictionInHour,
+        }),
+      });
     };
 
     const forwardCeilingMicros = () => maxDateEndUs.value ?? Date.now() * 1000;
@@ -2473,6 +2484,7 @@ export default defineComponent({
           } else {
             calendarToken.value = null;
             if (props.autoApply) saveDate("relative", "host");
+            warnRangeCut();
           }
         }
 

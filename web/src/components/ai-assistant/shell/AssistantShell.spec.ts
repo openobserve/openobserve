@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { QueryClient } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, inject, ref, shallowRef } from "vue";
@@ -29,6 +30,8 @@ import { CREDIT_NOTICE_PREFIX } from "@/composables/assistant/useAssistantCredit
 import { MAX_CHIP_BYTES } from "@/composables/assistant";
 import type { HistoryDeps } from "@/composables/assistant/useAssistantHistory";
 import { usePaidOverageConsent } from "@/composables/usePaidOverageConsent";
+import assistant from "@/services/assistant";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { raw } from "@/types/i18n";
 
 import {
@@ -61,6 +64,13 @@ import {
   PACK_DIGEST_CHIP_ID,
   resetDigestDismissalsForTests,
 } from "@/components/ai-assistant/welcome/starterWelcome";
+
+// The setup stubs ResizeObserver, so unstubAllGlobals drops it; messages measure with it.
+const SETUP_RESIZE_OBSERVER = globalThis.ResizeObserver;
+function unstubGlobals(): void {
+  vi.unstubAllGlobals();
+  globalThis.ResizeObserver = SETUP_RESIZE_OBSERVER;
+}
 
 const brandNames = brandLocale.brand;
 
@@ -364,7 +374,7 @@ describe("AssistantShell states", () => {
     expect(starters).toHaveBeenCalledTimes(2);
   });
 
-  it("puts recent chats under the full page's centred composer, and none in a side panel", async () => {
+  it("puts the first-chat block under the full page's centred composer, and none in a side panel", async () => {
     const full = setup({ placement: "full", density: "roomy" });
     await flushPromises();
     const lower = full.wrapper.get('[data-test="assistant-shell-lower"]');
@@ -402,7 +412,7 @@ describe("AssistantShell states", () => {
     await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await flushPromises();
     const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
-    expect(item?.textContent).toContain("AI Memory");
+    expect(item?.textContent).toContain(`${brandLocale.brand.autobot} Memory`);
     item!.click();
     await flushPromises();
     await new Promise((resolve) => setTimeout(resolve));
@@ -414,6 +424,31 @@ describe("AssistantShell states", () => {
     store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
     await flushPromises();
     expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
+  });
+
+  it("returns focus to the menu's button as memory's popover closes, unless the user moved it (#37)", async () => {
+    const { wrapper } = setup({ placement: "docked" });
+    const button = wrapper.get('[data-test="assistant-thread-more"]');
+    await button.trigger("click");
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]')!.click();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve));
+    await flushPromises();
+    const panel = wrapper.findComponent({ name: "AiMemoryPanel" });
+    (document.activeElement as HTMLElement | null)?.blur();
+    const dropped = new Event("focus", { cancelable: true });
+    panel.vm.$emit("close-auto-focus", dropped);
+    expect(dropped.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(button.element);
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    const moved = new Event("focus", { cancelable: true });
+    panel.vm.$emit("close-auto-focus", moved);
+    expect(moved.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
   });
 
   it.each(["locked", "hidden"] as const)(
@@ -494,6 +529,40 @@ describe("AssistantShell states", () => {
     expect(wrapper.find('[data-test="assistant-shell-unhealthy-notice"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
     expect(wrapper.find('[data-gate="unhealthy"][data-size="inline"]').exists()).toBe(true);
+  });
+
+  it("keeps the composer while the chat shows its own failure, so the outage is said once (#43)", async () => {
+    const { wrapper, store } = setup({}, "unhealthy", { source: "capabilities" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("why?"), turnId: "t1" });
+    store.state.sessions[sid].turn = {
+      state: "failed",
+      error: {
+        code: "agent_unavailable",
+        phase: "post_admission",
+        retryable: true,
+        action: "retry",
+      },
+    };
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(true);
+    expect(wrapper.find('[data-gate="unhealthy"]').exists()).toBe(false);
+  });
+
+  it("keeps the composer while a Retry is queued or connecting, not only once it failed (#43)", async () => {
+    const { wrapper, store } = setup({}, "unhealthy", { source: "capabilities" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("why?"), turnId: "t1" });
+    for (const state of ["queued", "connecting", "idle"] as const) {
+      store.state.sessions[sid].turn = { state };
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-composer"]').exists(), state).toBe(true);
+      expect(wrapper.find('[data-gate="unhealthy"]').exists(), state).toBe(false);
+    }
   });
 });
 
@@ -645,7 +714,7 @@ describe("AssistantShell chrome and focus", () => {
     );
     wrapper.unmount();
     expect(document.documentElement.style.getPropertyValue("--o-tray-lift")).toBe("");
-    vi.unstubAllGlobals();
+    unstubGlobals();
   });
 
   it("leaves the full page by navigating, so it has no ×", () => {
@@ -1147,7 +1216,7 @@ describe("WP-06 conversation wiring", () => {
       await flushPromises();
       expect(store.state.shell.sheetSnap).toBe("half");
     } finally {
-      vi.unstubAllGlobals();
+      unstubGlobals();
     }
   });
 
@@ -1507,7 +1576,7 @@ describe("AssistantShell decision cards", () => {
     card.seen(true);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-strip-review"]').exists()).toBe(false);
-    vi.unstubAllGlobals();
+    unstubGlobals();
   });
 
   it("leads back from a request reached from another chat, under its record alone", async () => {
@@ -1696,6 +1765,62 @@ describe("AssistantShell history states", () => {
     expect(store.state.shell.placement.kind).toBe("hidden");
   });
 
+  it("minimises the side panel's chat into the tray from Minimise, between the moves and ×", async () => {
+    const { wrapper, store } = setup();
+    const sid = open(store);
+    const tab = document.body.appendChild(document.createElement("button"));
+    tab.setAttribute("data-test", "assistant-minimised-focus");
+    await flushPromises();
+    const controls = wrapper
+      .get('[data-test="assistant-thread-header"]')
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) => /^assistant-shell-(place-(full|window)|minimise|close)$/.test(id ?? ""));
+    expect(controls).toEqual([
+      "assistant-shell-place-full",
+      "assistant-shell-place-window",
+      "assistant-shell-minimise",
+      "assistant-shell-close",
+    ]);
+    expect(wrapper.get('[data-test="assistant-shell-minimise"]').attributes("aria-label")).toBe(
+      "Minimize to tray",
+    );
+    await wrapper.get('[data-test="assistant-shell-minimise"]').trigger("click");
+    await flushPromises();
+    expect(store.state.shell.placement.kind).toBe("hidden");
+    expect(store.windowOf(sid)?.state).toBe("minimised");
+    expect(store.state.shell.trayOrder).toEqual([sid]);
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("offers Minimise in the side panel only once its chat has something to keep, never in the sheet", async () => {
+    const empty = setup();
+    const sid = open(empty.store);
+    empty.store.state.sessions[sid].messages.length = 0;
+    await flushPromises();
+    expect(empty.wrapper.find('[data-test="assistant-shell-minimise"]').exists()).toBe(false);
+    empty.wrapper.unmount();
+    const sheet = setup({ sheet: true });
+    open(sheet.store);
+    await flushPromises();
+    expect(sheet.wrapper.find('[data-test="assistant-shell-minimise"]').exists()).toBe(false);
+  });
+
+  it("still minimises a full-page chat and starts the page over", async () => {
+    const { wrapper, store } = setup({ placement: "full" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "full_view" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("q") });
+    store.open({ kind: "full" }, { focus: "none" });
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-shell-minimise"]').trigger("click");
+    await flushPromises();
+    expect(store.state.shell.placement.kind).toBe("full");
+    expect(store.state.shell.activeSid).not.toBe(sid);
+    expect(store.windowOf(sid)?.state).toBe("minimised");
+  });
+
   function mountMenus(props: Partial<AssistantShellProps> = {}) {
     fake.current = fakeAssistant();
     const { store } = fake.current;
@@ -1804,9 +1929,50 @@ describe("AssistantShell history states", () => {
     store.state.sessions[sid].turnMeta.ownedByThisTab = false;
     await flushPromises();
     expect(wrapper.get('[data-test="assistant-shell-elsewhere-status"]').text()).toBe(
-      "Answering in another tab",
+      "Answering in another session",
     );
     expect(wrapper.find('[data-test="assistant-shell-elsewhere-stop"]').exists()).toBe(true);
+  });
+
+  it("says another session answers a chat another login runs, never Reconnecting (#3955)", async () => {
+    const sid = "0190ffff-0000-7000-8000-00000003955a";
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    vi.spyOn(assistant, "getChat").mockResolvedValue({
+      session_id: sid,
+      title: "Why 5xx?",
+      created_at: 1,
+      updated_at: 1,
+      last_committed_seq: 1,
+      active_turn: true,
+      active_turn_id: "t9",
+      turns: [{ turn_id: "t9", user: { text: "why 5xx?" }, frames: [], status: "running" }],
+    } as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(assistantKeys.activeChats("default"), {
+      chats: [
+        {
+          session_id: sid,
+          title: "Why 5xx?",
+          created_at: 1,
+          updated_at: 1,
+          active_turn: true,
+          active_turn_id: "t9",
+          active_turn_client_id: "other-login",
+        },
+      ],
+    });
+    const { wrapper, store } = setup({}, "available", { persistence: true }, undefined, {
+      queryClient,
+    });
+    await fake.current.history.open({ sid });
+    store.setActive(sid);
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    await flushPromises();
+    expect(store.state.sessions[sid].turnMeta.ownedByThisTab).toBe(false);
+    expect(wrapper.get('[data-test="assistant-shell-elsewhere-status"]').text()).toBe(
+      "Still answering in another session",
+    );
+    fake.current.history.dispose();
   });
 
   it("mounts on a chat another tab is running with no card yet, as right after a reload", async () => {

@@ -68,14 +68,12 @@ import ConstrainedPage from "@/components/common/ConstrainedPage.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import SectionRail from "@/components/common/SectionRail.vue";
 import { type SectionHubGroup, type SectionHubItem } from "@/components/common/SectionHub.vue";
-import { defineComponent, ref, onBeforeMount, onActivated, onUpdated, computed, watch } from "vue";
+import { defineComponent, ref, onBeforeMount, onActivated, onUpdated, computed } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { useOrgRole } from "@/composables/useOrgRole";
-import { deniedOrgAdmin, isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
   buildFeatureGateContext,
@@ -86,9 +84,6 @@ import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSetting
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
-
-// Org-wide AI settings; members keep their own notes in the assistant panel.
-const ADMIN_ONLY_ROUTES = new Set<unknown>(["aiToolsets", "aiMemory"]);
 
 export default defineComponent({
   name: "AppSettings",
@@ -101,7 +96,6 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
-    const { isRoot } = useOrgRole();
     const router: any = useRouter();
     const route = useRoute();
 
@@ -120,8 +114,6 @@ export default defineComponent({
       telephonySettings: "telephony",
       storageSettings: "storageSettings",
       cipherKeys: "cipher-keys",
-      secrets: "secrets",
-      secretStoreStatus: "secret_store_status",
       aiToolsets: "ai_toolsets",
       aiMemory: "ai_memory",
       license: "license",
@@ -210,11 +202,6 @@ export default defineComponent({
         toGeneral();
         return;
       }
-      // Org-wide AI settings are admin only; an unknown role (config still loading) does not redirect.
-      if (ADMIN_ONLY_ROUTES.has(name) && deniedOrgAdmin(store.state)) {
-        toGeneral();
-        return;
-      }
       // A cold load has no org config yet; redirecting then would bounce a valid deep link.
       const slackConfigLoaded = typeof store.state.zoConfig?.slack_enabled === "boolean";
       if (name === "slack" && slackConfigLoaded && !slackVisible.value) {
@@ -225,8 +212,6 @@ export default defineComponent({
     onBeforeMount(handleSettingsRouting);
     onActivated(handleSettingsRouting);
     onUpdated(handleSettingsRouting);
-    // A member's hidden rail does not re-render when the config lands, so react to the flag itself.
-    watch(() => deniedOrgAdmin(store.state), handleSettingsRouting);
 
     // Order the section groups appear in (hub + switcher).
     const settingsGroupOrder = [
@@ -282,8 +267,7 @@ export default defineComponent({
       const aiToolsetsVisible =
         aiToolsetsLicense !== "hidden" &&
         aiAssistantLicense !== "hidden" &&
-        aiToolsetsAccess.visible &&
-        isOrgAdmin(store.state);
+        aiToolsetsAccess.visible;
       const aiToolsetsLicenseLocked =
         aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
       const byobLicense = featureState(z?.features, "byob");
@@ -318,27 +302,6 @@ export default defineComponent({
           visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
-        },
-        {
-          key: "secrets",
-          label: t("secrets.title"),
-          description: t("secrets.navDesc"),
-          icon: "lock",
-          to: { name: "secrets", query: { org_identifier: org } },
-          // The store API exists only in enterprise builds.
-          visible: config.isEnterprise == "true",
-          dataTest: "management-secrets-tab",
-          group: "Access & Security",
-        },
-        {
-          key: "secret_store_status",
-          label: t("secrets.rootStatus.title"),
-          description: t("secrets.rootStatus.navDesc"),
-          icon: "dns",
-          to: { name: "secretStoreStatus", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true" && meta && isRoot.value,
-          dataTest: "management-secret-store-status-tab",
-          group: "Operations",
         },
         {
           key: "regex_patterns",

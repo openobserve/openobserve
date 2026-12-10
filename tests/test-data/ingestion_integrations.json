@@ -200,6 +200,51 @@
     "category": "devops"
   },
   {
+    "path": "/ingestion/devops/gitlab",
+    "label": "GitLab CI",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/circleci",
+    "label": "CircleCI",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/buildkite",
+    "label": "Buildkite",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/azure-devops",
+    "label": "Azure DevOps",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/argocd",
+    "label": "Argo CD",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/argo-rollouts",
+    "label": "Argo Rollouts",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/argo-workflows",
+    "label": "Argo Workflows",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/fluxcd",
+    "label": "Flux CD",
+    "category": "devops"
+  },
+  {
+    "path": "/ingestion/devops/tekton",
+    "label": "Tekton",
+    "category": "devops"
+  },
+  {
     "path": "/ingestion/networking/netflow",
     "label": "Netflow",
     "category": "networking"
@@ -287,6 +332,11 @@
   {
     "path": "/ingestion/recommended/gpu",
     "label": "GPU (DCGM Exporter)",
+    "category": "recommended"
+  },
+  {
+    "path": "/ingestion/recommended/vmware",
+    "label": "VMware vSphere",
     "category": "recommended"
   },
   {

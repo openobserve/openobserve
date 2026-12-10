@@ -1165,7 +1165,11 @@ pub async fn get_incident_rca_run(
     }
     match infra::table::rca_runs::get(&org_id, &run_id).await {
         Ok(Some(run)) if run.incident_id.as_deref() == Some(incident_id.as_str()) => {
-            MetaHttpResponse::json(infra::table::rca_runs::to_run(run))
+            let mut run = infra::table::rca_runs::to_run(run);
+            if let Some(result) = run.result.as_mut() {
+                config::meta::oncall::rca_run::result_timeline_in_micros(result);
+            }
+            MetaHttpResponse::json(run)
         }
         Ok(_) => MetaHttpResponse::not_found("Run not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -3316,7 +3320,7 @@ mod tests {
                 "page_recommendation": {"action": "page", "reason": "r"},
                 "report_ref": "report",
             },
-            "timeline": [{"at": 500, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+            "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
         }))
         .unwrap();
         let end = record_run_end(&RunEndInput {
@@ -3450,7 +3454,7 @@ mod tests {
         assert!(card["leading"].is_null() && card["verdict_so_far"].is_null());
         assert_eq!(
             body["timeline"],
-            json!([{"at": 500, "text": "Errors began", "status": "confirmed", "evidence_numbers": [1]}])
+            json!([{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_numbers": [1]}])
         );
         let h1 = &body["hypotheses"][0];
         assert_eq!(h1["id"], "h1");
@@ -5487,7 +5491,7 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &detection.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         infra::table::alert_incidents::add_alert_to_incident(
             &sid(&org, "case"),
