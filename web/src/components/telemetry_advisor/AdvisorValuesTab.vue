@@ -22,109 +22,123 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :stream="stream"
       :reason="t('telemetryAdvisor.analyse.valuesReason')"
     />
-    <div v-else class="flex min-h-0 flex-1 gap-4 p-4 max-md:flex-col">
-      <div class="flex w-72 shrink-0 flex-col gap-2 max-md:w-full">
-        <OText variant="meta" as="p">{{ t("telemetryAdvisor.values.fieldsLine") }}</OText>
-        <OTable
-          :data="valueFields"
-          :columns="fieldColumns"
-          row-key="field"
-          pagination="none"
-          :fill-height="false"
-          :show-global-filter="false"
-          :loading="sampleLoading"
-          :row-class="
-            (row: FieldStats) => (row.field === selected ? 'bg-table-row-selected-bg' : '')
-          "
-          data-test="telemetry-advisor-value-fields"
-          @row-click="(row: FieldStats) => pick(row.field)"
+    <template v-else>
+      <div
+        class="px-page-edge border-table-row-divider flex shrink-0 items-center gap-2 border-b py-2"
+      >
+        <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
+          t("telemetryAdvisor.period.values")
+        }}</OText>
+        <OButton
+          variant="outline"
+          size="icon-sm"
+          icon-left="refresh"
+          :disabled="!selected"
+          :loading="live.state.value === 'running'"
+          :aria-label="t('telemetryAdvisor.refresh')"
+          data-test="telemetry-advisor-values-refresh"
+          @click="pick(selected)"
         >
-          <template #empty>
-            <OEmptyState size="inline" icon="info" :title="t('telemetryAdvisor.values.noFields')" />
-          </template>
-        </OTable>
+          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
+        </OButton>
+        <AdvisorAboutButton
+          :label="t('telemetryAdvisor.values.about')"
+          data-test="telemetry-advisor-values-about"
+        >
+          <OText variant="meta" as="p">{{ t("telemetryAdvisor.values.fieldsLine") }}</OText>
+        </AdvisorAboutButton>
       </div>
-      <div class="flex min-w-0 flex-1 flex-col gap-2">
-        <div class="flex items-center gap-2">
-          <OText variant="meta" as="p" class="flex-1">{{
-            t("telemetryAdvisor.period.values")
-          }}</OText>
-          <OButton
-            v-if="selected"
-            variant="outline"
-            size="icon-sm"
-            icon-left="refresh"
-            :loading="live.state.value === 'running'"
-            data-test="telemetry-advisor-values-refresh"
-            @click="pick(selected)"
+      <div class="px-page-edge flex min-h-0 flex-1 gap-4 py-3 max-md:flex-col">
+        <div class="flex w-72 shrink-0 flex-col gap-2 max-md:w-full">
+          <OTable
+            :data="valueFields"
+            :columns="fieldColumns"
+            row-key="field"
+            pagination="none"
+            :fill-height="false"
+            :show-global-filter="false"
+            :loading="sampleLoading"
+            :row-class="
+              (row: FieldStats) => (row.field === selected ? 'bg-table-row-selected-bg' : '')
+            "
+            data-test="telemetry-advisor-value-fields"
+            @row-click="(row: FieldStats) => pick(row.field)"
           >
-            <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-          </OButton>
+            <template #empty>
+              <OEmptyState
+                size="inline"
+                icon="info"
+                :title="t('telemetryAdvisor.values.noFields')"
+              />
+            </template>
+          </OTable>
         </div>
-        <OBanner
-          v-if="live.partial.value"
-          variant="warning"
-          dense
-          data-test="telemetry-advisor-values-partial"
-        >
-          {{ t("telemetryAdvisor.live.partial") }}
-        </OBanner>
-        <OTable
-          :data="live.groups.value"
-          :columns="valueColumns"
-          row-key="key"
-          pagination="none"
-          :fill-height="false"
-          :show-global-filter="false"
-          :loading="live.state.value === 'running' && !live.groups.value.length"
-          :error="live.state.value === 'error' ? live.error.value : null"
-          data-test="telemetry-advisor-values-table"
-        >
-          <template #cell-value="{ row }">
-            <span v-if="row.other" class="text-text-secondary">{{
-              t("telemetryAdvisor.values.other")
-            }}</span>
-            <span v-else-if="row.key === null" class="text-text-secondary">{{
-              t("telemetryAdvisor.values.empty")
-            }}</span>
-            <OText v-else variant="mono" truncate>{{ row.key }}</OText>
-          </template>
-          <template #cell-share="{ row }">
-            <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
-          </template>
-          <template #cell-actions="{ row }">
-            <OButton
-              v-if="!row.other"
-              variant="ghost"
-              size="icon-sm"
-              icon-left="search"
-              :data-test="`telemetry-advisor-values-logs-${row.key}`"
-              @click="openLogs(row.key)"
-            >
-              <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
-            </OButton>
-          </template>
-          <template #empty>
-            <OEmptyState
-              v-if="live.state.value !== 'running'"
-              size="inline"
-              icon="info"
-              :title="
-                selected ? t('telemetryAdvisor.values.noRows') : t('telemetryAdvisor.values.pick')
-              "
-            />
-          </template>
-          <template #error="{ message }">
-            <OEmptyState
-              preset="load-error"
-              size="inline"
-              :description="raw(message)"
-              @action="pick(selected)"
-            />
-          </template>
-        </OTable>
+        <div class="flex min-w-0 flex-1 flex-col gap-2">
+          <OBanner
+            v-if="live.partial.value"
+            variant="warning"
+            dense
+            data-test="telemetry-advisor-values-partial"
+          >
+            {{ t("telemetryAdvisor.live.partial") }}
+          </OBanner>
+          <OTable
+            :data="live.groups.value"
+            :columns="valueColumns"
+            row-key="key"
+            pagination="none"
+            :fill-height="false"
+            :show-global-filter="false"
+            :loading="live.state.value === 'running' && !live.groups.value.length"
+            :error="live.state.value === 'error' ? live.error.value : null"
+            data-test="telemetry-advisor-values-table"
+          >
+            <template #cell-value="{ row }">
+              <span v-if="row.other" class="text-text-secondary">{{
+                t("telemetryAdvisor.values.other")
+              }}</span>
+              <span v-else-if="row.key === null" class="text-text-secondary">{{
+                t("telemetryAdvisor.values.empty")
+              }}</span>
+              <OText v-else variant="mono" truncate>{{ row.key }}</OText>
+            </template>
+            <template #cell-share="{ row }">
+              <OProgressBar :value="share(row.count)" size="sm" class="w-full" />
+            </template>
+            <template #cell-actions="{ row }">
+              <OButton
+                v-if="!row.other"
+                variant="ghost"
+                size="icon-sm"
+                icon-left="search"
+                :data-test="`telemetry-advisor-values-logs-${row.key}`"
+                @click="openLogs(row.key)"
+              >
+                <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
+              </OButton>
+            </template>
+            <template #empty>
+              <OEmptyState
+                v-if="live.state.value !== 'running'"
+                size="inline"
+                icon="info"
+                :title="
+                  selected ? t('telemetryAdvisor.values.noRows') : t('telemetryAdvisor.values.pick')
+                "
+              />
+            </template>
+            <template #error="{ message }">
+              <OEmptyState
+                preset="load-error"
+                size="inline"
+                :description="raw(message)"
+                @action="pick(selected)"
+              />
+            </template>
+          </OTable>
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
@@ -152,6 +166,7 @@ import {
   useAdvisorLiveSearch,
   type LiveGroup,
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
+import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
 import { formatShare, groupTotal } from "./advisorFormat";
 import { logsLocation, valueWhere } from "./advisorRoute";

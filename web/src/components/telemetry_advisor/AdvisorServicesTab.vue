@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="telemetry-advisor-services-table"
       >
         <template #toolbar>
-          <OText variant="meta" as="p" class="min-w-0 flex-1">{{
+          <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
             t("telemetryAdvisor.period.spans")
           }}</OText>
         </template>

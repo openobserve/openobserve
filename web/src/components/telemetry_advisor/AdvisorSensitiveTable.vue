@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @pagination-change="onPageChange"
     >
       <template #toolbar>
-        <OText variant="meta" class="min-w-0 flex-1">{{ coverage }}</OText>
+        <OText variant="meta" class="min-h-8.5 min-w-0 flex-1 content-center">{{ coverage }}</OText>
       </template>
       <template #toolbar-trailing>
         <OButton

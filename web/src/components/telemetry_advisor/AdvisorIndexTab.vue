@@ -15,21 +15,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-2 p-4" data-test="telemetry-advisor-index">
-    <OText variant="meta" as="p">{{
-      t("telemetryAdvisor.period.queries", { days: windowDays })
-    }}</OText>
+  <div
+    class="card-container flex min-h-0 flex-1 flex-col overflow-hidden"
+    data-test="telemetry-advisor-index"
+  >
     <OTable
+      :frame="false"
       :data="rows"
       :columns="columns"
       row-key="finding_key"
       pagination="none"
-      :fill-height="false"
       :show-global-filter="false"
       :loading="loading"
       :row-actions="rowActions"
       data-test="telemetry-advisor-index-table"
     >
+      <template #toolbar>
+        <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
+          t("telemetryAdvisor.period.queries", { days: windowDays })
+        }}</OText>
+      </template>
+      <template #toolbar-trailing>
+        <OButton
+          variant="outline"
+          size="icon-sm"
+          icon-left="refresh"
+          :loading="fetching"
+          :aria-label="t('telemetryAdvisor.refresh')"
+          data-test="telemetry-advisor-index-refresh"
+          @click="emit('refresh')"
+        >
+          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
+        </OButton>
+      </template>
       <template #cell-kind="{ row }">
         <OTag type="advisorFindingKind" :value="row.kind" />
       </template>
@@ -62,6 +80,8 @@ import { useRouter } from "vue-router";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OText from "@/lib/core/Typography/OText.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
@@ -76,8 +96,10 @@ const props = defineProps<{
   stream: string;
   findings: FindingView[];
   loading: boolean;
+  fetching: boolean;
   windowDays: number;
 }>();
+const emit = defineEmits<{ refresh: [] }>();
 
 const { t } = useI18nTyped();
 const router = useRouter();

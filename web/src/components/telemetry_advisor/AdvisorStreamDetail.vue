@@ -137,7 +137,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :stream="stream"
         :findings="findings"
         :loading="findingsQuery.isPending.value"
+        :fetching="findingsQuery.isFetching.value"
         :window-days="windowDays"
+        @refresh="findingsQuery.refetch()"
       />
       <AdvisorStreamSensitive v-else-if="sub === 'sensitive'" :stream="stream" />
       <AdvisorServicesTab

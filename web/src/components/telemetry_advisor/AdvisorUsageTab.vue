@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       class="px-page-edge border-table-row-divider flex shrink-0 items-center gap-2 border-b py-2"
     >
-      <OText variant="meta" as="p" class="min-w-0 flex-1">{{
+      <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
         t("telemetryAdvisor.period.queries", { days: windowDays })
       }}</OText>
       <OButton

@@ -40272,6 +40272,7 @@
       "failed": "Could not start the analysis: {message}"
     },
     "values": {
+      "about": "About these fields",
       "fieldsLine": "Fields with at most 50 distinct values in the sample",
       "noFields": "No field with few values in the sample",
       "pick": "Pick a field",
