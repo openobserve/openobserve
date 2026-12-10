@@ -16,13 +16,17 @@
 use std::cmp::max;
 
 use chrono::Utc;
-use config::meta::sql::TableReferenceExt;
-use infra::{cache::stats, errors::Error, file_list::FileId, schema::unwrap_stream_settings};
+use config::meta::stream::{StreamSettings, StreamType};
+use infra::{cache::stats, errors::Error, file_list::FileId};
 
-use crate::{
-    partition::sql_context::{PartitionMode, PartitionSqlContext},
-    query_range::get_settings_max_query_range,
-};
+use crate::query_range::get_settings_max_query_range;
+
+/// One stream a search reads.
+pub struct ScannedStream {
+    pub name: String,
+    pub stream_type: StreamType,
+    pub settings: StreamSettings,
+}
 
 /// Result of collecting stream file information across all streams in a query.
 pub struct StreamFiles {
@@ -33,94 +37,41 @@ pub struct StreamFiles {
     pub max_query_range_in_hour: i64,
 }
 
-/// For each stream in the query, either queries the actual file list or
-/// estimates file metadata from stream statistics (when using single partition
-/// or using approximate partitioning).
+/// The files each stream holds in `time_range`, from the file list, or estimated from the
+/// stream's stats when its settings ask for approximate partitioning.
 pub async fn collect_stream_files(
     trace_id: &str,
+    org_id: &str,
     user_id: Option<&str>,
-    ctx: &PartitionSqlContext,
+    streams: &[ScannedStream],
+    time_range: (i64, i64),
 ) -> Result<StreamFiles, Error> {
     let start = std::time::Instant::now();
-    let sql = &ctx.sql;
-    let org_id = &sql.org_id;
-    let stream_type = sql.stream_type;
-    let schemas = &sql.schemas;
-    let time_range = sql.time_range;
-    let query_duration_secs = (time_range.1 - time_range.0) / 1000 / 1000;
-
-    let mut files = Vec::with_capacity(schemas.len() * 10);
+    let mut files = Vec::with_capacity(streams.len() * 10);
     let mut max_query_range = 0;
     let mut max_query_range_in_hour = 0;
 
-    for (stream, schema) in schemas.iter() {
-        let stream_type = stream.get_stream_type(stream_type);
-        let stream_name = stream.stream_name();
-        let stream_settings = unwrap_stream_settings(schema.schema()).unwrap_or_default();
-        let stats = stats::get_stream_stats(org_id, &stream_name, stream_type);
-        let use_stream_stats_for_partition = stream_settings.approx_partition;
+    for stream in streams {
         let settings_max_query_range =
-            get_settings_max_query_range(stream_settings.max_query_range, org_id, user_id).await;
+            get_settings_max_query_range(stream.settings.max_query_range, org_id, user_id).await;
         max_query_range = max(
             max_query_range,
             settings_max_query_range.saturating_mul(3600 * 1_000_000),
         );
         max_query_range_in_hour = max(max_query_range_in_hour, settings_max_query_range);
 
-        if ctx.mode != PartitionMode::Single && !use_stream_stats_for_partition {
+        if stream.settings.approx_partition {
+            files.push(approx_stream_file(trace_id, org_id, stream, time_range).await);
+        } else {
             let stream_files = crate::file_list::query_ids(
                 trace_id,
                 org_id,
-                stream_type,
-                &stream_name,
+                stream.stream_type,
+                &stream.name,
                 time_range,
             )
             .await?;
             files.extend(stream_files);
-        } else {
-            let data_retention = db::organization::stream_retention_days(
-                org_id,
-                stream_type,
-                &stream_name,
-                stream_settings.data_retention,
-            )
-            .await
-            .unwrap_or_else(|e| {
-                log::warn!(
-                    "[trace_id {trace_id}] can't read retention of {org_id}/{stream_name}, estimating with the global value: {e}"
-                );
-                db::organization::global_retention_days(stream_type)
-            });
-            let mut data_retention = data_retention * 24 * 60 * 60;
-
-            // if stats.doc_time_max is 0, handle the case by using current time
-            let data_end_time = if stats.doc_time_max == 0 {
-                Utc::now().timestamp_micros()
-            } else {
-                std::cmp::min(Utc::now().timestamp_micros(), stats.doc_time_max)
-            };
-
-            let data_retention_based_on_stats = (data_end_time - stats.doc_time_min) / 1000 / 1000;
-
-            if data_retention_based_on_stats > 0 {
-                data_retention = std::cmp::min(data_retention, data_retention_based_on_stats);
-            };
-            if data_retention == 0 {
-                log::warn!("Data retention is zero, setting to 1 to prevent division by zero");
-                data_retention = 1;
-            }
-            let records = (stats.doc_num as i64 / data_retention) * query_duration_secs;
-            let file_original_size =
-                (stats.storage_size as i64 / data_retention) * query_duration_secs;
-            log::info!(
-                "[trace_id {trace_id}] using approximation: stream: {stream_name}, records: {records}, original_size: {file_original_size}, data_retention in seconds: {data_retention}",
-            );
-            files.push(FileId {
-                id: Utc::now().timestamp_micros(),
-                records,
-                original_size: file_original_size,
-                deleted: false,
-            });
         }
     }
 
@@ -144,63 +95,83 @@ pub async fn collect_stream_files(
     })
 }
 
+/// One file standing for what `stream` holds in `time_range`, prorated from its stats over its
+/// retained data, so no file list is read.
+pub async fn approx_stream_file(
+    trace_id: &str,
+    org_id: &str,
+    stream: &ScannedStream,
+    (start_time, end_time): (i64, i64),
+) -> FileId {
+    let stream_name = &stream.name;
+    let stats = stats::get_stream_stats(org_id, stream_name, stream.stream_type);
+    let data_retention = db::organization::stream_retention_days(
+        org_id,
+        stream.stream_type,
+        stream_name,
+        stream.settings.data_retention,
+    )
+    .await
+    .unwrap_or_else(|e| {
+        log::warn!(
+            "[trace_id {trace_id}] can't read retention of {org_id}/{stream_name}, estimating with the global value: {e}"
+        );
+        db::organization::global_retention_days(stream.stream_type)
+    });
+    let mut data_retention = data_retention * 24 * 60 * 60;
+
+    // if stats.doc_time_max is 0, handle the case by using current time
+    let data_end_time = if stats.doc_time_max == 0 {
+        Utc::now().timestamp_micros()
+    } else {
+        std::cmp::min(Utc::now().timestamp_micros(), stats.doc_time_max)
+    };
+
+    let data_retention_based_on_stats = (data_end_time - stats.doc_time_min) / 1000 / 1000;
+
+    if data_retention_based_on_stats > 0 {
+        data_retention = std::cmp::min(data_retention, data_retention_based_on_stats);
+    };
+    if data_retention == 0 {
+        log::warn!("Data retention is zero, setting to 1 to prevent division by zero");
+        data_retention = 1;
+    }
+    let query_duration_secs = (end_time - start_time) / 1000 / 1000;
+    let records = (stats.doc_num as i64 / data_retention) * query_duration_secs;
+    let original_size = (stats.storage_size as i64 / data_retention) * query_duration_secs;
+    log::info!(
+        "[trace_id {trace_id}] using approximation: stream: {stream_name}, records: {records}, original_size: {original_size}, data_retention in seconds: {data_retention}",
+    );
+    FileId {
+        id: Utc::now().timestamp_micros(),
+        records,
+        original_size,
+        deleted: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use arrow_schema::{DataType, Field, Schema};
-    use config::meta::stream::StreamType;
-
     use super::*;
-    use crate::partition::PartitionQuery;
-
-    async fn files_for(stream: &str, sql: &str, settings: &str) -> StreamFiles {
-        let schema = Schema::new_with_metadata(
-            vec![
-                Field::new("_timestamp", DataType::Int64, false),
-                Field::new("duration", DataType::Int64, true),
-            ],
-            HashMap::from([("settings".to_string(), settings.to_string())]),
-        );
-        infra::db_init().await.unwrap();
-        infra::schema::merge(
-            "range_test",
-            stream,
-            StreamType::Logs,
-            &schema,
-            Some(1_700_000_000_000_000),
-        )
-        .await
-        .unwrap();
-        let req = PartitionQuery {
-            streaming_aggs: true,
-            ..PartitionQuery::window(sql, 1_700_000_000_000_000, 1_700_086_400_000_000)
-        };
-        let ctx = PartitionSqlContext::new("range_test", &req, "range_test", StreamType::Logs)
-            .await
-            .unwrap();
-        collect_stream_files("range_test", None, &ctx)
-            .await
-            .unwrap()
-    }
 
     #[tokio::test]
-    async fn test_max_query_range_reported_without_file_list() {
-        for (stream, sql, settings) in [
-            (
-                "single_range",
-                r#"SELECT * FROM "single_range" ORDER BY duration DESC"#,
-                r#"{"max_query_range":5}"#,
-            ),
-            (
-                "approx_range",
-                r#"SELECT * FROM "approx_range" ORDER BY _timestamp DESC"#,
-                r#"{"max_query_range":5,"approx_partition":true}"#,
-            ),
-        ] {
-            let files = files_for(stream, sql, settings).await;
-            assert_eq!(files.max_query_range_in_hour, 5, "{stream}");
-            assert_eq!(files.max_query_range, 5 * 3600 * 1_000_000, "{stream}");
-        }
+    async fn an_approximated_stream_reports_its_max_query_range_without_a_file_list() {
+        infra::db_init().await.unwrap();
+        let stream = ScannedStream {
+            name: "approx_range".to_string(),
+            stream_type: StreamType::Logs,
+            settings: StreamSettings {
+                max_query_range: 5,
+                approx_partition: true,
+                ..Default::default()
+            },
+        };
+        let window = (1_700_000_000_000_000, 1_700_086_400_000_000);
+        let files = collect_stream_files("range_test", "range_test", None, &[stream], window)
+            .await
+            .unwrap();
+        assert_eq!(files.files.len(), 1);
+        assert_eq!(files.max_query_range_in_hour, 5);
+        assert_eq!(files.max_query_range, 5 * 3600 * 1_000_000);
     }
 }

@@ -16,8 +16,6 @@
 use config::{get_config, meta::cluster::RoleGroup};
 use infra::{cluster::get_cached_online_querier_nodes, errors::Error};
 
-use super::sql_context::PartitionSqlContext;
-
 /// Resolves the effective CPU core count for the querier nodes that will
 /// actually handle this query, then estimates the total seconds required.
 ///
@@ -27,7 +25,8 @@ use super::sql_context::PartitionSqlContext;
 /// online querier nodes are summed.
 pub async fn estimated_secs(
     trace_id: &str,
-    _ctx: &PartitionSqlContext,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] org_id: &str,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] stream_key: &str,
     role_group: Option<RoleGroup>,
     original_size: usize,
 ) -> Result<usize, Error> {
@@ -41,12 +40,8 @@ pub async fn estimated_secs(
 
     #[cfg(feature = "enterprise")]
     let cpu_cores = {
-        let stream_key = _ctx.sql.get_first_stream_key();
         let selected = o2_enterprise::enterprise::search::admission::node_selection::select_nodes(
-            &_ctx.sql.org_id,
-            &stream_key,
-            nodes,
-            role_group,
+            org_id, stream_key, nodes, role_group,
         )
         .await;
         selected.iter().map(|n| n.cpu_num).sum::<u64>() as usize

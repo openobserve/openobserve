@@ -59,7 +59,7 @@ use crate::{
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
-        self, PartitionCache, PartitionPlan, PartitionQuery,
+        self, PartitionPlan,
         by_time::{RowsPartition, RowsSource},
     },
 };
@@ -119,23 +119,11 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
 
-        let cache = if req.use_cache {
-            PartitionCache::On(&req)
-        } else {
-            PartitionCache::Off
-        };
-        let plan = partition::plan_partitions(
-            trace_id,
-            &input.org_id,
-            input.user_id.as_deref(),
-            input.stream_type,
-            &PartitionQuery::of_search(&req),
-            cache,
-        )
-        .instrument(tracing::info_span!(
-            "src::service::search::stream_execution::get_partitions"
-        ))
-        .await?;
+        let plan = partition::plan_partitions(input)
+            .instrument(tracing::info_span!(
+                "src::service::search::stream_execution::get_partitions"
+            ))
+            .await?;
 
         let uncached = |range| RowsPartition {
             range,

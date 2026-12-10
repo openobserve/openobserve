@@ -44,7 +44,9 @@ use std::sync::LazyLock as Lazy;
 
 use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
 use config::meta::{
-    search::{Response, SearchEventType},
+    cluster::RoleGroup,
+    search::Response,
+    sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
     stream::StreamType,
 };
 use infra::errors::Error;
@@ -56,8 +58,9 @@ pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
 use crate::{
     input::{SearchInput, SearchMode},
     partition::{
-        PartitionCache, PartitionPlan, PartitionQuery, plan_partitions,
-        sql_context::PartitionSqlContext, stream_files::collect_stream_files,
+        by_time::{row_partitions, time_step},
+        cpu_cores::estimated_secs,
+        stream_files::{ScannedStream, approx_stream_file, collect_stream_files},
     },
     streaming::collect::{FailOn, collect_chunks, collect_multi},
 };
@@ -93,50 +96,57 @@ pub async fn search_multi(
     collect_multi(inputs, per_query_response, post_vrl, fail_on).await
 }
 
-/// The time windows `sql` is searched in over `window`, in read order.
-#[tracing::instrument(name = "service:search:time_partitions", skip(sql))]
-pub async fn time_partitions(
+/// Cuts `window` of one stream into newest-first windows sized by the data it holds there, as a
+/// time-ordered row search would be cut.
+#[tracing::instrument(name = "service:search:time_windows", skip_all)]
+pub async fn time_windows(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
-    stream_type: StreamType,
-    sql: &str,
-    (start_time, end_time): (i64, i64),
-    search_type: Option<SearchEventType>,
+    (stream_type, stream_name): (StreamType, &str),
+    window: (i64, i64),
+    role_group: RoleGroup,
 ) -> Result<Vec<[i64; 2]>, Error> {
-    let query = PartitionQuery {
-        search_type,
-        ..PartitionQuery::window(sql, start_time, end_time)
-    };
-    let plan = plan_partitions(
-        trace_id,
-        org_id,
-        user_id,
+    let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
+    let stream = ScannedStream {
+        name: stream_name.to_string(),
         stream_type,
-        &query,
-        PartitionCache::Off,
-    )
-    .await?;
-    Ok(match plan {
-        PartitionPlan::ByTime { parts, .. } => parts.into_iter().map(|part| part.range).collect(),
-        PartitionPlan::Aggregate { partitions, .. } => partitions,
-        PartitionPlan::Whole => vec![[start_time, end_time]],
-    })
+        settings: settings.map(|s| (*s).clone()).unwrap_or_default(),
+    };
+    let files = collect_stream_files(trace_id, org_id, user_id, &[stream], window).await?;
+
+    let stream_key = format!("{stream_type}/{stream_name}");
+    let size = files.original_size as usize;
+    let total_secs = estimated_secs(trace_id, org_id, &stream_key, Some(role_group), size).await?;
+    let step = time_step(trace_id, window, total_secs, files.max_query_range);
+    let parts = row_partitions(window, step, OrderBy::Desc, None);
+    Ok(parts.into_iter().map(|part| part.range).collect())
 }
 
-/// The original bytes a search of `sql` over `window` would scan, read from the file list without
-/// planning it.
+/// The original bytes a search of `sql` over `window` would scan, prorated from its streams' stats
+/// without reading the file list or planning the query.
 #[tracing::instrument(name = "service:search:estimate_scan_size", skip(sql))]
 pub async fn estimate_scan_size(
     trace_id: &str,
     org_id: &str,
-    user_id: Option<&str>,
     stream_type: StreamType,
     sql: &str,
-    (start_time, end_time): (i64, i64),
+    window: (i64, i64),
 ) -> Result<usize, Error> {
-    let query = PartitionQuery::window(sql, start_time, end_time);
-    let ctx = PartitionSqlContext::new(trace_id, &query, org_id, stream_type).await?;
-    let files = collect_stream_files(trace_id, user_id, &ctx).await?;
-    Ok(files.original_size as usize)
+    let tables = resolve_stream_names_with_type(sql).map_err(|e| Error::Message(e.to_string()))?;
+
+    let mut size = 0;
+    for table in tables {
+        let (name, stream_type) = (table.stream_name(), table.get_stream_type(stream_type));
+        let settings = infra::schema::get_settings(org_id, &name, stream_type).await;
+        let stream = ScannedStream {
+            name,
+            stream_type,
+            settings: settings.map(|s| (*s).clone()).unwrap_or_default(),
+        };
+        size += approx_stream_file(trace_id, org_id, &stream, window)
+            .await
+            .original_size;
+    }
+    Ok(size.max(0) as usize)
 }

@@ -19,7 +19,8 @@ use axum::response::Response;
 use config::{
     get_config,
     meta::{
-        search::{Request, SearchEventType, StreamResponses, TimeOffset},
+        cluster::RoleGroup,
+        search::{Request, StreamResponses, TimeOffset},
         stream::StreamType,
     },
     utils::json,
@@ -29,12 +30,7 @@ use search_service as SearchService;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
-use super::{
-    plan::TraceListPlan,
-    query::{TraceSearchContext, build_partition_query},
-    response::TraceBatch,
-    topk::TopKHeap,
-};
+use super::{plan::TraceListPlan, query::TraceSearchContext, response::TraceBatch, topk::TopKHeap};
 use crate::search::error_utils::map_error_to_http_response;
 
 #[cfg_attr(test, derive(Clone))]
@@ -169,14 +165,13 @@ async fn run(
 
     let base_req = plan.request(&stream_name);
 
-    let partitions = match SearchService::time_partitions(
+    let partitions = match SearchService::time_windows(
         &trace_id,
         &org_id,
         Some(user_id.as_str()),
-        stream_type,
-        &build_partition_query(&stream_name),
+        (stream_type, &stream_name),
         (start_time, end_time),
-        Some(SearchEventType::UI),
+        RoleGroup::Interactive,
     )
     .await
     {

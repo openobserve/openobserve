@@ -55,12 +55,11 @@ pub struct RowsPartition {
 /// positive `max_query_range` (microseconds) caps it.
 pub fn time_step(
     trace_id: &str,
-    ctx: &PartitionSqlContext,
+    (start_time, end_time): (i64, i64),
     total_secs: usize,
     max_query_range: i64,
 ) -> i64 {
     let cfg = get_config();
-    let (start_time, end_time) = ctx.sql.time_range;
     let part_num = total_secs
         .div_ceil(cfg.limit.query_partition_by_secs)
         .clamp(1, cfg.limit.query_partition_max_num.max(1));
@@ -110,6 +109,28 @@ pub(crate) async fn time_ordered_partitions(
     (parts, Some(key))
 }
 
+/// Cuts a time-ordered row query into partitions no longer than `step`, in read order; with a
+/// `grid` of cached cells and the cacheable end, it cuts on the row cache grid around them.
+pub(crate) fn row_partitions(
+    window: (i64, i64),
+    step: i64,
+    order: OrderBy,
+    grid: Option<(&[[i64; 2]], i64)>,
+) -> Vec<RowsPartition> {
+    let mut parts = grid
+        .and_then(|(cached, cacheable_before)| {
+            grid_partitions(window, step, cached, cacheable_before)
+        })
+        .unwrap_or_else(|| plain_partitions(window, step));
+    if order == OrderBy::Desc {
+        parts.reverse();
+    }
+
+    let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
+    split_first_partition(&mut parts, order, mini);
+    parts
+}
+
 /// The row cache key of a request and the cells it already holds in the window, or `None` when
 /// the request may not be cached.
 async fn rows_cache_lookup(
@@ -154,28 +175,6 @@ async fn rows_cache_lookup(
         key.cached_ranges((start, end), retained_from, step).await
     };
     Some((key, cached))
-}
-
-/// Cuts a time-ordered row query into partitions no longer than `step`, in read order; with a
-/// `grid` of cached cells and the cacheable end, it cuts on the row cache grid around them.
-fn row_partitions(
-    window: (i64, i64),
-    step: i64,
-    order: OrderBy,
-    grid: Option<(&[[i64; 2]], i64)>,
-) -> Vec<RowsPartition> {
-    let mut parts = grid
-        .and_then(|(cached, cacheable_before)| {
-            grid_partitions(window, step, cached, cacheable_before)
-        })
-        .unwrap_or_else(|| plain_partitions(window, step));
-    if order == OrderBy::Desc {
-        parts.reverse();
-    }
-
-    let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
-    split_first_partition(&mut parts, order, mini);
-    parts
 }
 
 /// Oldest first; `None` when `step` is under one cell or the window holds no whole cell.

@@ -2363,7 +2363,6 @@ async fn publish_estimate(
             if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
-                Some(&ctx.identity),
                 q.fields.stream_type,
                 &sql,
                 (ctx.start, ctx.end),
