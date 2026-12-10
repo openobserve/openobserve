@@ -32,7 +32,10 @@ export const streamNameListQuery = (org: string, type: string) =>
         hashKey(queryKey) === hashKey(streamKeys.nameList(org, type))
           ? streamKeys.hasDataProbe(org, type)
           : streamKeys.nameList(org, type);
-      const twin = client.getQueryCache().find<any[]>({ queryKey: twinKey, exact: true });
+      const cache = client.getQueryCache();
+      // An invalidated list (a stream was just created) may hold news the twin's read started too early to see.
+      if (cache.find({ queryKey, exact: true })?.state.isInvalidated) return read();
+      const twin = cache.find<any[]>({ queryKey: twinKey, exact: true });
       if (twin?.state.fetchStatus !== "fetching" || !twin.promise) return read();
       return twin.promise.catch((e) => {
         if (e instanceof CancelledError) return read();
