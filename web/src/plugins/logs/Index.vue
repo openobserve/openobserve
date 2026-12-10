@@ -926,6 +926,7 @@ import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
 import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
+import LogsErrorState from "@/plugins/logs/LogsErrorState.vue";
 import LogsNoFtsPanel from "@/plugins/logs/LogsNoFtsPanel.vue";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import LogsAutoRunGuard from "@/plugins/logs/LogsAutoRunGuard.vue";
@@ -1074,8 +1075,7 @@ export default defineComponent({
     LogsDrillDownStreamSelect,
     DrilldownStreamRow,
     DrilldownDimensionList,
-    // Shows only after a failed search.
-    LogsErrorState: defineAsyncComponent(() => import("@/plugins/logs/LogsErrorState.vue")),
+    LogsErrorState,
     LogsAutoRunGuard,
     OBadge,
   },
