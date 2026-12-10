@@ -232,7 +232,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :links="navLinks"
       :flat="store.state.solutionMode === 'security'"
     />
-    <VersionCompareDrawerHost />
+    <VersionCompareDrawerHost v-if="versionCompareMounted" />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -745,6 +745,16 @@ export default defineComponent({
         .then(({ useLockedPanel }) => (assistantLockedPanel.value = useLockedPanel()))
         .catch(() => {});
     });
+
+    // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
+    const versionCompareMounted = ref(false);
+    watch(
+      () => route.query.cmp,
+      (cmp) => {
+        if (cmp) versionCompareMounted.value = true;
+      },
+      { immediate: true },
+    );
 
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
@@ -1957,6 +1967,7 @@ export default defineComponent({
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
       assistantHostsMounted,
+      versionCompareMounted,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,
