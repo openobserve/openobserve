@@ -1532,13 +1532,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <!-- Mounts on the first open, then stays so its filters are kept. -->
-    <RecentSearchesDrawer
-      v-if="recentDrawerMounted"
-      ref="recentDrawerRef"
-      source="logs"
-      @restore="restoreRecent"
-    />
+    <RecentSearchesDrawer ref="recentDrawerRef" source="logs" @restore="restoreRecent" />
     <ODialog
       data-test="search-bar-confirm-dialog"
       ref="confirmDialog"
@@ -1860,7 +1854,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import RecentSearchesButton from "@/components/queryHistory/RecentSearchesButton.vue";
-import type RecentSearchesDrawer from "@/components/queryHistory/RecentSearchesDrawer.vue";
+import RecentSearchesDrawer from "@/components/queryHistory/RecentSearchesDrawer.vue";
 import RecentSearchesFocusDropdown from "@/components/queryHistory/RecentSearchesFocusDropdown.vue";
 import {
   useRecentSearches,
@@ -2045,18 +2039,6 @@ const loadQueryPlanDialog = () =>
     throw error;
   }));
 
-// One request for the drawer chunk, shared by the async component and the opener that watches it fail.
-let recentDrawerChunk: Promise<
-  typeof import("@/components/queryHistory/RecentSearchesDrawer.vue")
-> | null = null;
-const loadRecentSearchesDrawer = () =>
-  (recentDrawerChunk ??= import("@/components/queryHistory/RecentSearchesDrawer.vue").catch(
-    (error) => {
-      recentDrawerChunk = null;
-      throw error;
-    },
-  ));
-
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
@@ -2096,7 +2078,7 @@ export default defineComponent({
     OSwitch,
     OTree,
     RecentSearchesButton,
-    RecentSearchesDrawer: defineAsyncComponent(loadRecentSearchesDrawer),
+    RecentSearchesDrawer,
     RecentSearchesFocusDropdown,
     SavedViewsMenu,
     SavedViewsSubmenu,
@@ -2428,15 +2410,6 @@ export default defineComponent({
     const queryEditorBoxRef = ref<HTMLElement | null>(null);
     const recentFocusRef = ref<InstanceType<typeof RecentSearchesFocusDropdown> | null>(null);
     const recentDrawerRef = ref<InstanceType<typeof RecentSearchesDrawer> | null>(null);
-    const recentDrawerMounted = ref(false);
-    // The filter to open with, held until the drawer's first mount; undefined when no open waits.
-    let pendingRecentStatus: HistoryStatus | null | undefined;
-    watch(recentDrawerRef, (drawer) => {
-      if (!drawer || pendingRecentStatus === undefined) return;
-      const status = pendingRecentStatus;
-      pendingRecentStatus = undefined;
-      drawer.show(status);
-    });
     const recentFocusOpen = ref(false);
 
     const { builderOn: filterBuilderOn, toggle: toggleFilterBuilder } =
@@ -4921,19 +4894,7 @@ export default defineComponent({
 
     const openRecentSearches = (status: HistoryStatus | null = null) => {
       if (!recentSearchesEnabled.value) return false;
-      if (recentDrawerRef.value) {
-        recentDrawerRef.value.show(status);
-        return true;
-      }
-      pendingRecentStatus = status;
-      recentDrawerMounted.value = true;
-      // A failed chunk drops the pending open once Vue has reported it; the next open retries.
-      loadRecentSearchesDrawer().catch(() =>
-        setTimeout(() => {
-          pendingRecentStatus = undefined;
-          recentDrawerMounted.value = false;
-        }),
-      );
+      recentDrawerRef.value?.show(status);
       return true;
     };
 
@@ -5620,7 +5581,6 @@ export default defineComponent({
       queryEditorBoxRef,
       recentFocusRef,
       recentDrawerRef,
-      recentDrawerMounted,
       recentFocusOpen,
       recentFilterSection,
       pickRecentFilterRow,
