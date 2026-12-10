@@ -1848,11 +1848,9 @@ fn validate_environment_update(
                 .to_string(),
         );
     }
-    if stored.is_global {
-        validate_environment_description(&req.description)
-    } else {
-        validate_environment_request(req)
-    }
+    // The name is the stored one, so only the description is new. A renamed loser
+    // (`prod.<id>`) or the global environment would fail the create-time name rule.
+    validate_environment_description(&req.description)
 }
 
 /// The copy a duplicate creates; never global, even when the source is.
@@ -2488,6 +2486,17 @@ mod tests {
         assert!(validate_environment_update(&global, &env_request("GLOBAL", "")).is_err());
         let long = "x".repeat(4097);
         assert!(validate_environment_update(&global, &env_request("global", &long)).is_err());
+    }
+
+    #[test]
+    fn a_renamed_loser_can_still_have_its_description_edited() {
+        let loser = env_record(
+            "2Zx9abcdefghijklmnopqrstuvw",
+            "prod.2Zx9abcdefghijklmnopqrstuvw",
+        );
+        let req = env_request("prod.2Zx9abcdefghijklmnopqrstuvw", "kept after a race");
+        assert!(validate_environment_update(&loser, &req).is_ok());
+        assert!(validate_environment_update(&loser, &env_request("prod", "")).is_err());
     }
 
     /// Design §9.4, the duplicate half.

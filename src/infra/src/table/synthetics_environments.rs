@@ -255,7 +255,7 @@ async fn apply_upsert_in<C: ConnectionTrait>(
         .map(SyntheticsEnvironmentRecord::from);
     if let Some(rival) = rival {
         if incoming_wins(&record, &rival) {
-            let renamed = free_loser_name(conn, &rival).await?;
+            let renamed = loser_name(&rival.name, &rival.id);
             Entity::update_many()
                 .col_expr(Column::Name, Expr::value(renamed))
                 .filter(Column::OrgId.eq(&rival.org_id))
@@ -263,7 +263,7 @@ async fn apply_upsert_in<C: ConnectionTrait>(
                 .exec(conn)
                 .await?;
         } else {
-            record.name = free_loser_name(conn, &record).await?;
+            record.name = loser_name(&record.name, &record.id);
         }
     }
     let updated = Entity::update_many()
@@ -287,44 +287,25 @@ async fn apply_upsert_in<C: ConnectionTrait>(
     Ok(inserted > 0)
 }
 
-/// The first loser name that no other environment of the org holds. A clash would fail the
-/// `(org_id, name)` index and the queue would retry the batch forever.
-async fn free_loser_name<C: ConnectionTrait>(
-    conn: &C,
-    loser: &SyntheticsEnvironmentRecord,
-) -> Result<String, errors::Error> {
-    let id: String = loser
-        .id
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    let short = &id[id.len().saturating_sub(8)..];
-    let long = format!("{id}{}", loser.created_at);
-    for suffix in [short, long.as_str()] {
-        let candidate = loser_name(&loser.name, suffix);
-        let taken = Entity::find()
-            .filter(Column::OrgId.eq(&loser.org_id))
-            .filter(Column::Name.eq(&candidate))
-            .filter(Column::Id.ne(&loser.id))
-            .one(conn)
-            .await?
-            .is_some();
-        if !taken {
-            return Ok(candidate);
-        }
-    }
-    Err(duplicate_name(&loser.name))
-}
-
-/// `<name>-<suffix>` within the 64-char column; the suffix is kept whole and the name is cut.
-fn loser_name(name: &str, suffix: &str) -> String {
-    let suffix: String = suffix.chars().take(NAME_MAX_CHARS - 2).collect();
+/// `<name>.<id>` within the 64-char column. A user name cannot hold `.`, so a loser name never
+/// clashes with one, and the id part keeps two losers apart. It depends only on the row, so
+/// every region picks the same name in any message order. A legacy `{org}/{name}` id is
+/// replaced by a digest of it.
+fn loser_name(name: &str, id: &str) -> String {
+    let suffix = if id.len() <= LOSER_SUFFIX_LEN && id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        id.to_string()
+    } else {
+        sha256::digest(id)[..LOSER_SUFFIX_LEN].to_string()
+    };
     let base: String = name
         .chars()
         .take(NAME_MAX_CHARS - 1 - suffix.len())
         .collect();
-    format!("{base}-{suffix}")
+    format!("{base}.{suffix}")
 }
+
+/// A KSUID is 27 chars.
+const LOSER_SUFFIX_LEN: usize = 27;
 
 /// `synthetics_environments.name` is `VARCHAR(64)`.
 const NAME_MAX_CHARS: usize = 64;
@@ -485,13 +466,13 @@ mod tests {
 
         assert!(apply_upsert(&db, &life("remote", 20)).await.unwrap());
         assert_eq!(name_of(&db, "remote").await, "staging");
-        assert_eq!(name_of(&db, "local").await, "staging-local");
+        assert_eq!(name_of(&db, "local").await, "staging.local");
 
         // A message sent before the rename still carries the old name; it must not take it back.
         let mut stale = local.clone();
         stale.updated_at = 2;
         assert!(apply_upsert(&db, &stale).await.unwrap());
-        assert_eq!(name_of(&db, "local").await, "staging-local");
+        assert_eq!(name_of(&db, "local").await, "staging.local");
         assert_eq!(name_of(&db, "remote").await, "staging");
     }
 
@@ -502,7 +483,7 @@ mod tests {
 
         assert!(apply_upsert(&db, &life("remote", 10)).await.unwrap());
         assert_eq!(name_of(&db, "local").await, "staging");
-        assert_eq!(name_of(&db, "remote").await, "staging-remote");
+        assert_eq!(name_of(&db, "remote").await, "staging.remote");
     }
 
     #[tokio::test]
@@ -547,39 +528,46 @@ mod tests {
         assert_eq!(left, 1);
     }
 
-    #[tokio::test]
-    async fn a_loser_name_fits_the_column_and_ends_with_its_id() {
-        let db = db().await;
-        let mut long = life("2Zx9abcdefghijklmnopqrstu", 1);
-        long.name = "n".repeat(64);
-        let renamed = free_loser_name(&db, &long).await.unwrap();
+    #[test]
+    fn a_loser_name_fits_the_column_and_ends_with_its_id() {
+        let id = "2Zx9abcdefghijklmnopqrstuvw";
+        let renamed = loser_name(&"n".repeat(64), id);
         assert_eq!(renamed.chars().count(), 64);
-        assert!(renamed.ends_with("-nopqrstu"));
+        assert!(renamed.ends_with(&format!(".{id}")));
+        assert_eq!(loser_name("prod", id), format!("prod.{id}"));
+    }
 
-        let mut legacy = life("acme/prod", 1);
-        legacy.name = "prod".into();
-        assert_eq!(
-            free_loser_name(&db, &legacy).await.unwrap(),
-            "prod-acmeprod"
-        );
+    #[test]
+    fn a_legacy_id_gets_a_digest_and_two_legacy_ids_stay_apart() {
+        let a = loser_name("a-b", "acme/a-b");
+        let b = loser_name("ab", "acme/ab");
+        assert!(a.starts_with("a-b."));
+        assert_eq!(a.len(), "a-b.".len() + LOSER_SUFFIX_LEN);
+        assert_ne!(a.split('.').nth(1), b.split('.').nth(1));
+        assert!(!a.contains('/'));
+    }
+
+    #[test]
+    fn a_loser_name_is_never_a_name_a_user_can_create() {
+        let renamed = loser_name("prod", "2Zx9abcdefghijklmnopqrstuvw");
+        assert!(config::meta::synthetics_variables::validate_environment_name(&renamed).is_err());
     }
 
     #[tokio::test]
-    async fn a_loser_skips_a_name_another_environment_holds() {
-        let db = db().await;
-        let mut legacy = life("acme/prod", 10);
-        legacy.name = "prod".into();
-        add(&db, &legacy).await.unwrap();
-        let mut squatter = life("other", 5);
-        squatter.name = "prod-acmeprod".into();
-        add(&db, &squatter).await.unwrap();
-        let mut remote = life("remote", 20);
-        remote.name = "prod".into();
-
-        assert!(apply_upsert(&db, &remote).await.unwrap());
-        assert_eq!(name_of(&db, "remote").await, "prod");
-        assert_eq!(name_of(&db, "acme/prod").await, "prod-acmeprod10");
-        assert_eq!(name_of(&db, "other").await, "prod-acmeprod");
+    async fn the_same_rows_get_the_same_names_in_any_order() {
+        let a = life("aaaa", 10);
+        let b = life("bbbb", 20);
+        let mut first = db().await;
+        let mut second = db().await;
+        for (db, order) in [(&mut first, [&a, &b]), (&mut second, [&b, &a])] {
+            for row in order {
+                apply_upsert(&*db, row).await.unwrap();
+            }
+        }
+        for id in ["aaaa", "bbbb"] {
+            assert_eq!(name_of(&first, id).await, name_of(&second, id).await);
+        }
+        assert_eq!(name_of(&first, "aaaa").await, "staging.aaaa");
     }
 
     async fn db_with_variables() -> DatabaseConnection {
