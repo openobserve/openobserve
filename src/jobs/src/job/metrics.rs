@@ -346,6 +346,10 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         MemoryConsumer::McpClientMetadataCache => {
             openobserve_core::mcp_oauth::metadata_doc::used_bytes()
         }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample => {
+            openobserve_core::telemetry_advisor::port::sample_bytes_held()
+        }
     };
     Some(used)
 }

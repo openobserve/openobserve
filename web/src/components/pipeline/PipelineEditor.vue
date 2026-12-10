@@ -252,7 +252,10 @@ import ExternalDestination from "./NodeForm/ExternalDestination.vue";
 import { contextRegistry, createPipelinesContextProvider } from "@/composables/contextProviders";
 import JsonEditor from "../common/JsonEditor.vue";
 import { useAssistantDockToggle } from "@/composables/assistant/pure";
-import { validatePipeline as validatePipelineUtil } from "../../utils/validatePipeline";
+import {
+  normalizeNodeTypes,
+  validatePipeline as validatePipelineUtil,
+} from "../../utils/validatePipeline";
 import { useReo } from "@/services/reodotdev_analytics";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -882,13 +885,7 @@ const getPipeline = (): Promise<boolean> => {
         edge.animated = true;
       });
 
-      _pipeline.nodes.forEach((node: any) => {
-        node.type = node.io_type;
-      });
-
-      _pipeline.nodes.forEach((node: any) => {
-        node.type = node.io_type;
-      });
+      normalizeNodeTypes(_pipeline.nodes);
 
       recordResourceVisit(recentScope, {
         type: "pipeline",
@@ -1246,6 +1243,7 @@ const savePipelineJson = async (json: string) => {
       }
     }
 
+    normalizeNodeTypes(parsedPipeline.nodes ?? []);
     const validationResult = validatePipelineUtil(parsedPipeline, {
       streamList: streamList,
       usedStreamsList: usedStreamsList,

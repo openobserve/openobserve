@@ -596,6 +596,41 @@ describe("AlertConfigSummary — layout", () => {
     expect(field(wrapper, "warning").exists()).toBe(false);
   });
 
+  it("links the runbook in a new tab, full width, and says Not set when there is none", () => {
+    const url = "https://wiki.example.com/runbooks/slow-requests";
+    const wrapper = mountSummary(generic({ type: "sql", sql: SQL }, { runbook_url: url }));
+    const link = field(wrapper, "runbook").find(
+      '[data-test="alerts-alertconfigsummary-runbook-link"]',
+    );
+    expect(field(wrapper, "runbook").text()).toContain("Runbook");
+    expect(link.attributes()).toMatchObject({
+      href: url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    expect(link.text()).toBe(url);
+    expect(field(wrapper, "runbook").classes()).toContain("col-span-full");
+
+    expectNotSet(mountSummary(generic({ type: "sql", sql: SQL })), "runbook");
+    const unsafe = mountSummary(
+      generic({ type: "sql", sql: SQL }, { runbook_url: "javascript:alert(1)" }),
+    );
+    expect(field(unsafe, "runbook").find("a").exists()).toBe(false);
+    expect(text(unsafe, "runbook").text().trim()).toBe("javascript:alert(1)");
+  });
+
+  it("leaves the runbook row out of alerts whose editor has no runbook field, unless one is stored", () => {
+    const composite = mountSummary({ alert_type: "composite", name: "c" });
+    expect(field(composite, "runbook").exists()).toBe(false);
+    expect(field(mountSummary(anomalyConfig()), "runbook").exists()).toBe(false);
+    const slo = mountSummary({ query_condition: { type: "slo", slo_condition: null } });
+    expect(field(slo, "runbook").exists()).toBe(false);
+
+    const url = "https://wiki.example.com/rb";
+    const stored = mountSummary(anomalyConfig({ runbook_url: url }));
+    expect(field(stored, "runbook").find("a").attributes("href")).toBe(url);
+  });
+
   it("keeps a builder threshold beside its warning, both short text values", () => {
     const wrapper = mountSummary(
       builder({ having: { column: "latency", operator: ">", value: 500 }, warning_value: 200 }),
