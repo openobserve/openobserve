@@ -209,7 +209,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: create autoresolve_triggers, one link per alert a saved AutoResolve starts from.
 // 196: create autoresolve_versions and pin every link and run to a version.
-pub const DB_SCHEMA_VERSION: u64 = 196;
+// 197: rebuild the autoresolve_runs live indexes to count a run waiting for its analysis.
+pub const DB_SCHEMA_VERSION: u64 = 197;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

@@ -160,7 +160,7 @@ async fn suggested_goal(org: &str, incident_id: &str) -> Option<String> {
     probable_cause(run.result.as_deref()?)
 }
 
-fn probable_cause(result: &str) -> Option<String> {
+pub(crate) fn probable_cause(result: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(result).ok()?;
     let cause = value.pointer("/verdict/probable_cause")?.as_str()?.trim();
     (!cause.is_empty() && cause != "cause unknown").then(|| cause.to_string())

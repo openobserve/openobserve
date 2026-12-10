@@ -27,7 +27,7 @@ use o2_enterprise::enterprise::slack::{
 };
 
 use super::{
-    AutoResolveError,
+    AutoResolveError, analysis_wait,
     approve::{self, Approver, ApproverKind},
     distinct_ids,
     live::{self, AutoResolveOption, AutoResolvePlan, AutoResolveStep, CardView},
@@ -161,7 +161,13 @@ async fn build(view: &CardView, to: RunState) -> Result<AutoResolveCard, AutoRes
         run_id: run.id.clone(),
         name,
         goal: run.goal.clone(),
-        trigger_line: trigger_label(run),
+        trigger_line: match analysis_wait::quoted_cause(run.trigger_context.as_deref()) {
+            Some(cause) => format!(
+                "{}. Its incident's analysis found: {cause}",
+                trigger_label(run)
+            ),
+            None => trigger_label(run),
+        },
         state: run.state.clone(),
         plan_fingerprint: run.plan_fingerprint.clone().unwrap_or_default(),
         options: view.plan.as_ref().map(options).unwrap_or_default(),
