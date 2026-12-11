@@ -30,6 +30,11 @@ describe("queryChangeAffectsPanelTimes", () => {
     expect(queryChangeAffectsPanelTimes({ ...base, cell_t0: "1" }, base)).toBe(false);
   });
 
+  it("ignores a linked panelId coming or going", () => {
+    expect(queryChangeAffectsPanelTimes(base, { ...base, panelId: "P1" })).toBe(false);
+    expect(queryChangeAffectsPanelTimes({ ...base, panelId: "P1" }, base)).toBe(false);
+  });
+
   it("recomputes when the global time or any other param changes", () => {
     expect(queryChangeAffectsPanelTimes({ ...base, period: "1h" }, base)).toBe(true);
     expect(queryChangeAffectsPanelTimes({ ...base, period: "1h", "var-tv.t.t2": "b" }, base)).toBe(

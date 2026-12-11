@@ -1344,6 +1344,43 @@ describe("AddPanel.vue", () => {
     });
   });
 
+  describe("returning to the dashboard view", () => {
+    afterEach(() => {
+      vi.mocked(useRoute).mockReset();
+    });
+
+    it("leaves the edited panel's panelId behind, since on the view it opens View Panel", async () => {
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1", period: "1h" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({
+        title: "d",
+        tabs: [{ tabId: "t1", panels: [] }],
+      });
+      vi.mocked(updatePanel).mockResolvedValue(undefined as any);
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await nextTick();
+      wrapper.vm.dashboardPanelData.data.id = "p1";
+      wrapper.vm.dashboardPanelData.data.title = "Latency";
+      const routerInstance = vi.mocked(useRouter).mock.results.at(-1)!.value;
+
+      await wrapper.vm.savePanelChangesToDashboard("d1");
+
+      const toView = routerInstance.push.mock.calls.find(
+        ([to]: any[]) => to?.path === "/dashboards/view",
+      )?.[0];
+      expect(toView?.query).toMatchObject({ dashboard: "d1", tab: "t1", period: "1h" });
+      expect(toView?.query).not.toHaveProperty("panelId");
+    });
+  });
+
   describe("Save validation reporting", () => {
     const mountForValidation = async () => {
       const w = mount(AddPanel, {

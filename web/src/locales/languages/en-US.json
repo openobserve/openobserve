@@ -10751,6 +10751,7 @@
       "panelDeletionFailed": "Panel deletion failed",
       "panelMoved": "Panel moved successfully!",
       "panelMoveFailed": "Panel move failed",
+      "linkedPanelNotFound": "The linked panel is not on this dashboard",
       "failedToFetchReports": "Failed to fetch reports",
       "failedToUpdateJson": "Failed to update dashboard JSON: Save method not available",
       "failedToSaveChanges": "Failed to save dashboard changes"
