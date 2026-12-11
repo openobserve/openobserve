@@ -1974,6 +1974,8 @@ export default defineComponent({
       () => route.query.tab,
       (newTabId) => {
         if (newTabId && newTabId !== selectedTabId.value) {
+          // A drilldown to another tab leaves panelId out; the URL sync must not write it back.
+          if (route.query.panelId === undefined) linkedPanelId.value = null;
           selectedTabId.value = newTabId;
           // Variable re-reading is handled by the var-* watcher below
         }

@@ -2988,6 +2988,23 @@ describe("ViewDashboard", () => {
       expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
     });
 
+    it("leaves panelId out of the URL after a drilldown to another tab", async () => {
+      await openLink({ panelId: "p-top" });
+      const writesBeforeDrilldown = urlWrites().length;
+
+      // A same-dashboard drilldown pushes the target tab without the source panelId.
+      const { panelId: _source, ...drilledQuery } = mockMountedRoute.value!.query;
+      mockMountedRoute.value!.query = { ...drilledQuery, tab: "tab-2" };
+      await flushPromises();
+
+      expect(wrapper.vm.selectedTabId).toBe("tab-2");
+      expect(urlWrites().length).toBeGreaterThan(writesBeforeDrilldown);
+      urlWrites()
+        .slice(writesBeforeDrilldown)
+        .forEach((query) => expect(query).not.toHaveProperty("panelId"));
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+    });
+
     it("opens no panel and writes no panelId for a link without one", async () => {
       await openLink({});
 
