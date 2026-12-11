@@ -335,7 +335,7 @@ async fn apply_upsert_in<C: ConnectionTrait>(
 /// clashes with one, and the id part keeps two losers apart. It depends only on the row, so
 /// every region picks the same name in any message order. A legacy `{org}/{name}` id is
 /// replaced by a digest of it.
-fn loser_name(name: &str, id: &str) -> String {
+pub fn loser_name(name: &str, id: &str) -> String {
     let suffix = if id.len() <= LOSER_SUFFIX_LEN && id.chars().all(|c| c.is_ascii_alphanumeric()) {
         id.to_string()
     } else {
