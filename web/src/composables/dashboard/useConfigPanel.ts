@@ -332,6 +332,10 @@ export function useConfigPanel(
         label: t("dashboard.tooltipSort"),
         visible: shouldShowCartesianSeriesConfig(dashboardPanelData),
       },
+      "tooltip-time-format": {
+        label: t("dashboard.tooltipTimeFormat"),
+        visible: shouldShowCartesianSeriesConfig(dashboardPanelData),
+      },
       "legend-values": {
         label: t("dashboard.legendValues"),
         visible: shouldShowLegendValues(dashboardPanelData),

@@ -1579,6 +1579,7 @@ describe("cartesian series options", () => {
   it.each([
     ["shouldShowCartesianSeriesConfig", "legend", "chart-tooltip-mode"],
     ["shouldShowCartesianSeriesConfig", "legend", "tooltip-sort"],
+    ["shouldShowCartesianSeriesConfig", "legend", "tooltip-time-format"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-scale"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-label"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-hard-range"],

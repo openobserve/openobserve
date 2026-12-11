@@ -498,6 +498,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="dashboard-config-tooltip_sort"
         />
 
+        <OSelect
+          v-if="shouldShowCartesianSeriesConfig(dashboardPanelData)"
+          v-show="isConfigOptionVisible('legend', 'tooltip-time-format')"
+          :label="t('dashboard.tooltipTimeFormat')"
+          v-model="tooltipTimeFormatModel"
+          :options="tooltipTimeFormatOptions"
+          data-test="dashboard-config-tooltip_time_format"
+        />
+
         <OToggleGroup
           v-if="shouldShowLegendValues(dashboardPanelData)"
           v-show="isConfigOptionVisible('legend', 'legend-values')"
@@ -3761,6 +3770,7 @@ import { SYMBOL_SIZE_MAX, isScatterSymbolSizeValid } from "@/utils/dashboard/sca
 import { BAR_WIDTH_MAX, isBarWidthValid } from "@/utils/dashboard/barTrack";
 import { SECTION_ICONS } from "@/utils/dashboard/searchLabelsConfig";
 import { resolveTooltipSort, TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
+import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
   applyPanelConfigDefaults,
@@ -3984,6 +3994,14 @@ export default defineComponent({
       { label: t("dashboard.heatmapYSortDesc"), value: "desc" },
     ];
     const tooltipSortOptions = withDefault(sortChoices, resolveTooltipSort({}));
+    const tooltipTimeFormatModel = choiceModel("tooltip_time_format", TOOLTIP_TIME_FORMAT_VALUES);
+    // Default follows the bucket width: a daily bucket reads its date, a minute bucket drops the seconds.
+    const tooltipTimeFormatOptions: { label: I18nText; value: string }[] = [
+      { label: defaultFromData(t), value: TOGGLE_AUTO },
+      { label: t("dashboard.tooltipTimeFormatDate"), value: "date" },
+      { label: t("dashboard.tooltipTimeFormatTime"), value: "time" },
+      { label: t("dashboard.tooltipTimeFormatDateTime"), value: "date_time" },
+    ];
     const sortOrderModel = choiceModel("sort_order", ["none", "asc", "desc"]);
     const sortOrderOptions = withDefault(sortChoices, DEFAULT_SORT_ORDER);
     const yAxisScaleModel = choiceModel("y_axis_scale", ["linear", "log"]);
@@ -5163,6 +5181,8 @@ export default defineComponent({
       chartTooltipModeOptions,
       tooltipSortModel,
       tooltipSortOptions,
+      tooltipTimeFormatModel,
+      tooltipTimeFormatOptions,
       sortOrderModel,
       sortOrderOptions,
       yAxisScaleModel,

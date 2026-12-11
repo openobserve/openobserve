@@ -174,6 +174,7 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
   const LINE_CONTROLS = [
     "dashboard-config-tooltip_mode",
     "dashboard-config-tooltip_sort",
+    "dashboard-config-tooltip_time_format",
     "dashboard-config-y_axis_scale",
     "dashboard-config-y_axis_label",
     "dashboard-config-y_axis_hard_min",
@@ -246,6 +247,13 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
     const choices: [string, string, string, string, string][] = [
       ["dashboard-config-tooltip_mode", "tooltip_mode", "Default (All series)", "Single", "single"],
       ["dashboard-config-tooltip_sort", "tooltip_sort", "Default (Descending)", "Unsorted", "none"],
+      [
+        "dashboard-config-tooltip_time_format",
+        "tooltip_time_format",
+        "Default (auto from data)",
+        "Date only",
+        "date",
+      ],
       ["dashboard-config-stack_mode", "stack_mode", "Default (Normal)", "Normal", "normal"],
       ["dashboard-config-line_style", "line_style", "Default (Solid)", "Solid", "solid"],
       ["dashboard-config-y_axis_scale", "y_axis_scale", "Default (Linear)", "Linear", "linear"],
@@ -259,15 +267,28 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
     }
   });
 
+  it("lists the tooltip time formats after Default, with the full date and time last", async () => {
+    mountPanel("line");
+    await flushPromises();
+    expect(optionLabels("dashboard-config-tooltip_time_format")).toEqual([
+      "Default (auto from data)",
+      "Date only",
+      "Time only",
+      "Date and time",
+    ]);
+  });
+
   it("a stored value the app does not support selects no option, so picking Default drops it", async () => {
     const panel = mountPanel("line", {
       tooltip_sort: "random",
+      tooltip_time_format: "random",
       y_axis_scale: "log",
       y_axis_log_base: 3,
     });
     await flushPromises();
     for (const [test, key, stored] of [
       ["dashboard-config-tooltip_sort", "tooltip_sort", "random"],
+      ["dashboard-config-tooltip_time_format", "tooltip_time_format", "random"],
       ["dashboard-config-y_axis_log_base", "y_axis_log_base", 3],
     ] as const) {
       const select = selectFor(test);
