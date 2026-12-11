@@ -16,6 +16,7 @@
 import { calculateWidthText, calculateDynamicNameGap } from "../../chartDimensionUtils";
 import { formatUnitValue, getUnitValue } from "../../convertDataIntoUnitValue";
 import { formatAxisTickValue } from "../../axisTickFormat";
+import { resolveNoDataText } from "../../noDataText";
 import { replacesValueAxisMax } from "../../cartesianOptions";
 import { getTrellisGrid, type TrellisGrid } from "../../calculateGridForSubPlot";
 import { breakdownValueLabel } from "../../sqlProcessData";
@@ -75,11 +76,12 @@ interface TrellisCellLayout {
 
 /** The message centred in a cell whose series hold no number, over the same span as its title. */
 const noDataTitle = (
+  text: string,
   cell: TrellisGrid["gridArray"][number],
   shift: number,
   panelWidth: number,
 ) => ({
-  text: gt("panel.noData"),
+  text,
   left: `${parseFloat(cell.left) + parseFloat(cell.width) / 2 - (shift / panelWidth) * 50}%`,
   top: `${parseFloat(cell.top) + parseFloat(cell.height) / 2}%`,
   textAlign: "center",
@@ -552,10 +554,12 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         }
       });
 
+      // The converter gets no variable values, so variables in the panel's empty text stay unresolved.
+      const noDataText = resolveNoDataText(panelSchema.config, null) ?? gt("panel.noData");
       gridData.gridArray.forEach((cell, index) => {
         if (!trellisCellExtent(options.series, "yAxisIndex", index)) {
           options.title.push(
-            noDataTitle(cell, titleShifts[index], chartPanelRef.value.offsetWidth),
+            noDataTitle(noDataText, cell, titleShifts[index], chartPanelRef.value.offsetWidth),
           );
         }
       });

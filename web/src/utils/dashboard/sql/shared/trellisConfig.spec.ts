@@ -543,6 +543,24 @@ describe("createTrellisHelpers", () => {
       expect(options.yAxis[2].min).toBeUndefined();
     });
 
+    it.each([
+      ["  Nothing to show  ", "Nothing to show"],
+      ["   ", "No Data"],
+    ])("the panel's empty text %j reads %j in an empty cell", (noDataText, message) => {
+      const options = withCells(
+        [
+          [1, 2],
+          [null, null],
+        ],
+        "shared",
+        false,
+        {
+          no_data_text: noDataText,
+        },
+      );
+      expect(options.title.map((title: any) => title.text)).toEqual(["s0", "s1", message]);
+    });
+
     it("cells that all have numbers get no message", () => {
       const options = withCells([[1], [2]], "shared");
       expect(options.title.map((title: any) => title.text)).toEqual(["s0", "s1"]);
