@@ -170,9 +170,11 @@ impl<'a> PartitionedSearch<'a> {
                 self.drop_streaming_aggs();
                 return Err(e);
             }
-            if let Some(started_at) = cache_hit_at {
-                self.report_cache_hit(&part_trace_id, &part_req, &res, started_at)
-                    .await;
+            if let Some(started_at) = cache_hit_at
+                && self.usage_report().reports(part_req.search_type)
+            {
+                let streams = &self.finish.all_streams;
+                report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
             }
             if !self.send_chunk(res, (start_time, end_time), last).await {
                 break;
@@ -242,48 +244,6 @@ impl<'a> PartitionedSearch<'a> {
         key.write(part.range, &res);
         key.fit(&mut res, need);
         Ok((res, None))
-    }
-
-    /// Writes the Search usage row of a partition the row cache served, counting the rows it sent.
-    async fn report_cache_hit(
-        &self,
-        trace_id: &str,
-        req: &Request,
-        res: &Response,
-        started_at: i64,
-    ) {
-        if !self.usage_report().reports(req.search_type) {
-            return;
-        }
-
-        let input = self.input;
-        let query = &req.query;
-        let req_stats = RequestStats {
-            records: res.hits.len() as i64,
-            response_time: res.took as f64,
-            request_body: Some(query.sql.clone()),
-            function: query.query_fn.clone().filter(|f| !f.is_empty()),
-            user_email: input.user_id.clone(),
-            min_ts: Some(query.start_time),
-            max_ts: Some(query.end_time),
-            search_type: req.search_type,
-            search_event_context: req.search_event_context.clone(),
-            trace_id: Some(trace_id.to_string()),
-            result_cache_ratio: Some(res.result_cache_ratio),
-            dashboard_info: input.dashboard_info.clone(),
-            ..Default::default()
-        };
-        let num_fn = u16::from(req_stats.function.is_some());
-        report_request_usage_stats(
-            req_stats,
-            &input.org_id,
-            &self.finish.all_streams,
-            input.stream_type,
-            UsageType::Search,
-            num_fn,
-            started_at,
-        )
-        .await;
     }
 
     /// Searches one partition; the search writes its usage row. `slice_only` drops the output of
@@ -480,6 +440,44 @@ fn add_partial_error_message(res: &mut Response) {
         res.function_error
             .push(PARTIAL_ERROR_RESPONSE_MESSAGE.to_string());
     }
+}
+
+/// Writes the Search usage row of a partition the row cache served, counting the rows it sent.
+async fn report_cache_hit(
+    input: &SearchInput,
+    all_streams: &str,
+    trace_id: &str,
+    req: &Request,
+    res: &Response,
+    started_at: i64,
+) {
+    let query = &req.query;
+    let req_stats = RequestStats {
+        records: res.hits.len() as i64,
+        response_time: res.took as f64,
+        request_body: Some(query.sql.clone()),
+        function: query.query_fn.clone().filter(|f| !f.is_empty()),
+        user_email: input.user_id.clone(),
+        min_ts: Some(query.start_time),
+        max_ts: Some(query.end_time),
+        search_type: req.search_type,
+        search_event_context: req.search_event_context.clone(),
+        trace_id: Some(trace_id.to_string()),
+        result_cache_ratio: Some(res.result_cache_ratio),
+        dashboard_info: input.dashboard_info.clone(),
+        ..Default::default()
+    };
+    let num_fn = u16::from(req_stats.function.is_some());
+    report_request_usage_stats(
+        req_stats,
+        &input.org_id,
+        all_streams,
+        input.stream_type,
+        UsageType::Search,
+        num_fn,
+        started_at,
+    )
+    .await;
 }
 
 #[cfg(test)]
