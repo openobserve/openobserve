@@ -17,6 +17,7 @@ import { computed, provide, ref, type ComputedRef, type InjectionKey, type Ref }
 import type { HistorySource } from "@/services/query_history";
 import {
   recentQueryList,
+  openRecentsOnArrowDown,
   recentsOpenAfterEdit,
   routeEditorKeyToRecents,
   type RecentsKeyTarget,
@@ -28,8 +29,8 @@ export interface RecentSearchesEditorHost {
   /** Recent queries the editor offers as clock rows. */
   queries: ComputedRef<string[]>;
   onFocus: (anchor: HTMLElement | null) => void;
-  /** Whether the editor text is blank after the edit and was blank before it. */
-  onEdit: (isBlank: boolean, wasBlank: boolean) => void;
+  /** Whether the editor text is blank after the edit, and how many non-blank characters (capped at 2) it held before. */
+  onEdit: (isBlank: boolean, prevChars: number) => void;
   /** Bound in the capture phase: the editor's Escape binding stops the event, and that binding must still run. */
   onKeydown: (event: KeyboardEvent) => void;
 }
@@ -63,21 +64,38 @@ export const useRecentSearchesEditorHost = (
     enabled.value ? recentQueryList(list.data.value ?? []).filter(accepts) : [],
   );
 
+  let blank = false;
+  let dismissed = false;
+  const closeByEscape = () => {
+    open.value = false;
+    dismissed = true;
+  };
+
   const host: RecentSearchesEditorHost = {
     queries,
     onFocus: (box) => {
       if (!enabled.value) return;
       anchor.value = box;
       listActive.value = true;
-      if (options.opensOnFocus()) open.value = true;
+      blank = options.opensOnFocus();
+      if (blank) open.value = true;
     },
-    onEdit: (isBlank, _wasBlank) => {
-      const isEmpty = enabled.value && emptyWith(isBlank);
-      open.value = recentsOpenAfterEdit(open.value, isEmpty);
+    onEdit: (isBlank, prevChars) => {
+      blank = enabled.value && emptyWith(isBlank);
+      open.value = recentsOpenAfterEdit(open.value, blank, prevChars, dismissed);
+      dismissed = false;
     },
     onKeydown: (event) => {
-      if (!open.value) return;
-      routeEditorKeyToRecents(event, dropdownRef.value, () => (open.value = false));
+      if (!open.value) {
+        const opened = openRecentsOnArrowDown(event, enabled.value && blank, () => {
+          dismissed = false;
+          listActive.value = true;
+          open.value = true;
+        });
+        if (opened) event.stopPropagation();
+        return;
+      }
+      routeEditorKeyToRecents(event, dropdownRef.value, closeByEscape);
     },
   };
   provide(RECENT_SEARCHES_EDITOR_HOST, host);

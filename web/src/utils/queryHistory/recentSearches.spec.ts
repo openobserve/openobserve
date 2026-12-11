@@ -24,6 +24,7 @@ import {
   matchRecentQueries,
   plainMessage,
   recentQueryList,
+  openRecentsOnArrowDown,
   recentsOpenAfterEdit,
   restoreWindow,
   routeEditorKeyToRecents,
@@ -488,14 +489,61 @@ describe("editor keys routed to the open recent-searches dropdown", () => {
 });
 
 describe("focus dropdown after an edit", () => {
-  it("never opens because an edit emptied the editor", () => {
-    expect(recentsOpenAfterEdit(false, true)).toBe(false);
-    expect(recentsOpenAfterEdit(false, true)).toBe(false);
+  it("opens when one edit bulk-clears the editor, unless Escape dismissed the list", () => {
+    expect(recentsOpenAfterEdit(false, true, 2)).toBe(true);
+    expect(recentsOpenAfterEdit(false, true, 2, true)).toBe(false);
+  });
+
+  it("stays closed when backspace removes the last single character", () => {
+    expect(recentsOpenAfterEdit(false, true, 1)).toBe(false);
+    expect(recentsOpenAfterEdit(false, true, 0)).toBe(false);
+  });
+
+  it("never opens while the editor still holds text", () => {
+    expect(recentsOpenAfterEdit(false, false, 2)).toBe(false);
   });
 
   it("closes on the next character and stays open while the editor stays empty", () => {
     expect(recentsOpenAfterEdit(true, false)).toBe(false);
     expect(recentsOpenAfterEdit(true, true)).toBe(true);
     expect(recentsOpenAfterEdit(false, false)).toBe(false);
+  });
+});
+
+describe("ArrowDown on a closed list", () => {
+  const press = (isEmpty: boolean, className = "monaco-editor") => {
+    const box = document.createElement("div");
+    const editor = document.createElement("div");
+    editor.className = className;
+    box.appendChild(editor);
+    const openList = vi.fn();
+    box.addEventListener("keydown", (e) => openRecentsOnArrowDown(e, isEmpty, openList));
+    editor.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    return { openList };
+  };
+
+  it("opens the list in an empty editor", () => {
+    expect(press(true).openList).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a non-empty editor to move its caret", () => {
+    const box = document.createElement("div");
+    const editor = document.createElement("div");
+    editor.className = "monaco-editor";
+    box.appendChild(editor);
+    const openList = vi.fn();
+    let prevented = true;
+    box.addEventListener("keydown", (e) => openRecentsOnArrowDown(e, false, openList));
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      bubbles: true,
+      cancelable: true,
+    });
+    editor.dispatchEvent(event);
+    prevented = event.defaultPrevented;
+    expect(openList).not.toHaveBeenCalled();
+    expect(prevented).toBe(false);
   });
 });

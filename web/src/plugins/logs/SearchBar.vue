@@ -1854,6 +1854,7 @@ import { useRecentFilterSuggestions } from "@/composables/queryHistory/useRecent
 import { useLogsHistoryRecorder } from "@/composables/queryHistory/useLogsHistoryRecorder";
 import {
   recentQueryList,
+  openRecentsOnArrowDown,
   recentsOpenAfterEdit,
   routeEditorKeyToRecents,
   type RestoreTime,
@@ -2509,8 +2510,11 @@ export default defineComponent({
 
     // Escape in the list hands focus back to the editor, and that focus must not reopen the list.
     let recentFocusDismissed = false;
+    // Set by any Escape close; a bulk clear must not reopen what the user just dismissed.
+    let recentEscaped = false;
     const dismissRecentFocus = () => {
       recentFocusDismissed = true;
+      recentEscaped = true;
       focusEditor();
     };
 
@@ -4778,14 +4782,17 @@ export default defineComponent({
       t,
     );
 
-    const onEditorUserEdit = (isBlank = false, _wasBlank = false) => {
+    const onEditorUserEdit = (isBlank = false, prevChars = 0) => {
       recentFocusDismissed = false;
       autoRun.engine.markEditorDirty();
       updateFreeTextPreview();
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
         recentSearchesEnabled.value && isBlank,
+        prevChars,
+        recentEscaped,
       );
+      recentEscaped = false;
     };
 
     useLogsHistoryRecorder();
@@ -4820,22 +4827,37 @@ export default defineComponent({
       if (isUntouchedLogsQuery(text, !!searchObj.meta.sqlMode)) recentFocusOpen.value = true;
     }
 
+    const currentEditorText = () =>
+      String(searchObj.data.editorValue ?? searchObj.data.query ?? "");
+
     // Capture phase: the editor's Escape binding stops the event, and that binding must still run.
     const onRecentEditorKeydown = (e: KeyboardEvent) => {
-      if (!recentFocusOpen.value) return;
+      if (!recentFocusOpen.value) {
+        const empty = recentSearchesEnabled.value && !currentEditorText().trim();
+        const opened = openRecentsOnArrowDown(e, empty, () => {
+          recentEscaped = false;
+          recentListActive.value = true;
+          recentFocusOpen.value = true;
+        });
+        if (opened) e.stopPropagation();
+        return;
+      }
       // In full-screen the first Esc only closes the list; the editor's own Esc would also collapse it.
       if (isFocused.value && e.key === "Escape") {
+        recentEscaped = true;
         recentFocusOpen.value = false;
         e.preventDefault();
         e.stopPropagation();
         return;
       }
-      const text = String(searchObj.data.editorValue ?? searchObj.data.query ?? "");
       routeEditorKeyToRecents(
         e,
         recentFocusRef.value,
-        () => (recentFocusOpen.value = false),
-        !text.trim(),
+        () => {
+          recentEscaped = true;
+          recentFocusOpen.value = false;
+        },
+        !currentEditorText().trim(),
       );
     };
 

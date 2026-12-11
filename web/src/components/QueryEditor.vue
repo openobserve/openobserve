@@ -112,7 +112,7 @@
         :full-text-search="fullTextSearch"
         :transform-generated-query="transformGeneratedQuery ?? undefined"
         @update:query="handleQueryUpdate"
-        @user-edit="(isBlank: boolean, wasBlank: boolean) => emit('user-edit', isBlank, wasBlank)"
+        @user-edit="(isBlank: boolean, prevChars: number) => emit('user-edit', isBlank, prevChars)"
         @run-query="emit('run-query')"
         @focus="handleEditorFocus"
         @blur="handleEditorBlur"
@@ -252,7 +252,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   "update:query": [query: string, origin?: QueryChangeOrigin];
-  "user-edit": [isBlank: boolean, wasBlank: boolean];
+  "user-edit": [isBlank: boolean, prevChars: number];
   "language-change": [language: Language];
   "ask-ai": [naturalLanguage: string, language: Language];
   "run-query": [];

@@ -283,7 +283,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :recent-queries="recentQueries"
                   @update:query="handleQueryUpdate"
                   @user-edit="
-                    (isBlank: boolean, wasBlank: boolean) => recentHost?.onEdit(isBlank, wasBlank)
+                    (isBlank: boolean, prevChars: number) => recentHost?.onEdit(isBlank, prevChars)
                   "
                   @focus="onQueryEditorFocus"
                   @blur="_sqlOnBlur"
