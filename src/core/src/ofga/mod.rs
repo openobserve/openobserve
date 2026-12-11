@@ -74,6 +74,7 @@ struct PendingMigrations {
     llm_workbench: bool,
     workflow_folders: bool,
     synthetic_environments: bool,
+    synthetic_environment_ids: bool,
     prompts: bool,
     prompt_folders: bool,
     query_history: bool,
@@ -522,6 +523,16 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
+    if pending.synthetic_environment_ids {
+        match migrations::migrate_synthetic_environment_ids().await {
+            Ok(_) => {
+                log::info!("[OFGA:Local] Synthetics environment grants moved to environment ids");
+            }
+            Err(e) => {
+                log::error!("[OFGA:Local] Error moving synthetics environment grants to ids: {e}");
+            }
+        }
+    }
     if pending.stream_names {
         match migrations::migrate_stream_names().await {
             Ok(_) => {
@@ -915,12 +926,29 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.report_parent_repair = true;
     }
 
+    // 0.0.76: environment grants move from `synthetic_environment:<name>` to `:<id>`.
+    let v0_0_76 = version_compare::Version::from("0.0.76").unwrap();
+    if meta_version >= v0_0_76 && existing_model_version < v0_0_76 {
+        log::info!("[OFGA:Local] synthetics environment id migration needed");
+        pending.synthetic_environment_ids = true;
+    }
+
     pending
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_synthetic_environment_ids_move_once_below_0_0_76() {
+        assert!(pending_migrations("0.0.76", "0.0.75").synthetic_environment_ids);
+        assert!(pending_migrations("0.0.76", "0.0.40").synthetic_environment_ids);
+        assert!(!pending_migrations("0.0.76", "0.0.76").synthetic_environment_ids);
+        // A 0.0.75 model never moves grants the code that reads them by id has not shipped with.
+        assert!(!pending_migrations("0.0.75", "0.0.70").synthetic_environment_ids);
+        assert!(all_org_ownership_keys(&pending_migrations("0.0.76", "0.0.75")).is_empty());
+    }
 
     #[test]
     fn test_query_history_back_fill_below_0_0_53() {

@@ -35,6 +35,12 @@ pub struct SyntheticsEnvironmentRecord {
 }
 
 impl SyntheticsEnvironmentRecord {
+    /// The OpenFGA object id: the environment id, which never changes and never clashes, so a
+    /// renamed loser keeps its grants. The global environment keeps the shared `global` object.
+    pub fn fga_key(&self) -> &str {
+        fga_key(&self.id, self.is_global)
+    }
+
     fn to_active_model(&self) -> ActiveModel {
         ActiveModel {
             id: Set(self.id.clone()),
@@ -61,6 +67,15 @@ impl From<Model> for SyntheticsEnvironmentRecord {
             created_at: m.created_at,
             updated_at: m.updated_at,
         }
+    }
+}
+
+/// [`SyntheticsEnvironmentRecord::fga_key`] for callers that hold only the id and the flag.
+pub fn fga_key(id: &str, is_global: bool) -> &str {
+    if is_global {
+        GLOBAL_ENVIRONMENT_NAME
+    } else {
+        id
     }
 }
 
@@ -147,6 +162,20 @@ pub async fn get_by_name<C: ConnectionTrait>(
         // A case-insensitive collation matches `Prod` to `prod`; grants key on the exact name.
         .filter(|m| m.name == name)
         .map(SyntheticsEnvironmentRecord::from))
+}
+
+/// Every org's environments, for one-off passes such as the OpenFGA id migration.
+pub async fn list_all<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<Vec<SyntheticsEnvironmentRecord>, errors::Error> {
+    Ok(Entity::find()
+        .order_by_asc(Column::OrgId)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(SyntheticsEnvironmentRecord::from)
+        .collect())
 }
 
 pub async fn list<C: ConnectionTrait>(
@@ -257,13 +286,16 @@ async fn apply_upsert_in<C: ConnectionTrait>(
         if incoming_wins(&record, &rival) {
             let renamed = loser_name(&rival.name, &rival.id);
             Entity::update_many()
-                .col_expr(Column::Name, Expr::value(renamed))
+                .col_expr(Column::Name, Expr::value(&renamed))
                 .filter(Column::OrgId.eq(&rival.org_id))
                 .filter(Column::Id.eq(&rival.id))
                 .exec(conn)
                 .await?;
+            log_rename(&rival, &renamed, &record.id);
         } else {
-            record.name = loser_name(&record.name, &record.id);
+            let renamed = loser_name(&record.name, &record.id);
+            log_rename(&record, &renamed, &rival.id);
+            record.name = renamed;
         }
     }
     let updated = Entity::update_many()
@@ -309,6 +341,19 @@ const LOSER_SUFFIX_LEN: usize = 27;
 
 /// `synthetics_environments.name` is `VARCHAR(64)`.
 const NAME_MAX_CHARS: usize = 64;
+
+/// `updated_at` stays as it is: each region would stamp its own time and the rows would differ.
+fn log_rename(loser: &SyntheticsEnvironmentRecord, renamed: &str, winner_id: &str) {
+    log::warn!(
+        "[SYNTHETICS] environment renamed after a same-name race between regions: org={} id={} \
+         name={} -> {} (the name now belongs to id={})",
+        loser.org_id,
+        loser.id,
+        loser.name,
+        renamed,
+        winner_id
+    );
+}
 
 /// Two ids for one `(org, name)`: the later `created_at` wins, then the lower id, in every
 /// region. Later wins so a create that arrives before an older life's delete still survives.

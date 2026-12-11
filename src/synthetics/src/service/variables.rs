@@ -208,13 +208,15 @@ pub async fn get_environment(
         .map_err(infra_message)
 }
 
-/// The name a grant is written against, for an environment held by id.
-pub async fn get_environment_name(org_id: &str, id: &str) -> anyhow::Result<Option<String>> {
+/// An environment held by id, for callers that authorize it by its OpenFGA key.
+pub async fn get_environment_by_id(
+    org_id: &str,
+    id: &str,
+) -> anyhow::Result<Option<SyntheticsEnvironmentRecord>> {
     let conn = get_orm_client_ro().await;
-    Ok(synthetics_environments::get_by_id(conn, org_id, id)
+    synthetics_environments::get_by_id(conn, org_id, id)
         .await
-        .map_err(infra_message)?
-        .map(|env| env.name))
+        .map_err(infra_message)
 }
 
 /// The org's `global` environment, created on first use by whichever caller needs it.
@@ -225,7 +227,7 @@ pub async fn global_environment(org_id: &str) -> anyhow::Result<SyntheticsEnviro
         .map_err(infra_message)?;
     // Not published: every region mints its own row under the same id.
     if created && ofga_enabled() {
-        set_ownership(org_id, &environment_object(&record.name), "", "").await;
+        set_ownership(org_id, &environment_object(record.fga_key()), "", "").await;
     }
     Ok(record)
 }
@@ -297,7 +299,7 @@ pub async fn create_environment(
         .map_err(infra_message)?;
 
     publish_environment_put(&record).await;
-    grant_new_environment(org_id, &record.name).await;
+    grant_new_environment(org_id, record.fga_key()).await;
     Ok(environment_view(record))
 }
 
@@ -361,7 +363,7 @@ pub async fn duplicate_environment(
     txn.commit().await?;
     synthetics_variables::invalidate_and_publish(org_id).await;
     publish_batch(org_id, &[&target], &copies, &[]).await;
-    grant_new_environment(org_id, &target.name).await;
+    grant_new_environment(org_id, target.fga_key()).await;
     Ok(environment_view(target))
 }
 
@@ -433,7 +435,7 @@ pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow
         synthetics_variables::invalidate_and_publish(org_id).await;
         publish_environment_delete(&record).await;
         if ofga_enabled() {
-            let object = environment_object(&record.name);
+            let object = environment_object(record.fga_key());
             remove_ownership(org_id, &object, "", "").await;
             // A later environment of the same name must not inherit this one's grants.
             remove_object_grants(org_id, &object).await;
@@ -674,11 +676,11 @@ where
         .first()
         .and_then(|id| envs.iter().find(|e| &e.id == id));
     let readable = match first {
-        Some(env) => readable_envs(vec![env.name.clone()]).await,
+        Some(env) => readable_envs(vec![env.fga_key().to_string()]).await,
         None => HashSet::new(),
     };
     let env_id = first
-        .filter(|env| readable.contains(&env.name))
+        .filter(|env| readable.contains(env.fga_key()))
         .map(|env| env.id.as_str());
     Ok(Some(resolved_rows(
         &shared,
@@ -722,7 +724,7 @@ where
     let readable = if named.is_empty() {
         HashSet::new()
     } else {
-        readable_envs(named.iter().map(|env| env.name.clone()).collect()).await
+        readable_envs(named.iter().map(|env| env.fga_key().to_string()).collect()).await
     };
     let mut grouped = ResolvedVariablesGrouped::default();
     if check.environments.is_empty() {
@@ -732,7 +734,10 @@ where
             resolved_rows(&shared, &envs, &check.variables, None, &global_id),
         );
     }
-    for env in named.into_iter().filter(|env| readable.contains(&env.name)) {
+    for env in named
+        .into_iter()
+        .filter(|env| readable.contains(env.fga_key()))
+    {
         grouped.environments.push(env.name.clone());
         grouped.resolved.insert(
             env.name.clone(),
@@ -1843,10 +1848,7 @@ fn validate_environment_update(
     req: &SyntheticsEnvironmentRequest,
 ) -> Result<(), String> {
     if req.name.trim() != stored.name {
-        return Err(
-            "name: an environment cannot be renamed — the name is its access-control identity"
-                .to_string(),
-        );
+        return Err("name: an environment cannot be renamed".to_string());
     }
     // The name is the stored one, so only the description is new. A renamed loser
     // (`prod.<id>`) or the global environment would fail the create-time name rule.
@@ -1948,16 +1950,17 @@ fn next_updated_at(stored: i64) -> i64 {
 }
 
 /// A new environment starts from no grants, even ones left behind by a deleted namesake.
-async fn grant_new_environment(org_id: &str, name: &str) {
+async fn grant_new_environment(org_id: &str, key: &str) {
     if ofga_enabled() {
-        let object = environment_object(name);
+        let object = environment_object(key);
         remove_object_grants(org_id, &object).await;
         set_ownership(org_id, &object, "", "").await;
     }
 }
 
-fn environment_object(name: &str) -> String {
-    format!("{}:{}", get_ofga_type("synthetic_environment"), name)
+/// `key` is [`SyntheticsEnvironmentRecord::fga_key`], never the name.
+fn environment_object(key: &str) -> String {
+    format!("{}:{}", get_ofga_type("synthetic_environment"), key)
 }
 
 fn environment_view(record: SyntheticsEnvironmentRecord) -> SyntheticsEnvironmentView {
