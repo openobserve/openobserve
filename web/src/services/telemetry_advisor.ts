@@ -23,6 +23,9 @@ export type FindingKind =
   | "field_count"
   | "unused_field"
   | "index_add"
+  | "index_add_full_text"
+  | "query_use_str_match"
+  | "query_use_match_all"
   | "sensitive_field";
 
 export const FINDING_KINDS: FindingKind[] = [
@@ -30,6 +33,9 @@ export const FINDING_KINDS: FindingKind[] = [
   "unused_field",
   "index_remove",
   "index_add",
+  "index_add_full_text",
+  "query_use_str_match",
+  "query_use_match_all",
   "field_count",
   "sensitive_field",
 ];

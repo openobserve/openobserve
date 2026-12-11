@@ -59,11 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #cell-effect="{ row }">
         <span class="text-text-secondary">
-          {{
-            row.kind === "index_remove"
-              ? t("telemetryAdvisor.index.removeEffect")
-              : t("telemetryAdvisor.index.addEffect")
-          }}
+          {{ effects[row.kind] }}
         </span>
       </template>
       <template #empty>
@@ -85,11 +81,11 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
-import { raw, useI18nTyped } from "@/types/i18n";
-import type { AdvisorStreamType, FindingView } from "@/services/telemetry_advisor";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import type { AdvisorStreamType, FindingKind, FindingView } from "@/services/telemetry_advisor";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import { streamSettingsLocation } from "./advisorRoute";
+import { logsLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
 
 const props = defineProps<{
   streamType: AdvisorStreamType;
@@ -106,8 +102,15 @@ const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
 const rows = computed(() =>
-  props.findings.filter((f) => !f.ignore && (f.kind === "index_add" || f.kind === "index_remove")),
+  props.findings.filter((f) => !f.ignore && subTabFor(f.kind, f.stream_type) === "index"),
 );
+const effects = computed<Partial<Record<FindingKind, I18nText>>>(() => ({
+  index_remove: t("telemetryAdvisor.index.removeEffect"),
+  index_add: t("telemetryAdvisor.index.addEffect"),
+  index_add_full_text: t("telemetryAdvisor.index.fullTextEffect"),
+  query_use_str_match: t("telemetryAdvisor.index.strMatchEffect"),
+  query_use_match_all: t("telemetryAdvisor.index.matchAllEffect"),
+}));
 
 const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   { id: "kind", header: t("telemetryAdvisor.columns.advice"), size: 140 },
@@ -119,13 +122,23 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
 
 const ignoring = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
+const isQueryAdvice = (row: FindingView) =>
+  row.kind === "query_use_str_match" || row.kind === "query_use_match_all";
 const rowActions = computed(() => [
   {
     id: "settings",
     label: t("telemetryAdvisor.actions.streamSettings"),
     icon: "tune" as const,
+    visible: (row: FindingView) => !isQueryAdvice(row),
     onSelect: () =>
       router.push(streamSettingsLocation(orgId.value, props.streamType, props.stream)),
+  },
+  {
+    id: "logs",
+    label: t("telemetryAdvisor.actions.openLogs"),
+    icon: "search" as const,
+    visible: isQueryAdvice,
+    onSelect: () => router.push(logsLocation(orgId.value, props.stream)),
   },
   {
     id: "ignore",

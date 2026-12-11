@@ -176,6 +176,7 @@ pub enum RefRole {
     NotRead,
     /// `match_all()` on the stream; readers count it as a filter on the stream's full-text fields.
     MatchAll,
+    TextPattern,
 }
 
 /// Searches of one day that used a field in one role; a reader takes each day's latest row set.
@@ -297,6 +298,9 @@ pub enum FindingKind {
     UnusedField,
     IndexAdd,
     SensitiveField,
+    IndexAddFullText,
+    QueryUseStrMatch,
+    QueryUseMatchAll,
 }
 
 impl FindingKind {
@@ -308,6 +312,9 @@ impl FindingKind {
             Self::UnusedField => "unused_field",
             Self::IndexAdd => "index_add",
             Self::SensitiveField => "sensitive_field",
+            Self::IndexAddFullText => "index_add_full_text",
+            Self::QueryUseStrMatch => "query_use_str_match",
+            Self::QueryUseMatchAll => "query_use_match_all",
         }
     }
 
@@ -328,6 +335,9 @@ impl std::str::FromStr for FindingKind {
             "unused_field" => Ok(Self::UnusedField),
             "index_add" => Ok(Self::IndexAdd),
             "sensitive_field" => Ok(Self::SensitiveField),
+            "index_add_full_text" => Ok(Self::IndexAddFullText),
+            "query_use_str_match" => Ok(Self::QueryUseStrMatch),
+            "query_use_match_all" => Ok(Self::QueryUseMatchAll),
             other => Err(format!("unknown finding kind {other}")),
         }
     }
@@ -622,6 +632,21 @@ mod tests {
         }
         assert!(!FindingKind::UnusedStream.names_field());
         assert!(FindingKind::SensitiveField.names_field());
+    }
+
+    #[test]
+    fn text_pattern_advice_round_trips_through_the_wire_values() {
+        let role: RefRole = serde_json::from_str(r#""text_pattern""#).unwrap();
+        assert_eq!(serde_json::to_value(role).unwrap(), "text_pattern");
+        for name in [
+            "index_add_full_text",
+            "query_use_str_match",
+            "query_use_match_all",
+        ] {
+            let kind = name.parse::<FindingKind>().unwrap();
+            assert!(kind.names_field());
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
     }
 
     #[test]

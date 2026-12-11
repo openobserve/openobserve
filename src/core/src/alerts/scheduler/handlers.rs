@@ -41,13 +41,9 @@ use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     scheduler::get_scheduler_max_retries,
 };
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::recommendations::service::QueryRecommendationService;
 use proto::cluster_rpc;
 use usage_reporting::publish_triggers_usage;
 
-#[cfg(feature = "enterprise")]
-use crate::alerts::scheduler::query_optimization_recommendation::QueryOptimizerContext;
 #[cfg(feature = "cloud")]
 use crate::organization::is_org_in_free_trial_period;
 use crate::{
@@ -1022,7 +1018,8 @@ pub async fn handle_triggers(
             handle_derived_stream_triggers(trace_id, trigger).await
         }
         db::scheduler::TriggerModule::QueryRecommendations => {
-            handle_query_recommendations_triggers(trace_id, trigger).await
+            infra::scheduler::delete(&trigger.org, trigger.module, &trigger.module_key).await?;
+            Ok(())
         }
         db::scheduler::TriggerModule::Backfill => handle_backfill_triggers(trace_id, trigger).await,
         db::scheduler::TriggerModule::AnomalyDetection => {
@@ -5026,86 +5023,6 @@ async fn handle_alert_triggers(
     );
     // publish the triggers as stream
     publish_triggers_usage(trigger_data_stream);
-
-    Ok(())
-}
-
-#[cfg(not(feature = "enterprise"))]
-async fn handle_query_recommendations_triggers(
-    _trace_id: &str,
-    _trigger: db::scheduler::Trigger,
-) -> Result<(), anyhow::Error> {
-    Ok(())
-}
-
-#[cfg(feature = "enterprise")]
-async fn handle_query_recommendations_triggers(
-    trace_id: &str,
-    trigger: db::scheduler::Trigger,
-) -> Result<(), anyhow::Error> {
-    use std::{
-        sync::Arc,
-        time::{SystemTime, UNIX_EPOCH},
-    };
-
-    use config::meta::triggers::TriggerStatus;
-
-    let cfg = get_config();
-    let query_recommendation_analysis_interval = cfg.limit.query_recommendation_analysis_interval;
-    let next_run_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("Basic relative time")
-        .as_micros() as i64
-        + query_recommendation_analysis_interval * 1_000_000;
-
-    log::info!("[QUERY_RECOMMENDATIONS] Generating Query Recommendations. trace_id={trace_id}");
-
-    let query_recommendation_service = QueryRecommendationService {
-        ctx: Arc::new(QueryOptimizerContext),
-        query_recommendation_analysis_interval: cfg.limit.query_recommendation_analysis_interval,
-        query_recommendation_duration: cfg.limit.query_recommendation_duration,
-        query_recommendation_top_k: cfg.limit.query_recommendation_top_k,
-    };
-
-    let result = query_recommendation_service
-        .run()
-        .await
-        .inspect_err(|e| {
-            log::error!(
-                "[QUERY_RECOMMENDATIONS] Recommendation service stopped with an error: Error={:?}",
-                e
-            );
-        })
-        .inspect(|_| {
-            log::info!("[QUERY_RECOMMENDATIONS] Recommendation job completed successfully. trace_id={trace_id}");
-        });
-
-    // Always queue the next run, regardless of success or failure
-    let new_trigger = db::scheduler::Trigger {
-        status: TriggerStatus::Waiting,
-        retries: 3,
-        next_run_at,
-        ..trigger
-    };
-
-    db::scheduler::update_trigger(new_trigger, false, trace_id)
-        .await
-        .inspect_err(|e| {
-            log::error!(
-                "[QUERY_RECOMMENDATIONS] Failed to update QueryRecommendations trigger. e={:?}",
-                e
-            )
-        })?;
-
-    // If there was an error during generation, log it but don't prevent the next run from being
-    // queued
-    if let Err(e) = result {
-        log::error!(
-            "[QUERY_RECOMMENDATIONS] Query Recommendations Job operation encountered an error: e={:?}",
-            e
-        );
-        // Return Ok since the next run has been successfully queued
-    }
 
     Ok(())
 }

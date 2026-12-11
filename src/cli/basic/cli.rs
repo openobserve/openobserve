@@ -144,15 +144,6 @@ fn create_cli_app() -> Command {
             Command::new("consistent-hash").about("consistent hash").args([
                 arg!("file", 'f', "file", "file", true).num_args(1..),
             ]),
-            Command::new("query-optimiser").about("query optimiser").args([
-                    arg!("url", 'u', "url", "url", true),
-                    arg!("token", 't', "token", "token", true),
-                    arg!("meta-token", 'm', "meta-token", "meta-token"),
-                    arg!("duration", 'd', "duration", "duration", true),
-                    arg!("stream-name", 's', "stream-name", "stream-name"),
-                    arg!("top-x", 'x', "top-x", "top-x").default_value("5"),
-                    arg!("org-id", 'o', "org-id", "org-id").default_value("default"),
-            ]),
             Command::new("bloom-inspect").about("dump fields + file names of a `.bf` file").args([
                 arg!("file", 'f', "file", "path to a `.bf` file (e.g. data/.../bloom/.../{ver}.bf)", true),
             ]),
@@ -605,37 +596,6 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
             }
             infra::init().await?;
             import_status_page_domain_cert(&command).await?;
-        }
-        "query-optimiser" => {
-            let stream_name = command
-                .get_one::<String>("stream-name")
-                .map(|stream_name| stream_name.to_string());
-
-            let meta_token = command
-                .get_one::<String>("meta-token")
-                .map(|meta_token| meta_token.to_string());
-
-            let url = command.get_one::<String>("url").expect("url is required");
-            let token = command
-                .get_one::<String>("token")
-                .expect("token is required");
-
-            let duration = command.get_one::<String>("duration").unwrap();
-            let duration = duration.parse::<i64>().unwrap_or(12);
-            let top_x = command.get_one::<String>("top-x").unwrap();
-            let top_x = top_x.parse::<usize>().unwrap_or(5);
-            let org_id = command.get_one::<String>("org-id").unwrap();
-
-            super::query_optimiser::query_optimiser(
-                url,
-                token,
-                &meta_token,
-                duration,
-                &stream_name,
-                top_x,
-                org_id,
-            )
-            .await?;
         }
         _ => {
             return Err(anyhow::anyhow!("unsupported sub command: {name}"));

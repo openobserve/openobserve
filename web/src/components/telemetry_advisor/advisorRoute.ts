@@ -47,6 +47,9 @@ export function subTabFor(kind: FindingKind, type: AdvisorStreamType): StreamSub
       return type === "metrics" ? "labels" : "fields";
     case "index_add":
     case "index_remove":
+    case "index_add_full_text":
+    case "query_use_str_match":
+    case "query_use_match_all":
       return "index";
     case "sensitive_field":
       return "sensitive";

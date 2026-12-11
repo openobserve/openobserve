@@ -40661,6 +40661,9 @@
       "unused_field": "Unused field",
       "index_remove": "Remove index",
       "index_add": "Add index",
+      "index_add_full_text": "Add full-text index",
+      "query_use_str_match": "Review str_match",
+      "query_use_match_all": "Review match_all",
       "field_count": "Too many fields",
       "sensitive_field": "Sensitive field"
     },
@@ -40669,6 +40672,9 @@
       "unused_field": "Logs. At least 5% of the stream's sampled bytes, named by no query and no checked saved object in the window",
       "index_remove": "Logs. An index set in stream settings that no query filtered on in the window",
       "index_add": "Logs. Filtered with =, IN or str_match on at least 5 days, not indexed, more than 50 distinct values in the sample",
+      "index_add_full_text": "Logs. Pattern filters on a field with no full-text or secondary index",
+      "query_use_str_match": "Logs. Pattern filters on a field with a secondary index",
+      "query_use_match_all": "Logs. Pattern filters on a full-text field",
       "field_count": "Logs. More than 500 fields",
       "sensitive_field": "At least 2% and at least 10 of the sampled values of a field match one pattern"
     },
@@ -40808,7 +40814,10 @@
     "index": {
       "empty": "No index advice for this stream",
       "removeEffect": "Saves index storage",
-      "addEffect": "Faster queries; not counted as savings"
+      "addEffect": "Faster queries; not counted as savings",
+      "fullTextEffect": "Enables full-text searches on the field",
+      "strMatchEffect": "Consider for compatible substring filters",
+      "matchAllEffect": "Searches all configured full-text fields"
     },
     "services": {
       "about": "About trace volume",
