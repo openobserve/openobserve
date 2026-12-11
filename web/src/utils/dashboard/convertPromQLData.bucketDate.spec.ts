@@ -88,6 +88,20 @@ describe("PromQL time tooltip and crosshair label follow the step", () => {
     expect(crosshairLabel(options, 1)).toBe("2026-12-01 19:00");
   });
 
+  it.each([
+    ["UTC", "date_time", "2026-12-02 00:00:00"],
+    ["UTC", "time", "00:00:00"],
+    ["Asia/Kolkata", "date", "2026-12-02"],
+  ])(
+    "in %s the panel's tooltip time format %s replaces the step's label",
+    async (timezone, choice, expected) => {
+      const config = { tooltip_time_format: choice };
+      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
+      expect(tooltipHeader(options, 1)).toBe(expected);
+      expect(crosshairLabel(options, 1)).toBe(expected);
+    },
+  );
+
   it("names a lone sample of a one-day step by its date", async () => {
     const { options } = await convert(["2026-12-02T00:00:00Z"], "UTC", DAY_STEP_META);
     expect(tooltipHeader(options, 0)).toBe("2026-12-02");

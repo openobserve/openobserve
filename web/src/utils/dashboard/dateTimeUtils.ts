@@ -8,7 +8,18 @@ const MINUTE_MS = 60_000;
 // When the queries under one tooltip disagree on their starts, no shorter name is right for all of them.
 const FULL_TIME_FORMAT: BucketFormat = { precision: "second", clock: null, grid: null };
 
+export const TOOLTIP_TIME_FORMAT_VALUES: readonly TooltipTimeFormat[] = [
+  "date",
+  "time",
+  "date_time",
+];
+
 type BucketPrecision = "day" | "minute" | "second";
+
+export type TooltipTimeFormat = "date" | "time" | "date_time";
+
+/** The panel config, read only for its `tooltip_time_format` choice. */
+export type TooltipTimeConfig = { tooltip_time_format?: unknown } | null | undefined;
 
 /** The zone the chart is drawn in, and the bucket zone's offset from UTC; a null offset reads days on the viewer's clock. */
 export type BucketClock = { viewerZone: string; bucketOffsetMs: number | null };
@@ -32,6 +43,12 @@ const bucketPrecision = (wallMs: number[], widthMs: BucketWidth): BucketPrecisio
     (!fixedMs || fixedMs % unitMs === 0);
   if (fits(DAY_MS) && (widthMs !== null || new Set(wallMs).size > 1)) return "day";
   return fits(MINUTE_MS) ? "minute" : "second";
+};
+
+// An unset or unknown choice leaves the time to the bucket's own format.
+const chosenTimeFormat = (config: TooltipTimeConfig): TooltipTimeFormat | null => {
+  const chosen = config?.tooltip_time_format as TooltipTimeFormat;
+  return TOOLTIP_TIME_FORMAT_VALUES.includes(chosen) ? chosen : null;
 };
 
 // Bucket starts sit on the bucket zone's clock; with no bucket offset that is the viewer's.
@@ -89,10 +106,19 @@ export const sharedBucketFormat = (formats: BucketFormat[]): BucketFormat => {
   return formats.every(sameGrid) ? first : { ...first, grid: null };
 };
 
-/** Formats any chart time with the parts its format keeps. */
-export const formatBucketTime = (format: BucketFormat, x: Date | number | string): string => {
+/** Formats any chart time with the parts its format keeps, or the parts the panel's `tooltip_time_format` picks. */
+export const formatBucketTime = (
+  format: BucketFormat,
+  x: Date | number | string,
+  config?: TooltipTimeConfig,
+): string => {
   const date = new Date(x);
-  if (format.precision === "second" || Number.isNaN(date.getTime())) return formatDate(date);
+  const chosen = chosenTimeFormat(config);
+  if (Number.isNaN(date.getTime())) return formatDate(date);
+  if (chosen === "time") return formatDate(date).slice(11);
+  if (chosen === "date_time" || (!chosen && format.precision === "second")) return formatDate(date);
+  // A day bucket keeps its own day, which the viewer's clock can put on the evening before.
+  if (chosen === "date" && format.precision !== "day") return formatDate(date).slice(0, 10);
   if (format.precision === "minute") return formatDate(date).slice(0, 16);
   return new Date(wallClockMs(date, format.clock)).toISOString().slice(0, 10);
 };
@@ -102,16 +128,18 @@ export const formatBucketPointer = (
   format: BucketFormat,
   x: Date | number | string,
   snapped: boolean,
+  config?: TooltipTimeConfig,
 ): string => {
   const date = new Date(x);
-  if (snapped) return formatBucketTime(format, date);
-  if (!format.grid || !format.clock || Number.isNaN(date.getTime())) return formatDate(date);
+  if (snapped) return formatBucketTime(format, date, config);
+  if (!format.grid || !format.clock || Number.isNaN(date.getTime()))
+    return formatBucketTime(FULL_TIME_FORMAT, date, config);
   // A bar is centred on its start, and starts are evenly spaced in real time, not on a wall clock that DST shifts.
   const { widthMs, offsetMs } = format.grid;
   const { viewerZone } = format.clock;
   const instantMs = fromZonedTime(date, viewerZone).getTime();
   const nearestMs = Math.round((instantMs - offsetMs) / widthMs) * widthMs + offsetMs;
-  return formatBucketTime(format, toZonedTime(nearestMs, viewerZone));
+  return formatBucketTime(format, toZonedTime(nearestMs, viewerZone), config);
 };
 
 // Check if the sample is time series

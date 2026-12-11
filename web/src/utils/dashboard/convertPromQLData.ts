@@ -854,7 +854,7 @@ export const convertPromQLData = async (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatBucketTime(timeFormat, date)} <br/> ${[...totals, ...shown].join("<br/>")}`;
+        return `${formatBucketTime(timeFormat, date, panelSchema?.config)} <br/> ${[...totals, ...shown].join("<br/>")}`;
       },
       axisPointer: {
         show: true,
@@ -874,7 +874,7 @@ export const convertPromQLData = async (
                   panelSchema.config?.decimals,
                 ),
               );
-            return formatBucketPointer(timeFormat, name.value, crosshairSnaps);
+            return formatBucketPointer(timeFormat, name.value, crosshairSnaps, panelSchema?.config);
           },
         },
       },

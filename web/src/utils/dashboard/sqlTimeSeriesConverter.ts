@@ -317,7 +317,7 @@ export const applyAutoSQLTimeSeries = (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatBucketTime(bucketLabel.format, date)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
+        return `${formatBucketTime(bucketLabel.format, date, panelSchema?.config)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
       };
 
       options.tooltip.axisPointer = {
@@ -338,7 +338,12 @@ export const applyAutoSQLTimeSeries = (
                   ),
                 );
               return Number.isInteger(params?.value)
-                ? formatBucketPointer(bucketLabel.format, params?.value, snapped)
+                ? formatBucketPointer(
+                    bucketLabel.format,
+                    params?.value,
+                    snapped,
+                    panelSchema?.config,
+                  )
                 : params?.value;
             } catch (error) {
               return params?.value ?? "";
@@ -561,7 +566,7 @@ export const applyCustomSQLTimeSeries = (
             seriesOverrides,
             (it: any) => it?.data?.[1],
           );
-          return `${formatBucketTime(bucketLabel.format, date)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
+          return `${formatBucketTime(bucketLabel.format, date, panelSchema?.config)} <br/> ${[...totals, ...hoverText].join("<br/>")}`;
         } catch (error) {
           return "";
         }
@@ -583,7 +588,12 @@ export const applyCustomSQLTimeSeries = (
                     panelSchema.config?.decimals,
                   ),
                 );
-              return formatBucketPointer(bucketLabel.format, params?.value, snapped);
+              return formatBucketPointer(
+                bucketLabel.format,
+                params?.value,
+                snapped,
+                panelSchema?.config,
+              );
             } catch (error) {
               return params?.value ?? "";
             }

@@ -476,5 +476,36 @@ describe("dateTimeUtils", () => {
       expect(formatBucketTime(shared, chartTime(DAYS[1], "UTC"))).toBe("2026-12-02");
       expect(formatBucketPointer(shared, pointer, false)).toBe("2026-12-01 23:00:00");
     });
+
+    describe("the panel's tooltip_time_format", () => {
+      const daily = format(DAYS, DAY_MS, "America/New_York");
+      const hourly = format(HOURS, HOUR_MS, "Asia/Kolkata");
+      const day = chartTime(DAYS[1], "America/New_York");
+      const hour = chartTime(HOURS[1], "Asia/Kolkata");
+
+      it.each([
+        ["unset keeps the bucket's own date", undefined, daily, day, "2026-12-02"],
+        ["an unknown value keeps the bucket's own date", "bogus", daily, day, "2026-12-02"],
+        ["date keeps a daily bucket's own day", "date", daily, day, "2026-12-02"],
+        ["date_time shows the viewer's full time", "date_time", daily, day, "2026-12-01 19:00:00"],
+        ["time shows the time alone", "time", daily, day, "19:00:00"],
+        ["unset drops an hourly bucket's seconds", undefined, hourly, hour, "2026-12-07 16:30"],
+        ["date shows an hourly bucket's date", "date", hourly, hour, "2026-12-07"],
+        ["time keeps an hourly bucket's seconds", "time", hourly, hour, "16:30:00"],
+      ])("%s", (_, choice, bucket, x, expected) => {
+        expect(formatBucketTime(bucket, x, { tooltip_time_format: choice })).toBe(expected);
+      });
+
+      it("formats the crosshair's bucket, and the exact pointer when the grid is unknown", () => {
+        const pointer = chartTime("2026-12-02T09:00:00Z", "America/New_York");
+        const time = { tooltip_time_format: "time" };
+        expect(formatBucketPointer(daily, pointer, false, time)).toBe("19:00:00");
+        expect(formatBucketPointer(daily, pointer, true, time)).toBe("04:00:00");
+        const noGrid = format(DAYS, null, "America/New_York");
+        expect(formatBucketPointer(noGrid, pointer, false, { tooltip_time_format: "date" })).toBe(
+          "2026-12-02",
+        );
+      });
+    });
   });
 });

@@ -152,6 +152,21 @@ describe("time tooltip and crosshair label follow the bucket size", () => {
     expect(crosshairLabel(options, 1)).toBe("2026-12-07");
   });
 
+  it.each([
+    ["builder", "date_time", applyAutoSQLTimeSeries, false, histogramField, "2026-12-06 19:00:00"],
+    ["builder", "time", applyAutoSQLTimeSeries, false, histogramField, "19:00:00"],
+    ["custom SQL", "date", applyCustomSQLTimeSeries, true, customField, "2026-12-07"],
+    ["custom SQL", "date_time", applyCustomSQLTimeSeries, true, customField, "2026-12-06 19:00:00"],
+  ] as const)(
+    "%s: the panel's tooltip time format %s replaces the bucket's own label",
+    (_, choice, apply, customQuery, x, expected) => {
+      const schema = panel(customQuery, x, DAILY_SQL, { tooltip_time_format: choice });
+      const options = convert(apply, schema, DAILY_KEYS, "America/New_York");
+      expect(tooltipHeader(options, 1)).toBe(expected);
+      expect(crosshairLabel(options, 1)).toBe(expected);
+    },
+  );
+
   it("drops the seconds from hourly buckets", () => {
     const options = convert(
       applyAutoSQLTimeSeries,
