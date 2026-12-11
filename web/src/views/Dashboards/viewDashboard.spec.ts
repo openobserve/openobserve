@@ -2836,9 +2836,9 @@ describe("ViewDashboard", () => {
       global.mockRouterReplace.mock.calls.map((call: any[]) => call[0]?.query ?? {});
     const charts = () => wrapper.findComponent({ name: "RenderDashboardCharts" }).vm;
 
-    const openLink = async (query: Record<string, string>) => {
+    const openLink = async (query: Record<string, string>, dashboard = dashboardWithTwoTabs) => {
       Object.assign(mockExtraRouteQuery, query);
-      vi.mocked(getDashboard).mockResolvedValueOnce(dashboardWithTwoTabs);
+      vi.mocked(getDashboard).mockResolvedValueOnce(dashboard);
       wrapper = createWrapper({
         global: {
           plugins: [i18n, store],
@@ -2861,6 +2861,7 @@ describe("ViewDashboard", () => {
     });
 
     afterEach(() => {
+      vi.useRealTimers();
       mockReactiveRoute.value = false;
       global.mockRouterReplace.mockReset();
       global.mockRouterReplace.mockResolvedValue(undefined);
@@ -2902,6 +2903,38 @@ describe("ViewDashboard", () => {
       urlWrites()
         .slice(writesBeforeClose)
         .forEach((query) => expect(query).not.toHaveProperty("panelId"));
+    });
+
+    it("keeps relative panel times when View Panel closes and panelId leaves the URL", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+      const ownHour = {
+        config: {
+          panel_time_enabled: true,
+          panel_time_range: { type: "relative", relativeTimePeriod: "1h" },
+        },
+      };
+      await openLink(
+        { panelId: "p-top" },
+        {
+          ...dashboardWithTwoTabs,
+          tabs: [
+            { tabId: "tab-1", name: "Tab 1", panels: [{ id: "p-top", type: "line", ...ownHour }] },
+          ],
+        },
+      );
+      wrapper.vm.dateTimePicker = { getConsumableDateTime: () => ({}) };
+      wrapper.vm.computeAllPanelTimes(true);
+      const loaded = wrapper.vm.currentTimeObjPerPanel["p-top"];
+      expect(loaded).toBeDefined();
+
+      // A later now gives the relative hour a new range, so any recompute would replace it.
+      vi.setSystemTime(new Date("2026-10-08T12:00:30Z"));
+      charts().showViewPanel = false;
+      await flushPromises();
+
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+      expect(wrapper.vm.currentTimeObjPerPanel["p-top"]).toBe(loaded);
     });
 
     it("issues the replace that drops panelId before the push of an edit that closes View Panel", async () => {
