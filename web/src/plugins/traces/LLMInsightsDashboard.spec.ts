@@ -184,7 +184,8 @@ vi.mock("vuex", async (importOriginal) => {
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { mount, flushPromises, enableAutoUnmount, config as vtuConfig } from "@vue/test-utils";
+import { createStore } from "vuex";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 import config from "@/aws-exports";
 import { b64DecodeUnicode } from "@/utils/zincutils";
@@ -837,13 +838,50 @@ describe("LLMInsightsDashboard — OSS builds (neither isEnterprise nor isCloud 
     config.isCloud = originalIsCloud;
   });
 
-  it("keeps the Stream/Agent toggle (Agent locked) and hides the Compare entry — both need the enterprise-only agent-mapping API", async () => {
+  it("omits the Stream/Agent toggle and the Compare entry, locked or not — both need the enterprise-only agent-mapping API", async () => {
     config.isEnterprise = "false";
     const wrapper = mountDashboard();
     await (wrapper.vm as any).refresh();
     await flushPromises();
-    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-filter-mode']").exists()).toBe(false);
     expect(wrapper.find("[data-test='llm-insights-compare-entry']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='llm-insights-compare-locked']").exists()).toBe(false);
+  });
+
+  // The license lock reads the injected store: the spec's vuex mock cannot reach its preloaded module.
+  const withLockedLicense = async (run: () => Promise<void>) => {
+    const saved = vtuConfig.global.plugins;
+    vtuConfig.global.plugins = [
+      ...saved,
+      createStore({ state: { zoConfig: { features: { ai_observability: "locked" } } } }),
+    ];
+    try {
+      await run();
+    } finally {
+      vtuConfig.global.plugins = saved;
+    }
+  };
+
+  it("omits the license-locked Compare entry although the OSS backend reports AI Observability locked", async () => {
+    config.isEnterprise = "false";
+    await withLockedLicense(async () => {
+      const wrapper = mountDashboard();
+      await (wrapper.vm as any).refresh();
+      await flushPromises();
+      expect(wrapper.find("[data-test='llm-insights-compare-license-locked']").exists()).toBe(
+        false,
+      );
+    });
+  });
+
+  it("shows the license-locked Compare entry on an Enterprise build whose license locks AI Observability", async () => {
+    config.isEnterprise = "true";
+    await withLockedLicense(async () => {
+      const wrapper = mountDashboard();
+      await (wrapper.vm as any).refresh();
+      await flushPromises();
+      expect(wrapper.find("[data-test='llm-insights-compare-license-locked']").exists()).toBe(true);
+    });
   });
 
   it("still shows the toggle on a cloud build (isCloud true) even with isEnterprise false — cloud registers the same enterprise route/backend", async () => {

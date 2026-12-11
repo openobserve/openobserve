@@ -181,13 +181,13 @@
             @opened="closeOnAdd"
           />
           <AiEntryButton
-            v-if="regexDoorShown"
+            v-if="regexPatternsAccess.visible && regexDoorShown"
             v-bind="regexDoor(String(key), value[key])"
             appearance="menu-item"
           />
           <!-- Without the assistant the field still opens the regex editor with its value to test. -->
           <ODropdownItem
-            v-else
+            v-else-if="regexPatternsAccess.visible"
             data-test="redirect-to-regex-pattern-btn"
             @select.stop="regexHandoff(String(key), value[key])"
           >
@@ -567,14 +567,9 @@ export default {
     let multiStreamFields: any = ref([]);
 
     const showViewRelatedBtn = ref(false);
-    // Shown locked (not hidden) in builds that don't unlock it — clicking
-    // opens the enterprise upgrade dialog instead of the real action.
     const correlationAccess = computed(() =>
       checkFeatureAccess("correlation", buildFeatureGateContext(store.state.zoConfig)),
     );
-    // Same locked-visible treatment for the per-field "Send to AI Chat" and
-    // "Create regex pattern" menu items below — `ai_enabled` is a separate
-    // runtime toggle layered on top (hide, not lock) for the AI item only.
     const aiAssistantAccess = computed(() =>
       checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );
@@ -597,7 +592,11 @@ export default {
         // Mode can be 'sidebar' (when opened from sidebar) or 'expanded' (when log row is expanded in table)
         const isDetailView = props.mode === "sidebar" || props.mode === "expanded";
         const serviceStreamsEnabled = store.state.zoConfig.service_streams_enabled !== false; // Default to true if not set
-        const wantsButton = isDetailView && serviceStreamsEnabled && !props.hideViewRelated;
+        const wantsButton =
+          isDetailView &&
+          serviceStreamsEnabled &&
+          !props.hideViewRelated &&
+          correlationAccess.value.visible;
 
         if (!wantsButton) {
           showViewRelatedBtn.value = false;

@@ -2613,6 +2613,25 @@ describe("Schema Component Tests", () => {
       expect(action.exists()).toBe(true);
       expect(action.text().trim()).toBe(label);
     });
+
+    it("omits the SDR column on OSS", async () => {
+      (config as any).isEnterprise = "false";
+      mockGetStream.mockResolvedValue({
+        name: "test-stream",
+        stream_type: "logs",
+        stats: {},
+        schema: [{ name: "message", type: "Utf8" }],
+        settings: { full_text_search_keys: [], index_fields: [], bloom_filter_fields: [] },
+        pattern_associations: [],
+      });
+      w = mount(LogStream, {
+        props: { open: true, modelValue: { name: "test-stream", stream_type: "logs", schema: [] } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      expect(w.vm.columns.map((c: any) => c.id)).not.toContain("patterns");
+      expect(w.find('[data-test="schema-field-message-pattern-action"]').exists()).toBe(false);
+    });
   });
 
   // ==========================================
