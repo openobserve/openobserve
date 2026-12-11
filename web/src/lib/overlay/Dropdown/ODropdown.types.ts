@@ -12,7 +12,7 @@ export type {
   DropdownItemSlots,
 } from "./ODropdownItem.types";
 export type { DropdownGroupProps, DropdownGroupSlots } from "./ODropdownGroup.types";
-export type { DropdownSeparatorSlots } from "./ODropdownSeparator.types";
+export type { DropdownSeparatorProps, DropdownSeparatorSlots } from "./ODropdownSeparator.types";
 
 export type DropdownAlign = "start" | "center" | "end";
 export type DropdownSide = "top" | "right" | "bottom" | "left";
@@ -32,6 +32,8 @@ export interface DropdownProps {
   contentClass?: string;
   /** Session replay masks the portalled content, which sits outside any masked ancestor. */
   privacy?: "mask";
+  /** Scrolls a menu taller than the room beside its trigger on desktop too; below lg every menu does. */
+  fitViewport?: boolean;
   /**
    * Outside-click persistence. Controls how many outside-click events must
    * happen before this dropdown actually dismisses:
