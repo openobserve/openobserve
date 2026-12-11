@@ -235,6 +235,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
@@ -258,6 +259,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
