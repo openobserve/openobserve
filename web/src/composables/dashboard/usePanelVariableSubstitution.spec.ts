@@ -1080,7 +1080,7 @@ describe("$__interval row cap", () => {
   });
 });
 
-describe("PromQL intervals derived from the step", () => {
+describe("the PromQL rate window derived from the step", () => {
   const WEEK_US = 7 * 24 * 60 * 60 * 1_000_000;
 
   const intervalsFor = (width: number, rangeUs: number, stepSeconds?: number) => {
@@ -1101,19 +1101,24 @@ describe("PromQL intervals derived from the step", () => {
     return String(query);
   };
 
-  it("sizes $__interval and $__rate_interval to cover the step at any panel width", () => {
-    // 7d without a Step Value: the server steps 39m, so each window must span 39m plus one scrape.
-    for (const width of [400, 1000, 2400]) {
-      expect(intervalsFor(width, WEEK_US, 2340), `width=${width}`).toBe("39m|2340000ms|39m15s");
-    }
-  });
-
   it("keeps the 4 x scrape floor when the step is short", () => {
-    expect(intervalsFor(1000, 3_600_000_000, 10)).toBe("10s|10000ms|1m");
+    expect(intervalsFor(1000, 3_600_000_000, 10)).toBe("5s|5000ms|1m");
   });
 
   it("stays sized to the panel width without a step", () => {
     expect(intervalsFor(1000, WEEK_US)).toBe("10m|600000ms|10m15s");
+  });
+
+  it("sizes only $__rate_interval to a sent step, at any panel width", () => {
+    expect(intervalsFor(1000, 300_000_000, 1)).toBe("200ms|200ms|1m");
+    // 7d without a Step Value: the server steps 39m, so each rate window must span 39m plus one scrape.
+    expect(intervalsFor(1000, WEEK_US, 2340)).toBe("10m|600000ms|39m15s");
+    for (const width of [400, 2400]) {
+      const [interval, intervalMs] = intervalsFor(width, WEEK_US).split("|");
+      expect(intervalsFor(width, WEEK_US, 2340), `width=${width}`).toBe(
+        `${interval}|${intervalMs}|39m15s`,
+      );
+    }
   });
 
   it("still agrees with the card's computePercentileWindow at short ranges", () => {

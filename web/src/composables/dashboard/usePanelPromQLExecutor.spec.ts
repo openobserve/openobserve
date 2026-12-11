@@ -138,7 +138,7 @@ describe("usePanelPromQLExecutor", () => {
       await executePromQL(0, 300_000_000, null);
 
       expect(replaceQueryValue).toHaveBeenCalledTimes(1);
-      // The last argument is the step the intervals follow: 300s over 256 points rounds to 1s.
+      // The last argument is the step `$__rate_interval` covers: 300s over 256 points rounds to 1s.
       expect(replaceQueryValue).toHaveBeenCalledWith("up", 0, 300_000_000, "promql", 1);
     });
 
@@ -1055,43 +1055,43 @@ describe("the step a panel without a Step Value sends", () => {
     return {
       step: fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step,
       // The query's own substitution; a Step Value is substituted in a call of its own.
-      intervalStep: replaceQueryValue.mock.calls.find((call: any[]) => call[0] === "up")?.[4],
+      rateStep: replaceQueryValue.mock.calls.find((call: any[]) => call[0] === "up")?.[4],
     };
   };
 
-  it("sends the server's own default step and sizes the intervals to it", async () => {
+  it("sends the server's own default step and sizes the rate window to it", async () => {
     // 7d / 256 points, rounded like promql::round_step: 2362s down to whole minutes.
-    expect(await run("line")).toEqual({ step: "2340s", intervalStep: 2340 });
+    expect(await run("line")).toEqual({ step: "2340s", rateStep: 2340 });
   });
 
-  it("keeps a heatmap's column step and sizes the intervals to it", async () => {
-    const { step, intervalStep } = await run("heatmap");
+  it("keeps a heatmap's column step and sizes the rate window to it", async () => {
+    const { step, rateStep } = await run("heatmap");
     expect(step).toBe(`${Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS)}s`);
-    expect(intervalStep).toBe(Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS));
+    expect(rateStep).toBe(Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS));
   });
 
   it("leaves an instant query on the server default, with width-based intervals", async () => {
     expect(await run("line", { query_type: "instant" })).toEqual({
       step: "0",
-      intervalStep: undefined,
+      rateStep: undefined,
     });
   });
 
   it("keeps an instant heatmap's column step but its width-based intervals", async () => {
     expect(await run("heatmap", { query_type: "instant" })).toEqual({
       step: `${Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS)}s`,
-      intervalStep: undefined,
+      rateStep: undefined,
     });
   });
 
   it("sends an explicit Step Value as the step and keeps width-based intervals", async () => {
     expect(await run("line", { step_value: "5m" })).toEqual({
       step: "5m",
-      intervalStep: undefined,
+      rateStep: undefined,
     });
     expect(await run("heatmap", { step_value: "300" })).toEqual({
       step: "300",
-      intervalStep: undefined,
+      rateStep: undefined,
     });
   });
 });
@@ -1107,11 +1107,12 @@ describe("Step Value and dashboard variables, end to end through the substitutio
     query?: string;
     variables?: any[];
     width?: number;
+    type?: string;
   }) => {
     const panelSchema = ref({
       id: "panel-1",
       title: "Step",
-      type: "line",
+      type: opts.type ?? "line",
       queryType: "promql",
       config: { step_value: opts.panelStep ?? "0" },
       queries: [
@@ -1166,6 +1167,20 @@ describe("Step Value and dashboard variables, end to end through the substitutio
       expect(req.step).toBe("2340s");
       expect(seconds(window), `width=${width}`).toBeGreaterThanOrEqual(2340 + 15);
     }
+  });
+
+  it("gives a panel without a Step Value the width-based $__interval and $__interval_ms", async () => {
+    const query = "$__interval|$__interval_ms|$__rate_interval";
+    expect((await setup({ query }).execute(5 * 60_000_000))[0].query).toBe("200ms|200ms|1m");
+    expect((await setup({ query }).execute(WEEK_US))[0]).toMatchObject({
+      step: "2340s",
+      query: "10m|600000ms|39m15s",
+    });
+    // The heatmap steps 7d over 120 columns: 5040s, so its rate window spans 1h24m plus a scrape.
+    expect((await setup({ query, type: "heatmap" }).execute(WEEK_US))[0]).toMatchObject({
+      step: "5040s",
+      query: "10m|600000ms|1h24m15s",
+    });
   });
 
   const bucket = (value: unknown, multiSelect = false) => ({

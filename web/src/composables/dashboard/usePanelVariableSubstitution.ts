@@ -486,15 +486,16 @@ export const usePanelVariableSubstitution = ({
         : 0;
 
     const formattedInterval = formatIntervalAtLeast(__interval, minIntervalMs);
+    const intervalSeconds = getTimeInSecondsBasedOnUnit(
+      formattedInterval.value,
+      formattedInterval.unit,
+    );
     // A sent step replaces the width, so each `[$__rate_interval]` window spans its whole step.
-    const interval = stepSeconds
-      ? { seconds: stepSeconds, text: formatRateInterval(stepSeconds) }
-      : {
-          seconds: getTimeInSecondsBasedOnUnit(formattedInterval.value, formattedInterval.unit),
-          text: `${formattedInterval.value}${formattedInterval.unit}`,
-        };
-    const __rate_interval: any = Math.max(interval.seconds + scrapeInterval, 4 * scrapeInterval);
-    const __interval_ms = interval.seconds * 1000;
+    const __rate_interval: any = Math.max(
+      (stepSeconds || intervalSeconds) + scrapeInterval,
+      4 * scrapeInterval,
+    );
+    const __interval_ms = intervalSeconds * 1000;
 
     // calculate range in seconds (total time range of the dashboard)
     // Note: startISOTimestamp and endISOTimestamp are in microseconds (from API)
@@ -526,7 +527,7 @@ export const usePanelVariableSubstitution = ({
       },
       {
         name: "__interval",
-        value: interval.text,
+        value: `${formattedInterval.value}${formattedInterval.unit}`,
       },
       {
         name: "__rate_interval",

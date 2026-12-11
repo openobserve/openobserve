@@ -55,8 +55,8 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
 
-// `intervalSeconds` is set when this module picked the step, so the intervals can follow it.
-type StepPlan = { step: string; intervalSeconds?: number; error?: string; variables?: any[] };
+// `rateStepSeconds` is set when this module picked the step, so `$__rate_interval` can cover it.
+type StepPlan = { step: string; rateStepSeconds?: number; error?: string; variables?: any[] };
 
 // A variable used in both the query and its Step Value is listed once.
 const withStepVariables = (variables: any[], step: StepPlan) => [
@@ -156,7 +156,7 @@ export const usePanelPromQLExecutor = (ctx: {
     return { step, variables: metadata, error };
   };
 
-  // A range query's default step is sent explicitly, so the intervals can be sized to it.
+  // A range query's default step is sent explicitly, so `$__rate_interval` can be sized to it.
   const planStep = (query: any, startISOTimestamp: any, endISOTimestamp: any): StepPlan => {
     const explicit =
       substituteStep(query.config?.step_value, startISOTimestamp, endISOTimestamp) ??
@@ -169,18 +169,18 @@ export const usePanelPromQLExecutor = (ctx: {
       panelSchema.value?.type === "heatmap"
         ? computeStepSeconds(rangeMicros / 1_000_000, HEATMAP_MAX_COLUMNS)
         : undefined;
-    // One evaluation has no steps for a window to cover, so its intervals stay width-based.
+    // One evaluation has no steps for a window to cover, so its rate window stays width-based.
     if (queryTypeOf(query) === "instant")
       return { step: heatmapSeconds ? `${heatmapSeconds}s` : "0" };
     const seconds = heatmapSeconds ?? defaultPromqlStepSeconds(rangeMicros);
-    return { step: `${seconds}s`, intervalSeconds: seconds };
+    return { step: `${seconds}s`, rateStepSeconds: seconds };
   };
 
   const resolveQueryText = async (
     query: any,
     startISOTimestamp: any,
     endISOTimestamp: any,
-    intervalSeconds: number | undefined,
+    rateStepSeconds: number | undefined,
   ) => {
     const isFormula = isFormulaQuery(query);
     const { query: query1, metadata: metadata1 } = replaceQueryValue(
@@ -188,7 +188,7 @@ export const usePanelPromQLExecutor = (ctx: {
       startISOTimestamp,
       endISOTimestamp,
       panelSchema.value.queryType,
-      intervalSeconds,
+      rateStepSeconds,
     );
     // Ad-hoc filters reach a formula through its inputs; on the formula text they break the parse.
     if (isFormula) return { query: query1, variables: metadata1 || [] };
@@ -252,7 +252,7 @@ export const usePanelPromQLExecutor = (ctx: {
             it,
             startISOTimestamp,
             endISOTimestamp,
-            steps[i].intervalSeconds,
+            steps[i].rateStepSeconds,
           );
           return { ...text, variables: withStepVariables(text.variables, steps[i]) };
         }),
