@@ -56,6 +56,8 @@ const ODropdownItemStub = {
   emits: ["select"],
   template: '<div v-bind="$attrs" @click="$emit(\'select\')"><slot /></div>',
 };
+// Reka's submenu needs a real menu root, which ODropdownStub never mounts.
+const ODropdownSubStub = { name: "ODropdownSub", template: "<div><slot /></div>" };
 
 const panel = (title: string, id = "panel-1") => ({
   id,
@@ -94,6 +96,7 @@ describe("PanelContainer title variables", () => {
           PanelSchemaRenderer: PanelSchemaRendererStub,
           ODropdown: ODropdownStub,
           ODropdownItem: ODropdownItemStub,
+          ODropdownSub: ODropdownSubStub,
           ODialog: { template: "<div />" },
           QueryInspector: { template: "<div />" },
           SinglePanelMove: { template: "<div />" },
