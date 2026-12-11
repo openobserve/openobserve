@@ -7,6 +7,7 @@ import { createI18n } from "vue-i18n";
 import { nextTick } from "vue";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import Functions from "./Functions.vue";
+import { pipelineObj } from "@/plugins/pipelines/useDnD";
 
 // Mock heavy child components that are not under test
 vi.mock("@/lib/core/PageHeader/OPageHeader.vue", () => ({
@@ -28,6 +29,7 @@ vi.mock("@/components/pipeline/PipelineSectionTabs.vue", () => ({
 vi.mock("@/plugins/pipelines/useDnD", () => ({
   pipelineObj: {
     currentSelectedPipeline: { name: "" },
+    pipelineWithoutChange: { name: "" },
   },
 }));
 
@@ -250,6 +252,39 @@ describe("Functions.vue", () => {
       wrapper = await createWrapper({}, "pipelineEditor");
       const header = wrapper.find('[data-test="app-page-header"]');
       expect(header.exists()).toBe(true);
+    });
+
+    describe("pipeline editor title", () => {
+      const labelFor = async (query: Record<string, string>) => {
+        wrapper = await createWrapper({}, "pipelineEditor");
+        await router.push({ name: "pipelineEditor", query: { org_identifier: "o", ...query } });
+        await flushPromises();
+        return wrapper.vm.breadcrumbLabel;
+      };
+      afterEach(() => {
+        (pipelineObj.pipelineWithoutChange as any) = { name: "" };
+        (pipelineObj.currentSelectedPipeline as any) = { name: "" };
+      });
+
+      it("uses the loaded pipeline name when only the id is in the URL", async () => {
+        (pipelineObj.pipelineWithoutChange as any) = { name: "my-pipe", pipeline_id: "p1" };
+        expect(await labelFor({ id: "p1" })).toBe("my-pipe");
+      });
+
+      it("keeps the saved name while the name field is being edited", async () => {
+        (pipelineObj.pipelineWithoutChange as any) = { name: "my-pipe", pipeline_id: "p1" };
+        (pipelineObj.currentSelectedPipeline as any) = { name: "my-pipe-renam", pipeline_id: "p1" };
+        expect(await labelFor({ id: "p1" })).toBe("my-pipe");
+      });
+
+      it("ignores a stale pipeline loaded for another id", async () => {
+        (pipelineObj.pipelineWithoutChange as any) = { name: "other", pipeline_id: "p2" };
+        expect(await labelFor({ id: "p1", name: "from-url" })).toBe("from-url");
+      });
+
+      it("falls back to Edit Pipeline with no name anywhere", async () => {
+        expect(await labelFor({ id: "p1" })).toBe("pipeline.editPipeline");
+      });
     });
   });
 
