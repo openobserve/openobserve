@@ -4292,6 +4292,35 @@ mod tests {
         );
     }
 
+    /// A static `/api/<segment>/` route wins over `/api/{org_id}/...`, so an org named
+    /// `<segment>` would lose its own API (issue 17884: `status_pages_public`). Every such
+    /// segment must be a reserved org id, so auto-provisioning cannot create that org.
+    #[test]
+    fn static_api_prefixes_are_reserved_org_ids() {
+        let src = include_str!("mod.rs");
+        let (production, _) = src
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .expect("test module marker moved; this scan would read fixtures as routes");
+        let mut missing: Vec<&str> = production
+            .match_indices("\"/api/")
+            .map(|(i, m)| &production[i + m.len()..])
+            .filter_map(|rest| rest.split(['/', '"']).next())
+            .filter(|seg| !seg.is_empty() && !seg.starts_with('{'))
+            .filter(|seg| {
+                !openobserve_core::organization::RESERVED_ORG_IDS
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(seg))
+            })
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "these static /api/ segments shadow the org routes of an org with the same \
+             id; add them to RESERVED_ORG_IDS in src/core/src/organization.rs: {missing:?}"
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn audit_redacts_every_secret_write_body() {
