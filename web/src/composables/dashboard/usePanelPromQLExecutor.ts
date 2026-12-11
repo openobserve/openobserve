@@ -46,6 +46,9 @@ const FIXED_OFFSET_MS: Record<string, number> = {
 // Bare seconds, or number-unit pairs in the descending order the query_range handler requires.
 const ONE_DURATION = /^(?=\d)(\d+|(\d+y)?(\d+w)?(\d+d)?(\d+h)?(\d+m)?(\d+s)?(\d+ms)?)$/;
 
+// The server reads any zero duration as no step, so "0s" must get the planned default as "0" does.
+const isUnsetStep = (step: string) => !step || (ONE_DURATION.test(step) && !/[1-9]/.test(step));
+
 // `seconds` holds MILLISECONDS, matching the SQL executor's timeRangeGap shape.
 const fixedTimeRangeGap = (offSet: string, endTime: number) => {
   const ms = (FIXED_OFFSET_MS[offSet?.slice(-1)] ?? 0) * parseInt(offSet?.slice(0, -1));
@@ -134,7 +137,7 @@ export const usePanelPromQLExecutor = (ctx: {
   ): StepPlan | null => {
     const text = String(value ?? "").trim();
     // "0" is the panel schema's way of saying no step is set.
-    if (!text || text === "0") return null;
+    if (isUnsetStep(text)) return null;
     const { query, metadata } = replaceQueryValue(
       text,
       startISOTimestamp,
@@ -143,7 +146,7 @@ export const usePanelPromQLExecutor = (ctx: {
     );
     const step = String(query).trim();
     // A variable left empty sets no step, as an empty field does.
-    if (!step || step === "0") return null;
+    if (isUnsetStep(step)) return null;
     // The server parses a literal Step Value; only a substituted one can hold a list or a bad name.
     if (ONE_DURATION.test(step) || placeholderNamesIn(text).length === 0) {
       return { step, variables: metadata };

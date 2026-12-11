@@ -1230,7 +1230,7 @@ describe("ConfigPanel", () => {
       expect(stepValueInput.exists()).toBe(true);
     });
 
-    it("suggests only the plain variable names in Step Value, no list or date formats", () => {
+    it("suggests only variables that can hold one duration in Step Value", () => {
       wrapper = createWrapper(
         {
           variablesData: {
@@ -1250,7 +1250,6 @@ describe("ConfigPanel", () => {
       expect(field?.props("suggestions").map((s: { name: string }) => s.name)).toEqual([
         "bucket",
         "res",
-        "day",
       ]);
     });
 

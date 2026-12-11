@@ -3826,9 +3826,12 @@ export default defineComponent({
     const variableSuggestions = computed(() =>
       getVariableSuggestions(props.variablesData?.values, t),
     );
-    // A list or date format prints several values or an epoch, never one step.
+    // A date variable or a list format never prints one duration, so neither is offered for the step.
     const stepVariableSuggestions = computed(() =>
-      variableSuggestions.value.filter((suggestion) => !suggestion.name.includes(":")),
+      getVariableSuggestions(
+        props.variablesData?.values?.filter((variable: any) => variable?.type !== "date"),
+        t,
+      ).filter((suggestion) => !suggestion.name.includes(":")),
     );
 
     // Segmented toggle (OToggleGroup) proxies for few-option config selects.

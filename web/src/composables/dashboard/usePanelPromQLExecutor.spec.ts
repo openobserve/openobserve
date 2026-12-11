@@ -1253,7 +1253,18 @@ describe("Step Value and dashboard variables, end to end through the substitutio
     expect((await ordered.execute())[0].step).toBe("1h30m");
   });
 
-  it.each(["", "0"])(
+  it.each(["0s", "0m", "0ms", "0h0m"])(
+    "treats the zero Step Value %j as no Step Value",
+    async (value) => {
+      const [req] = await setup({
+        panelStep: value,
+        query: "rate(x[$__rate_interval])",
+      }).execute(WEEK_US);
+      expect(req).toMatchObject({ step: "2340s", query: "rate(x[39m15s])" });
+    },
+  );
+
+  it.each(["", "0", "0s", "0m"])(
     "falls back to the default step when the variable resolves to %j",
     async (value) => {
       const { execute, state } = setup({ panelStep: "$bucket", variables: [bucket(value)] });
