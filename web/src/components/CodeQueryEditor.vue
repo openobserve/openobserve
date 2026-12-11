@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="relative flex h-full w-full flex-col" dir="ltr" v-bind="$attrs">
     <div
       data-test="query-editor"
-      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-2 focus-within:ring-inset"
+      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-[0.0625rem] focus-within:ring-inset"
       :class="{
         'promql-mode': language === 'promql',
         [queryEditorClass]: language === 'sql' || language === 'promql',
@@ -294,6 +294,7 @@ import {
   resolveKeywords,
   resolveSuggestions,
   buildCompletionItems,
+  withoutTimestampColumn,
   SORT_LANE,
 } from "@/utils/query/sqlCompletion";
 import {
@@ -611,11 +612,18 @@ export default defineComponent({
     const suggestions = computed(() =>
       resolveSuggestions(props.language, props.suggestions as any[] | null),
     );
+    // Every editor ends here, so a caller that builds its own field list cannot leak the time column.
+    const withoutTimeColumn = (list: any[]) =>
+      withoutTimestampColumn(list, store.state.zoConfig?.timestamp_column);
     const offeredKeywords = computed(() =>
-      props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      ),
     );
     const offeredSuggestions = computed(() =>
-      props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      ),
     );
 
     /**

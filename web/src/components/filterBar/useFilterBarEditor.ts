@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, inject, ref, watch, type Ref } from "vue";
+import { storeKey } from "vuex";
+import { isTimestampColumn } from "@/utils/query/sqlCompletion";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { ChipInputSuggestion } from "@/lib/forms/ChipInput/OChipInput.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
@@ -177,6 +179,11 @@ export const isNumberOrVariable = (value: string, variables: boolean): boolean =
 export function useFilterBarEditor(options: FilterBarEditorOptions) {
   const { tree, fields, config, t } = options;
   const dialect = computed<FilterDialect>(() => config.value.dialect);
+  // Absent in a bare mount, where only the literal `_timestamp` is known.
+  const store = inject<{ state: { zoConfig?: { timestamp_column?: string } } } | null>(
+    storeKey,
+    null,
+  );
 
   const text = ref("");
   const open = ref(false);
@@ -337,6 +344,13 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
       fields.value
         .map((field) => field.name)
         .filter((name) => !taken(name))
+        // Suggested never, but a name typed in full or being edited stays reachable.
+        .filter(
+          (name) =>
+            name === editedField ||
+            name === needle ||
+            !isTimestampColumn(name, store?.state?.zoConfig?.timestamp_column),
+        )
         // A label typed in full stays reachable, for matchers like job!="a", job!="b".
         .filter((name) => name === editedField || name === needle || !usedInGroup.value.has(name)),
       needle,
