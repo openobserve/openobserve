@@ -33,6 +33,13 @@ interface PanelLegendState {
   data: { type?: string; config: { show_legends?: boolean } };
 }
 
+interface PanelTimeXState {
+  data: {
+    type?: string;
+    queries?: Array<{ customQuery?: boolean; fields?: { x?: unknown[] } } | null>;
+  };
+}
+
 /**
  * Check that chart align option should be applied
  * @param dashboardPanelData - The dashboard panel data
@@ -437,19 +444,19 @@ export const shouldShowCartesianSeriesConfig = (dashboardPanelData: any): boolea
 
 /** Whether the tooltip time format applies: a dashboard panel whose tooltip names an x-axis time. */
 export const shouldShowTooltipTimeFormat = (
-  dashboardPanelData: any,
+  dashboardPanelData: PanelTimeXState,
   promqlMode: boolean,
   dashboardPanelDataPageKey: unknown,
   timestampColumn: string,
 ): boolean => {
-  const type = dashboardPanelData?.data?.type;
+  const type = dashboardPanelData?.data?.type ?? "";
   if (dashboardPanelDataPageKey !== "dashboard" || !TIME_TOOLTIP_TYPES.includes(type)) return false;
   if (promqlMode) return !PROMQL_MODULAR_CHART_TYPES.includes(type);
   const query = dashboardPanelData.data.queries?.[0];
   // A custom query's x axis is known to be time only once its rows arrive.
   return (
     !!query?.customQuery ||
-    (query?.fields?.x ?? []).some((field: any) => isTimeXField(field, timestampColumn))
+    (query?.fields?.x ?? []).some((field) => isTimeXField(field, timestampColumn))
   );
 };
 

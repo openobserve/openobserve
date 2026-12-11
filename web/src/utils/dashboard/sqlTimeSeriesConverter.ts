@@ -94,7 +94,7 @@ const timestampStart = (
 };
 
 // A single-mode tooltip triggers on items, so ECharts does not snap its crosshair to a point.
-const crosshairSnaps = (panelSchema: any): boolean =>
+const crosshairSnaps = (panelSchema: { config?: { tooltip_mode?: string } }): boolean =>
   panelSchema?.config?.tooltip_mode !== "single";
 
 // histogramKeyToChartDate shifts every key by the zone's offset at one instant, so days and the grid are read with it.
@@ -171,9 +171,9 @@ export const applyAutoSQLTimeSeries = (
         : null;
       const referenceMs = histogramReferenceMs(metadata?.queries?.[0]);
       const timeGap = metadata?.queries?.[0]?.timeRangeGap?.seconds ?? 0;
-      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: any) =>
+      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: string | number) =>
         field
-          ? histogramStart(key, bucketZone, store.state.timezone, timeGap, referenceMs)
+          ? histogramStart(String(key), bucketZone, store.state.timezone, timeGap, referenceMs)
           : timestampStart(key, store.state.timezone, timeGap),
       );
       options?.series?.forEach((seriesObj: any) => {
@@ -425,9 +425,9 @@ export const applyCustomSQLTimeSeries = (
       );
       const referenceMs = histogramReferenceMs(metadata?.queries?.[0]);
       const timeGap = metadata?.queries?.[0]?.timeRangeGap?.seconds ?? 0;
-      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: any) =>
+      const xStarts: BucketStart[] = options.xAxis[0].data.map((key: string | number) =>
         isTimeSeriesData
-          ? histogramStart(key, bucketZone, store.state.timezone, timeGap, referenceMs)
+          ? histogramStart(String(key), bucketZone, store.state.timezone, timeGap, referenceMs)
           : timestampStart(key, store.state.timezone, timeGap),
       );
       options?.series?.forEach((seriesObj: any) => {

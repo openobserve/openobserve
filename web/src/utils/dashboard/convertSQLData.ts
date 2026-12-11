@@ -50,6 +50,7 @@ import {
 import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp, sharedBucketFormat } from "./dateTimeUtils";
+import type { BucketLabel } from "./sqlTimeSeriesConverter";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
@@ -745,7 +746,9 @@ export const convertMultiSQLData = async (
   const frameLabel = options.length > 1 ? options[0]?.extras?.bucketLabel : undefined;
   if (frameLabel) {
     frameLabel.format = sharedBucketFormat(
-      options.flatMap((opt: any) => opt?.extras?.bucketLabel?.format ?? []),
+      options.flatMap(
+        (opt: { extras?: { bucketLabel?: BucketLabel } }) => opt?.extras?.bucketLabel?.format ?? [],
+      ),
     );
   }
 
