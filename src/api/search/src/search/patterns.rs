@@ -111,7 +111,7 @@ pub async fn extract_patterns(
         {
             return MetaHttpResponse::bad_request(msg);
         }
-        let stream_names = match context::prepare(&ctx, &mut req) {
+        let stream_names = match ctx.read_request(&mut req) {
             Ok(names) => names,
             Err(refusal) => return refusal.response,
         };

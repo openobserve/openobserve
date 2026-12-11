@@ -38,7 +38,7 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::search::{
-    context::{self, Prepared, Refusal, SearchCtx},
+    context::{self, Checked, Refusal, SearchCtx},
     error_utils::map_error_to_http_response,
     utils::{SearchStreamGuard, StreamPermissionResourceType},
 };
@@ -150,11 +150,11 @@ pub async fn search_stream(
         ctx.org_id
     );
 
-    let prepared = match json::from_slice::<Request>(&body) {
-        Ok(req) => context::prepare_search(&ctx, req, stream_resource_type).await,
+    let checked = match json::from_slice::<Request>(&body) {
+        Ok(req) => ctx.check(req, stream_resource_type).await,
         Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
     };
-    let Prepared { input, shape, .. } = match prepared {
+    let Checked { input, shape, .. } = match checked {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };

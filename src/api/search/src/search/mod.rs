@@ -39,7 +39,7 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
-use context::{Prepared, Refusal, SearchCtx};
+use context::{Checked, Refusal, SearchCtx};
 use db::enrichment_table;
 #[cfg(feature = "enterprise")]
 use error_utils::map_error_to_http_response;
@@ -176,11 +176,14 @@ pub async fn search(
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
-    let Prepared {
+    let checked = ctx
+        .check(req, |_| StreamPermissionResourceType::Search)
+        .await;
+    let Checked {
         input,
         shape,
         stream_names,
-    } = match context::prepare_search(&ctx, req, |_| StreamPermissionResourceType::Search).await {
+    } = match checked {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -1297,7 +1300,7 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    let stream_names = match context::prepare(&ctx, &mut req) {
+    let stream_names = match ctx.read_request(&mut req) {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -1564,7 +1567,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
+                "    pub(crate) async fn check(",
             ),
             (
                 "mod.rs",
@@ -1587,7 +1590,7 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
                 body.contains("authorize("),
                 "{file}: {signature} must authorize, which refuses the digest in every build"
@@ -1608,12 +1611,12 @@ mod tests {
             (
                 include_str!("mod.rs"),
                 "pub async fn search(",
-                "prepare_search(",
+                ".check(req,",
             ),
             (
                 include_str!("search_stream.rs"),
                 "pub async fn search_stream(",
-                "prepare_search(",
+                ".check(req,",
             ),
             (
                 include_str!("multi_streams.rs"),
@@ -1637,7 +1640,7 @@ mod tests {
             ),
         ] {
             let body = &text[text.find(signature).expect("handler")..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(body.contains(prepare), "{signature}");
         }
     }
@@ -1667,7 +1670,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
+                "    pub(crate) async fn check(",
             ),
             (
                 "mod.rs",
@@ -1710,7 +1713,7 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
                 body.contains("check_sql_stream_permissions(") || body.contains("authorize("),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
@@ -1725,7 +1728,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn prepare_search(",
+                "    pub(crate) async fn check(",
             ),
             ("mod.rs", include_str!("mod.rs"), "async fn around_inner("),
             (
@@ -1774,7 +1777,7 @@ mod tests {
                 .find(signature)
                 .unwrap_or_else(|| panic!("{file}: {signature} not found"));
             let body = &text[start..];
-            let body = &body[..body.find("\n}\n").expect("handler end")];
+            let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
                 body.contains("check_query_fn_permissions(") || body.contains("authorize("),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
@@ -2132,14 +2135,21 @@ mod tests {
             "security scope must check with the caller's resource type"
         );
         let stream = include_str!("search_stream.rs");
-        let call = &stream[stream
-            .find("context::prepare_search(")
-            .expect("search_stream prepares")..];
+        let call = &stream[stream.find("ctx.check(").expect("search_stream checks")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
             call.contains("stream_resource_type"),
             "an Insights search must not fall back to the Search permission"
         );
+    }
+
+    /// Where the fn at `signature` ends: a method closes at its own indent, not the file's.
+    fn fn_end(signature: &str) -> &'static str {
+        if signature.starts_with("    ") {
+            "\n    }\n"
+        } else {
+            "\n}\n"
+        }
     }
 
     fn schema() -> Schema {

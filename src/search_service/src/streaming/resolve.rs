@@ -35,15 +35,15 @@ use crate::{
 };
 
 /// Everything a streaming search decides before it runs, for all its partitions.
-pub(crate) struct SearchPlan {
+pub(crate) struct ResolvedSearch {
     pub(crate) chunk_finish: ChunkFinish,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
 }
 
-impl SearchPlan {
-    /// Plans `input` and rewrites its request into the form every partition runs.
-    pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
+impl ResolvedSearch {
+    /// Resolves `input` and rewrites its request into the form every partition runs.
+    pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         // The histogram interval follows the window, so the max query range cuts it first; SQL
         // that does not parse skips the cut and fails in `parse_sql`.
         let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
