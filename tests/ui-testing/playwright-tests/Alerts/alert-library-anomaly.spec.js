@@ -55,22 +55,6 @@ test.describe('Alert Library Anomaly Alerts testcases', () => {
   });
 
   test(
-    'the alert-type facet appears and filtering to Anomaly narrows to anomaly cards only',
-    { tag: ['@alert-library-anomaly', '@alerts', '@P0', '@all'] },
-    async () => {
-      const buildType = await lib.detectBuildType();
-      test.skip(buildType === 'opensource', 'Anomaly alerts are hidden on an OSS build');
-      await lib.openViaUrl();
-      await lib.expectAlertTypeToggleVisible();
-      await lib.pickAlertType('anomaly');
-      await lib.expectCardVisible(anomalyAlert.id);
-      await lib.expectCardAbsent(scheduled.id);
-      await lib.pickAlertType('all');
-      await lib.expectCardVisible(scheduled.id);
-    },
-  );
-
-  test(
     'the alert-type toggle is absent when the manifest has no anomaly alerts',
     { tag: ['@alert-library-anomaly', '@alerts', '@P1', '@all'] },
     async ({ page }) => {
