@@ -17,7 +17,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- The push relay's deployment-wide notices, for org admins only. -->
 <template>
   <div
-    v-if="status && (status.push_stops_at !== null || status.clock_skew !== null)"
+    v-if="
+      status &&
+      (status.push_stops_at !== null || status.clock_skew !== null || status.update_needed)
+    "
     data-test="oncall-relay-banner-host"
   >
     <OBanner variant="warning" data-test="oncall-relay-banner">
@@ -27,6 +30,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
         <span v-if="status.clock_skew !== null" data-test="oncall-relay-clock-skew">
           {{ t("oncall.relayClockSkew", { n: Math.abs(status.clock_skew.secs) }) }}
+        </span>
+        <span v-if="status.update_needed" data-test="oncall-relay-update-needed">
+          {{ t("oncall.relayUpdateNeeded") }}
         </span>
       </div>
     </OBanner>

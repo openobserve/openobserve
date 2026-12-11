@@ -741,6 +741,8 @@ export interface RelayStatus {
   push_stops_at: number | null;
   /** Set while the relay refuses this server's clock; `at` is micros. */
   clock_skew: { at: number; secs: number } | null;
+  /** Set while the relay refuses this server's protocol revision. */
+  update_needed: boolean;
 }
 
 /** `POST /oncall/my/devices/{install_id}/test`. */

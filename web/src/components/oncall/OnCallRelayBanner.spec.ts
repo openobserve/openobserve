@@ -75,7 +75,7 @@ describe("OnCallRelayBanner", () => {
   /// A8-R11: an admin is told the date push stops while the licence is in grace.
   it("tells an admin when push stops", async () => {
     service.getRelayStatus.mockResolvedValue(
-      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null }),
+      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null, update_needed: false }),
     );
     const wrapper = await render();
     expect(service.getRelayStatus).toHaveBeenCalledWith({ org_identifier: ORG });
@@ -83,16 +83,33 @@ describe("OnCallRelayBanner", () => {
       "Mobile app push stops on Jan 15, 2027: renew the licence.",
     );
     expect(wrapper.find('[data-test="oncall-relay-clock-skew"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="oncall-relay-update-needed"]').exists()).toBe(false);
   });
 
   /// A8-R11: an admin is told the clock is off, by the size of the skew either way.
   it("tells an admin the server clock is off", async () => {
     service.getRelayStatus.mockResolvedValue(
-      axiosReply({ push_stops_at: null, clock_skew: { at: STOPS_AT, secs: -42 } }),
+      axiosReply({
+        push_stops_at: null,
+        clock_skew: { at: STOPS_AT, secs: -42 },
+        update_needed: false,
+      }),
     );
     const wrapper = await render();
     expect(wrapper.find('[data-test="oncall-relay-clock-skew"]').text()).toBe(
       "This server's clock is off by 42 seconds, so the push relay refuses it. Check NTP.",
+    );
+    expect(wrapper.find('[data-test="oncall-relay-push-stops"]').exists()).toBe(false);
+  });
+
+  /// A11-R5: an admin is told to update while the relay refuses this server's protocol revision.
+  it("tells an admin to update OpenObserve", async () => {
+    service.getRelayStatus.mockResolvedValue(
+      axiosReply({ push_stops_at: null, clock_skew: null, update_needed: true }),
+    );
+    const wrapper = await render();
+    expect(wrapper.find('[data-test="oncall-relay-update-needed"]').text()).toBe(
+      "Update OpenObserve to keep mobile push.",
     );
     expect(wrapper.find('[data-test="oncall-relay-push-stops"]').exists()).toBe(false);
   });
@@ -105,7 +122,9 @@ describe("OnCallRelayBanner", () => {
   });
 
   it("shows nothing when the relay has nothing to say", async () => {
-    service.getRelayStatus.mockResolvedValue(axiosReply({ push_stops_at: null, clock_skew: null }));
+    service.getRelayStatus.mockResolvedValue(
+      axiosReply({ push_stops_at: null, clock_skew: null, update_needed: false }),
+    );
     const wrapper = await render();
     expect(service.getRelayStatus).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-test="oncall-relay-banner"]').exists()).toBe(false);
@@ -124,7 +143,7 @@ describe("OnCallRelayBanner", () => {
   /// The pages stay mounted across an org switch, so the banner follows the selected org.
   it("drops the notice when the admin switches to an org they only belong to", async () => {
     service.getRelayStatus.mockResolvedValue(
-      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null }),
+      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null, update_needed: false }),
     );
     const wrapper = await render();
     expect(wrapper.find('[data-test="oncall-relay-banner"]').exists()).toBe(true);
@@ -140,7 +159,7 @@ describe("OnCallRelayBanner", () => {
   it("reads the notice once the admin flag arrives on the same org", async () => {
     setAdmin(undefined);
     service.getRelayStatus.mockResolvedValue(
-      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null }),
+      axiosReply({ push_stops_at: STOPS_AT, clock_skew: null, update_needed: false }),
     );
     const wrapper = await render();
     expect(service.getRelayStatus).not.toHaveBeenCalled();
@@ -161,7 +180,7 @@ describe("OnCallRelayBanner", () => {
 
     store.state.selectedOrganization = { identifier: "org_b", is_org_admin: false } as never;
     await flushPromises();
-    answer(axiosReply({ push_stops_at: STOPS_AT, clock_skew: null }));
+    answer(axiosReply({ push_stops_at: STOPS_AT, clock_skew: null, update_needed: false }));
     await flushPromises();
 
     expect(wrapper.find('[data-test="oncall-relay-banner"]').exists()).toBe(false);

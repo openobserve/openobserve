@@ -33,6 +33,8 @@ pub struct Registration {
     pub license_id: String,
     pub push_stops_at: Option<i64>,
     pub clock_skew: Option<ClockSkew>,
+    /// The relay's minimum protocol revision while it refuses this server's (A11-R5).
+    pub relay_min_protocol: Option<u8>,
 }
 
 /// The last clock skew the relay reported: when, and the relay clock minus this server's.
@@ -74,6 +76,14 @@ pub async fn set_clock_skew(
     set_clock_skew_in(get_orm_client_rw().await, relay_url, clock_skew).await
 }
 
+/// Sets the relay's minimum protocol on `relay_url`'s row; false when unchanged or no row. [strong]
+pub async fn set_min_protocol(
+    relay_url: &str,
+    min_protocol: Option<u8>,
+) -> Result<bool, errors::Error> {
+    set_min_protocol_in(get_orm_client_rw().await, relay_url, min_protocol).await
+}
+
 async fn get_in<C: ConnectionTrait>(conn: &C) -> Result<Option<Registration>, errors::Error> {
     Entity::find()
         .one(conn)
@@ -102,6 +112,7 @@ async fn replace_in<C: TransactionTrait>(
                     Column::PushStopsAt,
                     Column::ClockSkewAt,
                     Column::ClockSkewSecs,
+                    Column::RelayMinProtocol,
                 ])
                 .to_owned(),
         )
@@ -163,6 +174,22 @@ async fn set_clock_skew_in<C: ConnectionTrait>(
     Ok(written > 0)
 }
 
+async fn set_min_protocol_in<C: ConnectionTrait>(
+    conn: &C,
+    relay_url: &str,
+    min_protocol: Option<u8>,
+) -> Result<bool, errors::Error> {
+    let value = min_protocol.map(i16::from);
+    let written = Entity::update_many()
+        .col_expr(Column::RelayMinProtocol, Expr::value(value))
+        .filter(Column::RelayUrl.eq(relay_url))
+        .filter(differs(Column::RelayMinProtocol, value.map(i64::from)))
+        .exec(conn)
+        .await?
+        .rows_affected;
+    Ok(written > 0)
+}
+
 // SQL `<>` is never true against NULL, so a nullable column needs the NULL cases spelled out.
 fn differs(column: Column, value: Option<i64>) -> Condition {
     match value {
@@ -183,6 +210,16 @@ fn to_registration(m: Model) -> Result<Registration, errors::Error> {
             .into());
         }
     };
+    let relay_min_protocol = m
+        .relay_min_protocol
+        .map(u8::try_from)
+        .transpose()
+        .map_err(|_| {
+            errors::DbError::SeaORMError(format!(
+                "push_relay_registration {}: relay_min_protocol out of range",
+                m.relay_url
+            ))
+        })?;
     Ok(Registration {
         relay_url: m.relay_url,
         installation_id: m.installation_id,
@@ -191,6 +228,7 @@ fn to_registration(m: Model) -> Result<Registration, errors::Error> {
         license_id: m.license_id,
         push_stops_at: m.push_stops_at,
         clock_skew,
+        relay_min_protocol,
     })
 }
 
@@ -204,6 +242,7 @@ fn to_active(r: &Registration) -> ActiveModel {
         push_stops_at: Set(r.push_stops_at),
         clock_skew_at: Set(r.clock_skew.map(|s| s.at)),
         clock_skew_secs: Set(r.clock_skew.map(|s| s.secs)),
+        relay_min_protocol: Set(r.relay_min_protocol.map(i16::from)),
     }
 }
 
@@ -238,7 +277,7 @@ mod tests {
              WHEN NEW.installation_id = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END",
             "CREATE TRIGGER fail_update BEFORE UPDATE ON push_relay_registration \
              WHEN NEW.license_id = 'boom' OR NEW.push_stops_at = -1 OR NEW.clock_skew_secs = -1 \
-             BEGIN SELECT RAISE(ABORT, 'boom'); END",
+             OR NEW.relay_min_protocol = 255 BEGIN SELECT RAISE(ABORT, 'boom'); END",
         ] {
             db.execute(Statement::from_string(db.get_database_backend(), sql))
                 .await
@@ -255,6 +294,7 @@ mod tests {
             license_id: "lic_1".into(),
             push_stops_at: None,
             clock_skew: None,
+            relay_min_protocol: None,
         }
     }
 
@@ -289,9 +329,11 @@ mod tests {
         let mut row = reg(A, "inst_a");
         row.push_stops_at = Some(5);
         row.clock_skew = Some(ClockSkew { at: 6, secs: 7 });
+        row.relay_min_protocol = Some(2);
         replace_in(&db, &row).await.unwrap();
         replace_in(&db, &row).await.unwrap();
         assert_eq!(rows(&db).await, 1);
+        assert_eq!(get_in(&db).await.unwrap(), Some(row));
 
         let mut again = reg(A, "inst_a");
         again.instance_key_id = "key_2".into();
@@ -345,6 +387,22 @@ mod tests {
         assert_eq!(stored(&db).await.clock_skew, None);
     }
 
+    // A11-R5: the relay's minimum is stored and cleared like the clock skew.
+    #[tokio::test]
+    async fn test_set_min_protocol_writes_only_a_change() {
+        let db = db().await;
+        replace_in(&db, &reg(A, "inst_a")).await.unwrap();
+
+        assert!(!set_min_protocol_in(&db, A, None).await.unwrap());
+        assert!(set_min_protocol_in(&db, A, Some(2)).await.unwrap());
+        assert_eq!(stored(&db).await.relay_min_protocol, Some(2));
+        assert!(!set_min_protocol_in(&db, A, Some(2)).await.unwrap());
+        assert!(set_min_protocol_in(&db, A, Some(3)).await.unwrap());
+        assert!(!set_min_protocol_in(&db, B, Some(4)).await.unwrap());
+        assert!(set_min_protocol_in(&db, A, None).await.unwrap());
+        assert_eq!(stored(&db).await.relay_min_protocol, None);
+    }
+
     #[tokio::test]
     async fn test_a_failed_replace_keeps_the_previous_row() {
         let db = db().await;
@@ -369,6 +427,7 @@ mod tests {
         assert!(set_license_notice_in(&db, A, Some(-1)).await.is_err());
         let failing = ClockSkew { at: 8, secs: -1 };
         assert!(set_clock_skew_in(&db, A, Some(failing)).await.is_err());
+        assert!(set_min_protocol_in(&db, A, Some(255)).await.is_err());
         assert_eq!(get_in(&db).await.unwrap(), Some(row));
     }
 
@@ -386,5 +445,18 @@ mod tests {
 
         let empty = Database::connect("sqlite::memory:").await.unwrap();
         assert!(get_in(&empty).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_get_fails_on_a_min_protocol_out_of_range() {
+        let db = db().await;
+        replace_in(&db, &reg(A, "inst_a")).await.unwrap();
+        db.execute(Statement::from_string(
+            db.get_database_backend(),
+            "UPDATE push_relay_registration SET relay_min_protocol = 256",
+        ))
+        .await
+        .unwrap();
+        assert!(get_in(&db).await.is_err());
     }
 }

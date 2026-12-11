@@ -31812,6 +31812,7 @@
     "memberStale": "Not seen for 30+ days",
     "relayPushStops": "Mobile app push stops on {date}: renew the licence.",
     "relayClockSkew": "This server's clock is off by {n} seconds, so the push relay refuses it. Check NTP.",
+    "relayUpdateNeeded": "Update OpenObserve to keep mobile push.",
     "memberPhones": "Phones",
     "memberPhonesTitle": "Phones of {name}",
     "memberPhonesEmpty": "No phones get pages from the OpenObserve app yet",

@@ -339,6 +339,7 @@ mod m20261231_000017_add_mobile_sessions_prev_refresh_index;
 mod m20261231_000018_create_push_relay_registration;
 mod m20261231_000019_add_devices_to_oncall_response_events;
 mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
+mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1143,6 +1144,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000018_create_push_relay_registration::Migration),
             Box::new(m20261231_000019_add_devices_to_oncall_response_events::Migration),
             Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
+            Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
         ]
     }
 }
@@ -1342,6 +1344,10 @@ mod tests {
         (
             205,
             "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+        ),
+        (
+            206,
+            "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
         ),
     ];
 
@@ -1776,6 +1782,10 @@ mod tests {
             (
                 "m20261231_000016_create_mobile_sessions",
                 "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+            ),
+            (
+                "m20261231_000018_create_push_relay_registration",
+                "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
             ),
         ] {
             assert!(

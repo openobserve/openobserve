@@ -12,6 +12,7 @@ pub struct Model {
     pub push_stops_at: Option<i64>,
     pub clock_skew_at: Option<i64>,
     pub clock_skew_secs: Option<i64>,
+    pub relay_min_protocol: Option<i16>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

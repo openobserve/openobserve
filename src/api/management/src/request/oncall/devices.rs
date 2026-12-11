@@ -59,6 +59,8 @@ pub struct RelayStatus {
     pub push_stops_at: Option<i64>,
     /// The relay's last refusal of this server's clock.
     pub clock_skew: Option<infra::table::push_relay_registration::ClockSkew>,
+    /// The relay refuses this server's protocol revision until OpenObserve is updated.
+    pub update_needed: bool,
 }
 
 /// Which pair of device routes a request came through.
@@ -930,7 +932,8 @@ fn removal_actions(
 fn relay_status(row: Option<infra::table::push_relay_registration::Registration>) -> RelayStatus {
     RelayStatus {
         push_stops_at: row.as_ref().and_then(|r| r.push_stops_at),
-        clock_skew: row.and_then(|r| r.clock_skew),
+        clock_skew: row.as_ref().and_then(|r| r.clock_skew),
+        update_needed: row.is_some_and(|r| r.relay_min_protocol.is_some()),
     }
 }
 
@@ -1796,14 +1799,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// A8-R10: no row reads as no notices; a row's notices pass through as stored.
+    /// A8-R10, A11-R5: no row reads as no notices; a row's notices pass through as stored.
     #[test]
     fn test_relay_status_is_the_rows_notices() {
         use infra::table::push_relay_registration::{ClockSkew, Registration};
 
         assert_eq!(
             serde_json::to_value(relay_status(None)).unwrap(),
-            serde_json::json!({"push_stops_at": null, "clock_skew": null})
+            serde_json::json!({"push_stops_at": null, "clock_skew": null, "update_needed": false})
         );
         let row = Registration {
             relay_url: "https://relay.test".into(),
@@ -1813,11 +1816,21 @@ pub(crate) mod tests {
             license_id: "lic".into(),
             push_stops_at: Some(90),
             clock_skew: Some(ClockSkew { at: 7, secs: -45 }),
+            relay_min_protocol: Some(2),
         };
         assert_eq!(
-            serde_json::to_value(relay_status(Some(row))).unwrap(),
-            serde_json::json!({"push_stops_at": 90, "clock_skew": {"at": 7, "secs": -45}})
+            serde_json::to_value(relay_status(Some(row.clone()))).unwrap(),
+            serde_json::json!({
+                "push_stops_at": 90,
+                "clock_skew": {"at": 7, "secs": -45},
+                "update_needed": true
+            })
         );
+        let current = Registration {
+            relay_min_protocol: None,
+            ..row
+        };
+        assert!(!relay_status(Some(current)).update_needed);
     }
 
     /// Puts `email` in `org_id` with `role`, in the cache the role check reads first.
@@ -1876,6 +1889,7 @@ pub(crate) mod tests {
             license_id: "lic".into(),
             push_stops_at: Some(90),
             clock_skew: Some(ClockSkew { at: 7, secs: 45 }),
+            relay_min_protocol: None,
         })
         .await
         .unwrap();
@@ -1887,7 +1901,11 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({"push_stops_at": 90, "clock_skew": {"at": 7, "secs": 45}})
+            serde_json::json!({
+                "push_stops_at": 90,
+                "clock_skew": {"at": 7, "secs": 45},
+                "update_needed": false
+            })
         );
         let resp = relay_status_for(&org, &member).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
