@@ -21,7 +21,6 @@ import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
 import {
   bucketFormat,
-  chartClockMs,
   FULL_TIME_FORMAT,
   formatBucketPointer,
   formatBucketTime,
@@ -646,12 +645,12 @@ export const convertPromQLData = async (
   );
   const stepMs = stepsMs.size === 1 ? [...stepsMs][0] : NaN;
   const onGrid = stepMs > 0 && sampleMs.every((ms: number) => (ms - sampleMs[0]) % stepMs === 0);
-  // A sample is an instant, not a zone-aligned bucket, so its day is judged on the viewer's clock.
+  // The backend aligns steps to the epoch, so a daily sample starts a UTC day like an unzoned SQL bucket.
   const timeFormat = namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
     ? bucketFormat(
-        xAxisData.map(([, chartTime]: [number, Date | string]) => chartClockMs(chartTime)),
+        sampleMs,
         onGrid ? stepMs : null,
-        { viewerZone: store.state.timezone, bucketOffsetMs: null },
+        { viewerZone: store.state.timezone, bucketOffsetMs: 0 },
         sampleMs[0] ?? 0,
       )
     : FULL_TIME_FORMAT;

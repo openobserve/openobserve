@@ -21,8 +21,8 @@ export type TooltipTimeFormat = "date" | "time" | "date_time";
 /** The panel config, read only for its `tooltip_time_format` choice. */
 export type TooltipTimeConfig = { tooltip_time_format?: unknown } | null | undefined;
 
-/** The zone the chart is drawn in, and the bucket zone's offset from UTC; a null offset reads days on the viewer's clock. */
-export type BucketClock = { viewerZone: string; bucketOffsetMs: number | null };
+/** The zone the chart is drawn in, and the bucket zone's offset from UTC. */
+export type BucketClock = { viewerZone: string; bucketOffsetMs: number };
 
 /** A bucket width in ms, "months" for calendar buckets of varying length, or null when unknown. */
 export type BucketWidth = number | "months" | null;
@@ -51,9 +51,9 @@ const chosenTimeFormat = (config: TooltipTimeConfig): TooltipTimeFormat | null =
   return TOOLTIP_TIME_FORMAT_VALUES.includes(chosen) ? chosen : null;
 };
 
-// Bucket starts sit on the bucket zone's clock; with no bucket offset that is the viewer's.
+// Bucket starts sit on the bucket zone's clock; without a clock that is the viewer's.
 const wallClockMs = (date: Date, clock: BucketClock | null): number =>
-  clock && clock.bucketOffsetMs !== null
+  clock
     ? fromZonedTime(date, clock.viewerZone).getTime() + clock.bucketOffsetMs
     : chartClockMs(date);
 
@@ -75,7 +75,7 @@ export const formatDate = (date: any) => {
 };
 
 /** A chart time's local fields show the viewer's clock; returns that clock as UTC ms. */
-export const chartClockMs = (x: Date | number | string): number => {
+const chartClockMs = (x: Date | number | string): number => {
   const date = new Date(x);
   return date.getTime() - date.getTimezoneOffset() * MINUTE_MS;
 };

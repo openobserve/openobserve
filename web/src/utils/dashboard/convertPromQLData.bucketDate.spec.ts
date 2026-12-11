@@ -77,17 +77,20 @@ describe("PromQL time tooltip and crosshair label follow the step", () => {
     expect(crosshairLabel(options, 1)).toBe("2026-12-02");
   });
 
-  // The backend aligns a daily step to the epoch, so in Kolkata each sample falls at 05:30.
-  it("keeps Kolkata's clock time for a daily step at UTC midnight", async () => {
-    const { options } = await convert(UTC_MIDNIGHTS, "Asia/Kolkata", DAY_STEP_META);
-    expect(tooltipHeader(options, 1)).toBe("2026-12-02 05:30");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-02 05:30");
-  });
+  it.each(["Asia/Kolkata", "America/New_York"])(
+    "shows only the UTC date for a daily step in %s, as for a SQL day bucket",
+    async (timezone) => {
+      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META);
+      expect(tooltipHeader(options, 1)).toBe("2026-12-02");
+      expect(crosshairLabel(options, 1)).toBe("2026-12-02");
+    },
+  );
 
-  it("keeps New York's clock time for a daily step at UTC midnight", async () => {
-    const { options } = await convert(UTC_MIDNIGHTS, "America/New_York", DAY_STEP_META);
-    expect(tooltipHeader(options, 1)).toBe("2026-12-01 19:00");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-01 19:00");
+  it("keeps the viewer's clock for an hourly step in Kolkata", async () => {
+    const hours = ["2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z"];
+    const { options } = await convert(hours, "Asia/Kolkata", [[{ step: 3_600 * 1e6 }]]);
+    expect(tooltipHeader(options, 1)).toBe("2026-12-07 16:30");
+    expect(crosshairLabel(options, 1)).toBe("2026-12-07 16:30");
   });
 
   it.each([
@@ -101,6 +104,17 @@ describe("PromQL time tooltip and crosshair label follow the step", () => {
       const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
       expect(tooltipHeader(options, 1)).toBe(expected);
       expect(crosshairLabel(options, 1)).toBe(expected);
+    },
+  );
+
+  // The backend aligns steps to the epoch, so a daily sample starts a UTC day, as a SQL day bucket does.
+  it.each(["America/New_York", "Asia/Kolkata", "UTC"])(
+    "Date only names a daily step by its own date in %s, not the evening before",
+    async (timezone) => {
+      const config = { tooltip_time_format: "date" };
+      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
+      expect(tooltipHeader(options, 1)).toBe("2026-12-02");
+      expect(crosshairLabel(options, 1)).toBe("2026-12-02");
     },
   );
 

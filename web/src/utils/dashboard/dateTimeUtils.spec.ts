@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import { toZonedTime } from "date-fns-tz";
 import {
   bucketFormat,
-  chartClockMs,
   formatBucketPointer,
   formatBucketTime,
   formatDate,
@@ -340,21 +339,6 @@ describe("dateTimeUtils", () => {
       },
     );
 
-    it("reads the day on the viewer's clock when no bucket zone is given", () => {
-      const newYorkMidnights = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"].map(Date.parse);
-      expect(
-        formatBucketTime(
-          bucketFormat(
-            newYorkMidnights,
-            null,
-            { viewerZone: "America/New_York", bucketOffsetMs: null },
-            Date.parse("2026-12-01T05:00:00Z"),
-          ),
-          chartTime("2026-12-02T05:00:00Z", "America/New_York"),
-        ),
-      ).toBe("2026-12-02");
-    });
-
     it("keeps the full format for an invalid time instead of throwing", () => {
       const daily = format(DAYS, DAY_MS, "UTC");
       const invalid = formatDate(new Date(Number.NaN));
@@ -457,14 +441,14 @@ describe("dateTimeUtils", () => {
         (_, i) => Date.parse("2026-03-07T05:00:00Z") + i * stepMs,
       );
       const inNewYork = (ms: number) => toZonedTime(ms, "America/New_York");
-      const viewerClock = bucketFormat(
-        samples.map((ms) => chartClockMs(inNewYork(ms))),
+      const steps = bucketFormat(
+        samples,
         stepMs,
-        { viewerZone: "America/New_York", bucketOffsetMs: null },
+        { viewerZone: "America/New_York", bucketOffsetMs: 0 },
         samples[0],
       );
       const pointer = inNewYork(Date.parse("2026-03-08T09:00:00Z") - 60_000);
-      expect(formatBucketPointer(viewerClock, pointer, false)).toBe("2026-03-08 05:00");
+      expect(formatBucketPointer(steps, pointer, false)).toBe("2026-03-08 05:00");
     });
 
     it("keeps a shared day but drops the grid when the widths differ", () => {
