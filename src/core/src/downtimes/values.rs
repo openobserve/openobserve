@@ -26,6 +26,7 @@ use config::meta::{
     correlation::FieldAlias,
     downtimes::{DimensionCondition, TargetModule, ValueSuggestion, ValuesRequest, ValuesResponse},
     oncall::routing::pair_matches,
+    search::Request,
     stream::StreamType,
 };
 use futures::StreamExt;
@@ -701,28 +702,9 @@ async fn run_search(
     rows: usize,
     timeout_secs: i64,
 ) -> Result<(Vec<serde_json::Value>, bool), anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query.sql.clone(),
-            from: 0,
-            size: rows as i64,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: timeout_secs,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(query.sql.clone(), start_time, end_time)
+        .with_size(rows as i64)
+        .with_timeout(timeout_secs);
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
     let resp = search_service::search(input).await?;

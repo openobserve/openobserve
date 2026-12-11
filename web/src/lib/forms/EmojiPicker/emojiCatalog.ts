@@ -73,6 +73,8 @@ export const EMOJI_GROUPS: readonly EmojiGroup[] = [
       { token: "o2:sqlite", keywords: ["sqlite"] },
       { token: "o2:saphana", keywords: ["saphana", "sap", "hana"] },
       { token: "o2:sqlserver", keywords: ["sqlserver", "mssql"] },
+      { token: "o2:clickhouse", keywords: ["clickhouse"] },
+      { token: "o2:documentdb", keywords: ["documentdb", "docdb"] },
       { token: "o2:zookeeper", keywords: ["zookeeper"] },
       { token: "o2:databricks", keywords: ["databricks"] },
       { token: "o2:kafka", keywords: ["kafka"] },

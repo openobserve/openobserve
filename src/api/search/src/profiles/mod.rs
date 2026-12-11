@@ -27,7 +27,7 @@ use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
         alerts::{Operator, condition_ops::validate_condition_value},
-        search::{Query, Request, RequestEncoding, Response as SearchResponse, SearchEventType},
+        search::{Request, Response as SearchResponse, SearchEventType},
         stream::StreamType,
         traces::session::{quote_identifier, quote_sql_string},
     },
@@ -40,7 +40,7 @@ pub use meta::get_profiles_meta;
 use openobserve_core::profiles::query::{
     INSTANCE_KEY_COLUMNS, is_filterable_column, is_safe_filter_key, normalize_tag_key,
 };
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 pub use series::{profiles_series, profiles_series_get};
 pub use tag_values::get_profiles_tag_values;
@@ -506,27 +506,10 @@ pub(crate) async fn run_profiles_sql(
     size: i64,
     http_span: Span,
 ) -> Result<SearchResponse, Response> {
-    let request = Request {
-        query: Query {
-            sql,
-            size,
-            start_time: params.start_time,
-            end_time: params.end_time,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: params.timeout,
-        search_type: Some(SearchEventType::UI),
-        search_event_context: None,
-        use_cache: true,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let request = Request::new(sql, params.start_time, params.end_time)
+        .with_size(size)
+        .with_timeout(params.timeout)
+        .with_search_type(SearchEventType::UI);
 
     match search_service::search(
         SearchInput::new(
@@ -535,6 +518,7 @@ pub(crate) async fn run_profiles_sql(
             StreamType::Profiles,
             request,
         )
+        .with_cache(CacheMode::Use)
         .with_user_id(Some(params.user_id))
         .with_range_limit(RangeLimit::Skip),
     )

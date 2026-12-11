@@ -149,6 +149,21 @@ describe("DBM_INSTANCE_METRICS", () => {
         "postgresql_backends",
         "postgresql_connection_max",
         "postgresql_replication_data_delay",
+        "sqlserver_user_connection_count",
+        "sqlserver_page_buffer_cache_hit_ratio",
+        "mongodb_connection_count",
+        "mongodb_connection_count",
+        "mongodb_cache_operations",
+        "mongodb_cache_operations",
+        "oracledb_processes_usage",
+        "oracledb_processes_limit",
+        "oracledb_logical_reads",
+        "oracledb_physical_reads",
+        "oracledb_enqueue_deadlocks",
+        "clickhousemetrics_tcpconnection",
+        "clickhousemetrics_httpconnection",
+        "clickhouseprofileevents_markcachehits",
+        "clickhouseprofileevents_markcachemisses",
       ].sort(),
     );
   });
@@ -164,6 +179,13 @@ describe("DBM_INSTANCE_METRICS", () => {
         "postgresql_deadlocks",
         "mysql_buffer_pool_operations",
         "mysql_buffer_pool_operations",
+        "mongodb_cache_operations",
+        "mongodb_cache_operations",
+        "oracledb_logical_reads",
+        "oracledb_physical_reads",
+        "oracledb_enqueue_deadlocks",
+        "clickhouseprofileevents_markcachehits",
+        "clickhouseprofileevents_markcachemisses",
       ].sort(),
     );
   });
@@ -196,6 +218,21 @@ describe("DBM_INSTANCE_METRICS", () => {
       "mysql/connectionLimit": "single",
       "mysql/cacheHit": "sum",
       "mysql/cacheRead": "sum",
+      "mssql/connections": "single",
+      "mssql/cacheHitPercent": "single",
+      "mongodb/connections": "single",
+      "mongodb/connectionsAvailable": "single",
+      "mongodb/cacheHit": "single",
+      "mongodb/cacheRead": "single",
+      "oracle/connections": "single",
+      "oracle/connectionLimit": "single",
+      "oracle/cacheHit": "sum",
+      "oracle/cacheRead": "sum",
+      "oracle/deadlocks": "sum",
+      "clickhouse/connections": "single",
+      "clickhouse/connectionsExtra": "single",
+      "clickhouse/cacheHit": "single",
+      "clickhouse/cacheRead": "single",
     });
   });
 
@@ -220,6 +257,20 @@ describe("DBM_INSTANCE_METRICS", () => {
       // value this role reads) rather than a series column (which rows to
       // keep apart within one role).
       mysql_buffer_pool_operations: [],
+      sqlserver_user_connection_count: [],
+      sqlserver_page_buffer_cache_hit_ratio: [],
+      mongodb_connection_count: [],
+      mongodb_cache_operations: [],
+      oracledb_processes_usage: [],
+      oracledb_processes_limit: [],
+      // Opt-in upstream: without it each metric is one instance-wide point.
+      oracledb_logical_reads: ["oracle_db_pdb"],
+      oracledb_physical_reads: ["oracle_db_pdb"],
+      oracledb_enqueue_deadlocks: ["oracle_db_pdb"],
+      clickhousemetrics_tcpconnection: [],
+      clickhousemetrics_httpconnection: [],
+      clickhouseprofileevents_markcachehits: [],
+      clickhouseprofileevents_markcachemisses: [],
     });
   });
 
@@ -230,6 +281,10 @@ describe("DBM_INSTANCE_METRICS", () => {
     expect(byEngine).toEqual({
       postgresql: "service_instance_id",
       mysql: "mysql_instance_endpoint",
+      mssql: "host_name",
+      mongodb: "server_address",
+      oracle: "host_name",
+      clickhouse: "service_instance_id",
     });
   });
 });
@@ -1135,8 +1190,8 @@ describe("mergeInstanceMetrics", () => {
       [
         "postgresql|pgprod-1",
         {
-          cacheHit: { latest: 90, series: [90], points: [{ timestamp: 1, value: 90 }] },
-          cacheRead: { latest: 10, series: [10], points: [{ timestamp: 1, value: 10 }] },
+          cacheHit: { latest: 9_000, series: [9_000], points: [{ timestamp: 1, value: 9_000 }] },
+          cacheRead: { latest: 1_000, series: [1_000], points: [{ timestamp: 1, value: 1_000 }] },
         },
       ],
     ]);

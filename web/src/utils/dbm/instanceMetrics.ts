@@ -49,7 +49,15 @@ import type { DbTotalsRow } from "@/services/db_monitoring";
 export type DbmMetricAggregate = "sum" | "single" | "max";
 
 export type DbmMetricRole =
-  "connections" | "connectionLimit" | "replicationLag" | "cacheHit" | "cacheRead" | "deadlocks";
+  | "connections"
+  | "connectionLimit"
+  | "connectionsAvailable"
+  | "connectionsExtra"
+  | "replicationLag"
+  | "cacheHit"
+  | "cacheRead"
+  | "cacheHitPercent"
+  | "deadlocks";
 
 export interface DbmMetricSpec {
   /** Canonical engine token, matching the client vantage's `db_system`. */
@@ -152,11 +160,15 @@ export interface DbmRowMetrics {
   unmatchedReason: DbmUnmatchedReason | null;
 }
 
-export type DbmUnmatchedReason = "pooler" | "loopback" | "no-receiver" | "unreadable";
+export type DbmUnmatchedReason = "pooler" | "loopback" | "no-receiver" | "unreadable" | "ambiguous";
 
 const PG = "postgresql";
 const MYSQL = "mysql";
 const MARIADB = "mariadb";
+const MSSQL = "mssql";
+const MONGODB = "mongodb";
+const ORACLE = "oracle";
+const CLICKHOUSE = "clickhouse";
 
 /**
  * Engines that RIDE another engine's metric streams.
@@ -185,6 +197,14 @@ export const metricSystemFor = (system: string | null | undefined): string => {
 const PG_IDENTITY = "service_instance_id";
 /** mysqlreceiver's endpoint — the only MySQL column worth joining on. */
 const MYSQL_IDENTITY = "mysql_instance_endpoint";
+/** sqlserverreceiver's configured server; `service_instance_id` swaps loopback for a hostname. */
+const MSSQL_IDENTITY = "host_name";
+/** mongodbreceiver's endpoint; its `service_instance_id` is a UUID for some deployments. */
+const MONGODB_IDENTITY = "server_address";
+/** oracledbreceiver's `host:port` from the datasource; `service_instance_id` swaps loopback for a hostname. */
+const ORACLE_IDENTITY = "host_name";
+/** The prometheus receiver's scrape target (`host:port` of ClickHouse's /metrics listener). */
+const CLICKHOUSE_IDENTITY = "service_instance_id";
 
 /**
  * The metrics we read, and everything about each the reader cannot infer.
@@ -342,12 +362,169 @@ export const DBM_INSTANCE_METRICS: readonly DbmMetricSpec[] = [
     aggregate: "single",
     identityColumn: MYSQL_IDENTITY,
   },
+  {
+    system: MSSQL,
+    role: "connections",
+    stream: "sqlserver_user_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MSSQL_IDENTITY,
+  },
+  // A percentage gauge, not hit/read counters; sqlserverreceiver publishes no connection limit.
+  {
+    system: MSSQL,
+    role: "cacheHitPercent",
+    stream: "sqlserver_page_buffer_cache_hit_ratio",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MSSQL_IDENTITY,
+  },
+  // One server-wide reading repeated per `db_namespace`, so `single`; limit = current + available.
+  {
+    system: MONGODB,
+    role: "connections",
+    stream: "mongodb_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "current" },
+  },
+  {
+    system: MONGODB,
+    role: "connectionsAvailable",
+    stream: "mongodb_connection_count",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "available" },
+  },
+  // WiredTiger hits and misses partition the cache requests, like Postgres's blks_hit/blks_read.
+  {
+    system: MONGODB,
+    role: "cacheHit",
+    stream: "mongodb_cache_operations",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "hit" },
+  },
+  {
+    system: MONGODB,
+    role: "cacheRead",
+    stream: "mongodb_cache_operations",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: MONGODB_IDENTITY,
+    filter: { column: "type", value: "miss" },
+  },
+  // Processes, not sessions: v$session rows are split by type and status, and ORA-00020 is the limit users hit.
+  {
+    system: ORACLE,
+    role: "connections",
+    stream: "oracledb_processes_usage",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "connectionLimit",
+    stream: "oracledb_processes_limit",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: ORACLE_IDENTITY,
+  },
+  // Logical reads include the physical ones, so the ratio is 1 - physical/logical, as with InnoDB.
+  {
+    system: ORACLE,
+    role: "cacheHit",
+    stream: "oracledb_logical_reads",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "cacheRead",
+    stream: "oracledb_physical_reads",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  {
+    system: ORACLE,
+    role: "deadlocks",
+    stream: "oracledb_enqueue_deadlocks",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "sum",
+    seriesColumns: ["oracle_db_pdb"],
+    identityColumn: ORACLE_IDENTITY,
+  },
+  // ClickHouse exports no max_connections; native TCP and HTTP clients hold separate connection gauges.
+  {
+    system: CLICKHOUSE,
+    role: "connections",
+    stream: "clickhousemetrics_tcpconnection",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  {
+    system: CLICKHOUSE,
+    role: "connectionsExtra",
+    stream: "clickhousemetrics_httpconnection",
+    defaultEnabled: true,
+    cumulative: false,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  // Mark cache hits and misses partition the lookups; the uncompressed cache is off by default.
+  {
+    system: CLICKHOUSE,
+    role: "cacheHit",
+    stream: "clickhouseprofileevents_markcachehits",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
+  {
+    system: CLICKHOUSE,
+    role: "cacheRead",
+    stream: "clickhouseprofileevents_markcachemisses",
+    defaultEnabled: true,
+    cumulative: true,
+    aggregate: "single",
+    identityColumn: CLICKHOUSE_IDENTITY,
+  },
 ];
 
 const IDENTITY_COLUMNS: Record<string, string> = {
   [PG]: PG_IDENTITY,
   [MYSQL]: MYSQL_IDENTITY,
+  [MSSQL]: MSSQL_IDENTITY,
+  [MONGODB]: MONGODB_IDENTITY,
+  [ORACLE]: ORACLE_IDENTITY,
+  [CLICKHOUSE]: CLICKHOUSE_IDENTITY,
 };
+
+/** The column an engine's receiver writes its endpoint to; `null` for an engine never read. */
+export const identityColumnFor = (system: string | null | undefined): string | null =>
+  IDENTITY_COLUMNS[metricSystemFor(system)] ?? null;
 
 /** The key's separator. Not a colon — an IPv6 host is full of those. */
 const KEY_SEPARATOR = "|";
@@ -399,6 +576,51 @@ export const instanceIdentityKey = (
   return `${engine}${KEY_SEPARATOR}${resolved}`;
 };
 
+/** The address with its port kept, so two servers on one host stay two instances. */
+export const normalizeInstanceEndpoint = (value: string | null | undefined): string | null => {
+  const host = normalizeInstanceHost(value);
+  if (!host) return null;
+  const port = /^(?:\[[^\]]*\]|[^:]*):(\d+)$/.exec((value ?? "").trim())?.[1];
+  return port ? `${host.includes(":") ? `[${host}]` : host}:${port}` : host;
+};
+
+/** A receiver instance's key: engine plus endpoint, port included. */
+export const endpointIdentityKey = (
+  system: string | null | undefined,
+  endpoint: string | null | undefined,
+): string | null => {
+  const engine = (system ?? "").trim().toLowerCase();
+  const resolved = normalizeInstanceEndpoint(endpoint);
+  if (!engine || !resolved) return null;
+  return `${engine}${KEY_SEPARATOR}${resolved}`;
+};
+
+/**
+ * The receiver key an address names: its exact endpoint, else the one endpoint
+ * on that host. `ambiguous` when several ports share the host and the address
+ * carries none (a client span never does), since picking one would be a guess.
+ */
+export const findMetricKey = (
+  system: string | null | undefined,
+  instance: string | null | undefined,
+  keys: Iterable<string>,
+): string | null | "ambiguous" => {
+  const engine = metricSystemFor(system);
+  const exact = endpointIdentityKey(engine, instance);
+  const host = normalizeInstanceHost(instance);
+  if (!exact || !host) return null;
+  const sameHost: string[] = [];
+  for (const key of keys) {
+    if (key === exact) return key;
+    const parts = splitIdentityKey(key);
+    if (parts?.system === engine && normalizeInstanceHost(parts.host) === host) sameHost.push(key);
+  }
+  // An address with a port that matched no endpoint exactly names a different server.
+  if (exact !== `${engine}${KEY_SEPARATOR}${host}`) return null;
+  if (sameHost.length > 1) return "ambiguous";
+  return sameHost[0] ?? null;
+};
+
 /** Split a key back into its parts. The host may itself contain colons. */
 export const splitIdentityKey = (key: string): { system: string; host: string } | null => {
   const at = key.indexOf(KEY_SEPARATOR);
@@ -417,6 +639,13 @@ export const receiverHostOf = (row: DbmMetricRow, system: string): string | null
   if (!column) return null;
   const value = row[column];
   return typeof value === "string" ? normalizeInstanceHost(value) : null;
+};
+
+/** `receiverHostOf` with the port kept, so the fold can tell two servers on one host apart. */
+const receiverEndpointOf = (row: DbmMetricRow, system: string): string | null => {
+  const column = IDENTITY_COLUMNS[(system ?? "").trim().toLowerCase()];
+  const value = column ? row[column] : undefined;
+  return typeof value === "string" ? normalizeInstanceEndpoint(value) : null;
 };
 
 /**
@@ -483,7 +712,7 @@ export const foldMetricRows = (
 
   for (const row of rows) {
     if (spec.filter && String(row[spec.filter.column] ?? "") !== spec.filter.value) continue;
-    const key = instanceIdentityKey(spec.system, receiverHostOf(row, spec.system));
+    const key = endpointIdentityKey(spec.system, receiverEndpointOf(row, spec.system));
     if (!key) continue;
 
     const value = Number(row.value);
@@ -505,8 +734,16 @@ export const foldMetricRows = (
     samples.set(timestamp, value);
   }
 
+  // The bare host is the key wherever one endpoint holds it; only a shared host keeps its ports.
+  const endpointsPerHost = new Map<string, number>();
+  for (const key of byInstance.keys()) {
+    const host = hostKeyOf(key);
+    endpointsPerHost.set(host, (endpointsPerHost.get(host) ?? 0) + 1);
+  }
   const folded = new Map<string, DbmMetricSeries>();
-  for (const [key, series] of byInstance) {
+  for (const [endpointKey, series] of byInstance) {
+    const host = hostKeyOf(endpointKey);
+    const key = (endpointsPerHost.get(host) ?? 0) > 1 ? endpointKey : host;
     const perSeries = [...series.values()].map((samples) =>
       [...samples.entries()]
         .sort((a, b) => a[0] - b[0])
@@ -520,6 +757,12 @@ export const foldMetricRows = (
     });
   }
   return folded;
+};
+
+/** An endpoint key with its port dropped. */
+const hostKeyOf = (key: string): string => {
+  const parts = splitIdentityKey(key);
+  return (parts && instanceIdentityKey(parts.system, parts.host)) ?? key;
 };
 
 /**
@@ -697,20 +940,97 @@ const lagUnitFor = (system: string): "bytes" | "seconds" =>
  * streams — gets the InnoDB reading rather than the Postgres one.
  */
 const cacheHitRatioFor = (system: string) =>
-  metricSystemFor(system) === MYSQL ? overlappingCacheHitRatio : cacheHitRatio;
+  cacheCountersOverlap(system) ? overlappingCacheHitRatio : cacheHitRatio;
+
+/** Engines whose `cacheRead` counter is a subset of `cacheHit` (all reads) rather than its complement. */
+const OVERLAPPING_CACHE_SYSTEMS: ReadonlySet<string> = new Set([MYSQL, ORACLE]);
+
+export const cacheCountersOverlap = (system: string | null | undefined): boolean =>
+  OVERLAPPING_CACHE_SYSTEMS.has(metricSystemFor(system));
+
+/** Two gauges sampled by one scrape, summed per timestamp; a lone reading stands for both. */
+const sumSeries = (
+  a: DbmMetricSeries | undefined,
+  b: DbmMetricSeries | undefined,
+): DbmMetricSeries | undefined => {
+  if (!a || !b) return a ?? b;
+  const byTimestamp = new Map<number, number>();
+  for (const point of [...a.points, ...b.points]) {
+    byTimestamp.set(point.timestamp, (byTimestamp.get(point.timestamp) ?? 0) + point.value);
+  }
+  const points = [...byTimestamp.entries()]
+    .sort((x, y) => x[0] - y[0])
+    .map(([timestamp, value]) => ({ timestamp, value }));
+  const latest =
+    a.latest === null || b.latest === null ? (a.latest ?? b.latest) : a.latest + b.latest;
+  return { latest, series: points.map((point) => point.value), points };
+};
+
+/** A published limit wins; otherwise mongod's free slots plus the open ones are its ceiling. */
+const connectionLimitOf = (set: DbmInstanceMetricSet): number | null | undefined => {
+  const published = set.connectionLimit?.latest;
+  if (published !== null && published !== undefined) return published;
+  const open = set.connections?.latest;
+  const free = set.connectionsAvailable?.latest;
+  if (!Number.isFinite(open as number) || !Number.isFinite(free as number)) return null;
+  return (open as number) + (free as number);
+};
+
+/** A receiver-computed hit percentage as a 0..1 ratio; out of range is no reading. */
+const cacheHitPercentRatio = (percent: number | null | undefined): number | null => {
+  if (!Number.isFinite(percent as number)) return null;
+  const value = percent as number;
+  return value >= 0 && value <= 100 ? value / 100 : null;
+};
+
+/** Fewer cache lookups than this in the window is an idle server, too few to judge a hit ratio. */
+export const MIN_CACHE_LOOKUPS = 1_000;
+
+/** Slower than this is an idle server however long the window: about 54/min on an idle ClickHouse, 450+/min on a lightly used one. */
+export const MIN_CACHE_LOOKUPS_PER_MINUTE = 100;
+
+const MICROS_PER_MINUTE = 60_000_000;
+
+/** The window's cache lookups: overlapping engines count them in `cacheHit`, disjoint ones split them. */
+const cacheLookupsOf = (system: string, set: DbmInstanceMetricSet): number => {
+  const hit = set.cacheHit?.latest ?? 0;
+  return cacheCountersOverlap(system) ? hit : hit + (set.cacheRead?.latest ?? 0);
+};
+
+/** Minutes the two cache counters were sampled across, from their own timestamps (microseconds). */
+const cacheSpanMinutesOf = (set: DbmInstanceMetricSet): number => {
+  const stamps = [...(set.cacheHit?.points ?? []), ...(set.cacheRead?.points ?? [])].map(
+    (point) => point.timestamp,
+  );
+  if (stamps.length < 2) return 0;
+  return (Math.max(...stamps) - Math.min(...stamps)) / MICROS_PER_MINUTE;
+};
+
+/** Enough lookups, and often enough, for a hit ratio to say something about the cache. */
+const cacheBusyEnough = (system: string, set: DbmInstanceMetricSet): boolean => {
+  const lookups = cacheLookupsOf(system, set);
+  const minutes = cacheSpanMinutesOf(set);
+  if (lookups < MIN_CACHE_LOOKUPS) return false;
+  return minutes <= 0 || lookups / minutes >= MIN_CACHE_LOOKUPS_PER_MINUTE;
+};
 
 /** The row-shaped view of one instance's metrics. */
 export const metricsForSet = (system: string, set: DbmInstanceMetricSet): DbmRowMetrics => {
   const lag = set.replicationLag?.latest;
+  const connections = sumSeries(set.connections, set.connectionsExtra);
   return {
     state: "matched",
-    saturation: connectionSaturation(set.connections?.latest, set.connectionLimit?.latest),
-    cacheHitRatio: cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest),
+    saturation: connectionSaturation(connections?.latest, connectionLimitOf(set)),
+    cacheHitRatio:
+      cacheHitPercentRatio(set.cacheHitPercent?.latest) ??
+      (cacheBusyEnough(system, set)
+        ? cacheHitRatioFor(system)(set.cacheHit?.latest, set.cacheRead?.latest)
+        : null),
     replicationLag:
       lag === null || lag === undefined ? null : { value: lag, unit: lagUnitFor(system) },
     deadlocks: set.deadlocks?.latest ?? null,
-    connectionSeries: set.connections?.series ?? [],
-    connectionPoints: set.connections?.points ?? [],
+    connectionSeries: connections?.series ?? [],
+    connectionPoints: connections?.points ?? [],
     unmatchedReason: null,
   };
 };
@@ -752,7 +1072,8 @@ export const resolveRowMetrics = (
   const failedStreams = context.failedStreams ?? [];
   // The ALIASED system: the fold keys every reading under the engine whose
   // receiver produced it, so a MariaDB row must look itself up under mysql.
-  const key = instanceIdentityKey(metricSystemFor(system), instance);
+  const key = findMetricKey(system, instance, metricsByKey.keys());
+  if (key === "ambiguous") return absentMetrics("unmatched", "ambiguous");
   const set = key ? metricsByKey.get(key) : undefined;
   if (set) return metricsForSet(system, set);
 
