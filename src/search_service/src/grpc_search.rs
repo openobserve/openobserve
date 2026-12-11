@@ -18,7 +18,7 @@ use std::sync::Arc;
 use config::{
     meta::{
         cluster::{Node, Role, RoleGroup},
-        search,
+        search::{self, AgentSearchMode, SearchEventType},
         stream::StreamType,
     },
     utils::json,
@@ -31,15 +31,29 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-/// What a querier hands back for a search job.
+/// What a querier hands back.
 #[derive(Debug)]
-pub enum JobOutput {
-    /// The querier wrote the result to this path.
+pub enum GrpcOutput {
+    /// The querier wrote a search job's result to this path.
     Stored(String),
-    /// An older querier returns the result inline.
+    /// The result itself; an older querier returns a job's result this way too.
     Inline(Box<search::Response>),
 }
 
+impl GrpcOutput {
+    /// Only a search job's result is stored, so any other search reads it here.
+    pub fn into_response(self) -> Result<search::Response, Error> {
+        match self {
+            Self::Inline(response) => Ok(*response),
+            Self::Stored(path) => Err(Error::ErrorCode(ErrorCodes::ServerInternalError(format!(
+                "search result stored at {path}, expected it inline"
+            )))),
+        }
+    }
+}
+
+/// Runs the search on the querier its org and SQL hash to, so the leader holding the aggregation
+/// cache stays the same across runs. A job or `AgentSearchMode::Partition` runs by partitions.
 #[tracing::instrument(name = "service:search:grpc_search", skip_all)]
 pub async fn grpc_search(
     trace_id: &str,
@@ -47,72 +61,27 @@ pub async fn grpc_search(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-    role_group: Option<RoleGroup>,
-) -> Result<search::Response, Error> {
-    let nodes = online_queriers(trace_id, role_group).await?;
-    let mut rng = StdRng::seed_from_u64(rand::random());
-    let node = nodes.choose(&mut rng).unwrap().clone();
-    let timeout = in_req.timeout as u64;
-    search_on_node(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id,
-        in_req,
-        node,
-        timeout,
-    )
-    .await
-}
-
-/// Runs a search job on the Background querier its org and SQL hash to, so the leader holding
-/// the aggregation cache on its disk stays the same across runs.
-#[tracing::instrument(name = "service:search:grpc_search_job", skip_all)]
-pub async fn grpc_search_job(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-) -> Result<JobOutput, Error> {
-    let group = Some(RoleGroup::Background);
-    let nodes = online_queriers(trace_id, group).await?;
+) -> Result<GrpcOutput, Error> {
+    let nodes = online_queriers(trace_id).await?;
     // the aggregation cache is per org, so the org spreads shared SQL across queriers
     let key = format!("{org_id}/{}", in_req.query.sql);
-    let hashed = cluster::get_node_from_consistent_hash(&key, &Role::Querier, group).await;
-    let node = job_node(&nodes, hashed.as_deref());
-    // `timeout` bounds each partition; the whole job only ends with its retention
-    let timeout = config::get_config().limit.search_job_retention.max(1) as u64 * 24 * 3600;
-    let response = send_search(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id,
-        in_req,
-        node,
-        timeout,
-    )
-    .await?;
-    job_output(response)
-}
+    let hashed =
+        cluster::get_node_from_consistent_hash(&key, &Role::Querier, Some(RoleGroup::Background))
+            .await;
+    let node = hashed_node(&nodes, hashed.as_deref());
 
-/// Runs the partitioned search with a random Background querier as its leader, so the
-/// aggregation cache of its plan lives there; `timeout` bounds the whole search.
-#[tracing::instrument(name = "service:search:grpc_search_partitioned", skip_all)]
-pub async fn grpc_search_partitioned(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    in_req: &search::Request,
-    timeout: u64,
-) -> Result<search::Response, Error> {
-    let nodes = online_queriers(trace_id, Some(RoleGroup::Background)).await?;
-    let mut rng = StdRng::seed_from_u64(rand::random());
-    let node = nodes.choose(&mut rng).unwrap().clone();
-    let mut request = search_request(trace_id, org_id, stream_type, None, in_req)?;
-    request.use_partition = true;
+    let is_job = in_req.search_type == Some(SearchEventType::SearchJob);
+    let mut request = search_request(trace_id, org_id, stream_type, user_id, in_req)?;
+    request.use_partition = !is_job && is_partitioned(in_req);
+    // `timeout` bounds each partition of a job; the whole job only ends with its retention
+    let timeout = if is_job {
+        config::get_config().limit.search_job_retention.max(1) as u64 * 24 * 3600
+    } else {
+        in_req.timeout as u64
+    };
+
     let response = send_search_request(request, node, timeout).await?;
-    Ok(json::from_slice::<search::Response>(&response.response)?)
+    grpc_output(response)
 }
 
 #[tracing::instrument(name = "service:search:grpc_search_multi", skip_all)]
@@ -122,20 +91,8 @@ pub async fn grpc_search_multi(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::MultiStreamRequest,
-    role_group: Option<RoleGroup>,
 ) -> Result<search::Response, Error> {
-    let mut nodes = cluster::get_cached_online_querier_nodes(role_group)
-        .await
-        .unwrap_or_default();
-    // sort nodes by node_id this will improve hit cache ratio
-    nodes.sort_by(|a, b| a.grpc_addr.cmp(&b.grpc_addr));
-    nodes.dedup_by(|a, b| a.grpc_addr == b.grpc_addr);
-    if nodes.is_empty() {
-        log::error!("[trace_id: {trace_id}] search->grpc: no querier node online");
-        return Err(Error::ErrorCode(ErrorCodes::ServerInternalError(
-            "no querier node online".to_string(),
-        )));
-    }
+    let nodes = online_queriers(trace_id).await?;
 
     let mut rng = StdRng::seed_from_u64(rand::random());
     let node = nodes.choose(&mut rng).unwrap().clone();
@@ -199,9 +156,9 @@ fn raw_streams_of(raw_streams: Option<&search::RawStreams>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The hashed querier keeps a job's aggregation cache on one disk; any online one runs it
+/// The hashed querier keeps a query's aggregation cache on one disk; any online one runs it
 /// otherwise.
-fn job_node(nodes: &[Node], hashed: Option<&str>) -> Node {
+fn hashed_node(nodes: &[Node], hashed: Option<&str>) -> Node {
     if let Some(node) = hashed.and_then(|name| nodes.iter().find(|n| n.name == name)) {
         return node.clone();
     }
@@ -209,11 +166,16 @@ fn job_node(nodes: &[Node], hashed: Option<&str>) -> Node {
     nodes.choose(&mut rng).unwrap().clone()
 }
 
-async fn online_queriers(
-    trace_id: &str,
-    role_group: Option<RoleGroup>,
-) -> Result<Vec<Node>, Error> {
-    let mut nodes = cluster::get_cached_online_querier_nodes(role_group)
+fn is_partitioned(in_req: &search::Request) -> bool {
+    in_req
+        .agent_options
+        .as_ref()
+        .is_some_and(|o| o.mode == AgentSearchMode::Partition)
+}
+
+/// Only code off a querier searches through here, and that is background work.
+async fn online_queriers(trace_id: &str) -> Result<Vec<Node>, Error> {
+    let mut nodes = cluster::get_cached_online_querier_nodes(Some(RoleGroup::Background))
         .await
         .unwrap_or_default();
     // sort nodes by node_id this will improve hit cache ratio
@@ -228,48 +190,13 @@ async fn online_queriers(
     Ok(nodes)
 }
 
-async fn search_on_node(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-    node: Node,
-    timeout: u64,
-) -> Result<search::Response, Error> {
-    let response = send_search(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id,
-        in_req,
-        node,
-        timeout,
-    )
-    .await?;
-    Ok(json::from_slice::<search::Response>(&response.response)?)
-}
-
-fn job_output(response: proto::cluster_rpc::SearchResponse) -> Result<JobOutput, Error> {
+fn grpc_output(response: proto::cluster_rpc::SearchResponse) -> Result<GrpcOutput, Error> {
     match response.result_path {
-        Some(path) => Ok(JobOutput::Stored(path)),
-        None => Ok(JobOutput::Inline(Box::new(json::from_slice(
+        Some(path) => Ok(GrpcOutput::Stored(path)),
+        None => Ok(GrpcOutput::Inline(Box::new(json::from_slice(
             &response.response,
         )?))),
     }
-}
-
-async fn send_search(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-    node: Node,
-    timeout: u64,
-) -> Result<proto::cluster_rpc::SearchResponse, Error> {
-    let request = search_request(trace_id, org_id, stream_type, user_id, in_req)?;
-    send_search_request(request, node, timeout).await
 }
 
 fn search_request(
@@ -338,36 +265,55 @@ mod tests {
     }
 
     #[test]
-    fn a_job_reads_its_result_path_or_the_inline_result() {
+    fn a_search_reads_its_result_path_or_the_inline_result() {
         let stored = proto::cluster_rpc::SearchResponse {
             result_path: Some("result/x/final.result.json".into()),
             ..Default::default()
         };
         assert!(
-            matches!(job_output(stored), Ok(JobOutput::Stored(p)) if p == "result/x/final.result.json")
+            matches!(grpc_output(stored), Ok(GrpcOutput::Stored(p)) if p == "result/x/final.result.json")
         );
 
         let inline = proto::cluster_rpc::SearchResponse {
             response: json::to_vec(&search::Response::default()).unwrap(),
             ..Default::default()
         };
-        assert!(matches!(job_output(inline), Ok(JobOutput::Inline(_))));
+        assert!(matches!(grpc_output(inline), Ok(GrpcOutput::Inline(_))));
     }
 
     #[test]
-    fn a_job_runs_on_its_hashed_querier_while_it_is_online() {
+    fn a_search_runs_on_its_hashed_querier_while_it_is_online() {
         let nodes = vec![node("q1"), node("q2"), node("q3")];
         for _ in 0..20 {
-            assert_eq!(job_node(&nodes, Some("q2")).name, "q2");
+            assert_eq!(hashed_node(&nodes, Some("q2")).name, "q2");
         }
     }
 
     #[test]
-    fn a_job_falls_back_to_an_online_querier_when_its_hashed_one_is_gone() {
+    fn a_search_falls_back_to_an_online_querier_when_its_hashed_one_is_gone() {
         let nodes = vec![node("q1"), node("q3")];
         for hashed in [Some("q2"), None] {
-            let picked = job_node(&nodes, hashed).name;
+            let picked = hashed_node(&nodes, hashed).name;
             assert!(picked == "q1" || picked == "q3", "picked {picked}");
         }
+    }
+
+    #[test]
+    fn only_a_stored_result_fails_to_read_as_a_response() {
+        let inline = GrpcOutput::Inline(Box::default());
+        assert!(inline.into_response().is_ok());
+        assert!(GrpcOutput::Stored("p".into()).into_response().is_err());
+    }
+
+    #[test]
+    fn the_partition_mode_runs_a_search_by_partitions() {
+        let mut req = search::Request::default();
+        assert!(!is_partitioned(&req));
+
+        req.agent_options = Some(search::AgentOptions {
+            mode: AgentSearchMode::Partition,
+            ..Default::default()
+        });
+        assert!(is_partitioned(&req));
     }
 }
