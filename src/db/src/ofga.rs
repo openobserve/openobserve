@@ -92,6 +92,11 @@ pub async fn set_ofga_model_to_db(mut meta: OFGAModel) -> Result<String, anyhow:
     }
 }
 
+/// The model version this binary ships, before any of it is written to the store.
+pub async fn embedded_model_version() -> String {
+    read_ofga_model().await.version
+}
+
 pub async fn get_ofga_model() -> Result<Option<OFGAModel>, anyhow::Error> {
     let key = OFGA_KEY_PREFIX;
     let ret = db::get(key).await?;

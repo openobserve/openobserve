@@ -379,12 +379,17 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     });
   };
   const getSyntheticEnvironments = async () => {
-    // Grants are written against the environment name, so the name is the entity key.
+    // Grants are written against the environment id, so a renamed environment keeps them. The
+    // global environment keeps the shared "global" object. The name is shown.
     const res = await syntheticsService.listEnvironments(
       store.state.selectedOrganization.identifier,
     );
     const environments: SyntheticsEnvironment[] = res.data ?? [];
-    updateResourceEntities("synthetic_environment", ["name"], [...environments]);
+    const keyed = environments.map((env) => ({
+      ...env,
+      fgaKey: env.is_global ? "global" : env.id,
+    }));
+    updateResourceEntities("synthetic_environment", ["fgaKey"], keyed, false, "name");
     return true;
   };
   const getWorkflowFolders = async () => {
