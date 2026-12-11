@@ -70,7 +70,10 @@ impl<E> Emitter<E> {
     pub(crate) async fn send(&self, event: Result<StreamResponses, E>) -> bool {
         let sent = self.sender.send(event).await.is_ok();
         if !sent {
-            log::warn!("[HTTP2_STREAM trace_id {}] Sender is closed", self.trace_id);
+            log::warn!(
+                "[SEARCH_STREAM trace_id {}] Sender is closed",
+                self.trace_id
+            );
         }
         sent
     }

@@ -28,12 +28,14 @@ pub struct SearchInput {
     pub(crate) dashboard_info: Option<DashboardInfo>,
     /// Streaming search only: the column to order by when the SQL has no ORDER BY.
     pub(crate) fallback_order_by_col: Option<String>,
+    pub(crate) usage: Usage,
     /// Set by the engine entry the search goes through.
     pub(crate) mode: SearchMode,
 }
 
 impl SearchInput {
-    /// A search of `req` as no user, cut to its streams' max query range.
+    /// A search of `req` as no user, cut to its streams' max query range; an empty trace id gets
+    /// one generated.
     pub fn new(
         trace_id: impl Into<String>,
         org_id: impl Into<String>,
@@ -42,14 +44,30 @@ impl SearchInput {
     ) -> Self {
         Self {
             req,
-            trace_id: trace_id.into(),
+            trace_id: crate::cluster::leader_trace_id(&trace_id.into()),
             org_id: org_id.into(),
             user_id: None,
             stream_type,
             range_limit: RangeLimit::Apply,
             dashboard_info: None,
             fallback_order_by_col: None,
+            usage: Usage::Always,
             mode: SearchMode::Partitions,
+        }
+    }
+
+    /// A search a service runs for itself: the whole window, and usage only for the search types
+    /// that no outer caller reports.
+    pub fn internal(
+        trace_id: impl Into<String>,
+        org_id: impl Into<String>,
+        stream_type: StreamType,
+        req: Request,
+    ) -> Self {
+        Self {
+            range_limit: RangeLimit::Skip,
+            usage: Usage::ByType,
+            ..Self::new(trace_id, org_id, stream_type, req)
         }
     }
 
@@ -87,6 +105,14 @@ pub enum SearchMode {
     FoldedPartitions,
 }
 
+/// Which searches write a usage row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Usage {
+    Always,
+    /// Only the search types that no outer caller reports.
+    ByType,
+}
+
 /// How a search applies the max query range of its streams.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RangeLimit {
@@ -100,7 +126,7 @@ pub enum RangeLimit {
 mod tests {
     use config::meta::{search::Request, stream::StreamType};
 
-    use super::{RangeLimit, SearchInput};
+    use super::{RangeLimit, SearchInput, Usage};
 
     #[test]
     fn a_search_cuts_its_range_and_runs_as_no_user_unless_told() {
@@ -114,5 +140,21 @@ mod tests {
         assert_eq!(input.user_id.as_deref(), Some("u"));
         assert_eq!(input.range_limit, RangeLimit::Skip);
         assert_eq!(input.with_user_id(Some("")).user_id, None);
+    }
+
+    #[test]
+    fn an_internal_search_reads_the_whole_window_and_reports_usage_by_type() {
+        let input = SearchInput::internal("t", "org", StreamType::Logs, Request::default());
+        assert_eq!(input.range_limit, RangeLimit::Skip);
+        assert_eq!(input.usage, Usage::ByType);
+        assert_eq!(input.user_id, None);
+    }
+
+    #[test]
+    fn an_empty_trace_id_is_replaced() {
+        let input = SearchInput::new("", "org", StreamType::Logs, Request::default());
+        assert!(!input.trace_id.is_empty());
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        assert_eq!(input.trace_id, "t");
     }
 }
