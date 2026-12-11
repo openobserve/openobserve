@@ -254,7 +254,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
-import { useFeatureLock, useFeatureNames } from "@/composables/useFeatureLock";
+import { useFeatureLock, useFeatureNames, useLockedLabel } from "@/composables/useFeatureLock";
 import { PAGE_LAYOUT_SIDEBAR_KEY } from "@/lib/core/PageLayout/pageLayoutSidebar";
 import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import { usePageHeaderStatusHost } from "@/lib/core/PageHeader/pageHeaderStatus";
@@ -329,12 +329,11 @@ const { t } = useI18nTyped();
 const { featureName } = useFeatureNames();
 const { isMobile, lgUp } = useBreakpoint();
 const { locked, feature: lockedFeature } = useFeatureLock();
+const lockedLabelOf = useLockedLabel();
 const lockedLabel = computed(() =>
-  t("featureLock.headerLocked", {
-    feature: raw(
-      lockedFeature.value ? (featureName(lockedFeature.value) ?? lockedFeature.value) : "",
-    ),
-  }),
+  lockedFeature.value
+    ? lockedLabelOf([lockedFeature.value], featureName(lockedFeature.value) ?? lockedFeature.value)
+    : t("featureLock.headerLocked", { feature: raw("") }),
 );
 
 const headingOwned = inject(PAGE_HEADING_OWNED_KEY, null);

@@ -392,7 +392,11 @@ pub(crate) async fn authorize(
         )
         .await
     {
-        return Err(Refusal::refused(res, "Unauthorized Access"));
+        let reason = match res.status() {
+            axum::http::StatusCode::TOO_MANY_REQUESTS => "Over a contract usage limit",
+            _ => "Unauthorized Access",
+        };
+        return Err(Refusal::refused(res, reason));
     }
 
     if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {

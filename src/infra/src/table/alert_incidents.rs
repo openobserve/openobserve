@@ -3239,6 +3239,7 @@ pub async fn upgrade_incident_group_values(
 pub async fn auto_resolve_stale(
     stale_threshold_micros: i64,
     scope: StaleScope<'_>,
+    skipped_orgs: &[String],
 ) -> Result<(u64, Vec<AutoResolved>), StaleSweepError> {
     let now = chrono::Utc::now().timestamp_micros();
     auto_resolve_stale_with(
@@ -3246,6 +3247,7 @@ pub async fn auto_resolve_stale(
         now.saturating_sub(stale_threshold_micros),
         now,
         scope,
+        skipped_orgs,
     )
     .await
 }
@@ -3256,9 +3258,10 @@ pub async fn auto_resolve_stale_with<C: ConnectionTrait + TransactionTrait>(
     cutoff: i64,
     now: i64,
     scope: StaleScope<'_>,
+    skipped_orgs: &[String],
 ) -> Result<(u64, Vec<AutoResolved>), StaleSweepError> {
     let mut resolved = Vec::new();
-    match sweep_stale(client, cutoff, now, scope, &mut resolved).await {
+    match sweep_stale(client, cutoff, now, scope, skipped_orgs, &mut resolved).await {
         Ok(()) => Ok((resolved.len() as u64, resolved)),
         Err(error) => Err(StaleSweepError { resolved, error }),
     }
@@ -3687,6 +3690,7 @@ async fn sweep_stale<C: ConnectionTrait + TransactionTrait>(
     cutoff: i64,
     now: i64,
     scope: StaleScope<'_>,
+    skipped_orgs: &[String],
     resolved: &mut Vec<AutoResolved>,
 ) -> Result<(), errors::Error> {
     const PAGE_SIZE: u64 = 500;
@@ -3702,7 +3706,9 @@ async fn sweep_stale<C: ConnectionTrait + TransactionTrait>(
     };
     let mut after: Option<String> = None;
     loop {
-        let mut query = stale_incidents_query(cutoff).filter(stale.scope.clone());
+        let mut query = stale_incidents_query(cutoff)
+            .filter(stale.scope.clone())
+            .filter(alert_incidents::Column::OrgId.is_not_in(skipped_orgs.iter().cloned()));
         if let Some(after) = after.as_deref() {
             query = query.filter(alert_incidents::Column::Id.gt(after));
         }
@@ -4880,6 +4886,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_bulk_auto_resolve_leaves_a_skipped_org_open() {
+        let db = incidents_db().await;
+        let incident = muted_incident(&db, "dt-skip").await;
+        let now = incident.last_alert_at + 1_000;
+
+        let skipped = [incident.org_id.clone()];
+        let (count, _) = auto_resolve_stale_with(&db, now, now, StaleScope::Ops, &skipped)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
     async fn the_bulk_auto_resolve_clears_the_mute_and_records_it_or_changes_nothing() {
         use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
 
@@ -4894,7 +4913,7 @@ mod tests {
             .to_owned();
         db.execute(backend.build(&drop)).await.unwrap();
         assert!(
-            auto_resolve_stale_with(&db, now, now, StaleScope::Ops)
+            auto_resolve_stale_with(&db, now, now, StaleScope::Ops, &[])
                 .await
                 .is_err()
         );
@@ -4911,7 +4930,7 @@ mod tests {
         let create = Schema::new(backend).create_table_from_entity(incident_events::Entity);
         db.execute(backend.build(&create)).await.unwrap();
 
-        let (count, resolved) = auto_resolve_stale_with(&db, now, now, StaleScope::Ops)
+        let (count, resolved) = auto_resolve_stale_with(&db, now, now, StaleScope::Ops, &[])
             .await
             .unwrap();
         let events = crate::table::incident_events::get_with(&db, "acme", &incident.id)
@@ -4963,7 +4982,7 @@ mod tests {
         ))
         .await
         .unwrap();
-        let swept = auto_resolve_stale_with(&db, now, now, StaleScope::Ops)
+        let swept = auto_resolve_stale_with(&db, now, now, StaleScope::Ops, &[])
             .await
             .unwrap_err();
         let committed: Vec<&str> = swept
@@ -5705,19 +5724,29 @@ mod tests {
 
         let later = chrono::Utc::now().timestamp_micros() + 1;
 
-        let (_, resolved) = auto_resolve_stale_with(&db, 10, 10, StaleScope::Ops)
+        let (_, resolved) = auto_resolve_stale_with(&db, 10, 10, StaleScope::Ops, &[])
             .await
             .unwrap();
         assert_eq!(resolved_ids(resolved), [ops]);
-        let (count, _) =
-            auto_resolve_stale_with(&db, later, later, StaleScope::OrgCases("other", &|_| true))
-                .await
-                .unwrap();
+        let (count, _) = auto_resolve_stale_with(
+            &db,
+            later,
+            later,
+            StaleScope::OrgCases("other", &|_| true),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(count, 0);
-        let (_, resolved) =
-            auto_resolve_stale_with(&db, later, later, StaleScope::OrgCases("acme", &|_| true))
-                .await
-                .unwrap();
+        let (_, resolved) = auto_resolve_stale_with(
+            &db,
+            later,
+            later,
+            StaleScope::OrgCases("acme", &|_| true),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(resolved_ids(resolved), [case]);
     }
 
@@ -5732,16 +5761,21 @@ mod tests {
         }
         let ops = alert_fired_into(&db, "gc-pause", "open", 1).await;
 
-        let (count, resolved) = auto_resolve_stale_with(&db, 10, 10, StaleScope::Ops)
+        let (count, resolved) = auto_resolve_stale_with(&db, 10, 10, StaleScope::Ops, &[])
             .await
             .unwrap();
         assert_eq!(count, 1);
         assert_eq!(resolved[0].incident_id, ops);
         let later = chrono::Utc::now().timestamp_micros() + 1;
-        let (count, _) =
-            auto_resolve_stale_with(&db, later, later, StaleScope::OrgCases("acme", &|_| true))
-                .await
-                .unwrap();
+        let (count, _) = auto_resolve_stale_with(
+            &db,
+            later,
+            later,
+            StaleScope::OrgCases("acme", &|_| true),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(count, 501);
     }
 
@@ -5762,15 +5796,20 @@ mod tests {
         };
 
         let cutoff = opened_at - 1;
-        let (count, _) =
-            auto_resolve_stale_with(&db, cutoff, cutoff, StaleScope::OrgCases("acme", &|_| true))
-                .await
-                .unwrap();
+        let (count, _) = auto_resolve_stale_with(
+            &db,
+            cutoff,
+            cutoff,
+            StaleScope::OrgCases("acme", &|_| true),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(
             count, 0,
             "a case opened just now on a day-old event stays open"
         );
-        let (_, resolved) = auto_resolve_stale_with(&db, cutoff, cutoff, StaleScope::Ops)
+        let (_, resolved) = auto_resolve_stale_with(&db, cutoff, cutoff, StaleScope::Ops, &[])
             .await
             .unwrap();
         assert_eq!(
@@ -5780,10 +5819,15 @@ mod tests {
         );
 
         let idle = chrono::Utc::now().timestamp_micros() + 1;
-        let (_, resolved) =
-            auto_resolve_stale_with(&db, idle, idle, StaleScope::OrgCases("acme", &|_| true))
-                .await
-                .unwrap();
+        let (_, resolved) = auto_resolve_stale_with(
+            &db,
+            idle,
+            idle,
+            StaleScope::OrgCases("acme", &|_| true),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(resolved_ids(resolved), [case]);
     }
 
@@ -5904,7 +5948,7 @@ mod tests {
             let later = chrono::Utc::now().timestamp_micros() + 1;
             let mut resolved = Vec::new();
             for scope in [StaleScope::OrgCases("acme", &closes), StaleScope::Ops] {
-                let (_, swept) = auto_resolve_stale_with(&db, later, later, scope)
+                let (_, swept) = auto_resolve_stale_with(&db, later, later, scope, &[])
                     .await
                     .unwrap();
                 resolved.extend(swept.into_iter().map(|r| labels[&r.incident_id]));
@@ -5915,7 +5959,7 @@ mod tests {
             assert_eq!(resolved, expected, "{name}");
 
             for scope in [StaleScope::OrgCases("acme", &closes), StaleScope::Ops] {
-                let (count, _) = auto_resolve_stale_with(&db, later, later, scope)
+                let (count, _) = auto_resolve_stale_with(&db, later, later, scope, &[])
                     .await
                     .unwrap();
                 assert_eq!(count, 0, "{name}: a second sweep resolves nothing again");

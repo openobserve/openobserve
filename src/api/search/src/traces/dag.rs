@@ -102,7 +102,7 @@ pub async fn get_trace_dag(
             &org_id,
             Some((&stream_name, StreamType::Traces)),
         ) {
-            return MetaHttpResponse::too_many_requests(e.to_string());
+            return MetaHttpResponse::search_refused(e);
         }
     }
 

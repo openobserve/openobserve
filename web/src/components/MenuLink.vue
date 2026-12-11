@@ -102,6 +102,7 @@ import { useRouter, RouterLink } from "vue-router";
 import { injectTooltipRootContext } from "reka-ui";
 import { useTheme } from "@/composables/useTheme";
 import { raw, type I18nText, useI18nTyped } from "@/types/i18n";
+import { useLockedLabel } from "@/composables/useFeatureLock";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -227,6 +228,11 @@ export default defineComponent({
       type: String as unknown as PropType<I18nText>,
       default: undefined,
     },
+    /** The feature key behind `licenseLocked`; worded the same way a group tile's lock is. */
+    licenseFeature: {
+      type: String,
+      default: undefined,
+    },
   },
   emits: ["trigger"],
   setup(props, { emit }) {
@@ -325,9 +331,13 @@ export default defineComponent({
     );
 
     // A group tile never gets a tooltip: its flyout opens on the same edge and shows the title.
+    const lockedLabel = useLockedLabel();
     const tooltipText = computed<I18nText | "">(() => {
       if (props.asTrigger || props.submenu) return "";
       if (props.paywalled) return paywallText.value;
+      if (props.licenseLocked && props.licenseFeature) {
+        return props.licenseLockedLabel ?? lockedLabel([props.licenseFeature]);
+      }
       return isTruncated.value ? props.title : "";
     });
     const tooltipSide = computed(() => (document.documentElement.dir === "rtl" ? "left" : "right"));

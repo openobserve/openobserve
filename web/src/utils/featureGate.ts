@@ -22,6 +22,14 @@ export type FeatureState = "enabled" | "locked" | "hidden";
 export type FeatureStates = Partial<Record<string, FeatureState>>;
 
 const LICENSE_FEATURE_NOT_ENTITLED = 40001;
+const CONTRACT_FEATURE_NOT_ENTITLED = 40002;
+const CONTRACT_USAGE_LIMIT_EXCEEDED = 40003;
+
+/** What locks a feature: the license, the org's contract, or a contract usage limit the org is over. */
+export type LockReason = "license" | "contract" | "usage_limit";
+
+/** The `feature_locks` map of the org config response: what locks each locked feature. */
+export type FeatureLocks = Partial<Record<string, LockReason>>;
 
 /** Daily GB the backend applies to an expired license or one without an ingestion limit. */
 export const FREE_LIMIT_GB = 50;
@@ -105,16 +113,111 @@ export type ForbiddenState = boolean | string[];
 export const forbiddenState = (error: unknown): ForbiddenState =>
   licenseDeniedFeatures(error) ?? (error as RejectedResponse | undefined)?.response?.status === 403;
 
-/** Missing feature keys of a license denial (403 + 40001), or null for any other error. */
+/** Missing feature keys of a denial by the license (403 + 40001) or the org's contract (40002). */
 export const licenseDeniedFeatures = (error: unknown): string[] | null => {
   const response = (error as RejectedResponse | undefined)?.response;
-  if (response?.status !== 403 || response.data?.code !== LICENSE_FEATURE_NOT_ENTITLED) return null;
-  const detail = response.data.error_detail;
+  const code = response?.data?.code;
+  if (
+    response?.status !== 403 ||
+    (code !== LICENSE_FEATURE_NOT_ENTITLED && code !== CONTRACT_FEATURE_NOT_ENTITLED)
+  )
+    return null;
+  const detail = response.data?.error_detail;
   if (typeof detail !== "string") return [];
   return detail
     .split(",")
     .map((key) => key.trim())
     .filter(Boolean);
+};
+
+/** True for a denial by the org's contract rather than by the license. */
+export const deniedByContract = (error: unknown): boolean => {
+  const response = (error as RejectedResponse | undefined)?.response;
+  return response?.status === 403 && response.data?.code === CONTRACT_FEATURE_NOT_ENTITLED;
+};
+
+/** True when the org's contract, not the license, locks every one of these keys; a denial seen since the config loaded wins. */
+export const lockedByContract = (
+  locks: FeatureLocks | undefined,
+  keys: readonly string[],
+  denials?: ReadonlyMap<string, LockReason>,
+): boolean => lockReason(locks, keys, denials) === "contract";
+
+/** What locks these keys: a usage limit on any of them, the contract on all of them, else the license. */
+export const lockReason = (
+  locks: FeatureLocks | undefined,
+  keys: readonly string[],
+  denials?: ReadonlyMap<string, LockReason>,
+): LockReason => {
+  const reasons = keys.map((key) => denials?.get(key) ?? locks?.[key]);
+  if (reasons.includes("usage_limit")) return "usage_limit";
+  if (keys.length > 0 && reasons.every((reason) => reason === "contract")) return "contract";
+  return "license";
+};
+
+const MINUTE_S = 60;
+const HOUR_S = 3_600;
+const DAY_S = 86_400;
+
+/** The UI language as `applyDocumentLocale` records it on <html>; en-US until it has. */
+const uiLocale = (): string =>
+  (typeof document !== "undefined" && document.documentElement.lang) || "en-US";
+
+const relativeTime = (ms: number, now: number, locale: string): string => {
+  const seconds = Math.round((ms - now) / 1000);
+  const abs = Math.abs(seconds);
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+  if (abs < 45) return rtf.format(0, "second");
+  if (abs < HOUR_S) return rtf.format(Math.round(seconds / MINUTE_S), "minute");
+  if (abs < DAY_S) return rtf.format(Math.round(seconds / HOUR_S), "hour");
+  if (abs < 30 * DAY_S) return rtf.format(Math.round(seconds / DAY_S), "day");
+  if (abs < 365 * DAY_S) return rtf.format(Math.round(seconds / (30 * DAY_S)), "month");
+  return rtf.format(Math.round(seconds / (365 * DAY_S)), "year");
+};
+
+/** A contract end time (epoch microseconds) as every notice shows it: "Nov 27 00:00 UTC (in 9 hr.)". */
+export const usageBlockEnd = (untilMicros: number, now: number = Date.now()): string => {
+  // formatOrgTime + formatRelative in UTC, inlined: this module loads before the i18n stack they need.
+  const ms = Math.floor(untilMicros / 1000);
+  const locale = uiLocale();
+  const end = new Date(ms);
+  const utc = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { timeZone: "UTC", ...options }).format(end);
+  const time = utc({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const today = end.toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
+  const sameYear = end.getUTCFullYear() === new Date(now).getUTCFullYear();
+  const day = utc({ day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  return `${today ? "" : `${day} `}${time} UTC (${relativeTime(ms, now, locale)})`;
+};
+
+/** A usage-limit refusal (429 + 40003): the server's message, which names the meters and the end. */
+export const usageLimitMessage = (error: unknown): string | null => {
+  const response = (error as RejectedResponse | undefined)?.response;
+  if (response?.status !== 429 || response.data?.code !== CONTRACT_USAGE_LIMIT_EXCEEDED)
+    return null;
+  const message = (response.data as { message?: unknown }).message;
+  return typeof message === "string" ? message : "";
+};
+
+/** Locale keys of a denial's title and message, worded for what refused it. */
+export const denialCopyKeys = (reason: boolean | LockReason) => {
+  if (reason === "usage_limit")
+    return {
+      title: "featureLock.usageLimitToastTitle",
+      message: "featureLock.usageLimitToastMessage",
+      generic: "featureLock.usageLimitToastMessageGeneric",
+    } as const;
+  return reason === true || reason === "contract"
+    ? ({
+        title: "featureLock.contractToastTitle",
+        message: "featureLock.contractToastMessage",
+        generic: "featureLock.contractToastMessageGeneric",
+      } as const)
+    : ({
+        title: "featureLock.toastTitle",
+        message: "featureLock.toastMessage",
+        generic: "featureLock.toastMessageGeneric",
+      } as const);
 };
 
 interface FeatureDefinition {

@@ -1604,6 +1604,21 @@ describe("OTable", () => {
       expect(body.subTree).toBe(renderedBody);
     });
 
+    it("closes the tooltip when its row is filtered out", async () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(2), columns: makeColumns() },
+        attachTo: document.body,
+      });
+      const cell = wrapper.findAll('[data-test="o2-table-cell-email"]')[1].element;
+      setWidths(cell, 400, 120);
+      await hoverPastDelay(cell);
+      expect(bubbles()).toHaveLength(1);
+
+      await wrapper.setProps({ data: makeRows(1) });
+      for (let i = 0; i < 4; i++) await nextTick();
+      expect(bubbles()).toHaveLength(0);
+    });
+
     it("opens nothing when the cell's text fits", async () => {
       wrapper = mount(OTable, {
         props: { data: makeRows(1), columns: makeColumns() },

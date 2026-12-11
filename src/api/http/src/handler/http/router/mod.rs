@@ -41,7 +41,7 @@ use axum::{
 };
 use common::meta::http::ERROR_HEADER;
 use config::{get_config, meta::feature::Feature};
-use openobserve_api_common::{X_O2_ASSISTANT_SESSION_ID, X_O2_ASSISTANT_TURN_ID};
+use openobserve_api_common::{RequestOrg, X_O2_ASSISTANT_SESSION_ID, X_O2_ASSISTANT_TURN_ID};
 use openobserve_api_ingest::request::{clusters, datadog, logs, metrics, profiles, rum};
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::org_domains;
@@ -82,7 +82,7 @@ use {
             config::get_config as get_o2_config,
         },
         fleet::opamp,
-        license::check_features,
+        license::{Denial, org_denial},
         secret_store::handlers as secret_store,
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
@@ -366,12 +366,9 @@ fn mcp_origin_refusal(
 }
 
 /// Rejects missing organizations and disagreements between routing and auth.
-async fn validate_routed_org(parts: &mut Parts) -> Result<(), AuthError> {
-    let Ok(params) = RawPathParams::from_request_parts(parts, &()).await else {
-        return Ok(());
-    };
-    let Some((_, routed_org)) = params.iter().find(|(name, _)| *name == "org_id") else {
-        return Ok(());
+async fn validate_routed_org(parts: &mut Parts) -> Result<Option<String>, AuthError> {
+    let Some(routed_org) = routed_org(parts).await else {
+        return Ok(None);
     };
     // The nest strip drops an empty `{org_id}` segment from the URI, so auth checks the next one.
     if routed_org.is_empty() {
@@ -379,41 +376,60 @@ async fn validate_routed_org(parts: &mut Parts) -> Result<(), AuthError> {
     }
     let path_columns: Vec<&str> = routed_path(parts.uri.path()).split('/').collect();
     // The router hands over the decoded param, so compare it with the decoded segment.
-    if !urlencoding::decode(org_from_path(&path_columns)).is_ok_and(|org| org == routed_org) {
+    if !urlencoding::decode(org_from_path(&path_columns)).is_ok_and(|org| org == *routed_org) {
         return Err(AuthError::Forbidden("Unauthorized Access".to_string()));
     }
-    Ok(())
+    Ok(Some(routed_org))
 }
 
-/// 403 naming the required features the license does not entitle.
-#[cfg(feature = "enterprise")]
-fn license_denial(required: &[Feature]) -> Option<Response> {
-    if check_features(required) {
-        return None;
-    }
-    let missing: Vec<&str> = required
+/// The decoded `{org_id}` of the matched route, if it has one.
+async fn routed_org(parts: &mut Parts) -> Option<String> {
+    let params = RawPathParams::from_request_parts(parts, &()).await.ok()?;
+    params
         .iter()
-        .filter(|f| !check_features(std::slice::from_ref(f)))
-        .map(|f| (*f).into())
-        .collect();
-    let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(missing.join(", "));
-    Some(
-        (
-            StatusCode::FORBIDDEN,
-            axum::Json(MetaHttpResponse::error_code(err)),
-        )
-            .into_response(),
+        .find(|(name, _)| *name == "org_id")
+        .map(|(_, org)| org.to_string())
+}
+
+/// 403 naming the features the license or the org's contract does not entitle.
+#[cfg(feature = "enterprise")]
+fn entitlement_denial(org_id: &str, required: &[Feature]) -> Option<Response> {
+    org_denial(org_id, required).map(denial_response)
+}
+
+#[cfg(feature = "enterprise")]
+fn denial_response(denial: Denial) -> Response {
+    use infra::errors::ErrorCodes;
+
+    let keys = |missing: Vec<Feature>| {
+        let keys: Vec<&str> = missing.into_iter().map(Into::into).collect();
+        keys.join(", ")
+    };
+    let err = match denial {
+        Denial::License(missing) => ErrorCodes::LicenseFeatureNotEntitled(keys(missing)),
+        Denial::Contract(missing) => ErrorCodes::ContractFeatureNotEntitled(keys(missing)),
+        Denial::UsageLimit(block) => search_service::gate::usage_limit_code(&block),
+    };
+    (
+        StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::FORBIDDEN),
+        axum::Json(MetaHttpResponse::error_code(err)),
     )
+        .into_response()
 }
 
 #[cfg(not(feature = "enterprise"))]
-fn license_denial(_required: &[Feature]) -> Option<Response> {
+fn entitlement_denial(_org_id: &str, _required: &[Feature]) -> Option<Response> {
     None
 }
 
-/// The license denial, else the secret store's `store_disabled`, which it owes even a refused role.
-fn route_denial(feature: Option<&'static [Feature]>, route: Option<&str>) -> Option<Response> {
-    let denial = feature.and_then(license_denial);
+/// The entitlement denial, else the secret store's `store_disabled`, which it owes even a refused
+/// role.
+fn route_denial(
+    org_id: &str,
+    feature: Option<&'static [Feature]>,
+    route: Option<&str>,
+) -> Option<Response> {
+    let denial = feature.and_then(|required| entitlement_denial(org_id, required));
     #[cfg(feature = "enterprise")]
     let denial = denial.or_else(|| {
         route
@@ -479,9 +495,10 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let uri = req_data.uri.clone();
     // The auth layers check one org, so the handler must serve that same org.
-    if let Err(error) = validate_routed_org(&mut parts).await {
-        return error.into_response();
-    }
+    let routed_org = match validate_routed_org(&mut parts).await {
+        Ok(routed_org) => routed_org,
+        Err(error) => return error.into_response(),
+    };
     let bearer_sent = req_data
         .headers
         .get(header::AUTHORIZATION)
@@ -504,7 +521,8 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             {
                 audit_refusal(&parts, user_email, message).await;
             }
-            let denial = route_denial(auth_info.feature, req_data.route.as_deref());
+            let org_id = routed_org.as_deref().unwrap_or_default();
+            let denial = route_denial(org_id, auth_info.feature, req_data.route.as_deref());
             return maybe_add_mcp_www_authenticate(
                 &uri,
                 refusal_response(e, denial, &auth_info.o2_type),
@@ -519,8 +537,18 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
         return AuthError::Unauthorized("Unauthorized Access".to_string()).into_response();
     }
 
-    // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
-    if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
+    // Outside oo_validator so OpenFGA-off and bypass routes, with no auth_info.org_id, are gated.
+    let org_id = routed_org.as_deref().unwrap_or_default();
+    let denied = route_denial(org_id, auth_info.feature, req_data.route.as_deref());
+    #[cfg(feature = "cloud")]
+    let (denied, body) = match denied {
+        Some(denied) => match usage_search_body(req_data.route.as_deref(), &parts, body).await {
+            Some(body) => (None, body),
+            None => (Some(denied), Body::empty()),
+        },
+        None => (None, body),
+    };
+    if let Some(denied) = denied {
         #[cfg(feature = "enterprise")]
         audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
         return denied;
@@ -574,16 +602,48 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// License gate for routes that authenticate outside `auth_middleware`; layer it inside the auth.
+/// Feature gate for routes that authenticate outside `auth_middleware`; layer it inside the auth.
 pub async fn require_features(
     required: &'static [Feature],
     request: Request,
     next: Next,
 ) -> Response {
-    match license_denial(required) {
+    let (mut parts, body) = request.into_parts();
+    let org_id = gated_org(&mut parts).await;
+    // Public pages have no org, so only the license applies to them.
+    match entitlement_denial(org_id.as_deref().unwrap_or_default(), required) {
         Some(denied) => denied,
-        None => next.run(request).await,
+        None => next.run(Request::from_parts(parts, body)).await,
     }
+}
+
+// Splunk's org comes from its token; every other gated route names it in the path.
+async fn gated_org(parts: &mut Parts) -> Option<String> {
+    match parts.extensions.get::<RequestOrg>() {
+        Some(org) => Some(org.0.clone()),
+        None => routed_org(parts).await,
+    }
+}
+
+/// The body back when this is a `_search_stream` whose SQL reads only the org's own usage records,
+/// which cloud never refuses so the usage page always loads; `None` keeps the refusal.
+#[cfg(feature = "cloud")]
+async fn usage_search_body(route: Option<&str>, parts: &Parts, body: Body) -> Option<Body> {
+    if !route.is_some_and(|route| route.ends_with("/{org_id}/_search_stream")) {
+        return None;
+    }
+    let bytes = to_bytes(body, config::get_config().limit.req_payload_limit)
+        .await
+        .ok()?;
+    let mut req: config::meta::search::Request = config::utils::json::from_slice(&bytes).ok()?;
+    req.decode().ok()?;
+    let query: hashbrown::HashMap<String, String> =
+        url::form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
+    let stream_type = common::utils::http::get_stream_type_from_request(&query).unwrap_or_default();
+    openobserve_api_search::search::reads_only_own_usage(&req.query.sql, stream_type)
+        .then(|| Body::from(bytes))
 }
 
 /// Authentication middleware for AWS routes
@@ -3068,6 +3128,22 @@ fn service_route_table() -> Router {
                 delete(organization::org::revoke_external_contract),
             )
             .route(
+                "/{org_id}/contracts/{target_org_id}/sync",
+                post(organization::org::sync_org_contract),
+            )
+            .route(
+                "/{org_id}/contracts/status",
+                get(organization::org::get_contract_sync_status),
+            )
+            .route(
+                "/{org_id}/contracts/{target_org_id}/invoices",
+                get(organization::org::list_org_contract_invoices),
+            )
+            .route(
+                "/{org_id}/contracts/{target_org_id}/invoices/{invoice_id}/resend",
+                post(organization::org::resend_org_contract_invoice),
+            )
+            .route(
                 "/{org_id}/aws-marketplace/link-subscription",
                 post(cloud::aws_marketplace::link_subscription),
             )
@@ -4213,6 +4289,37 @@ mod tests {
     const DD_ORG: &str = "dd_routes_org";
     const DD_KEY: &str = "o2oi_dd_routes_key";
 
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn only_a_usage_only_search_stream_passes_a_refused_feature() {
+        const ROUTE: Option<&str> = Some("/api/{org_id}/_search_stream");
+        let pass = |route: Option<&'static str>, uri: &'static str, body: String| async move {
+            let (parts, _) = Request::post(uri).body(Body::empty()).unwrap().into_parts();
+            usage_search_body(route, &parts, Body::from(body))
+                .await
+                .is_some()
+        };
+        let body = |sql: &str, encoding: &str| {
+            serde_json::json!({
+                "query": {"sql": sql, "start_time": 0, "end_time": 1},
+                "encoding": encoding,
+            })
+            .to_string()
+        };
+        let uri = "/api/acme/_search_stream?type=logs";
+        let usage = r#"SELECT * FROM "usage""#;
+        assert!(pass(ROUTE, uri, body(usage, "")).await);
+        let encoded = config::utils::base64::encode_url(usage);
+        assert!(pass(ROUTE, uri, body(&encoded, "base64")).await);
+        let joined = r#"SELECT * FROM "usage" WHERE a IN (SELECT a FROM "default")"#;
+        assert!(!pass(ROUTE, uri, body(joined, "")).await);
+        assert!(!pass(ROUTE, uri, body(r#"SELECT * FROM "metrics"."usage""#, "")).await);
+        let metrics = "/api/acme/_search_stream?type=metrics";
+        assert!(!pass(ROUTE, metrics, body(usage, "")).await);
+        assert!(!pass(Some("/api/{org_id}/_search"), uri, body(usage, "")).await);
+        assert!(!pass(ROUTE, uri, "not json".to_string()).await);
+    }
+
     #[test]
     fn only_secret_store_templates_get_the_store_gate() {
         for route in [
@@ -5294,6 +5401,75 @@ mod tests {
             audited(Method::POST, "api/org/settings/logo", "png"),
             "cG5n"
         );
+    }
+
+    async fn text(response: Response) -> String {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_license_and_a_contract_denial_carry_their_own_codes() {
+        for (denial, code, keys) in [
+            (
+                Denial::License(vec![Feature::Oncall, Feature::Logs]),
+                40001,
+                "oncall, logs",
+            ),
+            (Denial::Contract(vec![Feature::Oncall]), 40002, "oncall"),
+        ] {
+            let response = denial_response(denial);
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let body: Value = serde_json::from_str(&text(response).await).unwrap();
+            assert_eq!(body["code"], code);
+            assert_eq!(body["error_detail"], keys);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_feature_gates_check_the_org_the_route_serves() {
+        async fn gated(request: axum::extract::Request) -> String {
+            let (mut parts, _) = request.into_parts();
+            gated_org(&mut parts).await.unwrap_or_default()
+        }
+        async fn validated(request: axum::extract::Request) -> String {
+            let (mut parts, _) = request.into_parts();
+            validate_routed_org(&mut parts)
+                .await
+                .unwrap()
+                .unwrap_or_default()
+        }
+        async fn splunk(mut request: axum::extract::Request, next: Next) -> Response {
+            request
+                .extensions_mut()
+                .insert(RequestOrg("tokenorg".to_string()));
+            next.run(request).await
+        }
+        let app = Router::new()
+            .route("/v2/{org_id}/oncall/ack", get(gated))
+            .route("/public/{slug}", get(gated))
+            .route(
+                "/services/collector",
+                get(gated).route_layer(middleware::from_fn(splunk)),
+            )
+            .route("/v2/{org_id}/alerts", get(validated))
+            .route("/health", get(validated));
+        for (uri, expected) in [
+            ("/v2/acme/oncall/ack", "acme"),
+            ("/v2/acme%20labs/oncall/ack", "acme labs"),
+            // No org means the license check alone.
+            ("/public/page", ""),
+            ("/services/collector", "tokenorg"),
+            ("/v2/acme/alerts", "acme"),
+            ("/health", ""),
+        ] {
+            let request = Request::get(uri).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(text(response).await, expected, "{uri}");
+        }
     }
 
     #[tokio::test]

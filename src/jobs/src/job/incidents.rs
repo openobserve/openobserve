@@ -97,11 +97,16 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     let config = get_o2_config();
     let threshold_minutes = config.incidents.auto_resolve_after_minutes;
 
+    // the tick checks the license; an org's contract can still leave incidents out
+    let skipped = o2_enterprise::enterprise::license::orgs_denied(&[
+        config::meta::feature::Feature::Incidents,
+    ]);
     let mut resolved_count = 0;
     if threshold_minutes > 0 {
         let ops = match auto_resolve_stale(
             threshold_minutes.saturating_mul(60 * 1_000_000),
             StaleScope::Ops,
+            &skipped,
         )
         .await
         {
@@ -122,6 +127,9 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
 
     // Security cases never close on the global threshold, only on their org's own setting.
     for org_id in &infra::table::alert_incidents::orgs_with_open_cases().await? {
+        if skipped.contains(org_id) {
+            continue;
+        }
         flush_entity_digests(org_id).await;
         let settings = match db::organization::read_org_setting(org_id, |s| s.security_cases).await
         {
@@ -141,6 +149,7 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
         let cases = match auto_resolve_stale(
             i64::from(days).saturating_mul(MICROS_PER_DAY),
             StaleScope::OrgCases(org_id, &closes),
+            &skipped,
         )
         .await
         {

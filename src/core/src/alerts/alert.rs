@@ -256,6 +256,10 @@ pub enum AlertError {
     #[error("{}", WORKFLOWS_UNLICENSED_REASON)]
     FeatureNotLicensed(String),
 
+    /// Holds the features the org's contract leaves out that the alert's query reads.
+    #[error("Features not included in your contract: {0}")]
+    FeatureNotContracted(String),
+
     #[error(transparent)]
     GetDestinationWithTemplateError(#[from] db::alerts::destinations::DestinationError),
 
@@ -1367,6 +1371,15 @@ async fn prepare_alert(
         }
         _ => {}
     }
+    // An enable toggle or a folder move reads what the stored alert already read, so it still
+    // saves.
+    #[cfg(feature = "cloud")]
+    if old_alert
+        .as_ref()
+        .is_none_or(|stored| reads_changed(stored, alert))
+    {
+        contract_refusal(org_id, alert)?;
+    }
 
     // Commented intentionally - in case the alert period is big and there
     // is huge amount of data within the time period, the below can timeout and return error.
@@ -1397,6 +1410,61 @@ async fn prepare_alert(
         org: org_id.to_string(),
         redefined: slos_redefined_by(old_alert.as_ref(), alert, &dependents),
     })
+}
+
+/// Refuses an alert whose query reads a signal the org's contract leaves out.
+#[cfg(feature = "cloud")]
+pub(crate) fn contract_refusal(org_id: &str, alert: &Alert) -> Result<(), AlertError> {
+    use o2_enterprise::enterprise::license::{Denial, org_denial};
+
+    match org_denial(org_id, &read_features(alert)) {
+        Some(Denial::Contract(missing)) => {
+            let names: Vec<&str> = missing.into_iter().map(Into::into).collect();
+            Err(AlertError::FeatureNotContracted(names.join(", ")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The signal features an alert's query reads: its stream's, every SQL table's, metrics for PromQL.
+#[cfg(any(feature = "cloud", test))]
+fn read_features(alert: &Alert) -> Vec<config::meta::feature::Feature> {
+    use config::meta::{feature::Feature, self_reporting::usage::USAGE_STREAM};
+
+    let mut streams = match alert.query_condition.query_type {
+        QueryType::Slo => return Vec::new(),
+        QueryType::PromQL => vec![(alert.stream_name.clone(), StreamType::Metrics)],
+        QueryType::Custom | QueryType::SQL => vec![(alert.stream_name.clone(), alert.stream_type)],
+    };
+    if alert.query_condition.query_type == QueryType::SQL
+        && let Some(refs) = alert
+            .query_condition
+            .sql
+            .as_deref()
+            .and_then(|sql| resolve_stream_names_with_type(sql).ok())
+    {
+        streams.extend(
+            refs.iter()
+                .map(|r| (r.stream_name(), r.get_stream_type(alert.stream_type))),
+        );
+    }
+    // Search never locks the org's own usage stream, so an alert that reads it is not refused.
+    let mut features: Vec<Feature> = streams
+        .into_iter()
+        .filter(|(name, stream_type)| !(name == USAGE_STREAM && *stream_type == StreamType::Logs))
+        .filter_map(|(_, stream_type)| Feature::of_stream_type(stream_type))
+        .collect();
+    features.sort_unstable_by_key(|f| f.index());
+    features.dedup();
+    features
+}
+
+/// Whether an edit changes what the alert reads: its stream or its query.
+#[cfg(any(feature = "cloud", test))]
+fn reads_changed(stored: &Alert, alert: &Alert) -> bool {
+    stored.stream_type != alert.stream_type
+        || stored.stream_name != alert.stream_name
+        || stored.query_condition != alert.query_condition
 }
 
 /// Validates the schedule unless `stored` already holds it, so an enable toggle still saves.
@@ -2767,6 +2835,8 @@ pub async fn enable_by_id<C: ConnectionTrait + TransactionTrait>(
     let Some((_, mut alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
+    #[cfg(feature = "cloud")]
+    contract_refusal(org_id, &alert)?;
     alert.enabled = should_enable;
     update(conn, org_id, None, alert).await?;
     Ok(())
@@ -2909,7 +2979,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     // the notification. For all other cases send the direct notification.
     #[cfg(feature = "enterprise")]
     let (incident_notified, incident_paged, incident_notify_error) = if alert.creates_incident
-        && crate::alerts::incidents::incidents_enabled()
+        && crate::alerts::incidents::incidents_enabled(org_id)
     {
         let synthetic_row = manual_trigger_row(&alert);
         let notify = std::slice::from_ref(&synthetic_row);
@@ -2976,7 +3046,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     // somebody checks a new on-call alert pages before trusting it, and it only
     // answers that question if it pages.
     #[cfg(feature = "enterprise")]
-    if o2_enterprise::enterprise::oncall::is_enabled() && !incident_paged {
+    if o2_enterprise::enterprise::oncall::is_enabled_for(org_id) && !incident_paged {
         crate::alerts::scheduler::handlers::page_for_alert_firing(&trace_id, &alert, &rows).await;
     }
     #[cfg(feature = "enterprise")]
@@ -3001,7 +3071,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     // Not from `opened`: a teamless record woke nobody, and a page already open returns nothing.
     #[cfg(feature = "enterprise")]
     let paged = async {
-        o2_enterprise::enterprise::oncall::is_enabled()
+        o2_enterprise::enterprise::oncall::is_enabled_for(&alert.org_id)
             && o2_enterprise::enterprise::oncall::escalation::routes_to_a_team(
                 &alert.org_id,
                 alert.oncall_team.as_deref(),
@@ -3567,12 +3637,16 @@ impl AlertExt for Alert {
     }
 }
 
-/// Whether a workflow send was refused by the license rather than failing to run.
+/// Whether a workflow send was refused by the license or contract rather than failing to run.
 #[cfg(feature = "enterprise")]
 fn is_license_denial(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<infra::errors::ErrorCodes>(),
-        Some(infra::errors::ErrorCodes::LicenseFeatureNotEntitled(_))
+        Some(
+            infra::errors::ErrorCodes::LicenseFeatureNotEntitled(_)
+                | infra::errors::ErrorCodes::ContractFeatureNotEntitled(_)
+                | infra::errors::ErrorCodes::ContractUsageLimitExceeded { .. }
+        )
     )
 }
 
@@ -5656,8 +5730,14 @@ mod send_path_tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn the_workflow_gate_error_is_classified_as_a_license_denial() {
-        let denied = crate::workflows::require_workflows_license(false).unwrap_err();
-        assert!(is_license_denial(&denied));
+        use config::meta::feature::Feature;
+        use o2_enterprise::enterprise::license::Denial;
+
+        let workflows = || vec![Feature::Workflows];
+        let unlicensed = crate::workflows::require_workflows(Some(Denial::License(workflows())));
+        assert!(is_license_denial(&unlicensed.unwrap_err()));
+        let uncontracted = crate::workflows::require_workflows(Some(Denial::Contract(workflows())));
+        assert!(is_license_denial(&uncontracted.unwrap_err()));
         assert!(!is_license_denial(&anyhow::anyhow!("workflow timed out")));
     }
 
@@ -9832,6 +9912,57 @@ mod tests {
     async fn prepare_alert_saves_an_alert_with_nowhere_to_send() {
         let err = prepare_schedule(|a| a.trigger_condition.frequency = 60).await;
         assert!(reached_the_schema_lookup(&err), "{err:?}");
+    }
+
+    #[test]
+    fn an_alert_needs_the_signal_of_every_stream_its_query_reads() {
+        use config::meta::feature::Feature;
+
+        let alert = |query_type, sql: Option<&str>| {
+            let mut alert = Alert::default();
+            alert.stream_type = StreamType::Logs;
+            alert.query_condition.query_type = query_type;
+            alert.query_condition.sql = sql.map(str::to_string);
+            alert
+        };
+        let joined = r#"SELECT a.k FROM "app" a JOIN "traces"."spans" s ON a.k = s.k"#;
+        for (alert, expected) in [
+            (alert(QueryType::Custom, None), vec![Feature::Logs]),
+            (alert(QueryType::PromQL, None), vec![Feature::Metrics]),
+            (
+                alert(QueryType::SQL, Some(joined)),
+                vec![Feature::Logs, Feature::Traces],
+            ),
+            (alert(QueryType::Slo, None), vec![]),
+        ] {
+            assert_eq!(
+                read_features(&alert),
+                expected,
+                "{:?}",
+                alert.query_condition.query_type
+            );
+        }
+        let mut usage = alert(QueryType::Custom, None);
+        usage.stream_name = "usage".to_string();
+        assert!(
+            read_features(&usage).is_empty(),
+            "the org's own usage records"
+        );
+    }
+
+    #[test]
+    fn only_a_change_to_the_stream_or_query_is_a_change_to_what_an_alert_reads() {
+        let mut stored = Alert::default();
+        stored.stream_name = "app".to_string();
+        let mut toggled = stored.clone();
+        toggled.enabled = !stored.enabled;
+        assert!(!reads_changed(&stored, &toggled), "an enable toggle");
+        let mut other_stream = stored.clone();
+        other_stream.stream_name = "billing".to_string();
+        assert!(reads_changed(&stored, &other_stream));
+        let mut new_sql = stored.clone();
+        new_sql.query_condition.sql = Some("SELECT k FROM \"other\"".to_string());
+        assert!(reads_changed(&stored, &new_sql));
     }
 
     #[tokio::test]

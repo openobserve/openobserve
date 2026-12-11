@@ -258,6 +258,15 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     expect(itemsOf(wrapper).every((i) => !i.locked)).toBe(true);
   });
 
+  it("puts a lock on every rail item when the license or contract locks the shell", async () => {
+    mockIsCloud = "true";
+    mockState.zoConfig = { features: { ai_observability: "locked" } };
+    const wrapper = await mountShell();
+    const items = itemsOf(wrapper);
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((i) => i.licenseLocked && i.lockedLabel)).toBe(true);
+  });
+
   it("renders the page on an evaluation route", async () => {
     mockIsEnterprise = "true";
     mockRoute.name = "aiDatasets";

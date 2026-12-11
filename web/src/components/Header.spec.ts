@@ -585,7 +585,7 @@ describe("Header Component", () => {
       aiWrapper.unmount();
     });
 
-    it("shows every user the license lock, which opens the locked-feature page, when the license lacks the assistant", async () => {
+    it("shows every user the license lock, which explains itself in place instead of leaving the page", async () => {
       const push = vi.fn();
       const aiWrapper = createWrapper({
         mountType: "mount",
@@ -601,10 +601,11 @@ describe("Header Component", () => {
 
       expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(false);
       await aiWrapper.get('[data-test="menu-link-ai-locked"]').trigger("click");
-      expect(push).toHaveBeenCalledWith({
-        path: "/feature-locked/ai_assistant",
-        query: { org_identifier: "test-org" },
-      });
+      await flushPromises();
+      expect(push).not.toHaveBeenCalled();
+      expect(
+        document.querySelector('[data-test="menu-link-ai-locked-popover"]')?.textContent,
+      ).toContain("Locked: needs");
       aiWrapper.unmount();
     });
 

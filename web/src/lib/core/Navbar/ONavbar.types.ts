@@ -36,6 +36,8 @@ export interface NavItem {
   lockedMessage?: I18nText;
   /** The license marks the feature locked: a lock badge, but the link still opens the locked page. */
   licenseLocked?: boolean;
+  /** The feature key that locks the entry, so its tooltip says why. */
+  licenseFeature?: string;
 }
 
 /**

@@ -235,6 +235,16 @@ describe("useRoutes (router.ts)", () => {
   // =========================================================================
   // 1. Basic Functionality
   // =========================================================================
+  describe("explorer lock pages", () => {
+    it.each(["logs", "metrics", "traces"])(
+      "%s has no page layout of its own, so a locked feature swaps the page for the lock message",
+      (name) => {
+        const route = useRoutes().homeChildRoutes.find((r: { name?: string }) => r.name === name);
+        expect(route?.meta?.lockReplacesPage).toBe(true);
+      },
+    );
+  });
+
   describe("Basic Functionality", () => {
     it("should be a function", () => {
       expect(typeof useRoutes).toBe("function");
