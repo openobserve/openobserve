@@ -164,6 +164,8 @@ pub fn micros(t: Duration) -> i64 {
         .expect("BUG: time value is too large to fit in i64")
 }
 
+// The dashboard UI copies this and MAX_DATA_POINTS in defaultPromqlStepSeconds
+// (web/src/utils/metrics/metricDefaults.ts); change both together.
 pub fn round_step(mut step: i64) -> i64 {
     // align step to seconds
     let second = micros(Duration::from_secs(1));
