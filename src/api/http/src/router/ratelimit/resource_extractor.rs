@@ -712,6 +712,12 @@ mod tests {
         assert!(own_pair.is_some(), "GET config should carry its own pair");
         assert_eq!(resolve(Method::GET, "/api/o1/config").await, None);
         assert_eq!(resolve(Method::PUT, "/api/o1/ratelimit/update").await, None);
+        assert_eq!(resolve(Method::POST, "/api/o1/default/_json").await, None);
+        let traces = resolve(Method::GET, "/api/o1/default/traces/latest").await;
+        assert!(
+            matches!(&traces, Some(Some((module, _))) if module != FALLBACK_MODULE),
+            "trace search keeps its own pair, got {traces:?}"
+        );
 
         let dashboards = resolve(Method::GET, "/api/o1/dashboards").await;
         let Some(Some((module, _))) = dashboards else {

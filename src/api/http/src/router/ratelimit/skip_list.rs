@@ -19,6 +19,7 @@ const ANY: &[&str] = &[];
 const SYNTHETICS_AGENT: &str = "synthetics agent protocol, polled on the agent schedule";
 const ES_HANDSHAKE: &str = "Elasticsearch wire-compatibility handshake of log shippers";
 const THIRD_PARTY: &str = "third-party callback that cannot back off";
+const INGESTION: &str = "data ingestion from agents and log shippers";
 
 /// Routes under `/api` that are never rate limited. Every route outside `/api` is skipped too.
 pub const SKIP_ROUTES: &[SkipRoute] = &[
@@ -148,16 +149,33 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
         "/api/{org_id}/v1/opamp",
         "OpAMP agent protocol",
     ),
-    SkipRoute::new(&["POST"], "/api/{org_id}/v1/profiles", "profile ingestion"),
-    SkipRoute::new(
-        &["POST"],
-        "/api/{org_id}/v1development/profiles",
-        "profile ingestion",
-    ),
+    SkipRoute::new(&["POST"], "/api/{org_id}/{stream_name}/_json", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/{stream_name}/_multi", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/_bulk", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/_hec", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/loki/api/v1/push", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1/logs", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1/metrics", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/ingest/metrics/_json", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1/traces", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/traces", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/otel/v1/traces", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1/profiles", INGESTION),
+    SkipRoute::new(&["POST"], "/api/{org_id}/v1development/profiles", INGESTION),
     SkipRoute::new(
         ANY,
         "/api/status_pages_public/{*rest}",
         "anonymous public status page with its own per-IP limit",
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/public_dashboards/{slug}",
+        "anonymous public dashboard with no org to key a limit on",
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/public_dashboards/{slug}/data",
+        "anonymous public dashboard with no org to key a limit on",
     ),
     SkipRoute::new(
         &["GET"],
@@ -267,6 +285,12 @@ mod tests {
             (Method::POST, "/api/org1/_data_stream/logs"),
             (Method::POST, "/api/org1/v1/opamp"),
             (Method::POST, "/api/org1/v1development/profiles"),
+            (Method::POST, "/api/org1/default/_json"),
+            (Method::POST, "/api/org1/_bulk"),
+            (Method::POST, "/api/org1/loki/api/v1/push"),
+            (Method::POST, "/api/org1/v1/traces"),
+            (Method::POST, "/api/org1/otel/v1/traces"),
+            (Method::GET, "/api/public_dashboards/abc/data"),
             (Method::GET, "/api/status_pages_public/s1/feed.xml"),
             (Method::GET, "/api/public/ai_chats/t1"),
         ] {
@@ -291,6 +315,14 @@ mod tests {
             (Method::DELETE, "/api/org1/"),
             (Method::GET, "/api//config"),
             (Method::GET, "/api/org1/dashboards"),
+            (Method::GET, "/api/org1/default/traces/latest"),
+            (
+                Method::GET,
+                "/api/org1/traces/service_graph/topology/current",
+            ),
+            (Method::POST, "/api/org1/service_identity/aliases/_bulk"),
+            (Method::GET, "/api/org1/default/_json"),
+            (Method::POST, "/api/org1/ratelimit_json"),
         ] {
             assert!(!is_skipped(&method, path), "{method} {path}");
         }
