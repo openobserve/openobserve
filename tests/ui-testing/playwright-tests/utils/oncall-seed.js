@@ -232,7 +232,7 @@ async function isOnCallAvailable(page) {
 // -------------------------------------------------------------------- teams
 
 /**
- * Create a team.
+ * Create a team; it needs a member, so `members` defaults to the signed-in root user.
  *
  * A new team is auto-staffed with a `source: "default"` rotation covering the
  * whole roster weekly, so `GET /schedule` does NOT return null afterwards.
@@ -240,8 +240,10 @@ async function isOnCallAvailable(page) {
  *
  * @returns {Promise<{id: string, name: string}>}
  */
-async function createTeam(page, { name, timezone = 'UTC', description = null } = {}) {
-  const payload = { name, timezone, description };
+async function createTeam(page, {
+  name, timezone = 'UTC', description = null, members = [process.env.ZO_ROOT_USER_EMAIL],
+} = {}) {
+  const payload = { name, timezone, description, members };
   const res = await api(page, 'post', `${baseUrl()}/api/${orgId()}/oncall/teams`, payload);
   const body = await must(res, `On-call team create "${name}"`, payload);
   const id = body?.id ?? body?.data?.id;
@@ -737,6 +739,7 @@ async function createPagingAlert(page, {
   frequencyMinutes = 1,
   periodMinutes = 10,
   folder = 'default',
+  enabled = true,
 } = {}) {
   const payload = {
     name,
@@ -773,7 +776,7 @@ async function createPagingAlert(page, {
     destinations,
     context_attributes: {},
     row_template: '',
-    enabled: true,
+    enabled,
   };
   if (teamId) payload.oncall_team = teamId;
   // An alert with no priority opens its page at the server's default, not P1, so a

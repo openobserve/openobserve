@@ -40,7 +40,6 @@ const { getAuthHeaders } = require('../utils/cloud-auth.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
   rotation,
   setTeamSchedule,
   setTeamPolicy,
@@ -152,10 +151,9 @@ test.describe('On-call pages list', {
       email: oncallUserEmail(uniqueName(workerPrefix(testInfo)), 'pl'),
     });
 
-    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)) });
+    const team = await createTeam(page, { name: uniqueName(workerPrefix(testInfo)), members: [memberEmail] });
 
     const rotationId = `${workerPrefix(testInfo)}_rot`;
-    await addTeamMembers(page, team.id, [memberEmail]);
     await setTeamSchedule(page, team.id, {
       rotations: [rotation({ id: rotationId, name: 'Primary', members: [memberEmail] })],
     });

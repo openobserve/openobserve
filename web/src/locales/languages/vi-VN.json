@@ -30208,7 +30208,6 @@
     "rotationPreviewEmpty": "Chọn người và thời điểm bàn giao đầu tiên để xem ai trực khi nào.",
     "rotationPreviewNow": "Hiện tại – {until}",
     "defaultRotationName": "Ca luân phiên",
-    "teamCreatedWithoutMembers": "Đã tạo nhóm, nhưng không thể thêm thành viên. Hãy thêm họ trong tab Thành viên.",
     "teamCreatedWithoutRotation": "Đã tạo nhóm và các thành viên, nhưng không thể lưu ca luân phiên. Hãy thiết lập trong tab Lịch trực.",
     "membersNextStep": "Tiếp theo: mở Lịch trực để chỉ định ai là người trực chính và tần suất bàn giao.",
     "scheduleNeedsMembers": "Trước tiên hãy thêm người trong tab Thành viên — ca luân phiên chỉ có thể chứa những người thuộc nhóm.",

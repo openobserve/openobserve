@@ -30203,7 +30203,6 @@
     "rotationPreviewEmpty": "選擇人員並指定首次交接，即可查看誰在何時值班。",
     "rotationPreviewNow": "現在 – {until}",
     "defaultRotationName": "輪值",
-    "teamCreatedWithoutMembers": "團隊已建立，但無法新增其成員。請在「成員」分頁中新增。",
     "teamCreatedWithoutRotation": "團隊及其成員已建立，但無法儲存輪值。請在「排班」分頁中設定。",
     "membersNextStep": "下一步：開啟「排班」，指定誰是主要值班者及交接頻率。",
     "scheduleNeedsMembers": "請先在「成員」分頁新增人員——輪值只能包含團隊中的人員。",

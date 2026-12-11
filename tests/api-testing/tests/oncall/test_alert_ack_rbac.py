@@ -106,8 +106,9 @@ def test_the_rule_refuses_a_viewer_with_names_and_lets_an_editor_and_a_responder
     assert _ack(oncall, alert_id, {}, client=as_editor).json()["changed"] is False, "an editor may ack too"
 
 
-def test_an_empty_team_admits_nobody(oncall: OnCallClient, viewer):
+def test_a_team_admits_nobody_off_its_roster(oncall: OnCallClient, viewer):
     _, as_outsider = viewer
+    # A team can no longer be empty, so it holds only the caller (root), never the viewer.
     team_id = oncall.team_id()
     alert_id, _ = _firing_alert(oncall, team_id)
     assert _ack(oncall, alert_id, {}, client=as_outsider).status_code == 403
