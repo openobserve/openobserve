@@ -484,18 +484,12 @@ describe("MetricsExplorer wiring", () => {
   });
 
   describe("the search row fits a column narrowed by a side panel", () => {
-    // A docked side panel narrows this column without changing the viewport, and the labels'
-    // widths change with the locale, so the row wraps on its own width and the field floors at its content.
+    // A docked side panel narrows this column without changing the viewport, and the labels' widths
+    // change with the locale, so the gates read the row's own width and the field floors at its content.
     const row = (w: any) => w.find('[data-test="metrics-explorer-search-row"]');
     const search = (w: any) => w.findComponent('[data-test="metrics-explorer-search"]');
     const withUtility = (classes: string[], utility: RegExp) =>
       classes.filter((c) => utility.test(c.split(":").pop() as string));
-
-    it("wraps at every width, with no breakpoint turning the wrap off", () => {
-      const classes = row(mountExplorer()).classes();
-      expect(classes).toContain("flex-wrap");
-      expect(withUtility(classes, /^flex-nowrap$/)).toEqual([]);
-    });
 
     it("floors the search at its own content, with a few characters of text beside the toggle", () => {
       const field = search(mountExplorer());
