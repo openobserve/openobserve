@@ -271,10 +271,18 @@ async fn apply_upsert_in<C: ConnectionTrait>(
     // one-way: keep the stored loser name against a stale message, and take the incoming loser
     // name when another region renamed this row and this region did not (the winner was deleted
     // here first). Both regions then end with the loser name, whichever way a resync runs.
-    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await?
-        && record.name != loser_name(&stored.name, &record.id)
-    {
-        record.name = stored.name;
+    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await? {
+        if record.name != loser_name(&stored.name, &record.id) {
+            record.name = stored.name;
+        } else {
+            // The rename is not an edit: apply it even when the stored copy is newer.
+            Entity::update_many()
+                .col_expr(Column::Name, Expr::value(&record.name))
+                .filter(Column::OrgId.eq(&record.org_id))
+                .filter(Column::Id.eq(&record.id))
+                .exec(conn)
+                .await?;
+        }
     }
     // Two regions can create one name at once, each with its own random id. Every region runs
     // the same rule: the winner keeps the name and the loser is renamed, never deleted, so its
@@ -557,6 +565,10 @@ mod tests {
         }
 
         let (a, b) = regions().await;
+        // B edited the description after A renamed: the rename still reaches B.
+        let mut edited = get_by_id(&b, "acme", "x").await.unwrap().unwrap();
+        edited.updated_at = 9;
+        apply_upsert(&b, &edited).await.unwrap();
         resync(&a, &b).await;
         assert_eq!(name_of(&b, "x").await, "staging.x");
         resync(&b, &a).await;

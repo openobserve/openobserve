@@ -53,11 +53,14 @@ pub async fn migrate_synthetic_environment_ids<C: ConnectionTrait>(
     Ok(())
 }
 
-/// The global environment keeps its object, and a row whose id is its name has nothing to move.
-/// A name that is also an id in the org (a user may name an environment like a KSUID) is skipped:
-/// `:<name>` then holds the other environment's id grants, which must stay where they are.
+/// Only an environment created before ids were random (`{org}/{name}`) had name grants. A newer
+/// environment is skipped: a stale `:<name>` grant of a deleted namesake must not reach it. A
+/// name that is also an id in the org (a user may name an environment like a KSUID) is skipped
+/// too: `:<name>` then holds the other environment's id grants, which must stay where they are.
 fn needs_move(env: &SyntheticsEnvironmentRecord, ids: &HashSet<(&str, &str)>) -> bool {
-    env.fga_key() != env.name && !ids.contains(&(env.org_id.as_str(), env.name.as_str()))
+    !env.is_global
+        && env.id == format!("{}/{}", env.org_id, env.name)
+        && !ids.contains(&(env.org_id.as_str(), env.name.as_str()))
 }
 
 #[cfg(test)]
@@ -78,19 +81,20 @@ mod tests {
     }
 
     #[test]
-    fn only_a_non_global_environment_moves_from_name_to_id() {
+    fn only_an_environment_with_a_legacy_id_moves_from_name_to_id() {
         let ids = HashSet::new();
-        assert!(needs_move(&env("2Zx9abc", "prod", false), &ids));
         assert!(needs_move(&env("acme/prod", "prod", false), &ids));
+        // Recreated after the upgrade: a stale `:prod` grant of the deleted one stays put.
+        assert!(!needs_move(&env("2Zx9abc", "prod", false), &ids));
         assert!(!needs_move(&env("global_acme", "global", true), &ids));
     }
 
     #[test]
     fn a_name_that_is_another_environments_id_keeps_that_environments_grants() {
         let ids = HashSet::from([("acme", "2Zx9KKKK")]);
-        assert!(!needs_move(&env("2Zx9LLLL", "2Zx9KKKK", false), &ids));
+        assert!(!needs_move(&env("acme/2Zx9KKKK", "2Zx9KKKK", false), &ids));
         assert!(needs_move(
-            &env("2Zx9LLLL", "2Zx9KKKK", false),
+            &env("acme/2Zx9KKKK", "2Zx9KKKK", false),
             &HashSet::from([("other", "2Zx9KKKK")])
         ));
     }
