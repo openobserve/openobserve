@@ -244,6 +244,13 @@ describe("useManagementRoutes", () => {
       expect(lockedRoute.component).toBeDefined();
     });
 
+    it("sends the locked page URL to not-found on an OSS build", () => {
+      const lockedRoute = routes.find((r: any) => r.name === "enterpriseFeatureLocked");
+      const mockNext = vi.fn();
+      lockedRoute.beforeEnter({ path: "/enterprise-locked", query: {}, hash: "" }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
+    });
+
     it("should have an enterpriseFeatures route registered", () => {
       const featuresRoute = routes.find((r: any) => r.name === "enterpriseFeatures");
       expect(featuresRoute).toBeDefined();
@@ -785,21 +792,22 @@ describe("useManagementRoutes", () => {
       expect(findRoute(useManagementRoutes())).toBeDefined();
     });
 
-    // Registered (redirects to the locked page) rather than absent now, so
-    // the route exists and shows why instead of 404ing — see
-    // utils/enterpriseFeatures.ts.
-    it("is registered, and redirects to the locked page, in an OSS build", () => {
+    // Registered so a typed URL goes through the guard to the not-found page.
+    it("is registered, and redirects to the not-found page, in an OSS build", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
 
       const route = findRoute(useManagementRoutes());
       expect(route).toBeDefined();
       const mockNext = vi.fn();
-      route.beforeEnter({ query: {} }, {}, mockNext);
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "passwordPolicy" },
-      });
+      route.beforeEnter({ path: "/settings/password_policy", query: {} }, {}, mockNext);
+      expect(mockNext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "notFound",
+          params: { catchAll: ["settings", "password_policy"] },
+          replace: true,
+        }),
+      );
     });
 
     // This whole batch is self-hosted-only — Cloud never gets it, not even
@@ -840,14 +848,16 @@ describe("useManagementRoutes", () => {
       expect(typeof findRoute().component).toBe("function");
     });
 
-    it("is registered in an OSS build but sends the reader to the locked-feature page", () => {
+    it("is registered in an OSS build but sends the reader to the not-found page", () => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const next = vi.fn();
-      findRoute().beforeEnter({ query: {}, fullPath: "/settings/telephony" }, {}, next);
-      expect(next).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "enterpriseFeatureLocked" }),
+      findRoute().beforeEnter(
+        { path: "/settings/telephony", query: {}, fullPath: "/settings/telephony" },
+        {},
+        next,
       );
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
       expect(vi.mocked(routeGuard)).not.toHaveBeenCalled();
     });
 
@@ -1029,17 +1039,17 @@ describe("useManagementRoutes for assistant settings, AI Toolsets, AI Memory and
     );
   });
 
-  it("sends an OSS build from AI Toolsets to the enterprise-locked page", () => {
+  it("sends an OSS build from AI Toolsets to the not-found page", () => {
     const next = vi.fn();
     child((r: any) => r.name === "aiToolsets").beforeEnter(
-      { fullPath: "/settings/ai_toolsets", query: {} },
+      { path: "/settings/ai_toolsets", fullPath: "/settings/ai_toolsets", query: {} },
       {},
       next,
     );
     expect(next).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "enterpriseFeatureLocked",
-        query: expect.objectContaining({ feature: "aiToolsets" }),
+        name: "notFound",
+        params: { catchAll: ["settings", "ai_toolsets"] },
       }),
     );
   });

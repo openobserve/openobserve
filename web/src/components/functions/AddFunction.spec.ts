@@ -166,14 +166,11 @@ describe("AddFunction.vue Branch Coverage", () => {
     });
   });
 
-  // JavaScript functions are an enterprise/cloud entitlement; OSS shows the
-  // option locked (not hidden) instead of omitting it, so the gate now drives
-  // a `disabled` flag on the option rather than the option's presence.
+  // JavaScript functions are an enterprise/cloud entitlement; OSS omits the
+  // option, except for the _meta org and when editing an existing JS function.
   describe("JS entitlement gate (enterprise/cloud only)", () => {
     const values = (wrapper: any) =>
       ((wrapper.vm as any).transformTypeOptions as any[]).map((o) => o.value);
-    const jsOption = (wrapper: any) =>
-      ((wrapper.vm as any).transformTypeOptions as any[]).find((o) => o.value === "1");
 
     beforeEach(() => {
       (config as any).isEnterprise = "false";
@@ -185,64 +182,59 @@ describe("AddFunction.vue Branch Coverage", () => {
       expect(page.find('[id="add-function-form"]').exists()).toBe(true);
     });
 
-    it("OSS: offers VRL + a locked JavaScript option", () => {
+    it("OSS: offers VRL only, with no JavaScript option", () => {
       const wrapper = mountAddFunction();
-      expect(values(wrapper)).toEqual(["0", "1"]);
-      expect(jsOption(wrapper).disabled).toBe(true);
+      expect(values(wrapper)).toEqual(["0"]);
     });
 
-    it("enterprise: offers VRL + an unlocked JavaScript option", () => {
+    it("enterprise: offers VRL + JavaScript", () => {
       (config as any).isEnterprise = "true";
       const wrapper = mountAddFunction();
       expect(values(wrapper)).toEqual(["0", "1"]);
-      expect(jsOption(wrapper).disabled).toBe(false);
     });
 
-    it("cloud: offers VRL + an unlocked JavaScript option", () => {
+    it("cloud: offers VRL + JavaScript", () => {
       (config as any).isCloud = "true";
       const wrapper = mountAddFunction();
       expect(values(wrapper)).toEqual(["0", "1"]);
-      expect(jsOption(wrapper).disabled).toBe(false);
     });
 
     it("is no longer tied to the _meta org (any enterprise org unlocks JS)", () => {
       // the old rule keyed ONLY off selectedOrganization === "_meta"; the store
       // here is "test-org", so JS must unlock purely from the entitlement.
       (config as any).isEnterprise = "true";
-      expect(jsOption(mountAddFunction()).disabled).toBe(false);
+      expect(values(mountAddFunction())).toContain("1");
     });
 
-    it("OSS _meta org still gets an unlocked JS option (pre-existing SSO claim-parsing behavior)", () => {
-      // _meta predates the enterprise entitlement — it must keep JS unlocked on OSS.
+    it("OSS _meta org still gets the JS option (pre-existing SSO claim-parsing behavior)", () => {
+      // _meta predates the enterprise entitlement — it must keep JS on OSS.
       const wrapper = mountAddFunction(defaultProps, "_meta");
-      expect(jsOption(wrapper).disabled).toBe(false);
-    });
-
-    it("OSS non-_meta org gets a locked JS option", () => {
-      const wrapper = mountAddFunction(defaultProps, "some-org");
       expect(values(wrapper)).toEqual(["0", "1"]);
-      expect(jsOption(wrapper).disabled).toBe(true);
     });
 
-    it("OSS but EDITING an existing JS function: keeps the JS option unlocked", () => {
-      // otherwise the radio renders with nothing selected and the editor would
+    it("OSS non-_meta org gets no JS option", () => {
+      const wrapper = mountAddFunction(defaultProps, "some-org");
+      expect(values(wrapper)).toEqual(["0"]);
+    });
+
+    it("OSS but EDITING an existing JS function: keeps the JS option", () => {
+      // otherwise the toggle renders with nothing selected and the editor would
       // silently fall back to VRL for a JS function.
       const wrapper = mountAddFunction({
         ...defaultProps,
         isUpdated: true,
         modelValue: { ...defaultProps.modelValue, transType: "1" },
       });
-      expect(jsOption(wrapper).disabled).toBe(false);
+      expect(values(wrapper)).toEqual(["0", "1"]);
     });
 
-    it("OSS editing a VRL function: JS option stays locked", () => {
+    it("OSS editing a VRL function: no JS option", () => {
       const wrapper = mountAddFunction({
         ...defaultProps,
         isUpdated: true,
         modelValue: { ...defaultProps.modelValue, transType: "0" },
       });
-      expect(values(wrapper)).toEqual(["0", "1"]);
-      expect(jsOption(wrapper).disabled).toBe(true);
+      expect(values(wrapper)).toEqual(["0"]);
     });
   });
 

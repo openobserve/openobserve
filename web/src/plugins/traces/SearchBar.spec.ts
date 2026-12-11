@@ -629,6 +629,22 @@ describe("SearchBar", () => {
   });
 
   // -------------------------------------------------------------------------
+  describe("Service Graph toggle on an OSS build", () => {
+    afterEach(() => {
+      config.isEnterprise = "true";
+    });
+
+    it("omits the toggle when the build is not enterprise and not cloud", async () => {
+      config.isEnterprise = "false";
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="traces-service-graph-toggle"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="traces-search-mode-traces-btn"]').exists()).toBe(true);
+    });
+  });
+
+  // -------------------------------------------------------------------------
   describe("search mode toggle emits (update:searchMode)", () => {
     it("should emit update:searchMode with 'service-graph' when the service-graph button is clicked", async () => {
       wrapper = mountSearchBar();
@@ -1684,26 +1700,19 @@ describe("SearchBar", () => {
       expect(resetBtn().exists()).toBe(true);
     });
 
-    it("names every icon-only tab for screen readers and on hover, a locked Service Graph included", async () => {
-      config.isEnterprise = "false";
-      try {
-        await mountAt(500);
-        const graph = wrapper.find('[data-test="traces-service-graph-toggle"]');
-        expect(graph.attributes("icon-right")).toBe("lock");
-        for (const [id, name] of [
-          ["traces-search-mode-spans-btn", "traces.spansTab"],
-          ["traces-search-mode-traces-btn", "traces.tracesTab"],
-          ["traces-service-graph-toggle", "traces.serviceGraphTab"],
-          ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
-          ["traces-search-mode-drilldown-btn", "search.drillDown"],
-        ]) {
-          const tab = wrapper.find(`[data-test="${id}"]`);
-          expect(tab.text()).not.toContain(name);
-          expect(tab.attributes("aria-label")).toBe(name);
-          expect(tab.attributes("tooltip")).toBe(name);
-        }
-      } finally {
-        config.isEnterprise = "true";
+    it("names every icon-only tab for screen readers and on hover", async () => {
+      await mountAt(500);
+      for (const [id, name] of [
+        ["traces-search-mode-spans-btn", "traces.spansTab"],
+        ["traces-search-mode-traces-btn", "traces.tracesTab"],
+        ["traces-service-graph-toggle", "traces.serviceGraphTab"],
+        ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
+        ["traces-search-mode-drilldown-btn", "search.drillDown"],
+      ]) {
+        const tab = wrapper.find(`[data-test="${id}"]`);
+        expect(tab.text()).not.toContain(name);
+        expect(tab.attributes("aria-label")).toBe(name);
+        expect(tab.attributes("tooltip")).toBe(name);
       }
     });
 

@@ -561,15 +561,17 @@ describe("Header Component", () => {
       aiWrapper.unmount();
     });
 
-    it("leaves the edition lock on OSS to the assistant's own button", async () => {
-      const aiWrapper = aiWrapperFor(
+    it("renders no AI button on OSS, locked or not", async () => {
+      for (const zoConfig of [
         { ai_enabled: false, features: { ai_assistant: "locked" } },
-        "false",
-      );
-      await aiWrapper.vm.$nextTick();
-      expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(true);
-      expect(aiWrapper.find('[data-test="menu-link-ai-locked"]').exists()).toBe(false);
-      aiWrapper.unmount();
+        { ai_enabled: true },
+      ]) {
+        const aiWrapper = aiWrapperFor(zoConfig, "false");
+        await aiWrapper.vm.$nextTick();
+        expect(aiWrapper.find(ASSISTANT_BUTTON).exists()).toBe(false);
+        expect(aiWrapper.find('[data-test="menu-link-ai-locked"]').exists()).toBe(false);
+        aiWrapper.unmount();
+      }
     });
 
     it("keeps the assistant spark with a lock badge under a locked license", async () => {

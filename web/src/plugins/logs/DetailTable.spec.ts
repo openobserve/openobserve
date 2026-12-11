@@ -1388,5 +1388,18 @@ describe("DetailTable Component", () => {
       expect(wrapper.vm.tab).toBe("json");
       expect(wrapper.emitted("update:tab")?.flat()).not.toContain("correlated-logs");
     });
+
+    it("adds no correlated tabs on OSS", async () => {
+      const originalIsEnterprise = config.isEnterprise;
+      (config as any).isEnterprise = "false";
+      onTestFinished(() => {
+        (config as any).isEnterprise = originalIsEnterprise;
+      });
+      await mountFooter({ initialTab: "json" });
+      const names = wrapper.vm.tabOrder.map((t: any) => t.name);
+      expect(names).toEqual(expect.arrayContaining(["json", "table"]));
+      expect(names.some((n: string) => n.startsWith("correlated-"))).toBe(false);
+      expect(wrapper.find('[data-test="correlated-logs-tab"]').exists()).toBe(false);
+    });
   });
 });
