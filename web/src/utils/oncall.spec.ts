@@ -33,6 +33,7 @@ import {
   pushedDeviceLine,
   ringThroughLine,
   signOutLine,
+  staleLine,
   DEFAULT_ACTIVITY_KINDS,
   addPhoneStep,
   matchNumberOf,
@@ -2901,10 +2902,21 @@ describe("mobile app lines (A6)", () => {
     expect(signOutLine(at, NOW, t)).toBe(line);
   });
 
-  /// A6-R9: one flag per member, not loud first, then signed out, then a near sign-out.
+  /// A8-R1: a stale phone says how many whole days since it was last seen.
+  it.each([
+    [{ stale: true, last_seen_at: NOW - 34 * MICROS_PER_DAY - 1 }, "Not seen for 34 days"],
+    [{ stale: true, last_seen_at: NOW - 31 * MICROS_PER_DAY + 1 }, "Not seen for 30 days"],
+    [{ stale: false, last_seen_at: NOW - 40 * MICROS_PER_DAY }, null],
+    [{ stale: true, last_seen_at: null }, null],
+  ])("stale line %o", (device, line) => {
+    expect(staleLine(device, NOW, t)).toBe(line);
+  });
+
+  /// A6-R9, A8-R3: one flag per member: not loud, signed out, stale, then a near sign-out.
   it.each([
     [{ not_loud: 1, signed_out: 1 }, "Reachable, not loud"],
-    [{ signed_out: 1 }, "Signed out of the app"],
+    [{ signed_out: 1, stale: 1 }, "Signed out of the app"],
+    [{ stale: 1, signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Not seen for 30+ days"],
     [{ signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Signs out in 2 days"],
     [{ signs_out_at: NOW + 30 * MICROS_PER_DAY }, null],
     [{}, null],
@@ -2914,6 +2926,7 @@ describe("mobile app lines (A6)", () => {
       verified: 1,
       not_loud: 0,
       signed_out: 0,
+      stale: 0,
       signs_out_at: null,
       ...over,
     };

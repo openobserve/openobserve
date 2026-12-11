@@ -15,13 +15,17 @@
 
 //! Mobile-app sessions, one per (person, install), found only by a token's hash; region-local.
 
-use config::meta::oncall::pairing::{ENDED_SESSION_KEPT_MICROS, MobileSession};
+use config::meta::oncall::pairing::{ENDED_SESSION_KEPT_MICROS, MobileSession, reminder_due};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, QueryFilter, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, Iterable, QueryFilter, QueryOrder,
+    TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 
-use super::entity::mobile_sessions::{self, Column, Entity};
+use super::entity::{
+    mobile_sessions::{self, Column, Entity},
+    oncall_push_devices,
+};
 use crate::{db::get_orm_client_rw, errors};
 
 /// The session whose access token hashes to `access_hash`, revoked or not.
@@ -80,6 +84,23 @@ pub async fn revoke_install(
     now: i64,
 ) -> Result<bool, errors::Error> {
     revoke_install_in(get_orm_client_rw().await, user_email, install_id, now).await
+}
+
+/// Live sessions expiring in `(after, by]`, each with its expiry already reminded. [strong: reads]
+pub async fn list_ending(
+    after: i64,
+    by: i64,
+) -> Result<Vec<(MobileSession, Option<i64>)>, errors::Error> {
+    list_ending_in(get_orm_client_rw().await, after, by).await
+}
+
+/// Claims a due reminder: the org of the install's oldest live registration, else `None`. [strong]
+pub async fn claim_reminder(
+    session: &MobileSession,
+    reminded_for: Option<i64>,
+    now: i64,
+) -> Result<Option<String>, errors::Error> {
+    claim_reminder_in(get_orm_client_rw().await, session, reminded_for, now).await
 }
 
 /// Inserts the session, or replaces the (person, install) one under its old id; returns the id.
@@ -257,6 +278,78 @@ async fn revoke_in<C: ConnectionTrait>(
     Ok(revoked > 0)
 }
 
+async fn list_ending_in<C: ConnectionTrait>(
+    conn: &C,
+    after: i64,
+    by: i64,
+) -> Result<Vec<(MobileSession, Option<i64>)>, errors::Error> {
+    Ok(Entity::find()
+        .filter(Column::RevokedAt.is_null())
+        .filter(Column::RefreshExpiresAt.gt(after))
+        .filter(Column::RefreshExpiresAt.lte(by))
+        .order_by_asc(Column::RefreshExpiresAt)
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(|m| {
+            let reminded_for = m.expiry_reminded_for;
+            (to_session(m), reminded_for)
+        })
+        .collect())
+}
+
+async fn claim_reminder_in<C: ConnectionTrait>(
+    conn: &C,
+    session: &MobileSession,
+    reminded_for: Option<i64>,
+    now: i64,
+) -> Result<Option<String>, errors::Error> {
+    use oncall_push_devices::Column as Device;
+
+    if !reminder_due(session, reminded_for, now) {
+        return Ok(None);
+    }
+    // Enabled and not disabled, verified or not: such a phone still takes pages for its person.
+    let Some(org_id) = oncall_push_devices::Entity::find()
+        .filter(Device::UserEmail.eq(session.user_email.to_lowercase()))
+        .filter(Device::InstallId.eq(&session.install_id))
+        .filter(Device::Enabled.eq(true))
+        .filter(Device::DisabledReason.is_null())
+        .order_by_asc(Device::CreatedAt)
+        .order_by_asc(Device::Id)
+        .one(conn)
+        .await?
+        .map(|d| d.org_id)
+    else {
+        return Ok(None);
+    };
+    let claimed = mark_reminded_in(conn, &session.id, session.refresh_expires_at).await?;
+    Ok(claimed.then_some(org_id))
+}
+
+/// Sets `expiry_reminded_for` while `expiry` is the live session's and not yet reminded.
+async fn mark_reminded_in<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    expiry: i64,
+) -> Result<bool, errors::Error> {
+    // SQL `<>` is never true against NULL, so a never-reminded row needs its own case.
+    let not_reminded = Condition::any()
+        .add(Column::ExpiryRemindedFor.is_null())
+        .add(Column::ExpiryRemindedFor.ne(expiry));
+    let marked = Entity::update_many()
+        .col_expr(Column::ExpiryRemindedFor, Expr::value(Some(expiry)))
+        .filter(Column::Id.eq(id))
+        .filter(Column::RefreshExpiresAt.eq(expiry))
+        .filter(Column::RevokedAt.is_null())
+        .filter(not_reminded)
+        .exec(conn)
+        .await?
+        .rows_affected;
+    Ok(marked == 1)
+}
+
 fn to_session(m: mobile_sessions::Model) -> MobileSession {
     MobileSession {
         id: m.id,
@@ -293,13 +386,19 @@ fn to_model(s: &MobileSession) -> mobile_sessions::Model {
         created_at: s.created_at,
         last_used_at: s.last_used_at,
         revoked_at: s.revoked_at,
+        // A new or re-paired session has a new expiry, so nothing is reminded yet.
+        expiry_reminded_for: None,
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use config::meta::oncall::pairing::{
-        Claim, ENDED_SESSION_KEPT_MICROS, RefreshDecision, SessionDevice, hash_secret,
+    use config::meta::oncall::{
+        PushDevice,
+        pairing::{
+            Claim, ENDED_SESSION_KEPT_MICROS, REFRESH_TTL_MICROS, RefreshDecision, SessionDevice,
+            hash_secret,
+        },
     };
     use sea_orm::{ConnectOptions, Database, DatabaseConnection, Schema};
 
@@ -337,6 +436,11 @@ pub(crate) mod tests {
         db.execute(backend.build(&user_install)).await.unwrap();
         db.execute(backend.build(
             &schema.create_table_from_entity(super::super::entity::mobile_pairing_codes::Entity),
+        ))
+        .await
+        .unwrap();
+        db.execute(backend.build(
+            &schema.create_table_from_entity(super::super::entity::oncall_push_devices::Entity),
         ))
         .await
         .unwrap();
@@ -745,5 +849,167 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(one.revoked_at, Some(20));
         assert_eq!(two.revoked_at, None);
+    }
+
+    async fn reminded_for(db: &DatabaseConnection, id: &str) -> Option<i64> {
+        Entity::find_by_id(id.to_string())
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap()
+            .expiry_reminded_for
+    }
+
+    /// A8-R5: one expiry's reminder is claimed once, only while it is the live session's expiry.
+    #[tokio::test]
+    async fn test_mark_reminded_claims_one_expiry_once() {
+        let db = db().await;
+        let s = session("s_1", "i_1", "o2m.a1", "o2mr.r1");
+        upsert_in(&db, &s).await.unwrap();
+        let expiry = s.refresh_expires_at;
+
+        assert!(
+            !mark_reminded_in(&db, "s_1", expiry + 1).await.unwrap(),
+            "another expiry"
+        );
+        assert!(mark_reminded_in(&db, "s_1", expiry).await.unwrap());
+        assert!(
+            !mark_reminded_in(&db, "s_1", expiry).await.unwrap(),
+            "claimed"
+        );
+        assert_eq!(reminded_for(&db, "s_1").await, Some(expiry));
+        let listed = list_ending_in(&db, 0, expiry).await.unwrap();
+        assert_eq!(listed, vec![(s.clone(), Some(expiry))]);
+        assert!(list_ending_in(&db, 0, expiry - 1).await.unwrap().is_empty());
+
+        upsert_in(&db, &session("s_2", "i_2", "o2m.a2", "o2mr.r2"))
+            .await
+            .unwrap();
+        revoke_in(&db, Column::Id.eq("s_2"), 20).await.unwrap();
+        assert!(
+            !mark_reminded_in(&db, "s_2", expiry).await.unwrap(),
+            "revoked"
+        );
+        assert_eq!(list_ending_in(&db, 0, expiry).await.unwrap().len(), 1);
+    }
+
+    /// [strong] tag of `mark_reminded`: a failed mark leaves the expiry unclaimed.
+    #[tokio::test]
+    async fn test_a_failed_mark_changes_nothing() {
+        let db = db().await;
+        let s = session("s_1", "i_1", "o2m.a1", "o2mr.r1");
+        upsert_in(&db, &s).await.unwrap();
+        fail_writes(&db, "UPDATE").await;
+        assert!(
+            mark_reminded_in(&db, "s_1", s.refresh_expires_at)
+                .await
+                .is_err()
+        );
+        assert_eq!(reminded_for(&db, "s_1").await, None);
+    }
+
+    /// [strong] tag of `claim_reminder`: a failed registration read claims nothing.
+    #[tokio::test]
+    async fn test_a_failed_claim_changes_nothing() {
+        let db = db().await;
+        let s = session("s_1", "i_1", "o2m.a1", "o2mr.r1");
+        upsert_in(&db, &s).await.unwrap();
+        db.execute(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "DROP TABLE oncall_push_devices".to_string(),
+        ))
+        .await
+        .unwrap();
+        let now = s.refresh_expires_at - 3 * DAY;
+        assert!(claim_reminder_in(&db, &s, None, now).await.is_err());
+        assert_eq!(reminded_for(&db, "s_1").await, None);
+    }
+
+    /// A8-R6, Q2, Q3: only a due session with a live registration is claimed, for its oldest org.
+    #[tokio::test]
+    async fn test_claim_reminder_needs_a_live_registration() {
+        use super::super::oncall_push_devices::put_replica_in;
+
+        let db = db().await;
+        let row = |id: &str, org: &str, email: &str, install: &str, at: i64| PushDevice {
+            id: id.into(),
+            org_id: org.into(),
+            user_email: email.into(),
+            install_id: install.into(),
+            session_id: None,
+            platform: 2,
+            device_type: "phone".into(),
+            push_token: format!("tok_{id}"),
+            payload_key: "plain:k".into(),
+            device_public_key: "pk".into(),
+            device_name: "Pixel 8".into(),
+            os_version: None,
+            app_version: None,
+            sound: "default".into(),
+            ring_through: 1,
+            critical_alerts: true,
+            health: None,
+            enabled: true,
+            verified_at: None,
+            disabled_reason: None,
+            last_seen_at: None,
+            created_at: at,
+            updated_at: at,
+        };
+        for d in [
+            PushDevice {
+                disabled_reason: Some("replaced".into()),
+                ..row("d_1", "acme", "ana@o2.ai", "i_1", 1)
+            },
+            row("d_2", "beta", "ana@o2.ai", "i_1", 2),
+            row("d_3", "gamma", "ana@o2.ai", "i_1", 3),
+            PushDevice {
+                enabled: false,
+                ..row("d_4", "acme", "ana@o2.ai", "i_2", 1)
+            },
+            row("d_5", "acme", "bo@o2.ai", "i_3", 1),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+        let live = session("s_1", "i_1", "o2m.a1", "o2mr.r1");
+        let disabled_only = session("s_2", "i_2", "o2m.a2", "o2mr.r2");
+        let other_persons = session("s_3", "i_3", "o2m.a3", "o2mr.r3");
+        for s in [&live, &disabled_only, &other_persons] {
+            upsert_in(&db, s).await.unwrap();
+        }
+        let now = 10 + REFRESH_TTL_MICROS - 3 * DAY;
+
+        let early = now - 30 * DAY;
+        assert_eq!(
+            claim_reminder_in(&db, &live, None, early).await.unwrap(),
+            None
+        );
+        assert_eq!(reminded_for(&db, "s_1").await, None, "not due");
+        assert_eq!(
+            claim_reminder_in(&db, &live, None, now)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("beta")
+        );
+        let expiry = Some(live.refresh_expires_at);
+        assert_eq!(
+            claim_reminder_in(&db, &live, None, now).await.unwrap(),
+            None,
+            "once"
+        );
+        assert_eq!(
+            claim_reminder_in(&db, &live, expiry, now).await.unwrap(),
+            None
+        );
+        for s in [&disabled_only, &other_persons] {
+            assert_eq!(
+                claim_reminder_in(&db, s, None, now).await.unwrap(),
+                None,
+                "{}",
+                s.id
+            );
+            assert_eq!(reminded_for(&db, &s.id).await, None, "{}", s.id);
+        }
     }
 }

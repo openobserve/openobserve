@@ -22,6 +22,8 @@ pub struct Model {
     pub created_at: i64,
     pub last_used_at: Option<i64>,
     pub revoked_at: Option<i64>,
+    /// The `refresh_expires_at` already emailed a sign-out reminder (MD-12).
+    pub expiry_reminded_for: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

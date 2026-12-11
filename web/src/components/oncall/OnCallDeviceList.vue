@@ -67,6 +67,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText v-if="signOutLine(device.signs_out_at, nowMicros, t)" variant="meta">
         {{ signOutLine(device.signs_out_at, nowMicros, t) }}
       </OText>
+      <OText v-if="staleLine(device, nowMicros, t)" variant="meta">
+        {{ staleLine(device, nowMicros, t) }}
+      </OText>
       <div
         v-if="confirming === device.install_id"
         class="flex flex-wrap items-center gap-2"
@@ -105,7 +108,7 @@ import OText from "@/lib/core/Typography/OText.vue";
 import { useOnCallClock } from "@/composables/useOnCallClock";
 import type { DeviceView } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { deviceStatus, ringThroughLine, signOutLine } from "@/utils/oncall";
+import { deviceStatus, ringThroughLine, signOutLine, staleLine } from "@/utils/oncall";
 
 defineProps<{
   devices: DeviceView[];

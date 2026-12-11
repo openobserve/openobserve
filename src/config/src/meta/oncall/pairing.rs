@@ -48,6 +48,8 @@ pub const TOKEN_CALLS_PER_IP_PER_MINUTE: u32 = 30;
 pub const MAX_MOBILE_CALL_BODY_BYTES: usize = 64 * 1024;
 /// An ended session is kept this long, then purged by the person's next issue or refresh.
 pub const ENDED_SESSION_KEPT_MICROS: i64 = 30 * 24 * 60 * 60 * 1_000_000;
+/// A session ending within this is due its sign-out reminder email (MD-12).
+pub const REMINDER_BEFORE_MICROS: i64 = 14 * 24 * 60 * 60 * 1_000_000;
 pub const MAX_EMAIL_CHARS: usize = 254;
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 pub(crate) const MAX_DEVICE_NAME_CHARS: usize = 64;
@@ -387,6 +389,14 @@ pub fn refresh_decision(
     } else {
         RefreshDecision::Refused
     }
+}
+
+/// Live, ending within 14 days, and this expiry not yet reminded (MD-12). [pure][no-fail]
+pub fn reminder_due(session: &MobileSession, reminded_for: Option<i64>, now: i64) -> bool {
+    session.revoked_at.is_none()
+        && session.refresh_expires_at > now
+        && session.refresh_expires_at - now <= REMINDER_BEFORE_MICROS
+        && reminded_for != Some(session.refresh_expires_at)
 }
 
 /// The code's state at `now` (micros); a burn outranks everything, then a live spend. [pure]
@@ -1061,6 +1071,41 @@ mod tests {
         )
         .unwrap();
         assert_eq!(SessionDevice::from(&login), from_claim);
+    }
+
+    /// A8-R4: a live session ending within 14 days is reminded once per expiry.
+    #[test]
+    fn test_reminder_due_table() {
+        let day = 24 * 60 * 60 * 1_000_000;
+        let ends = |in_days: i64| MobileSession {
+            refresh_expires_at: NOW + in_days * day,
+            ..live_session()
+        };
+        let revoked = MobileSession {
+            revoked_at: Some(NOW - 1),
+            ..ends(3)
+        };
+        let expired = MobileSession {
+            refresh_expires_at: NOW,
+            ..live_session()
+        };
+        let in_3 = ends(3).refresh_expires_at;
+        for (session, reminded_for, want, why) in [
+            (ends(3), None, true, "ends in 3 days, never reminded"),
+            (ends(14), None, true, "ends in exactly 14 days"),
+            (ends(15), None, false, "ends in 15 days"),
+            (ends(3), Some(in_3), false, "this expiry already reminded"),
+            (
+                ends(3),
+                Some(in_3 - day),
+                true,
+                "an earlier expiry reminded",
+            ),
+            (revoked, None, false, "revoked"),
+            (expired, None, false, "expired at now"),
+        ] {
+            assert_eq!(reminder_due(&session, reminded_for, NOW), want, "{why}");
+        }
     }
 
     #[test]

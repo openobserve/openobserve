@@ -280,7 +280,7 @@ async fn delete_for_user_in_org_in<C: TransactionTrait>(
     Ok(installs)
 }
 
-async fn put_replica_in<C: TransactionTrait>(
+pub(crate) async fn put_replica_in<C: TransactionTrait>(
     db: &C,
     device: &PushDevice,
 ) -> Result<(), errors::Error> {

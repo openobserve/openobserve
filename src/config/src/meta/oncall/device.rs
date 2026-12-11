@@ -45,6 +45,12 @@ const PAYLOAD_KEY_BYTES: usize = 32;
 /// Fits the `sound` column, a `varchar(255)` on MySQL.
 const MAX_SOUND_CHARS: usize = 64;
 
+/// The only `health` schema this server reads (the app's `Health`, `v: 1`).
+const HEALTH_VERSION: u32 = 1;
+
+/// The app's check id for notifications being allowed.
+const NOTIFICATIONS: &str = "notifications";
+
 /// `ring_through` for a device that never rings out loud.
 const RING_NEVER: i16 = 3;
 
@@ -150,13 +156,18 @@ impl DeviceView {
             disabled_reason: device.disabled_reason.clone(),
             last_seen_at: device.last_seen_at,
             created_at: device.created_at,
-            stale: device
-                .last_seen_at
-                .is_some_and(|seen| now.saturating_sub(seen) > STALE_AFTER_MICROS),
+            stale: device_stale(device, now),
             not_loud: device_not_loud(device),
             signs_out_at,
         }
     }
+}
+
+/// The app's health text (its `health.ts`): the failing check ids; other versions are unread.
+#[derive(Deserialize)]
+struct AppHealth {
+    v: u32,
+    failing: Vec<String>,
 }
 
 /// Endpoint 8's body; the device key is never in it, so it can only come from the session (MD-8).
@@ -202,6 +213,7 @@ pub enum RegisterNotice {
     Added,
     RingThroughNever,
     CriticalAlertsOff,
+    NotificationsOff,
 }
 
 /// Why endpoint 8 refuses a well-formed body.
@@ -228,6 +240,13 @@ pub fn device_reachable(device: &PushDevice) -> bool {
     device.enabled && device.verified_at.is_some() && device.disabled_reason.is_none()
 }
 
+/// Not seen for more than 30 days at `now`; a device never seen is not stale. [pure][no-fail]
+pub fn device_stale(device: &PushDevice, now: i64) -> bool {
+    device
+        .last_seen_at
+        .is_some_and(|seen| now.saturating_sub(seen) > STALE_AFTER_MICROS)
+}
+
 /// The live rows `verified` takes over: same org, person and type, another id (MD-10). [pure]
 pub fn replacement_targets<'a>(
     verified: &PushDevice,
@@ -244,12 +263,19 @@ pub fn replacement_targets<'a>(
         .collect()
 }
 
-/// Reachable, yet silent at a page: ring-through never, or iOS without Critical Alerts.
-/// [pure][no-fail]
+/// Reachable, yet silent: ring-through never, iOS without CA, or notifications off. [pure][no-fail]
 pub fn device_not_loud(device: &PushDevice) -> bool {
     device_reachable(device)
         && (device.ring_through == RING_NEVER
-            || (device.platform == IOS && !device.critical_alerts))
+            || (device.platform == IOS && !device.critical_alerts)
+            || health_notifications_off(device.health.as_deref()))
+}
+
+/// True iff the stored health is the app's v1 and names `notifications` as failing. [pure][no-fail]
+pub fn health_notifications_off(health: Option<&str>) -> bool {
+    health
+        .and_then(|text| serde_json::from_str::<AppHealth>(text).ok())
+        .is_some_and(|h| h.v == HEALTH_VERSION && h.failing.iter().any(|c| c == NOTIFICATIONS))
 }
 
 /// The live session's refresh expiry; `None` once it is gone, revoked or expired. [pure][no-fail]
@@ -361,7 +387,7 @@ fn new_row(id: &str, org_id: &str, session: &MobileSession, now: i64) -> PushDev
     }
 }
 
-/// The emails an update owes: ring-through newly never, Critical Alerts newly off. [pure] [no-fail]
+/// Emails an update owes: ring never, Critical Alerts or notifications newly off. [pure][no-fail]
 fn update_notices(stored: &PushDevice, req: &RegisterRequest) -> Vec<RegisterNotice> {
     let mut notices = Vec::new();
     if req.ring_through == 3 && stored.ring_through != 3 {
@@ -369,6 +395,12 @@ fn update_notices(stored: &PushDevice, req: &RegisterRequest) -> Vec<RegisterNot
     }
     if stored.critical_alerts && !req.critical_alerts {
         notices.push(RegisterNotice::CriticalAlertsOff);
+    }
+    let health = req.health.as_ref().map(serde_json::Value::to_string);
+    if !health_notifications_off(stored.health.as_deref())
+        && health_notifications_off(health.as_deref())
+    {
+        notices.push(RegisterNotice::NotificationsOff);
     }
     notices
 }
@@ -540,10 +572,40 @@ mod tests {
                 }
             }
         }
+        let off = Some(r#"{"v":1,"failing":["notifications"]}"#.to_string());
+        let quiet = PushDevice {
+            health: off.clone(),
+            ..device()
+        };
+        cases.push((quiet.clone(), true));
+        cases.push((unverified(quiet.clone()), false));
+        cases.push((disabled(quiet), false));
         for (d, want) in cases {
             let why = (d.ring_through, d.platform, d.critical_alerts, d.verified_at);
-            assert_eq!(device_not_loud(&d), want, "{why:?} {:?}", d.disabled_reason);
+            let why = (why, d.disabled_reason.clone(), d.health.clone());
+            assert_eq!(device_not_loud(&d), want, "{why:?}");
             assert_eq!(DeviceView::from(&d, None, 0).not_loud, want);
+        }
+    }
+
+    /// A8-R7: only a v1 health naming `notifications` as failing says notifications are off.
+    #[test]
+    fn test_health_notifications_off_table() {
+        for (health, want) in [
+            (None, false),
+            (Some(r#"{"v":1,"failing":["notifications"]}"#), true),
+            (
+                Some(r#"{"v":1,"failing":["criticalAlerts","notifications"]}"#),
+                true,
+            ),
+            (Some(r#"{"v":1,"failing":[]}"#), false),
+            (Some(r#"{"v":1,"failing":["criticalAlerts","dnd"]}"#), false),
+            (Some(r#"{"v":2,"failing":["notifications"]}"#), false),
+            (Some(r#"{"failing":["notifications"]}"#), false),
+            (Some(r#"{"notifications":"off"}"#), false),
+            (Some("not json"), false),
+        ] {
+            assert_eq!(health_notifications_off(health), want, "{health:?}");
         }
     }
 
@@ -786,7 +848,7 @@ mod tests {
         );
     }
 
-    /// A2b-R9: emails on create, on ring-through set to never, on Critical Alerts turned off.
+    /// A2b-R9, A8-R9: emails on create, ring-through never, Critical Alerts or notifications off.
     #[test]
     fn test_register_notices_table() {
         let stored = device();
@@ -806,6 +868,11 @@ mod tests {
         let already_never = PushDevice {
             ring_through: 3,
             critical_alerts: false,
+            ..device()
+        };
+        let health_off = r#","health":{"v":1,"failing":["notifications"]}"#;
+        let already_off = PushDevice {
+            health: Some(r#"{"v":1,"failing":["notifications"]}"#.into()),
             ..device()
         };
         for (existing, req, want, why) in [
@@ -836,6 +903,24 @@ mod tests {
                 both,
                 vec![],
                 "already never and off",
+            ),
+            (
+                existing,
+                request(health_off),
+                vec![RegisterNotice::NotificationsOff],
+                "notifications newly off",
+            ),
+            (
+                Some((&already_off, "k")),
+                request(health_off),
+                vec![],
+                "notifications already off",
+            ),
+            (
+                Some((&already_off, "k")),
+                request(""),
+                vec![],
+                "notifications back on",
             ),
         ] {
             let plan = register_plan(existing, &req, &session("k1"), "acme", "d_new", 50).unwrap();
