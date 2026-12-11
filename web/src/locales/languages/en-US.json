@@ -32522,6 +32522,7 @@
     "policyEmailLockedBySlack": "Email stays on with Slack: people without a linked Slack account still get the email.",
     "policyEmailLockedByPush": "Email stays on with the mobile app: people without the app on a phone still get the email.",
     "policyPushOff": "Mobile app paging is turned off for this deployment",
+    "policyPushNeedsLicence": "Mobile app needs an OpenObserve Enterprise licence",
     "policyPushHint": "{n} of {m} members have the OpenObserve app set up",
     "policyNoProvider": "No phone provider is connected, so SMS and Voice are skipped and these pages go by email.",
     "policyNoProviderLink": "Connect one in Settings → Telephony",

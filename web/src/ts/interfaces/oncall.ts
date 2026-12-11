@@ -756,6 +756,8 @@ export interface TeamReachability {
   smtp_configured: boolean;
   /** The deployment can page by the mobile app at all. */
   push_on: boolean;
+  /** Why push is off; null exactly when `push_on` is true. */
+  push_off: "not_set_up" | "needs_licence" | null;
   members: MemberReachability[];
   reachable: number;
   total: number;
