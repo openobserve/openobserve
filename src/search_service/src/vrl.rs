@@ -22,6 +22,7 @@ use config::{
     },
     utils::{base64, json},
 };
+use infra::errors::Error;
 use vector_enrichment::TableRegistry;
 
 /// A request's VRL, which the engine runs on each chunk after the sort and before the page cut.
@@ -44,7 +45,12 @@ impl SearchVrl {
             return None;
         }
 
-        let vrl = terminate_vrl(vrl);
+        // A SkipVRL script returns its last expression, so a trailing `.` would replace its result.
+        let vrl = if RESULT_ARRAY_SKIP_VRL.is_match(&vrl) {
+            vrl
+        } else {
+            terminate_vrl(vrl)
+        };
         Some(Self {
             result_array: RESULT_ARRAY.is_match(vrl.trim()),
             vrl,
@@ -53,17 +59,21 @@ impl SearchVrl {
         })
     }
 
-    pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) {
+    /// Fails when an array VRL returns no array, so no caller takes the rows it left as its output.
+    pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) -> Result<(), Error> {
         if !self.result_array {
             self.apply_rows(res, trace_id);
-            return;
+            return Ok(());
         }
 
         // A chunk the search cut short holds only some of the rows the VRL reads as a whole.
-        if !res.is_partial {
-            let streams = self.stream_names.join(",");
-            apply_result_array_vrl(res, &self.vrl, &self.org_id, &streams, trace_id);
+        if res.is_partial {
+            return Ok(());
         }
+
+        // A row VRL also sees only the first stream as `%stream_name`.
+        let stream = self.stream_names.first().map_or("", String::as_str);
+        apply_result_array_vrl(res, &self.vrl, &self.org_id, stream, trace_id)
     }
 
     fn apply_rows(&self, res: &mut Response, trace_id: &str) {
@@ -106,17 +116,17 @@ pub fn is_result_array_skip_vrl(vrl_fn: &str) -> bool {
     RESULT_ARRAY_SKIP_VRL.is_match(vrl_fn)
 }
 
-/// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
-/// reported in the chunk's function errors.
+/// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a compile or runtime failure keeps
+/// the hits and is reported in the chunk's function errors.
 pub(crate) fn apply_result_array_vrl(
     res: &mut Response,
     vrl: &str,
     org_id: &str,
     stream_name: &str,
     trace_id: &str,
-) {
+) -> Result<(), Error> {
     if res.hits.is_empty() {
-        return;
+        return Ok(());
     }
 
     let vrl = RESULT_ARRAY_SKIP_VRL.replace(vrl.trim(), "");
@@ -125,7 +135,7 @@ pub(crate) fn apply_result_array_vrl(
         Err(err) => {
             log::error!("[trace_id {trace_id}] search->vrl: compile err: {err}");
             res.function_error.push(err);
-            return;
+            return Ok(());
         }
     };
 
@@ -136,14 +146,13 @@ pub(crate) fn apply_result_array_vrl(
         res.function_error.push(msg);
     }
 
-    match ret_val {
-        json::Value::Array(rows) => {
-            res.hits = rows.into_iter().filter_map(flatten_vrl_result).collect();
-        }
-        _ => res
-            .function_error
-            .push("the function must return an array".to_string()),
-    }
+    let json::Value::Array(rows) = ret_val else {
+        return Err(Error::Message(
+            "the function must return an array".to_string(),
+        ));
+    };
+    res.hits = rows.into_iter().filter_map(flatten_vrl_result).collect();
+    Ok(())
 }
 
 /// Runs a VRL once over `input`, which holds `rows` rows; a failure fails all of them.
@@ -210,7 +219,7 @@ mod tests {
             hits,
             ..Default::default()
         };
-        apply_result_array_vrl(&mut res, vrl, "default", "test", "t");
+        apply_result_array_vrl(&mut res, vrl, "default", "test", "t").unwrap();
         res
     }
 
@@ -257,13 +266,16 @@ mod tests {
     }
 
     #[test]
-    fn a_non_array_result_keeps_the_hits() {
-        let hits = vec![json::json!({"a": 1}), json::json!({"a": 2})];
-        let res = run("#ResultArray#SkipVRL#\n.plain = 1", hits.clone());
-        assert_eq!(res.hits, hits);
-        assert_eq!(
-            res.function_error,
-            vec!["the function must return an array".to_string()]
+    fn a_non_array_result_fails_the_search() {
+        let mut res = Response {
+            hits: vec![json::json!({"a": 1})],
+            ..Default::default()
+        };
+        let vrl = "#ResultArray#\n.plain = 1\n.";
+        let err = apply_result_array_vrl(&mut res, vrl, "default", "test", "t").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("the function must return an array")
         );
     }
 
@@ -316,7 +328,7 @@ mod tests {
             hits: vec![json::json!({"a": 1})],
             ..Default::default()
         };
-        row.apply(&mut res, "t");
+        row.apply(&mut res, "t").unwrap();
         assert_eq!(res.hits, vec![json::json!({"a": 1, "b": 1})]);
 
         let encoded = config::utils::base64::encode_url("#ResultArray#\n. = []");
@@ -326,11 +338,35 @@ mod tests {
             is_partial: true,
             ..Default::default()
         };
-        array.apply(&mut cut_short, "t");
+        array.apply(&mut cut_short, "t").unwrap();
         assert_eq!(cut_short.hits.len(), 1);
         cut_short.is_partial = false;
-        array.apply(&mut cut_short, "t");
+        array.apply(&mut cut_short, "t").unwrap();
         assert!(cut_short.hits.is_empty());
+    }
+
+    #[test]
+    fn an_array_vrl_returns_its_last_expression_and_sees_the_first_stream() {
+        let streams = vec!["a".to_string(), "b".to_string()];
+        let skip = SearchVrl::new(
+            Some("#ResultArray#SkipVRL#\n[{\"x\": 1}]"),
+            "o",
+            streams.clone(),
+        );
+        let mut res = Response {
+            hits: vec![json::json!({"a": 1})],
+            ..Default::default()
+        };
+        skip.unwrap().apply(&mut res, "t").unwrap();
+        assert_eq!(res.hits, vec![json::json!({"x": 1})]);
+
+        let named = SearchVrl::new(
+            Some("#ResultArray#\n. = [{\"s\": %stream_name}]"),
+            "o",
+            streams,
+        );
+        named.unwrap().apply(&mut res, "t").unwrap();
+        assert_eq!(res.hits, vec![json::json!({"s": "a"})]);
     }
 
     #[test]

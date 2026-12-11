@@ -105,7 +105,7 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let mut res = self.search_once(&input.trace_id, &input.req, false).await?;
-        self.run_vrl(&mut res);
+        self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
         self.send_chunk(res, window, true).await;
@@ -166,7 +166,7 @@ impl<'a> PartitionedSearch<'a> {
                 .fetch_partition(part, &part_trace_id, &part_req, folded && !last)
                 .await?;
 
-            self.cut_to_page(&mut res);
+            self.cut_to_page(&mut res)?;
             if let Some(started_at) = cache_hit_at {
                 self.report_cache_hit(&part_trace_id, &part_req, &res, started_at)
                     .await;
@@ -316,28 +316,31 @@ impl<'a> PartitionedSearch<'a> {
     }
 
     /// Cuts a partition result down to its share of the requested page.
-    fn cut_to_page(&mut self, res: &mut Response) {
+    fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
         let streaming_aggs = self.streaming_id.is_some();
 
-        // Sorted first, so the skipped and cut rows are the ones the chunk order puts last; the VRL
-        // runs before the cut, so the page counts the rows it returns.
+        // Sorted first, so the cut rows are the ones the chunk order puts last. The VRL sees only
+        // the rows this partition fetched, so the rows it drops are refilled by later partitions
+        // alone.
         sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
-        self.run_vrl(res);
+        self.run_vrl(res)?;
         self.pagination.skip(res, streaming_aggs);
         if !streaming_aggs {
             self.pagination.take(res);
         }
+        Ok(())
     }
 
-    fn run_vrl(&self, res: &mut Response) {
+    fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
         let Some(vrl) = &self.vrl else {
-            return;
+            return Ok(());
         };
 
-        vrl.apply(res, &self.input.trace_id);
+        vrl.apply(res, &self.input.trace_id)?;
         if !self.input.req.query.track_total_hits {
             res.total = res.hits.len();
         }
+        Ok(())
     }
 
     /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
@@ -546,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn the_vrl_runs_after_the_sort_and_before_the_page_cut() {
+    fn the_vrl_runs_on_the_fetched_rows_before_the_page_cut() {
         let mut req = Request::default();
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
@@ -558,12 +561,14 @@ mod tests {
             );
             let emit = Emitter::new("t".to_string(), tx.clone());
             let mut run = PartitionedSearch::new(&input, emit, plan);
+            let fetched = hits
+                .iter()
+                .take(run.pagination.rows_to_fetch(false) as usize);
             let mut res = Response {
-                hits: hits.iter().map(|a| serde_json::json!({ "a": a })).collect(),
-                total: hits.len(),
+                hits: fetched.map(|a| serde_json::json!({ "a": a })).collect(),
                 ..Default::default()
             };
-            run.cut_to_page(&mut res);
+            run.cut_to_page(&mut res).unwrap();
             let rows = res
                 .hits
                 .iter()
@@ -572,7 +577,7 @@ mod tests {
             (rows, res.total)
         };
 
-        assert_eq!(page("if .a == 4 { abort }", &[4, 3, 2, 1]), (vec![3, 2], 2));
+        assert_eq!(page("if .a == 4 { abort }", &[4, 3, 2, 1]), (vec![3], 1));
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         assert_eq!(page(array, &[1]), (vec![1, 9], 2));
         assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
