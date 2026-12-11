@@ -191,6 +191,7 @@ import analytics from "@/services/product_analytics";
 import { isCancelled } from "@/composables/metrics/useMetricsPreviewQueue";
 import { cardColorForIndex } from "@/utils/metrics/metricPalette";
 import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
+import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 
 const CARD = { name: "http_requests_total", unsupported: false, cardKind: "counterRate" };
 
@@ -527,6 +528,33 @@ describe("MetricsExplorer wiring", () => {
         );
       }
     });
+
+    // A native title shows on hover only, so a keyboard user of the icon-only toggle would see no meaning.
+    it.each([
+      ["hide-empty", "metrics.explorer.withDataTitle", "metrics.explorer.withData"],
+      ["show-all", "metrics.explorer.allTitle", "metrics.explorer.all"],
+    ])(
+      "shows the %s description on keyboard focus and keeps the label as its name",
+      async (option, description, label) => {
+        const wrapper = mountExplorer({
+          OToggleGroup: false,
+          OToggleGroupItem: false,
+          OTooltip: false,
+          ShareButton: true,
+        });
+        onTestFinished(() => wrapper.unmount());
+        const item = wrapper.find(`[data-test="metrics-explorer-${option}"]`).element;
+        item.dispatchEvent(new FocusEvent("focus"));
+        await new Promise((r) => setTimeout(r, TOOLTIP_DELAY_MS + 50));
+        await nextTick();
+        const bubbles = document.querySelectorAll('[data-test="o-tooltip-content"]');
+        expect(bubbles).toHaveLength(1);
+        expect(bubbles[0].textContent).toContain(description);
+        expect(item.hasAttribute("title")).toBe(false);
+        expect(item.hasAttribute("aria-label")).toBe(false);
+        expect(item.textContent?.trim()).toBe(label);
+      },
+    );
   });
 
   describe("the toolbar refresh control", () => {

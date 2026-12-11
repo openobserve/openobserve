@@ -456,12 +456,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @update:model-value="onDataScope"
               >
                 <!-- Below these row widths the widest locale's labels (fr) leave no five-character text box beside a
-                     query; mobile keeps 18rem, where its narrower items still fit at 320. The titles still name the icons. -->
+                     query; mobile keeps 18rem, where its narrower items still fit at 320. The tooltips still describe the icons. -->
                 <OToggleGroupItem
                   value="with-data"
                   size="xs"
                   icon-left="show-chart"
-                  :title="t('metrics.explorer.withDataTitle')"
+                  :tooltip="t('metrics.explorer.withDataTitle')"
                   data-test="metrics-explorer-hide-empty"
                 >
                   <span
@@ -473,7 +473,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   value="all"
                   size="xs"
                   icon-left="all-inclusive"
-                  :title="t('metrics.explorer.allTitle')"
+                  :tooltip="t('metrics.explorer.allTitle')"
                   data-test="metrics-explorer-show-all"
                 >
                   <span
