@@ -326,7 +326,7 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   field: [
     "bg-input-bg text-text-secondary border border-border-default",
     "enabled:hover:border-input-border",
-    "focus-visible:border-input-border-focus focus-visible:ring-[0.125rem] focus-visible:ring-focus-ring-accent",
+    "focus-visible:border-input-border-focus focus-visible:ring-[0.0625rem] focus-visible:ring-focus-ring-accent",
     "disabled:opacity-50",
   ].join(" "),
   // dashed: "add tile" — transparent bg, dashed muted border + muted icon/text.
