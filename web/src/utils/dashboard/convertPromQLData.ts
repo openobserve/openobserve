@@ -19,13 +19,7 @@ import echartsTokens from "echarts/lib/visual/tokens.js";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
-import {
-  bucketFormat,
-  FULL_TIME_FORMAT,
-  formatBucketPointer,
-  formatBucketTime,
-  namesBucketTimes,
-} from "./dateTimeUtils";
+import { FULL_TIME_FORMAT, formatBucketTime } from "./dateTimeUtils";
 import { toZonedTime } from "date-fns-tz";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
 import {
@@ -416,7 +410,6 @@ export const convertPromQLData = async (
   metadata: any = null,
   resultMetaData?: any,
   loading?: any,
-  autoTooltipTimeFormat = false,
 ) => {
   // Set gridlines visibility based on config.show_gridlines (default: true)
   const showGridlines =
@@ -636,26 +629,6 @@ export const convertPromQLData = async (
         : new Date(value * 1000).toISOString().slice(0, -1),
     ];
   });
-  const sampleMs = xAxisData.map(([seconds]: [number]) => Math.round(seconds * 1000));
-  // Queries can set their own step and overlays interleave, so one grid stands only if every sample is on it.
-  const stepsMs = new Set<number>(
-    searchQueryData.flatMap((query: any, i: number) =>
-      query?.result?.length ? [Number(resultMetaData?.[i]?.[0]?.step) / 1000] : [],
-    ),
-  );
-  const stepMs = stepsMs.size === 1 ? [...stepsMs][0] : NaN;
-  const onGrid = stepMs > 0 && sampleMs.every((ms: number) => (ms - sampleMs[0]) % stepMs === 0);
-  // The backend aligns steps to the epoch, so a daily sample starts a UTC day like an unzoned SQL bucket.
-  const timeFormat = namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
-    ? bucketFormat(
-        sampleMs,
-        onGrid ? stepMs : null,
-        { viewerZone: store.state.timezone, bucketOffsetMs: 0 },
-        sampleMs[0] ?? 0,
-      )
-    : FULL_TIME_FORMAT;
-  // A single-mode tooltip triggers on items, so ECharts does not snap its crosshair to a point.
-  const crosshairSnaps = panelSchema.config?.tooltip_mode !== "single";
 
   const legendConfig: any = {
     show: panelSchema.config?.show_legends,
@@ -863,7 +836,7 @@ export const convertPromQLData = async (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatBucketTime(timeFormat, date, panelSchema?.config)} <br/> ${[...totals, ...shown].join("<br/>")}`;
+        return `${formatBucketTime(FULL_TIME_FORMAT, date, panelSchema?.config)} <br/> ${[...totals, ...shown].join("<br/>")}`;
       },
       axisPointer: {
         show: true,
@@ -883,7 +856,7 @@ export const convertPromQLData = async (
                   panelSchema.config?.decimals,
                 ),
               );
-            return formatBucketPointer(timeFormat, name.value, crosshairSnaps, panelSchema?.config);
+            return formatBucketTime(FULL_TIME_FORMAT, name.value, panelSchema?.config);
           },
         },
       },

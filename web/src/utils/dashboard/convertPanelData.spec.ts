@@ -152,7 +152,6 @@ describe("convertPanelData", () => {
           mockMetadata,
           undefined,
           false,
-          false,
         );
         expect(result.chartType).toBe(type);
       });
@@ -961,7 +960,6 @@ describe("convertPanelData", () => {
         mockMetadata,
         [{ step: 15 }],
         true,
-        false,
       );
     });
 

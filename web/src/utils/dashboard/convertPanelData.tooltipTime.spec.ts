@@ -179,10 +179,18 @@ describe("an unset tooltip time format on a dashboard panel", () => {
     expect(crosshairAt(options, pointMs(options, 1))).toBe("2026-12-06");
   });
 
-  it("PromQL names a daily step by its date", async () => {
-    const { options }: any = await convertPromql("UTC", {}, true);
-    expect(tooltipHeader(options, 1)).toBe("2026-12-02");
-    expect(crosshairAt(options, pointMs(options, 1))).toBe("2026-12-02");
+  it.each([
+    ["UTC", "2026-12-02 00:00:00"],
+    ["America/New_York", "2026-12-01 19:00:00"],
+  ])("PromQL keeps main's exact date and time of a daily step in %s", async (timezone, exact) => {
+    const { options }: any = await convertPromql(timezone, {}, true);
+    expect(tooltipHeader(options, 1)).toBe(exact);
+    expect(crosshairAt(options, pointMs(options, 1))).toBe(exact);
+  });
+
+  it("PromQL keeps main's exact time under a single-mode crosshair", async () => {
+    const { options }: any = await convertPromql("UTC", { tooltip_mode: "single" }, true);
+    expect(crosshairAt(options, pointMs(options, 1) - MINUTE_MS)).toBe("2026-12-01 23:59:00");
   });
 
   it("shows main's full date and time once the panel picks Date and time", async () => {

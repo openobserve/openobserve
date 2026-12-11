@@ -46,7 +46,6 @@ const convertQueries = (results: any[], timezone: string, resultMetaData?: any, 
     null,
     resultMetaData,
     false,
-    true,
   );
 
 const convert = (stamps: string[], timezone: string, resultMetaData?: any, config: any = {}) =>
@@ -70,85 +69,63 @@ const crosshairAt = (options: any, valueMs: number) =>
 const crosshairLabel = (options: any, index: number) =>
   crosshairAt(options, chartMs(options, index));
 
-describe("PromQL time tooltip and crosshair label follow the step", () => {
-  it("shows only the date for a daily step on UTC midnights in the UTC view", async () => {
-    const { options } = await convert(UTC_MIDNIGHTS, "UTC", DAY_STEP_META);
-    expect(tooltipHeader(options, 1)).toBe("2026-12-02");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-02");
-  });
-
-  it.each(["Asia/Kolkata", "America/New_York"])(
-    "shows only the UTC date for a daily step in %s, as for a SQL day bucket",
-    async (timezone) => {
-      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META);
-      expect(tooltipHeader(options, 1)).toBe("2026-12-02");
-      expect(crosshairLabel(options, 1)).toBe("2026-12-02");
-    },
-  );
-
-  it("keeps the viewer's clock for an hourly step in Kolkata", async () => {
-    const hours = ["2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z"];
-    const { options } = await convert(hours, "Asia/Kolkata", [[{ step: 3_600 * 1e6 }]]);
-    expect(tooltipHeader(options, 1)).toBe("2026-12-07 16:30");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-07 16:30");
-  });
-
+// PromQL range functions look back from each sample, so a sample names its own instant, not a bucket.
+describe("PromQL tooltip and crosshair name each sample's exact time", () => {
   it.each([
-    ["UTC", "date_time", "2026-12-02 00:00:00"],
-    ["UTC", "time", "00:00:00"],
-    ["Asia/Kolkata", "date", "2026-12-02"],
-  ])(
-    "in %s the panel's tooltip time format %s replaces the step's label",
-    async (timezone, choice, expected) => {
-      const config = { tooltip_time_format: choice };
-      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
-      expect(tooltipHeader(options, 1)).toBe(expected);
-      expect(crosshairLabel(options, 1)).toBe(expected);
-    },
-  );
+    ["UTC", "2026-12-02 00:00:00"],
+    ["Asia/Kolkata", "2026-12-02 05:30:00"],
+    ["America/New_York", "2026-12-01 19:00:00"],
+  ])("names a daily step by its exact time in %s", async (timezone, exactTime) => {
+    const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META);
+    expect(tooltipHeader(options, 1)).toBe(exactTime);
+    expect(crosshairLabel(options, 1)).toBe(exactTime);
+  });
 
-  // The backend aligns steps to the epoch, so a daily sample starts a UTC day, as a SQL day bucket does.
-  it.each(["America/New_York", "Asia/Kolkata", "UTC"])(
-    "Date only names a daily step by its own date in %s, not the evening before",
-    async (timezone) => {
-      const config = { tooltip_time_format: "date" };
-      const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
-      expect(tooltipHeader(options, 1)).toBe("2026-12-02");
-      expect(crosshairLabel(options, 1)).toBe("2026-12-02");
-    },
-  );
-
-  it("names a lone sample of a one-day step by its date", async () => {
+  it("names a lone sample of a one-day step by its exact time", async () => {
     const { options } = await convert(["2026-12-02T00:00:00Z"], "UTC", DAY_STEP_META);
-    expect(tooltipHeader(options, 0)).toBe("2026-12-02");
-    expect(crosshairLabel(options, 0)).toBe("2026-12-02");
+    expect(tooltipHeader(options, 0)).toBe("2026-12-02 00:00:00");
+    expect(crosshairLabel(options, 0)).toBe("2026-12-02 00:00:00");
   });
 
   it.each([
-    ["left", -11 * HOUR_MS],
-    ["right", 5 * HOUR_MS],
-  ])("names the sample nearest a single-mode crosshair on its %s", async (_, offsetMs) => {
-    const { options } = await convert(UTC_MIDNIGHTS, "UTC", DAY_STEP_META, SINGLE);
-    expect(crosshairAt(options, chartMs(options, 1) + offsetMs)).toBe("2026-12-02");
+    ["UTC", "2026-12-07 11:00:00"],
+    ["Asia/Kolkata", "2026-12-07 16:30:00"],
+  ])("keeps the seconds of an hourly step in %s", async (timezone, exactTime) => {
+    const hours = ["2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z"];
+    const { options } = await convert(hours, timezone, [[{ step: 3_600 * 1e6 }]]);
+    expect(tooltipHeader(options, 1)).toBe(exactTime);
+    expect(crosshairLabel(options, 1)).toBe(exactTime);
   });
 
-  it("keeps the exact time under a single-mode crosshair when the step is unknown", async () => {
-    const { options } = await convert(UTC_MIDNIGHTS, "UTC", undefined, SINGLE);
-    expect(crosshairAt(options, chartMs(options, 1) - 60_000)).toBe("2026-12-01 23:59:00");
+  it("keeps the full time for a 15 second step", async () => {
+    const { options } = await convert(
+      ["2026-12-07T10:00:00Z", "2026-12-07T10:00:15Z", "2026-12-07T10:00:30Z"],
+      "UTC",
+    );
+    expect(tooltipHeader(options, 1)).toBe("2026-12-07 10:00:15");
+    expect(crosshairLabel(options, 1)).toBe("2026-12-07 10:00:15");
   });
 
-  // Samples are evenly spaced in real time, so after a DST change they sit an hour off the wall clock.
   it.each([
-    ["a 2 hour step across the March change", everyStep("2026-03-07T05:00:00Z", 30, 2 * HOUR_MS)],
-    ["a daily step across the November change", everyStep("2026-10-29T00:00:00Z", 6, 24 * HOUR_MS)],
-  ])("names each sample under a single-mode crosshair in New York with %s", async (_, stamps) => {
-    const stepUs = (Date.parse(stamps[1]) - Date.parse(stamps[0])) * 1000;
-    const { options } = await convert(stamps, "America/New_York", [[{ step: stepUs }]], SINGLE);
-    stamps.forEach((_, index) => {
-      const header = tooltipHeader(options, index);
-      expect(crosshairAt(options, chartMs(options, index))).toBe(header);
-      expect(crosshairAt(options, chartMs(options, index) - 60_000)).toBe(header);
-    });
+    ["left", -11 * HOUR_MS, "2026-12-01 13:00:00"],
+    ["right", 5 * HOUR_MS, "2026-12-02 05:00:00"],
+  ])(
+    "names the pointer's exact time under a single-mode crosshair on a sample's %s",
+    async (_, offsetMs, exactTime) => {
+      const { options } = await convert(UTC_MIDNIGHTS, "UTC", DAY_STEP_META, SINGLE);
+      expect(crosshairAt(options, chartMs(options, 1) + offsetMs)).toBe(exactTime);
+    },
+  );
+
+  it("names the pointer's exact time under a single-mode crosshair when queries share the step", async () => {
+    const hours = everyStep("2026-12-02T10:00:00Z", 3, HOUR_MS);
+    const { options } = await convertQueries(
+      [matrix(hours, "a"), matrix(hours, "b")],
+      "UTC",
+      [[{ step: 3_600 * 1e6 }], [{ step: 3_600 * 1e6 }]],
+      SINGLE,
+    );
+    expect(crosshairAt(options, chartMs(options, 1) - 60_000)).toBe("2026-12-02 10:59:00");
   });
 
   it.each([
@@ -171,32 +148,39 @@ describe("PromQL time tooltip and crosshair label follow the step", () => {
     },
   );
 
-  it("names the nearest sample under a single-mode crosshair when every query shares the step", async () => {
-    const hours = everyStep("2026-12-02T10:00:00Z", 3, HOUR_MS);
-    const { options } = await convertQueries(
-      [matrix(hours, "a"), matrix(hours, "b")],
-      "UTC",
-      [[{ step: 3_600 * 1e6 }], [{ step: 3_600 * 1e6 }]],
+  // Samples are evenly spaced in real time, so after a DST change they sit an hour off the wall clock.
+  it("names each sample under a single-mode crosshair in New York across a DST change", async () => {
+    const stamps = everyStep("2026-03-07T05:00:00Z", 30, 2 * HOUR_MS);
+    const { options } = await convert(
+      stamps,
+      "America/New_York",
+      [[{ step: 7_200 * 1e6 }]],
       SINGLE,
     );
-    expect(crosshairAt(options, chartMs(options, 1) - 60_000)).toBe("2026-12-02 11:00");
+    stamps.forEach((_, index) => {
+      expect(crosshairAt(options, chartMs(options, index))).toBe(tooltipHeader(options, index));
+    });
+  });
+});
+
+describe("a PromQL panel's tooltip time format", () => {
+  it.each([
+    ["UTC", "date_time", "2026-12-02 00:00:00"],
+    ["UTC", "time", "00:00:00"],
+    ["Asia/Kolkata", "time", "05:30:00"],
+    ["UTC", "date", "2026-12-02"],
+    ["Asia/Kolkata", "date", "2026-12-02"],
+    ["America/New_York", "date", "2026-12-01"],
+  ])("in %s shows the %s part of the sample's exact time", async (timezone, choice, expected) => {
+    const config = { tooltip_time_format: choice };
+    const { options } = await convert(UTC_MIDNIGHTS, timezone, DAY_STEP_META, config);
+    expect(tooltipHeader(options, 1)).toBe(expected);
+    expect(crosshairLabel(options, 1)).toBe(expected);
   });
 
-  it("drops the seconds from an hourly step", async () => {
-    const { options } = await convert(
-      ["2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z"],
-      "UTC",
-    );
-    expect(tooltipHeader(options, 1)).toBe("2026-12-07 11:00");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-07 11:00");
-  });
-
-  it("keeps the full time for a 15 second step", async () => {
-    const { options } = await convert(
-      ["2026-12-07T10:00:00Z", "2026-12-07T10:00:15Z", "2026-12-07T10:00:30Z"],
-      "UTC",
-    );
-    expect(tooltipHeader(options, 1)).toBe("2026-12-07 10:00:15");
-    expect(crosshairLabel(options, 1)).toBe("2026-12-07 10:00:15");
+  it("applies under a single-mode crosshair", async () => {
+    const config = { ...SINGLE, tooltip_time_format: "time" };
+    const { options } = await convert(UTC_MIDNIGHTS, "UTC", DAY_STEP_META, config);
+    expect(crosshairAt(options, chartMs(options, 1) - 60_000)).toBe("23:59:00");
   });
 });

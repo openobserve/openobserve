@@ -64,7 +64,7 @@ export const convertPanelData = async (
   // Metric sparkline: per-query histogram hits (SQL metric only).
   sparklineData?: any,
   customChartContext?: CustomChartContext,
-  // Names an unset tooltip time by its bucket; only dashboard panels set it.
+  // Names an unset SQL tooltip time by its bucket; only dashboard panels set it.
   autoTooltipTimeFormat = false,
 ) => {
   // based on the panel config, using the switch calling the appropriate converter
@@ -111,7 +111,6 @@ export const convertPanelData = async (
             meta,
             resultMeta?.value,
             loading,
-            autoTooltipTimeFormat,
           );
         }
         return await convertMultiSQLData(

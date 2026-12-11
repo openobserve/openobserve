@@ -37,11 +37,8 @@ vi.mock("./chartColorUtils", () => ({
 
 vi.mock("./dateTimeUtils", () => ({
   formatDate: vi.fn(() => "2023-12-25 10:00:00"),
-  bucketFormat: vi.fn(() => ({})),
   FULL_TIME_FORMAT: {},
-  namesBucketTimes: vi.fn(() => true),
   formatBucketTime: vi.fn(() => "2023-12-25 10:00:00"),
-  formatBucketPointer: vi.fn(() => "2023-12-25 10:00:00"),
 }));
 
 vi.mock("date-fns-tz", () => ({
