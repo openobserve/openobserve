@@ -92,6 +92,31 @@ describe("SavedViewsMenu", () => {
     expect(el("sv-empty")?.textContent).toContain(i18n.global.t("search.savedViewsNoMatch"));
   });
 
+  it("holds the list height while the query narrows to few or no views", async () => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.test === "sv-results" ? 180 : 0;
+      });
+    await mountMenu();
+    const type = async (value: string) => {
+      const input = el("sv-search")!.querySelector("input")!;
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await flushPromises();
+    };
+    expect(el("sv-results")!.style.minHeight).toBe("");
+    await type("gam");
+    expect(el("sv-results")!.style.minHeight).toBe("180px");
+    await type("zzz");
+    expect(el("sv-empty")).not.toBeNull();
+    expect(el("sv-results")!.contains(el("sv-empty"))).toBe(true);
+    expect(el("sv-results")!.style.minHeight).toBe("180px");
+    await type("");
+    expect(el("sv-results")!.style.minHeight).toBe("");
+    height.mockRestore();
+  });
+
   it("shows the empty state when there are no views and the loading state while loading", async () => {
     await mountMenu({ views: [] });
     expect(el("sv-empty")?.textContent).toContain(i18n.global.t("search.savedViewsEmpty"));
@@ -361,13 +386,32 @@ describe("SavedViewsSubmenu", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the actions slot outside the trigger button", async () => {
+  it("renders the pin inside the trigger row, with no button inside a button", async () => {
     await mountSubmenu({}, { actions: () => h("button", { "data-test": "sv-pin" }, "pin") });
     el("sv-trigger")!.click();
     await flushPromises();
     expect(el("sv-pin")).not.toBeNull();
-    expect(el("sv-trigger")?.contains(el("sv-pin"))).toBe(false);
+    expect(el("sv-trigger")?.tagName).toBe("DIV");
+    expect(el("sv-trigger")?.contains(el("sv-pin"))).toBe(true);
     expect(document.querySelectorAll("button button")).toHaveLength(0);
+  });
+
+  it("keeps Enter and a click on the pin from opening the submenu", async () => {
+    await mountSubmenu({}, { actions: () => h("button", { "data-test": "sv-pin" }, "pin") });
+    el("sv-pin")!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    el("sv-pin")!.click();
+    await flushPromises();
+    expect(el("sv-content")).toBeNull();
+    expect(el("sv-trigger")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("does not let a press on the pin take focus, which would dismiss the open submenu", async () => {
+    await mountSubmenu({}, { actions: () => h("button", { "data-test": "sv-pin" }, "pin") });
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    el("sv-pin")!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
   });
 
   it("moves focus between the trigger and the pin with the arrow keys", async () => {

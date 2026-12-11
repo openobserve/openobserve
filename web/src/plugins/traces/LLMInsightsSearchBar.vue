@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="px-page-edge pt-2" data-test="llm-insights-search">
     <div
-      class="rounded-default bg-input-bg focus-within:border-input-border-focus focus-within:ring-focus-ring-accent flex h-[2.125rem] w-full items-center border ps-2 pe-1 transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:ring-[0.125rem]"
+      class="rounded-default bg-input-bg focus-within:border-input-border-focus focus-within:ring-focus-ring-accent flex h-[2.125rem] w-full items-center border ps-2 pe-1 transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:ring-[0.0625rem]"
       :class="error ? 'border-error-600' : 'border-input-border hover:border-input-border-hover'"
     >
       <OIcon name="search" size="sm" class="shrink-0" />

@@ -535,12 +535,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </SavedViewsSubmenu>
 
           <!-- SYNTAX GUIDE -->
-          <div class="flex w-full items-center pe-2">
+          <div
+            class="rounded-default hover:bg-dropdown-item-hover-bg has-[[data-state=open]]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:ring-focus-ring-accent flex w-full items-center pe-3 transition-colors duration-(--duration-control) ease-(--ease-control) ring-inset has-[[data-cy=syntax-guide-button]:focus-visible]:ring-2"
+            data-test="logs-search-bar-menu-syntax-guide-row"
+          >
             <SyntaxGuide
               :sqlmode="searchObj.meta.sqlMode"
               :menuItem="true"
               ref="syntaxGuideRef"
-              class="min-w-0"
               data-test="logs-search-bar-syntax-guide-btn"
             />
             <OButton
@@ -798,50 +800,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </CreateAlertAction>
           </ODropdownGroup>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup
+          <template
             v-if="
               config.isEnterprise == 'true' &&
               config.isCloud == 'false' &&
               store.state.zoConfig.search_inspector_enabled
             "
-            :label="t('search.menuGroupInspect')"
           >
-            <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="troubleshoot" size="sm" />
-                </span>
-              </template>
-              <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
-            </ODropdownItem>
-          </ODropdownGroup>
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupInspect')">
+              <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="troubleshoot" size="sm" />
+                  </span>
+                </template>
+                <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup v-if="searchObj.meta.sqlMode" :label="t('search.menuGroupExplain')">
-            <ODropdownItem
-              data-test="logs-search-bar-explain-query-menu-btn"
-              :disabled="
-                !searchObj.data.query ||
-                searchObj.data.query.trim() === '' ||
-                isExplainQuery(searchObj.data.query)
-              "
-              @select="openExplainDialog"
-            >
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="lightbulb" size="sm" />
-                </span>
-              </template>
-              {{ t("search.explainQuery") }}
-            </ODropdownItem>
-          </ODropdownGroup>
+          <template v-if="searchObj.meta.sqlMode">
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupExplain')">
+              <ODropdownItem
+                data-test="logs-search-bar-explain-query-menu-btn"
+                :disabled="
+                  !searchObj.data.query ||
+                  searchObj.data.query.trim() === '' ||
+                  isExplainQuery(searchObj.data.query)
+                "
+                @select="openExplainDialog"
+              >
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="lightbulb" size="sm" />
+                  </span>
+                </template>
+                {{ t("search.explainQuery") }}
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
         </ODropdown>
         <ShareButton
           v-if="!shouldMoveShareToMenu"

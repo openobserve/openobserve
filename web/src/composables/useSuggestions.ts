@@ -20,6 +20,7 @@ import {
   SQL_CLAUSE_KEYWORDS,
   SQL_FUNCTIONS,
   buildFieldEntry,
+  isTimestampColumn,
 } from "@/utils/query/sqlCompletion";
 import { mergeServerFunctions } from "@/utils/query/serverFunctions";
 import { type ServerQueryFunction } from "@/services/query_functions";
@@ -409,7 +410,7 @@ const useSqlSuggestions = () => {
   // updateAllKeywords to avoid duplicating the mapping logic.
   const buildFieldKeywords = (fields: any[]) =>
     fields
-      .filter((f) => f.name !== store.state.zoConfig.timestamp_column)
+      .filter((f) => !isTimestampColumn(f.name, store.state.zoConfig?.timestamp_column))
       // Group header rows ride along in field lists; they are labels, not columns.
       .filter((f) => !f.label && !f.isGroup)
       // buildFieldEntry carries the column type into `detail`; it used to be

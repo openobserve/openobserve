@@ -41,21 +41,23 @@ const slots = useSlots();
 const root = ref<HTMLElement | null>(null);
 const actions = ref<HTMLElement | null>(null);
 
-// The pin sits beside the trigger (a <button>) so no button nests in another; arrows hop between them.
+const triggerEl = () => root.value?.querySelector<HTMLElement>('[role="menuitem"]');
+
+// The pin lives inside the trigger row, so its keys must not reach the trigger's own open-on-Enter handling.
+const onActionsKeydown = (event: KeyboardEvent) => {
+  if (event.key !== "Escape") event.stopPropagation();
+  if (horizontalStep(event.key) !== "forward") return;
+  event.preventDefault();
+  triggerEl()?.focus();
+};
+
 const onRootKeydown = (event: KeyboardEvent) => {
   const target = event.target as HTMLElement;
-  const step = horizontalStep(event.key);
-  if (actions.value?.contains(target)) {
-    // Escape must still reach the menu, or focus on the pin traps the keyboard.
-    if (event.key !== "Escape") event.stopPropagation();
-    if (step !== "forward") return;
-    event.preventDefault();
-    root.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  } else if (step === "back" && slots.actions && target.getAttribute("role") === "menuitem") {
-    event.preventDefault();
-    event.stopPropagation();
-    actions.value?.querySelector<HTMLElement>("button")?.focus();
-  }
+  if (horizontalStep(event.key) !== "back" || !slots.actions) return;
+  if (target.getAttribute("role") !== "menuitem") return;
+  event.preventDefault();
+  event.stopPropagation();
+  actions.value?.querySelector<HTMLElement>("button")?.focus();
 };
 
 const favoriteCount = computed(
@@ -81,11 +83,12 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <div ref="root" class="relative" @keydown="onRootKeydown">
+  <div ref="root" @keydown="onRootKeydown">
     <ODropdownSub
       :data-test="props.triggerTestId"
       :text-value="t('search.savedViewsRowLabel')"
       :description="summary"
+      trigger-as="div"
       @update:open="(open: boolean) => open && emit('open')"
     >
       <template #icon-left>
@@ -99,7 +102,16 @@ const summary = computed(() => {
       <template #icon-right>
         <span class="ms-auto flex items-center gap-1">
           <OIcon name="chevron-right" size="sm" />
-          <span v-if="slots.actions" class="w-8 shrink-0" aria-hidden="true" />
+          <span
+            v-if="slots.actions"
+            ref="actions"
+            class="flex items-center"
+            @click.stop
+            @mousedown.prevent
+            @keydown="onActionsKeydown"
+          >
+            <slot name="actions" />
+          </span>
         </span>
       </template>
       <SavedViewsMenu
@@ -110,12 +122,5 @@ const summary = computed(() => {
         :data-test-prefix="props.dataTestPrefix"
       />
     </ODropdownSub>
-    <span
-      v-if="slots.actions"
-      ref="actions"
-      class="absolute end-3 top-1/2 flex -translate-y-1/2 items-center"
-    >
-      <slot name="actions" />
-    </span>
   </div>
 </template>

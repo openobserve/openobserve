@@ -17,14 +17,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODropdown side="bottom" align="start">
     <template #trigger>
-      <div>
+      <div :class="menuItem ? 'min-w-0 flex-1' : undefined">
         <!-- Menu-item style: full-width, left-aligned, badge icon — used when placed inside a dropdown -->
         <OButton
           v-if="menuItem"
           data-cy="syntax-guide-button"
           variant="ghost"
           size="sm"
-          class="rounded-default! h-auto! w-full! justify-start! gap-2! px-3! py-1.5! font-normal!"
+          class="rounded-default! enabled:hover:bg-dropdown-item-hover-bg! data-[state=open]:bg-dropdown-item-hover-bg! h-auto! w-full! justify-start! gap-2! px-3! py-1.5! font-normal! enabled:focus-visible:ring-0! enabled:focus-visible:outline-0!"
         >
           <template #icon-left>
             <span

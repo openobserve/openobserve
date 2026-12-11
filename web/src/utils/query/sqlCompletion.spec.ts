@@ -25,6 +25,8 @@ import {
   SQL_CLAUSE_KEYWORDS,
   buildCompletionItems,
   buildFieldEntry,
+  isTimestampColumn,
+  withoutTimestampColumn,
   type SqlCompletionEntry,
 } from "./sqlCompletion";
 
@@ -971,5 +973,53 @@ describe("a function's signature sits after its name, not in the type column", (
       ],
     });
     expect((item.label as any).detail).toBe("(level, …)");
+  });
+});
+
+describe("isTimestampColumn", () => {
+  it("matches the literal _timestamp with or without a configured column", () => {
+    expect(isTimestampColumn("_timestamp")).toBe(true);
+    expect(isTimestampColumn("_timestamp", "")).toBe(true);
+    expect(isTimestampColumn("_timestamp", "event_time")).toBe(true);
+  });
+
+  it("matches the configured column", () => {
+    expect(isTimestampColumn("event_time", "event_time")).toBe(true);
+    expect(isTimestampColumn("event_time")).toBe(false);
+  });
+
+  it("leaves every other column alone", () => {
+    for (const name of ["_all", "timestamp_ms", "Timestamp", "_timestamp_x", "ts", ""]) {
+      expect(isTimestampColumn(name, "event_time")).toBe(false);
+    }
+    expect(isTimestampColumn(undefined)).toBe(false);
+    expect(isTimestampColumn(null)).toBe(false);
+  });
+});
+
+describe("withoutTimestampColumn", () => {
+  const field = (name: string) => buildFieldEntry({ name });
+
+  it("drops field entries and bare field names for the time column", () => {
+    const kept = withoutTimestampColumn(
+      [field("_timestamp"), field("event_time"), field("status"), "_timestamp", "message"],
+      "event_time",
+    );
+    expect(kept).toEqual([field("status"), "message"]);
+  });
+
+  it("keeps non-field entries even when they share the name", () => {
+    const fn: SqlCompletionEntry = { name: "_timestamp", label: "_timestamp", kind: "Function" };
+    expect(withoutTimestampColumn([fn])).toEqual([fn]);
+  });
+
+  it("reads the name from the label when an entry has no name", () => {
+    const entry = { label: "_timestamp", kind: "Field" };
+    expect(withoutTimestampColumn([entry])).toEqual([]);
+  });
+
+  it("returns the same array when nothing is dropped", () => {
+    const list = [field("status")];
+    expect(withoutTimestampColumn(list)).toBe(list);
   });
 });

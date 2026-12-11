@@ -3114,3 +3114,140 @@ describe("P0-2 / P0-3 / W0-B — the chain, the operator lane and comments", () 
     vi.mocked(api.editor.getEditors).mockReturnValue([]);
   });
 });
+
+describe("the stream's time column is never offered as a field", () => {
+  const field = (name: string) => ({
+    name,
+    label: name,
+    kind: "Field",
+    insertText: name,
+    sortText: `\u0000${name}`,
+  });
+  const KEYWORDS = [
+    field("_timestamp"),
+    field("event_time"),
+    field("_all"),
+    field("timestamp_ms"),
+    field("status"),
+    { name: "and", label: "and", kind: "Keyword", insertText: "and " },
+  ];
+
+  const labelsAt = async (
+    editorId: string,
+    text: string,
+    word: string,
+    zoConfig: Record<string, unknown> | undefined,
+    props: Record<string, unknown> = {},
+  ) => {
+    const api = await import("monaco-editor/esm/vs/editor/editor.api");
+    const createFn = vi.mocked(api.editor.create);
+    const registerFn = vi.mocked(api.languages.registerCompletionItemProvider);
+    const before = createFn.mock.calls.length;
+
+    const spy = vi
+      .spyOn(document, "getElementById")
+      .mockImplementation(() => document.createElement("div"));
+    mount(CodeQueryEditor, {
+      props: {
+        editorId,
+        language: "sql",
+        query: "",
+        keywords: KEYWORDS,
+        suggestions: [],
+        ...props,
+      },
+      global: { plugins: [createStore({ state: { theme: "light", zoConfig } })] },
+    });
+    await vi.waitFor(() => expect(createFn.mock.calls.length).toBe(before + 1), {
+      timeout: 15000,
+      interval: 25,
+    });
+    const model = createdEditors.at(-1)!.getModel();
+    const provider = registerFn.mock.calls.filter((c) => c[0] === "sql").at(-1)![1];
+    model.getValueInRange.mockReturnValue(text);
+    model.getWordUntilPosition.mockReturnValue({
+      word,
+      startColumn: text.length - word.length + 1,
+      endColumn: text.length + 1,
+    });
+    const result = await provider.provideCompletionItems(
+      model,
+      { lineNumber: 1, column: text.length + 1 },
+      {},
+      {},
+    );
+    spy.mockRestore();
+    return result.suggestions.map((s: any) =>
+      typeof s.label === "string" ? s.label : s.label.label,
+    );
+  };
+
+  const POSITIONS: [string, string, string][] = [
+    ["an empty word after SELECT", "SELECT ", ""],
+    ["the prefix 'ti'", "SELECT ti", "ti"],
+    ["the prefix '_'", "SELECT _", "_"],
+    ["the prefix '_t'", "SELECT * FROM t WHERE _t", "_t"],
+    ["WHERE", "SELECT * FROM t WHERE ", ""],
+    ["ORDER BY", "SELECT * FROM t ORDER BY ", ""],
+    ["GROUP BY", "SELECT count(*) FROM t GROUP BY ", ""],
+  ];
+
+  it.each(POSITIONS)(
+    "keeps _timestamp out of the menu at %s",
+    { timeout: 30000 },
+    async (name, text, word) => {
+      const labels = await labelsAt(`ts-${name.replace(/\W+/g, "-")}`, text, word, {
+        timestamp_column: "_timestamp",
+      });
+      expect(labels).not.toContain("_timestamp");
+      expect(labels).toContain("status");
+    },
+  );
+
+  it("still offers the other time-like columns", { timeout: 30000 }, async () => {
+    const labels = await labelsAt("ts-others", "SELECT ", "", { timestamp_column: "_timestamp" });
+    expect(labels).toEqual(expect.arrayContaining(["_all", "timestamp_ms", "status"]));
+  });
+
+  it("holds before the app config has loaded", { timeout: 30000 }, async () => {
+    const labels = await labelsAt("ts-no-config", "SELECT ", "", undefined);
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toContain("status");
+  });
+
+  it("also drops a configured time column", { timeout: 30000 }, async () => {
+    const labels = await labelsAt("ts-configured", "SELECT ", "", {
+      timestamp_column: "event_time",
+    });
+    expect(labels).not.toContain("event_time");
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toContain("timestamp_ms");
+  });
+
+  it("drops it from the suggestions prop as well", { timeout: 30000 }, async () => {
+    const labels = await labelsAt(
+      "ts-suggestions-prop",
+      "SELECT ",
+      "",
+      { timestamp_column: "_timestamp" },
+      { keywords: [], suggestions: ["_timestamp", "status"] },
+    );
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toContain("status");
+  });
+
+  it(
+    "only drops fields, never a function or keyword of the same name",
+    { timeout: 30000 },
+    async () => {
+      const labels = await labelsAt(
+        "ts-kind-only",
+        "SELECT ",
+        "",
+        { timestamp_column: "_timestamp" },
+        { keywords: [{ name: "_timestamp", label: "_timestamp", kind: "Function" }] },
+      );
+      expect(labels).toContain("_timestamp");
+    },
+  );
+});
