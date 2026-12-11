@@ -360,6 +360,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             data-test="datetime-start-time"
                             @blur="resetTime(selectedTime.startTime, selectedTime.endTime)"
                             @invalid="startTimeRefused = $event"
+                            @change="startTimeRefused = false"
                           />
                         </td>
                         <td class="w-1/2 ps-1.5 align-top">
@@ -375,6 +376,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             data-test="datetime-end-time"
                             @blur="resetTime(selectedTime.startTime, selectedTime.endTime)"
                             @invalid="endTimeRefused = $event"
+                            @change="endTimeRefused = false"
                           />
                         </td>
                       </tr>
@@ -860,10 +862,12 @@ export default defineComponent({
       emit("on:timezone-change", selectedTimezone);
     };
 
-    // Fields read in a zone west of the old one can land after now; the applied instants then stay in force.
+    // Fields read in a zone west of the old one can land after now, and a refused field holds only its
+    // last good time; the applied instants then stay in force.
     const saveZoneChange = () => {
       const { startTime, endTime } = datePayload.value as Partial<ConsumableDateTime>;
-      if (gateReason.value === null || typeof startTime !== "number" || typeof endTime !== "number")
+      const keepApplied = gateReason.value !== null || timeFieldRefused.value;
+      if (!keepApplied || typeof startTime !== "number" || typeof endTime !== "number")
         return saveDate("absolute");
       stageAbsolute(startTime, endTime);
       return saveDate("absolute", "host");
@@ -1169,6 +1173,7 @@ export default defineComponent({
           selectedType.value === "absolute" &&
           !isSeedingAbsolute &&
           pendingDay.value === null &&
+          !(source === "user" && timeFieldRefused.value) &&
           store.state.savedViewFlag == false
         ) {
           saveDate("absolute", source);
@@ -1931,7 +1936,8 @@ export default defineComponent({
     const rangeInputBlocksApply = ref(false);
     // Set while the bar holds a valid reading, which Apply submits instead of the panel's draft.
     const rangeInputValid = ref(false);
-    // A field showing text it cannot read keeps its last good value, which Apply must not send.
+    // A field showing text it cannot read keeps its last good value, which nothing may apply.
+    // A valid commit clears the flag at once; the field's own report lands after the date watcher.
     const startTimeRefused = ref(false);
     const endTimeRefused = ref(false);
     const timeFieldsKey = ref(0);
@@ -2647,14 +2653,19 @@ export default defineComponent({
           onHide();
           return;
         }
-        if (props.autoApply && (commitPendingDay() || typedCommitted)) saveDate("absolute");
+        if (props.autoApply && !timeFieldRefused.value && (commitPendingDay() || typedCommitted))
+          saveDate("absolute");
         pendingDay.value = null;
         if (!props.autoApply || selectedType.value !== appliedSelection.selectedType) {
           restoreAppliedSelection();
         } else {
-          // A refused edit that the clock has since made valid was never sent; closing sends it.
-          if (selectionKey(liveSelection()) !== selectionKey(appliedSelection))
+          if (timeFieldRefused.value) {
+            // A refused field holds only its last good time, so closing puts back what was applied.
+            restoreAppliedSelection();
+          } else if (selectionKey(liveSelection()) !== selectionKey(appliedSelection)) {
+            // A refused edit that the clock has since made valid was never sent; closing sends it.
             saveDate(selectedType.value);
+          }
           if (absoluteRangeKey() !== rangeKeyAtOpen) recordAbsoluteRange();
         }
         onBeforeHide();

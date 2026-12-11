@@ -298,6 +298,76 @@ describe("DateTime validity gate", () => {
       expect(lastChange(wrapper!).startTime).toBe(micros("2026-10-07T13:00:00Z"));
     });
 
+    describe("on a picker that applies on its own", () => {
+      const APPLIED = {
+        startTime: micros("2026-10-07T16:04:51Z"),
+        endTime: micros("2026-10-07T16:19:51Z"),
+      };
+
+      // Start shows refused text over an applied absolute range.
+      const refuseStart = async () => {
+        create({ autoApply: true, queryRangeRestrictionInHour: 0 });
+        await openMenu(wrapper!);
+        wrapper!.vm.selectTab("absolute");
+        await flushPromises();
+        await setAbsolute("2026/10/07 16:04:51", "2026/10/07 16:19:51");
+        expect(lastChange(wrapper!)).toMatchObject(APPLIED);
+        await typeTime("datetime-start-time", "25:00");
+        return changes(wrapper!).length;
+      };
+
+      it("applies nothing when End changes while Start is refused, then both once Start is fixed", async () => {
+        const before = await refuseStart();
+        await typeTime("datetime-end-time", "16:30:00");
+        expect(changes(wrapper!)).toHaveLength(before);
+
+        await typeTime("datetime-start-time", "16:10:00");
+        expect(lastChange(wrapper!)).toMatchObject({
+          startTime: micros("2026-10-07T16:10:00Z"),
+          endTime: micros("2026-10-07T16:30:00Z"),
+        });
+      });
+
+      it("keeps the applied instants when the timezone changes while Start is refused", async () => {
+        await refuseStart();
+        wrapper!.vm.timezone = "America/New_York";
+        await wrapper!.vm.onTimezoneChange();
+        await flushPromises();
+
+        expect(lastChange(wrapper!)).toMatchObject(APPLIED);
+      });
+
+      it.each([
+        ["an End edit", () => typeTime("datetime-end-time", "16:30:00")],
+        ["a picked day", () => (wrapper!.vm.pendingDay = "2026/10/05")],
+      ])(
+        "puts back the applied range when the panel closes on %s while Start is refused",
+        async (_, edit) => {
+          const before = await refuseStart();
+          await edit();
+          closePanel();
+          await flushPromises();
+
+          expect(changes(wrapper!)).toHaveLength(before);
+          expect(wrapper!.vm.selectedDate).toEqual({ from: "2026/10/07", to: "2026/10/07" });
+          expect(wrapper!.vm.selectedTime).toEqual({ startTime: "16:04:51", endTime: "16:19:51" });
+        },
+      );
+
+      it("applies a fix typed into a refused Start when the panel closes", async () => {
+        await refuseStart();
+        await typeTime("datetime-end-time", "16:30:00");
+        await typeWithoutCommit("datetime-start-time", "13:00");
+        closePanel();
+        await flushPromises();
+
+        expect(lastChange(wrapper!)).toMatchObject({
+          startTime: micros("2026-10-07T13:00:00Z"),
+          endTime: micros("2026-10-07T16:30:00Z"),
+        });
+      });
+    });
+
     it("drops a refused entry's block when the panel opens again", async () => {
       await reopenOverApplied();
       await typeTime("datetime-start-time", "25:00");
