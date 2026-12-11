@@ -371,7 +371,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
 
 /// How a search call site is licence-gated.
 enum Caller {
-    /// The file calls `check_search_allowed` itself, or through `authorize` or `prepare_search`.
+    /// The file calls `check_search_allowed` itself, or through `authorize` or `SearchCtx::check`.
     InHandler,
     /// The file serves handlers under this prefix, which sit in the gated group.
     Routed(&'static str),
@@ -706,7 +706,7 @@ fn every_search_call_site_is_classified() {
                     text.contains("check_search_allowed(")
                         || text.contains("check_org_search_allowed(")
                         || text.contains("context::authorize(")
-                        || text.contains("context::prepare_search("),
+                        || text.contains("ctx.check("),
                     "{file}"
                 )
             }
