@@ -30,7 +30,7 @@ import redisCard from "./redis";
 
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
 const SCRIPT =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/48b61cf1c54590e9c43988c826a8925221d47811/databases";
 
 const CARDS = {
   postgres: postgresCard(SUBS, gt),
