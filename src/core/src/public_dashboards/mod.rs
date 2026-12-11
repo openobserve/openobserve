@@ -2188,7 +2188,7 @@ fn promql_request(
 /// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
-    search_service::cache::is_result_array_skip_vrl(&decoded)
+    search_service::streaming::is_result_array_skip_vrl(&decoded)
 }
 
 /// A VRL compile error as the search reports it: a diagnostic that opens with a newline.
