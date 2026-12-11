@@ -41,7 +41,9 @@ pub async fn migrate_synthetic_environment_ids<C: ConnectionTrait>(
         .await?;
         moved += 1;
     }
-    log::info!("[OFGA:Local] moved the tuples of {moved} synthetics environments from name to id");
+    log::info!(
+        "[OFGA:Local] moved any name grants of {moved} synthetics environments to their ids"
+    );
     Ok(())
 }
 

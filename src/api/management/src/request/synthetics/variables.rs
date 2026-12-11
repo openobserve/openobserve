@@ -25,7 +25,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::synthetics_variables::SyntheticsEnvironmentView;
 use config::meta::synthetics_variables::{
-    PromoteVariableRequest, SplitVariableRequest, SyntheticsEnvironmentRequest,
+    PromoteVariableRequest, SplitTarget, SplitVariableRequest, SyntheticsEnvironmentRequest,
     SyntheticsVariableRequest,
 };
 #[cfg(feature = "enterprise")]
@@ -946,28 +946,26 @@ pub async fn split_synthetics_variable(
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
 
-    #[cfg(feature = "enterprise")]
-    for target in &body.targets {
-        match resolve_environment(&org_id, &target.environment).await {
-            Ok(Some(record)) => {
-                if let Err(response) =
-                    require_scope_write(&org_id, &user_email.user_id, &record).await
-                {
-                    return response;
-                }
-            }
+    // The service gets the ids checked here, so a rename racing the request cannot redirect it.
+    let mut targets = Vec::with_capacity(body.targets.len());
+    for target in body.targets {
+        let record = match resolve_environment(&org_id, &target.environment).await {
+            Ok(Some(record)) => record,
             Ok(None) => return MetaHttpResponse::not_found("environment not found"),
             Err(response) => return response,
+        };
+        #[cfg(feature = "enterprise")]
+        if let Err(response) = require_scope_write(&org_id, &user_email.user_id, &record).await {
+            return response;
         }
+        targets.push(SplitTarget {
+            environment: record.id,
+            value: target.value,
+        });
     }
 
-    match openobserve_synthetics::service::split_to_environments(
-        &org_id,
-        &id,
-        body.targets,
-        &created_by,
-    )
-    .await
+    match openobserve_synthetics::service::split_to_environments(&org_id, &id, targets, &created_by)
+        .await
     {
         Ok(views) => MetaHttpResponse::json(views),
         Err(e) => update_error(e),

@@ -812,6 +812,7 @@ pub async fn promote_to_global(
     Ok(Some(project_view(org_id, &record).await?))
 }
 
+/// Each target's `environment` is an environment id the caller already authorized.
 pub async fn split_to_environments(
     org_id: &str,
     id: &str,
@@ -1035,8 +1036,8 @@ async fn split_to_environments_in<C: sea_orm::ConnectionTrait + TransactionTrait
     for target in targets {
         let env = known
             .iter()
-            .find(|e| e.name == target.environment)
-            .ok_or_else(|| anyhow::anyhow!("no environment named '{}'", target.environment))?;
+            .find(|e| e.id == target.environment)
+            .ok_or_else(|| anyhow::anyhow!("no environment with id '{}'", target.environment))?;
         resolved.push((env.clone(), target.value.clone()));
     }
 
@@ -3178,7 +3179,7 @@ mod tests {
             &db,
             &global,
             &source.id,
-            &[target("prod", "https://prod.test")],
+            &[target(&prod.id, "https://prod.test")],
             "asha@acme.com",
             &[7u8; 64],
         )
@@ -3193,8 +3194,8 @@ mod tests {
             &global,
             &source.id,
             &[
-                target("prod", "https://prod.test"),
-                target("staging", "https://staging.test"),
+                target(&prod.id, "https://prod.test"),
+                target(&staging.id, "https://staging.test"),
             ],
             "asha@acme.com",
             &[7u8; 64],

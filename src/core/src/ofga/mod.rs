@@ -308,6 +308,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
 
             if matched {
+                sweep_environment_grants(&latest_model_version);
                 // No further openfga init required, as the meta table version was already updated
                 // by some other node. Hence simply unlock and return from here.
                 dist_lock::unlock(&locker)
@@ -695,6 +696,20 @@ fn moves_environment_grants(existing: &str, latest: &str) -> bool {
     cmp(latest, "0.0.76", version_compare::Cmp::Ge)
         && cmp(existing, "0.0.48", version_compare::Cmp::Ge)
         && cmp(existing, "0.0.76", version_compare::Cmp::Lt)
+}
+
+/// Best effort on every start once 0.0.76 is live: moves name grants the one-time move could not
+/// see, such as an environment still replicating from another region, or one an older node made
+/// during the rollout. Each start finds less to move, so a failure is only logged.
+fn sweep_environment_grants(latest: &str) {
+    if !version_compare::compare_to(latest, "0.0.76", version_compare::Cmp::Ge).unwrap_or(false) {
+        return;
+    }
+    tokio::spawn(async {
+        if let Err(e) = migrations::migrate_synthetic_environment_ids().await {
+            log::warn!("[OFGA:Local] synthetics environment grant sweep failed: {e}");
+        }
+    });
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
