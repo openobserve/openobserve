@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::{
-    QUERY_WITH_NO_LIMIT,
     meta::search::{Request, Response},
     utils::sql::is_explain_query,
 };
@@ -51,7 +50,7 @@ impl Pagination {
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
     pub(crate) fn rows_to_fetch(&self, streaming_aggs: bool) -> i64 {
-        if self.fetch_size <= QUERY_WITH_NO_LIMIT {
+        if self.fetch_size <= 0 {
             return self.fetch_size;
         }
         if streaming_aggs {
@@ -175,6 +174,21 @@ mod tests {
         assert_eq!(second.hits[0]["i"], 1);
         assert_eq!(second.hits.len(), 3);
         assert!(!page.is_full());
+    }
+
+    #[test]
+    fn default_limit_sizes_survive_offsets_and_partitions() {
+        for size in [-998, -1, 0] {
+            let mut page = page(size, 3);
+            assert_eq!(page.rows_to_fetch(false), size);
+            assert_eq!(page.rows_to_fetch(true), size);
+
+            let mut first = rows(5);
+            page.skip(&mut first, false);
+            page.take(&mut first);
+            assert_eq!(first.hits.len(), 2);
+            assert_eq!(page.rows_to_fetch(false), size);
+        }
     }
 
     #[test]
