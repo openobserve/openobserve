@@ -357,7 +357,8 @@
       "login-form-validation.spec.js",
       "stale-build-toast.spec.js",
       "oselect-search-scroll-reset.spec.js",
-      "navRailHeaderKeyboard.spec.js"
+      "navRailHeaderKeyboard.spec.js",
+      "crossFeatureNavigation.spec.js"
     ],
     "disabled": [
       {
