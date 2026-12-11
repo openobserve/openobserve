@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "単一",
     "chartTooltipAll": "すべての系列",
     "tooltipSort": "ツールチップの並び順",
+    "tooltipTimeFormat": "ツールチップの時刻形式",
+    "tooltipTimeFormatDateTime": "日付と時刻",
+    "tooltipTimeFormatDate": "日付のみ",
+    "tooltipTimeFormatTime": "時刻のみ",
     "sortNone": "なし",
     "sortUnsorted": "並べ替えなし",
     "connectNullsThreshold": "最大ギャップ接続 (秒)",
@@ -29478,6 +29482,7 @@
         "notAssessed": "未評価"
       },
       "noLimitHint": "このエンジンのレシーバーは接続制限を独自に公開しないため、数のみが表示されます。セットアップカードの接続制限レシピ (sqlquery/mysql_limits) が max_connections を収集し、これをパーセンテージに変換します。",
+      "noLimitPublishedHint": "このエンジンのレシーバーは接続上限を公開しないため、接続数のみを表示します。",
       "trendLabel": "選択した期間内の接続数",
       "cacheHit": "キャッシュヒット {percent}",
       "deadlocks": "{count} デッドロック | {count} デッドロック",
@@ -29492,7 +29497,7 @@
         "noReceiverHint": "アプリケーションはこのデータベースにクエリを実行していますが、{engine} レシーバーがサーバーメトリクスを送信していません。この列を埋めるには、コレクターに {engine} レシーバーを追加してください。",
         "noReceiverMariadbHint": "アプリケーションはこの MariaDB サーバーにクエリを実行していますが、サーバーメトリクスを送信するものはありません。独立した MariaDB レシーバーは存在しないため、MySQL レシーバーをこのインスタンスに向けると、そのメトリクスがこの列を埋めます。",
         "engineUnsupported": "{engine} では収集されません",
-        "engineUnsupportedHint": "インスタンスメトリクスは PostgreSQL、MySQL、MariaDB で収集されます。{engine} 用のレシーバーはまだ配線されていないため、この列は空のままです。これはカバレッジに関する注意であり、健全性の判定ではありません。",
+        "engineUnsupportedHint": "インスタンスメトリクスは PostgreSQL、MySQL、MariaDB、SQL Server、MongoDB で収集されます。{engine} 用のレシーバーはまだ配線されていないため、この列は空のままです。これはカバレッジに関する注意であり、健全性の判定ではありません。",
         "unreadable": "インスタンスメトリクスを読み取れませんでした",
         "unreadableHint": "メトリクスストリームは存在しますが読み取れませんでした。これは通常、データベース自体の問題ではなく、権限の問題です。"
       },

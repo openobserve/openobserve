@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "รายการเดียว",
     "chartTooltipAll": "ทุกซีรีส์",
     "tooltipSort": "ลำดับในทูลทิป",
+    "tooltipTimeFormat": "รูปแบบเวลาในทูลทิป",
+    "tooltipTimeFormatDateTime": "วันที่และเวลา",
+    "tooltipTimeFormatDate": "วันที่เท่านั้น",
+    "tooltipTimeFormatTime": "เวลาเท่านั้น",
     "sortNone": "ไม่มี",
     "sortUnsorted": "ไม่เรียงลำดับ",
     "connectNullsThreshold": "เชื่อมช่องว่างไม่เกิน (วินาที)",
@@ -29476,6 +29480,7 @@
         "notAssessed": "ยังไม่ประเมิน"
       },
       "noLimitHint": "The receiver for this engine does not publish a connection limit on its own, so only the count is shown. The setup card's connection-limit recipe (sqlquery/mysql_limits) collects max_connections and turns this into a percentage.",
+      "noLimitPublishedHint": "This engine's receiver does not publish a connection limit, so only the count is shown.",
       "trendLabel": "Connections across the selected window",
       "cacheHit": "Cache hit {percent}",
       "deadlocks": "{count} deadlock | {count} deadlocks",
@@ -29490,7 +29495,7 @@
         "noReceiverHint": "Your applications are querying this database, but no {engine} receiver is sending server metrics for it. Add the {engine} receiver to your collector to fill this column.",
         "noReceiverMariadbHint": "Your applications are querying this MariaDB server, but nothing is sending server metrics for it. There is no separate MariaDB receiver — point a MySQL receiver at this instance and its metrics fill this column.",
         "engineUnsupported": "Not collected for {engine}",
-        "engineUnsupportedHint": "Instance metrics are collected for PostgreSQL, MySQL and MariaDB — no receiver is wired up for {engine} yet, so this column stays empty. That is a coverage note, not a health verdict.",
+        "engineUnsupportedHint": "Instance metrics are collected for PostgreSQL, MySQL, MariaDB, SQL Server and MongoDB — no receiver is wired up for {engine} yet, so this column stays empty. That is a coverage note, not a health verdict.",
         "unreadable": "Instance metrics could not be read",
         "unreadableHint": "The metrics streams exist but could not be read. This is usually a permission problem rather than anything wrong with the database."
       },

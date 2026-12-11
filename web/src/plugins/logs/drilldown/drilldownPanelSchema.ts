@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { chartColor, chartTextColor } from "@/utils/chartTheme";
+import { chartTextColor } from "@/utils/chartTheme";
 import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { escapeHtml } from "@/utils/html";
 import type { DrillDownRange } from "./types";
@@ -59,7 +59,7 @@ interface SchemaOptions {
   barWidth?: number;
   /** Off while a menu opened from a bar is showing, so the hover tooltip cannot cover it. */
   hideTooltip?: boolean;
-  /** Formats share values (in percent) the same on the value axis, tooltip and pointer label. */
+  /** Formats share values (in percent) the same on the value axis and tooltip. */
   formatShare?: (percent: number) => string;
   /** Category labels a horizontal chart writes beside its bars. */
   labels?: string[];
@@ -171,14 +171,8 @@ const customChartOptions = (options: SchemaOptions) => {
       ...custom.tooltip,
       formatter: (params: unknown) => shareTooltip(params, fmt, options),
       position: stickyTooltipPosition(options.type === "h-bar"),
-      axisPointer: {
-        type: "shadow",
-        label: {
-          show: true,
-          backgroundColor: chartColor("--color-chart-crosshair-bg"),
-          formatter: (p: { value?: unknown }) => label(p?.value),
-        },
-      },
+      // The tooltip names the category or bin in full; a pointer chip on the axis covers its tick label.
+      axisPointer: { type: "shadow", label: { show: false } },
     };
     // The converter's value axis is a plain object (x after h-bar swaps axes); its label is replaced whole.
     custom[options.type === "h-bar" ? "xAxis" : "yAxis"] = {

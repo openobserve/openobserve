@@ -335,7 +335,9 @@ const overlayScope = useOverlayScope();
         :style="{ zIndex: contentZIndex }"
         :class="[
           'min-w-40 p-1 max-lg:max-w-[calc(100vw-1rem)]',
-          'max-lg:max-h-[var(--reka-popper-available-height,75vh)] max-lg:overflow-y-auto',
+          props.fitViewport
+            ? 'max-h-[var(--reka-popper-available-height,75vh)] overflow-y-auto'
+            : 'max-lg:max-h-[var(--reka-popper-available-height,75vh)] max-lg:overflow-y-auto',
           // Surface
           'bg-dropdown-bg rounded-default shadow-overlay border border-transparent',
           // Typography

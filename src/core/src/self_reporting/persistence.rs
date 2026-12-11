@@ -13,12 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use config::{
     META_ORG_ID, get_config,
     meta::{
         alerts::auto_investigate::{AUTO_INVESTIGATE_DECISIONS_STREAM, DecisionRow},
         self_reporting::{
-            ReportingData,
+            ReportingData, RowKind,
             redaction::{EvidenceScope, GapReason, REDACTION_EVIDENCE_STREAM, RedactionEvidence},
             usage::{ERROR_STREAM, TRIGGERS_STREAM, TriggerData},
         },
@@ -27,6 +29,7 @@ use config::{
     utils::json,
 };
 use hashbrown::HashMap;
+use usage_reporting::{Destination, PendingWrite, WriteOutcome};
 
 #[cfg(feature = "cloud")]
 use crate::organization;
@@ -35,8 +38,12 @@ pub struct CoreBatchPublisher;
 
 #[async_trait::async_trait]
 impl usage_reporting::BatchPublisher for CoreBatchPublisher {
-    async fn publish(&self, thread_id: usize, buffered: Vec<ReportingData>) {
-        ingest_buffered_data(thread_id, buffered).await;
+    async fn plan(&self, thread_id: usize, buffered: Vec<ReportingData>) -> Vec<PendingWrite> {
+        plan_buffered_data(thread_id, buffered).await
+    }
+
+    async fn write(&self, write: &PendingWrite) -> WriteOutcome {
+        super::ingestion::write_destination(write).await
     }
 }
 
@@ -48,6 +55,26 @@ struct BufferedData {
     raw_errors: Vec<config::meta::self_reporting::error::ErrorData>,
     redactions: Vec<RedactionEvidence>,
     decisions: Vec<DecisionRow>,
+}
+
+/// Every trigger goes to each additional org; an org's own triggers also go to its own stream.
+pub(super) fn split_triggers(
+    triggers: Vec<json::Value>,
+    additional_orgs: &[String],
+    own: HashMap<String, Vec<json::Value>>,
+) -> Vec<PendingWrite> {
+    let all = Arc::new(triggers);
+    let stream = |org: &str| Destination::Stream {
+        org: org.to_string(),
+        stream: TRIGGERS_STREAM.to_string(),
+    };
+    additional_orgs
+        .iter()
+        .map(|org| PendingWrite::new(RowKind::Trigger, stream(org), all.clone()))
+        .chain(own.into_iter().map(|(org, values)| {
+            PendingWrite::new(RowKind::Trigger, stream(&org), Arc::new(values))
+        }))
+        .collect()
 }
 
 fn collect_additional_reporting_orgs(configured: &str) -> Vec<String> {
@@ -82,7 +109,8 @@ fn partition_buffered_data(buffered: Vec<ReportingData>) -> BufferedData {
     out
 }
 
-async fn ingest_buffered_data(thread_id: usize, buffered: Vec<ReportingData>) {
+/// Writes the rows that are never retried; usage and trigger rows come back as frozen writes.
+async fn plan_buffered_data(thread_id: usize, buffered: Vec<ReportingData>) -> Vec<PendingWrite> {
     log::debug!(
         "[SELF-REPORTING] thread_{thread_id} ingests {} buffered data",
         buffered.len()
@@ -105,117 +133,12 @@ async fn ingest_buffered_data(thread_id: usize, buffered: Vec<ReportingData>) {
         ingest_auto_investigate_decisions(decisions).await;
     }
 
-    let cfg = get_config();
-
-    #[cfg(not(feature = "enterprise"))]
-    let usage_reporting_mode = &cfg.common.usage_reporting_mode;
-    #[cfg(feature = "enterprise")]
-    let usage_reporting_mode = {
-        if cfg.common.usage_reporting_mode == "local" {
-            "local"
-        } else {
-            "both"
-        }
-    };
-
-    if !usages.is_empty() {
-        super::ingestion::ingest_usages(usages).await;
-    }
-
-    let additional_reporting_orgs =
-        collect_additional_reporting_orgs(&cfg.common.additional_reporting_orgs);
-
+    let mut writes = super::ingestion::plan_usages(usages).await;
     if !triggers.is_empty() {
-        // Ensure triggers stream exists with complete schema for each org (lazy, once per restart)
-        for org in &additional_reporting_orgs {
-            if let Err(e) = super::triggers_schema::ensure_triggers_stream_initialized(org).await {
-                log::warn!(
-                    "[SELF-REPORTING] Failed to ensure triggers stream initialized for {org}: {e}"
-                );
-            }
-        }
-
-        let mut enqueued_on_failure = false;
-
-        for org in &additional_reporting_orgs {
-            let trigger_stream = StreamParams::new(org, TRIGGERS_STREAM, StreamType::Logs);
-
-            if super::ingestion::ingest_reporting_data(triggers.clone(), trigger_stream)
-                .await
-                .is_err()
-                && usage_reporting_mode != "both"
-                && !enqueued_on_failure
-            {
-                // Only enqueue once on first failure , this brings risk that it may be duplicated
-                enqueued_on_failure = true;
-
-                for trigger_json in triggers.clone() {
-                    let Ok(mut trigger) = json::from_value::<TriggerData>(trigger_json) else {
-                        log::warn!(
-                            "[SELF-REPORTING] Skipping un-parseable TriggerData while re-enqueueing"
-                        );
-                        continue;
-                    };
-                    // Records written by a pre-rename build carry the legacy
-                    // outcome vocabulary; correct them before re-enqueueing.
-                    trigger.normalize_legacy_outcome();
-                    if let Err(e) =
-                        usage_reporting::enqueue(ReportingData::Trigger(Box::new(trigger))).await
-                    {
-                        log::error!(
-                            "[SELF-REPORTING] Error in pushing back un-ingested TriggerData to UsageQueue: {e}"
-                        );
-                    }
-                }
-            }
-        }
+        writes.extend(plan_triggers(triggers).await);
     }
 
-    let mut per_org_map = HashMap::new();
-    if usage_reporting_mode != "remote" {
-        for trigger_json in triggers {
-            if let Ok(mut trigger) = json::from_value::<TriggerData>(trigger_json.clone()) {
-                trigger.normalize_legacy_outcome();
-                let org_id = &trigger.org;
-                // The fan-out above already wrote every trigger into these orgs
-                if additional_reporting_orgs.contains(org_id) {
-                    continue;
-                }
-                #[cfg(feature = "cloud")]
-                match organization::is_org_in_free_trial_period(org_id).await {
-                    Ok(ongoing) => {
-                        if !ongoing {
-                            continue;
-                        }
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "error checking for trial period for trigger ingestion for {org_id} : {e}"
-                        );
-                        continue;
-                    }
-                }
-                let entry = per_org_map.entry(org_id.clone()).or_insert(vec![]);
-                entry.push(trigger_json);
-            }
-        }
-        for (org, values) in per_org_map.into_iter() {
-            let trigger_stream = StreamParams::new(&org, TRIGGERS_STREAM, StreamType::Logs);
-
-            // before pushing to own org ensure that we have a proper triggers stream schema in
-            // place
-            if let Err(e) = super::triggers_schema::ensure_triggers_stream_initialized(&org).await {
-                log::warn!(
-                    "[SELF-REPORTING] Failed to ensure triggers stream initialized for {org}: {e}"
-                );
-            }
-
-            if let Err(e) = super::ingestion::ingest_reporting_data(values, trigger_stream).await {
-                log::error!("error in ingesting trigger data for {org} : {e}");
-            }
-        }
-    }
-
+    let cfg = get_config();
     if cfg.common.usage_reporting_errors_enabled && !errors.is_empty() {
         let error_stream = StreamParams::new(META_ORG_ID, ERROR_STREAM, StreamType::Logs);
         if let Err(e) = super::ingestion::ingest_reporting_data(errors, error_stream).await {
@@ -223,39 +146,90 @@ async fn ingest_buffered_data(thread_id: usize, buffered: Vec<ReportingData>) {
         }
     }
 
-    // Batch upsert pipeline errors to DB
-    if !raw_errors.is_empty() {
-        let pipeline_errors: Vec<_> = raw_errors
-            .into_iter()
-            .filter_map(|error_data| {
-                // Only process pipeline errors
-                if let config::meta::self_reporting::error::ErrorSource::Pipeline(pipeline_error) =
-                    error_data.error_source
-                {
-                    Some((
-                        pipeline_error.pipeline_id.clone(),
-                        pipeline_error.pipeline_name.clone(),
-                        error_data.stream_params.org_id.to_string(),
-                        error_data._timestamp,
-                        pipeline_error,
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
+    upsert_pipeline_errors(thread_id, raw_errors).await;
+    writes
+}
 
-        if !pipeline_errors.is_empty() {
-            log::debug!(
-                "[SELF-REPORTING] thread_{thread_id} batch upserting {} pipeline errors to DB",
-                pipeline_errors.len()
-            );
-            if let Err(e) = crate::db::pipeline_errors::batch_upsert(pipeline_errors).await {
+async fn plan_triggers(triggers: Vec<json::Value>) -> Vec<PendingWrite> {
+    let additional_reporting_orgs =
+        collect_additional_reporting_orgs(&get_config().common.additional_reporting_orgs);
+    let own = if super::ingestion::reporting_mode() != "remote" {
+        own_org_triggers(&triggers, &additional_reporting_orgs).await
+    } else {
+        HashMap::new()
+    };
+    split_triggers(triggers, &additional_reporting_orgs, own)
+}
+
+/// Each org's own triggers, for orgs the additional-org fan-out does not already cover.
+async fn own_org_triggers(
+    triggers: &[json::Value],
+    additional_reporting_orgs: &[String],
+) -> HashMap<String, Vec<json::Value>> {
+    let mut per_org: HashMap<String, Vec<json::Value>> = HashMap::new();
+    for trigger_json in triggers {
+        let Ok(mut trigger) = json::from_value::<TriggerData>(trigger_json.clone()) else {
+            continue;
+        };
+        trigger.normalize_legacy_outcome();
+        let org_id = &trigger.org;
+        if additional_reporting_orgs.contains(org_id) {
+            continue;
+        }
+        #[cfg(feature = "cloud")]
+        match organization::is_org_in_free_trial_period(org_id).await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
                 log::error!(
-                    "[SELF-REPORTING] thread_{thread_id} failed to batch upsert pipeline errors to DB: {e}"
+                    "error checking for trial period for trigger ingestion for {org_id} : {e}"
                 );
+                continue;
             }
         }
+        per_org
+            .entry(org_id.clone())
+            .or_default()
+            .push(trigger_json.clone());
+    }
+    per_org
+}
+
+async fn upsert_pipeline_errors(
+    thread_id: usize,
+    raw_errors: Vec<config::meta::self_reporting::error::ErrorData>,
+) {
+    let pipeline_errors: Vec<_> = raw_errors
+        .into_iter()
+        .filter_map(|error_data| {
+            // Only process pipeline errors
+            if let config::meta::self_reporting::error::ErrorSource::Pipeline(pipeline_error) =
+                error_data.error_source
+            {
+                Some((
+                    pipeline_error.pipeline_id.clone(),
+                    pipeline_error.pipeline_name.clone(),
+                    error_data.stream_params.org_id.to_string(),
+                    error_data._timestamp,
+                    pipeline_error,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if pipeline_errors.is_empty() {
+        return;
+    }
+    log::debug!(
+        "[SELF-REPORTING] thread_{thread_id} batch upserting {} pipeline errors to DB",
+        pipeline_errors.len()
+    );
+    if let Err(e) = crate::db::pipeline_errors::batch_upsert(pipeline_errors).await {
+        log::error!(
+            "[SELF-REPORTING] thread_{thread_id} failed to batch upsert pipeline errors to DB: {e}"
+        );
     }
 }
 

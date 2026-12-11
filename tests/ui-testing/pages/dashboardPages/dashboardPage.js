@@ -114,9 +114,8 @@ export class DashboardPage {
     this.dateTimePickerDayOne = page
       .locator('[data-test^="daterangecalendar-cell-"][data-test$="-01"]')
       .first();
-    // OTime exposes its trigger via `data-test="datetime-start-time"` /
-    // `data-test="datetime-end-time"` (forwarded onto the PopoverTrigger in
-    // OTime.vue and wired into DateTime.vue's two <OTime> instances).
+    // DateTime.vue's Start/End OTime fields: the data-test sits on the field
+    // wrapper, and the 24-hour HH:MM:SS text input is inside it.
     this.dateTimePickerStartTime = page.locator(
       '[data-test="datetime-start-time"]',
     );
@@ -512,18 +511,10 @@ export class DashboardPage {
     await this.page.waitForTimeout(2000);
   }
   async fillTimeRange(startTime, endTime) {
-    // Day cells and OTime triggers are now selected via data-test only
-    // (`daterangecalendar-cell-*` for the calendar, `datetime-start-time` /
-    // `datetime-end-time` for the OTime triggers). The new OTime renders a
-    // clock-face popover (not a text input), so we click the trigger to
-    // open the picker — full clock-face time entry is performed by callers
-    // via the clock-face helpers when a precise time is required.
     await this.dateTimePickerDayOne.click();
-    await this.dateTimePickerStartTime.click();
-    await this.page.keyboard.type(startTime);
+    await this.dateTimePickerStartTime.locator('input').fill(startTime);
     await this.dateTimePickerDayOne.click();
-    await this.dateTimePickerEndTime.click();
-    await this.page.keyboard.type(endTime);
+    await this.dateTimePickerEndTime.locator('input').fill(endTime);
   }
   async verifyDateTime(startTime, endTime) {
     await expect(this.dateTimeButton).toContainText(`${startTime} - ${endTime}`);

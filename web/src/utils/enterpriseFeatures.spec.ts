@@ -27,6 +27,7 @@ import {
   buildFeatureGateContext,
   isFeatureKey,
   withFeatureGate,
+  featureLockedLocation,
   cipherKeysEnabled,
 } from "@/utils/enterpriseFeatures";
 
@@ -53,12 +54,10 @@ describe("enterpriseFeatures", () => {
   });
 
   describe("checkFeatureAccess — isEnterprise-only keys", () => {
-    it("locks an enterprise-only feature in OSS, with a message naming it", () => {
-      const ctx = buildFeatureGateContext();
-      const result = checkFeatureAccess("cipherKeys", ctx);
-      expect(result.allowed).toBe(false);
-      expect(result.message).toMatch(/Cipher Keys/);
-      expect(result.message).toMatch(/Enterprise/);
+    it("names the feature and Enterprise in the generic locked message", () => {
+      const message = lockedMessage("cipherKeys");
+      expect(message).toMatch(/Cipher Keys/);
+      expect(message).toMatch(/Enterprise/);
     });
 
     it("unlocks an enterprise-only feature in a self-hosted enterprise build", () => {
@@ -89,11 +88,11 @@ describe("enterpriseFeatures", () => {
       },
     );
 
-    it("stays visible-but-locked on OSS (not hidden) — only pure Cloud hides it", () => {
+    it("hides the feature entirely on OSS", () => {
       const result = checkFeatureAccess("cipherKeys", buildFeatureGateContext());
       expect(result.allowed).toBe(false);
-      expect(result.visible).toBe(true);
-      expect(result.message).not.toBe("");
+      expect(result.visible).toBe(false);
+      expect(result.message).toBe("");
     });
 
     // Self-hosted but not enterprise-only: OSS clusters too, and the node API answers there.
@@ -127,17 +126,19 @@ describe("enterpriseFeatures", () => {
       expect(checkFeatureAccess("workflows", buildFeatureGateContext()).allowed).toBe(true);
     });
 
-    // Cloud DOES offer these (the predicate includes isCloud), so locked
-    // never implies "pure cloud with nothing to offer" here — always
-    // visible, unlike the isEnterprise-only batch above.
-    it.each(["incidents", "workflows", "oncall", "rbac"] as const)(
-      "stays visible when locked in OSS (%s)",
-      (key) => {
-        const result = checkFeatureAccess(key, buildFeatureGateContext({ rbac_enabled: true }));
-        expect(result.allowed).toBe(false);
-        expect(result.visible).toBe(true);
-      },
-    );
+    it.each(["incidents", "workflows", "oncall", "rbac"] as const)("hides %s on OSS", (key) => {
+      const result = checkFeatureAccess(key, buildFeatureGateContext({ rbac_enabled: true }));
+      expect(result.allowed).toBe(false);
+      expect(result.visible).toBe(false);
+    });
+
+    // The edition offers RBAC, so the admin toggle being off locks it instead of hiding it.
+    it("stays visible when RBAC is switched off on Enterprise", () => {
+      config.isEnterprise = "true";
+      const result = checkFeatureAccess("rbac", buildFeatureGateContext({ rbac_enabled: false }));
+      expect(result.allowed).toBe(false);
+      expect(result.visible).toBe(true);
+    });
   });
 
   describe("checkFeatureAccess — rbac", () => {
@@ -190,23 +191,90 @@ describe("enterpriseFeatures", () => {
       expect(next).not.toHaveBeenCalled();
     });
 
-    it("redirects to the locked page, preserving org_identifier and the original path", () => {
+    it("redirects to the not-found page on OSS, keeping the path, query and hash", () => {
       const guard = vi.fn();
       const next = vi.fn();
       const to = {
+        path: "/settings/cipher_keys",
         query: { org_identifier: "o1" },
-        fullPath: "/settings/cipher_keys?org_identifier=o1",
+        hash: "#x",
+        fullPath: "/settings/cipher_keys?org_identifier=o1#x",
       };
       withFeatureGate("cipherKeys", guard)(to, {}, next);
       expect(guard).not.toHaveBeenCalled();
       expect(next).toHaveBeenCalledWith({
+        name: "notFound",
+        params: { catchAll: ["settings", "cipher_keys"] },
+        query: { org_identifier: "o1" },
+        hash: "#x",
+        replace: true,
+      });
+    });
+
+    it("redirects to the locked page when the feature is visible but locked, preserving org_identifier and the original path", () => {
+      config.isCloud = "true";
+      const guard = vi.fn();
+      const next = vi.fn();
+      const to = {
+        path: "/dbm/deadlocks",
+        query: { org_identifier: "o1" },
+        fullPath: "/dbm/deadlocks?org_identifier=o1",
+      };
+      withFeatureGate("dbmInsights", guard)(to, {}, next);
+      expect(guard).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledWith({
         name: "enterpriseFeatureLocked",
         query: {
-          feature: "cipherKeys",
+          feature: "dbmInsights",
           org_identifier: "o1",
-          redirect: "/settings/cipher_keys?org_identifier=o1",
+          redirect: "/dbm/deadlocks?org_identifier=o1",
         },
       });
+    });
+
+    it("redirects to the locked page when RBAC is switched off on Enterprise", () => {
+      config.isEnterprise = "true";
+      const next = vi.fn();
+      const to = { path: "/iam", query: {}, fullPath: "/iam" };
+      withFeatureGate("rbac", vi.fn(), () => buildFeatureGateContext({ rbac_enabled: false }))(
+        to,
+        {},
+        next,
+      );
+      expect(next.mock.calls[0][0].name).toBe("enterpriseFeatureLocked");
+    });
+  });
+
+  describe("featureLockedLocation", () => {
+    it("sends a hidden feature to not-found with the path split into catchAll segments", () => {
+      const to = { path: "/a/b", query: {}, hash: "", fullPath: "/a/b" };
+      expect(featureLockedLocation("passwordPolicy", to)).toEqual({
+        name: "notFound",
+        params: { catchAll: ["a", "b"] },
+        query: {},
+        hash: "",
+        replace: true,
+      });
+    });
+
+    it("keeps the locked page on a pure Cloud build even for a feature Cloud does not offer", () => {
+      config.isCloud = "true";
+      const location = featureLockedLocation("cipherKeys", {
+        path: "/x",
+        query: {},
+        fullPath: "/x",
+      });
+      expect(location.name).toBe("enterpriseFeatureLocked");
+    });
+
+    it("keeps the locked page for a visible feature on a pure Cloud build", () => {
+      config.isCloud = "true";
+      const location = featureLockedLocation("dbmInsights", {
+        path: "/x",
+        query: {},
+        fullPath: "/x",
+      });
+      expect(location.name).toBe("enterpriseFeatureLocked");
     });
   });
 
@@ -235,11 +303,19 @@ describe("enterpriseFeatures", () => {
       "dbmInsights",
     ] as const;
 
-    it.each(KEYS)("locks %s on OSS with a feature-specific pitch", (key) => {
+    it.each(KEYS)("hides %s on OSS", (key) => {
       const access = checkFeatureAccess(key, buildFeatureGateContext());
       expect(access.allowed).toBe(false);
+      expect(access.visible).toBe(false);
+      expect(access.message).toBe("");
+    });
+
+    it("locks dbmInsights on a pure Cloud build with a feature-specific pitch", () => {
+      config.isCloud = "true";
+      const access = checkFeatureAccess("dbmInsights", buildFeatureGateContext());
+      expect(access.allowed).toBe(false);
       expect(access.visible).toBe(true);
-      expect(access.message).toBe(enLocale.enterpriseFeature.pitch[key]);
+      expect(access.message).toBe(enLocale.enterpriseFeature.pitch.dbmInsights);
     });
 
     it.each(KEYS)("unlocks %s on an enterprise build", (key) => {

@@ -851,6 +851,7 @@ struct SearchDashboardPaths;
     service_accounts::delete,
     mcp::handle_mcp_post,
     mcp::handle_mcp_get,
+    mcp::handle_mcp_delete,
     mcp::oauth_authorization_server_metadata,
 ))]
 struct AlertPaths;

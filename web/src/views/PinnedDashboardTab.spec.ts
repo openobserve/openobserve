@@ -149,6 +149,14 @@ describe("PinnedDashboardTab", () => {
     expect(charts.props("allowPointExplore")).toBe(true);
   });
 
+  it("names its panels' unset tooltip times by bucket, as on the dashboard page", async () => {
+    await mountTab();
+
+    expect(
+      wrapper.findComponent({ name: "RenderDashboardCharts" }).props("autoTooltipTimeFormat"),
+    ).toBe(true);
+  });
+
   it("shows Refresh as a labelled primary button", async () => {
     await mountTab();
 

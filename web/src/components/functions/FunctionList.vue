@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="outline"
           size="sm"
-          icon-left="upload-file"
+          icon-left="file-import"
           data-test="function-list-import-function-btn"
           @click="goToImportFunction"
         >

@@ -73,7 +73,6 @@ impl AiFactoryPort for CorePort {
             end,
             SEARCH_SIZE,
             SEARCH_TIMEOUT_SECS,
-            false,
         );
         let trace_id = config::ider::generate();
         let input = SearchInput::internal(&trace_id, org, stream_type, req);

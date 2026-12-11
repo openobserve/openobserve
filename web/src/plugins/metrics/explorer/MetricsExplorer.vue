@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- `p-1.5`, the SAME padding the Logs and Traces toolbars use
          (SearchBar.vue:23 / traces SearchBar.vue:19), so the toolbars share geometry. -->
     <div
-      class="border-border-default flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
+      class="border-border-default min-h-toolbar-row flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
       data-test="metrics-explorer-filter-bar"
     >
       <!-- Page mode toggle at the start of the toolbar — Explore (browse grid)
@@ -428,8 +428,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the cards (not the full page), and the facet panel to its left runs
            the full height alongside it. -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <!-- Wraps at any width: a docked side panel narrows this column, not the viewport. The search
+             floors at its own content, because the toggle's labels vary by locale. -->
         <div
-          class="border-border-default flex flex-wrap items-center gap-2 border-b px-3 py-2 max-md:gap-y-1"
+          class="border-border-default @container/metrics-toolbar flex flex-wrap items-center gap-2 gap-y-1 border-b px-3 py-2"
+          data-test="metrics-explorer-search-row"
         >
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
@@ -441,7 +444,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-60 flex-1 max-md:basis-full"
+            class="min-w-auto flex-1 max-md:basis-full"
+            :input-attrs="SEARCH_INPUT_ATTRS"
           >
             <template #icon-right>
               <OToggleGroup
@@ -451,22 +455,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="metrics-explorer-data-scope"
                 @update:model-value="onDataScope"
               >
+                <!-- Below these row widths the widest locale's labels (fr) leave no five-character text box beside a
+                     query; mobile keeps 18rem, where its narrower items still fit at 320. The tooltips still describe the icons. -->
                 <OToggleGroupItem
                   value="with-data"
                   size="xs"
                   icon-left="show-chart"
-                  :title="t('metrics.explorer.withDataTitle')"
+                  :tooltip="t('metrics.explorer.withDataTitle')"
                   data-test="metrics-explorer-hide-empty"
-                  >{{ t("metrics.explorer.withData") }}</OToggleGroupItem
                 >
+                  <span
+                    class="lg:@max-[19.25rem]/metrics-toolbar:sr-only @max-[18rem]/metrics-toolbar:sr-only"
+                    >{{ t("metrics.explorer.withData") }}</span
+                  >
+                </OToggleGroupItem>
                 <OToggleGroupItem
                   value="all"
                   size="xs"
                   icon-left="all-inclusive"
-                  :title="t('metrics.explorer.allTitle')"
+                  :tooltip="t('metrics.explorer.allTitle')"
                   data-test="metrics-explorer-show-all"
-                  >{{ t("metrics.explorer.all") }}</OToggleGroupItem
                 >
+                  <span
+                    class="lg:@max-[19.25rem]/metrics-toolbar:sr-only @max-[18rem]/metrics-toolbar:sr-only"
+                    >{{ t("metrics.explorer.all") }}</span
+                  >
+                </OToggleGroupItem>
               </OToggleGroup>
             </template>
           </OSearchInput>
@@ -487,9 +501,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template v-else>{{ settledCount.state.value.value }}</template>
           </span>
 
+          <!-- Wrapping cannot shrink one strip, so below the widest locale's strip it scrolls in its own
+               track; gated, because the scroll box clips the active chip's shadow. -->
           <OToggleGroup
             :model-value="[...grid.usageFilters.value]"
             type="multiple"
+            class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
             data-test="metrics-explorer-usage-filter"
             @update:model-value="onUsageFilterChange"
           >
@@ -519,7 +536,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("metrics.explorer.usageFailed") }}
           </OButton>
 
-          <OToggleGroup v-model="sortModel" type="single" data-test="metrics-explorer-sort">
+          <OToggleGroup
+            v-model="sortModel"
+            type="single"
+            class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
+            data-test="metrics-explorer-sort"
+          >
             <OToggleGroupItem
               v-for="opt in sortOptions"
               :key="opt.value"
@@ -983,6 +1005,9 @@ const CARD_HEIGHT = 224;
  * The same in both views (one constant rather than two, so they cannot drift).
  */
 const ROW_HEIGHT = CARD_HEIGHT + ROW_GAP;
+
+// The native default `size` of twenty characters would set most of the search's floor; five keeps a short text box.
+const SEARCH_INPUT_ATTRS = { size: 5 };
 
 export default defineComponent({
   name: "MetricsExplorer",
@@ -2728,6 +2753,7 @@ export default defineComponent({
       gridVisible,
       settledCount,
       STALE_DIM,
+      SEARCH_INPUT_ATTRS,
       failedSummary,
       rangeStatusShown,
       rangeStatusText,

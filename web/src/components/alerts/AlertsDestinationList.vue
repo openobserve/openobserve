@@ -56,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="importDestination"
           data-test="destination-import"
+          icon-left="file-import"
           >{{ t(`dashboard.import`) }}</OButton
         >
       </template>

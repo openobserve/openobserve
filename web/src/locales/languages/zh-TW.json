@@ -9557,6 +9557,10 @@
     "chartTooltipSingle": "單一",
     "chartTooltipAll": "所有序列",
     "tooltipSort": "提示框排序",
+    "tooltipTimeFormat": "提示框時間格式",
+    "tooltipTimeFormatDateTime": "日期和時間",
+    "tooltipTimeFormatDate": "僅日期",
+    "tooltipTimeFormatTime": "僅時間",
     "sortNone": "無",
     "sortUnsorted": "不排序",
     "connectNullsThreshold": "連接間隔上限（秒）",
@@ -29473,6 +29477,7 @@
         "notAssessed": "未評估"
       },
       "noLimitHint": "此引擎的接收器不會自行發布連線限制，因此僅顯示計數。設定卡片的連線限制配方 (sqlquery/mysql_limits) 會收集 max_connections 並將其轉換為百分比。",
+      "noLimitPublishedHint": "此引擎的接收器不會發布連線上限，因此僅顯示連線數。",
       "trendLabel": "所選時間範圍內的連線數",
       "cacheHit": "快取命中 {percent}",
       "deadlocks": "{count} 個死結 | {count} 個死結",
@@ -29487,7 +29492,7 @@
         "noReceiverHint": "您的應用程式正在查詢此資料庫，但沒有 {engine} 接收器傳送其伺服器指標。將 {engine} 接收器新增至您的收集器以填滿此欄位。",
         "noReceiverMariadbHint": "您的應用程式正在查詢此 MariaDB 伺服器，但沒有項目傳送其伺服器指標。沒有獨立的 MariaDB 接收器 — 將 MySQL 接收器指向此執行個體，其指標即可填滿此欄位。",
         "engineUnsupported": "未為 {engine} 收集",
-        "engineUnsupportedHint": "執行個體指標會為 PostgreSQL、MySQL 和 MariaDB 收集 — 目前沒有為 {engine} 連接任何接收器，因此此欄位保持空白。這是覆蓋範圍說明，而非健康狀態判定。",
+        "engineUnsupportedHint": "執行個體指標會為 PostgreSQL、MySQL、MariaDB、SQL Server 和 MongoDB 收集 — 目前沒有為 {engine} 連接任何接收器，因此此欄位保持空白。這是覆蓋範圍說明，而非健康狀態判定。",
         "unreadable": "無法讀取執行個體指標",
         "unreadableHint": "指標串流存在但無法讀取。這通常是權限問題，而非資料庫本身有問題。"
       },

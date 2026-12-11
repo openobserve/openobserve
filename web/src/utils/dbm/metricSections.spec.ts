@@ -77,6 +77,29 @@ describe("availableDbmSections", () => {
   });
 });
 
+describe("availableDbmSections — engine scope", () => {
+  const serverPanels = (system?: string | null) =>
+    availableDbmSections(PG_STREAMS, undefined, system)
+      .flatMap((s) => s.panels)
+      .filter((p) => p.source !== "promql")
+      .map((p) => p.key);
+
+  it("drops the per-query counter panels for engines whose feed carries none", () => {
+    expect(serverPanels("mssql")).toEqual([]);
+    expect(serverPanels("MongoDB")).toEqual([]);
+    expect(availableDbmSections(new Set(), undefined, "mongodb").map((s) => s.key)).not.toContain(
+      "blocks",
+    );
+  });
+
+  it("keeps them for PostgreSQL, MySQL and an unscoped fleet", () => {
+    for (const system of ["postgresql", "mysql", "mariadb", null, undefined]) {
+      expect(serverPanels(system)).toEqual(serverPanels());
+      expect(serverPanels(system)).toContain("calls");
+    }
+  });
+});
+
 describe("catalogConsumedStreams", () => {
   it("names the metric streams the catalog charts, so the remainder grid can skip them", () => {
     const consumed = catalogConsumedStreams(PG_STREAMS);

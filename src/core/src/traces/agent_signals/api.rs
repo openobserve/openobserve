@@ -24,6 +24,8 @@
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
+use config::meta::search::Request;
+#[cfg(feature = "enterprise")]
 use search_service::input::SearchInput;
 use serde::Deserialize;
 
@@ -100,27 +102,9 @@ pub async fn get_agent_signals(
         return MetaHttpResponse::json(serde_json::json!({ "signals": [] }));
     };
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, req);
@@ -399,27 +383,9 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
          LIMIT 10000"
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time: read_start,
-            end_time: read_end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, read_start, read_end)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
@@ -466,27 +432,9 @@ async fn fetch_arm_failures(
          LIMIT 10000"
     );
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 10000,
-            start_time: read_start,
-            end_time: read_end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 30,
-        search_type: None,
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, read_start, read_end)
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);

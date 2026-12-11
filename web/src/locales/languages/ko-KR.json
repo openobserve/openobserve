@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "단일",
     "chartTooltipAll": "모든 시리즈",
     "tooltipSort": "툴팁 정렬",
+    "tooltipTimeFormat": "툴팁 시간 형식",
+    "tooltipTimeFormatDateTime": "날짜 및 시간",
+    "tooltipTimeFormatDate": "날짜만",
+    "tooltipTimeFormatTime": "시간만",
     "sortNone": "없음",
     "sortUnsorted": "정렬 안 함",
     "connectNullsThreshold": "최대 간격 연결 (초)",
@@ -29478,6 +29482,7 @@
         "notAssessed": "평가되지 않음"
       },
       "noLimitHint": "이 엔진의 수신기는 자체적으로 연결 한도를 게시하지 않으므로 개수만 표시됩니다. 설정 카드의 연결 한도 레시피(sqlquery/mysql_limits)는 max_connections를 수집하여 백분율로 변환합니다.",
+      "noLimitPublishedHint": "이 엔진의 수신기는 연결 한도를 게시하지 않으므로 연결 수만 표시됩니다.",
       "trendLabel": "선택한 기간 동안의 연결",
       "cacheHit": "캐시 적중 {percent}",
       "deadlocks": "{count} 교착 상태 | {count} 교착 상태",
@@ -29492,7 +29497,7 @@
         "noReceiverHint": "애플리케이션이 이 데이터베이스를 쿼리하고 있지만 이에 대한 서버 메트릭을 보내는 {engine} 수신기가 없습니다. 이 열을 채우려면 수집기에 {engine} 수신기를 추가하세요.",
         "noReceiverMariadbHint": "애플리케이션이 이 MariaDB 서버를 쿼리하고 있지만 서버 메트릭을 보내는 항목이 없습니다. 별도의 MariaDB 수신기는 없습니다 — MySQL 수신기를 이 인스턴스에 지정하면 해당 메트릭이 이 열을 채웁니다.",
         "engineUnsupported": "{engine}에 대해 수집되지 않음",
-        "engineUnsupportedHint": "인스턴스 메트릭은 PostgreSQL, MySQL, MariaDB에 대해 수집됩니다 — 아직 {engine}용 수신기가 연결되어 있지 않으므로 이 열은 비어 있습니다. 이는 상태 판정이 아니라 적용 범위에 대한 참고 사항입니다.",
+        "engineUnsupportedHint": "인스턴스 메트릭은 PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB에 대해 수집됩니다 — 아직 {engine}용 수신기가 연결되어 있지 않으므로 이 열은 비어 있습니다. 이는 상태 판정이 아니라 적용 범위에 대한 참고 사항입니다.",
         "unreadable": "인스턴스 메트릭을 읽을 수 없습니다",
         "unreadableHint": "메트릭 스트림이 존재하지만 읽을 수 없습니다. 이는 일반적으로 데이터베이스 자체의 문제라기보다 권한 문제입니다."
       },

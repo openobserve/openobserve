@@ -87,10 +87,10 @@ export class AlertCalibrationPage {
     return runs.isVisible();
   }
 
-  async openRunsExpectingUpgradeScreen() {
+  async openRunsExpectingNotFound() {
     await this.page.goto(this.runsUrl, { waitUntil: 'domcontentloaded' });
-    await expect(this.page).toHaveURL(/\/enterprise-locked\?feature=alertCalibration/);
-    await expect(this.page.locator('[data-test="enterprise-feature-locked"]')).toBeVisible({ timeout: 15000 });
+    await expect(this.page.locator('[data-test="error-404-go-home-btn"]')).toBeVisible({ timeout: 15000 });
+    await expect(this.page.locator('[data-test="enterprise-feature-locked"]')).toHaveCount(0);
     await expect(this.page.locator(this.runsPage)).toHaveCount(0);
   }
 

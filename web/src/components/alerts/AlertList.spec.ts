@@ -3154,23 +3154,20 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tabValues).toContain("anomalyDetection");
   });
 
-  it("should show anomalyDetection tab locked when isEnterprise=false (opensource frontend)", async () => {
+  it("should omit the anomalyDetection tab when isEnterprise=false (opensource frontend)", async () => {
     (config as any).isEnterprise = "false";
     (config as any).isCloud = "false";
     (store.state as any).zoConfig.build_type = "enterprise";
 
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
-  it("should show anomalyDetection tab locked by default (no env vars set)", async () => {
-    // isEnterprise defaults to "false" → feature locked, not hidden
+  it("should omit the anomalyDetection tab by default (no env vars set)", async () => {
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
   it("should include anomalyDetection tab in alertTabs when enabled", async () => {
@@ -3184,14 +3181,13 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tabValues).toContain("anomalyDetection");
   });
 
-  it("should show anomalyDetection tab locked in alertTabs when not entitled", async () => {
+  it("should omit the anomalyDetection tab from alertTabs when not entitled", async () => {
     (config as any).isEnterprise = "false";
     (config as any).isCloud = "false";
 
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
   it("should fall back activeTab to 'all' when anomalyDetection tab requested but feature disabled", async () => {
@@ -3685,6 +3681,13 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       // The row-level badge/count elements live inside OTable's row rendering,
       // which this harness does not reach; the mapping above is the unit here.
       expect(row.alert_id).toBe("composite-1");
+    });
+
+    // The row's count reads this key; the dashboards Alert list keeps its own children count.
+    it("counts a composite's sub-alerts, one in the singular", () => {
+      const t = i18n.global.t as (key: string, named: Record<string, unknown>) => string;
+      expect(t("alerts.composite.subAlertCount", { count: 1 })).toBe("1 sub-alert");
+      expect(t("alerts.composite.subAlertCount", { count: 3 })).toBe("3 sub-alerts");
     });
 
     it("exposes Composite as a distinct list filter", async () => {
@@ -4807,6 +4810,102 @@ describe("AlertList - first run and the alert library", () => {
     expect(push).toHaveBeenCalledWith(
       expect.objectContaining({ query: expect.objectContaining({ action: "import" }) }),
     );
+  });
+
+  const setupSteps = (wrapper: any) => wrapper.find('[data-test="alert-list-setup-steps"]');
+  // mountEmpty only empties the table; first run means the folder itself holds no alert.
+  const mountFirstRun = async () => {
+    const wrapper = await mountEmpty();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.getAlertsFn(store, "default", "", true, "", true);
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+    return wrapper;
+  };
+  const stepDone = (wrapper: any) =>
+    wrapper.findAllComponents({ name: "OStep" }).map((s: any) => s.props("done"));
+
+  it("walks a first-run org through Template, Destination and Alert, Destination next", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [] } as any);
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(2);
+    expect(stepDone(wrapper)).toEqual([true, false, false]);
+    expect(setupSteps(wrapper).text()).toContain(
+      "Optional. The alert still runs and records its history, but no destination is notified.",
+    );
+
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-setup-new-destination"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "alertDestinations",
+        query: expect.objectContaining({ action: "add" }),
+      }),
+    );
+  });
+
+  it("ticks Destination once the org has one and moves on to the alert", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [{ name: "ops-email" }] } as any);
+    const wrapper = await mountFirstRun();
+
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(3);
+    expect(stepDone(wrapper)).toEqual([true, true, false]);
+    expect(wrapper.find('[data-test="alert-list-setup-new-destination"]').exists()).toBe(false);
+  });
+
+  // The type tabs read only their own type, so an empty one is no proof the folder is empty.
+  it("shows no setup steps on an empty type tab of a folder that holds other alerts", async () => {
+    const wrapper: any = await mountList();
+    await wrapper.vm.refreshDestination();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.onAlertTabChange("composite");
+    await flushPromises();
+
+    expect(wrapper.vm.activeTab).toBe("composite");
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step while the destination list is still loading", async () => {
+    queryClient.clear();
+    destinationsSvc.list.mockReturnValue(new Promise(() => {}) as any);
+    const wrapper = await mountFirstRun();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read templates", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    templatesSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.getTemplates(true);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="alert-list-create-template-text"]').exists()).toBe(false);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read destinations", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    destinationsSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("shows no setup steps on a filtered empty list, or while the folder holds alerts", async () => {
+    const wrapper = await mountEmpty();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+    wrapper.vm.filterQuery = "nothing-matches";
+    await flushPromises();
+    expect(setupSteps(wrapper).exists()).toBe(false);
   });
 
   it("keeps the filtered empty state to Clear filters alone", async () => {

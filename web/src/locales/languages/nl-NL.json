@@ -9562,6 +9562,10 @@
     "chartTooltipSingle": "Enkel",
     "chartTooltipAll": "Alle reeksen",
     "tooltipSort": "Volgorde tooltip",
+    "tooltipTimeFormat": "Tijdnotatie tooltip",
+    "tooltipTimeFormatDateTime": "Datum en tijd",
+    "tooltipTimeFormatDate": "Alleen datum",
+    "tooltipTimeFormatTime": "Alleen tijd",
     "sortNone": "Geen",
     "sortUnsorted": "Ongesorteerd",
     "connectNullsThreshold": "Gaten verbinden tot (seconden)",
@@ -29478,6 +29482,7 @@
         "notAssessed": "Niet beoordeeld"
       },
       "noLimitHint": "De receiver voor deze engine publiceert zelf geen verbindingslimiet, dus alleen het aantal wordt weergegeven. Het recept voor verbindingslimieten van de installatiekaart (sqlquery/mysql_limits) verzamelt max_connections en zet dit om in een percentage.",
+      "noLimitPublishedHint": "De receiver van deze engine publiceert geen verbindingslimiet, dus alleen het aantal wordt getoond.",
       "trendLabel": "Verbindingen over het geselecteerde venster",
       "cacheHit": "Cache-hit {percent}",
       "deadlocks": "{count} deadlock | {count} deadlocks",
@@ -29492,7 +29497,7 @@
         "noReceiverHint": "Je applicaties bevragen deze database, maar er is geen {engine}-receiver die servermetrieken hiervoor verzendt. Voeg de {engine}-receiver toe aan je collector om deze kolom te vullen.",
         "noReceiverMariadbHint": "Je applicaties bevragen deze MariaDB-server, maar er worden geen servermetrieken voor verzonden. Er is geen aparte MariaDB-receiver — richt een MySQL-receiver op deze instantie en de metrieken vullen deze kolom.",
         "engineUnsupported": "Niet verzameld voor {engine}",
-        "engineUnsupportedHint": "Instantiemetrieken worden verzameld voor PostgreSQL, MySQL en MariaDB — er is nog geen receiver gekoppeld voor {engine}, dus deze kolom blijft leeg. Dat is een dekkingsnotitie, geen gezondheidsoordeel.",
+        "engineUnsupportedHint": "Instantiemetrieken worden verzameld voor PostgreSQL, MySQL, MariaDB, SQL Server en MongoDB — er is nog geen receiver gekoppeld voor {engine}, dus deze kolom blijft leeg. Dat is een dekkingsnotitie, geen gezondheidsoordeel.",
         "unreadable": "Instantiemetrieken konden niet worden gelezen",
         "unreadableHint": "De metriekstreams bestaan, maar konden niet worden gelezen. Dit is meestal een rechtenprobleem en niet iets dat mis is met de database."
       },
