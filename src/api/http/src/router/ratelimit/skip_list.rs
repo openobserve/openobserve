@@ -266,6 +266,29 @@ mod tests {
         }
     }
 
+    /// Mounted beside the `/api` nest; routers dispatch `/aws`, `/gcp`, `/rum`, `/datadog` inside
+    /// the layer.
+    #[test]
+    fn ingestion_outside_api_is_never_limited() {
+        for path in [
+            "/aws/org1/stream1/_kinesis_firehose",
+            "/gcp/org1/stream1/_sub",
+            "/rum/v1/org1/logs",
+            "/rum/v1/org1/replay",
+            "/rum/v1/org1/rum",
+            "/datadog/org1/api/v2/series",
+            "/datadog/org1/api/beta/sketches",
+            "/datadog/org1/api/v1/check_run",
+            "/datadog/org1/api/v0.2/traces",
+            "/datadog/org1/api/v2/logs",
+            "/datadog/org1/v1/input",
+            "/services/collector",
+            "/services/collector/event",
+        ] {
+            assert!(is_skipped(&Method::POST, path), "{path}");
+        }
+    }
+
     #[test]
     fn listed_routes_are_skipped_on_their_methods_only() {
         for (method, path) in [
