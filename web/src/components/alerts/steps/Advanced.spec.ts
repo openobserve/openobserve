@@ -32,6 +32,7 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { createAdvancedSchema } from "@/components/alerts/AddAlert.schema";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -287,13 +288,25 @@ describe("Advanced — on-call team picker", () => {
     const options = (host: any) =>
       host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions;
     let savedConfig: any;
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
 
     beforeEach(() => {
       savedConfig = store.state.zoConfig;
+      config.isEnterprise = "true";
       lockOnCall();
     });
     afterEach(() => {
       store.state.zoConfig = savedConfig;
+      Object.assign(config, edition);
+    });
+
+    it("shows nothing, not even a lock, on an OSS build", async () => {
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+      const host = mountDescendant();
+      await seedTeam(host, "tm_sre", { tm_sre: "Platform SRE" });
+      expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(false);
+      expect(host.find('[data-test="alert-oncall-team-locked"]').exists()).toBe(false);
     });
 
     it("shows a kept team by name with the lock, and fetches nothing", async () => {

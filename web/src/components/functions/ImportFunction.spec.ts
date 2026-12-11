@@ -557,20 +557,19 @@ describe("ImportFunction", () => {
       expect(wrapper.vm.bodyLanguage(0)).toBe("vrl");
     });
 
-    // OSS builds cannot run JavaScript, so the option is shown locked (not
-    // hidden) but still selectable — picking it opens the upgrade dialog
+    // OSS builds cannot run JavaScript, so the option is not offered at all
     // instead of trading this validation error for a server-side one.
-    it("offers a JavaScript option on OSS, locked via isJsAllowed", async () => {
+    it("offers no JavaScript option on OSS", async () => {
       (config as any).isEnterprise = "false";
       const wrapper = mountScreen();
       await flushPromises();
 
       const options = wrapper.vm.transTypeOptions;
-      expect(options.map((o: any) => o.value)).toEqual(["0", "1"]);
+      expect(options.map((o: any) => o.value)).toEqual(["0"]);
       expect(wrapper.vm.isJsAllowed).toBe(false);
     });
 
-    it("offers an unlocked JavaScript option where the build can run it", async () => {
+    it("offers a JavaScript option where the build can run it", async () => {
       (config as any).isEnterprise = "true";
       const wrapper = mountScreen();
       await flushPromises();
@@ -580,7 +579,16 @@ describe("ImportFunction", () => {
       expect(wrapper.vm.isJsAllowed).toBe(true);
     });
 
-    it("picking the locked JavaScript option opens the upgrade dialog instead of selecting it", async () => {
+    it("keeps the JavaScript option for the _meta org on OSS", async () => {
+      (config as any).isEnterprise = "false";
+      store.state.selectedOrganization = { identifier: "_meta" };
+      const wrapper = mountScreen();
+      await flushPromises();
+
+      expect(wrapper.vm.transTypeOptions.map((o: any) => o.value)).toEqual(["0", "1"]);
+    });
+
+    it("refuses to select JavaScript on OSS without opening the upgrade dialog", async () => {
       (config as any).isEnterprise = "false";
       const wrapper = mountScreen();
       await flushPromises();
@@ -588,7 +596,8 @@ describe("ImportFunction", () => {
       const { isOpen, close } = useEnterpriseUpgradeDialog();
       close();
       wrapper.vm.updateTransType("1", 0);
-      expect(isOpen.value).toBe(true);
+      expect(isOpen.value).toBe(false);
+      expect(wrapper.vm.userSelectedTransType[0]).toBeUndefined();
     });
 
     it("takes unusable params from the params box", async () => {
@@ -632,8 +641,8 @@ describe("ImportFunction", () => {
     });
 
     it("re-sends the item once the language is corrected", async () => {
-      // JS must be entitled for this edition — otherwise selecting it opens
-      // the upgrade dialog instead of writing the correction.
+      // JS must be entitled for this edition — otherwise selecting it is refused
+      // instead of writing the correction.
       (config as any).isEnterprise = "true";
       mockCreate.mockRejectedValueOnce({
         response: { data: { message: "error[E203]: syntax error" } },
