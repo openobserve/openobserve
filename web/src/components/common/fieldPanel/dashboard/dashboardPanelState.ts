@@ -13,6 +13,7 @@ export interface DashboardStreamGroup {
   name: string;
   stream_alias?: string;
   schema: DashboardSchemaField[];
+  stats?: { doc_time_min?: number; doc_time_max?: number };
   settings?: { defined_schema_fields?: string[]; full_text_search_keys?: string[] };
 }
 
@@ -23,7 +24,7 @@ export interface DashboardStreamResult extends MetricStream {
 export interface DashboardPanelQuery {
   query?: string;
   customQuery?: boolean;
-  joins?: { stream?: string; streamAlias?: string }[];
+  joins?: { stream?: string; streamAlias?: string; streamType?: string }[];
   fields: {
     stream: string;
     stream_type: string;

@@ -397,6 +397,7 @@ import {
 } from "@/utils/dashboard/panelValidation";
 import { restoreDashboardPanelStreamType, saveDashboardPanelStream } from "@/utils/streamPersist";
 import { findPanelById } from "@/utils/dashboard/findPanel";
+import { restoreJoinStreamTypes } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import {
   applyEditorMountDefaults,
   applyPanelConfigDefaults,
@@ -983,6 +984,15 @@ export default defineComponent({
       return copy;
     };
 
+    // A join saved before the server kept its stream type gets it back from the SQL only here, so drafts compare without it.
+    const comparablePanel = (panel: any) => {
+      const copy = withoutGridLayout(panel);
+      copy.queries?.forEach((query: any) =>
+        query?.joins?.forEach((join: any) => delete join?.streamType),
+      );
+      return copy;
+    };
+
     /** Edit mode passes the server panel (undefined once deleted); a new panel passes null. */
     const findDraftToContinue = async (serverPanel: any): Promise<PanelDraft | null> => {
       if (!draftsEnabled) return null;
@@ -998,7 +1008,7 @@ export default defineComponent({
       const changedOnServer =
         editMode.value &&
         !!draft.basePanel &&
-        !isEqual(withoutGridLayout(draft.basePanel), withoutGridLayout(serverPanel));
+        !isEqual(comparablePanel(draft.basePanel), comparablePanel(serverPanel));
       const choice = await askRestore(draft, changedOnServer);
       if (editorDisposed) return null;
       if (choice === "fresh") deletePanelDraft(scope);
@@ -1091,6 +1101,7 @@ export default defineComponent({
         }
         // A newer version's choice selects no option here; Save keeps it rather than failing or dropping it.
         keepLoadedPanelChoices(dashboardPanelData.data);
+        dashboardPanelData.data.queries?.forEach(restoreJoinStreamTypes);
       } catch (e) {
         console.error("Error while parsing panel data", e);
       }
