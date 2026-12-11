@@ -1,0 +1,710 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<script setup lang="ts">
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+  watchEffect,
+  type ComponentPublicInstance,
+} from "vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import AlertLinkNote from "./AlertLinkNote.vue";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { isCountLimit } from "@/utils/alerts/alertReadBack";
+import { durationWords, formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
+import { useAlertStreamQuery } from "@/composables/alerts/useAlertStreamQuery";
+import {
+  ALERT_BACKTEST_SIGNAL_KEY,
+  ALERT_SUGGESTIONS_KEY,
+} from "@/composables/alerts/useAlertSuggestions";
+import { ALERT_TEST_RUN_KEY } from "@/composables/alerts/useAlertTestRun";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
+import { checkTimeText, testRunDay } from "@/utils/alerts/alertTestRun";
+import type { EvaluateAlertResponse } from "@/utils/alerts/alertEvaluate.types";
+import store from "@/stores";
+import {
+  backtestBucketMinutes,
+  backtestHintKey,
+  backtestWindows,
+  cronCheckTimes,
+  dailyVolume,
+  emptyDayHintKey,
+  realtimeDay,
+  windowedCountSql,
+} from "@/utils/alerts/alertBacktest";
+
+const props = defineProps<{
+  /** The builder's count-per-bucket SQL; its histogram is re-bucketed to fit every check window. */
+  query: string;
+  streamType: string;
+  /** Look-back in minutes. */
+  period: number;
+  operator: string;
+  threshold: number;
+  /** The alert's schedule; read by the replay of real check times. */
+  triggerCondition?: {
+    frequency: number;
+    frequency_type?: string;
+    cron?: string;
+    timezone?: string;
+    silence: number;
+  };
+  /** Real time: every matching event notifies, so the day is counted by the hour. */
+  realTime?: boolean;
+  /** Compares with past windows, which fire on any match while they hold no data. */
+  compares?: boolean;
+  /** Test it's panel passes the answer it shows; the day is then drawn from it alone, without a row. */
+  tested?: EvaluateAlertResponse | null;
+  /** Keep firing for, in seconds; once set, flapping advice has nothing to offer. */
+  keepFiringFor?: number;
+  /** The past window a comparison reads, when it holds no data. */
+  baselineEmpty?: I18nText | null;
+  /** The function (min or max) whose look back already makes the condition last. */
+  sustainedFn?: string | null;
+}>();
+
+/** The advice under the day; its action opens a setting by name, or else the element it targets. */
+interface DayHint {
+  text: I18nText | null;
+  action: I18nText | null;
+  setting?: string;
+  target?: string;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const HOURS = 24;
+const SAID_BY_TEST_IT: string[] = [
+  "alerts.sections.backtest.heldByMustLast",
+  emptyDayHintKey(true),
+  emptyDayHintKey(false),
+];
+const SUSTAINED_KEYS: string[] = [
+  "alerts.sections.backtest.noisySustained",
+  "alerts.sections.backtest.noisySustainedLower",
+];
+const REALTIME_BUCKET_MINUTES = 60;
+// Typing in a filter re-runs the query, so wait for a pause.
+const DEBOUNCE_MS = 700;
+// A day of a busy stream can scan for minutes; past this the answer is no longer worth the wait.
+const TIMEOUT_MS = 30_000;
+
+const { t } = useI18nTyped();
+const search = useAlertStreamQuery();
+
+const signal = inject(ALERT_BACKTEST_SIGNAL_KEY, null);
+const suggestions = inject(ALERT_SUGGESTIONS_KEY, null);
+const inPanel = computed(() => props.tested !== undefined);
+// Once Test it has run the alert as it stands, the day is the server's answer, for any query.
+const testRun = inject(ALERT_TEST_RUN_KEY, null);
+// A real-time row counts its own events: the dry run's counts stop at a cap per check.
+const server = computed(() => {
+  if (inPanel.value) return props.tested ?? null;
+  return props.realTime ? null : (testRun?.fresh.value ?? null);
+});
+const serverDay = computed(() => (server.value ? testRunDay(server.value) : null));
+
+const isCron = computed(() => props.triggerCondition?.frequency_type === "cron");
+// Without a schedule the alert checks once per look-back.
+const frequency = computed(() => Number(props.triggerCondition?.frequency) || props.period);
+const cronTimes = (endMs: number) =>
+  cronCheckTimes(
+    props.triggerCondition?.cron ?? "",
+    props.triggerCondition?.timezone,
+    endMs - DAY_MS,
+    endMs,
+  );
+
+const sql = computed(() => {
+  if (inPanel.value) return null;
+  if (props.realTime) return windowedCountSql(props.query, REALTIME_BUCKET_MINUTES);
+  if (isCron.value && !cronTimes(Date.now())?.length) return null;
+  const bucket = backtestBucketMinutes({
+    period: props.period,
+    frequency: frequency.value,
+    checkTimesMs: isCron.value ? [] : undefined,
+  });
+  return windowedCountSql(props.query, bucket);
+});
+// The scan depends on the schedule and look-back too, not only on the SQL.
+const runKey = computed(() =>
+  sql.value
+    ? [
+        props.streamType,
+        sql.value,
+        props.period,
+        props.triggerCondition?.frequency_type,
+        props.triggerCondition?.frequency,
+        props.triggerCondition?.cron,
+        props.triggerCondition?.timezone,
+      ].join("\u0000")
+    : null,
+);
+
+const rowRef = ref<ComponentPublicInstance | null>(null);
+// Without an observer (tests, old browsers) the row counts as on screen.
+const onScreen = ref(typeof IntersectionObserver === "undefined");
+const ranKey = ref<string | null>(null);
+const timedOut = ref(false);
+
+let startMs = Date.now() - DAY_MS;
+const checkTimesMs = shallowRef<number[] | undefined>();
+let debounce: ReturnType<typeof setTimeout> | undefined;
+let deadline: ReturnType<typeof setTimeout> | undefined;
+
+const stop = () => {
+  clearTimeout(deadline);
+  search.cancel();
+  ranKey.value = null;
+};
+
+const start = () => {
+  clearTimeout(debounce);
+  clearTimeout(deadline);
+  if (!sql.value) return;
+  const endMs = Date.now();
+  startMs = endMs - DAY_MS;
+  checkTimesMs.value = isCron.value && !props.realTime ? (cronTimes(endMs) ?? []) : undefined;
+  // The oldest check looks back one period before the day starts.
+  const queryStartMs = props.realTime ? startMs : startMs - props.period * 60_000;
+  const bucketMs =
+    (props.realTime
+      ? REALTIME_BUCKET_MINUTES
+      : backtestBucketMinutes({
+          period: props.period,
+          frequency: frequency.value,
+          checkTimesMs: checkTimesMs.value,
+        })) * 60_000;
+  timedOut.value = false;
+  ranKey.value = runKey.value;
+  search.run({
+    sql: sql.value,
+    streamType: props.streamType,
+    startTime: queryStartMs * 1000,
+    endTime: endMs * 1000,
+    // An explicit size, since -1 stops at the server's default of 1000 rows.
+    size: Math.ceil((endMs - queryStartMs) / bucketMs) + 1,
+  });
+  deadline = setTimeout(() => {
+    if (search.state.value !== "loading") return;
+    search.cancel();
+    timedOut.value = true;
+  }, TIMEOUT_MS);
+};
+
+watch(
+  [runKey, onScreen],
+  () => {
+    clearTimeout(debounce);
+    if (runKey.value === ranKey.value) return;
+    // A superseded day scan keeps loading the cluster, so stop it now rather than when the next one starts.
+    if (ranKey.value !== null) stop();
+    timedOut.value = false;
+    if (runKey.value && onScreen.value) debounce = setTimeout(start, DEBOUNCE_MS);
+  },
+  { immediate: true },
+);
+
+const observer =
+  typeof IntersectionObserver === "undefined"
+    ? null
+    : new IntersectionObserver((entries) => {
+        onScreen.value = entries.some((entry) => entry.isIntersecting);
+      });
+
+watch(
+  () => rowRef.value?.$el as Element | undefined,
+  (el, prev) => {
+    if (prev instanceof Element) observer?.unobserve(prev);
+    if (el instanceof Element) observer?.observe(el);
+  },
+);
+
+onBeforeUnmount(() => {
+  if (signal && !inPanel.value) signal.value = null;
+  if (testRun && !inPanel.value) testRun.eventDay.value = null;
+  clearTimeout(debounce);
+  clearTimeout(deadline);
+  observer?.disconnect();
+});
+
+const status = computed<"fixLimit" | "loading" | "slow" | "failed" | "ready">(() => {
+  if (server.value) return "ready";
+  if (!props.realTime && !isCountLimit(props.threshold)) return "fixLimit";
+  if (runKey.value !== ranKey.value) return "loading";
+  if (timedOut.value) return "slow";
+  if (search.state.value === "failed") return "failed";
+  return search.state.value === "ready" ? "ready" : "loading";
+});
+
+const result = computed(() =>
+  backtestWindows(search.hits.value, {
+    startMs,
+    hours: HOURS,
+    period: props.period,
+    frequency: frequency.value,
+    silence: Number(props.triggerCondition?.silence) || 0,
+    checkTimesMs: checkTimesMs.value,
+    operator: props.operator,
+    threshold: props.threshold,
+  }),
+);
+
+// The smallest gap stands in for "one check" of an irregular cron.
+const frequencyMinutes = computed(() => {
+  const times = checkTimesMs.value;
+  if (!times) return frequency.value;
+  const gaps = times.slice(1).map((at, i) => (at - times[i]) / 60_000);
+  return gaps.length ? Math.round(Math.min(...gaps)) : 24 * 60;
+});
+
+watchEffect(() => {
+  if (!signal || inPanel.value) return;
+  // Once Test it has answered, its checks are the day, so a replay never contradicts it.
+  const r = serverDay.value ?? result.value;
+  signal.value =
+    (sql.value || server.value) && status.value === "ready" && !props.realTime
+      ? {
+          checks: r.total,
+          alerts: r.alerts,
+          singleCheckSpikes: r.singleCheckSpikes,
+          refires: r.refires,
+          frequencyMinutes: frequencyMinutes.value,
+        }
+      : null;
+});
+
+// Test it states a real-time day from these counts, so its numbers and this row's are one.
+watchEffect(() => {
+  if (!testRun || inPanel.value || !props.realTime) return;
+  const ready = status.value === "ready" && !!sql.value;
+  const own = ready ? realtimeDay(search.hits.value, { startMs, hours: HOURS }) : null;
+  testRun.eventDay.value = own ? { events: own.events, windows: own.windows, startMs } : null;
+});
+
+// Without a WHERE, an empty day means the stream itself was quiet, not the filters.
+const filtered = computed(() => /\bWHERE\b/i.test(props.query));
+
+// The server and the replay give the same three counts; only the source differs.
+const counts = computed(() => serverDay.value ?? result.value);
+const silence = computed(() => Number(props.triggerCondition?.silence) || 0);
+const volume = computed(() => {
+  if (props.realTime) {
+    const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
+    return dailyVolume(
+      { events: own.events, fired: 0, alerts: 0, windows: own.windows },
+      true,
+      silence.value,
+    );
+  }
+  return dailyVolume({ ...counts.value, events: counts.value.events ?? 0 }, false);
+});
+const plural = (key: "matchingEvents" | "notifications", count: number) =>
+  t(`alerts.sections.backtest.${key}`, { count: formatNumber(count) }, count);
+// Real time notifies per event, so its day is events and the notifications the wait lets through.
+const volumeText = computed(() => {
+  const v = volume.value;
+  if (!props.realTime || !v || v.count === 0) return null;
+  const notifications = plural("notifications", v.notifications ?? v.count);
+  return silence.value > 0
+    ? t("alerts.sections.backtest.realtimeWait", {
+        events: plural("matchingEvents", v.count),
+        wait: durationWords(silence.value, t),
+        notifications,
+      })
+    : t("alerts.sections.backtest.realtimeEach", { notifications });
+});
+const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
+const waitAction = computed(() =>
+  formContext && volume.value
+    ? t(
+        silence.value > 0
+          ? "alerts.sections.backtest.changeWait"
+          : "alerts.sections.backtest.addWait",
+      )
+    : null,
+);
+// A noisy day puts its fix on the verdict line, so the folded strip still says what to do.
+const waitInline = computed(() => !!waitAction.value && (props.realTime || !!volume.value?.noisy));
+// Firing on more than half the checks reads as noise, whatever the wait lets through.
+const tooNoisy = computed(
+  () => !props.realTime && counts.value.total > 0 && counts.value.fired > counts.value.total / 2,
+);
+const openWait = () =>
+  formContext?.openSetting
+    ? formContext.openSetting("cooldown")
+    : formContext?.goToSection("notify");
+
+const hintKey = computed(() => {
+  if (props.realTime) return null;
+  // A value or PromQL alert compares with its own operator, not the count gate's.
+  const operator = server.value?.checks[0]?.operator ?? props.operator;
+  return backtestHintKey(counts.value.alerts, counts.value.total, operator, {
+    events: counts.value.events,
+    filtered: filtered.value,
+    pending: serverDay.value?.pending,
+    compares: props.compares,
+    baselineEmpty: !!props.baselineEmpty,
+    sustained: !!props.sustainedFn,
+  });
+});
+// A day with no events has nothing to test, so the form says that alone, without the empty strip.
+const emptyDay = computed(
+  () =>
+    !inPanel.value &&
+    status.value === "ready" &&
+    !!hintKey.value &&
+    [emptyDayHintKey(true), emptyDayHintKey(false)].includes(hintKey.value),
+);
+const hint = computed<DayHint | null>(() => {
+  const key = hintKey.value;
+  if (!key || emptyDay.value) return null;
+  // Test it's own lines say it, and the form's Would Have Fired row already offers the Must last action.
+  if (inPanel.value && SAID_BY_TEST_IT.includes(key)) return null;
+  if (key === "alerts.sections.backtest.neverNoBaseline")
+    return { text: t(key, { offset: props.baselineEmpty ?? "" }), action: null };
+  if (
+    key === "alerts.sections.backtest.noisyCompare" ||
+    key === "alerts.sections.backtest.neverCompare"
+  )
+    return {
+      text: t(key),
+      action: t("alerts.sections.backtest.changeCompare"),
+      target: "add-alert-compare-needs-baseline",
+    };
+  if (SUSTAINED_KEYS.includes(key))
+    return {
+      text: t(key, { fn: raw(props.sustainedFn ?? "") }),
+      action: t("alerts.sections.backtest.changeThreshold"),
+    };
+  const mustLast = [
+    "alerts.sections.backtest.heldByMustLast",
+    "alerts.sections.backtest.noisyMustLast",
+    "alerts.sections.backtest.noisyMustLastLower",
+  ].includes(key);
+  return {
+    text: t(key),
+    action: mustLast ? t("alerts.sections.backtest.changeMustLast") : null,
+    setting: "holdFor",
+  };
+});
+// In the form the advice's action rides on the verdict line and its words open with Show.
+const hintInline = computed(() => !inPanel.value && !!hint.value?.action);
+const noisyDay = computed(
+  () =>
+    tooNoisy.value ||
+    !!volume.value?.noisy ||
+    !!hintKey.value?.startsWith("alerts.sections.backtest.noisy"),
+);
+// With no 24-hour row in the form, no step 3 card can say it, so the panel offers Keep firing for itself.
+const flapHint = computed(() => {
+  const refires = serverDay.value?.refires ?? 0;
+  if (
+    !inPanel.value ||
+    props.realTime ||
+    signal?.value ||
+    !refires ||
+    (props.keepFiringFor ?? 0) > 0
+  )
+    return null;
+  return {
+    text: t(
+      "alerts.form.suggest.keepFiring",
+      { count: formatNumber(refires), minutes: formatNumber(2 * frequencyMinutes.value) },
+      refires,
+    ),
+    action: suggestions ? t("alerts.sections.backtest.changeKeepFiring") : null,
+  };
+});
+// Step 3's own suggestion writes the span this advice names, so both say one value.
+const openKeepFiring = () => suggestions?.add("keepFiring");
+const openHintTarget = async () => {
+  const setting = hint.value?.setting;
+  // Must last can sit under More options, which only the setting search opens.
+  if (setting && formContext?.openSetting) return formContext.openSetting(setting);
+  formContext?.goToSection("condition");
+  await nextTick();
+  const row = document.querySelector<HTMLElement>(`[data-test="${hint.value?.target}"]`);
+  if (row) formContext?.reveal(row);
+};
+
+interface DayHour {
+  /** Checks that fired in the hour; real time: its matching events. */
+  count: number;
+  /** What a full hour holds: its checks, or the busiest hour's events. */
+  capacity: number;
+  /** The checked value furthest past the threshold's side, when one was read. */
+  value: number | null;
+  untested: boolean;
+}
+
+// A "below" threshold watches the lowest value; every other operator the highest.
+const below = computed(
+  () => thresholdSide(server.value?.checks[0]?.operator ?? props.operator) === "below",
+);
+const hourIndex = (msFromStart: number) =>
+  Math.min(HOURS - 1, Math.max(0, Math.floor(msFromStart / HOUR_MS)));
+
+// The day by the hour, plus the last firing check and the day's extreme value, from the server or the replay.
+const day = computed(() => {
+  const hours: DayHour[] = Array.from({ length: HOURS }, () => ({
+    count: 0,
+    capacity: 0,
+    value: null,
+    untested: false,
+  }));
+  const extreme = (a: number | null, b: number) =>
+    a === null ? b : below.value ? Math.min(a, b) : Math.max(a, b);
+  let lastMs: number | null = null;
+  // A real-time day or a many-series check has no single value to set against the threshold.
+  let showsValues = !props.realTime;
+  let threshold: number | null = props.threshold;
+  const r = server.value;
+  if (r && serverDay.value) {
+    const untested = serverDay.value.untestedHours;
+    serverDay.value.hourTallies.forEach((tally, i) => {
+      hours[i] = {
+        count: r.is_real_time ? (serverDay.value!.hours[i] ? tally.events : 0) : tally.fired,
+        capacity: tally.checks,
+        value: tally.peak,
+        untested: i < untested,
+      };
+    });
+    for (const check of r.checks) {
+      if (check.fired && !check.skipped) lastMs = check.time / 1000;
+    }
+    showsValues = !r.is_real_time && !r.checks.some((c) => c.groups_total > 1);
+    threshold = r.checks.find((c) => c.threshold !== null)?.threshold ?? null;
+  } else if (props.realTime) {
+    const own = realtimeDay(search.hits.value, { startMs, hours: HOURS });
+    own.perHour.forEach((events, i) => (hours[i].count = events));
+    lastMs = own.lastMs;
+  } else {
+    for (const check of result.value.checks) {
+      const hour = hours[hourIndex(check.atMs - startMs)];
+      hour.capacity += 1;
+      hour.count += check.fired ? 1 : 0;
+      hour.value = extreme(hour.value, check.value);
+      if (check.fired) lastMs = check.atMs;
+    }
+  }
+  // Real time has no checks, so its busiest hour is the full mark.
+  if (props.realTime || r?.is_real_time) {
+    const busiest = Math.max(0, ...hours.map((h) => h.count));
+    hours.forEach((h) => (h.capacity = busiest));
+  }
+  const peak = hours.reduce<number | null>(
+    (p, h) => (h.value === null ? p : extreme(p, h.value)),
+    null,
+  );
+  return { hours, lastMs, peak, threshold: showsValues ? threshold : null };
+});
+
+const timeText = (ms: number) => checkTimeText(ms * 1000, store.state.timezone, Date.now());
+const valueClause = computed(() => {
+  const { peak, threshold } = day.value;
+  if (peak === null || threshold === null) return null;
+  return t(
+    below.value
+      ? "alerts.sections.backtest.verdictLowest"
+      : "alerts.sections.backtest.verdictHighest",
+    { peak: formatNumber(peak), threshold: formatNumber(threshold) },
+  );
+});
+const verdict = computed(() => {
+  const c = counts.value;
+  if (tooNoisy.value)
+    return t("alerts.sections.backtest.verdictNoisy", {
+      count: formatNumber(c.fired),
+      total: formatNumber(c.total),
+    });
+  // Real time notifies per event, held back only by the wait.
+  const alerts = props.realTime
+    ? (volume.value?.notifications ?? volume.value?.count ?? 0)
+    : c.alerts;
+  const lastMs = day.value.lastMs;
+  if (alerts > 0 && lastMs !== null)
+    return t(
+      "alerts.sections.backtest.verdictSome",
+      { count: formatNumber(alerts), time: timeText(lastMs) },
+      alerts,
+    );
+  return t("alerts.sections.backtest.verdictNone");
+});
+
+// A bar shades by how much of its hour fired: none, up to a third, up to two thirds, more.
+const SHADE_CLASSES = ["bg-surface-subtle", "bg-accent/30", "bg-accent/60", "bg-accent"];
+const hourShade = (hour: DayHour) => {
+  if (status.value !== "ready" || hour.count <= 0) return SHADE_CLASSES[0];
+  const share = hour.capacity > 0 ? hour.count / hour.capacity : 1;
+  return SHADE_CLASSES[share <= 1 / 3 ? 1 : share <= 2 / 3 ? 2 : 3];
+};
+// Each hour says when it is, how often it fired, and its extreme value.
+const hourTip = (index: number) => {
+  const hour = day.value.hours[index];
+  const dayStartMs = server.value ? server.value.end / 1000 - DAY_MS : startMs;
+  const from = dayStartMs + index * HOUR_MS;
+  const span = { from: timeText(from), to: timeText(from + HOUR_MS) };
+  if (hour.untested) return t("alerts.sections.backtest.hourUntested", span);
+  const alerts = t(
+    "alerts.sections.backtest.hourAlerts",
+    { count: formatNumber(hour.count) },
+    hour.count,
+  );
+  if (hour.value === null || day.value.threshold === null)
+    return t("alerts.sections.backtest.hourTip", { ...span, alerts });
+  return t(
+    below.value ? "alerts.sections.backtest.hourTipLowest" : "alerts.sections.backtest.hourTipPeak",
+    { ...span, alerts, value: formatNumber(hour.value) },
+  );
+};
+</script>
+
+<template>
+  <component
+    :is="inPanel ? 'div' : OSettingRow"
+    v-if="inPanel ? server : sql || server"
+    ref="rowRef"
+    v-bind="inPanel ? {} : { label: t('alerts.sections.backtest.label'), fill: true, wide: true }"
+    :data-test="inPanel ? 'alert-test-run-day' : 'add-alert-backtest'"
+  >
+    <p
+      v-if="status !== 'ready'"
+      class="text-text-secondary m-0 min-h-8.5 pt-[0.4375rem] text-sm"
+      data-test="add-alert-backtest-status"
+    >
+      {{
+        status === "fixLimit"
+          ? t("alerts.sections.condition.fixLimit")
+          : status === "slow"
+            ? t("alerts.sections.backtest.slow")
+            : status === "failed"
+              ? t("alerts.sections.backtest.failed")
+              : t("alerts.sections.backtest.loading")
+      }}
+      <OButton
+        v-if="status === 'slow' || status === 'failed'"
+        variant="link"
+        data-test="add-alert-backtest-retry"
+        @click="start"
+      >
+        {{ t("common.retry") }}
+      </OButton>
+    </p>
+    <p
+      v-else-if="!inPanel"
+      class="m-0 min-h-8.5 pt-[0.4375rem] text-sm"
+      :class="noisyDay ? 'text-status-warning-text' : 'text-text-body'"
+      data-test="add-alert-backtest-result"
+    >
+      <span v-if="emptyDay" class="text-text-secondary" data-test="add-alert-backtest-result-text">
+        {{
+          t(
+            filtered
+              ? "alerts.sections.backtest.emptyFiltered"
+              : "alerts.sections.backtest.emptyStream",
+          )
+        }}
+      </span>
+      <span v-else data-test="add-alert-backtest-result-text">
+        {{ verdict }} {{ valueClause }}
+      </span>
+      <span
+        v-if="server"
+        class="text-text-secondary ms-1 text-xs"
+        data-test="add-alert-backtest-source"
+      >
+        {{ t("alerts.sections.backtest.fromTestIt") }}
+      </span>
+      <OButton
+        v-if="waitInline"
+        variant="link"
+        class="ms-1"
+        data-test="add-alert-backtest-wait-action"
+        @click="openWait"
+      >
+        {{ waitAction }}
+      </OButton>
+      <OButton
+        v-if="hintInline"
+        variant="link"
+        class="ms-1"
+        data-test="add-alert-backtest-hint-action"
+        @click="openHintTarget"
+      >
+        {{ hint?.action }}
+      </OButton>
+    </p>
+    <!-- The strip shows blank while loading, so the row keeps its height when the answer lands. -->
+    <template v-if="status !== 'fixLimit' && !emptyDay">
+      <div class="grid grid-cols-24 gap-0.5" :class="inPanel ? '' : 'mt-2'" aria-hidden="true">
+        <span
+          v-for="(hour, index) in day.hours"
+          :key="index"
+          class="rounded-default h-4"
+          :class="
+            hour.untested && status === 'ready'
+              ? 'border-border-default border border-dashed'
+              : hourShade(hour)
+          "
+          :data-test="
+            status === 'ready' && hour.count > 0
+              ? 'add-alert-backtest-hour-fired'
+              : 'add-alert-backtest-hour'
+          "
+        >
+          <OTooltip v-if="status === 'ready'" :content="hourTip(index)" />
+        </span>
+      </div>
+      <div class="text-text-secondary mt-1 flex justify-between text-xs">
+        <span>{{ t("alerts.sections.backtest.dayAgo") }}</span>
+        <span>{{ t("alerts.sections.backtest.lastHour") }}</span>
+      </div>
+    </template>
+    <template v-if="status === 'ready'">
+      <AlertLinkNote
+        v-if="!inPanel && !emptyDay && volumeText"
+        class="mt-2"
+        :text="volumeText"
+        data-test="add-alert-backtest-volume"
+      />
+      <AlertLinkNote
+        v-if="hint && !hintInline"
+        class="mt-2"
+        :text="hint.text"
+        :action="hint.action"
+        data-test="add-alert-backtest-hint"
+        @action="openHintTarget"
+      />
+      <AlertLinkNote
+        v-if="flapHint"
+        class="mt-2"
+        :text="flapHint.text"
+        :action="flapHint.action"
+        data-test="add-alert-backtest-flap"
+        @action="openKeepFiring"
+      />
+    </template>
+  </component>
+</template>

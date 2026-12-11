@@ -129,6 +129,27 @@ describe("QueryEditor", () => {
       wrapper = mountQueryEditor();
       expect(wrapper.find('[data-test="query-editor-ai-input-bar"]').exists()).toBe(false);
     });
+
+    it("keeps text clear of the AI button only when asked to", () => {
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
+      const area = (w: VueWrapper) =>
+        w.get('[data-test="code-query-editor"]').element.parentElement!;
+      wrapper = mountQueryEditor({ reserveAiButton: true });
+      expect(area(wrapper).classList.contains("pe-9")).toBe(true);
+      wrapper.unmount();
+      wrapper = mountQueryEditor();
+      expect(area(wrapper).classList.contains("pe-9")).toBe(false);
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: false });
+    });
+
+    it("names the AI toggle with the words its tooltip shows", () => {
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
+      wrapper = mountQueryEditor();
+      const toggle = wrapper.get('[data-test="query-editor-ai-toggle-btn"]');
+      expect(toggle.attributes("aria-label")).toBeTruthy();
+      expect(toggle.get("img").attributes("alt")).toBe("");
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: false });
+    });
   });
 
   describe("isAIMode — internal control", () => {

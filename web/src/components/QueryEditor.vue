@@ -81,7 +81,10 @@
     </div>
 
     <!-- Code Editor with relative positioning for floating button -->
-    <div class="relative min-h-0 flex-1 overflow-hidden">
+    <div
+      class="relative min-h-0 flex-1 overflow-hidden"
+      :class="reserveAiButton && aiFeatureVisible && !hideNlToggle && !isAIMode && 'pe-9'"
+    >
       <div
         v-if="placeholder && !query && !editorFocused"
         class="query-editor-placeholder-overlay pointer-events-none absolute inset-0 z-1 flex items-start ps-[2.15rem] pe-2 pt-0.75 select-none"
@@ -99,6 +102,7 @@
         :read-only="readOnly"
         :text-preview="textPreview"
         :release-wheel-to-page="releaseWheelToPage"
+        :escape-then-tab="escapeThenTab"
         :show-auto-complete="showAutoComplete"
         :keywords="keywords"
         :suggestions="suggestions"
@@ -144,7 +148,6 @@
           <OIcon name="lock" size="xs" class="text-icon-locked size-2.5!" />
         </span>
         <OTooltip
-          v-if="aiAccess.allowed"
           :content="
             props.disableAi && props.disableAiReason ? props.disableAiReason : t('nlMode.toggle')
           "
@@ -193,6 +196,7 @@ interface Props {
   textPreview?: boolean; // Draw the query as plain text until Monaco has painted
   showAutoComplete?: boolean;
   releaseWheelToPage?: boolean; // default true: let the page scroll when editor has nothing left to scroll
+  escapeThenTab?: boolean; // Escape then Tab leaves the editor, instead of Escape alone
 
   // Editor autocomplete (forwarded to CodeQueryEditor)
   keywords?: any[]; // Autocomplete keywords for Monaco
@@ -212,6 +216,7 @@ interface Props {
   // UI customization
   editorHeight?: string;
   hideNlToggle?: boolean; // Hide floating AI icon (for pages that don't want AI)
+  reserveAiButton?: boolean; // Keep text clear of the floating AI button
   disableAi?: boolean; // Disable AI send (e.g. no stream selected)
   disableAiReason?: I18nText; // Tooltip reason when AI is disabled
   aiPlaceholder?: I18nText; // Custom placeholder for AI input (default: 'search.askAIPlaceholder')
@@ -236,12 +241,14 @@ const props = withDefaults(defineProps<Props>(), {
   showAutoComplete: true,
   releaseWheelToPage: true,
   fullTextSearch: true,
+  escapeThenTab: false,
   keywords: () => [],
   suggestions: () => [],
   debounceTime: 500,
   nlpMode: undefined,
   editorHeight: "12.5rem",
   hideNlToggle: false,
+  reserveAiButton: false,
   disableAi: false,
   disableAiReason: raw(""),
   hasExpandButton: false,

@@ -1,7 +1,7 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -12,6 +12,7 @@ import {
   type CompositeChildOption,
   letterFor,
   letteredToRaw,
+  operatorsToWords,
   rawToLettered,
   validateExpression,
 } from "./expression";
@@ -20,10 +21,13 @@ const props = withDefaults(
   defineProps<{
     modelValue?: string;
     selectedChildren?: CompositeChildOption[];
+    /** False until the caller has input or a Save attempt, so a fresh form opens without an error. */
+    showErrors?: boolean;
   }>(),
   {
     modelValue: "",
     selectedChildren: () => [],
+    showErrors: true,
   },
 );
 
@@ -31,6 +35,12 @@ const emit = defineEmits<{
   (event: "update:modelValue", value: string): void;
   (event: "validation", value: ReturnType<typeof validateExpression>): void;
 }>();
+
+// The form scroller can leave a focused field below its edge, so bring it back.
+const revealFocused = async (event: FocusEvent) => {
+  await nextTick();
+  (event.target as HTMLElement | null)?.scrollIntoView?.({ block: "nearest" });
+};
 
 const { t } = useI18nTyped();
 let autoExpressionApplied = false;
@@ -50,13 +60,13 @@ const unusedChildren = computed(() =>
   ),
 );
 
-// The editable expression is lettered ("A && B"); the raw `{id}` form lives
-// behind the Advanced toggle. The input mirrors the stored form via a watcher so
-// stray keystrokes are normalised instead of corrupting the raw expression.
+// The editable expression is lettered in words ("A AND B"); the raw `{id}` form lives
+// behind the Advanced toggle. Re-sync only when the stored form moved under the text being typed.
 const letteredInput = ref("");
 watch(
   () => effectiveExpression.value,
   (expr) => {
+    if (letteredToRaw(letteredInput.value, props.selectedChildren) === expr) return;
     letteredInput.value = rawToLettered(expr, props.selectedChildren);
   },
   { immediate: true },
@@ -66,6 +76,11 @@ const onLetteredInput = (value: string | number): void => {
   const next = String(value ?? "");
   letteredInput.value = next;
   emit("update:modelValue", letteredToRaw(next, props.selectedChildren));
+};
+
+// Display only: the stored form keeps the symbols the user typed.
+const showOperatorsAsWords = (): void => {
+  letteredInput.value = operatorsToWords(letteredInput.value);
 };
 
 const appendToken = (token: string): void => {
@@ -95,33 +110,27 @@ onMounted(maybeApplyDefault);
 </script>
 
 <template>
-  <section class="flex flex-col gap-3" data-test="alerts-composite-expression-builder">
-    <!-- Live render: operands as level-coloured pills, operators as muted text. -->
+  <section class="flex flex-col gap-2" data-test="alerts-composite-expression-builder">
+    <OInput
+      :model-value="letteredInput"
+      :aria-label="t('alerts.composite.expression')"
+      :placeholder="t('alerts.composite.expressionExample', { example: raw('A AND (B OR C)') })"
+      data-test="alerts-composite-expression-input"
+      @update:model-value="onLetteredInput"
+      @blur="showOperatorsAsWords"
+    />
+
     <div
-      class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
+      v-if="effectiveExpression.trim()"
+      class="flex flex-wrap items-center gap-1.5"
       data-test="alerts-composite-expression-live"
       aria-live="polite"
     >
-      <CompositeExpressionPills
-        v-if="effectiveExpression.trim()"
-        :expression="effectiveExpression"
-        :children="selectedChildren"
-      />
-      <span v-else class="text-text-secondary">{{ t("alerts.composite.expressionEmpty") }}</span>
+      <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
     </div>
 
-    <!-- Lettered expression — the editable, human-readable form. -->
-    <OInput
-      :model-value="letteredInput"
-      :label="t('alerts.composite.expression')"
-      :placeholder="t('alerts.composite.expressionPlaceholder')"
-      data-test="alerts-composite-expression-input"
-      @update:model-value="onLetteredInput"
-    />
-
-    <!-- Operator palette + operand letter chips. -->
     <div class="flex flex-wrap items-center gap-1.5">
-      <span class="text-text-secondary text-xs">{{ t("alerts.composite.insert") }}</span>
+      <span class="text-text-secondary text-xs">{{ t("alerts.form.composite.insert") }}</span>
       <OButton
         v-for="(child, index) in selectedChildren"
         :key="child.alert_id"
@@ -138,7 +147,7 @@ onMounted(maybeApplyDefault);
         size="xs"
         data-test="alerts-composite-expression-and"
         :aria-label="t('alerts.composite.addAnd')"
-        @click="appendToken('&&')"
+        @click="appendToken('AND')"
       >
         {{ t("alerts.composite.and") }}
       </OButton>
@@ -147,7 +156,7 @@ onMounted(maybeApplyDefault);
         size="xs"
         data-test="alerts-composite-expression-or"
         :aria-label="t('alerts.composite.addOr')"
-        @click="appendToken('||')"
+        @click="appendToken('OR')"
       >
         {{ t("alerts.composite.or") }}
       </OButton>
@@ -156,7 +165,7 @@ onMounted(maybeApplyDefault);
         size="xs"
         data-test="alerts-composite-expression-not"
         :aria-label="t('alerts.composite.addNot')"
-        @click="appendToken('!')"
+        @click="appendToken('NOT')"
       >
         {{ t("alerts.composite.not") }}
       </OButton>
@@ -180,7 +189,6 @@ onMounted(maybeApplyDefault);
       </OButton>
     </div>
 
-    <!-- Unused children — offered as one-click place chips. -->
     <div
       v-if="unusedChildren.length"
       class="flex flex-wrap items-center gap-2"
@@ -201,7 +209,7 @@ onMounted(maybeApplyDefault);
     </div>
 
     <div
-      v-if="!validation.valid"
+      v-if="showErrors && !validation.valid"
       class="text-status-error-text text-xs"
       data-test="alerts-composite-expression-error"
     >
@@ -228,6 +236,7 @@ onMounted(maybeApplyDefault);
         :help-text="t('alerts.composite.advancedExpressionHelp')"
         :rows="3"
         class="font-mono"
+        @focusin="revealFocused"
         @update:model-value="emit('update:modelValue', $event)"
       />
     </div>

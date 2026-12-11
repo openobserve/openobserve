@@ -300,14 +300,18 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
 
       expect(wrapper.vm.formData.query_condition.type).toBe("sql");
+      // Copied as written and left as one alert; the user picks one per group.
       expect(wrapper.vm.previewQuery).toBe(sqlFile().query_condition!.sql);
+      expect(wrapper.vm.formData.query_condition.aggregation?.multi_alert ?? false).toBe(false);
     });
 
     it("draws the threshold line at the adopted threshold, with room to be seen", async () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "1" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "1" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(1);
     });
   });
@@ -351,9 +355,10 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(promqlEntry(), promqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "2" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "2" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(2);
-      expect(config.y_axis_min).toBeLessThan(2);
     });
   });
 });

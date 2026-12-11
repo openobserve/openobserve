@@ -12,7 +12,12 @@ import type {
   CompositeAlertValidationResponse,
 } from "@/ts/interfaces/alert";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { type CompositeChildOption, letterFor, tokenizeExpression } from "./expression";
+import {
+  type CompositeChildOption,
+  letterFor,
+  operatorWord,
+  tokenizeExpression,
+} from "./expression";
 
 const props = defineProps<{
   preview: CompositeAlertValidationResponse | Record<string, unknown>;
@@ -37,11 +42,11 @@ const previewChildById = computed(
 );
 const tokens = computed(() => tokenizeExpression(expression.value));
 const operandTokens = computed(() => tokens.value.filter((token) => token.kind === "operand"));
-// The human-facing expression ("A && B"), not the stored `{id}` form.
+// The human-facing expression ("A AND B"), not the stored `{id}` form.
 const letteredExpression = computed(() =>
   tokens.value
     .map((token) =>
-      token.kind === "operand" ? (letterById.value.get(token.id) ?? "?") : token.text,
+      token.kind === "operand" ? (letterById.value.get(token.id) ?? "?") : operatorWord(token.text),
     )
     .join(" "),
 );
@@ -123,7 +128,9 @@ const warningText = (code: string) => {
               :label="raw(letterById.get(token.id) ?? '?')"
               size="xs"
             />
-            <span v-else class="text-text-secondary mx-1 font-semibold">{{ raw(token.text) }}</span>
+            <span v-else class="text-text-secondary mx-1 font-semibold">{{
+              raw(operatorWord(token.text))
+            }}</span>
           </template>
           <span class="text-text-secondary mx-1 font-semibold">{{ raw("→") }}</span>
           <OTag

@@ -1044,20 +1044,23 @@ describe("MetricDetailView", () => {
       expect(wrapper.find('[data-test="metrics-detail-more"]').exists()).toBe(false);
     });
 
-    it("prefills the bare metric name and says it came from the Explorer", async () => {
+    it.each([
+      [
+        'sum(rate({__name__="http_requests_total", job="api"}[4m]))',
+        'sum(rate(http_requests_total{job="api"}[4m]))',
+      ],
+      ['avg(m{pod=~"a(1)"})', 'avg(m{pod=~"a(1)"})'],
+      ["sum(a) / sum(b)", "sum(a) / sum(b)"],
+    ])("prefills %s as shown, as one alert", async (expr, promql) => {
       wrapper = mountView({
-        overview: {
-          queries: [{ expr: 'sum(rate({__name__="http_requests_total", job="api"}[4m]))' }],
-          chartType: "line",
-          unit: "",
-          bucketUnit: null,
-        },
+        overview: { queries: [{ expr }], chartType: "line", unit: "", bucketUnit: null },
       });
       await flushPromises();
       await wrapper.find('[data-test="metrics-detail-create-alert"]').trigger("click");
       const prefill = (openAlertCreation.mock.calls[0] as any[])[0];
       expect(prefill.source).toBe("explorer");
-      expect(prefill.promql).toBe('sum(rate(http_requests_total{job="api"}[4m]))');
+      expect(prefill.promql).toBe(promql);
+      expect(prefill.promqlMultiAlert).toBeUndefined();
     });
 
     it("opens the alert form on the overview query from the header", async () => {

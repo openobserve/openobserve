@@ -48,7 +48,14 @@ vi.mock("@/services/workflows", async (importOriginal) => {
 
 const TargetsStub = defineComponent({
   name: "AlertTargetsSelect",
-  props: ["workflowOptions", "workflowsEnabled", "placeholder", "lockedWorkflowNames"],
+  props: [
+    "workflowOptions",
+    "workflowsEnabled",
+    "placeholder",
+    "lockedWorkflowNames",
+    "noWorkflowButton",
+    "oneLine",
+  ],
   emits: ["refresh"],
   template: "<div />",
 });
@@ -116,6 +123,18 @@ describe("AlertDestinationsField workflows", () => {
   });
 });
 
+describe("AlertDestinationsField New workflow link", () => {
+  const LINK = '[data-test="create-workflow-btn"]';
+  it.each([
+    ["outside a setting row", { showStatus: true }],
+    ["on the recovery field", { settingRow: true, supportsWorkflows: false }],
+  ])("leaves the workflow button to the picker %s", (_where, props) => {
+    const wrapper = mountField(props);
+    expect(wrapper.find(LINK).exists()).toBe(false);
+    expect(wrapper.findComponent(TargetsStub).props("noWorkflowButton")).toBeFalsy();
+  });
+});
+
 describe("AlertDestinationsField status line", () => {
   const NOTE = '[data-test="alert-settings-destinations-note"]';
   const STATUS = '[data-test="alert-settings-destinations-status"]';
@@ -124,6 +143,19 @@ describe("AlertDestinationsField status line", () => {
 
   it("is not marked required", () => {
     expect(mountField().text()).not.toContain("*");
+  });
+
+  it("renders as a setting row when asked, keeping its label and status line", () => {
+    const wrapper = mountField({ settingRow: true, notifiesNobody: true, showStatus: true });
+    const row = wrapper.findComponent({ name: "OSettingRow" });
+    expect(row.exists()).toBe(true);
+    expect(row.props("label")).toBe(t("alerts.destination"));
+    expect(row.props("fill")).toBe(true);
+    expect(wrapper.find(NOTE).exists()).toBe(true);
+  });
+
+  it("keeps its own side label when not a setting row", () => {
+    expect(mountField().findComponent({ name: "OSettingRow" }).exists()).toBe(false);
   });
 
   it("says no destination is notified when the alert has nowhere to send", () => {
