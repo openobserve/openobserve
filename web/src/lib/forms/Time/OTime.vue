@@ -234,7 +234,7 @@ function emitCurrentValue() {
     ? `${h}:${m}:${String(internalSecond.value).padStart(2, "0")}`
     : `${h}:${m}`;
   // The model watcher skips a pick equal to the value, which would leave refused text showing.
-  text24.value = str;
+  if (props.commitWhileTyping) text24.value = str;
   emit("update:modelValue", str);
   emit("change", str);
 }

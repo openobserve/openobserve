@@ -16,8 +16,8 @@ export interface TimeProps {
    * be 12-hour.
    */
   format24?: boolean;
-  /** 24-hour field: emit a full `HH:MM` (`HH:MM:SS`) as it is typed, not only on commit, for a
-   * host that acts on dismissal before the field's change event. */
+  /** 24-hour field: emit a full `HH:MM` (`HH:MM:SS`) as it is typed and show every clock pick, for
+   * a host that acts on dismissal before the field's change event. */
   commitWhileTyping?: boolean;
   /** Minimum selectable time — `HH:MM` */
   min?: string;
