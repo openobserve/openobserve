@@ -1,7 +1,12 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { describe, it, expect } from "vitest";
-import { buildPanelAutoName, buildAlertAutoName, NO_AUTO_NAME_TYPES } from "./autoName";
+import {
+  buildPanelAutoName,
+  buildAlertAutoName,
+  NO_AUTO_NAME_TYPES,
+  withUniqueSuffix,
+} from "./autoName";
 
 /** Stand-in for vue-i18n's `t`, using the real en-US templates. */
 const templates: Record<string, string> = {
@@ -317,5 +322,16 @@ describe("buildAlertAutoName", () => {
 
   it("falls back to the stream when nothing is configured beyond it", () => {
     expect(buildAlertAutoName(alert(), t)).toBe("k8s_logs_alert");
+  });
+});
+
+describe("withUniqueSuffix", () => {
+  it.each([
+    ["keeps a name nobody holds", "web_alert", ["other"], "web_alert"],
+    ["numbers a taken name from 2", "web_alert", ["web_alert"], "web_alert_2"],
+    ["skips numbers already taken", "web_alert", ["web_alert", "web_alert_2"], "web_alert_3"],
+    ["leaves an empty name empty", "", [""], ""],
+  ])("%s", (_case, name, taken, expected) => {
+    expect(withUniqueSuffix(name, taken)).toBe(expected);
   });
 });
