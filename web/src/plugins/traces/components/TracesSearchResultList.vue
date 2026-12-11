@@ -314,6 +314,10 @@ import { severityIndicatorColor } from "@/utils/logs/statusParser";
 import { useStore } from "vuex";
 import type { TraceSearchMode } from "@/ts/interfaces/traces/trace.types";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import {
+  addTracesCellFilter,
+  tracesCellValueKey,
+} from "@/components/common/fieldPanel/tracesValueFilters";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OContextMenu from "@/lib/overlay/ContextMenu/OContextMenu.vue";
@@ -425,38 +429,43 @@ const addSearchTerm = (
   action: string,
   row?: Record<string, any>,
 ) => {
-  const operator = action === "include" ? "=" : "!=";
-  // Row actions add a condition; only field-list ticks replace the field's whole condition.
-  searchObj.data.stream.addToFilterMode = "append";
-  const name = quoteSqlIdentifierIfNeeded(field);
-  // A missing cell arrives as null or the text "null"; "" is a stored value.
-  if (fieldValue === null || fieldValue === undefined || fieldValue === "null") {
-    const isOp = action === "include" ? "is" : "is not";
-    applyFilter(`${name} ${isOp} null`);
-  } else {
-    // For nanosecond timestamp fields, use the exact string shadow value to avoid
-    // the ~52-unit rounding that JSON.parse introduces for 19-digit integers.
-    const exactNsValue =
-      field === "start_time"
-        ? row?._start_time_ns
-        : field === "end_time"
-          ? row?._end_time_ns
-          : undefined;
-    const displayValue =
-      exactNsValue !== undefined
-        ? String(exactNsValue)
-        : // A host that owns the columns (a dashboard) never runs in the Traces page's SQL mode.
-          field === "span_kind" && (ownsColumns.value || !searchObj.meta.sqlMode)
-          ? (SPAN_KIND_MAP[String(fieldValue)] ?? String(fieldValue))
-          : String(fieldValue);
-    applyFilter(`${name} ${operator} '${escapeSingleQuotes(displayValue)}'`);
+  // For nanosecond timestamp fields, use the exact string shadow value to avoid
+  // the ~52-unit rounding that JSON.parse introduces for 19-digit integers.
+  const exactNsValue =
+    field === "start_time"
+      ? row?._start_time_ns
+      : field === "end_time"
+        ? row?._end_time_ns
+        : undefined;
+  const missing = fieldValue === null || fieldValue === undefined || fieldValue === "null";
+  const value = exactNsValue !== undefined && !missing ? String(exactNsValue) : fieldValue;
+  if (ownsColumns.value) {
+    emit("add-filter", hostFilterTerm(field, value, action));
+    return;
   }
+  // Merged into the field's condition exactly as a field-list pick of the same value.
+  addTracesCellFilter(
+    searchObj,
+    tracesParser.value,
+    store.state.zoConfig?.all_fields_name || "_all",
+    field,
+    tracesCellValueKey(field, value),
+    action === "include" ? "include" : "exclude",
+  );
 };
 
 // A host that owns the columns owns the filter too, so the Traces page query stays untouched.
-const applyFilter = (condition: string) => {
-  if (ownsColumns.value) emit("add-filter", condition);
-  else searchObj.data.stream.addToFilter = condition;
+const hostFilterTerm = (field: string, fieldValue: string | number | boolean, action: string) => {
+  const name = quoteSqlIdentifierIfNeeded(field);
+  // A missing cell arrives as null or the text "null"; "" is a stored value.
+  if (fieldValue === null || fieldValue === undefined || fieldValue === "null") {
+    return `${name} ${action === "include" ? "is" : "is not"} null`;
+  }
+  const displayValue =
+    field === "span_kind"
+      ? (SPAN_KIND_MAP[String(fieldValue)] ?? String(fieldValue))
+      : String(fieldValue);
+  return `${name} ${action === "include" ? "=" : "!="} '${escapeSingleQuotes(displayValue)}'`;
 };
 
 const onRowClick = (row: any, event?: MouseEvent) => {
@@ -563,7 +572,8 @@ const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
   }
 };
 
-const { searchObj, updatedLocalLogFilterField, loadLocalLogFilterField } = useTraces();
+const { searchObj, tracesParser, updatedLocalLogFilterField, loadLocalLogFilterField } =
+  useTraces();
 
 const { buildColumns } = useTracesTableColumns();
 
