@@ -4074,7 +4074,8 @@ fn router_node_routes() -> Router {
     let router_routes = router_routes.layer(
         o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
             crate::router::ratelimit::resource_extractor::default_extractor,
-        )),
+        ))
+        .with_skip(crate::router::ratelimit::skip_list::is_skipped),
     );
 
     // basic_routes are at root level (not under base_uri)
