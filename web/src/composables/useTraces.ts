@@ -231,6 +231,8 @@ const defaultObject = {
         string,
         { text: string; values: string[]; exclude: boolean }
       >,
+      /** Bumped when the search bar cannot write a sidebar tick into the SQL. */
+      refusedSqlPicks: 0,
       removeFilterField: "",
       functions: [],
       filters: [] as any[],

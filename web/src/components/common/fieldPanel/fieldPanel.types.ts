@@ -17,6 +17,9 @@ export type GroupingMode = "semantic" | "common-per-stream" | "per-source" | "cu
 
 export type ValueFilterMode = "include" | "exclude";
 
+/** An open field's counts: from an earlier run, being recounted, or a recount that failed. */
+export type FieldValuesStatus = "stale" | "refreshing" | "failed";
+
 export interface FieldPanelCapabilities {
   streamPicker: StreamPickerMode;
   streamType?: StreamTypeMode;
@@ -155,6 +158,10 @@ export interface FieldPanelSource {
   /** Sets the field's value filter to the included and excluded values, each with its own operator. */
   addValueFilters: (name: string, include: string[], exclude: string[]) => void;
   removeFieldFilter: (name: string) => void;
+  /** Null while the field's counts match the last run; pages without it never show a status. */
+  valuesStatus?: (field: PanelField) => FieldValuesStatus | null;
+  /** Recounts one field for the last run. */
+  refreshValues?: (name: string) => void;
   /** Bumped when a value pick could not be written into the query, so the panel drops the ticks it shows for it. */
   refusedPicks?: Ref<number>;
   /** Why the field's values are read-only (no checkboxes); null while they can be filtered. */

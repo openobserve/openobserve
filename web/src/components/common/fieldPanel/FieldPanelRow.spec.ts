@@ -107,4 +107,43 @@ describe("FieldPanelRow", () => {
     });
     expect(wrapper.find(addFilter).exists()).toBe(false);
   });
+
+  describe("counts status", () => {
+    const mountStatus = (valuesStatus: string | null) =>
+      mount(FieldPanelRow, {
+        props: {
+          field: FIELD,
+          actions: [],
+          timestampColumn: "_timestamp",
+          expandable: true,
+          expanded: true,
+          valuesStatus: valuesStatus as never,
+        },
+      });
+    const refresh = '[data-test="field-panel-row-refresh-values-service_name"]';
+    const spinner = '[data-test="field-panel-row-values-updating-service_name"]';
+
+    it("shows nothing without a status", () => {
+      wrapper = mountStatus(null);
+      expect(wrapper.find(refresh).exists()).toBe(false);
+      expect(wrapper.find(spinner).exists()).toBe(false);
+    });
+
+    it.each([
+      ["stale", "Counts are from an earlier run. Refresh counts"],
+      ["failed", "Couldn't update counts. Try again"],
+    ])("offers a refresh for %s counts that asks for this field", async (status, label) => {
+      wrapper = mountStatus(status);
+      const button = wrapper.find(refresh);
+      expect(button.attributes("aria-label")).toBe(label);
+      await button.trigger("click");
+      expect(wrapper.emitted("refresh-values")).toEqual([["service_name"]]);
+    });
+
+    it("shows a spinner in place of the refresh while recounting", () => {
+      wrapper = mountStatus("refreshing");
+      expect(wrapper.find(spinner).exists()).toBe(true);
+      expect(wrapper.find(refresh).exists()).toBe(false);
+    });
+  });
 });
