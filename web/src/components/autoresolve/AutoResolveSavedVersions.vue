@@ -14,7 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Every version of a saved AutoResolve, newest first, with the alerts on each. -->
 <template>
   <div data-test="autoresolve-saved-versions">
     <OInlineNotice

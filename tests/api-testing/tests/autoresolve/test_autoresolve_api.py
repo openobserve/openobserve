@@ -8,6 +8,7 @@ deterministic: it plans two options (a dry run, a change), runs the approved ste
 - End states: Decline, Lapsed (needs O2_AUTORESOLVE_APPROVAL_WAIT_MINUTES=1 on the server), Step failed, Worse.
 - A refused decision answers 403 with the people who may decide (`approvers`), or 409 when it is out of date.
 - The routes o2-ai reports through refuse a person, whatever the person's rights.
+- A link to an alert needs the Slack channel triggered runs ask in: the `slack_channel` fixture chooses it on helpers/slack_mock.py.
 
 All artifacts are namespaced `ar-api-*`; toolsets, saved AutoResolves, users and roles are deleted on teardown, and a run
 still waiting for approval is declined.
@@ -274,8 +275,6 @@ def test_a_saved_autoresolve_is_created_read_changed_run_and_deleted(api, toolse
     changed = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert changed.status_code == 200, changed.text
     assert changed.json()["goal"] == "Keep the checkout latency down"
-    # One link per alert replaced the single trigger and its route.
-    assert api.post(f"saved/{saved['id']}/trigger", {"enabled": True}).status_code == 404
     corrections = api.get(f"saved/{saved['id']}/corrections")
     assert corrections.status_code == 200
     assert (corrections.json()["corrections"], corrections.json()["total"]) == ([], 0)
@@ -335,17 +334,11 @@ def _person_saved(api, toolset, saved_ids):
     return resp.json(), body
 
 
-def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert):
+def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(api, toolset, saved_ids, alert, slack_channel):
     saved, body = _person_saved(api, toolset, saved_ids)
-    summary = api.get("summary").json()
     link = {"alert_id": alert["id"], "kind": "alert"}
 
     added = api.post(f"saved/{saved['id']}/triggers", link)
-    if not (summary["slack_approval_available"] and summary["has_slack_channel"]):
-        # A triggered run asks in Slack, so nothing is attached where it could never be approved.
-        assert added.status_code == 422, added.text
-        assert api.get(f"saved/{saved['id']}").json()["triggers"] == []
-        return
     assert added.status_code == 200, added.text
     [trigger] = added.json()["triggers"]
     assert (trigger["alert_id"], trigger["alert_name"], trigger["kind"]) == (alert["id"], alert["name"], "alert")
@@ -367,6 +360,14 @@ def test_a_saved_autoresolve_is_attached_to_an_alert_paused_resumed_and_removed(
     edited = api.put(f"saved/{saved['id']}", {**body, "goal": "Keep the checkout latency down"})
     assert edited.status_code == 200, edited.text
     assert [(edited.json()["version_n"], t["version_n"]) for t in edited.json()["triggers"]] == [(2, 1)]
+    # Run now from the alert's row runs the version that alert is on, not the latest.
+    started = api.post(f"saved/{saved['id']}/run", {"trigger_id": trigger["id"]})
+    assert started.status_code == 201, started.text
+    api.started.append(started.json()["run_id"])
+    run = api.waiting(started.json()["run_id"])
+    assert (run["goal"], run["autoresolve"]["version_n"]) == (body["goal"], 1)
+    assert api.decline(run).status_code == 204
+    assert api.post(f"saved/{saved['id']}/run", {"trigger_id": "nope"}).status_code == 404
     moved = api.put(path, {"version_n": 2})
     assert moved.status_code == 200, moved.text
     assert [(t["version_n"], t["version_moved_by"]) for t in moved.json()["triggers"]] == [(2, ROOT_EMAIL)]

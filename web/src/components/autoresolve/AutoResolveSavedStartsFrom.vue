@@ -26,7 +26,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="flex items-center gap-3 py-2"
         :data-test="`autoresolve-starts-from-link-${link.id}`"
       >
-        <!-- As wide as the switch, so the row of a deleted alert lines up with the others. -->
         <div class="flex w-7 shrink-0 items-center">
           <OSwitch
             v-if="link.alert_name !== null"

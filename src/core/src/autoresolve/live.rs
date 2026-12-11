@@ -1241,6 +1241,16 @@ pub(crate) fn connection_ref(
     }
 }
 
+/// The trigger context names the alert as its subject, or as the alert behind an incident.
+pub(crate) fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
+    let context: Value = serde_json::from_str(trigger_context?).ok()?;
+    let id = match context.get("subject_type").and_then(Value::as_str) {
+        Some("alert") => context.get("subject_id"),
+        _ => context.get("alert_id"),
+    };
+    id.and_then(Value::as_str).map(str::to_string)
+}
+
 /// The org's MCP connections a run can use: a key two toolsets share reaches neither.
 async fn usable_connections(org: &str) -> Result<Vec<(String, String)>, AutoResolveError> {
     let all = org_ai_toolsets::list_kind_names(org, MCP_KIND).await?;
@@ -1435,16 +1445,6 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
         label: trigger_label(run),
         alert_id: trigger_alert_id(run.trigger_context.as_deref()),
     }
-}
-
-/// The trigger context names the alert as its subject, or as the alert behind an incident.
-pub(crate) fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
-    let context: Value = serde_json::from_str(trigger_context?).ok()?;
-    let id = match context.get("subject_type").and_then(Value::as_str) {
-        Some("alert") => context.get("subject_id"),
-        _ => context.get("alert_id"),
-    };
-    id.and_then(Value::as_str).map(str::to_string)
 }
 
 fn end_frame(state: Option<RunState>) -> LiveFrame {

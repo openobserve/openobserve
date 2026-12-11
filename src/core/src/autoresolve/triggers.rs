@@ -13,11 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Alert and incident triggers. An alert firing starts the saved AutoResolves of this region that
-//! wait for it, each run as the org's SysRcaAgent and approved in Slack; a firing that opens an
-//! incident links its run to the incident, and one that joins an open incident starts none. A run
-//! on an incident that gets an analysis is recorded at once and started by `analysis_wait`. A
-//! new incident proposes its saved AutoResolves in Slack, and a person starts one.
+//! Alert and incident triggers: an alert firing starts the region's saved AutoResolves linked to
+//! it, as the org's SysRcaAgent and approved in Slack; a new incident proposes its own in Slack.
 
 use config::meta::{
     alerts::{
@@ -38,7 +35,7 @@ use tokio::sync::OnceCell;
 
 use super::{
     AutoResolveError, SavedOrigin, analysis_wait, autoresolve_on, incident_refusal, launch_row,
-    record_run_with, start_run_for, stored_refs,
+    record_run_with, require_connections, start_run_for, stored_refs,
 };
 
 /// The requester of a run no person started.
@@ -55,8 +52,6 @@ pub(crate) struct Firing {
     pub context: Value,
     /// The incident the firing opened; its run is the incident's one live run.
     pub incident_id: Option<String>,
-    /// That incident gets an analysis, so the run is recorded now and starts when it ends.
-    pub waits_for_analysis: bool,
 }
 
 /// Where an alert firing went once incidents correlated it.
@@ -88,7 +83,14 @@ impl Firing {
 /// pass a fake.
 #[async_trait::async_trait]
 pub(crate) trait RunStarter: Send + Sync {
-    /// `None` when `key` already started a run, on this node or another.
+    /// Whether the firing's incident gets an analysis, so its run starts when that ends.
+    async fn waits_for_analysis(&self, org: &str, firing: &Firing) -> bool;
+
+    /// Who a run that waits acts as; refuses a version with no MCP left, as [Self::start] does.
+    async fn waiting_as(&self, org: &str, version: &VersionRow)
+    -> Result<String, AutoResolveError>;
+
+    /// Starts the run now; `None` when `key` already started a run, on this node or another.
     async fn start(
         &self,
         org: &str,
@@ -98,15 +100,38 @@ pub(crate) trait RunStarter: Send + Sync {
     ) -> Result<Option<String>, AutoResolveError>;
 }
 
-/// The production [RunStarter]; the SysRcaAgent is ensured once per firing, and only when an
-/// AutoResolve is about to start.
+/// The production [RunStarter]; the SysRcaAgent is ensured and the incident read once per
+/// firing, and only when an AutoResolve is about to start.
 #[derive(Default)]
 struct LiveStarter {
     identity: OnceCell<String>,
+    waits: OnceCell<bool>,
+}
+
+impl LiveStarter {
+    async fn identity(&self, org: &str) -> Result<&String, AutoResolveError> {
+        let identity = self.identity.get_or_try_init(|| sys_rca_identity(org));
+        identity.await
+    }
 }
 
 #[async_trait::async_trait]
 impl RunStarter for LiveStarter {
+    async fn waits_for_analysis(&self, org: &str, firing: &Firing) -> bool {
+        let expected = || analysis_wait::expected(org, firing.incident_id.as_deref());
+        *self.waits.get_or_init(expected).await
+    }
+
+    async fn waiting_as(
+        &self,
+        org: &str,
+        version: &VersionRow,
+    ) -> Result<String, AutoResolveError> {
+        let connections = stored_refs(&version.connection_ids, &version.connection_names)?;
+        require_connections(org, &connections, true).await?;
+        Ok(self.identity(org).await?.clone())
+    }
+
     async fn start(
         &self,
         org: &str,
@@ -114,19 +139,7 @@ impl RunStarter for LiveStarter {
         firing: &Firing,
         key: String,
     ) -> Result<Option<String>, AutoResolveError> {
-        let identity = self
-            .identity
-            .get_or_try_init(|| sys_rca_identity(org))
-            .await?;
-        if firing.waits_for_analysis {
-            let row = waiting_row(org, version, firing, key, identity)?;
-            let db = infra::db::get_orm_client_rw().await;
-            return match (record_run_with(db, row).await?, &firing.incident_id) {
-                (Some(run), _) => Ok(Some(run.id)),
-                (None, Some(incident_id)) => incident_refusal(db, org, incident_id).await,
-                (None, None) => Ok(None),
-            };
-        }
+        let identity = self.identity(org).await?;
         let connections = stored_refs(&version.connection_ids, &version.connection_names)?;
         start_run_for(
             org,
@@ -169,16 +182,12 @@ pub fn on_alert_fired(alert: &Alert, fired_at_us: i64, into: FiredInto) {
         fired_at_us,
         context,
         incident_id,
-        waits_for_analysis: false,
     };
     let org = alert.org_id.clone();
     tokio::spawn(async move {
-        let waits = analysis_wait::expected(&org, firing.incident_id.as_deref()).await;
-        let firing = Firing {
-            waits_for_analysis: waits,
-            ..firing
-        };
-        fire(&org, &firing).await
+        let db = infra::db::get_orm_client_rw().await;
+        let region = crate::downtimes::notify::this_region();
+        fire_with(db, &LiveStarter::default(), &org, &region, &firing).await
     });
 }
 
@@ -262,23 +271,17 @@ pub(crate) async fn fire_with(
     region: &str,
     firing: &Firing,
 ) {
-    let flows =
-        match table::list_triggered_with(db, org, region, firing.kind, &firing.alert_id).await {
-            Ok(flows) => flows,
-            Err(e) => {
-                log::warn!("[autoresolve] {org}: could not read the triggered AutoResolves: {e}");
-                return;
-            }
-        };
+    let listed = table::list_triggered_with(db, org, region, firing.kind, &firing.alert_id).await;
+    let flows = match listed {
+        Ok(flows) => flows,
+        Err(e) => {
+            log::warn!("[autoresolve] {org}: could not read the triggered AutoResolves: {e}");
+            return;
+        }
+    };
     for triggered in &flows {
         start_one(db, starter, org, triggered, firing).await;
     }
-}
-
-async fn fire(org: &str, firing: &Firing) {
-    let db = infra::db::get_orm_client_rw().await;
-    let region = crate::downtimes::notify::this_region();
-    fire_with(db, &LiveStarter::default(), org, &region, firing).await;
 }
 
 async fn start_one(
@@ -314,11 +317,16 @@ async fn start_one(
             return;
         }
     };
-    match starter
-        .start(org, &version, firing, firing.key(flow_id))
-        .await
-    {
-        Ok(Some(run_id)) if firing.waits_for_analysis => log::info!(
+    let waits = starter.waits_for_analysis(org, firing).await;
+    let started = match waits {
+        true => park(db, starter, org, &version, firing).await,
+        false => {
+            let key = firing.key(flow_id);
+            starter.start(org, &version, firing, key).await
+        }
+    };
+    match started {
+        Ok(Some(run_id)) if waits => log::info!(
             "[autoresolve] {org}/{flow_id}: run {run_id} waits for its incident's analysis"
         ),
         Ok(Some(run_id)) => log::info!("[autoresolve] {org}/{flow_id}: started run {run_id}"),
@@ -329,6 +337,24 @@ async fn start_one(
             log::info!("[autoresolve] {org}/{flow_id}: the incident already has run {run}")
         }
         Err(e) => log::warn!("[autoresolve] {org}/{flow_id}: triggered run not started: {e}"),
+    }
+}
+
+/// Records the firing's run, which starts when its incident's analysis ends.
+async fn park(
+    db: &DatabaseConnection,
+    starter: &dyn RunStarter,
+    org: &str,
+    version: &VersionRow,
+    firing: &Firing,
+) -> Result<Option<String>, AutoResolveError> {
+    let key = firing.key(&version.autoresolve_id);
+    let identity = starter.waiting_as(org, version).await?;
+    let row = waiting_row(org, version, firing, key, &identity)?;
+    match (record_run_with(db, row).await?, &firing.incident_id) {
+        (Some(run), _) => Ok(Some(run.id)),
+        (None, Some(incident_id)) => incident_refusal(db, org, incident_id).await,
+        (None, None) => Ok(None),
     }
 }
 
@@ -507,10 +533,30 @@ mod tests {
     /// Records the row `start_run_for` builds in the test database, without a turn.
     struct DbStarter<'a> {
         db: &'a DatabaseConnection,
+        /// Whether the firing's incident gets an analysis.
+        waits: bool,
+    }
+
+    impl<'a> DbStarter<'a> {
+        fn at_once(db: &'a DatabaseConnection) -> Self {
+            Self { db, waits: false }
+        }
     }
 
     #[async_trait::async_trait]
     impl RunStarter for DbStarter<'_> {
+        async fn waits_for_analysis(&self, _org: &str, _firing: &Firing) -> bool {
+            self.waits
+        }
+
+        async fn waiting_as(
+            &self,
+            _org: &str,
+            _version: &VersionRow,
+        ) -> Result<String, AutoResolveError> {
+            Ok(SYSTEM_REQUESTER.to_string())
+        }
+
         async fn start(
             &self,
             org: &str,
@@ -518,10 +564,6 @@ mod tests {
             firing: &Firing,
             key: String,
         ) -> Result<Option<String>, AutoResolveError> {
-            if firing.waits_for_analysis {
-                let new = waiting_row(org, version, firing, key, SYSTEM_REQUESTER)?;
-                return Ok(record_run_with(self.db, new).await?.map(|run| run.id));
-            }
             let new = launch_row(
                 org,
                 &version.goal,
@@ -557,7 +599,6 @@ mod tests {
             fired_at_us: at,
             context: json!({}),
             incident_id: None,
-            waits_for_analysis: false,
         }
     }
 
@@ -624,7 +665,7 @@ mod tests {
         ];
         for row in rows {
             let db = memory_db().await;
-            let starter = DbStarter { db: &db };
+            let starter = DbStarter::at_once(&db);
             let (region, kind, enabled) = row.saved;
             let flow = linked(&db, "flow-1", region, kind, enabled).await;
             if let Some(state) = row.earlier {
@@ -684,50 +725,40 @@ mod tests {
 
     #[tokio::test]
     async fn the_incident_a_firing_opened_gets_one_run() {
-        let db = memory_db().await;
-        let starter = DbStarter { db: &db };
-        let first = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
-        let second = linked(&db, "flow-2", "r1", TriggerKind::Alert, true).await;
-        let mut fired = firing(TriggerKind::Alert, ALERT, FIRST);
-        fired.incident_id = Some("inc-1".into());
-        fire_with(&db, &starter, ORG, "r1", &fired).await;
-        let runs = Runs::find()
-            .filter(Column::IncidentId.eq("inc-1"))
-            .all(&db)
-            .await
-            .unwrap();
-        assert_eq!(
-            runs.len(),
-            1,
-            "two flows on the alert, one run on its incident"
-        );
-        let run_of = runs[0].autoresolve_id.as_deref();
-        assert!(run_of == Some(first.id.as_str()) || run_of == Some(second.id.as_str()));
+        for waits in [false, true] {
+            let db = memory_db().await;
+            let starter = DbStarter { db: &db, waits };
+            let first = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
+            linked(&db, "flow-2", "r1", TriggerKind::Alert, true).await;
+            let opened = |at: i64, incident: &str| Firing {
+                incident_id: Some(incident.into()),
+                ..firing(TriggerKind::Alert, ALERT, at)
+            };
+            let runs_on = |incident: &'static str| {
+                let on = Runs::find().filter(Column::IncidentId.eq(incident));
+                on.all(&db)
+            };
 
-        let mut later = firing(TriggerKind::Alert, ALERT, FIRST + 1);
-        later.incident_id = Some("inc-2".into());
-        fire_with(&db, &starter, ORG, "r1", &later).await;
-        let other = Runs::find()
-            .filter(Column::IncidentId.eq("inc-2"))
-            .all(&db)
-            .await
-            .unwrap();
-        assert_eq!(
-            other.len(),
-            1,
-            "another incident gets its own run from the free flow"
-        );
+            fire_with(&db, &starter, ORG, "r1", &opened(FIRST, "inc-1")).await;
+            let runs = runs_on("inc-1").await.unwrap();
+            // Links are listed oldest first, so every node gives the incident to the same one.
+            let of: Vec<_> = runs.iter().map(|r| r.autoresolve_id.as_deref()).collect();
+            assert_eq!(of, [Some(first.id.as_str())], "waits: {waits}");
+
+            fire_with(&db, &starter, ORG, "r1", &opened(FIRST + 1, "inc-2")).await;
+            let other = runs_on("inc-2").await.unwrap();
+            assert_eq!(other.len(), 1, "waits: {waits}: the free flow takes it");
+        }
     }
 
     #[tokio::test]
     async fn a_firing_waits_for_the_analysis_of_the_incident_it_opened() {
         for (waits, state) in [(true, "waiting_analysis"), (false, "investigating")] {
             let db = memory_db().await;
-            let starter = DbStarter { db: &db };
+            let starter = DbStarter { db: &db, waits };
             linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
             let opened = |at: i64, incident: &str| Firing {
                 incident_id: Some(incident.into()),
-                waits_for_analysis: waits,
                 ..firing(TriggerKind::Alert, ALERT, at)
             };
             fire_with(&db, &starter, ORG, "r1", &opened(FIRST, "inc-1")).await;
@@ -751,7 +782,7 @@ mod tests {
     #[tokio::test]
     async fn a_link_runs_the_version_it_is_pinned_to() {
         let db = memory_db().await;
-        let starter = DbStarter { db: &db };
+        let starter = DbStarter::at_once(&db);
         let flow = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
         let newer = AutoResolvePatch {
             goal: Some("roll the deploy back".to_string()),
@@ -785,7 +816,7 @@ mod tests {
     #[tokio::test]
     async fn one_autoresolve_starts_from_each_alert_it_is_linked_to() {
         let db = memory_db().await;
-        let starter = DbStarter { db: &db };
+        let starter = DbStarter::at_once(&db);
         let flow = linked(&db, "flow-1", "r1", TriggerKind::Alert, true).await;
         link(&db, &flow, "alert-2", TriggerKind::Alert, true).await;
         link(&db, &flow, "alert-3", TriggerKind::Alert, false).await;

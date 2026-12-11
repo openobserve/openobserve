@@ -5,8 +5,11 @@ helpers/autoresolve_agent_mock.py as its O2_AGENT_URL. The mock stands in for th
 options (a dry run, a change), runs the approved steps and reports `worked`; `[af-step:fail]` and `[af-verdict:worse]`
 in the goal change the ending.
 
+A link to an alert also needs Slack approval: O2_SLACK_ENABLED, O2_SLACK_INSIGHTS_ENABLED and the AutoObserve decision
+routes on the server, with helpers/slack_mock.py as its O2_SLACK_API_BASE_URL (SLACK_MOCK_URL is where it listens).
+
 AUTORESOLVE_REQUIRED=1 (set in ent CI) turns every skip of this suite into a failure, so a closed gate or a
-missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the mock listens.
+missing mock cannot pass as silent skips. AUTORESOLVE_AGENT_MOCK_URL is where the agent mock listens.
 """
 
 import base64
@@ -14,16 +17,20 @@ import logging
 import os
 import time
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
 
+from helpers.slack_mock import member, mock_code
 from support.wait import wait_until
 
 log = logging.getLogger("o2-api.autoresolve")
 
 ORG_ID = os.environ.get("TEST_ORG_ID", "default")
 MOCK_URL = os.environ.get("AUTORESOLVE_AGENT_MOCK_URL", "http://127.0.0.1:5098").rstrip("/")
+SLACK_MOCK_URL = os.environ.get("SLACK_MOCK_URL", "http://127.0.0.1:5099").rstrip("/")
+SLACK_CHANNEL = {"id": "C0ARAPI1", "name": "autoresolve-approvals"}
 USER_PASSWORD = "Complexpass#123"
 # The mock answers at once; the slack covers a slow runner.
 RUN_TIMEOUT = 60
@@ -197,6 +204,54 @@ def new_run(api, toolset):
         return api.waiting(api.start(goal, [toolset["id"]]))
 
     return start
+
+
+@pytest.fixture(scope="session")
+def slack_channel(root, base):
+    """The Slack channel triggered runs ask in, without which a link to an alert is refused; chosen once, on the mock."""
+    summary = root.get(f"{base}api/v2/{ORG_ID}/autoresolve/summary").json()
+    if not summary["slack_approval_available"]:
+        skip_or_fail("Slack approval is off: the server needs O2_SLACK_ENABLED=true and the Slack mock.")
+    if summary["has_slack_channel"]:
+        yield
+        return
+    team = f"T0AR{uuid.uuid4().hex[:6].upper()}"
+    members = [member("U0ANN", team, "ann", os.environ["ZO_ROOT_USER_EMAIL"]), {**member("U0BOT", team, "bot", None), "is_bot": True}]
+    channel = {**SLACK_CHANNEL, "is_private": False, "is_member": True, "is_shared": False}
+    try:
+        added = requests.post(
+            f"{SLACK_MOCK_URL}/_mock/teams",
+            json={"team_id": team, "team_name": "AutoResolve API", "members": members, "channels": [channel]},
+            timeout=REQUEST_TIMEOUT,
+        )
+        added.raise_for_status()
+    except requests.RequestException as e:
+        skip_or_fail(f"The Slack mock does not answer at {SLACK_MOCK_URL}: {e}.")
+    slack = f"{base}api/{ORG_ID}/slack"
+    created = root.post(
+        f"{slack}/installations",
+        json={"mode": "http", "config_refresh_token": f"xoxe-1-{uuid.uuid4().hex[:8]}", "app_name": "AutoResolve API"},
+    )
+    assert created.status_code == 201, f"slack installation: {created.status_code} {created.text[:300]}"
+    state = parse_qs(urlparse(created.json()["authorize_url"]).query)["state"][0]
+    exchanged = root.post(f"{slack}/install/exchange", json={"code": mock_code(team_id=team), "state": state})
+    assert exchanged.status_code == 200, f"slack install: {exchanged.status_code} {exchanged.text[:300]}"
+    installation = exchanged.json()["installation"]["id"]
+    settings = root.get(f"{slack}/insights-settings")
+    assert settings.status_code == 200, f"insights settings: {settings.status_code} {settings.text[:300]}"
+    chosen = {
+        "channel": {"installation_id": installation, "channel_id": SLACK_CHANNEL["id"], "channel_name": SLACK_CHANNEL["name"]},
+        "digest_time": settings.json()["digest_time"],
+        "digest_time_zone": settings.json().get("digest_time_zone") or "UTC",
+        "post_trial_findings": False,
+        "allow_changes_from_slack": False,
+        "revision": settings.json()["revision"],
+    }
+    saved = root.put(f"{slack}/insights-settings", json=chosen)
+    assert saved.status_code == 200, f"insights channel: {saved.status_code} {saved.text[:300]}"
+    yield
+    root.put(f"{slack}/insights-settings", json={**chosen, "channel": None, "revision": saved.json()["revision"]})
+    root.delete(f"{slack}/installations/{installation}")
 
 
 @pytest.fixture

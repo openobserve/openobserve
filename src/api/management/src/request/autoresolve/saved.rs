@@ -88,11 +88,11 @@ pub struct TriggerPatchBody {
     tag = "AutoResolve",
     operation_id = "AutoResolveListSaved",
     summary = "List saved AutoResolves",
-    description = "The org's saved AutoResolves, sorted by name, with their connections and trigger. With `alert_id`, only those whose trigger names that alert.",
+    description = "The org's saved AutoResolves, sorted by name, with their connections and the alerts they start from. With `alert_id`, only those with a link to that alert.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name"), ListSavedQuery),
     responses(
-        (status = 200, description = "Saved AutoResolves; `trigger.alert_enabled` is null when the alert is gone", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedList),
+        (status = 200, description = "Saved AutoResolves; a link's `alert_enabled` is null when its alert is gone", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedList),
         (status = 400, description = "A query parameter is malformed", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -182,7 +182,7 @@ pub async fn create_saved(
     tag = "AutoResolve",
     operation_id = "AutoResolveGetSaved",
     summary = "Get a saved AutoResolve",
-    description = "One saved AutoResolve with its connections and trigger.",
+    description = "One saved AutoResolve with its connections and the alerts it starts from.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -262,7 +262,7 @@ pub async fn update_saved(
     tag = "AutoResolve",
     operation_id = "AutoResolveDeleteSaved",
     summary = "Delete a saved AutoResolve",
-    description = "Deletes the AutoResolve and its trigger. Its past runs stay.",
+    description = "Deletes the AutoResolve with its links to alerts and its versions. Its past runs stay.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),

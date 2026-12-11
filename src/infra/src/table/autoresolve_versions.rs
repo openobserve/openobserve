@@ -76,10 +76,6 @@ pub async fn get_with<C: ConnectionTrait>(
 }
 
 /// The AutoResolve's versions, newest first.
-pub async fn list(org: &str, autoresolve_id: &str) -> Result<Vec<Model>, Error> {
-    list_with(get_orm_client_rw().await, org, autoresolve_id).await
-}
-
 pub async fn list_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
