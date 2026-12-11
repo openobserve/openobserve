@@ -2,6 +2,7 @@ const { test, expect, navigateToBase } = require("../../utils/enhanced-baseFixtu
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const { ingestRows, waitForSearchable } = require("../../utils/auto-run-helpers.js");
+const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 const { deleteStream } = require("../../utils/traces-api.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 
@@ -69,6 +70,8 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
     "picking the same relative range after a jump applies it again",
     { tag: ["@bug-17739", "@P2", "@regression", "@logsRegression"] },
     async ({ page }) => {
+      // Auto-run is off by default (ZO_AUTO_QUERY_ENABLED), so the picked range applies on Run.
+      await pinAutoQuery(page, false);
       await page.goto(
         pm.logsPage.logsLink(STREAM, {
           period: "15m",
@@ -87,6 +90,7 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
       await page.locator('[data-test="date-time-relative-15-m-btn"]').click();
 
       await expect(picker).toContainText("Past 15 Minutes");
+      await pm.logsPage.runQueryAndWaitForResults();
       await expect.poll(() => page.url(), { timeout: 15000 }).toContain("period=15m");
       expect(page.url()).not.toContain("from=");
     },
