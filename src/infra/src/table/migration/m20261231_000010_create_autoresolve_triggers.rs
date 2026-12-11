@@ -182,12 +182,13 @@ fn copy_links() -> Result<InsertStatement, DbErr> {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectOptions, Database, EntityTrait, QueryOrder, Statement};
+    use sea_orm::{ConnectOptions, Database, EntityTrait, QueryOrder};
 
     use super::*;
     use crate::table::{
+        autoresolve::{self, NewAutoResolve},
         entity::autoresolve_triggers::{Column, Entity as Links},
-        migration::{autoresolve_migration_for_test, autoresolve_versions_migration_for_test},
+        migration::autoresolve_migration_for_test,
     };
 
     /// A row as the table held it before links: its trigger in its own columns.
@@ -198,23 +199,30 @@ mod tests {
         on: bool,
         by: Option<&str>,
     ) {
-        let alert = match kind {
-            PERSON => "NULL",
-            _ => "'alert-1'",
+        let flow = NewAutoResolve {
+            id: id.into(),
+            org: "acme".into(),
+            region: "r1".into(),
+            name: format!("flow {id}"),
+            goal: "restart the stuck deploy".into(),
+            connection_ids: r#"["c1"]"#.into(),
+            connection_names: r#"{"c1":"k8s"}"#.into(),
+            created_by: "ada@example.com".into(),
+            from_run_id: None,
+            now_us: 7,
         };
-        let (by, at) = match by {
-            Some(by) => (format!("'{by}'"), "9"),
-            None => ("NULL".to_string(), "NULL"),
-        };
-        let old = format!(
-            "INSERT INTO autoresolve (id, org, region, name, goal, connection_ids, \
-             connection_names, trigger_kind, trigger_alert_id, trigger_enabled, \
-             trigger_approved_by, trigger_approved_at_us, created_by, created_at_us, \
-             updated_at_us) VALUES ('{id}', 'acme', 'r1', 'flow {id}', 'restart it', '[]', '{{}}', \
-             '{kind}', {alert}, {on}, {by}, {at}, 'ada@example.com', 7, 7)"
-        );
-        let backend = conn.get_database_backend();
-        conn.execute(Statement::from_string(backend, old))
+        autoresolve::insert_with(conn, flow).await.unwrap();
+        let alert = (kind != PERSON).then_some("alert-1");
+        let old = Query::update()
+            .table(Autoresolve::Table)
+            .value(Autoresolve::TriggerKind, kind)
+            .value(Autoresolve::TriggerAlertId, alert)
+            .value(Autoresolve::TriggerEnabled, on)
+            .value(Autoresolve::TriggerApprovedBy, by)
+            .value(Autoresolve::TriggerApprovedAtUs, by.map(|_| 9_i64))
+            .and_where(Expr::col(Autoresolve::Id).eq(id))
+            .to_owned();
+        conn.execute(conn.get_database_backend().build(&old))
             .await
             .unwrap();
     }
@@ -233,9 +241,6 @@ mod tests {
 
         Migration.up(&manager).await.unwrap();
         Migration.up(&manager).await.unwrap();
-        // The link entity reads the columns the versions migration adds.
-        let versions = autoresolve_versions_migration_for_test();
-        versions.up(&manager).await.unwrap();
 
         let links = Links::find().order_by_asc(Column::Id).all(&db).await;
         let got: Vec<_> = links

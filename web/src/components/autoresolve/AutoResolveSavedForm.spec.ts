@@ -36,6 +36,7 @@ vi.mock("@/services/ai_toolsets", async (importOriginal) => {
 import autoresolve, {
   type AutoResolveConnectionRef,
   type AutoResolveRun,
+  type AutoResolveSavedTrigger,
 } from "@/services/autoresolve";
 import aiToolsets from "@/services/ai_toolsets";
 import {
@@ -314,87 +315,76 @@ describe("AutoResolveSavedForm", () => {
     ]);
   });
 
-  describe("an AutoResolve that alerts start", () => {
-    const VERSION_LINE = '[data-test="autoresolve-saved-form-version-line"]';
-    const ALSO_MOVE = '[data-test="autoresolve-saved-form-also-move"]';
-    const BODY = {
-      name: "Fix the gateway",
-      goal: "Fix the gateway.",
-      connection_ids: ["c-git", "c-k8s"],
-    };
-    // Gateway 5xx holds two links, and the last link's alert was deleted.
-    const linked = () => ({
+  describe("the impact of an edit on the alerts that start it", () => {
+    const IMPACT = '[data-test="autoresolve-saved-form-impact"]';
+    const ARGO = { id: "c-argo", name: "argocd-prod" };
+    const FIRES = autoresolveSavedTrigger({ id: "t-5xx", alert_name: "payments-5xx-rate" });
+    const P99 = autoresolveSavedTrigger({
+      id: "t-p99",
+      alert_id: "a-p99",
+      alert_name: "payments-latency-p99",
+    });
+    const linked = (...triggers: AutoResolveSavedTrigger[]) => ({
       ...savedWith(CONNECTIONS),
-      version_n: 3,
-      triggers: [
-        autoresolveSavedTrigger({ id: "t-fires" }),
-        autoresolveSavedTrigger({ id: "t-suggested", kind: "incident" }),
-        autoresolveSavedTrigger({ id: "t-p99", alert_id: "a-p99", alert_name: "Latency p99" }),
-        autoresolveSavedTrigger({ id: "t-gone", alert_id: "a-gone", alert_name: null }),
-      ],
+      triggers,
     });
-    const box = (alertId: string) =>
-      wrapper!.find(`[data-test="autoresolve-saved-form-also-move-${alertId}"] button`);
+    const rename = () =>
+      wrapper!
+        .find('[data-test="autoresolve-saved-form-name"] input')
+        .setValue("Fix the gateway fast");
+    const choose = async (ids: string[]) => {
+      selects()[0].vm.$emit("update:modelValue", ids);
+      await flushPromises();
+    };
 
-    it("says the version a save makes and offers each linked alert once, unticked", async () => {
-      const w = await mountForm({ saved: linked() });
+    it("names what a changed goal and an added MCP do, once per alert", async () => {
+      // The first alert holds two links: it fires, and its incident opens.
+      const suggested = { ...FIRES, id: "t-5xx-incident", kind: "incident" as const };
+      const w = await mountForm({ saved: linked(FIRES, suggested, P99) }, [...CONNECTIONS, ARGO]);
+      expect(w.find(IMPACT).exists()).toBe(false);
 
-      expect(w.find(VERSION_LINE).text()).toBe(
-        "Save makes version 4. Each alert stays on its version until someone moves it.",
+      await w
+        .find('[data-test="autoresolve-saved-form-goal"] textarea')
+        .setValue("Roll back the last gateway deploy.");
+      await choose(["c-git", "c-k8s", "c-argo"]);
+
+      expect(w.find(IMPACT).text()).toBe(
+        "Impact. Save changes the goal and adds argocd-prod on 2 alerts: payments-5xx-rate and payments-latency-p99. Their next runs use the new goal and can ask to make changes through argocd-prod.",
       );
-      const boxes = w.findAll(`${ALSO_MOVE} label`);
-      expect(boxes.map((b) => b.text())).toEqual(["Gateway 5xx", "Latency p99"]);
-      expect(boxes.map((b) => b.find("button").attributes("aria-checked"))).toEqual([
-        "false",
-        "false",
-      ]);
     });
 
-    it("sends the ticked alerts as also_move_alert_ids, and none while all are unticked", async () => {
-      const service = vi.mocked(autoresolve);
-      const saved = linked();
-      service.updateSaved.mockResolvedValue(axiosReply(saved));
-      const w = await mountForm({ saved });
+    it("a changed name alone only shows on the next runs", async () => {
+      const w = await mountForm({ saved: linked(FIRES) });
 
-      await w.find("form").trigger("submit");
-      await vi.waitFor(() => expect(w.emitted("saved")).toHaveLength(1));
-      expect(service.updateSaved.mock.calls[0]).toStrictEqual(["default", "sa-1", BODY]);
+      await rename();
 
-      await box("a-p99").trigger("click");
-      await w.find("form").trigger("submit");
-      await vi.waitFor(() => expect(w.emitted("saved")).toHaveLength(2));
-      expect(service.updateSaved.mock.calls[1]).toStrictEqual([
-        "default",
-        "sa-1",
-        { ...BODY, also_move_alert_ids: ["a-p99"] },
-      ]);
-    });
-
-    it("shows the server's sentence when moving an alert is refused, and saves nothing", async () => {
-      vi.mocked(autoresolve).updateSaved.mockRejectedValue({
-        response: { status: 403, data: { code: 403, message: "You cannot update this alert." } },
-      });
-      const w = await mountForm({ saved: linked() });
-
-      await box("a-5xx").trigger("click");
-      await w.find("form").trigger("submit");
-      await vi.waitFor(() =>
-        expect(w.find('[data-test="autoresolve-saved-form-refusal"]').text()).toBe(
-          "You cannot update this alert.",
-        ),
+      expect(w.find(IMPACT).text()).toBe(
+        "Impact. Save changes the name on 1 alert: payments-5xx-rate. Its next runs show the new name.",
       );
-      expect(w.emitted("saved")).toBeUndefined();
-      expect(box("a-5xx").attributes("aria-checked")).toBe("true");
+    });
+
+    it("a removed MCP is named as one the next runs can no longer use", async () => {
+      const w = await mountForm({ saved: linked(FIRES) });
+
+      await choose(["c-git"]);
+
+      expect(w.find(IMPACT).text()).toBe(
+        "Impact. Save removes Cluster on 1 alert: payments-5xx-rate. Its next runs can no longer use Cluster.",
+      );
     });
 
     it.each<[string, Record<string, unknown>]>([
       ["a new AutoResolve", {}],
-      ["an edit of one that only a person starts", { saved: savedWith(CONNECTIONS) }],
-    ])("says nothing about versions on %s", async (_case, props) => {
+      [
+        "an AutoResolve whose only alert was deleted",
+        { saved: linked({ ...FIRES, alert_name: null, alert_enabled: null }) },
+      ],
+    ])("says nothing for %s", async (_case, props) => {
       const w = await mountForm(props);
 
-      expect(w.find(VERSION_LINE).exists()).toBe(false);
-      expect(w.find(ALSO_MOVE).exists()).toBe(false);
+      await rename();
+
+      expect(w.find(IMPACT).exists()).toBe(false);
     });
   });
 });

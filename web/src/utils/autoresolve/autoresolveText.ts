@@ -32,6 +32,7 @@ import {
   type AutoResolveRun,
   type AutoResolveRunRow,
   type AutoResolveRunState,
+  type AutoResolveSaved,
   type AutoResolveSavedTrigger,
   type AutoResolveStepState,
   type AutoResolveTrigger,
@@ -226,10 +227,6 @@ export function namesSentence(
     shortList(names, max, locale, (count) => t("autoresolve.namesMore", { count }, count)),
   );
 }
-
-/** A version as its tag and every sentence names it: "v4". */
-export const versionText = (n: number, t: TranslateFn): I18nText =>
-  t("autoresolve.version", { version: n });
 
 /** "1 MCP", "20 MCPs". */
 export const mcpCount = (count: number, t: TranslateFn): I18nText =>
@@ -500,6 +497,75 @@ export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   }
   const message = autoresolveErrorMessage(error);
   return message ? raw(message) : t("autoresolve.saved.saveFailed");
+}
+
+// The impact sentence nests lists, so it joins without the serial comma `Intl.ListFormat` adds.
+const impactList = (parts: readonly string[], t: TranslateFn): I18nText =>
+  parts.length < 2
+    ? raw(parts[0])
+    : t("autoresolve.saved.impact.list", {
+        head: raw(parts.slice(0, -1).join(", ")),
+        last: raw(parts[parts.length - 1]),
+      });
+
+/** What saving an edit changes for the alerts that start the AutoResolve; null when nothing. */
+export function savedImpactText(
+  saved: Pick<AutoResolveSaved, "name" | "goal" | "connections" | "triggers">,
+  edit: { name: string; goal: string; connections: readonly AutoResolveConnectionRef[] },
+  t: TranslateFn,
+): I18nText | null {
+  // One alert can hold two links (it fires, and its incident opens); it is named once.
+  const alerts = new Map<string, string>();
+  for (const link of saved.triggers) {
+    if (link.alert_name !== null && !alerts.has(link.alert_id)) {
+      alerts.set(link.alert_id, link.alert_name);
+    }
+  }
+  if (!alerts.size) return null;
+
+  const namesOnlyIn = (
+    list: readonly AutoResolveConnectionRef[],
+    other: readonly AutoResolveConnectionRef[],
+  ) => {
+    const ids = new Set(other.map((c) => c.id));
+    return list.filter((c) => !ids.has(c.id)).map((c) => c.name);
+  };
+  const added = namesOnlyIn(edit.connections, saved.connections);
+  const removed = namesOnlyIn(saved.connections, edit.connections);
+
+  const changes: I18nText[] = [];
+  const effects: I18nText[] = [];
+  if (edit.name.trim() !== saved.name.trim()) {
+    changes.push(t("autoresolve.saved.impact.changesName"));
+  }
+  if (edit.goal.trim() !== saved.goal.trim()) {
+    changes.push(t("autoresolve.saved.impact.changesGoal"));
+    effects.push(t("autoresolve.saved.impact.useGoal"));
+  }
+  if (added.length) {
+    const mcps = impactList(added, t);
+    changes.push(t("autoresolve.saved.impact.adds", { mcps }));
+    effects.push(t("autoresolve.saved.impact.canUse", { mcps }));
+  }
+  if (removed.length) {
+    const mcps = impactList(removed, t);
+    changes.push(t("autoresolve.saved.impact.removes", { mcps }));
+    effects.push(t("autoresolve.saved.impact.cannotUse", { mcps }));
+  }
+  if (!changes.length) return null;
+  if (!effects.length) effects.push(t("autoresolve.saved.impact.showName"));
+
+  const count = alerts.size;
+  return t("autoresolve.saved.impact.sentence", {
+    changes: impactList(changes, t),
+    alerts: t(
+      "autoresolve.saved.impact.alerts",
+      { count, names: impactList([...alerts.values()], t) },
+      count,
+    ),
+    next: t("autoresolve.saved.impact.nextRuns", count),
+    effects: impactList(effects, t),
+  });
 }
 
 /** What starts a saved AutoResolve: one sentence per kind of link, "A person starts it" with none. */

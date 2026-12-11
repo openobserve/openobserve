@@ -60,35 +60,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </AutoResolveConnectionPicker>
 
-    <div
-      v-if="nextVersion !== null"
-      class="flex flex-col gap-2"
-      data-test="autoresolve-saved-form-versions"
+    <!-- A status, not a warning's alert: the sentence changes as the person types. -->
+    <OBanner
+      v-if="impact"
+      variant="warning"
+      dense
+      role="status"
+      class="wrap-anywhere"
+      data-test="autoresolve-saved-form-impact"
     >
-      <p class="text-text-secondary m-0 text-sm" data-test="autoresolve-saved-form-version-line">
-        {{ t("autoresolve.saved.form.versionLine", { version: nextVersion }) }}
-      </p>
-      <template v-if="linkedAlerts.length">
-        <span class="text-text-label text-sm font-medium">
-          {{ t("autoresolve.saved.form.alsoMove") }}
-        </span>
-        <OFormCheckboxGroup
-          name="also_move_alert_ids"
-          :aria-label="t('autoresolve.saved.form.alsoMove')"
-          data-test="autoresolve-saved-form-also-move"
-        >
-          <div class="flex flex-col gap-1.5">
-            <OCheckbox
-              v-for="alert in linkedAlerts"
-              :key="alert.id"
-              :value="alert.id"
-              :label="raw(alert.name)"
-              :data-test="`autoresolve-saved-form-also-move-${alert.id}`"
-            />
-          </div>
-        </OFormCheckboxGroup>
-      </template>
-    </div>
+      <span class="font-semibold">{{ t("autoresolve.saved.impact.label") }}</span>
+      {{ impact }}
+    </OBanner>
 
     <div
       class="flex flex-wrap items-center justify-end gap-2"
@@ -126,8 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
-import OFormCheckboxGroup from "@/lib/forms/Checkbox/OFormCheckboxGroup.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
@@ -150,10 +132,11 @@ import {
 } from "@/services/autoresolve.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   connectionLimitText,
   noMcpsText,
+  savedImpactText,
   savedRefusal,
   theMcps,
   theMcpsStart,
@@ -197,7 +180,7 @@ const onSubmit = async (value: AutoResolveSavedFormValues) => {
     removedLine.value?.$el?.scrollIntoView?.({ block: "nearest" });
     return;
   }
-  const fields = {
+  const body: AutoResolveSavedEdit = {
     name: value.name.trim(),
     goal: value.goal.trim(),
     connection_ids: [...value.connection_ids],
@@ -205,15 +188,10 @@ const onSubmit = async (value: AutoResolveSavedFormValues) => {
   try {
     let view: AutoResolveSaved;
     if (props.saved) {
-      const ticked = new Set(value.also_move_alert_ids);
-      const moved = linkedAlerts.value.map((a) => a.id).filter((id) => ticked.has(id));
-      const body: AutoResolveSavedEdit = moved.length
-        ? { ...fields, also_move_alert_ids: moved }
-        : fields;
       view = await update.mutateAsync({ id: props.saved.id, body });
     } else {
       const fromRunId = props.fromRun?.id ?? null;
-      view = await create.mutateAsync({ ...fields, from_run_id: fromRunId });
+      view = await create.mutateAsync({ ...body, from_run_id: fromRunId });
       productAnalytics.track("autoresolve_saved", { from_run: !!fromRunId });
     }
     emit("saved", view);
@@ -239,19 +217,7 @@ const form = useOForm({
   onSubmit,
 });
 const chosenIds = form.useStore((s) => s.values.connection_ids);
-
-// Without links there is no alert to move, so the next version goes unsaid.
-const nextVersion = computed(() =>
-  props.saved?.triggers.length ? props.saved.version_n + 1 : null,
-);
-// One alert can hold two links (it fires, and its incident opens); a tick moves both.
-const linkedAlerts = computed(() => {
-  const names = new Map<string, string>();
-  for (const link of props.saved?.triggers ?? []) {
-    if (link.alert_name !== null) names.set(link.alert_id, link.alert_name);
-  }
-  return [...names].map(([id, name]) => ({ id, name }));
-});
+const draft = form.useStore((s) => s.values);
 
 // A chosen MCP this person cannot update, or one since removed, stays under its stored name.
 const connectionOptions = computed<AutoResolveConnectionRef[]>(() => {
@@ -261,6 +227,21 @@ const connectionOptions = computed<AutoResolveConnectionRef[]>(() => {
   const chosen = new Set(chosenIds.value);
   for (const c of stored) if (chosen.has(c.id) && !all.has(c.id)) all.set(c.id, c);
   return [...all.values()];
+});
+
+// Named from the picker's options, which hold every chosen MCP the saved view already names.
+const impact = computed(() => {
+  if (!props.saved) return null;
+  const byId = new Map(connectionOptions.value.map((c) => [c.id, c]));
+  return savedImpactText(
+    props.saved,
+    {
+      name: draft.value.name,
+      goal: draft.value.goal,
+      connections: chosenIds.value.flatMap((id) => byId.get(id) ?? []),
+    },
+    t,
+  );
 });
 
 // A removal learned from a save refusal is said once, by the refusal in the button row.

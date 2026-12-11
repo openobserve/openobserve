@@ -20,6 +20,7 @@ import {
   type AutoResolvePlan,
   type AutoResolveRun,
   type AutoResolveRunState,
+  type AutoResolveSavedTrigger,
 } from "@/services/autoresolve";
 import {
   autoresolveOption,
@@ -27,6 +28,7 @@ import {
   autoresolveStep,
 } from "@/test/unit/fixtures/autoresolveRun";
 import { RCA_T0, rcaStep, rcaThread, rcaToolCall, sec } from "@/test/unit/fixtures/rcaThread";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import {
   AUTORESOLVE_STAGES,
   addableConnection,
@@ -43,6 +45,7 @@ import {
   needsText,
   removedChips,
   runConnections,
+  savedImpactText,
   shownRunState,
   skippedStages,
   stageIndexFor,
@@ -564,5 +567,75 @@ describe("autoresolveText", () => {
     expect(isTerminalRunState(run.state)).toBe(false);
     expect(skippedStages(run)).toEqual([]);
     expect(shownRunState(run)).toBe("waiting_analysis");
+  });
+
+  describe("savedImpactText", () => {
+    const CLUSTER = { id: "c-k8s", name: "Cluster" };
+    const GIT = { id: "c-git", name: "github" };
+    const ARGO = { id: "c-argo", name: "argocd-prod" };
+    const link = (alert: string | null, id: string, kind: "alert" | "incident" = "alert") =>
+      autoresolveSavedTrigger({ id: `t-${id}-${kind}`, kind, alert_id: id, alert_name: alert });
+    const TWO = [
+      link("payments-5xx-rate", "a1"),
+      link("payments-5xx-rate", "a1", "incident"),
+      link("payments-latency-p99", "a2"),
+    ];
+    const saved = (triggers = TWO) =>
+      autoresolveSaved({
+        name: "Fix payments",
+        goal: "Restart the pods",
+        connections: [CLUSTER, GIT],
+        triggers,
+      });
+    const SAME = { name: "Fix payments", goal: "Restart the pods", connections: [CLUSTER, GIT] };
+    const ON_TWO = "on 2 alerts: payments-5xx-rate and payments-latency-p99. Their next runs";
+
+    it.each<[string, Partial<typeof SAME>, string]>([
+      [
+        "a changed goal and an added MCP",
+        { goal: "Roll back", connections: [CLUSTER, GIT, ARGO] },
+        `Save changes the goal and adds argocd-prod ${ON_TWO} use the new goal and can ask to make changes through argocd-prod.`,
+      ],
+      [
+        "a name changed with the goal, which adds no effect of its own",
+        { name: "Fix it", goal: "Roll back" },
+        `Save changes the name and changes the goal ${ON_TWO} use the new goal.`,
+      ],
+      [
+        "every kind of change, in one order",
+        { name: "Fix it", goal: "Roll back", connections: [ARGO] },
+        `Save changes the name, changes the goal, adds argocd-prod and removes Cluster and github ${ON_TWO} use the new goal, can ask to make changes through argocd-prod and can no longer use Cluster and github.`,
+      ],
+    ])("says %s", (_case, edit, sentence) => {
+      expect(savedImpactText(saved(), { ...SAME, ...edit }, gt)).toBe(sentence);
+    });
+
+    it.each([
+      [1, "1 alert: a. Its next runs"],
+      [3, "3 alerts: a, b and c. Their next runs"],
+    ])("names %i alerts, leaving out a deleted one", (count, alerts) => {
+      const triggers = [
+        link(null, "gone"),
+        ...["a", "b", "c"].slice(0, count).map((n) => link(n, n)),
+      ];
+
+      expect(savedImpactText(saved(triggers), { ...SAME, name: "Fix it" }, gt)).toBe(
+        `Save changes the name on ${alerts} show the new name.`,
+      );
+    });
+
+    it.each<[string, Partial<typeof SAME>, AutoResolveSavedTrigger[]]>([
+      ["nothing changed", {}, TWO],
+      [
+        "only spaces were typed around the name and goal",
+        { name: " Fix payments ", goal: "Restart the pods\n" },
+        TWO,
+      ],
+      ["the same MCPs are in another order", { connections: [GIT, CLUSTER] }, TWO],
+      ["no alert starts it", { goal: "Roll back" }, []],
+      ["its only alert was deleted", { goal: "Roll back" }, [link(null, "gone")]],
+    ])("says nothing when %s", (_case, edit, triggers) => {
+      expect(savedImpactText(saved(triggers), { ...SAME, ...edit }, gt)).toBeNull();
+    });
   });
 });

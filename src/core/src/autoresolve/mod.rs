@@ -143,13 +143,6 @@ pub enum ConnectionRefusal {
     Db(anyhow::Error),
 }
 
-/// The saved AutoResolve a run starts from, at the version it runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedOrigin {
-    pub autoresolve_id: String,
-    pub version_n: i32,
-}
-
 /// Looks up a connection by id or connection key; tests pass a fixture that needs no
 /// encryption keys.
 #[async_trait::async_trait]
@@ -280,13 +273,13 @@ pub async fn start_run_for(
     trigger_context: Option<Value>,
     approval_channel: ApprovalChannel,
     idempotency_key: String,
-    saved: Option<SavedOrigin>,
+    autoresolve_id: Option<String>,
     incident_id: Option<String>,
 ) -> Result<Option<String>, AutoResolveError> {
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
-    require_connections(org, connections, saved.is_some()).await?;
+    require_connections(org, connections, autoresolve_id.is_some()).await?;
     let new = launch_row(
         org,
         goal,
@@ -297,7 +290,7 @@ pub async fn start_run_for(
         trigger_context,
         approval_channel,
         idempotency_key,
-        saved,
+        autoresolve_id,
         incident_id.clone(),
     )?;
     let db = infra::db::get_orm_client_rw().await;
@@ -326,15 +319,11 @@ pub(crate) fn launch_row(
     trigger_context: Option<Value>,
     approval_channel: ApprovalChannel,
     idempotency_key: String,
-    saved: Option<SavedOrigin>,
+    autoresolve_id: Option<String>,
     incident_id: Option<String>,
 ) -> Result<NewRun, AutoResolveError> {
     let ids: Vec<&str> = connections.iter().map(|c| c.id.as_str()).collect();
     let now = now_micros();
-    let (autoresolve_id, version_n) = match saved {
-        Some(saved) => (Some(saved.autoresolve_id), Some(saved.version_n)),
-        None => (None, None),
-    };
     Ok(NewRun {
         id: autoresolve_runs::new_run_id(),
         org: org.to_string(),
@@ -352,7 +341,6 @@ pub(crate) fn launch_row(
         turn_deadline_us: Some(turn_deadline_us(now)),
         idempotency_key,
         incident_id,
-        version_n,
         waits_for_analysis: false,
         now_us: now,
     })
@@ -447,18 +435,10 @@ pub(crate) fn run_connection_ids(run: &RunRow) -> Result<Vec<String>, AutoResolv
 pub(crate) fn saved_connections(
     flow: &AutoResolveRow,
 ) -> Result<Vec<AutoResolveConnectionRef>, AutoResolveError> {
-    stored_refs(&flow.connection_ids, &flow.connection_names)
-}
-
-/// Connections from the JSON a saved AutoResolve or one of its versions stores: the ids in
-/// order, each under its name at that save.
-pub(crate) fn stored_refs(
-    ids: &str,
-    names: &str,
-) -> Result<Vec<AutoResolveConnectionRef>, AutoResolveError> {
-    let ids: Vec<String> = serde_json::from_str(ids).map_err(|e| AutoResolveError::Db(e.into()))?;
+    let ids: Vec<String> =
+        serde_json::from_str(&flow.connection_ids).map_err(|e| AutoResolveError::Db(e.into()))?;
     let names: HashMap<String, String> =
-        serde_json::from_str(names).map_err(|e| AutoResolveError::Db(e.into()))?;
+        serde_json::from_str(&flow.connection_names).map_err(|e| AutoResolveError::Db(e.into()))?;
     Ok(ids
         .into_iter()
         .map(|id| AutoResolveConnectionRef {

@@ -24,7 +24,6 @@ use crate::table::migration::{
     autoresolve_run_declined_by_migration_for_test as declined_by,
     autoresolve_run_incident_migration_for_test as run_incident,
     autoresolve_triggers_migration_for_test as triggers,
-    autoresolve_versions_migration_for_test as versions,
 };
 
 /// SQLite, then a fresh Postgres schema when `ZO_META_POSTGRES_DSN` is set; tables created.
@@ -42,7 +41,6 @@ pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<
         run_incident().up(&SchemaManager::new(db)).await.unwrap();
         declined_by().up(&SchemaManager::new(db)).await.unwrap();
         triggers().up(&SchemaManager::new(db)).await.unwrap();
-        versions().up(&SchemaManager::new(db)).await.unwrap();
         live_indexes().up(&SchemaManager::new(db)).await.unwrap();
     }
     out

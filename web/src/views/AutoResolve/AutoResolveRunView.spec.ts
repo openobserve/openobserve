@@ -428,9 +428,8 @@ describe("AutoResolveRunView", () => {
     });
   });
 
-  describe("a run of a saved AutoResolve", () => {
-    const SAVED = { id: "s1", name: "Restart payments pods" };
-    const waiting = () =>
+  it("a run that waits for the incident's analysis says when it starts and asks for nothing", () => {
+    const w = mountView(
       autoresolveRun({
         state: "waiting_analysis",
         trigger: {
@@ -442,38 +441,24 @@ describe("AutoResolveRunView", () => {
         plan: null,
         approval_deadline_us: null,
         thread: rcaThread({ active: false, steps: [] }),
-        autoresolve: { ...SAVED, version_n: 3 },
-      });
+        autoresolve: { id: "s1", name: "Restart payments pods" },
+      }),
+    );
 
-    it("that waits for the incident's analysis says when it starts and asks for nothing", () => {
-      const w = mountView(waiting());
-
-      expect(w.get('[data-test="autoresolve-run-state"]').text()).toBe(
-        "Waits for the incident analysis",
-      );
-      expect(w.get('[data-test="autoresolve-run-waiting-analysis"]').text()).toBe(
-        "This run starts when the incident's analysis ends.",
-      );
-      for (const part of [
-        "autoresolve-approval-request",
-        "autoresolve-verdict-check",
-        "autoresolve-run-investigating",
-        "autoresolve-run-investigated",
-        "autoresolve-run-timeline",
-      ]) {
-        expect(w.find(`[data-test="${part}"]`).exists()).toBe(false);
-      }
-    });
-
-    it.each([
-      ["the version it ran", 3, "v3"],
-      ["no version when it started before versions", null, null],
-    ] as const)("names the AutoResolve with %s", (_case, version_n, tag) => {
-      const w = mountView(autoresolveRun({ autoresolve: { ...SAVED, version_n } }));
-
-      expect(w.get('[data-test="autoresolve-run-saved"]').text()).toContain(SAVED.name);
-      const shownTag = w.find('[data-test="autoresolve-run-saved-version"]');
-      expect(shownTag.exists() ? shownTag.text() : null).toBe(tag);
-    });
+    expect(w.get('[data-test="autoresolve-run-state"]').text()).toBe(
+      "Waits for the incident analysis",
+    );
+    expect(w.get('[data-test="autoresolve-run-waiting-analysis"]').text()).toBe(
+      "This run starts when the incident's analysis ends.",
+    );
+    for (const part of [
+      "autoresolve-approval-request",
+      "autoresolve-verdict-check",
+      "autoresolve-run-investigating",
+      "autoresolve-run-investigated",
+      "autoresolve-run-timeline",
+    ]) {
+      expect(w.find(`[data-test="${part}"]`).exists()).toBe(false);
+    }
   });
 });

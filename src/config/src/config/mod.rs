@@ -211,9 +211,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
 // 197: create alert_incident_links for incident links.
 // 195: create autoresolve_triggers, one link per alert a saved AutoResolve starts from.
-// 196: create autoresolve_versions and pin every link and run to a version.
-// 197: rebuild the autoresolve_runs live indexes to count a run waiting for its analysis.
-pub const DB_SCHEMA_VERSION: u64 = 197;
+// 196: rebuild the autoresolve_runs live indexes to count a run waiting for its analysis.
+pub const DB_SCHEMA_VERSION: u64 = 196;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

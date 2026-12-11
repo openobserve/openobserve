@@ -203,9 +203,6 @@ mod tests {
             alert_name: Some(format!("alert {alert_id}")),
             alert_enabled: Some(true),
             enabled: true,
-            version_n: 1,
-            version_moved_by: None,
-            version_moved_at_us: None,
             approved_by: None,
             approved_at_us: None,
         };
@@ -214,7 +211,6 @@ mod tests {
             name: "Restart stuck deploys".into(),
             goal: "restart the stuck deploy".into(),
             connections: Vec::new(),
-            version_n: 1,
             triggers,
             created_by: "ada@example.com".into(),
             created_at_us: 1,

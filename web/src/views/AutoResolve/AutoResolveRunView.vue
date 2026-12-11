@@ -342,21 +342,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OUserCell v-if="run.trigger.kind === 'person'" :value="run.requester" />
                   <span v-else class="wrap-anywhere">{{ startedBy }}</span>
                 </ODescriptionItem>
-                <ODescriptionItem v-if="run.autoresolve" :label="t('autoresolve.run.facts.saved')">
-                  <span
-                    class="flex flex-wrap items-center gap-x-2 gap-y-1"
-                    data-test="autoresolve-run-saved"
-                  >
-                    <span class="wrap-anywhere">{{ run.autoresolve.name }}</span>
-                    <OTag
-                      v-if="typeof run.autoresolve.version_n === 'number'"
-                      variant="default-soft"
-                      size="sm"
-                      :label="versionText(run.autoresolve.version_n, t)"
-                      data-test="autoresolve-run-saved-version"
-                    />
-                  </span>
-                </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.started')">
                   <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" />
                 </ODescriptionItem>
@@ -568,7 +553,6 @@ import {
   startedByText,
   stepResultView,
   theMcps,
-  versionText,
 } from "@/utils/autoresolve/autoresolveText";
 import { isFinishedStep } from "@/utils/incidents/rcaThread";
 
