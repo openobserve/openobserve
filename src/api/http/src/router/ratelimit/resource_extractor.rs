@@ -51,6 +51,15 @@ enum SpecMatch {
     Unpublished,
 }
 
+/// The path after `/api/`. The layer sits inside the `base_uri` nest, so axum has already removed
+/// the base URI; stripping it again would leave `api` as the org.
+fn org_path(local_path: &str) -> &str {
+    local_path
+        .strip_prefix("/api/")
+        .or_else(|| local_path.strip_prefix('/'))
+        .unwrap_or(local_path)
+}
+
 fn extract_org_id(path: &str) -> String {
     let path_columns = path.split('/').collect::<Vec<&str>>();
     if path_columns.len() <= 1 {
@@ -75,14 +84,7 @@ fn rule_extractor(
     local_path: String,
     method: &Method,
 ) -> BoxFuture<'_, ExtractorRuleResult> {
-    let path = match local_path
-        .strip_prefix(format!("{}/api/", config::get_config().common.base_uri).as_str())
-    {
-        Some(path) => path,
-        None => local_path.strip_prefix("/").unwrap_or(&local_path),
-    };
-
-    let org_id = extract_org_id(path);
+    let org_id = extract_org_id(org_path(&local_path));
     let openapi_path = extract_openapi_path(&local_path, method);
     let fallback = fallback_operation(method.as_str());
     Box::pin(async move {
@@ -673,6 +675,18 @@ mod tests {
         assert!(matches!(result.1, ExtractorRule::OrgLevel(None)));
         assert!(matches!(result.2, ExtractorRule::UserRole(Some(r)) if r.threshold == 75));
         assert!(matches!(result.3, ExtractorRule::UserId(None)));
+    }
+
+    #[test]
+    fn the_org_comes_from_the_path_inside_the_base_uri_nest() {
+        for (path, org) in [
+            ("/api/org1/streams", "org1"),
+            ("/api/v2/org1/alerts", "org1"),
+            ("/api/v1/org1/logs", "org1"),
+            ("/api/org1", QUOTA_PAGE_GLOBAL_RULES_ORG),
+        ] {
+            assert_eq!(extract_org_id(org_path(path)), org, "{path}");
+        }
     }
 
     #[test]

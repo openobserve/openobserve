@@ -15,11 +15,12 @@
 
 use axum::http::Method;
 
-const ANY: &[&str] = &[];
 const SYNTHETICS_AGENT: &str = "synthetics agent protocol, polled on the agent schedule";
 const ES_HANDSHAKE: &str = "Elasticsearch wire-compatibility handshake of log shippers";
 const THIRD_PARTY: &str = "third-party callback that cannot back off";
 const INGESTION: &str = "data ingestion from agents and log shippers";
+const QUOTA_PAGE: &str = "an admin must always reach the page that fixes a bad limit";
+const STATUS_PAGE: &str = "anonymous public status page with its own per-IP limit";
 const AUTORESOLVE_WRITE_BACK: &str =
     "o2-ai writes run results back through it and does not retry a 429";
 
@@ -55,11 +56,10 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
         "/api/v2/{org_id}/ai/memory/agent_edits",
         "o2-ai drops an assistant memory write on a 429",
     ),
-    SkipRoute::new(
-        ANY,
-        "/api/{org_id}/ratelimit/{*rest}",
-        "an admin must always reach the page that fixes a bad limit",
-    ),
+    SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/api_modules", QUOTA_PAGE),
+    SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/module_list", QUOTA_PAGE),
+    SkipRoute::new(&["GET"], "/api/{org_id}/ratelimit/role_list", QUOTA_PAGE),
+    SkipRoute::new(&["PUT"], "/api/{org_id}/ratelimit/update", QUOTA_PAGE),
     SkipRoute::new(&["POST"], "/api/slack/events", THIRD_PARTY),
     SkipRoute::new(&["POST"], "/api/slack/commands", THIRD_PARTY),
     SkipRoute::new(&["POST"], "/api/slack/interactions", THIRD_PARTY),
@@ -184,10 +184,21 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
     SkipRoute::new(&["POST"], "/api/{org_id}/otel/v1/traces", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/v1/profiles", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/v1development/profiles", INGESTION),
+    SkipRoute::new(&["GET"], "/api/status_pages_public/{slug}", STATUS_PAGE),
     SkipRoute::new(
-        ANY,
-        "/api/status_pages_public/{*rest}",
-        "anonymous public status page with its own per-IP limit",
+        &["POST"],
+        "/api/status_pages_public/{slug}/auth",
+        STATUS_PAGE,
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/status_pages_public/{slug}/badge.svg",
+        STATUS_PAGE,
+    ),
+    SkipRoute::new(
+        &["GET"],
+        "/api/status_pages_public/{slug}/feed.xml",
+        STATUS_PAGE,
     ),
     SkipRoute::new(
         &["GET"],
@@ -330,7 +341,9 @@ mod tests {
                 "/api/v2/org1/autoresolve/runs/r1/steps/s1/result",
             ),
             (Method::POST, "/api/v2/org1/ai/memory/agent_edits"),
+            (Method::GET, "/api/org1/ratelimit/api_modules"),
             (Method::GET, "/api/org1/ratelimit/module_list"),
+            (Method::GET, "/api/org1/ratelimit/role_list"),
             (Method::PUT, "/api/org1/ratelimit/update"),
             (Method::POST, "/api/slack/events"),
             (Method::GET, "/api/v2/org1/oncall/ack"),
@@ -345,6 +358,9 @@ mod tests {
             (Method::POST, "/api/org1/otel/v1/traces"),
             (Method::POST, "/api/org1/prometheus/api/v1/write"),
             (Method::GET, "/api/public_dashboards/abc/data"),
+            (Method::GET, "/api/status_pages_public/s1"),
+            (Method::POST, "/api/status_pages_public/s1/auth"),
+            (Method::GET, "/api/status_pages_public/s1/badge.svg"),
             (Method::GET, "/api/status_pages_public/s1/feed.xml"),
             (Method::GET, "/api/public/ai_chats/t1"),
         ] {
@@ -371,6 +387,12 @@ mod tests {
             (Method::DELETE, "/api/v2/org1/autoresolve/saved/a1"),
             (Method::GET, "/api/v2/org1/autoresolve/runs/r1/plan"),
             (Method::GET, "/api/org1/ratelimit"),
+            (Method::GET, "/api/v2/ratelimit/alerts"),
+            (Method::POST, "/api/v2/ratelimit/alerts"),
+            (Method::DELETE, "/api/org1/ratelimit/update"),
+            (Method::GET, "/api/status_pages_public/advisor/config"),
+            (Method::GET, "/api/status_pages_public/s1/feed.xml/extra"),
+            (Method::DELETE, "/api/status_pages_public/s1"),
             (Method::GET, "/api/org1/dashboards/ratelimit/x"),
             (Method::GET, "/api/v2/org1/ai/memory/agent_edits"),
             (Method::POST, "/api/org1/slack/events"),
