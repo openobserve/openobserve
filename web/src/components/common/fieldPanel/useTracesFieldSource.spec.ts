@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick, reactive } from "vue";
 import { createStore } from "vuex";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import appStore from "@/stores";
 
 const awsConfig = vi.hoisted(() => ({ isEnterprise: "false", isCloud: "false" }));
 vi.mock("@/aws-exports", () => ({ default: awsConfig }));
@@ -865,6 +866,24 @@ describe("useTracesFieldSource", () => {
       expect(harness.searchObj.data.stream.addToFilter).toBe("zebra='a'");
       harness.source.addValueFilters("zebra", ["a"], ["b"]);
       expect(harness.searchObj.data.stream.addToFilter).toBe("(zebra='a' and zebra!='b')");
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        harness = mountSource();
+        harness.source.addValueFilters("order", ["o2"], []);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
+        harness.source.addValueFilters("9abc", [MISSING_VALUE_KEY], ["c"]);
+        expect(harness.searchObj.data.stream.addToFilter).toBe(
+          `(("9abc" is null or "9abc" = '') and ("9abc"!='c' or "9abc" is null))`,
+        );
+        harness.source.addFilter("order=''");
+        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"=''`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("asks the page to drop a field's conditions when every value is unchecked", () => {

@@ -44,6 +44,7 @@ import {
   openEndedPageCount,
   sqlPaging,
 } from "./tracesSql";
+import { MISSING_VALUE_KEY } from "@/components/common/fieldPanel/valueFilterExpression";
 
 let parser: unknown;
 
@@ -1022,13 +1023,27 @@ describe("fieldValuesCondition", () => {
     expect(fieldValuesCondition("s", ["a", "b"], true)).toBe("s NOT IN ('a','b')");
   });
 
-  it("reads the null value as IS NULL, bracketed beside a list", () => {
-    expect(fieldValuesCondition("s", ["null"], false)).toBe("s IS NULL");
-    expect(fieldValuesCondition("s", ["null"], true)).toBe("s IS NOT NULL");
-    expect(fieldValuesCondition("s", ["a", "null"], false)).toBe("(s = 'a' OR s IS NULL)");
-    expect(fieldValuesCondition("s", ["a", "b", "null"], true)).toBe(
-      "(s NOT IN ('a','b') AND s IS NOT NULL)",
+  it("reads the blank row as IS NULL or '' on a string field, bracketed beside a list", () => {
+    const blank = MISSING_VALUE_KEY;
+    expect(fieldValuesCondition("customer", [blank], false, "Utf8")).toBe(
+      "(customer IS NULL OR customer = '')",
     );
+    expect(fieldValuesCondition("s", [blank], true)).toBe("(s IS NOT NULL AND s != '')");
+    expect(fieldValuesCondition("s", ["a", blank], false)).toBe("(s = 'a' OR s IS NULL OR s = '')");
+    expect(fieldValuesCondition("s", ["a", "b", blank], true)).toBe(
+      "(s NOT IN ('a','b') AND s IS NOT NULL AND s != '')",
+    );
+  });
+
+  it("reads the blank row as IS NULL alone on a typed field, and writes its numbers bare", () => {
+    const ref = "json_get_int(_all, 'n')";
+    expect(fieldValuesCondition(ref, [MISSING_VALUE_KEY], false, "Int64")).toBe(`${ref} IS NULL`);
+    expect(fieldValuesCondition(ref, ["5", "-1.5"], false, "Int64")).toBe(`${ref} IN (5,-1.5)`);
+    expect(fieldValuesCondition("ok", ["true"], false, "Boolean")).toBe("ok = 'true'");
+  });
+
+  it("treats the text null as a value", () => {
+    expect(fieldValuesCondition("s", ["null"], false)).toBe("s = 'null'");
   });
 
   it("is empty with no values", () => {
@@ -1159,6 +1174,11 @@ describe("withAllFieldRefs", () => {
     expect(withAllFieldRefs("http_status_code is null", new Map())).toBe(
       "http_status_code is null",
     );
+  });
+
+  it("reads a quoted _all field name through its json_get expression too", () => {
+    const order = new Map([["order", "json_get_str(_all, 'order')"]]);
+    expect(withAllFieldRefs(`"order" = 'o2'`, order)).toBe("json_get_str(_all, 'order') = 'o2'");
   });
 });
 

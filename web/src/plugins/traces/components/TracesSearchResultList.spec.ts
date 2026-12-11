@@ -18,6 +18,7 @@ import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 
 // ─── Clipboard mock — intercept copyToClipboard ────────────────────────────────
 // vi.mock is hoisted by Vitest, so the factory runs before any const declarations.
@@ -1022,6 +1023,32 @@ describe("TracesSearchResultList", () => {
       expect(cellActions.exists()).toBe(true);
       await cellActions.vm.$emit("add-search-term", "service_name", "null", "include");
       expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is null");
+    });
+
+    it("includes an empty cell as = '' and a null one as is null", async () => {
+      wrapper = mount_({ hits: [hit], loading: false });
+      const cellActions = wrapper.findComponent({ name: "CellActions" });
+      await cellActions.vm.$emit("add-search-term", "customer", "", "include");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer = ''");
+      await cellActions.vm.$emit("add-search-term", "customer", "", "exclude");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer != ''");
+      await cellActions.vm.$emit("add-search-term", "customer", null, "include");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("customer is null");
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", async () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        wrapper = mount_({ hits: [hit], loading: false });
+        const cellActions = wrapper.findComponent({ name: "CellActions" });
+        await cellActions.vm.$emit("add-search-term", "order", "o2", "include");
+        expect(sharedSearchObj.data.stream.addToFilter).toBe(`"order" = 'o2'`);
+        await cellActions.vm.$emit("add-search-term", "9abc", "null", "exclude");
+        expect(sharedSearchObj.data.stream.addToFilter).toBe(`"9abc" is not null`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("should double an embedded single quote instead of backslash-escaping it", async () => {
