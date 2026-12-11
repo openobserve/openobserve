@@ -292,7 +292,6 @@ export function buildSQLContext(
   const getYAxisTickInfo = (): {
     decimals: number;
     widestLabelWidth: number;
-    step?: number;
   } => {
     const configured = panelSchema?.config?.decimals ?? 2;
     const format = (v: number, decimals: number) =>
@@ -356,9 +355,7 @@ export function buildSQLContext(
       const widestLabelWidth = Math.max(
         ...candidates.map((v: number) => calculateWidthText(format(v, decimals))),
       );
-      // A log axis ticks by powers, so this linear step says nothing about it.
-      const isLog = panelSchema?.config?.y_axis_scale === "log";
-      return { decimals, widestLabelWidth, step: interval > 0 && !isLog ? interval : undefined };
+      return { decimals, widestLabelWidth };
     } catch {
       return {
         decimals: configured,
@@ -366,11 +363,8 @@ export function buildSQLContext(
       };
     }
   };
-  const {
-    decimals: yAxisTickDecimals,
-    widestLabelWidth: widestYAxisTickLabel,
-    step: yAxisTickStep,
-  } = getYAxisTickInfo();
+  const { decimals: yAxisTickDecimals, widestLabelWidth: widestYAxisTickLabel } =
+    getYAxisTickInfo();
 
   const getFinalAxisValue = (
     configValue: number | null | undefined,
@@ -798,7 +792,6 @@ export function buildSQLContext(
               panelSchema?.config?.unit,
               panelSchema?.config?.unit_custom,
               yAxisTickDecimals,
-              yAxisTickStep,
             );
           } catch (error) {
             return "";

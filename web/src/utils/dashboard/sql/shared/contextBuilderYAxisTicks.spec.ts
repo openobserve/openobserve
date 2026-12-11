@@ -18,6 +18,7 @@
 // mocks those away, which bypasses the whole tick-prediction path).
 import { describe, expect, it, vi } from "vitest";
 import { buildSQLContext } from "@/utils/dashboard/sql/shared/contextBuilder";
+import { formatAxisTickValue } from "@/utils/dashboard/axisTickFormat";
 
 vi.mock("@/utils/dashboard/sqlProcessData", () => ({
   processData: vi.fn((data) => data[0] || []),
@@ -119,16 +120,29 @@ describe("buildSQLContext y-axis ticks", () => {
     }
   });
 
-  it("reads float noise at a soft min as zero, not in exponent form", () => {
+  it("keeps small ticks once a legend hide rescales the axis below the predicted step", () => {
     const rows = [
-      { t: "10:00", v: -2.7755575615628914e-17 },
-      { t: "10:01", v: 1 },
+      { t: "10:00", v: 0 },
+      { t: "10:01", v: 1_000_000 },
     ];
-    const ctx: any = buildCtx(basePanel({ config: { decimals: 2, y_axis_min: 0 } }), rows);
-    expect(ctx.options.yAxis.min).toBe(-2.7755575615628914e-17);
-    expect(ctx.options.yAxis.axisLabel.formatter(-2.7755575615628914e-17)).toBe("0.00");
-    expect(ctx.options.yAxis.axisLabel.formatter(0.2)).toBe("0.20");
+    expect(buildCtx(basePanel(), rows)?.options.yAxis.axisLabel.formatter(0.0001)).toBe("0.0001");
   });
+
+  it.each([undefined, "custom", "bytes", "ms", "percent"])(
+    "unit %s: ticks read as the axis tick formatter gives them with no step",
+    (unit) => {
+      const rows = [
+        { t: "10:00", v: -2.7755575615628914e-17 },
+        { t: "10:01", v: 1.2e-6 },
+        { t: "10:02", v: 1 },
+      ];
+      const config = { decimals: 2, y_axis_min: 0, unit, unit_custom: " req" };
+      const fmt = buildCtx(basePanel({ config }), rows)?.options.yAxis.axisLabel.formatter;
+      for (const tick of [-2.7755575615628914e-17, 0, 2e-7, 1.2e-6, 0.0001, 0.2, 1]) {
+        expect(fmt(tick)).toBe(formatAxisTickValue(tick, unit as string, " req", 2));
+      }
+    },
+  );
 
   it("measures one tick beyond the extent so a slightly-short estimate cannot under-reserve", () => {
     // max 790 predicts ticks up to 800; the safety tick also measures the
