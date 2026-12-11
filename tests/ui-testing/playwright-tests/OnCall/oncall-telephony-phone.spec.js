@@ -3,7 +3,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { addTeamMembers, createOrg, createTeam, uniqueName, withOrg } = require('../utils/oncall-seed.js');
+const { createOrg, createTeam, uniqueName, withOrg } = require('../utils/oncall-seed.js');
 const {
   TelephonyMock,
   clearOrgFixtures,
@@ -266,8 +266,7 @@ test.describe(
       async ({ page }) => {
         const { team, mate } = await withOrg(org.id, async () => {
           const teammate = await createPerson(page, prefix, 'mate');
-          const created = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC' });
-          await addTeamMembers(page, created.id, [person.email, teammate.email]);
+          const created = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [person.email, teammate.email] });
           return { team: created, mate: teammate };
         });
         const screens = new PageManager(person.page);

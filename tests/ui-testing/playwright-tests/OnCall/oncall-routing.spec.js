@@ -45,7 +45,8 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   isOnCallAvailable,
   createTeam,
-  addTeamMembers,
+  detachPolicyFromRotations,
+  setTeamSchedule,
   createOwnershipRule,
   listOwnershipRules,
   ownershipStats,
@@ -280,8 +281,7 @@ test.describe('On-call routing rules', {
   async function seedPageableFixture(page, testInfo, tag) {
     const prefix = uniqueName(`${workerPrefix(testInfo)}_${tag}`);
     const emails = await createOrgUsers(page, prefix, 3);
-    const team = await createTeam(page, { name: `${prefix}_team` });
-    await addTeamMembers(page, team.id, emails);
+    const team = await createTeam(page, { name: `${prefix}_team`, members: emails });
     const service = `${prefix}_svc`;
     const stream = prefix.toLowerCase();
     const seeded = await seedOnCallStream(page, stream, { minutes: 30, services: [service] });
@@ -840,7 +840,10 @@ test.describe('On-call routing rules', {
       tag: ['@P1'],
     }, async ({ page }, testInfo) => {
       const name = uniqueName(`${workerPrefix(testInfo)}_dflt`);
+      // A team can no longer be empty, so "nobody on it" is a member on no rotation, which the coverage read flags the same.
       const team = await createTeam(page, { name });
+      await detachPolicyFromRotations(page, team.id);
+      await setTeamSchedule(page, team.id, { timezone: 'UTC', rotations: [] });
 
       await pm.oncallRoutingPage.goto(ORG);
       await pm.oncallRoutingPage.expectAvailable();

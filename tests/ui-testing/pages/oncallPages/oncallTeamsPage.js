@@ -309,11 +309,13 @@ export class OnCallTeamsPage {
   }
 
   /** Create through the UI and wait for the drawer to actually close. */
-  async createTeam({ name, description = null, timezone = null } = {}) {
+  /** Create stays disabled until a member is picked, so `members` defaults to the signed-in root user. */
+  async createTeam({ name, description = null, timezone = null, members = [process.env.ZO_ROOT_USER_EMAIL] } = {}) {
     await this.openCreateDrawer();
     await this.fillTeamName(name);
     if (description) await this.fillTeamDescription(description);
     if (timezone) await this.selectTimezone(timezone);
+    await this.pickFormMembers(members);
     await this.saveDrawer();
     await expect(this.getFormDrawer()).toBeHidden({ timeout: 30000 });
     testLogger.info('On-call team created via UI', { name });
