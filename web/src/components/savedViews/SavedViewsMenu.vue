@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -60,7 +60,18 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 
 const root = ref<HTMLElement | null>(null);
+const results = ref<HTMLElement | null>(null);
 const search = ref("");
+// Height of the unfiltered list, held while a query is typed so the panel does not jump.
+const lockedHeight = ref<number | null>(null);
+
+watch(
+  () => search.value.trim() !== "",
+  (filtering) => {
+    lockedHeight.value = filtering ? (results.value?.clientHeight ?? null) : null;
+  },
+  { flush: "sync" },
+);
 
 const isFavorite = (view: SavedViewRow) => props.favoriteIds.includes(view.view_id);
 
@@ -131,56 +142,60 @@ onMounted(() => nextTick(focusSearch));
       {{ t("confirmDialog.loading") }}
     </div>
     <div
-      v-else-if="matching.length"
-      class="max-h-72 overflow-y-auto overscroll-contain"
-      :data-test="`${props.dataTestPrefix}-list`"
-    >
-      <ODropdownGroup
-        v-if="favorites.length"
-        :label="t('search.savedViewsFavoritesGroup', { count: favorites.length })"
-        :data-test="`${props.dataTestPrefix}-favorites-group`"
-      >
-        <SavedViewsMenuRow
-          v-for="view in favorites"
-          :key="view.view_id"
-          :view="view"
-          :favorite="true"
-          :applied="view.view_id === props.appliedViewId"
-          :update-reason="props.saveReason"
-          :data-test-prefix="props.dataTestPrefix"
-          @apply="emit('apply', view)"
-          @update="emit('update', view)"
-          @delete="emit('delete', view)"
-          @toggle-favorite="onToggleFavorite(view, true)"
-        />
-      </ODropdownGroup>
-      <ODropdownSeparator v-if="favorites.length && others.length" class="my-0.5!" />
-      <ODropdownGroup
-        v-if="others.length"
-        :label="t('search.savedViewsAllGroup')"
-        :data-test="`${props.dataTestPrefix}-all-group`"
-      >
-        <SavedViewsMenuRow
-          v-for="view in others"
-          :key="view.view_id"
-          :view="view"
-          :favorite="false"
-          :applied="view.view_id === props.appliedViewId"
-          :update-reason="props.saveReason"
-          :data-test-prefix="props.dataTestPrefix"
-          @apply="emit('apply', view)"
-          @update="emit('update', view)"
-          @delete="emit('delete', view)"
-          @toggle-favorite="onToggleFavorite(view, false)"
-        />
-      </ODropdownGroup>
-    </div>
-    <div
       v-else
-      class="text-text-secondary px-3 py-1.5 text-sm"
-      :data-test="`${props.dataTestPrefix}-empty`"
+      ref="results"
+      class="max-h-72 overflow-y-auto overscroll-contain"
+      :style="{ minHeight: lockedHeight ? `${lockedHeight}px` : undefined }"
+      :data-test="`${props.dataTestPrefix}-results`"
     >
-      {{ props.views.length ? t("search.savedViewsNoMatch") : t("search.savedViewsEmpty") }}
+      <div v-if="matching.length" :data-test="`${props.dataTestPrefix}-list`">
+        <ODropdownGroup
+          v-if="favorites.length"
+          :label="t('search.savedViewsFavoritesGroup', { count: favorites.length })"
+          :data-test="`${props.dataTestPrefix}-favorites-group`"
+        >
+          <SavedViewsMenuRow
+            v-for="view in favorites"
+            :key="view.view_id"
+            :view="view"
+            :favorite="true"
+            :applied="view.view_id === props.appliedViewId"
+            :update-reason="props.saveReason"
+            :data-test-prefix="props.dataTestPrefix"
+            @apply="emit('apply', view)"
+            @update="emit('update', view)"
+            @delete="emit('delete', view)"
+            @toggle-favorite="onToggleFavorite(view, true)"
+          />
+        </ODropdownGroup>
+        <ODropdownSeparator v-if="favorites.length && others.length" class="my-0.5!" />
+        <ODropdownGroup
+          v-if="others.length"
+          :label="t('search.savedViewsAllGroup')"
+          :data-test="`${props.dataTestPrefix}-all-group`"
+        >
+          <SavedViewsMenuRow
+            v-for="view in others"
+            :key="view.view_id"
+            :view="view"
+            :favorite="false"
+            :applied="view.view_id === props.appliedViewId"
+            :update-reason="props.saveReason"
+            :data-test-prefix="props.dataTestPrefix"
+            @apply="emit('apply', view)"
+            @update="emit('update', view)"
+            @delete="emit('delete', view)"
+            @toggle-favorite="onToggleFavorite(view, false)"
+          />
+        </ODropdownGroup>
+      </div>
+      <div
+        v-else
+        class="text-text-secondary px-3 py-1.5 text-sm"
+        :data-test="`${props.dataTestPrefix}-empty`"
+      >
+        {{ props.views.length ? t("search.savedViewsNoMatch") : t("search.savedViewsEmpty") }}
+      </div>
     </div>
     <ODropdownSeparator class="my-0.5!" />
     <ODropdownItem

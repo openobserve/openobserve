@@ -8,6 +8,8 @@ export interface DropdownSubProps {
   descriptionId?: string;
   /** Edge of the trigger the submenu lines up with; `end` grows it upward from a bottom bar. */
   align?: "start" | "center" | "end";
+  /** `div` lets the row hold its own controls; a button cannot nest another button. */
+  triggerAs?: "button" | "div";
 }
 
 export interface DropdownSubEmits {
