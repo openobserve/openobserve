@@ -435,6 +435,43 @@ describe("calculateGridForSubPlot", () => {
       expect(roomy.valueLabelRoom?.firstColumn).toBe(80 + 16);
     });
 
+    it("keeps every plot at least the minimum plot width when the panel has room for it", () => {
+      for (const [width, columns] of [
+        [1300, 16],
+        [650, 8],
+      ]) {
+        const grid = getTrellisGrid(width, 400, 9, 200, columns, null, {
+          left: 200,
+          minPlotWidth: 60,
+        });
+        for (const cell of grid.gridArray) {
+          expect(px(cell.width, width), `${columns} columns`).toBeGreaterThanOrEqual(60);
+        }
+      }
+    });
+
+    it("caps the first column's label room for the minimum plot width too", () => {
+      const grid = getTrellisGrid(1300, 400, 9, 200, 16, null, { left: 200, minPlotWidth: 60 });
+      expect(grid.valueLabelRoom?.firstColumn).toBeLessThan(200 + 16);
+      expect(px(grid.gridArray[0].left, 1300)).toBeCloseTo(grid.valueLabelRoom!.firstColumn, 5);
+    });
+
+    it("leaves a layout whose plots are wide enough as it was", () => {
+      expect(getTrellisGrid(1300, 400, 4, 40, 4, null, { left: 40, minPlotWidth: 60 })).toEqual(
+        getTrellisGrid(1300, 400, 4, 40, 4, null, { left: 40 }),
+      );
+    });
+
+    it("gives the plots all the width there is when even that is under the minimum", () => {
+      const grid = getTrellisGrid(650, 400, 9, 40, 16, null, { left: 40, minPlotWidth: 60 });
+      expect(grid.valueLabelRoom).toEqual({ firstColumn: 16, otherColumns: 15 });
+    });
+
+    it("still never narrows a gap below a set axis width", () => {
+      const grid = getTrellisGrid(1060, 400, 16, 40, 16, 80, { left: 500, minPlotWidth: 60 });
+      expect(grid.valueLabelRoom).toEqual({ firstColumn: 80 + 16, otherColumns: 15 + 80 });
+    });
+
     it("adds the bottom room between every pair of rows", () => {
       const base = getTrellisGrid(800, 200, 4, 40, 1);
       const roomy = getTrellisGrid(800, 200, 4, 40, 1, 10, { bottom: 20 });
