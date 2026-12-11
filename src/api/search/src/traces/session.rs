@@ -16,17 +16,17 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+    },
     metrics,
     utils::json,
 };
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -127,7 +127,7 @@ pub async fn get_latest_sessions(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -264,25 +264,17 @@ pub async fn get_latest_sessions(
     }
     let user_id_opt = Some(user_id.to_string());
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
-            // Fetch one extra grouped session to determine whether a next page
-            // exists without running a full distinct-session count query.
-            size: size.saturating_add(1),
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
-    };
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .with_from(from)
+        // Fetch one extra grouped session to determine whether a next page
+        // exists without running a full distinct-session count query.
+        .with_size(size.saturating_add(1))
+        .with_timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
-    let resp_page = match collect::search(
+    let resp_page = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -341,8 +333,9 @@ pub async fn get_latest_sessions(
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match collect::search(
+    let resp_summary = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -467,9 +460,10 @@ pub async fn get_session_details(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) =
-            search_service::check_search_allowed(&org_id, Some((&stream_name, StreamType::Traces)))
-        {
+        if let Err(e) = search_service::gate::check_search_allowed(
+            &org_id,
+            Some((&stream_name, StreamType::Traces)),
+        ) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -559,7 +553,7 @@ pub async fn get_session_details(
             (validated, session_id_columns)
         }
     };
-    let use_cache = get_use_cache_from_request(&query);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
     let user_id_opt = Some(user_id.to_string());
 
     // Resolve the session through the time index first: it yields the
@@ -608,20 +602,13 @@ pub async fn get_session_details(
         }
     };
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: String::new(),
-            from: 0,
-            size,
-            start_time: effective_range.start_time,
-            end_time: effective_range.end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache,
-        ..Default::default()
-    };
+    let mut req = Request::new(
+        String::new(),
+        effective_range.start_time,
+        effective_range.end_time,
+    )
+    .with_size(size)
+    .with_timeout(timeout);
 
     // trace_id → sort timestamp, ordered like the legacy
     // "ORDER BY zo_sql_timestamp DESC, trace_id ASC". The index timestamp is
@@ -642,8 +629,9 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match collect::search(
+        let resp_search = match search_service::search(
             SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+                .with_cache(cache)
                 .with_user_id(user_id_opt.as_deref())
                 .with_range_limit(RangeLimit::Skip),
         )
@@ -718,6 +706,7 @@ pub async fn get_session_details(
     let hits = match fetch_session_trace_hits(
         &trace_ids,
         &mut req,
+        cache,
         &trace_id,
         &org_id,
         stream_type,
@@ -817,7 +806,8 @@ fn session_trace_page(
 #[allow(clippy::too_many_arguments)]
 async fn fetch_session_trace_hits(
     trace_ids: &[String],
-    req: &mut config::meta::search::Request,
+    req: &mut Request,
+    cache: CacheMode,
     req_trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
@@ -847,8 +837,9 @@ async fn fetch_session_trace_hits(
     req.query.start_time = start_time;
     req.query.end_time = end_time;
 
-    let resp = collect::search(
+    let resp = search_service::search(
         SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -889,8 +880,9 @@ async fn fetch_session_trace_hits(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
 
-        let svc_res = collect::search(
+        let svc_res = search_service::search(
             SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+                .with_cache(cache)
                 .with_user_id(user_id_opt.as_deref())
                 .with_range_limit(RangeLimit::Skip),
         )

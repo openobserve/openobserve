@@ -22,7 +22,7 @@ use axum::{
 use config::{
     META_ORG_ID,
     meta::{
-        search::{Query as SearchQuery, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -31,7 +31,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
-use search_service::{input::SearchInput, streaming::collect};
+use search_service::input::{CacheMode, SearchInput};
 use serde_json;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -149,25 +149,17 @@ pub async fn get_search_profile(
     }
 
     // handle encoding for query and aggs
-    let mut req: config::meta::search::Request = config::meta::search::Request {
-        query: SearchQuery {
-            sql: format!(
-                "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
-            ),
-            start_time,
-            end_time,
-            from: 0,
-            size: 2500,
-            ..Default::default()
-        },
-        search_type: Some(SearchEventType::UI),
-        ..Default::default()
-    };
+    let sql = format!(
+        "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
+    );
+    let mut req = Request::new(sql, start_time, end_time)
+        .with_size(2500)
+        .with_search_type(SearchEventType::UI);
 
     if let Err(e) = req.decode() {
         return meta::http::HttpResponse::bad_request(e);
     }
-    req.use_cache = get_use_cache_from_request(&query);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let keys_used = match get_cipher_key_names(&req.query.sql) {
         Ok(v) => v,
@@ -238,8 +230,9 @@ pub async fn get_search_profile(
     }
 
     // run search with cache
-    let res = collect::search(
+    let res = search_service::search(
         SearchInput::new(&trace_id, meta_org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(Some(user_id.as_str())),
     )
     .instrument(http_span)

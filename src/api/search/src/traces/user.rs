@@ -16,17 +16,18 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType, traces::session::quote_identifier},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+        traces::session::quote_identifier,
+    },
     metrics,
     utils::json,
 };
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -99,7 +100,7 @@ pub async fn get_latest_users(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -200,23 +201,15 @@ pub async fn get_latest_users(
         return response;
     }
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
-    };
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size)
+        .with_timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
-    let resp_search = match collect::search(
+    let resp_search = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )
@@ -291,8 +284,9 @@ pub async fn get_latest_users(
     req.query.size = all_trace_ids.len() as i64;
 
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match collect::search(
+    let resp = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )

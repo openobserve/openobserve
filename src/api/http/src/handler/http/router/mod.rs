@@ -2177,9 +2177,9 @@ fn service_route_table() -> Router {
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
-        // HTTP/2 streaming
-        .route("/{org_id}/_search_stream", post(search::search_stream::search_http2_stream))
-        .route("/{org_id}/_values_stream", post(search::search_stream::values_http2_stream))
+        // Streaming search
+        .route("/{org_id}/_search_stream", post(search::search_stream::search_stream))
+        .route("/{org_id}/_values_stream", post(search::search_stream::values_stream))
 
         // Saved views
         .route("/{org_id}/savedviews", get(search::saved_view::get_views).post(search::saved_view::create_view))

@@ -26,10 +26,7 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::Error;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use tokio::time::Instant;
 
 use super::{
@@ -52,26 +49,36 @@ pub struct TraceSearchContext {
     pub stream_name: String,
     pub user_id: String,
     pub trace_id: String,
+    /// Every search of one list, the follow-ups included, uses the cache as its request asked.
+    pub cache: CacheMode,
 }
 
 impl TraceSearchContext {
-    pub fn new(org_id: String, stream_name: String, user_id: String, trace_id: String) -> Self {
+    pub fn new(
+        org_id: String,
+        stream_name: String,
+        user_id: String,
+        trace_id: String,
+        cache: CacheMode,
+    ) -> Self {
         Self {
             org_id,
             stream_name,
             user_id,
             trace_id,
+            cache,
         }
     }
 
     pub async fn search(&self, request: &Request) -> Result<Response, Error> {
-        collect::search(
+        search_service::search(
             SearchInput::new(
                 &self.trace_id,
                 &self.org_id,
                 StreamType::Traces,
                 request.clone(),
             )
+            .with_cache(self.cache)
             .with_user_id(Some(self.user_id.as_str()))
             .with_range_limit(RangeLimit::Skip),
         )
@@ -264,10 +271,6 @@ pub fn build_trace_query(stream_name: &str, extra_selects: &str) -> String {
     )
 }
 
-pub fn build_partition_query(stream_name: &str) -> String {
-    format!("SELECT * FROM {}", quote_identifier(stream_name))
-}
-
 pub fn trace_id_list_sql(trace_ids: &[String]) -> String {
     trace_ids
         .iter()
@@ -451,10 +454,6 @@ mod tests {
              max(duration) AS svc_duration FROM \"default\" WHERE trace_id IN ('a','b') \
              GROUP BY trace_id, service_name"
         );
-        assert_eq!(
-            build_partition_query("default"),
-            "SELECT * FROM \"default\""
-        );
     }
 
     #[test]
@@ -476,14 +475,6 @@ mod tests {
         assert!(
             sql.contains("WHERE trace_id IN ('a','x'') OR (''1''=''1') GROUP BY"),
             "{sql}"
-        );
-    }
-
-    #[test]
-    fn test_build_partition_query_escapes_quote_in_stream_name() {
-        assert_eq!(
-            build_partition_query("evil\" x"),
-            "SELECT * FROM \"evil\"\" x\""
         );
     }
 
@@ -615,7 +606,7 @@ mod tests {
             assert_eq!((request.query.from, request.query.size), (0, 2));
             assert_eq!((request.query.start_time, request.query.end_time), range);
             assert_eq!(request.timeout, 17);
-            assert!(!request.use_cache);
+            assert_eq!(plan.options.cache, CacheMode::Skip);
             assert_eq!(request.search_type, base.search_type);
             assert_eq!((base.query.from, base.query.size), (10, 25));
             assert_eq!((base.query.start_time, base.query.end_time), (100, 150));

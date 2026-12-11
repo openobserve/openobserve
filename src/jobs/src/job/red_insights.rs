@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use config::meta::{
     folder::{Folder, FolderType},
-    search::{Query, Request, RequestEncoding, SearchEventType},
+    search::{Request, SearchEventType},
     stream::StreamType,
 };
 use db::folders::FolderError;
@@ -28,6 +28,7 @@ use openobserve_core::{
         ManagedDetector, ServiceVolume, StreamRead,
     },
 };
+use search_service::input::SearchInput;
 
 const CYCLE: Duration = Duration::from_secs(6 * 60 * 60);
 /// Lets the job-cluster election resolve before the first claim check.
@@ -273,36 +274,14 @@ async fn service_volumes(
         let StreamRead::Read(cols) = *read else {
             continue;
         };
-        let req = Request {
-            query: Query {
-                sql: red_insights::volume_sql(stream, &cols),
-                from: 0,
-                size: (MAX_SERVICES * 2) as i64,
-                start_time: end_time - VOLUME_WINDOW_US,
-                end_time,
-                track_total_hits: false,
-                uses_zo_fn: false,
-                query_fn: None,
-                ..Default::default()
-            },
-            encoding: RequestEncoding::Empty,
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
+        let sql = red_insights::volume_sql(stream, &cols);
+        let req = Request::new(sql, end_time - VOLUME_WINDOW_US, end_time)
+            .with_size((MAX_SERVICES * 2) as i64)
             // Background nodes, as for anomaly training, so this never lands on interactive ones.
-            search_type: Some(SearchEventType::DerivedStream),
-            search_event_context: None,
-            use_cache: false,
-            use_index: true,
-            clear_cache: false,
-            local_mode: None,
-            agent_options: None,
-            raw_streams: None,
-        };
+            .with_search_type(SearchEventType::DerivedStream);
         let trace_id = config::ider::generate_trace_id();
-        let resp = match search_service::search(&trace_id, org_id, StreamType::Traces, None, &req)
-            .await
-        {
+        let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
+        let resp = match search_service::search(input).await {
             Ok(resp) if !resp.is_partial => resp,
             Ok(_) => {
                 log::warn!("[RED insights] org {org_id}: volume search on {stream} was partial");

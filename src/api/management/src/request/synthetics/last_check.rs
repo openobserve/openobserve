@@ -28,16 +28,9 @@
 
 use std::collections::HashMap;
 
-use config::meta::{
-    search::{Query, Request},
-    stream::StreamType,
-    synthetics::SyntheticListItem,
-};
+use config::meta::{search::Request, stream::StreamType, synthetics::SyntheticListItem};
 use openobserve_synthetics::RESULTS_STREAM;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde_json::Value;
 
 const LOOKBACK_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -101,21 +94,16 @@ async fn latest_result_per_check(
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     let end_time = chrono::Utc::now().timestamp_micros();
 
-    let req = Request {
-        query: Query {
-            sql: latest_result_sql(&ids),
-            size: ids.len() as i64,
-            start_time: end_time - LOOKBACK_MICROS,
-            end_time,
-            ..Default::default()
-        },
-        // A cache hit predating the last run would reintroduce the staleness
-        // this exists to remove.
-        use_cache: false,
-        ..Default::default()
-    };
+    // Uncached: a cache hit predating the last run would reintroduce the staleness
+    // this exists to remove.
+    let req = Request::new(
+        latest_result_sql(&ids),
+        end_time - LOOKBACK_MICROS,
+        end_time,
+    )
+    .with_size(ids.len() as i64);
 
-    let resp = collect::search(
+    let resp = search_service::search(
         SearchInput::new(config::ider::uuid(), org_id, StreamType::Logs, req)
             .with_range_limit(RangeLimit::Skip),
     )
@@ -164,7 +152,7 @@ mod tests {
     #[test]
     fn synthetics_results_stays_gated_while_search_is_blocked() {
         // customers can ingest into this name, so it must never join the operational allowlist
-        assert!(!search_service::is_operational_stream(
+        assert!(!search_service::gate::is_operational_stream(
             openobserve_synthetics::RESULTS_STREAM
         ));
     }

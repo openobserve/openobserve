@@ -17,6 +17,7 @@ use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     get_config,
     meta::{
+        search::Request,
         stream::StreamType,
         traces::session::{quote_identifier, quote_sql_string},
     },
@@ -26,10 +27,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -101,9 +99,10 @@ pub async fn get_trace_dag(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) =
-            search_service::check_search_allowed(&org_id, Some((&stream_name, StreamType::Traces)))
-        {
+        if let Err(e) = search_service::gate::check_search_allowed(
+            &org_id,
+            Some((&stream_name, StreamType::Traces)),
+        ) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
@@ -168,33 +167,17 @@ pub async fn get_trace_dag(
 
     let query_sql = build_trace_dag_sql(&stream_name, &trace_id, has_ref_parent_id);
 
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql.to_string(),
-            size: 10000, // Large enough for most traces
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
-        use_cache: get_use_cache_from_request(&query),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(query_sql, start_time, end_time)
+        .with_size(10000)
+        .with_timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let stream_type = StreamType::Traces;
     let user_id_opt = Some(user_id.to_string());
 
-    let search_res = collect::search(
+    let search_res = search_service::search(
         SearchInput::new(&internal_trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),
     )

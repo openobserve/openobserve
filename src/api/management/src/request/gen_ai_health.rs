@@ -32,16 +32,13 @@ use axum::{extract::Path, response::Response};
 use config::{
     meta::{
         model_pricing::{COST_STATUS_COLUMN, CostStatus, MatchKind},
-        search::{Query as SearchQuery, Request as SearchRequest, RequestEncoding},
+        search::Request as SearchRequest,
         stream::StreamType,
     },
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -565,20 +562,9 @@ async fn run_sql(
     window: &Window,
     size: usize,
 ) -> Result<Vec<json::Value>, anyhow::Error> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            from: 0,
-            size: size as i64,
-            start_time: window.start,
-            end_time: window.end,
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, window.start, window.end).with_size(size as i64);
     let trace_id = config::ider::generate_trace_id();
-    let resp = collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
             .with_user_id(Some(user_id))
             .with_range_limit(RangeLimit::Skip),
@@ -778,7 +764,7 @@ async fn authorize_read(org_id: &str, user_id: &str, stream: &str) -> Result<(),
     #[cfg(feature = "enterprise")]
     {
         if let Err(e) =
-            search_service::check_search_allowed(org_id, Some((stream, StreamType::Traces)))
+            search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Traces)))
         {
             return Err(MetaHttpResponse::too_many_requests(e.to_string()));
         }

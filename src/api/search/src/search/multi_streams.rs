@@ -29,11 +29,8 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    input::SearchInput,
-    streaming::{
-        collect::{self, FailOn},
-        stream_multi_search,
-    },
+    input::{CacheMode, SearchInput},
+    streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -46,9 +43,7 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            client_search_type, get_clear_cache_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-            get_use_cache_from_request,
+            client_search_type, get_search_event_context_from_request, get_search_type_from_request,
         },
     },
     search::{
@@ -190,7 +185,7 @@ pub async fn search_multi(
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
-            let search = collect::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
+            let search = search_service::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
             match search.instrument(http_span).await {
                 Ok(res) => Json(res).into_response(),
                 Err(e) => {
@@ -421,7 +416,6 @@ fn parse_simple_multi_stream_request(
         end_time: simple_req.query.end_time,
         quick_mode: simple_req.query.quick_mode,
         track_total_hits: simple_req.query.track_total_hits,
-        uses_zo_fn: simple_req.query.query_fn.is_some(),
         query_fn: simple_req.query.query_fn,
         use_index: simple_req.use_index,
         regions: vec![],
@@ -486,9 +480,7 @@ fn around_multi_sqls(
             "end_time": 1759297197133000i64,
             "from": 0,
             "size": 50,
-            "quick_mode": true,
-            "streaming_output": false,
-            "streaming_id": null
+            "quick_mode": true
         })
     ),
     responses(
@@ -514,7 +506,7 @@ pub async fn search_multi_stream(
         Err(refusal) => return refusal.response,
     };
     log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {}] Received HTTP/2 multi-stream request for org_id: {}",
+        "[SEARCH_STREAM_MULTI trace_id {}] Received multi-stream request for org_id: {}",
         ctx.trace_id,
         ctx.org_id
     );
@@ -535,7 +527,7 @@ pub async fn search_multi_stream(
     // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
     // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
     let run = |tx| stream_multi_search(inputs, tx, post_vrl).map(|end| end.map(|_| Ok(())));
-    serve_stream_search(ctx, run, http_span, |_| {})
+    serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
 /// Splits a multi search into its queries and decodes and authorizes every one before any runs.
@@ -562,11 +554,7 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
-    let clear_cache = get_clear_cache_from_request(&ctx.url_query);
-    let use_cache = get_use_cache_from_request(&ctx.url_query) && !clear_cache;
     for req in queries.iter_mut() {
-        req.use_cache = use_cache;
-        req.clear_cache = clear_cache;
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
         req.decode()
@@ -588,7 +576,7 @@ async fn prepare_multi(
             .into_iter()
             .chain(req.query.query_fn.as_deref())
             .collect::<Vec<_>>();
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
         let resource = StreamPermissionResourceType::Search;
         context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
 
@@ -608,7 +596,7 @@ async fn prepare_multi(
     Ok(MultiSearch {
         inputs: queries
             .into_iter()
-            .map(|req| ctx.search_input(req))
+            .map(|req| ctx.search_input(req, ctx.cache))
             .collect(),
         post_vrl,
         per_query_response: multi_req.per_query_response,
@@ -681,7 +669,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -714,7 +701,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros() - 3_600_000_000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -740,7 +726,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -771,7 +756,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("base64_encoded_vrl_function".to_string()),
             use_index: true,
             regions: vec![],
@@ -803,7 +787,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -843,7 +826,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -876,7 +858,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -940,7 +921,6 @@ mod tests {
             end_time: 4000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl" base64
             use_index: true,
             regions: vec![],
@@ -979,7 +959,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl"
             use_index: true,
             regions: vec![],
@@ -1040,7 +1019,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1103,7 +1081,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1166,7 +1143,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],

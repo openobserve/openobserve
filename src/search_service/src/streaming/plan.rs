@@ -16,24 +16,24 @@
 use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
-        function::terminate_vrl,
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
     },
-    utils::{base64, sql::is_eligible_for_histogram},
+    utils::sql::is_eligible_for_histogram,
 };
-use transform::get_all_transform_keys;
 
-use super::{apply_range_warning, vrl::apply_result_array_vrl};
+use super::apply_range_warning;
 use crate::{
-    cache::is_result_array_skip_vrl,
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
+    raw_streams::resolve_input,
+    vrl::SearchVrl,
 };
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
     pub(crate) chunk_finish: ChunkFinish,
+    pub(crate) vrl: Option<SearchVrl>,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
 }
@@ -49,41 +49,17 @@ impl SearchPlan {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        if input.mode == SearchMode::FoldedPartitions {
-            input.req.query.streaming_slice_only = true;
-        }
-
-        // A `#ResultArray#` VRL runs on each chunk's hits, so the search itself runs none.
-        let query_fn = input.req.query.query_fn.as_deref();
-        let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
-        let (row_fn, result_array_vrl) = match query_fn {
-            Some(f) if is_result_array_skip_vrl(&f) => (None, Some(f)),
-            row_fn => (row_fn, None),
-        };
-        input.req.query.query_fn = row_fn.filter(|f| !f.trim().is_empty()).map(terminate_vrl);
-
-        let transforms = get_all_transform_keys(&input.org_id).await;
-        let sql = &input.req.query.sql;
-        input.req.query.uses_zo_fn |= transforms.iter().any(|f| sql.contains(&format!("{f}(")));
-
-        crate::raw_streams::resolve_request(
-            &input.trace_id,
-            &input.org_id,
-            input.stream_type,
-            input.user_id.as_deref(),
-            &mut input.req,
-        )
-        .await;
+        resolve_input(input).await;
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
 
+        let query_fn = input.req.query.query_fn.as_deref();
+        let all_streams = stream_names.join(",");
         Ok(Self {
+            vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
             chunk_finish: ChunkFinish {
-                org_id: input.org_id.clone(),
-                all_streams: stream_names.join(","),
-                result_array_vrl,
+                all_streams,
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
@@ -94,27 +70,16 @@ impl SearchPlan {
 
 /// What every chunk gets before it is sent, known once the search is planned.
 pub(crate) struct ChunkFinish {
-    pub(crate) org_id: String,
-    /// Comma-joined stream names, the VRL's stream context.
+    /// Comma-joined stream names, for the usage rows of cached chunks.
     pub(crate) all_streams: String,
-    /// A `#ResultArray#` VRL, run on each chunk's hits instead of inside the search.
-    pub(crate) result_array_vrl: Option<String>,
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The max query range's warning and the window it cut the search to; every chunk reports it.
     pub(crate) clamp: Option<(String, (i64, i64))>,
 }
 
 impl ChunkFinish {
-    pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) {
+    pub(crate) fn apply(&self, res: &mut Response) {
         res.is_histogram_eligible = self.is_histogram_eligible;
-
-        // A chunk the search cut short holds only some rows; the range cut leaves a whole window.
-        if let Some(vrl) = &self.result_array_vrl
-            && !res.is_partial
-        {
-            apply_result_array_vrl(res, vrl, &self.org_id, &self.all_streams, trace_id);
-        }
-
         if let Some((warning, window)) = &self.clamp {
             apply_range_warning(res, warning, *window);
         }
@@ -167,49 +132,21 @@ async fn parse_sql(
 
 #[cfg(test)]
 mod tests {
-    use config::{meta::search::Response, utils::json};
+    use config::meta::search::Response;
 
     use super::ChunkFinish;
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
         let finish = ChunkFinish {
-            org_id: String::new(),
             all_streams: String::new(),
-            result_array_vrl: None,
             is_histogram_eligible: Some(true),
             clamp: Some(("clamped".to_string(), (5, 9))),
         };
         let mut res = Response::default();
-        finish.apply(&mut res, "t");
+        finish.apply(&mut res);
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
-    }
-
-    #[test]
-    fn the_range_cut_still_runs_the_result_array_vrl() {
-        let finish = ChunkFinish {
-            org_id: "default".to_string(),
-            all_streams: "s".to_string(),
-            result_array_vrl: Some("#ResultArray#SkipVRL#\n. = []".to_string()),
-            is_histogram_eligible: None,
-            clamp: Some(("clamped".to_string(), (5, 9))),
-        };
-        let mut res = Response {
-            hits: vec![json::json!({"a": 1})],
-            ..Default::default()
-        };
-        finish.apply(&mut res, "t");
-        assert!(res.hits.is_empty());
-        assert!(res.is_partial);
-
-        let mut cut_short = Response {
-            hits: vec![json::json!({"a": 1})],
-            is_partial: true,
-            ..Default::default()
-        };
-        finish.apply(&mut cut_short, "t");
-        assert_eq!(cut_short.hits.len(), 1);
     }
 }

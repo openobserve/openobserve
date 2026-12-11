@@ -19,7 +19,7 @@ use chrono::{Duration, Utc};
 use config::{
     get_config,
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::usage::{TRIGGERS_STREAM, TriggerData, TriggerDataType, normalize_outcome},
         stream::StreamType,
     },
@@ -35,8 +35,7 @@ use openobserve_core::{
     dashboards::reports::{TRIGGER_SOURCE_MANUAL, TRIGGER_SOURCE_SCHEDULED},
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -771,31 +770,14 @@ async fn run_search(
     size: i64,
     track_total_hits: bool,
 ) -> Result<Option<config::meta::search::Response>, String> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
-    match SearchService::search(
-        trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .instrument(Span::current())
-    .await
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_track_total_hits(track_total_hits);
+    let input =
+        SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.to_string().to_lowercase().contains("not found") => Ok(None),

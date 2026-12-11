@@ -13,6 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
+
 use anyhow::{Result, anyhow};
 #[cfg(feature = "cloud")]
 use config::meta::self_reporting::usage::{DATA_RETENTION_USAGE_STREAM, DataRetentionUsageData};
@@ -23,22 +28,72 @@ use config::{
     meta::{
         search::SearchEventType,
         self_reporting::{
-            ReportingData,
-            usage::{AggregatedData, GroupKey, USAGE_STREAM, UsageData, UsageEvent},
+            RowKind,
+            usage::{
+                AggregatedData, GroupKey, TRIGGERS_STREAM, USAGE_STREAM, UsageData, UsageEvent,
+            },
         },
         stream::{StreamParams, StreamType},
     },
     utils::json,
 };
-use hashbrown::{HashMap, hash_map::Entry};
+use hashbrown::{HashMap, HashSet, hash_map::Entry};
 use ingestion_common::{self as ingestion, IngestUser, SystemJobType};
 use proto::cluster_rpc;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use usage_reporting::{Destination, PendingWrite, WriteOutcome};
 
-pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
+use crate::ingestion::ingestion_service::{self, IngestCallError, WRITE_FAILED_MESSAGE};
+
+/// Usage and trigger writes give up on an ingester well before the 600 s default.
+const STRICT_GRPC_TIMEOUT: Duration = Duration::from_secs(30);
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(30);
+
+static REMOTE: LazyLock<Option<RemoteTarget>> = LazyLock::new(remote_target);
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(REMOTE_CONNECT_TIMEOUT)
+        .timeout(REMOTE_TIMEOUT)
+        .build()
+        .unwrap_or_else(|e| {
+            log::error!("[SELF-REPORTING] remote usage client without timeouts: {e}");
+            reqwest::Client::new()
+        })
+});
+
+/// The remote usage endpoint, parsed once.
+#[derive(Debug)]
+struct RemoteTarget {
+    url: url::Url,
+    auth: String,
+}
+
+/// A remote send that got no HTTP status back.
+#[derive(Debug)]
+enum HttpFailure {
+    /// The connection was never made, so nothing was sent.
+    Connect(String),
+    Timeout(String),
+    Other(String),
+}
+
+impl From<&reqwest::Error> for HttpFailure {
+    fn from(e: &reqwest::Error) -> Self {
+        if e.is_connect() {
+            HttpFailure::Connect(e.to_string())
+        } else if e.is_timeout() {
+            HttpFailure::Timeout(e.to_string())
+        } else {
+            HttpFailure::Other(e.to_string())
+        }
+    }
+}
+
+/// Merges usage rows by `GroupKey` and freezes one write per destination.
+pub(super) async fn plan_usages(mut curr_usages: Vec<UsageData>) -> Vec<PendingWrite> {
     if curr_usages.is_empty() {
-        log::info!("[SELF-REPORTING] Returning as no usages reported ");
-        return;
+        return vec![];
     }
     #[cfg(feature = "enterprise")]
     let org_names = lookup_org_names(curr_usages.iter().map(|u| u.org_id.as_str())).await;
@@ -105,170 +160,73 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
         }
     }
 
-    let mut report_data = Vec::with_capacity(groups.len() + search_events.len());
-    for (_, data) in groups {
-        report_data.push(finish_aggregated(data));
-    }
-
-    let cfg = get_config();
-    #[cfg(not(feature = "enterprise"))]
-    let usage_reporting_mode = &cfg.common.usage_reporting_mode;
-    #[cfg(feature = "enterprise")]
-    let usage_reporting_mode = {
-        if cfg.common.usage_reporting_mode == "local" {
-            "local"
-        } else {
-            "both"
-        }
-    };
-
-    // Push all the search events
-    report_data.append(&mut search_events);
-    if usage_reporting_mode != "local"
-        && !cfg.common.usage_reporting_url.is_empty()
-        && !cfg.common.usage_reporting_creds.is_empty()
-    {
-        let url = url::Url::parse(&cfg.common.usage_reporting_url).unwrap();
-        let creds = if cfg.common.usage_reporting_creds.starts_with("Basic") {
-            cfg.common.usage_reporting_creds.to_string()
-        } else {
-            format!("Basic {}", cfg.common.usage_reporting_creds)
-        };
-        match reqwest::Client::new()
-            .post(url)
-            .header(CONTENT_TYPE, "application/json")
-            .header(AUTHORIZATION, creds)
-            .json(&report_data)
-            .send()
-            .await
-        {
-            Ok(resp) => {
-                let resp_status = resp.status();
-                if !resp_status.is_success() {
-                    log::error!(
-                        "[SELF-REPORTING] Error in ingesting usage data to external URL: {}",
-                        resp.text()
-                            .await
-                            .unwrap_or_else(|_| resp_status.to_string())
-                    );
-                    if usage_reporting_mode != "both" {
-                        // on error in ingesting usage data, push back the data
-                        let curr_usages = curr_usages.clone();
-                        for usage_data in curr_usages {
-                            if let Err(e) = usage_reporting::try_enqueue(ReportingData::Usage(
-                                Box::new(usage_data),
-                            )) {
-                                log::error!(
-                                    "[SELF-REPORTING] Error in pushing back un-ingested Usage data to UsageQueuer: {e}"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
+    let rows: Vec<json::Value> = groups
+        .into_values()
+        .map(finish_aggregated)
+        .chain(search_events)
+        .filter_map(|usage| match json::to_value(&usage) {
+            Ok(v) => Some(v),
             Err(e) => {
-                log::error!("[SELF-REPORTING] Error in ingesting usage data to external URL {e:?}");
-                if usage_reporting_mode != "both" {
-                    // on error in ingesting usage data, push back the data
-                    let curr_usages = curr_usages.clone();
-                    for usage_data in curr_usages {
-                        if let Err(e) =
-                            usage_reporting::try_enqueue(ReportingData::Usage(Box::new(usage_data)))
-                        {
-                            log::error!(
-                                "[SELF-REPORTING] Error in pushing back un-ingested Usage data to UsageQueuer: {e}"
-                            );
-                        }
-                    }
-                }
+                log::error!("[SELF-REPORTING] Failed to serialize usage data: {e}");
+                None
             }
+        })
+        .collect();
+    let mode = reporting_mode();
+    let orgs: HashSet<String> = rows
+        .iter()
+        .filter_map(row_org)
+        .map(str::to_string)
+        .collect();
+    let (copy_orgs, payers) = if mode == "remote" {
+        Default::default()
+    } else {
+        (usage_copy_orgs(&orgs).await, super_org_payers(&orgs).await)
+    };
+    split_usages(rows, &mode, &copy_orgs, &payers)
+}
+
+/// Writes one frozen batch to its destination, once.
+pub(super) async fn write_destination(write: &PendingWrite) -> WriteOutcome {
+    let (org, stream) = match &write.destination {
+        Destination::Remote => {
+            return match REMOTE.as_ref() {
+                Some(target) => send_remote(&HTTP, target, &write.rows).await,
+                None => WriteOutcome::Refused {
+                    rows: write.rows.len(),
+                    reason: "no remote usage URL is configured".to_string(),
+                },
+            };
         }
+        Destination::Stream { org, stream } => (org.as_str(), stream.as_str()),
+        Destination::SuperOrg { payer_org } => (payer_org.as_str(), USAGE_STREAM),
+    };
+    let ensured = match (write.kind, stream) {
+        (RowKind::Trigger, TRIGGERS_STREAM) => {
+            super::triggers_schema::ensure_triggers_stream_initialized(org).await
+        }
+        (RowKind::Usage, USAGE_STREAM) if org != META_ORG_ID => {
+            super::usage_schema::ensure_usage_stream_initialized(org).await
+        }
+        _ => Ok(()),
+    };
+    if let Err(e) = ensured {
+        log::warn!("[SELF-REPORTING] Failed to ensure {stream} stream initialized for {org}: {e}");
     }
+    write_rows(
+        &write.rows,
+        StreamParams::new(org, stream, StreamType::Logs),
+    )
+    .await
+}
 
-    if usage_reporting_mode != "remote" {
-        let report_data: Vec<json::Value> = report_data
-            .into_iter()
-            .filter_map(|usage| match json::to_value(&usage) {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    log::error!("[SELF-REPORTING] Failed to serialize usage data: {e}");
-                    None
-                }
-            })
-            .collect();
-
-        // report usage data to _meta org
-        let usage_stream = StreamParams::new(META_ORG_ID, USAGE_STREAM, StreamType::Logs);
-        if let Err(e) = ingest_reporting_data(report_data.clone(), usage_stream).await {
-            log::error!(
-                "[SELF-REPORTING] Error in ingesting usage data to internal ingestion: {e}"
-            );
-            if usage_reporting_mode != "both" {
-                // on error in ingesting usage data, push back the data
-                tokio::spawn(async move {
-                    for usage_data in curr_usages {
-                        if let Err(e) =
-                            usage_reporting::enqueue(ReportingData::Usage(Box::new(usage_data)))
-                                .await
-                        {
-                            log::error!(
-                                "[SELF-REPORTING] Error in pushing back un-ingested Usage data to UsageQueuer: {e}"
-                            );
-                        }
-                    }
-                });
-            }
-        }
-
-        // Distribute usage to individual orgs if usage_stream_enabled is set
-        let mut per_org_map: HashMap<String, Vec<json::Value>> = HashMap::new();
-
-        for usage in &report_data {
-            if let Some(org_id) = usage.get("org_id").and_then(|v| v.as_str()) {
-                // Skip meta org (already handled above)
-                if org_id.is_empty() || org_id == META_ORG_ID {
-                    continue;
-                }
-                per_org_map
-                    .entry(org_id.to_string())
-                    .or_default()
-                    .push(usage.clone());
-            }
-        }
-
-        for (org, values) in per_org_map {
-            // report to super org as well
-            #[cfg(feature = "cloud")]
-            if let Err(e) = send_to_super_org(&org, &values).await {
-                log::error!("error in reporting usage of {org} to super org : {e}");
-            }
-            // do not skip self-reporting even if super org reporting fails
-
-            // Check if org has usage stream enabled
-            match crate::db::organization::read_org_setting(&org, |s| s.usage_stream_enabled).await
-            {
-                Ok(true) => {}
-                Ok(false) => continue, // self-report not enabled, so skip
-                Err(e) => {
-                    log::error!(
-                        "[SELF-REPORTING] Could not check usage_stream_enabled for {org}: {e}"
-                    );
-                    continue;
-                }
-            }
-
-            if let Err(e) = super::usage_schema::ensure_usage_stream_initialized(&org).await {
-                log::warn!(
-                    "[SELF-REPORTING] Failed to ensure usage stream initialized for {org}: {e}"
-                );
-            }
-
-            let org_usage_stream = StreamParams::new(&org, USAGE_STREAM, StreamType::Logs);
-            if let Err(e) = ingest_reporting_data(values, org_usage_stream).await {
-                log::error!("[SELF-REPORTING] Error ingesting usage data for org {org}: {e}");
-            }
-        }
+/// Enterprise always writes `_meta` and, unless set to `local`, the remote URL too.
+pub(super) fn reporting_mode() -> String {
+    let mode = get_config().common.usage_reporting_mode.clone();
+    if cfg!(feature = "enterprise") && mode != "local" {
+        return "both".to_string();
     }
+    mode
 }
 
 pub(super) async fn ingest_reporting_data(
@@ -382,50 +340,318 @@ pub async fn ingest_data_retention_usages(data_retention_usages: Vec<DataRetenti
     }
 }
 
+/// One frozen write per destination: remote, `_meta`, each enabled org's copy, each super org.
+fn split_usages(
+    rows: Vec<json::Value>,
+    mode: &str,
+    copy_orgs: &HashSet<String>,
+    payers: &HashMap<String, String>,
+) -> Vec<PendingWrite> {
+    let by_org = rows_by_org(&rows);
+    let rows = Arc::new(rows);
+    let usage = |destination| PendingWrite::new(RowKind::Usage, destination, rows.clone());
+    let mut writes = Vec::new();
+    // Planned even without a remote target, so `write_destination` counts its rows as refused.
+    if mode != "local" {
+        writes.push(usage(Destination::Remote));
+    }
+    if mode == "remote" {
+        return writes;
+    }
+    writes.push(usage(Destination::Stream {
+        org: META_ORG_ID.to_string(),
+        stream: USAGE_STREAM.to_string(),
+    }));
+    for (org, values) in by_org {
+        let values = Arc::new(values);
+        if let Some(payer_org) = payers.get(&org) {
+            let payer = Destination::SuperOrg {
+                payer_org: payer_org.clone(),
+            };
+            writes.push(PendingWrite::new(RowKind::Usage, payer, values.clone()));
+        }
+        if copy_orgs.contains(&org) {
+            let own = Destination::Stream {
+                org,
+                stream: USAGE_STREAM.to_string(),
+            };
+            writes.push(PendingWrite::new(RowKind::Usage, own, values));
+        }
+    }
+    writes
+}
+
+/// `_meta` and rows without an org are left out: `_meta` gets the whole batch already.
+fn rows_by_org(rows: &[json::Value]) -> HashMap<String, Vec<json::Value>> {
+    let mut by_org: HashMap<String, Vec<json::Value>> = HashMap::new();
+    for row in rows {
+        if let Some(org) = row_org(row) {
+            by_org.entry(org.to_string()).or_default().push(row.clone());
+        }
+    }
+    by_org
+}
+
+fn row_org(row: &json::Value) -> Option<&str> {
+    row.get("org_id")
+        .and_then(|v| v.as_str())
+        .filter(|org| !org.is_empty() && *org != META_ORG_ID)
+}
+
+/// Orgs that turned on their own usage stream; an org whose setting cannot be read gets no copy.
+async fn usage_copy_orgs(orgs: &HashSet<String>) -> HashSet<String> {
+    let mut enabled = HashSet::new();
+    for org in orgs {
+        match crate::db::organization::read_org_setting(org, |s| s.usage_stream_enabled).await {
+            Ok(true) => {
+                enabled.insert(org.clone());
+            }
+            Ok(false) => {}
+            Err(e) => {
+                log::error!("[SELF-REPORTING] Could not check usage_stream_enabled for {org}: {e}")
+            }
+        }
+    }
+    enabled
+}
+
+/// The payer org of each org that bills through a super org.
 #[cfg(feature = "cloud")]
-pub async fn send_to_super_org(org_id: &str, usage: &[json::Value]) -> Result<()> {
+async fn super_org_payers(orgs: &HashSet<String>) -> HashMap<String, String> {
     use o2_enterprise::enterprise::cloud::{
         billing_group::list_billing_membership_of,
         billings::{MeteringProvider, get_billing_by_org_id},
     };
 
-    let info = get_billing_by_org_id(org_id).await.inspect_err(|e| {
-        log::error!("error getting billing info of {org_id} for super org reporting :{e}");
-    })?;
-
-    if let Some(billing) = info
-        && billing.provider == MeteringProvider::SuperOrg
-    {
-        let membership = list_billing_membership_of(org_id).await.inspect_err(|e| {
-            log::error!(
-                "error listing billing membership of {org_id} for super org usage reporting : {e}"
-            );
-        })?;
-        if let Some(m) = membership {
-            if let Err(e) =
-                super::usage_schema::ensure_usage_stream_initialized(&m.payer_org_id).await
-            {
-                log::warn!(
-                    "[SELF-REPORTING] Failed to ensure usage stream initialized for super org {}: {e}",
-                    m.payer_org_id
-                );
+    let mut payers = HashMap::new();
+    for org in orgs {
+        match get_billing_by_org_id(org).await {
+            Ok(Some(billing)) if billing.provider == MeteringProvider::SuperOrg => {}
+            Ok(_) => continue,
+            Err(e) => {
+                log::error!("error getting billing info of {org} for super org reporting :{e}");
+                continue;
             }
-
-            let org_usage_stream =
-                StreamParams::new(&m.payer_org_id, USAGE_STREAM, StreamType::Logs);
-            if let Err(e) = ingest_reporting_data(usage.to_vec(), org_usage_stream).await {
-                log::error!(
-                    "[SELF-REPORTING] Error ingesting usage data for super org {}: {e}",
-                    m.payer_org_id
-                );
+        }
+        match list_billing_membership_of(org).await {
+            Ok(Some(m)) => {
+                payers.insert(org.clone(), m.payer_org_id);
             }
-        } else {
-            log::error!(
-                "org {org_id} is supposed to be a super org member, but no membership record found for super org usage reporting"
-            );
+            Ok(None) => log::error!(
+                "org {org} is supposed to be a super org member, but no membership record found for super org usage reporting"
+            ),
+            Err(e) => log::error!(
+                "error listing billing membership of {org} for super org usage reporting : {e}"
+            ),
         }
     }
-    Ok(())
+    payers
+}
+
+#[cfg(not(feature = "cloud"))]
+async fn super_org_payers(_orgs: &HashSet<String>) -> HashMap<String, String> {
+    HashMap::new()
+}
+
+/// Writes rows into one stream: in place on an ingester, over internal gRPC otherwise.
+async fn write_rows(rows: &[json::Value], stream: StreamParams) -> WriteOutcome {
+    if rows.is_empty() {
+        return WriteOutcome::Written;
+    }
+    let data = match json::to_vec(rows) {
+        Ok(data) => data,
+        Err(e) => {
+            return WriteOutcome::Refused {
+                rows: rows.len(),
+                reason: e.to_string(),
+            };
+        }
+    };
+    if LOCAL_NODE.is_ingester() {
+        let result = crate::logs::ingest::ingest(
+            0,
+            &stream.org_id,
+            &stream.stream_name,
+            ingestion::IngestionRequest::Usage(bytes::Bytes::from(data)),
+            IngestUser::SystemJob(SystemJobType::SelfReporting),
+            None,
+            false,
+        )
+        .await;
+        classify_local(result, rows.len())
+    } else {
+        let req = cluster_rpc::IngestionRequest {
+            org_id: stream.org_id.to_string(),
+            stream_name: stream.stream_name.to_string(),
+            stream_type: stream.stream_type.to_string(),
+            data: Some(cluster_rpc::IngestionData { data }),
+            ingestion_type: Some(cluster_rpc::IngestionType::Usage.into()),
+            metadata: None,
+        };
+        classify_grpc(
+            ingestion_service::ingest_strict(req, STRICT_GRPC_TIMEOUT).await,
+            rows.len(),
+        )
+    }
+}
+
+/// An `Err` returns before any write: only a resource breaker passes, the rest are permanent.
+/// `write_failed` may follow a partial WAL write.
+fn classify_local(
+    result: infra::errors::Result<ingestion::IngestionResponse>,
+    rows: usize,
+) -> WriteOutcome {
+    match result {
+        Err(e @ infra::errors::Error::ResourceError(_)) => WriteOutcome::Retry(e.to_string()),
+        Err(e) => WriteOutcome::Refused {
+            rows,
+            reason: e.to_string(),
+        },
+        Ok(resp) if resp.write_failed => WriteOutcome::Ambiguous(WRITE_FAILED_MESSAGE.to_string()),
+        Ok(resp) if resp.code == 503 => {
+            WriteOutcome::Retry(resp.error.unwrap_or_else(|| "503".to_string()))
+        }
+        Ok(resp) if resp.code != 200 => WriteOutcome::Refused {
+            rows,
+            reason: resp.error.unwrap_or_else(|| resp.code.to_string()),
+        },
+        Ok(resp) => match dropped(&resp) {
+            Some(reason) => WriteOutcome::Refused {
+                rows: failed_rows(&resp).min(rows),
+                reason,
+            },
+            None => WriteOutcome::Written,
+        },
+    }
+}
+
+/// A strict reply: 500 for a failed write, 207 for refused rows, the error code before a write.
+fn classify_grpc(
+    result: Result<cluster_rpc::IngestionResponse, IngestCallError>,
+    rows: usize,
+) -> WriteOutcome {
+    let resp = match result {
+        Ok(resp) => resp,
+        Err(IngestCallError::NoIngester(e)) => return WriteOutcome::Retry(e),
+        Err(IngestCallError::Status { status, .. }) => {
+            return classify_grpc_status(&status, rows);
+        }
+    };
+    match resp.status_code {
+        200 => WriteOutcome::Written,
+        207 => WriteOutcome::Refused {
+            rows: json::from_str::<ingestion::IngestionResponse>(&resp.message)
+                .map_or(rows, |r| failed_rows(&r).min(rows)),
+            reason: resp.message,
+        },
+        500 if resp.message == WRITE_FAILED_MESSAGE => WriteOutcome::Ambiguous(resp.message),
+        500 | 503 => WriteOutcome::Retry(resp.message),
+        _ => WriteOutcome::Refused {
+            rows,
+            reason: resp.message,
+        },
+    }
+}
+
+/// A failed connect sent nothing; once sent, a transport `Unavailable` may follow a write.
+fn classify_grpc_status(status: &tonic::Status, rows: usize) -> WriteOutcome {
+    use tonic::Code;
+    let message = status.to_string();
+    // tonic wraps every failed connect, a cached channel's reconnect too, in `ConnectError`.
+    let mut sources = std::iter::successors(std::error::Error::source(status), |e| e.source());
+    if sources.any(|e| e.is::<tonic::ConnectError>()) {
+        return WriteOutcome::Retry(message);
+    }
+    match status.code() {
+        Code::InvalidArgument
+        | Code::NotFound
+        | Code::AlreadyExists
+        | Code::PermissionDenied
+        | Code::ResourceExhausted
+        | Code::FailedPrecondition
+        | Code::OutOfRange
+        | Code::Unimplemented
+        | Code::Unauthenticated => WriteOutcome::Refused {
+            rows,
+            reason: message,
+        },
+        _ => WriteOutcome::Ambiguous(message),
+    }
+}
+
+/// The receiver answers 503 or 429 only before it writes; a 200 body counts refused rows.
+fn classify_http(result: Result<(u16, String), HttpFailure>, rows: usize) -> WriteOutcome {
+    match result {
+        Err(HttpFailure::Connect(e)) => WriteOutcome::Retry(e),
+        Err(HttpFailure::Timeout(e) | HttpFailure::Other(e)) => WriteOutcome::Ambiguous(e),
+        Ok((503 | 429, body)) => WriteOutcome::Retry(body),
+        Ok((200..=299, body)) => match json::from_str::<ingestion::IngestionResponse>(&body) {
+            Ok(resp) if failed_rows(&resp) > 0 => WriteOutcome::Refused {
+                rows: failed_rows(&resp).min(rows),
+                reason: body,
+            },
+            _ => WriteOutcome::Written,
+        },
+        Ok((400..=499, body)) => WriteOutcome::Refused { rows, reason: body },
+        Ok((_, body)) => WriteOutcome::Ambiguous(body),
+    }
+}
+
+async fn send_remote(
+    client: &reqwest::Client,
+    target: &RemoteTarget,
+    rows: &[json::Value],
+) -> WriteOutcome {
+    let sent = client
+        .post(target.url.clone())
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, &target.auth)
+        .json(rows)
+        .send()
+        .await;
+    let result = match sent {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            Ok((status, resp.text().await.unwrap_or_default()))
+        }
+        Err(e) => Err(HttpFailure::from(&e)),
+    };
+    classify_http(result, rows.len())
+}
+
+/// `None` in local mode or when the URL or credentials are missing or bad; logged once.
+fn remote_target() -> Option<RemoteTarget> {
+    let cfg = get_config();
+    if reporting_mode() == "local" {
+        return None;
+    }
+    let (url, creds) = (
+        &cfg.common.usage_reporting_url,
+        &cfg.common.usage_reporting_creds,
+    );
+    if url.is_empty() || creds.is_empty() {
+        log::warn!(
+            "[SELF-REPORTING] ZO_USAGE_REPORTING_URL or ZO_USAGE_REPORTING_CREDS is empty, so usage is not sent to a remote URL"
+        );
+        return None;
+    }
+    let url = match url::Url::parse(url) {
+        Ok(url) => url,
+        Err(e) => {
+            log::error!("[SELF-REPORTING] ZO_USAGE_REPORTING_URL is not a valid URL: {e}");
+            return None;
+        }
+    };
+    let auth = if creds.starts_with("Basic") {
+        creds.to_string()
+    } else {
+        format!("Basic {creds}")
+    };
+    Some(RemoteTarget { url, auth })
+}
+
+fn failed_rows(resp: &ingestion::IngestionResponse) -> usize {
+    resp.status.iter().map(|s| s.status.failed as usize).sum()
 }
 
 fn merge_aggregated(entry: &mut AggregatedData, usage_data: &UsageData) {
@@ -484,9 +710,253 @@ fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::SearchEventContext, stream::StreamType};
+    use config::meta::{
+        search::SearchEventContext,
+        self_reporting::{ByteQuota, ReportingBuffer, ReportingData},
+        stream::StreamType,
+    };
+    use tokio::time::{self, Instant};
+    use usage_reporting::{BatchPublisher, Reporter};
 
     use super::*;
+
+    fn class(outcome: WriteOutcome) -> (&'static str, usize) {
+        match outcome {
+            WriteOutcome::Written => ("written", 0),
+            WriteOutcome::Retry(_) => ("retry", 0),
+            WriteOutcome::Ambiguous(_) => ("ambiguous", 0),
+            WriteOutcome::Refused { rows, .. } => ("refused", rows),
+        }
+    }
+
+    #[test]
+    fn publish_outcome_classification() {
+        let partial = |failed| {
+            let mut s = ingestion::StreamStatus::new("usage");
+            s.status.successful = 4 - failed;
+            s.status.failed = failed;
+            ingestion::IngestionResponse::new(200, vec![s])
+        };
+        let body = |failed| json::to_string(&partial(failed)).unwrap();
+        let http = |status, body: String| classify_http(Ok((status, body)), 4);
+        let failed = |e: HttpFailure| classify_http(Err(e), 4);
+        let grpc = |status_code, message: String| {
+            classify_grpc(
+                Ok(cluster_rpc::IngestionResponse {
+                    status_code,
+                    message,
+                }),
+                4,
+            )
+        };
+        let status = |status| {
+            let addr = "ingester-0".to_string();
+            classify_grpc(Err(IngestCallError::Status { addr, status }), 4)
+        };
+        let local = |result| classify_local(result, 4);
+        let blocked = infra::errors::Error::Message("org is blocked".to_string());
+        let cases = [
+            (
+                "connect refused",
+                failed(HttpFailure::Connect(String::new())),
+                ("retry", 0),
+            ),
+            ("http 503", http(503, String::new()), ("retry", 0)),
+            ("http 429", http(429, String::new()), ("retry", 0)),
+            (
+                "timeout",
+                failed(HttpFailure::Timeout(String::new())),
+                ("ambiguous", 0),
+            ),
+            (
+                "reset",
+                failed(HttpFailure::Other(String::new())),
+                ("ambiguous", 0),
+            ),
+            ("http 502", http(502, String::new()), ("ambiguous", 0)),
+            ("http 504", http(504, String::new()), ("ambiguous", 0)),
+            ("http 200 with failures", http(200, body(1)), ("refused", 1)),
+            ("http 200", http(200, body(0)), ("written", 0)),
+            ("http 400", http(400, String::new()), ("refused", 4)),
+            (
+                "grpc write failed",
+                grpc(500, WRITE_FAILED_MESSAGE.to_string()),
+                ("ambiguous", 0),
+            ),
+            (
+                "grpc 500 before the write",
+                grpc(500, "blocked".to_string()),
+                ("retry", 0),
+            ),
+            ("grpc 207", grpc(207, body(3)), ("refused", 3)),
+            ("grpc 200", grpc(200, String::new()), ("written", 0)),
+            (
+                "grpc unavailable after sending",
+                status(tonic::Status::unavailable("")),
+                ("ambiguous", 0),
+            ),
+            (
+                "grpc connect refused, nothing sent",
+                status(tonic::Status::from_error(Box::new(tonic::ConnectError(
+                    Box::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+                )))),
+                ("retry", 0),
+            ),
+            (
+                "grpc deadline",
+                status(tonic::Status::deadline_exceeded("")),
+                ("ambiguous", 0),
+            ),
+            (
+                "no ingester",
+                classify_grpc(Err(IngestCallError::NoIngester(String::new())), 4),
+                ("retry", 0),
+            ),
+            (
+                "local refusal before the write",
+                local(Err(blocked)),
+                ("refused", 4),
+            ),
+            (
+                "local resource breaker",
+                local(Err(infra::errors::Error::ResourceError(String::new()))),
+                ("retry", 0),
+            ),
+            (
+                "local write failed",
+                local(Ok(partial(0).with_write_failed(true))),
+                ("ambiguous", 0),
+            ),
+            ("local refused rows", local(Ok(partial(2))), ("refused", 2)),
+            ("local written", local(Ok(partial(0))), ("written", 0)),
+        ];
+        for (name, outcome, expected) in cases {
+            assert_eq!(class(outcome), expected, "{name}");
+        }
+    }
+
+    /// Plans the writes it is given and fails the first two attempts at one destination.
+    struct FailTwice {
+        writes: fn() -> Vec<PendingWrite>,
+        fails: Destination,
+        attempts: std::sync::Mutex<HashMap<String, usize>>,
+        written: std::sync::Mutex<HashMap<String, usize>>,
+    }
+
+    #[async_trait::async_trait]
+    impl BatchPublisher for FailTwice {
+        async fn plan(&self, _worker_id: usize, _batch: Vec<ReportingData>) -> Vec<PendingWrite> {
+            (self.writes)()
+        }
+
+        async fn write(&self, write: &PendingWrite) -> WriteOutcome {
+            let key = format!("{:?}", write.destination);
+            let attempt = {
+                let mut attempts = self.attempts.lock().unwrap();
+                let n = attempts.entry(key.clone()).or_default();
+                *n += 1;
+                *n
+            };
+            if write.destination == self.fails && attempt <= 2 {
+                return WriteOutcome::Retry("ingester unavailable".to_string());
+            }
+            *self.written.lock().unwrap().entry(key).or_default() += write.rows.len();
+            WriteOutcome::Written
+        }
+    }
+
+    fn stream(org: &str, stream: &str) -> Destination {
+        Destination::Stream {
+            org: org.to_string(),
+            stream: stream.to_string(),
+        }
+    }
+
+    fn usage_writes() -> Vec<PendingWrite> {
+        let rows = vec![
+            json::json!({"org_id": "a", "num_records": 1}),
+            json::json!({"org_id": "b", "num_records": 2}),
+        ];
+        let copies = HashSet::from(["a".to_string()]);
+        split_usages(rows, "both", &copies, &HashMap::new())
+    }
+
+    fn trigger_writes() -> Vec<PendingWrite> {
+        let own = HashMap::from([("a".to_string(), vec![json::json!({"org": "a"})])]);
+        let all = vec![json::json!({"org": "a"}), json::json!({"org": "b"})];
+        super::super::persistence::split_triggers(all, &[META_ORG_ID.to_string()], own)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_destination_is_retried_alone() {
+        let (meta_usage, a_usage) = (stream(META_ORG_ID, USAGE_STREAM), stream("a", USAGE_STREAM));
+        let (meta_triggers, a_triggers) = (
+            stream(META_ORG_ID, TRIGGERS_STREAM),
+            stream("a", TRIGGERS_STREAM),
+        );
+        type Case<'a> = (
+            &'a str,
+            fn() -> Vec<PendingWrite>,
+            &'a Destination,
+            &'a [(&'a Destination, usize)],
+        );
+        let remote = Destination::Remote;
+        let usage_rows = [(&remote, 2), (&meta_usage, 2), (&a_usage, 1)];
+        let cases: [Case; 4] = [
+            ("_meta", usage_writes, &meta_usage, &usage_rows),
+            ("per-org copy", usage_writes, &a_usage, &usage_rows),
+            ("remote", usage_writes, &remote, &usage_rows),
+            (
+                "trigger",
+                trigger_writes,
+                &a_triggers,
+                &[(&meta_triggers, 2), (&a_triggers, 1)],
+            ),
+        ];
+        for (name, writes, fails, expected) in cases {
+            let marker = || ReportingData::Trigger(Box::default());
+            // Room for the batch alone: the retry takes its bytes from the batch's reservation.
+            let quota = Arc::new(ByteQuota::new(2 * marker().estimated_bytes()));
+            let buffer = Arc::new(ReportingBuffer::new(1, quota));
+            let stub = Arc::new(FailTwice {
+                writes,
+                fails: fails.clone(),
+                attempts: Default::default(),
+                written: Default::default(),
+            });
+            let reporter =
+                Reporter::start(buffer.clone(), stub.clone(), 1, Duration::from_secs(60));
+            buffer.push(marker()).unwrap();
+            time::sleep(Duration::from_secs(120)).await;
+            let format = |d: &Destination| format!("{d:?}");
+            let written: HashMap<String, usize> = expected
+                .iter()
+                .map(|(d, rows)| (format(d), *rows))
+                .collect();
+            assert_eq!(*stub.written.lock().unwrap(), written, "{name}");
+            let attempts: HashMap<String, usize> = expected
+                .iter()
+                .map(|(d, _)| (format(d), if *d == fails { 3 } else { 1 }))
+                .collect();
+            assert_eq!(*stub.attempts.lock().unwrap(), attempts, "{name}");
+            assert!(
+                buffer.push(marker()).is_ok(),
+                "{name}: delivered rows release their bytes"
+            );
+            reporter.shutdown(Instant::now()).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_mode_without_a_target_counts_rows_refused() {
+        for mode in ["remote", "both"] {
+            let rows = vec![json::json!({"org_id": "a"}), json::json!({"org_id": "b"})];
+            let writes = split_usages(rows, mode, &HashSet::new(), &HashMap::new());
+            let remote = writes.iter().find(|w| w.destination == Destination::Remote);
+            let outcome = write_destination(remote.expect(mode)).await;
+            assert_eq!(class(outcome), ("refused", 2), "{mode}");
+        }
+    }
 
     #[test]
     fn an_ingest_that_dropped_records_is_not_delivered() {
@@ -598,7 +1068,7 @@ mod tests {
     #[tokio::test]
     async fn test_ingest_usages_empty_input() {
         let usages = vec![];
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
         // Should return early without any processing
     }
 
@@ -615,7 +1085,7 @@ mod tests {
         )];
 
         // This test verifies the function doesn't panic with single usage
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -642,7 +1112,7 @@ mod tests {
         ];
 
         // This test verifies aggregation logic works
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -669,7 +1139,7 @@ mod tests {
         ];
 
         // Search events should not be aggregated
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -705,7 +1175,7 @@ mod tests {
         ];
 
         // Mixed events should be handled correctly
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -732,7 +1202,7 @@ mod tests {
         ];
 
         // Different groups should not be aggregated together
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -762,7 +1232,7 @@ mod tests {
         let usages = vec![usage1, usage2];
 
         // Different node names should create different groups
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -792,7 +1262,7 @@ mod tests {
         let usages = vec![usage1, usage2];
 
         // Usages without node names should use empty string
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -923,7 +1393,7 @@ mod tests {
         }
 
         // Should handle large datasets without issues
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -950,7 +1420,7 @@ mod tests {
         ];
 
         // Response time should be averaged when aggregating
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[test]
@@ -1049,7 +1519,7 @@ mod tests {
         ];
 
         // Functions events should be aggregated like Ingestion events
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     #[tokio::test]
@@ -1076,7 +1546,7 @@ mod tests {
         ];
 
         // Other events should be aggregated like Ingestion events
-        ingest_usages(usages).await;
+        plan_usages(usages).await;
     }
 
     /// Verifies that usage data ingested via ingest_reporting_data() uses

@@ -23,8 +23,10 @@ use openobserve_core::{alerts, users};
 use regex::Regex;
 #[cfg(feature = "enterprise")]
 use {
+    config::meta::search::Request,
     o2_enterprise::enterprise::{common::config::get_config as get_o2_config, search::admission},
     o2_openfga::config::get_config as get_openfga_config,
+    search_service::input::SearchInput,
 };
 
 use crate::common::meta::user::{UserOrgRole, UserRequest};
@@ -791,6 +793,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(db::session::watch());
     // Any node may cache an MCP grant or policy it checked, so every node hears the changes.
     tokio::task::spawn(infra::mcp_oauth::cache::watch());
+    // Routers buffer usage and trigger rows too, and write a health row like every node.
+    tokio::task::spawn(usage_reporting::run());
 
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
@@ -816,8 +820,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
         );
     }
-
-    tokio::task::spawn(usage_reporting::run());
 
     // Public dashboard reads are counted on the querier that owns the slug.
     if LOCAL_NODE.is_querier() {
@@ -1221,28 +1223,19 @@ pub async fn init() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::register_search_executor(
             |org_id, stream_type, sql, start_time, end_time, truncate_over_limit| {
                 Box::pin(async move {
-                    let count_req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql: sql.clone(),
-                            start_time,
-                            end_time,
-                            size: 1,
-                            track_total_hits: true,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        ..Default::default()
-                    };
+                    let count_req = Request::new(sql.clone(), start_time, end_time)
+                        .with_size(1)
+                        .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
-                    let count_response = search_service::search(
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &count_req,
-                    )
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?;
+                        count_req,
+                    );
+                    let count_response = search_service::search(input)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
                             total: count_response.total,
@@ -1270,25 +1263,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     // total <= max_rows here; fetch one extra row so a count
                     // that grew after the count query fails closed downstream.
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
-                    let data_req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql,
-                            start_time,
-                            end_time,
-                            size,
-                            track_total_hits: false,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        ..Default::default()
-                    };
-                    search_service::search(
+                    let data_req = Request::new(sql, start_time, end_time).with_size(size);
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &data_req,
-                    )
+                        data_req,
+                    );
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
@@ -1311,37 +1293,22 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         config::meta::stream::StreamType::from(request.stream_type.as_str());
                     let local = scope
                         == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::SearchScope::LocalCluster;
-                    let req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql: request.sql,
-                            start_time: request.start_time,
-                            end_time: request.end_time,
-                            from: request.from as i64,
-                            size: request.size as i64,
-                            track_total_hits: request.track_total_hits,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        // `local` is what the super-cluster router reads as "this cluster only".
-                        regions: if local {
-                            vec!["local".to_string()]
-                        } else {
-                            vec![]
-                        },
-                        clusters: if local {
-                            vec!["local".to_string()]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    };
-                    search_service::search(
+                    let mut req = Request::new(request.sql, request.start_time, request.end_time)
+                        .with_from(request.from as i64)
+                        .with_size(request.size as i64)
+                        .with_track_total_hits(request.track_total_hits);
+                    // `local` is what the super-cluster router reads as "this cluster only".
+                    if local {
+                        req =
+                            req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
+                    }
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
-                        None,
-                        &req,
-                    )
+                        req,
+                    );
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {

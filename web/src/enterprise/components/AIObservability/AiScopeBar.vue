@@ -50,9 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="`${dataTest}-filter-mode`"
         @update:model-value="onFilterModeChange"
       >
-        <!-- Locked case: rendered disabled with a lock suffix rather than
-             omitted, so an OSS caller still advertises Agent mode exists
-             (see `agentToggleLockedMessage`) instead of just disappearing. -->
+        <!-- An OSS build omits the toggle; a caller passing `agentToggleLockedMessage`
+             (Cloud, RBAC off) shows it locked. -->
         <OToggleGroupItem
           value="agent"
           size="sm"
@@ -223,11 +222,8 @@ const props = withDefaults(
         and the parent must never set filterMode to "agent" in that case.
         Defaults to true. */
     showAgentToggle?: boolean;
-    /** Pitch message for the Agent toggle when `showAgentToggle` is false —
-        renders the toggle anyway with the Agent item disabled + a lock
-        suffix, plus this tooltip, instead of omitting it outright. Leave
-        unset for a caller with truly no Agent concept to advertise (there is
-        none today; every `showAgentToggle: false` caller passes this). */
+    /** Set only where the toggle is offered but not allowed (Cloud, RBAC off):
+        it renders locked with this tooltip. Unset omits it, as an OSS build does. */
     agentToggleLockedMessage?: I18nText;
   }>(),
   {

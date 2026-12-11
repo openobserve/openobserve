@@ -34,7 +34,7 @@ use axum::{
 use config::{
     RwHashMap, get_config,
     meta::{
-        search::{Query, Request, RequestEncoding, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier, quote_sql_string},
     },
@@ -45,10 +45,7 @@ use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -386,31 +383,15 @@ async fn search_index_window(
     if remaining.is_zero() {
         return Ok(None);
     }
-    let request = Request {
-        query: Query {
-            sql,
-            size: 50_000,
-            start_time,
-            // Timer windows use closed endpoints; search ranges are half-open.
-            end_time: end_time.saturating_add(1),
-            ..Default::default()
-        },
-        encoding: RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: remaining.as_secs().max(1) as i64,
-        search_type: Some(SearchEventType::UI),
-        search_event_context: None,
-        use_cache: true,
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
+    // Timer windows use closed endpoints; search ranges are half-open.
+    let request = Request::new(sql, start_time, end_time.saturating_add(1))
+        .with_size(50_000)
+        .with_timeout(remaining.as_secs().max(1) as i64)
+        .with_search_type(SearchEventType::UI);
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = collect::search(
+    let search = search_service::search(
         SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)
+            .with_cache(CacheMode::Use)
             .with_range_limit(RangeLimit::Skip),
     );
     match tokio::time::timeout(remaining, search).await {
@@ -1287,7 +1268,7 @@ pub(crate) async fn check_stream_permission(
 ) -> std::result::Result<(), Response> {
     #[cfg(feature = "enterprise")]
     if let Err(e) =
-        search_service::check_search_allowed(org_id, Some((stream_name, StreamType::Traces)))
+        search_service::gate::check_search_allowed(org_id, Some((stream_name, StreamType::Traces)))
     {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
@@ -1604,7 +1585,7 @@ pub async fn get_org_trace_time_range(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if let Err(e) = search_service::check_search_allowed(&org_id, None) {
+    if let Err(e) = search_service::gate::check_search_allowed(&org_id, None) {
         return MetaHttpResponse::too_many_requests(e.to_string());
     }
     let request = match parse_lookup_request(&params) {

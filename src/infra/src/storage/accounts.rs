@@ -52,6 +52,9 @@ pub struct StorageClientFactory {
     accounts: ArcSwap<HashMap<String, Arc<Account>>>,
     stream_strategy: StreamStrategy,
     only_default: bool,
+    // Recorded in file_list instead of "" once ZO_S3_ACCOUNTS is set, so the configured name is
+    // used.
+    default_account: Option<String>,
 }
 
 impl Default for StorageClientFactory {
@@ -78,6 +81,7 @@ impl StorageClientFactory {
         let (stream_strategy, accounts) = parse_storage_config(config);
         let mut temp: HashMap<String, Arc<Account>> = HashMap::with_capacity(accounts.len());
         let mut only_default = accounts.len() == 1;
+        let default_account = (!local_mode).then(|| first_account_name(config)).flatten();
 
         if local_mode {
             std::fs::create_dir_all(&get_config().common.data_stream_dir)
@@ -93,12 +97,19 @@ impl StorageClientFactory {
                 let client = Box::new(super::remote::Remote::new(config));
                 temp.insert(name, Arc::new(Account::new(client)));
             }
+            // The first account is the default one; share its client so both names use one pool.
+            if let Some(name) = &default_account
+                && let Some(default) = temp.get(DEFAULT_ACCOUNT).cloned()
+            {
+                temp.insert(name.clone(), default);
+            }
         }
 
         Self {
             accounts: ArcSwap::from_pointee(temp),
             only_default,
             stream_strategy,
+            default_account,
         }
     }
 
@@ -154,9 +165,9 @@ impl StorageClientFactory {
         }
 
         if self.only_default {
-            return None;
+            return self.default_account.clone();
         }
-        match &self.stream_strategy {
+        let name = match &self.stream_strategy {
             StreamStrategy::Default => None,
             StreamStrategy::FileHash(account_names) => {
                 let file = path.to_string();
@@ -172,7 +183,8 @@ impl StorageClientFactory {
             }),
             StreamStrategy::Stream(stream_map) => get_stream_from_file(path)
                 .and_then(|stream| stream_map.get(&stream).map(|s| s.to_string())),
-        }
+        };
+        name.or_else(|| self.default_account.clone())
     }
 
     /// Get the client for the given name.
@@ -329,6 +341,16 @@ impl std::fmt::Display for StorageClientFactory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("storage for StorageClientFactory")
     }
+}
+
+fn first_account_name(config: &config::S3) -> Option<String> {
+    config
+        .accounts
+        .split(',')
+        .next()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 fn get_value_by_idx(values: &[&str], index: usize) -> String {
@@ -559,6 +581,8 @@ mod tests {
 
     use super::*;
 
+    const DATA_FILE: &str = "files/acme/logs/stream1/2026/12/11/00/a.parquet";
+
     #[derive(Debug)]
     struct RejectSuffixStore {
         inner: InMemory,
@@ -658,6 +682,25 @@ mod tests {
             stream_strategy: "".to_string(),
             ..Default::default()
         }
+    }
+
+    fn two_accounts(strategy: &str) -> S3 {
+        S3 {
+            accounts: "acc1,acc2".to_string(),
+            provider: "aws,aws".to_string(),
+            server_url: "url1,url2".to_string(),
+            region_name: "r1,r2".to_string(),
+            access_key: "k1,k2".to_string(),
+            secret_key: "s1,s2".to_string(),
+            bucket_name: "b1,b2".to_string(),
+            bucket_prefix: "p1,p2".to_string(),
+            stream_strategy: strategy.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn account_for(factory: &StorageClientFactory, file: &str) -> Option<String> {
+        factory.get_name_by_path("acme", &file.into())
     }
 
     #[test]
@@ -881,5 +924,60 @@ mod tests {
         assert!(ObjectStoreExt::has_account(&factory, "acme:default"));
         factory.remove_account("acme:default").await;
         assert!(!ObjectStoreExt::has_account(&factory, "acme:default"));
+    }
+
+    #[test]
+    fn test_unconfigured_accounts_record_empty_account() {
+        let mut config = base_s3_config();
+        config.accounts = "".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE), None);
+    }
+
+    #[test]
+    fn test_single_configured_account_is_recorded_by_name() {
+        let mut config = base_s3_config();
+        config.accounts = " acc1 ".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc1"));
+        assert_eq!(
+            account_for(&factory, "o2_test/check.txt").as_deref(),
+            Some("acc1")
+        );
+
+        config.accounts = "default".to_string();
+        let factory = StorageClientFactory::new_with_config(&config, false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn test_first_account_shares_the_default_client() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts(""), false);
+        let accounts = factory.accounts.load();
+        assert!(Arc::ptr_eq(&accounts["acc1"], &accounts[DEFAULT_ACCOUNT]));
+        assert!(!Arc::ptr_eq(&accounts["acc2"], &accounts[DEFAULT_ACCOUNT]));
+    }
+
+    #[test]
+    fn test_unrouted_paths_fall_back_to_first_account() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts(""), false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc1"));
+
+        let factory = StorageClientFactory::new_with_config(&two_accounts("stream_hash"), false);
+        assert_eq!(
+            account_for(&factory, "o2_test/check.txt").as_deref(),
+            Some("acc1")
+        );
+
+        let factory = StorageClientFactory::new_with_config(&two_accounts("stream1:acc2"), false);
+        assert_eq!(account_for(&factory, DATA_FILE).as_deref(), Some("acc2"));
+        let other = "files/acme/logs/stream9/2026/12/11/00/a.parquet";
+        assert_eq!(account_for(&factory, other).as_deref(), Some("acc1"));
+    }
+
+    #[test]
+    fn test_local_mode_records_empty_account_even_when_configured() {
+        let factory = StorageClientFactory::new_with_config(&two_accounts("file_hash"), true);
+        assert_eq!(account_for(&factory, DATA_FILE), None);
     }
 }

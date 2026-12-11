@@ -20,7 +20,11 @@ pub mod api;
 pub mod v4;
 
 pub use api::{get_current_topology, get_edge_history};
-use config::meta::stream::StreamType;
+use config::meta::{
+    search::{Request, SearchEventType},
+    stream::StreamType,
+};
+use search_service::input::SearchInput;
 
 /// Default window (in minutes) used when no explicit time range is provided.
 /// The UI has its own time range picker, so this only applies as the server-side fallback.
@@ -44,30 +48,14 @@ pub(crate) async fn run_graph_search(
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<serde_json::Value>, anyhow::Error> {
-    let req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size: 100000,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 300, // 5 minute timeout for large queries
-        search_type: Some(config::meta::search::SearchEventType::Other),
-        search_event_context: None,
-        use_cache: false,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-        raw_streams: None,
-    };
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(100000)
+        .with_timeout(300)
+        .with_search_type(SearchEventType::Other);
 
     let trace_id = config::ider::generate();
-    let resp = crate::search::search(&trace_id, org_id, StreamType::Traces, None, &req).await?;
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
+    let resp = search_service::search(input).await?;
     Ok(resp.hits)
 }
 
