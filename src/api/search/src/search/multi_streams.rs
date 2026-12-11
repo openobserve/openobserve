@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::{search, sql::resolve_stream_names},
+    meta::search::{self, SearchEventType},
     utils::{base64, json},
 };
 use futures::FutureExt;
@@ -29,7 +29,7 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    input::{CacheMode, SearchInput},
+    input::SearchInput,
     streaming::{collect::FailOn, stream_multi_search},
 };
 use tracing::Instrument;
@@ -40,12 +40,7 @@ use utoipa::openapi::{
 };
 
 use crate::{
-    common::{
-        meta::http::HttpResponse as MetaHttpResponse,
-        utils::http::{
-            client_search_type, get_search_event_context_from_request, get_search_type_from_request,
-        },
-    },
+    common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::client_search_type},
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
@@ -530,22 +525,11 @@ pub async fn search_multi_stream(
     serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
-/// Splits a multi search into its queries and decodes and authorizes every one before any runs.
+/// Splits a multi search into its queries and checks every one before any runs.
 async fn prepare_multi(
     ctx: &SearchCtx,
     multi_req: search::MultiStreamRequest,
 ) -> Result<MultiSearch, Refusal> {
-    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
-    // A multi search sets the URL's search type and event context on every query.
-    let search_type =
-        get_search_type_from_request(url_query).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let search_event_context = search_type
-        .as_ref()
-        .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
-    // Per-query stream tasks expect a search type, like the single-stream handler.
-    let search_type = search_type.or(Some(search::SearchEventType::Other));
-    let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
-
     if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
         return Err(Refusal::bad_request(&e.to_string()));
     }
@@ -554,50 +538,33 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
+    // A digest query is refused before another query's permission check answers instead.
     for req in queries.iter_mut() {
-        req.search_type = search_type;
-        req.search_event_context = search_event_context.clone();
         req.decode()
-            .map_err(|e| Refusal::error(e.into(), trace_id))?;
-        // A digest query is refused before another query's permission check answers instead.
+            .map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
         if let Some(refusal) =
-            super::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
+            super::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
         {
             return Err(refusal);
         }
     }
 
-    for req in &queries {
-        let stream_names =
-            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-        let query_fns = multi_req
-            .query_fn
-            .as_deref()
-            .into_iter()
-            .chain(req.query.query_fn.as_deref())
-            .collect::<Vec<_>>();
-        let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
-        let resource = StreamPermissionResourceType::Search;
-        context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
+    let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
+    let extra_fns = post_vrl.as_deref();
+    let mut inputs = Vec::with_capacity(queries.len());
+    for mut req in queries {
+        // A multi search takes its search type and event context from the URL alone.
+        req.search_type = None;
+        req.search_event_context = None;
+        let (mut input, ..) = ctx.check(req, resource, extra_fns.as_slice()).await?;
 
-        if validate {
-            let stream_name = stream_names.first().map(String::as_str).unwrap_or_default();
-            super::utils::validate_query_fields(
-                &ctx.org_id,
-                stream_name,
-                ctx.stream_type,
-                &req.query.sql,
-            )
-            .await
-            .map_err(|e| Refusal::error(e, trace_id))?;
-        }
+        // Per-query stream tasks expect a search type, like the single-stream handler.
+        input.req.search_type.get_or_insert(SearchEventType::Other);
+        inputs.push(input);
     }
 
     Ok(MultiSearch {
-        inputs: queries
-            .into_iter()
-            .map(|req| ctx.search_input(req, ctx.cache))
-            .collect(),
+        inputs,
         post_vrl,
         per_query_response: multi_req.per_query_response,
     })
@@ -643,12 +610,11 @@ mod tests {
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");
-        let check = body.find("context::authorize(").expect("permission check");
+        let check = body.find(".check(req,").expect("permission check");
         assert!(
             decode < check,
             "base64 SQL must be decoded before it is parsed for permissions"
         );
-        assert!(body[check..].contains("&req.query.sql"));
     }
 
     #[test]

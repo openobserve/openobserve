@@ -176,7 +176,7 @@ pub async fn search(
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
-    let (input, shape, stream_names) = match ctx.check(req, resource).await {
+    let (input, shape, stream_names) = match ctx.check(req, resource, &[]).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -1574,7 +1574,7 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("authorize("),
+                body.contains("authorize(") || body.contains(".check(req,"),
                 "{file}: {signature} must authorize, which refuses the digest in every build"
             );
         }
@@ -1697,7 +1697,9 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("check_sql_stream_permissions(") || body.contains("authorize("),
+                body.contains("check_sql_stream_permissions(")
+                    || body.contains("authorize(")
+                    || body.contains(".check(req,"),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }
@@ -1761,7 +1763,9 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
-                body.contains("check_query_fn_permissions(") || body.contains("authorize("),
+                body.contains("check_query_fn_permissions(")
+                    || body.contains("authorize(")
+                    || body.contains(".check(req,"),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
             );
         }

@@ -125,12 +125,13 @@ impl SearchCtx {
             .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
     }
 
-    /// Reads, authorizes and field-checks a `_search` or `_search_stream` request into its search,
-    /// its page shape and the streams its SQL reads, which a failed search's suggestions use.
+    /// Reads, authorizes and field-checks a search request, with `extra_fns` run on its result too,
+    /// into its search, page shape and the streams its SQL reads (for a failed search's hints).
     pub(crate) async fn check(
         &self,
         mut req: Request,
         resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
+        extra_fns: &[&str],
     ) -> Result<(SearchInput, PageShape, Vec<String>), Refusal> {
         let stream_names = self.read_request(&mut req)?;
 
@@ -143,11 +144,13 @@ impl SearchCtx {
 
         let clear_cache = (self.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
         let query_fn = req.query.query_fn.as_deref();
+        let query_fns = query_fn.into_iter().chain(extra_fns.iter().copied());
+        let query_fns = query_fns.collect::<Vec<_>>();
         authorize(
             self,
             resource(req.search_type),
             &req.query.sql,
-            query_fn.as_slice(),
+            &query_fns,
             clear_cache,
         )
         .await?;
@@ -442,7 +445,7 @@ mod tests {
         let mut req = Request::default();
         req.query.sql = "SELECT * FROM logs".to_string();
 
-        assert!(ctx.check(req, record).await.is_ok());
+        assert!(ctx.check(req, record, &[]).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
     }
 }

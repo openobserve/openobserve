@@ -148,7 +148,7 @@ pub async fn search_stream(
     );
 
     let checked = match json::from_slice::<Request>(&body) {
-        Ok(req) => ctx.check(req, stream_resource_type).await,
+        Ok(req) => ctx.check(req, stream_resource_type, &[]).await,
         Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
     };
     let (input, shape, _) = match checked {
