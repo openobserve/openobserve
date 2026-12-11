@@ -2645,6 +2645,15 @@ describe("PanelContainer", () => {
       expect(pointExplore()).toBe(true);
     });
 
+    it("names unset tooltip times by bucket only where its host opts in", () => {
+      const autoTimeFormat = () =>
+        wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$attrs.autoTooltipTimeFormat;
+      wrapper = createWrapper({ viewOnly: true });
+      expect(autoTimeFormat()).toBe(false);
+      wrapper = createWrapper({ viewOnly: true, autoTooltipTimeFormat: true });
+      expect(autoTimeFormat()).toBe(true);
+    });
+
     it("shows an injected result's own note and dims it only when it asks to be", () => {
       wrapper = createWrapper({
         viewOnly: true,

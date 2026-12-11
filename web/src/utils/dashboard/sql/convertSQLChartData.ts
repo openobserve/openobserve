@@ -50,6 +50,7 @@ export const convertSQLChartData = async (
   loading?: any,
   // Metric sparkline: histogram hits for this query, injected onto the context.
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   // Build the full shared context (all pre-switch logic lives here)
   const ctx = buildSQLContext(
@@ -146,6 +147,7 @@ export const convertSQLChartData = async (
       metadata,
       hoveredSeriesState,
       keepBucketLabel,
+      autoTooltipTimeFormat,
     )
   ) {
     // set timeseries flag as a true
@@ -161,6 +163,7 @@ export const convertSQLChartData = async (
       metadata,
       hoveredSeriesState,
       keepBucketLabel,
+      autoTooltipTimeFormat,
     )
   ) {
     // set timeseries flag as a true

@@ -270,6 +270,7 @@ describe("ViewPanel", () => {
               "width",
               "searchType",
               "allowPointExplore",
+              "autoTooltipTimeFormat",
             ],
             emits: [
               "error",
@@ -1070,6 +1071,16 @@ describe("ViewPanel", () => {
       wrapper.vm.chartData = mockDashboardPanelData.data;
       await wrapper.vm.$nextTick();
       expect(renderer().props("allowPointExplore")).toBe(expected);
+    });
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("autoTooltipTimeFormat %s reaches the chart as %s", async (auto, expected) => {
+      wrapper = createWrapper(auto === undefined ? {} : { autoTooltipTimeFormat: auto });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("autoTooltipTimeFormat")).toBe(expected);
     });
   });
 

@@ -639,6 +639,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :allowAnnotationsAdd="!props.injectedPanelData"
         :allowDrilldown="!props.injectedPanelData"
         :allowPointExplore="!!props.allowPointExplore"
+        :autoTooltipTimeFormat="!!props.autoTooltipTimeFormat"
         :allowAlertCreation="allowAlertCreation"
         @show-legends="showLegendsDialog = true"
         :showLegendsButton="props.showLegendsButton"
@@ -862,6 +863,7 @@ export default defineComponent({
     "folderName",
     "allowAlertCreation",
     "allowPointExplore",
+    "autoTooltipTimeFormat",
     "panelVariablesConfig",
     "simplifiedPanelView",
     "shouldRefreshWithoutCache",

@@ -1846,6 +1846,35 @@ describe("PanelSchemaRenderer", () => {
         expect(vi.mocked(convertPanelData).mock.calls.at(-1)?.[11]).toBeUndefined();
       });
 
+      it.each([
+        ["a chart outside a dashboard", {}, false],
+        ["a dashboard panel", { autoTooltipTimeFormat: true }, true],
+      ])(
+        "tells the converter whether %s names unset tooltip times by bucket",
+        async (_, props, expected) => {
+          const isFirstLoadSettled = ref(false);
+          const data = ref<any[]>([]);
+          vi.mocked(usePanelDataLoader).mockReturnValueOnce(
+            loaderWith({ isFirstLoadSettled, data }) as any,
+          );
+          wrapper = createWrapper({
+            ...props,
+            panelSchema: {
+              ...defaultProps.panelSchema,
+              queryType: "promql",
+              queries: [{ query: "up", fields: {}, config: {} }],
+            },
+          });
+          await flushPromises();
+          data.value = [{ resultType: "matrix", result: [{ metric: {}, values: [[1, "4"]] }] }];
+          isFirstLoadSettled.value = true;
+          await flushPromises();
+
+          expect(convertPanelData).toHaveBeenCalled();
+          expect(vi.mocked(convertPanelData).mock.calls.at(-1)?.[12]).toBe(expected);
+        },
+      );
+
       it("re-runs custom chart code when a variable the query does not use changes", async () => {
         const isFirstLoadSettled = ref(false);
         const data = ref<any[]>([]);

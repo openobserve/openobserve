@@ -5,8 +5,8 @@ import { fromZonedTime, toZonedTime } from "date-fns-tz";
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 
-// When the queries under one tooltip disagree on their starts, no shorter name is right for all of them.
-const FULL_TIME_FORMAT: BucketFormat = { precision: "second", clock: null, grid: null };
+/** Every part of a time, named on the viewer's clock with no bucket grid. */
+export const FULL_TIME_FORMAT: BucketFormat = { precision: "second", clock: null, grid: null };
 
 export const TOOLTIP_TIME_FORMAT_VALUES: readonly TooltipTimeFormat[] = [
   "date",
@@ -80,6 +80,12 @@ export const chartClockMs = (x: Date | number | string): number => {
   return date.getTime() - date.getTimezoneOffset() * MINUTE_MS;
 };
 
+/** Whether a chart names its times by bucket: always with the automatic format, else once its config picks one. */
+export const namesBucketTimes = (
+  config: TooltipTimeConfig,
+  autoTooltipTimeFormat: boolean,
+): boolean => autoTooltipTimeFormat || chosenTimeFormat(config) !== null;
+
 /** Picks the parts that name every bucket start (`wallMs`: each start on `clock`, as UTC ms); `startMs` is one start's real instant. */
 export const bucketFormat = (
   wallMs: number[],
@@ -100,6 +106,7 @@ export const sharedBucketFormat = (formats: BucketFormat[]): BucketFormat => {
   const [first] = formats;
   const agree = (it: BucketFormat) =>
     it.precision === first.precision && it.clock?.bucketOffsetMs === first.clock?.bucketOffsetMs;
+  // Queries that disagree on their starts have no shorter name that is right for all of them.
   if (!first || !formats.every(agree)) return FULL_TIME_FORMAT;
   const sameGrid = (it: BucketFormat) =>
     it.grid?.widthMs === first.grid?.widthMs && it.grid?.offsetMs === first.grid?.offsetMs;

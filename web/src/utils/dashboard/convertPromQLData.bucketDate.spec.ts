@@ -45,6 +45,8 @@ const convertQueries = (results: any[], timezone: string, resultMetaData?: any, 
     [],
     null,
     resultMetaData,
+    false,
+    true,
   );
 
 const convert = (stamps: string[], timezone: string, resultMetaData?: any, config: any = {}) =>

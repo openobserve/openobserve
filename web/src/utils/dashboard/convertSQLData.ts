@@ -360,6 +360,7 @@ export const convertMultiSQLData = async (
   loading?: any,
   // Metric sparkline: per-query histogram hits (aligned with searchQueryData).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   if (!Array.isArray(searchQueryData) || searchQueryData.length === 0) {
     // this sets a blank object until it loads
@@ -415,6 +416,7 @@ export const convertMultiSQLData = async (
         annotations,
         loading,
         Array.isArray(sparklineData) ? sparklineData[i] : undefined,
+        autoTooltipTimeFormat,
       ),
     );
     // A bar gauge labels and orders each bar by the query it came from, after the dials are merged.
@@ -1040,6 +1042,7 @@ export const convertSQLData = async (
   loading?: any,
   // Metric sparkline: histogram hits for this query (fed to the sparkline trend).
   sparklineData?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   return convertSQLChartData(
     panelSchema,
@@ -1053,5 +1056,6 @@ export const convertSQLData = async (
     annotations,
     loading,
     sparklineData,
+    autoTooltipTimeFormat,
   );
 };

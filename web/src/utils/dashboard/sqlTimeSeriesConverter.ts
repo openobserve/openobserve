@@ -18,11 +18,13 @@ import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { calculateDynamicNameGap } from "./chartDimensionUtils";
 import {
   bucketFormat,
+  FULL_TIME_FORMAT,
   formatBucketPointer,
   formatBucketTime,
   formatDate,
   isTimeSeries,
   isTimeStamp,
+  namesBucketTimes,
   type BucketFormat,
   type BucketWidth,
 } from "./dateTimeUtils";
@@ -121,6 +123,7 @@ const bucketStartsFormat = (
  * @param metadata           - Query metadata (startTime, endTime, queries, timeRangeGap ΓÇª).
  * @param hoveredSeriesState - Ref tracking the currently-hovered series.
  * @param onBucketLabel      - Receives the chart's time format, which a multi-query merge may replace.
+ * @param autoTooltipTimeFormat - Names an unset tooltip time by its bucket; only dashboard panels set it.
  * @returns {boolean}        - true if time-series mode was activated, false otherwise.
  */
 export const applyAutoSQLTimeSeries = (
@@ -130,6 +133,7 @@ export const applyAutoSQLTimeSeries = (
   metadata: any,
   hoveredSeriesState: any,
   onBucketLabel?: (label: BucketLabel) => void,
+  autoTooltipTimeFormat = false,
 ): boolean => {
   // auto SQL: if x axis has time series
   if (
@@ -180,19 +184,21 @@ export const applyAutoSQLTimeSeries = (
         ]);
       });
       const bucketLabel: BucketLabel = {
-        format: bucketStartsFormat(
-          xStarts,
-          field
-            ? histogramWidth(
-                field.alias,
-                metadata?.queries?.[0]?.query,
-                panelSchema.queries[0].query,
-              )
-            : null,
-          store.state.timezone,
-          bucketZone,
-          referenceMs,
-        ),
+        format: namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
+          ? bucketStartsFormat(
+              xStarts,
+              field
+                ? histogramWidth(
+                    field.alias,
+                    metadata?.queries?.[0]?.query,
+                    panelSchema.queries[0].query,
+                  )
+                : null,
+              store.state.timezone,
+              bucketZone,
+              referenceMs,
+            )
+          : FULL_TIME_FORMAT,
       };
       onBucketLabel?.(bucketLabel);
       const snapped = crosshairSnaps(panelSchema);
@@ -380,6 +386,7 @@ export const applyAutoSQLTimeSeries = (
  * @param metadata           - Query metadata (startTime, endTime, queries, timeRangeGap ΓÇª).
  * @param hoveredSeriesState - Ref tracking the currently-hovered series.
  * @param onBucketLabel      - Receives the chart's time format, which a multi-query merge may replace.
+ * @param autoTooltipTimeFormat - Names an unset tooltip time by its bucket; only dashboard panels set it.
  * @returns {boolean}        - true if time-series mode was activated, false otherwise.
  */
 export const applyCustomSQLTimeSeries = (
@@ -389,6 +396,7 @@ export const applyCustomSQLTimeSeries = (
   metadata: any,
   hoveredSeriesState: any,
   onBucketLabel?: (label: BucketLabel) => void,
+  autoTooltipTimeFormat = false,
 ): boolean => {
   //custom SQL: check if it is timeseries or not
   if (
@@ -430,19 +438,21 @@ export const applyCustomSQLTimeSeries = (
         ]);
       });
       const bucketLabel: BucketLabel = {
-        format: bucketStartsFormat(
-          xStarts,
-          isTimeSeriesData
-            ? histogramWidth(
-                panelSchema.queries[0].fields?.x?.[0]?.alias,
-                metadata?.queries?.[0]?.query,
-                panelSchema.queries[0].query,
-              )
-            : null,
-          store.state.timezone,
-          isTimeSeriesData ? bucketZone : null,
-          referenceMs,
-        ),
+        format: namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
+          ? bucketStartsFormat(
+              xStarts,
+              isTimeSeriesData
+                ? histogramWidth(
+                    panelSchema.queries[0].fields?.x?.[0]?.alias,
+                    metadata?.queries?.[0]?.query,
+                    panelSchema.queries[0].query,
+                  )
+                : null,
+              store.state.timezone,
+              isTimeSeriesData ? bucketZone : null,
+              referenceMs,
+            )
+          : FULL_TIME_FORMAT,
       };
       onBucketLabel?.(bucketLabel);
       const snapped = crosshairSnaps(panelSchema);

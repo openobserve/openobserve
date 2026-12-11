@@ -81,7 +81,7 @@ const convert = (
     series: [{ name: "count", type: "bar", data: xKeys.map((_, i) => 10 + i) }],
     tooltip: {},
   };
-  apply(options, schema, store(timezone), meta, { value: null });
+  apply(options, schema, store(timezone), meta, { value: null }, undefined, true);
   return options;
 };
 

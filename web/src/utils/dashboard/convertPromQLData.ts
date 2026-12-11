@@ -19,7 +19,14 @@ import echartsTokens from "echarts/lib/visual/tokens.js";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
-import { bucketFormat, chartClockMs, formatBucketPointer, formatBucketTime } from "./dateTimeUtils";
+import {
+  bucketFormat,
+  chartClockMs,
+  FULL_TIME_FORMAT,
+  formatBucketPointer,
+  formatBucketTime,
+  namesBucketTimes,
+} from "./dateTimeUtils";
 import { toZonedTime } from "date-fns-tz";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
 import {
@@ -410,6 +417,7 @@ export const convertPromQLData = async (
   metadata: any = null,
   resultMetaData?: any,
   loading?: any,
+  autoTooltipTimeFormat = false,
 ) => {
   // Set gridlines visibility based on config.show_gridlines (default: true)
   const showGridlines =
@@ -639,12 +647,14 @@ export const convertPromQLData = async (
   const stepMs = stepsMs.size === 1 ? [...stepsMs][0] : NaN;
   const onGrid = stepMs > 0 && sampleMs.every((ms: number) => (ms - sampleMs[0]) % stepMs === 0);
   // A sample is an instant, not a zone-aligned bucket, so its day is judged on the viewer's clock.
-  const timeFormat = bucketFormat(
-    xAxisData.map(([, chartTime]: [number, Date | string]) => chartClockMs(chartTime)),
-    onGrid ? stepMs : null,
-    { viewerZone: store.state.timezone, bucketOffsetMs: null },
-    sampleMs[0] ?? 0,
-  );
+  const timeFormat = namesBucketTimes(panelSchema.config, autoTooltipTimeFormat)
+    ? bucketFormat(
+        xAxisData.map(([, chartTime]: [number, Date | string]) => chartClockMs(chartTime)),
+        onGrid ? stepMs : null,
+        { viewerZone: store.state.timezone, bucketOffsetMs: null },
+        sampleMs[0] ?? 0,
+      )
+    : FULL_TIME_FORMAT;
   // A single-mode tooltip triggers on items, so ECharts does not snap its crosshair to a point.
   const crosshairSnaps = panelSchema.config?.tooltip_mode !== "single";
 

@@ -68,6 +68,8 @@ const convert = async (entries: [string, string, string[]][], timezone = "UTC") 
     { height: "400px" },
     { value: [] },
     false,
+    undefined,
+    true,
   );
   return result.options;
 };

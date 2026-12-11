@@ -2913,6 +2913,7 @@ describe("ViewDashboard", () => {
                 "showTabs",
                 "readOnlySelectors",
                 "allowPointExplore",
+                "autoTooltipTimeFormat",
               ],
               setup() {
                 return { applyLive: inject<Ref<boolean> | null>("dashboardAutoRun", null) };
@@ -2953,6 +2954,20 @@ describe("ViewDashboard", () => {
       await mountKiosk();
       const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
       expect(charts.props("allowPointExplore")).toBe(expected);
+    });
+
+    it.each([
+      ["the normal view", {}],
+      ["TV mode", { kioskMode: true }],
+      ["print mode", { printMode: true }],
+    ])("%s: the panels name unset tooltip times by bucket", async (_name, state) => {
+      Object.assign(global.mockStoreState, state);
+      onTestFinished(() => {
+        Object.assign(global.mockStoreState, { kioskMode: false, printMode: false });
+      });
+      await mountKiosk();
+      const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
+      expect(charts.props("autoTooltipTimeFormat")).toBe(true);
     });
 
     it("opens TV mode with a link that keeps the relative range and adds the chosen options", async () => {
