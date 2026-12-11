@@ -28,6 +28,7 @@ use config::{
     utils::time::now_micros,
 };
 use o2_enterprise::enterprise::common::auditor::AUDIT_STREAM;
+use search_service::input::SearchInput;
 
 /// The OpenFGA object type of a fleet.
 pub const FLEETS: &str = "fleets";
@@ -173,7 +174,8 @@ async fn search_audit(
         raw_streams: None,
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+    let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+    let resp = search_service::search(input)
         .await
         .map_err(|e| anyhow::anyhow!("fleet audit search failed: {e}"))?;
     Ok(resp.hits)
