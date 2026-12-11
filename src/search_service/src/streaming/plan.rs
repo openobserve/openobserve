@@ -24,9 +24,11 @@ use config::{
 };
 use transform::get_all_transform_keys;
 
-use super::{apply_range_warning, vrl::apply_result_array_vrl};
+use super::{
+    apply_range_warning,
+    vrl::{apply_result_array_vrl, is_result_array_skip_vrl},
+};
 use crate::{
-    cache::is_result_array_skip_vrl,
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
 };
