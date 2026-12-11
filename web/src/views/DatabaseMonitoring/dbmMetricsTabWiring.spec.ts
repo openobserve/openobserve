@@ -124,4 +124,20 @@ describe("dbm metrics tab wiring", () => {
     expect(sites.length).toBeGreaterThan(0);
     for (const site of sites) expect(site).toContain('@setup="openSetup"');
   });
+
+  it("titles the SQL Server and MongoDB groups and gates the catalog by the scoped engine", () => {
+    expect(page).toContain('t("dbm.metrics.sections.mssql")');
+    expect(page).toContain('t("dbm.metrics.sections.mongodb")');
+    expect(page).toMatch(/availableDbmSections\([^)]*scope\.value\.system\)/);
+  });
+
+  it("names the scoped engine's missing stream prefix in the not-collecting state", () => {
+    expect(page).toContain("dbmMetricPrefixOf(scope.value.system)");
+    expect(page).toContain('"dbm.metrics.notCollecting.checks.receivers.noEngine"');
+  });
+
+  it("offers every engine the metric streams prove, not only the fleet's", () => {
+    expect(page).toMatch(/options: \(\) => \(\{ system: metricEngines\.value/);
+    expect(page).toContain("dbmMetricSystemOf(s.name)");
+  });
 });

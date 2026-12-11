@@ -67,6 +67,8 @@ const CouchDB = () => import("@/components/ingestion/databases/CouchDB.vue");
 const Elasticsearch = () => import("@/components/ingestion/databases/Elasticsearch.vue");
 const MySQL = () => import("@/components/ingestion/databases/MySQL.vue");
 const MariaDB = () => import("@/components/ingestion/databases/MariaDB.vue");
+const ClickHouse = () => import("@/components/ingestion/databases/ClickHouse.vue");
+const DocumentDB = () => import("@/components/ingestion/databases/DocumentDB.vue");
 const SAPHana = () => import("@/components/ingestion/databases/SAPHana.vue");
 const Snowflake = () => import("@/components/ingestion/databases/Snowflake.vue");
 const Zookeeper = () => import("@/components/ingestion/databases/Zookeeper.vue");
@@ -587,6 +589,22 @@ const useIngestionRoutes = () => {
               path: "mariadb",
               name: "mariadb",
               component: MariaDB,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "clickhouse",
+              name: "clickhouse",
+              component: ClickHouse,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "documentdb",
+              name: "documentdb",
+              component: DocumentDB,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },

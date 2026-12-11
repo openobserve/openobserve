@@ -225,6 +225,38 @@ describe("DbmInstanceHealthCell", () => {
     expect(wrapper.attributes("data-test-unmatched")).toBe("no-receiver");
   });
 
+  it("says several servers share the host instead of blaming a pooler", () => {
+    const wrapper = mountWith({ ...absentMetrics("unmatched", "ambiguous"), engine: "oracle" });
+    const reason = wrapper.find('[data-test="dbm-instance-health-reason"]');
+    expect(reason.attributes("data-test-reason-label")).toBe("Several servers share this host");
+  });
+
+  it.each(["mssql", "mongodb", "oracle", "clickhouse"])(
+    "treats %s as a collected engine whose receiver is missing",
+    (engine) => {
+      const wrapper = mountWith({ ...absentMetrics("unmatched", "no-receiver"), engine });
+      const reason = wrapper.find('[data-test="dbm-instance-health-reason"]');
+      expect(reason.attributes("data-test-reason-label")).toBe(
+        `The ${engine} receiver is not reporting`,
+      );
+    },
+  );
+
+  it.each(["mssql", "clickhouse"])(
+    "says %s publishes no limit without pointing at a recipe that does not exist",
+    (engine) => {
+      const wrapper = mountWith(
+        metrics({
+          engine,
+          saturation: { state: "no-limit", used: 10, limit: null, ratio: null },
+        }),
+      );
+      const hint = wrapper.find("[data-test='tip']").text();
+      expect(hint).toContain("does not publish");
+      expect(hint).not.toMatch(/recipe|mysql_limits|max_connections/i);
+    },
+  );
+
   // The knob is off or the read never happened: that is not a claim about the
   // instance, so the cell must not accuse anything.
   it("renders nothing accusatory when no metrics were read at all", () => {

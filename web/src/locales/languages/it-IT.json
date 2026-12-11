@@ -29478,6 +29478,7 @@
         "notAssessed": "Non valutato"
       },
       "noLimitHint": "Il receiver per questo motore non pubblica autonomamente un limite di connessioni, quindi viene mostrato solo il conteggio. La ricetta del limite di connessioni della scheda di configurazione (sqlquery/mysql_limits) raccoglie max_connections e lo converte in percentuale.",
+      "noLimitPublishedHint": "Il receiver di questo motore non pubblica un limite di connessioni, quindi viene mostrato solo il conteggio.",
       "trendLabel": "Connessioni nell'intervallo selezionato",
       "cacheHit": "Hit di cache {percent}",
       "deadlocks": "{count} deadlock | {count} deadlock",
@@ -29492,7 +29493,7 @@
         "noReceiverHint": "Le tue applicazioni interrogano questo database, ma nessun receiver {engine} sta inviando metriche del server. Aggiungi il receiver {engine} al tuo collector per riempire questa colonna.",
         "noReceiverMariadbHint": "Le tue applicazioni interrogano questo server MariaDB, ma nulla sta inviando metriche del server. Non esiste un receiver MariaDB separato — punta un receiver MySQL su questa istanza e le sue metriche riempiranno questa colonna.",
         "engineUnsupported": "Non raccolto per {engine}",
-        "engineUnsupportedHint": "Le metriche delle istanze vengono raccolte per PostgreSQL, MySQL e MariaDB — nessun receiver è ancora configurato per {engine}, quindi questa colonna rimane vuota. Questa è una nota di copertura, non un verdetto di salute.",
+        "engineUnsupportedHint": "Le metriche delle istanze vengono raccolte per PostgreSQL, MySQL, MariaDB, SQL Server e MongoDB — nessun receiver è ancora configurato per {engine}, quindi questa colonna rimane vuota. Questa è una nota di copertura, non un verdetto di salute.",
         "unreadable": "Impossibile leggere le metriche delle istanze",
         "unreadableHint": "Gli stream di metriche esistono ma non possono essere letti. Di solito è un problema di permessi piuttosto che un problema del database."
       },
