@@ -1249,7 +1249,7 @@ export default defineComponent({
         if (read !== folderNamesRead) return;
         if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
         // The Alerts page caches this read, so coming from it costs no request.
-        const rows: any[] = await queryClient
+        const rows: { name?: string }[] = await queryClient
           .fetchQuery(alertsListQuery(org, folder, undefined, undefined, { silentForbidden: true }))
           .catch(() => []);
         if (read === folderNamesRead)

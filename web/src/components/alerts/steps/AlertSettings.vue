@@ -516,6 +516,13 @@ import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
 import { convertMinutesToCron, getCronIntervalDifferenceInSeconds } from "@/utils/zincutils";
 
+interface LookBackSchedule {
+  frequency?: number | string;
+  frequency_type?: string;
+  cron?: string;
+  silence?: number | string;
+}
+
 export default defineComponent({
   name: "Step3AlertConditions",
   components: {
@@ -793,7 +800,11 @@ export default defineComponent({
     };
 
     // A field that still equals the old period is taken to follow it, even if the user typed that value.
-    const followPeriod = (current: any, next: Record<string, any>, period: number) => {
+    const followPeriod = (
+      current: LookBackSchedule | undefined,
+      next: LookBackSchedule,
+      period: number,
+    ) => {
       const follows = (value: unknown) =>
         previousPeriod !== null && Number(value) === previousPeriod;
       const minFrequency = Math.ceil(store.state?.zoConfig?.min_auto_refresh_interval / 60) || 10;
@@ -806,7 +817,7 @@ export default defineComponent({
         if (period >= minFrequency) {
           next.frequency = period;
           matched.frequency = period;
-        } else heldFrequency = Number(current.frequency);
+        } else heldFrequency = Number(current?.frequency);
         next.cron = convertMinutesToCron(period);
       }
       if (follows(current?.silence)) {
