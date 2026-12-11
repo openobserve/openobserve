@@ -1,26 +1,29 @@
 const { test, expect, navigateToBase } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
-const { ingestRows, waitForStats } = require("../../utils/auto-run-helpers.js");
+const { ingestRows, waitForSearchable } = require("../../utils/auto-run-helpers.js");
+const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 const { deleteStream } = require("../../utils/traces-api.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 
 const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_17739_${Math.random().toString(36).slice(2, 8)}`;
-const THREE_DAYS_MS = 3 * 24 * 3600 * 1000;
-const ROWS = 3;
+const ROW_COUNT = 3;
+// Outside the 15m window, inside CI's ZO_INGEST_ALLOWED_UPTO (5 h), which silently drops older rows.
+const NEWEST_US = (Date.now() - 30 * 60 * 1000) * 1000;
+const ROWS = Array.from({ length: ROW_COUNT }, (_, i) => ({
+  _timestamp: NEWEST_US - i * 1e6,
+  level: "info",
+  message: `old-row ${i}`,
+}));
+const OLDEST_US = ROWS[ROW_COUNT - 1]._timestamp;
 
 test.describe("Logs picker after Jump to latest data (#17739)", () => {
   let pm;
 
   test.beforeAll(async ({ request }) => {
-    const rows = Array.from({ length: ROWS }, (_, i) => ({
-      _timestamp: (Date.now() - THREE_DAYS_MS - i * 1000) * 1000,
-      level: "info",
-      message: `old-row ${i}`,
-    }));
-    await ingestRows(request, ORG, STREAM, rows);
-    await waitForStats(request, ORG, STREAM);
+    await ingestRows(request, ORG, STREAM, ROWS);
+    await waitForSearchable(request, ORG, STREAM, ROW_COUNT);
   });
 
   test.afterAll(async ({ request }) => {
@@ -31,6 +34,8 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    // The jump card reads the stream's data bounds, which the stats job fills only every ZO_CALCULATE_STATS_INTERVAL.
+    await pm.logsPage.routeStreamDocTimeRange(STREAM, OLDEST_US, NEWEST_US);
   });
 
   test(
@@ -65,6 +70,8 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
     "picking the same relative range after a jump applies it again",
     { tag: ["@bug-17739", "@P2", "@regression", "@logsRegression"] },
     async ({ page }) => {
+      // Auto-run is off by default (ZO_AUTO_QUERY_ENABLED), so the picked range applies on Run.
+      await pinAutoQuery(page, false);
       await page.goto(
         pm.logsPage.logsLink(STREAM, {
           period: "15m",
@@ -83,6 +90,7 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
       await page.locator('[data-test="date-time-relative-15-m-btn"]').click();
 
       await expect(picker).toContainText("Past 15 Minutes");
+      await pm.logsPage.runQueryAndWaitForResults();
       await expect.poll(() => page.url(), { timeout: 15000 }).toContain("period=15m");
       expect(page.url()).not.toContain("from=");
     },
