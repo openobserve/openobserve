@@ -24,7 +24,7 @@ use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use {
     o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    search_service::patterns,
+    search_service::{input::CacheMode, patterns},
 };
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -115,7 +115,7 @@ pub async fn extract_patterns(
             Ok(names) => names,
             Err(refusal) => return refusal.response,
         };
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
         let query_fn = req.query.query_fn.as_deref();
         if let Err(refusal) = context::authorize(
             &ctx,

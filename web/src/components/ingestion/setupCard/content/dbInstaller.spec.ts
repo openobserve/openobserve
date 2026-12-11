@@ -30,7 +30,7 @@ import redisCard from "./redis";
 
 const SUBS = { url: "https://test.openobserve.ai", org: "test-org", token: "dGVzdEB0b2tlbg==" };
 const SCRIPT =
-  "https://raw.githubusercontent.com/openobserve/o2-datasource/d23d6b7cfb34b6c09f2583318063da82c84eafa3/databases";
+  "https://raw.githubusercontent.com/openobserve/o2-datasource/f021d0382e448cabdf5b201f68cd45a10261f179/databases";
 
 const CARDS = {
   postgres: postgresCard(SUBS, gt),
@@ -197,6 +197,26 @@ describe("dbQuickInstallStep", () => {
     expect(gt(logpath.helpKey!)).toContain("/var/log/mariadb/mariadb.log");
   });
 
+  it("passes --sslmode only when set, in every variant", () => {
+    const opts = {
+      db: "postgres" as const,
+      hostLabelKey: "ingestion.setupCard.postgresHostLabel" as const,
+      defaultPort: "5432",
+      defaultUser: "myuser",
+      dbm: true,
+    };
+    for (const v of dbQuickInstallStep(gt, SUBS, opts).variants as RichCardStepVariant[]) {
+      expect(v.code.raw).not.toContain("--sslmode");
+    }
+    for (const mode of ["disable", "require", "verify-full"] as const) {
+      const step = dbQuickInstallStep(gt, SUBS, { ...opts, sslmode: mode });
+      for (const v of step.variants as RichCardStepVariant[]) {
+        expect(v.code.raw).toContain(` \\\n  --sslmode=${mode} \\\n  --o2-url=`);
+        expect(v.code.masked).toContain(`--sslmode=${mode}`);
+      }
+    }
+  });
+
   it("does not claim nothing secret is on the command line", () => {
     const note = quick(CARDS.mongodb).note!;
     expect(note).not.toContain("nothing secret");
@@ -283,6 +303,7 @@ describe("the six database cards (defaults)", () => {
         "--port='5432'",
         "--db-user='myuser'",
         "--database='postgres'",
+        "--sslmode=disable",
       ],
       absent: [],
       dbm: true,
@@ -310,7 +331,7 @@ describe("the six database cards (defaults)", () => {
       ],
       absent: ["--log-path"],
       dbm: true,
-      inputs: ["server", "port", "user", "database", "serviceName"],
+      inputs: ["host", "port", "user", "database", "serviceName"],
     },
     mongodb: {
       flags: ["--db=mongodb", "--port='27017'", "--db-user='otel'"],
@@ -350,21 +371,27 @@ describe("the six database cards (defaults)", () => {
       const auto = steps.filter((s) => s.mode === "auto").map((s) => s.id);
       const manual = steps.filter((s) => s.mode === "manual").map((s) => s.id);
       expect(auto).toEqual(["quick-install"]);
-      // Postgres writes one merged config; the other DBM cards still add a second file.
-      const dbmManual =
-        db === "postgres" ? ["run-service"] : EXPECTED[db].dbm ? ["dbm-configure", "dbm-run"] : [];
-      expect(manual).toEqual(["install", "configure", "run", ...dbmManual]);
+      // Hosting-aware cards write one merged config and add a service step; a flat DBM card adds a second DBM file.
+      const tail = card.hostings
+        ? ["run-service"]
+        : EXPECTED[db].dbm
+          ? ["dbm-configure", "dbm-run"]
+          : [];
+      expect(manual).toEqual(["install", "configure", "run", ...tail]);
       // Prerequisites and verification show in both modes.
       const shared = steps.filter((s) => !s.mode).map((s) => s.id);
       expect(shared).toContain("verify");
-      if (db !== "redis") expect(shared[0]).toBe("prepare");
+      // MariaDB turns performance_schema on first: it ships OFF and needs a restart.
+      if (db !== "redis") expect(shared[0]).toBe(db === "mariadb" ? "params" : "prepare");
       if (EXPECTED[db].dbm) {
         expect(shared).toContain("verify-dbm");
-        // Postgres folds the grant into its prepare step; the others keep a separate grant step.
-        if (db === "postgres") {
-          const prepare = steps.find((s) => s.id === "prepare")!;
-          expect(JSON.stringify(prepare.variants)).toContain("GRANT pg_monitor TO {user}");
-        } else expect(shared).toContain("dbm-grant");
+        // Hosting-aware cards fold the grant into their prepare step; a flat DBM card keeps a separate grant step.
+        const prepare = JSON.stringify(steps.find((s) => s.id === "prepare"));
+        if (db === "postgres") expect(prepare).toContain("GRANT pg_monitor TO {user}");
+        else if (db === "mysql" || db === "mariadb")
+          expect(prepare).toContain("GRANT SELECT ON performance_schema.*");
+        else if (db === "sqlserver") expect(prepare).toContain("GRANT VIEW SERVER STATE");
+        else expect(shared).toContain("dbm-grant");
       }
     },
   );
@@ -373,9 +400,10 @@ describe("the six database cards (defaults)", () => {
     "%s: the installer step comes before verify, after the prerequisites",
     (db) => {
       const ids = tabSteps(CARDS[db]).map((s) => s.id);
-      // Postgres puts the role, parameters and self-check ahead of the installer; the others go straight from prepare to install.
-      if (db === "postgres") {
-        expect(ids.indexOf("quick-install")).toBeGreaterThan(ids.indexOf("check-logs"));
+      // Hosting-aware cards run their self-check right before the installer; the others go straight from prepare to install.
+      if (CARDS[db].hostings) {
+        expect(ids.indexOf("check")).toBeGreaterThan(ids.indexOf("prepare"));
+        expect(ids.indexOf("quick-install")).toBe(ids.indexOf("check") + 1);
         expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("install"));
       } else expect(ids.indexOf("quick-install")).toBe(db === "redis" ? 0 : 1);
       expect(ids.indexOf("quick-install")).toBeLessThan(ids.indexOf("verify"));
@@ -420,6 +448,34 @@ describe("the six database cards (defaults)", () => {
       );
     },
   );
+});
+
+describe("noLogTail", () => {
+  const opts = {
+    db: "mysql" as const,
+    hostLabelKey: "ingestion.setupCard.dbmMysqlLogPathLabel" as const,
+    defaultPort: "3306",
+    defaultUser: "otel",
+    dbm: true,
+  };
+  const dbmCode = (step: RichCardStep) => variant(step, "metrics-dbm").code.raw;
+
+  it("renders --log-path=none with --dbm only, and never beside a log path input", () => {
+    const step = dbQuickInstallStep(gt, SUBS, { ...opts, noLogTail: true });
+    expect(dbmCode(step)).toContain("--dbm \\\n  --log-path=none");
+    expect(variant(step, "metrics").code.raw).not.toContain("--log-path");
+    const withLog = dbQuickInstallStep(gt, SUBS, {
+      ...opts,
+      noLogTail: true,
+      dbmLogPath: {
+        default: "/var/log/mysql/error.log",
+        labelKey: "ingestion.setupCard.dbmMysqlLogPathLabel",
+        helpKey: "ingestion.setupCard.dbInstallerUserHelp",
+      },
+    });
+    expect(dbmCode(withLog)).not.toContain("--log-path=none");
+    expect(dbmCode(dbQuickInstallStep(gt, SUBS, opts))).not.toContain("--log-path");
+  });
 });
 
 describe("manualOnly", () => {
