@@ -60,6 +60,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </AutoResolveConnectionPicker>
 
+    <slot name="before-impact" />
+
     <!-- A status, not a warning's alert: the sentence changes as the person types. -->
     <OBanner
       v-if="impact"

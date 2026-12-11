@@ -91,6 +91,15 @@ export const autoresolveSavedListQuery = (org: string, alertId?: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
+/** Every saved AutoResolve, for a page that draws nothing when AutoResolve refuses the call. */
+export const autoresolveSavedQuietListQuery = (org: string) =>
+  queryOptions({
+    queryKey: autoresolveKeys.saved(org),
+    queryFn: async (): Promise<AutoResolveSaved[]> =>
+      (await autoresolve.listSaved(org, undefined, true)).data?.autoresolve ?? [],
+    staleTime: NORMAL_STALE_TIME,
+  });
+
 export const autoresolveSavedQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: autoresolveKeys.savedOne(org, id),

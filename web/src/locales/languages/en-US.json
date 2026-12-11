@@ -13176,6 +13176,84 @@
       "destination": "Destination",
       "alert": "Alert"
     },
+    "autoresolve": {
+      "label": "AutoResolve",
+      "scheduledOnly": "AutoResolve starts from scheduled alerts.",
+      "chip": "{count} AutoResolve starts from this alert: {names} | {count} AutoResolves start from this alert: {names}",
+      "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+      "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+      "drawer": {
+        "title": "AutoResolve for {alert}",
+        "subtitle": "Changes here save at once",
+        "forAlert": "for {alert}",
+        "swapTitle": "Swap {name}",
+        "editTitle": "Edit {name}",
+        "editSubtitle": "Starts from {count} alert | Starts from {count} alerts",
+        "editStartsFromHint": "Add or remove alerts on the AutoResolve page."
+      },
+      "block": {
+        "attached": "Attached · {count}",
+        "addAnother": "Add another",
+        "loadFailed": "The AutoResolves of this alert could not be loaded.",
+        "notAttached": "Not attached"
+      },
+      "row": {
+        "switch": "Start {name} from this alert",
+        "pausedHere": "Paused on this alert",
+        "notHere": "Does not run here",
+        "whenFires": "Starts when this alert fires",
+        "afterAnalysis": "Starts after the incident analysis",
+        "attachedBy": "Attached by {name} on {time}",
+        "openRun": "Open run",
+        "alsoStartsFrom": "Also starts from {alerts}",
+        "editName": "Edit {name}",
+        "removeName": "Remove {name} from this alert",
+        "menu": "More actions for {name}",
+        "swap": "Swap…",
+        "openInAutoResolve": "Open in AutoResolve"
+      },
+      "add": {
+        "lead": "It looks for the cause when the alert fires. It asks in Slack before it changes anything.",
+        "goalLabel": "How to fix it",
+        "placeholder": "Describe how to fix it, for example: restart the payments-api deployment if its pods are crash-looping",
+        "try": "Try",
+        "suggestion": {
+          "cause": "Find why this alert fired and fix it",
+          "rollback": "Roll back the last deploy if this began after it",
+          "restart": "Restart what is failing and check it recovers"
+        },
+        "useSaved": "Use a saved AutoResolve",
+        "line": "Add creates {name} {rename} and attaches it. It runs each time this alert fires.",
+        "lineIncident": "Add creates {name} {rename} and attaches it. This alert opens incidents, so it runs after each incident's analysis.",
+        "rename": "Rename",
+        "nameLabel": "Name of the new AutoResolve",
+        "nameTaken": "An AutoResolve with this name already exists.",
+        "onlyOne": "This alert opens incidents, and {name} already runs after each incident analysis. Each incident gets one run, so this alert can run only one AutoResolve.",
+        "swapInstead": "Swap instead"
+      },
+      "state": {
+        "unsupported": "@:alerts.autoresolve.scheduledOnly A real-time, anomaly or composite alert cannot start one.",
+        "region": "This region does not run alerts and incidents, so AutoResolves attached here do not run. AutoResolves are saved per region: open this alert in the region that runs alerts to see or attach the ones that run.",
+        "slackUnavailable": "@:autoresolve.saved.slackUnavailable A person can still start one from the AutoResolve page.",
+        "openAutoResolve": "Open AutoResolve"
+      },
+      "picker": {
+        "count": "Saved AutoResolves · {count}",
+        "alsoStartsFrom": "Also starts from {alerts}. Attaching adds this alert to it.",
+        "attaching": "Attaching runs it each time {alert} fires. When a firing opens an incident, the run works on that incident.",
+        "attachingIncident": "{alert} opens incidents. Attaching runs it after the analysis of each new incident, with the analysis result.",
+        "swapRemoves": "Removes {name} from this alert. It keeps its other alerts.",
+        "swapAttaches": "Attaches {name}. It runs each time this alert fires.",
+        "attach": "Attach",
+        "swap": "Swap",
+        "noneTitle": "No saved AutoResolves yet",
+        "noneHint": "Type how to fix it in the form. Save creates the first one.",
+        "back": "Back to the text box",
+        "noneAttachable": "None of the saved AutoResolves can be attached by you.",
+        "noMatch": "No saved AutoResolve matches the search.",
+        "loadFailed": "Saved AutoResolves could not be loaded."
+      }
+    },
     "rowAction": {
       "leftFilter": "No longer matches filter",
       "pausedLeftFilter": "{name} paused. No longer matches filter | {count} alerts paused. No longer match filter",
@@ -37358,10 +37436,14 @@
         "suggestedBy": "Suggested in Slack · Attached by {name} on {time}",
         "switch": "Start runs from {alert}",
         "removeAlert": "Remove {alert}",
-        "removeTitle": "Remove this alert?",
-        "removeMessage": "{alert} will no longer start this AutoResolve. Its past runs stay.",
-        "removeDeletedMessage": "The alert was deleted, so it no longer starts this AutoResolve. Its past runs stay.",
         "add": "Add an alert"
+      },
+      "removeLink": {
+        "title": "Remove {name} from this alert?",
+        "stops": "It stops starting from {alert}.",
+        "still": "It still starts from {alerts}.",
+        "deleted": "The alert was deleted.",
+        "stays": "It stays saved, and its past runs stay."
       },
       "approval": "Asked in the {slack} channel for approvals.",
       "savedBy": "{name} on {time}",

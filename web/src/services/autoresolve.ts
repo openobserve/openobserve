@@ -670,10 +670,11 @@ const autoresolve = {
       rendersForbidden,
     ),
 
-  /** With `alertId`, only the ones that start from that alert. */
-  listSaved: (org: string, filter?: { alertId?: string }) =>
+  /** With `alertId`, only the ones that start from that alert; `quiet` when the page draws nothing on a 403. */
+  listSaved: (org: string, filter?: { alertId?: string }, quiet = false) =>
     http().get<{ autoresolve: AutoResolveSaved[] }>(`${base(org)}/saved`, {
       params: { alert_id: filter?.alertId },
+      ...(quiet ? rendersForbidden : {}),
     }),
 
   getSaved: (org: string, id: string) => http().get<AutoResolveSaved>(savedPath(org, id)),

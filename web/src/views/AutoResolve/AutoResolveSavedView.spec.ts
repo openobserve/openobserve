@@ -20,7 +20,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import { queryClient } from "@/composables/query/queryClient";
-import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 // vi.mock is hoisted above the imports, so its factory has to load the helper itself.
@@ -194,14 +194,20 @@ describe("AutoResolveSavedView", () => {
       axiosReply({ ...SAVED, triggers: [FIRES, SUGGESTED, DELETED] }),
     );
     const w = await mountView();
-    const confirm = w.findComponent(AutoResolveSavedStartsFrom).findComponent(ConfirmDialog);
+    const confirm = w
+      .findComponent(AutoResolveSavedStartsFrom)
+      .findComponent(AutoResolveRemoveLinkDialog);
 
     await row("t-paused").find(sel("remove")).trigger("click");
-    expect(confirm.props("modelValue")).toBe(true);
-    expect(confirm.props("message")).toContain("Latency p99");
+    expect(confirm.props()).toMatchObject({
+      open: true,
+      name: "Restart payments pods",
+      alertName: "Latency p99",
+      others: ["Gateway 5xx", "Checkout errors"],
+    });
     expect(service.removeSavedTrigger).not.toHaveBeenCalled();
 
-    confirm.vm.$emit("update:ok");
+    confirm.vm.$emit("confirm");
     await flushPromises();
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-paused"]]);
     expect(row("t-paused").exists()).toBe(false);

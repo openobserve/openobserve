@@ -1,0 +1,260 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<template>
+  <ODrawer
+    :open="open"
+    size="lg"
+    :title="title"
+    :sub-title="subTitle"
+    title-data-test="alert-autoresolve-drawer-title"
+    sub-title-data-test="alert-autoresolve-drawer-subtitle"
+    :secondary-button-label="mode === 'list' ? t('common.close') : undefined"
+    :primary-button-label="mode === 'list' && canAct ? t('common.add') : undefined"
+    primary-button-data-test="alert-autoresolve-drawer-add"
+    :primary-button-disabled="!block?.canAdd"
+    :primary-button-loading="block?.adding"
+    data-test="alert-autoresolve-drawer"
+    @update:open="(value) => emit('update:open', value)"
+    @click:secondary="emit('update:open', false)"
+    @click:primary="block?.add()"
+  >
+    <div v-if="!target" class="flex flex-col gap-2" data-test="alert-autoresolve-drawer-loading">
+      <OSkeleton class="h-4 w-24" />
+      <OSkeleton class="h-24 w-full" />
+    </div>
+    <template v-else>
+      <!-- Kept mounted behind the other modes, so text typed in the box is there on the way back. -->
+      <AlertAutoResolveBlock
+        v-show="mode === 'list'"
+        ref="block"
+        :alert="target"
+        :can-act="canAct"
+        nested
+        :not-attached="notAttached"
+        :retrying="attach.isPending.value"
+        @use-saved="openPicker(null)"
+        @swap="openPicker"
+        @edit="openEdit"
+        @retry="retry"
+      />
+      <AlertAutoResolvePicker
+        v-if="mode === 'pick'"
+        :alert="target"
+        :swapping="swapping"
+        :busy="remove.isPending.value || attach.isPending.value"
+        :refusal="pickRefusal"
+        @attach="onAttach"
+        @cancel="toList"
+        @back="toList"
+      />
+      <AutoResolveSavedForm
+        v-else-if="mode === 'edit' && editing"
+        :key="editing.id"
+        :saved="editing"
+        :max-connections="maxConnections"
+        @saved="toList"
+        @cancel="toList"
+      >
+        <template #before-impact>
+          <OInput
+            :model-value="editingAlerts.join(', ')"
+            :label="t('autoresolve.saved.field.startsFrom')"
+            :help-text="t('alerts.autoresolve.drawer.editStartsFromHint')"
+            readonly
+            data-test="alert-autoresolve-drawer-starts-from"
+          />
+        </template>
+      </AutoResolveSavedForm>
+    </template>
+  </ODrawer>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { useMutation, useQuery } from "@tanstack/vue-query";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OInput from "@/lib/forms/Input/OInput.vue";
+import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
+import AlertAutoResolveBlock from "@/components/alerts/AlertAutoResolveBlock.vue";
+import AlertAutoResolvePicker from "@/components/alerts/AlertAutoResolvePicker.vue";
+import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
+import { useOrgId } from "@/composables/query/useOrgId";
+import { alertDetailQuery } from "@/services/alerts.queries";
+import { DEFAULT_MAX_CONNECTIONS, type AutoResolveSaved } from "@/services/autoresolve";
+import {
+  addAutoResolveSavedTriggerMutation,
+  autoresolveSummaryQuery,
+  removeAutoResolveSavedTriggerMutation,
+} from "@/services/autoresolve.queries";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import {
+  linkForAlert,
+  otherAlertNames,
+  type AlertAutoResolveNotAttached,
+  type AlertAutoResolveTarget,
+} from "@/utils/autoresolve/alertAutoResolve";
+import { savedRefusal } from "@/utils/autoresolve/autoresolveText";
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    /** A saved alert; without `creates_incident` the drawer reads it from the alert. */
+    alert: Omit<AlertAutoResolveTarget, "creates_incident"> & {
+      creates_incident?: boolean;
+      folderId?: string;
+    };
+    /** The person may change the alert. */
+    canAct?: boolean;
+  }>(),
+  { canAct: true },
+);
+
+const emit = defineEmits<{ "update:open": [value: boolean] }>();
+
+type Mode = "list" | "pick" | "edit";
+
+const { t } = useI18nTyped();
+const orgId = useOrgId();
+
+// The alert list does not carry whether an alert opens incidents, so one read of the alert says.
+const needsDetail = computed(
+  () => props.alert.creates_incident === undefined && !props.alert.unsupported,
+);
+const detail = useQuery(() =>
+  Object.assign(
+    alertDetailQuery(orgId.value, props.alert.id, props.alert.folderId, { silentForbidden: true }),
+    { enabled: props.open && needsDetail.value && !!orgId.value },
+  ),
+);
+const target = computed<AlertAutoResolveTarget | null>(() => {
+  if (needsDetail.value && detail.isPending.value) return null;
+  return {
+    id: props.alert.id,
+    name: props.alert.name,
+    unsupported: props.alert.unsupported,
+    // An unread alert counts as one that opens none: the server still refuses a second runner.
+    creates_incident: props.alert.creates_incident ?? detail.data.value?.creates_incident === true,
+  };
+});
+
+const summary = useQuery(() =>
+  Object.assign(autoresolveSummaryQuery(orgId.value), { enabled: props.open && !!orgId.value }),
+);
+const maxConnections = computed(
+  () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
+);
+
+const mode = ref<Mode>("list");
+const swapping = ref<AutoResolveSaved | null>(null);
+const editing = ref<AutoResolveSaved | null>(null);
+const pickRefusal = ref<I18nText | null>(null);
+const notAttached = ref<AlertAutoResolveNotAttached | null>(null);
+const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
+
+const toList = () => {
+  mode.value = "list";
+  swapping.value = null;
+  editing.value = null;
+  pickRefusal.value = null;
+};
+
+watch(
+  () => [props.open, props.alert.id],
+  () => {
+    toList();
+    notAttached.value = null;
+  },
+);
+
+const openPicker = (old: AutoResolveSaved | null) => {
+  pickRefusal.value = null;
+  swapping.value = old;
+  mode.value = "pick";
+};
+
+const openEdit = (saved: AutoResolveSaved) => {
+  editing.value = saved;
+  mode.value = "edit";
+};
+
+const editingAlerts = computed(() => {
+  if (!editing.value) return [];
+  const here = linkForAlert(editing.value, props.alert.id)?.alert_name ?? props.alert.name;
+  return [here, ...otherAlertNames(editing.value, props.alert.id)];
+});
+
+const title = computed<I18nText>(() => {
+  if (mode.value === "edit" && editing.value) {
+    return t("alerts.autoresolve.drawer.editTitle", { name: raw(editing.value.name) });
+  }
+  if (mode.value === "pick") {
+    return swapping.value
+      ? t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) })
+      : t("alerts.autoresolve.add.useSaved");
+  }
+  return t("alerts.autoresolve.drawer.title", { alert: raw(props.alert.name) });
+});
+const subTitle = computed<I18nText>(() => {
+  if (mode.value === "edit") {
+    const count = editingAlerts.value.length;
+    return t("alerts.autoresolve.drawer.editSubtitle", { count }, count);
+  }
+  return mode.value === "pick"
+    ? t("alerts.autoresolve.drawer.forAlert", { alert: raw(props.alert.name) })
+    : t("alerts.autoresolve.drawer.subtitle");
+});
+
+const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
+const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
+
+const onAttach = async (pick: AutoResolveSaved) => {
+  pickRefusal.value = null;
+  const old = swapping.value;
+  const oldLink = old ? linkForAlert(old, props.alert.id) : null;
+  if (old && oldLink) {
+    try {
+      await remove.mutateAsync({ id: old.id, triggerId: oldLink.id });
+    } catch (err) {
+      pickRefusal.value = savedRefusal(err, t);
+      return;
+    }
+  }
+  try {
+    await attach.mutateAsync({ id: pick.id, alertId: props.alert.id, kind: "alert" });
+    notAttached.value = null;
+  } catch (err) {
+    // A plain pick changed nothing, so the picker says why; a swap already removed the old link.
+    if (!old) {
+      pickRefusal.value = savedRefusal(err, t);
+      return;
+    }
+    notAttached.value = { saved: pick, refusal: savedRefusal(err, t) };
+  }
+  toList();
+};
+
+const retry = async () => {
+  const failed = notAttached.value;
+  if (!failed) return;
+  try {
+    await attach.mutateAsync({ id: failed.saved.id, alertId: props.alert.id, kind: "alert" });
+    notAttached.value = null;
+  } catch (err) {
+    notAttached.value = { saved: failed.saved, refusal: savedRefusal(err, t) };
+  }
+};
+</script>

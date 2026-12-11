@@ -160,15 +160,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="autoresolve-saved-region-notice"
     />
 
-    <ConfirmDialog
-      v-model="confirmRemove"
-      :title="t('autoresolve.saved.startsFrom.removeTitle')"
-      :message="removeMessage"
-      :ok-label="t('common.remove')"
-      ok-variant="destructive"
-      focus-cancel
-      @update:ok="onRemove"
-      @update:cancel="confirmRemove = false"
+    <AutoResolveRemoveLinkDialog
+      v-model:open="confirmRemove"
+      :name="saved.name"
+      :alert-name="removing?.alert_name ?? null"
+      :others="removing ? otherAlertNames(saved, removing.alert_id) : []"
+      @confirm="onRemove"
     />
   </div>
 </template>
@@ -182,7 +179,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
-import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { alertsListQuery } from "@/services/alerts.queries";
 import {
@@ -196,6 +193,7 @@ import {
   setAutoResolveSavedTriggerEnabledMutation,
 } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { otherAlertNames } from "@/utils/autoresolve/alertAutoResolve";
 import { autoresolveTime, savedRefusal } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{
@@ -257,12 +255,6 @@ const onSwitch = (link: AutoResolveSavedTrigger, enabled: boolean) => {
 
 const removing = ref<AutoResolveSavedTrigger | null>(null);
 const confirmRemove = ref(false);
-const removeMessage = computed(() => {
-  const alert = removing.value?.alert_name;
-  return alert
-    ? t("autoresolve.saved.startsFrom.removeMessage", { alert: raw(alert) })
-    : t("autoresolve.saved.startsFrom.removeDeletedMessage");
-});
 
 const askRemove = (link: AutoResolveSavedTrigger) => {
   removing.value = link;

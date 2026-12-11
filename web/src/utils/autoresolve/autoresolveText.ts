@@ -499,8 +499,8 @@ export function savedRefusal(error: unknown, t: TranslateFn): I18nText {
   return message ? raw(message) : t("autoresolve.saved.saveFailed");
 }
 
-// The impact sentence nests lists, so it joins without the serial comma `Intl.ListFormat` adds.
-const impactList = (parts: readonly string[], t: TranslateFn): I18nText =>
+/** "a", "a and b", "a, b and c": no serial comma, so it reads right nested inside a sentence. */
+export const andList = (parts: readonly string[], t: TranslateFn): I18nText =>
   parts.length < 2
     ? raw(parts[0])
     : t("autoresolve.saved.impact.list", {
@@ -543,12 +543,12 @@ export function savedImpactText(
     effects.push(t("autoresolve.saved.impact.useGoal"));
   }
   if (added.length) {
-    const mcps = impactList(added, t);
+    const mcps = andList(added, t);
     changes.push(t("autoresolve.saved.impact.adds", { mcps }));
     effects.push(t("autoresolve.saved.impact.canUse", { mcps }));
   }
   if (removed.length) {
-    const mcps = impactList(removed, t);
+    const mcps = andList(removed, t);
     changes.push(t("autoresolve.saved.impact.removes", { mcps }));
     effects.push(t("autoresolve.saved.impact.cannotUse", { mcps }));
   }
@@ -557,14 +557,14 @@ export function savedImpactText(
 
   const count = alerts.size;
   return t("autoresolve.saved.impact.sentence", {
-    changes: impactList(changes, t),
+    changes: andList(changes, t),
     alerts: t(
       "autoresolve.saved.impact.alerts",
-      { count, names: impactList([...alerts.values()], t) },
+      { count, names: andList([...alerts.values()], t) },
       count,
     ),
     next: t("autoresolve.saved.impact.nextRuns", count),
-    effects: impactList(effects, t),
+    effects: andList(effects, t),
   });
 }
 
