@@ -21,10 +21,19 @@ import { DEFAULT_SELECTION_LIMIT } from "@/utils/metrics/metricGrouping";
 import TelemetryCorrelationDashboard from "./TelemetryCorrelationDashboard.vue";
 
 const dashboards = vi.hoisted(() => ({ loads: 0, schemaDelayMs: 0 }));
+// The streams a client probe finds empty; only a server that leaves has_data unset sends probes.
+const probes = vi.hoisted(() => ({ empty: new Set<string>() }));
 
 vi.mock("@/composables/useStreamingSearch", () => ({
   default: () => ({
-    fetchQueryDataWithHttpStream: vi.fn(),
+    fetchQueryDataWithHttpStream: vi.fn((payload: any, handlers: any) => {
+      if (payload?.pageType !== "metrics") return;
+      const sql: string = payload.queryReq.query.sql;
+      const stream = sql.match(/FROM "([^"]+)"/)?.[1] ?? "";
+      const hits = probes.empty.has(stream) ? [] : [{ _timestamp: 1 }];
+      handlers.data(payload, { type: "search_response_hits", content: { results: { hits } } });
+      handlers.complete();
+    }),
     cancelStreamQueryBasedOnRequestId: vi.fn(),
   }),
 }));
@@ -143,6 +152,7 @@ async function recheck() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   noData = new Set();
+  probes.empty = new Set();
   dashboards.loads = 0;
   dashboards.schemaDelayMs = 0;
 });
@@ -216,6 +226,26 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
 
     expect(selected()).toEqual(["iv_quiet_a", "iv_quiet_b"]);
     expect(chartedStreams()).toEqual(["iv_quiet_a", "iv_quiet_b"]);
+  });
+
+  it("keeps the fallback ticks when the server leaves has_data unset and probes decide", async () => {
+    const listed = Array.from({ length: DEFAULT_SELECTION_LIMIT + 2 }, (_, i) =>
+      metric(`iv_queue_${i}`),
+    );
+    const withData = listed.slice(2).map((s) => s.stream_name);
+    probes.empty = new Set([listed[0].stream_name, listed[1].stream_name]);
+    render(listed, {
+      checkMetricData: vi.fn(async (_range: unknown, names: string[]) => names.map(metric)),
+    });
+    await settle();
+    expect(selected()).toEqual(withData);
+
+    for (const endTime of [3_000_000, 4_000_000]) {
+      await wrapper!.setProps({ timeRange: { startTime: 1_000_000, endTime } });
+      await settle();
+      expect(selected()).toEqual(withData);
+      expect(chartedStreams()).toEqual(withData);
+    }
   });
 
   it("leaves a selection the user emptied empty after a later check", async () => {

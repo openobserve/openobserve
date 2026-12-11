@@ -2340,9 +2340,10 @@ const defaultMetricSelection = (): StreamInfo[] => {
   if (picked.some((s) => !isAlertStream(s)) || !fallsBackToListed.value) {
     return getUniqueStreams([...alerts, ...picked]);
   }
-  // In the sidebar's order, so the ticks sit at the top of the list.
+  // In the sidebar's order, so the ticks sit at the top of the list. Skipped streams stay
+  // auto-hidden, so the next check probes them again instead of forgetting their verdict.
   const listed = groupMetricsByCategory(
-    scopedListedStreams.value.filter((s) => !isAlertStream(s)),
+    withoutNoDataStreams(scopedMetricStreams.value.filter((s) => !isAlertStream(s))),
     effectiveGroupDefs.value,
   )
     .groups.flatMap((g) => g.streams)
