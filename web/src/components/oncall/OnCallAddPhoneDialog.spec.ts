@@ -20,6 +20,7 @@ import OnCallAddPhoneDialog from "@/components/oncall/OnCallAddPhoneDialog.vue";
 import i18n from "@/locales";
 import { queryClient } from "@/composables/query/queryClient";
 import oncallService from "@/services/oncall";
+import QRCode from "qrcode";
 import { PAIRING_POLL_MS, pairingStatusQuery } from "@/services/oncall.queries";
 import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
@@ -38,7 +39,7 @@ const ORG = store.state.selectedOrganization.identifier;
 const CREATED = {
   code_id: "c_1",
   pairing_code: "code",
-  qr_payload: "https://pair.openobserve.ai/p#s=observe.acme.io&c=code",
+  qr_payload: "O2PAIR1 b2JzZXJ2ZS5hY21lLmlv code",
   expires_at: (Date.now() + 5 * 60_000) * 1000,
 };
 const PENDING: PairingStatus = {
@@ -88,6 +89,8 @@ describe("OnCallAddPhoneDialog", () => {
     await flushPromises();
 
     expect(service.createPairing).toHaveBeenCalledWith({ org_identifier: ORG });
+    // P1-R3: the server's payload is drawn as is; only the app's scanner reads it.
+    expect(QRCode.toDataURL).toHaveBeenCalledWith(CREATED.qr_payload, expect.anything());
     expect(wrapper.find('[data-test="oncall-add-phone-qr"]').attributes("src")).toBe(
       "data:image/png;qr",
     );
