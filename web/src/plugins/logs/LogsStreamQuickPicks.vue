@@ -60,9 +60,9 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSelectHeaderRow from "@/lib/forms/Select/OSelectHeaderRow.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import type { StreamQuickPickSource } from "@/components/common/fieldPanel/logs/useLogsPickerSource";
+import type { LogsFieldSource } from "@/components/common/fieldPanel/useLogsFieldSource";
 
-const props = defineProps<{ source: StreamQuickPickSource }>();
+const props = defineProps<{ source: LogsFieldSource }>();
 
 const { t } = useI18nTyped();
 

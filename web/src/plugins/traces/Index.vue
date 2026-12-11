@@ -182,7 +182,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="h-full"
                     >
                       <template #no-stream>
-                        <LogsStreamQuickPicks :source="fieldSource" />
+                        <div class="mt-1 w-full">
+                          <OEmptyState
+                            data-test="traces-search-no-stream-selected"
+                            preset="no-stream-selected"
+                            size="inline"
+                            icon="database"
+                          />
+                        </div>
                       </template>
                       <template v-if="assistantSet.has('stream')" #picker-after>
                         <OTag
@@ -587,7 +594,6 @@ import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
-import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";

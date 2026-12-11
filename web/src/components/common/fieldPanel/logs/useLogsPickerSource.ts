@@ -33,21 +33,13 @@ export interface QuickPickGroup {
   streams: QuickPickStream[];
 }
 
-/** What the no-stream quick picks read; the Logs and Traces field sources both provide it. */
-export interface StreamQuickPickSource {
-  quickPickGroups: ComputedRef<QuickPickGroup[]>;
-  quickPickMoreCount: ComputedRef<number>;
-  quickSelectStream: (name: string) => void;
-  onPickerHeaderAction: (option: { value?: unknown }) => void;
-}
-
 export interface LogsPickerDeps {
   searchObj: SearchObject;
   onStreamChange: (query: string, options: { origin: "selector" }) => void;
   getStreamList: (selectStream: boolean, options: StreamListOptions) => Promise<void>;
 }
 
-export interface LogsPickerSource extends StreamQuickPickSource {
+export interface LogsPickerSource {
   streams: ComputedRef<StreamOption[]>;
   selectedStreams: ComputedRef<string[]>;
   streamType: ComputedRef<string>;
@@ -57,6 +49,10 @@ export interface LogsPickerSource extends StreamQuickPickSource {
   refreshStreams: () => void;
   showBackToLogs: ComputedRef<boolean>;
   backToLogs: () => void;
+  quickPickGroups: ComputedRef<QuickPickGroup[]>;
+  quickPickMoreCount: ComputedRef<number>;
+  quickSelectStream: (name: string) => void;
+  onPickerHeaderAction: (option: { value?: unknown }) => void;
 }
 
 export function useLogsPickerSource(deps: LogsPickerDeps): LogsPickerSource {
