@@ -47,6 +47,7 @@ use o2_enterprise::enterprise::security::investigate::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service as SearchService;
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -455,7 +456,7 @@ async fn guard(
             "Security investigation needs the Security permission",
         ));
     }
-    if let Err(e) = SearchService::check_org_search_allowed(org_id) {
+    if let Err(e) = SearchService::gate::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::search_refused(e));
     }
     validate_history_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)?;
@@ -511,19 +512,15 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    SearchService::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .map(|res| Answer {
-        partial: res.is_partial || !res.function_error.is_empty(),
-        hits: res.hits,
-    })
-    .map_err(|e| e.to_string())
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input)
+        .await
+        .map(|res| Answer {
+            partial: res.is_partial || !res.function_error.is_empty(),
+            hits: res.hits,
+        })
+        .map_err(|e| e.to_string())
 }
 
 /// Runs `(tag, sql, window)` jobs a few at a time, keeping each answer with its tag.

@@ -279,7 +279,7 @@ async fn query(
     let trace_id = get_or_create_trace_id(headers, &http_span);
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::search_refused(e);
         }
         let ast = match promql::parse(&req.query.clone().unwrap_or_default()) {
@@ -609,7 +609,7 @@ async fn query_range(
     }
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::search_refused(e);
         }
 
@@ -961,7 +961,7 @@ async fn series(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::search_refused(e);
         }
     }
@@ -1716,7 +1716,7 @@ async fn search_streaming(
     // generate partitions
     let partitions = generate_search_partition(&req.query, start, end, req.step);
     log::info!(
-        "[HTTP2_STREAM PromQL trace_id {trace_id}] Generated {} partitions with time range [{start},{end}], partitions: {partitions:?}",
+        "[PROMQL_STREAM trace_id {trace_id}] Generated {} partitions with time range [{start},{end}], partitions: {partitions:?}",
         partitions.len(),
     );
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(
@@ -1735,7 +1735,7 @@ async fn search_streaming(
         };
         if tx.send(Ok(promql_metadata)).await.is_err() {
             log::warn!(
-                "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending metadata to client",
+                "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending metadata to client",
             );
             return;
         }
@@ -1766,15 +1766,13 @@ async fn search_streaming(
                     };
                     if tx.send(Ok(res)).await.is_err() {
                         log::warn!(
-                            "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending data to client",
+                            "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending data to client",
                         );
                         break;
                     }
                 }
                 Err(err) => {
-                    log::error!(
-                        "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Error in search: {err}"
-                    );
+                    log::error!("[PROMQL_STREAM trace_id {req_trace_id}] Error in search: {err}");
                     let err_res = match err {
                         infra::errors::Error::ErrorCode(ref code) => {
                             let message = code.get_message();
@@ -1790,7 +1788,7 @@ async fn search_streaming(
                     };
                     if tx.send(Ok(err_res)).await.is_err() {
                         log::warn!(
-                            "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending error to client",
+                            "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending error to client",
                         );
                         break;
                     }
@@ -1805,7 +1803,7 @@ async fn search_streaming(
                 .is_err()
             {
                 log::warn!(
-                    "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending progress event to client",
+                    "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending progress event to client",
                 );
                 break;
             }
@@ -1813,7 +1811,7 @@ async fn search_streaming(
         // Send Done
         if tx.send(Ok(StreamResponses::Done)).await.is_err() {
             log::warn!(
-                "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
+                "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
             );
         }
     });
@@ -1824,9 +1822,7 @@ async fn search_streaming(
         let chunks_iter = match result {
             Ok(v) => v.to_chunks(),
             Err(err) => {
-                log::error!(
-                    "[HTTP2_STREAM PromQL trace_id {trace_id}] Error in search stream: {err}"
-                );
+                log::error!("[PROMQL_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 let err_res = match err {
                     infra::errors::Error::ErrorCode(ref code) => {
                         // if err code is cancelled return cancelled response

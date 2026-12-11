@@ -25,6 +25,7 @@ use regex::Regex;
 use {
     o2_enterprise::enterprise::{common::config::get_config as get_o2_config, search::admission},
     o2_openfga::config::get_config as get_openfga_config,
+    search_service::input::SearchInput,
 };
 
 use crate::common::meta::user::{UserOrgRole, UserRequest};
@@ -1235,15 +1236,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         ..Default::default()
                     };
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
-                    let count_response = search_service::search(
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &count_req,
-                    )
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?;
+                        count_req,
+                    );
+                    let count_response = search_service::search(input)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
                             total: count_response.total,
@@ -1283,13 +1284,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         use_cache: false,
                         ..Default::default()
                     };
-                    search_service::search(
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &data_req,
-                    )
+                        data_req,
+                    );
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
@@ -1336,13 +1337,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         },
                         ..Default::default()
                     };
-                    search_service::search(
+                    let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
-                        None,
-                        &req,
-                    )
+                        req,
+                    );
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {

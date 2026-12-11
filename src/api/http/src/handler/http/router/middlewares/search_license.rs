@@ -52,7 +52,7 @@ async fn refusal(parts: &mut Parts) -> Option<Response> {
                 .find_map(|(key, value)| (key == "org_id").then_some(value))
         })
         .unwrap_or_default();
-    refusal_for(org_id, search_service::check_search_allowed)
+    refusal_for(org_id, search_service::gate::check_search_allowed)
 }
 
 #[cfg(any(feature = "enterprise", test))]

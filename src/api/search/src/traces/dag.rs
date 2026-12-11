@@ -26,10 +26,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -101,9 +98,10 @@ pub async fn get_trace_dag(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) =
-            search_service::check_search_allowed(&org_id, Some((&stream_name, StreamType::Traces)))
-        {
+        if let Err(e) = search_service::gate::check_search_allowed(
+            &org_id,
+            Some((&stream_name, StreamType::Traces)),
+        ) {
             return MetaHttpResponse::search_refused(e);
         }
     }
@@ -193,7 +191,7 @@ pub async fn get_trace_dag(
     let stream_type = StreamType::Traces;
     let user_id_opt = Some(user_id.to_string());
 
-    let search_res = collect::search(
+    let search_res = search_service::search(
         SearchInput::new(&internal_trace_id, &org_id, stream_type, req)
             .with_user_id(user_id_opt.as_deref())
             .with_range_limit(RangeLimit::Skip),

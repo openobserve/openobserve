@@ -38,10 +38,7 @@ use config::{
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
-use search_service::{
-    input::{RangeLimit, SearchInput},
-    streaming::collect,
-};
+use search_service::input::{RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -578,7 +575,7 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = collect::search(
+    let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
             .with_user_id(Some(user_id))
             .with_range_limit(RangeLimit::Skip),
@@ -778,7 +775,7 @@ async fn authorize_read(org_id: &str, user_id: &str, stream: &str) -> Result<(),
     #[cfg(feature = "enterprise")]
     {
         if let Err(e) =
-            search_service::check_search_allowed(org_id, Some((stream, StreamType::Traces)))
+            search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Traces)))
         {
             return Err(MetaHttpResponse::search_refused(e));
         }

@@ -16,5 +16,5 @@
 //! Contract usage blocks as errors: one `40003` refusal for ingestion, search and feature gates.
 
 #[cfg(feature = "enterprise")]
-pub use search_service::usage_limit_code;
-pub use search_service::{check_usage_block, usage_limit_refusal};
+pub use search_service::gate::usage_limit_code;
+pub use search_service::gate::{check_usage_block, usage_limit_refusal};

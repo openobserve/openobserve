@@ -297,9 +297,10 @@ async fn check_search_allowed(org_id: &str) -> Result<(), Response> {
         Ok(true) => {}
     }
     #[cfg(feature = "enterprise")]
-    if let Err(e) =
-        search_service::check_search_allowed(org_id, Some((RUM_DATA_STREAM, StreamType::Logs)))
-    {
+    if let Err(e) = search_service::gate::check_search_allowed(
+        org_id,
+        Some((RUM_DATA_STREAM, StreamType::Logs)),
+    ) {
         return Err(MetaHttpResponse::search_refused(e));
     }
     #[cfg(not(feature = "enterprise"))]

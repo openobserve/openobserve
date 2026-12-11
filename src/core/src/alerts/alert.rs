@@ -584,7 +584,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
     }
 
     // A recovery message goes only to these when set, so a missing one sends it nowhere.
-    validate_template_and_destinations(org_id, None, &alert.recovery_destinations).await?;
+    validate_template_and_destinations(org_id, None, None, &alert.recovery_destinations).await?;
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
@@ -657,9 +657,11 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 }
 
 /// The template and destinations a firing needs; a missing one fails every firing later.
+/// `saved_template` is the override already stored, which keeps its binding when unchanged.
 pub(crate) async fn validate_template_and_destinations(
     org_id: &str,
     template: Option<&str>,
+    saved_template: Option<&str>,
     destinations: &[String],
 ) -> Result<(), AlertError> {
     if let Some(template_name) = template.filter(|name| !name.is_empty()) {
@@ -668,7 +670,10 @@ pub(crate) async fn validate_template_and_destinations(
             .map_err(|_| AlertError::AlertTemplateNotFound {
                 template: template_name.to_string(),
             })?;
-        check_alert_template(template_name, &template)?;
+        // A template narrowed after it was bound must not block other edits of the alert.
+        if saved_template != Some(template_name) {
+            check_alert_template(template_name, &template)?;
+        }
     }
 
     for dest in destinations {
@@ -909,6 +914,29 @@ mod check_alert_template_tests {
         let t = tpl("prebuilt_default", vec![NotificationKind::Anomaly]);
         assert!(check_alert_template("prebuilt_default", &t).is_ok());
     }
+
+    #[tokio::test]
+    async fn a_narrowed_override_already_saved_does_not_block_an_edit() {
+        use super::validate_template_and_destinations;
+
+        let org = "org_4006_narrowed_override";
+        let name = "narrowed-card";
+        common::infra::config::ALERTS_TEMPLATES.insert(
+            format!("{org}/{name}"),
+            tpl(name, vec![NotificationKind::Anomaly]),
+        );
+        let kept = validate_template_and_destinations(org, Some(name), Some(name), &[]).await;
+        assert!(kept.is_ok(), "{kept:?}");
+        for saved in [None, Some("other-card")] {
+            let err = validate_template_and_destinations(org, Some(name), saved, &[])
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AlertError::AlertTemplateNotForAlert { .. }),
+                "{err:?}"
+            );
+        }
+    }
 }
 
 fn prepared_alert_name(route_name: &str, body_name: &str) -> String {
@@ -1045,11 +1073,17 @@ async fn prepare_alert(
         }
     }
 
-    validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
-        .await?;
+    let saved_template = old_alert.as_ref().and_then(|old| old.template.as_deref());
+    validate_template_and_destinations(
+        org_id,
+        alert.template.as_deref(),
+        saved_template,
+        &alert.destinations,
+    )
+    .await?;
 
     // A warning destination that does not exist would fail every warning send; catch it at save.
-    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
+    validate_template_and_destinations(org_id, None, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {

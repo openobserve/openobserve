@@ -28,7 +28,6 @@ use config::{
     cluster::LOCAL_NODE,
     ider,
     meta::{
-        cluster::RoleGroup,
         search::{Request, Response},
         stream::StreamType,
     },
@@ -51,20 +50,12 @@ impl AlertCalibrationSearchPort for SearchAdapter {
         &self,
         org_id: String,
         request: Request,
-        role_group: Option<RoleGroup>,
     ) -> Pin<Box<dyn Future<Output = Result<Response, anyhow::Error>> + Send>> {
         Box::pin(async move {
-            // `grpc_search` is the entry point that honours `role_group`.
-            grpc_search(
-                &ider::generate(),
-                &org_id,
-                StreamType::Logs,
-                None,
-                &request,
-                role_group,
-            )
-            .await
-            .map_err(Into::into)
+            grpc_search(&ider::generate(), &org_id, StreamType::Logs, None, &request)
+                .await
+                .and_then(|output| output.into_response())
+                .map_err(Into::into)
         })
     }
 

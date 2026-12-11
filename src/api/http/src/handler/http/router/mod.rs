@@ -408,7 +408,7 @@ fn denial_response(denial: Denial) -> Response {
     let err = match denial {
         Denial::License(missing) => ErrorCodes::LicenseFeatureNotEntitled(keys(missing)),
         Denial::Contract(missing) => ErrorCodes::ContractFeatureNotEntitled(keys(missing)),
-        Denial::UsageLimit(block) => search_service::usage_limit_code(&block),
+        Denial::UsageLimit(block) => search_service::gate::usage_limit_code(&block),
     };
     (
         StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::FORBIDDEN),
@@ -2234,13 +2234,12 @@ fn service_route_table() -> Router {
         // Search
         .route("/{org_id}/_search", post(search::search))
         .route("/{org_id}/query_functions", get(search::query_functions::list))
-        .route("/{org_id}/_search_partition", post(search::search_partition))
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
-        // HTTP/2 streaming
-        .route("/{org_id}/_search_stream", post(search::search_stream::search_http2_stream))
-        .route("/{org_id}/_values_stream", post(search::search_stream::values_http2_stream))
+        // Streaming search
+        .route("/{org_id}/_search_stream", post(search::search_stream::search_stream))
+        .route("/{org_id}/_values_stream", post(search::search_stream::values_stream))
 
         // Saved views
         .route("/{org_id}/savedviews", get(search::saved_view::get_views).post(search::saved_view::create_view))
@@ -3383,7 +3382,6 @@ fn search_routes_with(llm_eval: bool) -> Router {
     let router = stream_routes
         .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
-        .route("/{org_id}/_search_partition_multi", post(search::multi_streams::_search_partition_multi))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
         .route("/v2/{org_id}/downtimes/values", post(downtimes::downtime_values))

@@ -13,11 +13,58 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR;
 use config::{TIMESTAMP_COL_NAME, meta::sql::OrderBy};
-use infra::cache::file_data::disk;
 
-use crate::{cache::result_utils::is_ts_order_field, sql::Sql};
+use crate::sql::Sql;
+
+/// Checks if a field name matches the timestamp column, accounting for quoted names.
+///
+/// # Examples
+/// - `is_timestamp_field("_timestamp", "_timestamp")` returns `true`
+/// - `is_timestamp_field("\"_timestamp\"", "_timestamp")` returns `true`
+/// - `is_timestamp_field("count", "_timestamp")` returns `false`
+#[inline]
+pub fn is_timestamp_field(field: &str, ts_column: &str) -> bool {
+    field == ts_column || field.trim_matches('"') == ts_column
+}
+
+/// Like [`is_timestamp_field`], but a raw `_timestamp` also matches when the query
+/// selects `_timestamp AS <ts_column>`: ORDER BY keeps the raw name, the hits carry the alias.
+pub fn is_ts_order_field(field: &str, ts_column: &str, aliases: &[(String, String)]) -> bool {
+    is_timestamp_field(field, ts_column)
+        || (field.trim_matches('"') == TIMESTAMP_COL_NAME
+            && aliases
+                .iter()
+                .any(|(original, alias)| original == TIMESTAMP_COL_NAME && alias == ts_column))
+}
+
+/// Renames ORDER BY `_timestamp` to `ts_column` when the query selects `_timestamp AS <ts_column>`.
+pub fn normalize_ts_order_by(
+    order_by: &[(String, config::meta::sql::OrderBy)],
+    ts_column: &str,
+    aliases: &[(String, String)],
+) -> Vec<(String, config::meta::sql::OrderBy)> {
+    order_by
+        .iter()
+        .map(|(field, order)| {
+            if is_ts_order_field(field, ts_column, aliases) {
+                (ts_column.to_string(), *order)
+            } else {
+                (field.clone(), *order)
+            }
+        })
+        .collect()
+}
+
+/// Whether the leading ORDER BY key is not the timestamp, so hits are not grouped by time.
+pub fn is_ranked_by_non_timestamp(
+    order_by: &[(String, config::meta::sql::OrderBy)],
+    ts_column: &str,
+) -> bool {
+    order_by
+        .first()
+        .is_some_and(|(field, _)| !is_timestamp_field(field, ts_column))
+}
 
 /// The time column the hits carry, and whether rows are ordered newest first.
 pub fn get_ts_col_order_by(sql: &Sql) -> Option<(String, bool)> {
@@ -43,96 +90,6 @@ pub fn get_ts_col_order_by(sql: &Sql) -> Option<(String, bool)> {
     Some((ts_col, is_descending))
 }
 
-enum DeletionCriteria {
-    TimeRange(i64, i64),
-    ThresholdTimestamp(i64),
-    DeleteAll,
-}
-
-fn parse_cache_file_timestamps(file_path: &str) -> Option<(i64, i64)> {
-    let file_name = file_path.split('/').next_back()?;
-    // Remove file extension (e.g., .json, .arrow) before parsing
-    let file_name_without_ext = file_name.split('.').next()?;
-
-    let parts: Vec<&str> = file_name_without_ext.split('_').collect();
-    if parts.len() >= 2
-        && let (Ok(start_ts), Ok(end_ts)) = (parts[0].parse::<i64>(), parts[1].parse::<i64>())
-    {
-        return Some((start_ts, end_ts));
-    }
-    None
-}
-
-fn time_ranges_overlap(start1: i64, end1: i64, start2: i64, end2: i64) -> bool {
-    // Check if file data range overlaps with clean range
-    // File overlaps if: file_start < clean_end AND file_end > clean_start
-    // NOTE: Partial overlap is considered an overlap
-    start1 < end2 && end1 > start2
-}
-
-fn should_delete_cache_file(file_path: &str, criteria: &DeletionCriteria) -> bool {
-    let Some((file_start_ts, file_end_ts)) = parse_cache_file_timestamps(file_path) else {
-        return false;
-    };
-
-    match criteria {
-        // First check for time range overlapping files
-        DeletionCriteria::TimeRange(clean_start, clean_end) => {
-            time_ranges_overlap(file_start_ts, file_end_ts, *clean_start, *clean_end)
-        }
-        // Second check for threshold timestamp
-        // Only delete if start_time <= delete_ts (keep cache from delete_ts onwards)
-        DeletionCriteria::ThresholdTimestamp(delete_ts) => file_start_ts <= *delete_ts,
-        // Last check for delete all
-        DeletionCriteria::DeleteAll => true,
-    }
-}
-
-#[tracing::instrument]
-pub async fn delete_cache(
-    path: &str,
-    delete_ts: i64,
-    clean_start_ts: Option<i64>,
-    clean_end_ts: Option<i64>,
-) -> std::io::Result<bool> {
-    // Part 1: delete the results cache
-    let files = disk::scan_keys(&format!("results/{path}"), "json").await;
-
-    let criteria = match (clean_start_ts, clean_end_ts, delete_ts) {
-        // First check for time range
-        (Some(start), Some(end), _) => DeletionCriteria::TimeRange(start, end),
-        // Second check for threshold timestamp
-        (_, _, ts) if ts > 0 => DeletionCriteria::ThresholdTimestamp(ts),
-        // Last check for delete all
-        _ => DeletionCriteria::DeleteAll,
-    };
-
-    for file_key in files {
-        if !should_delete_cache_file(&file_key, &criteria) {
-            continue;
-        }
-        if let Err(e) = disk::remove(&file_key).await {
-            log::error!("Error deleting cache: {:?}", e);
-            return Err(std::io::Error::other("Error deleting cache"));
-        }
-    }
-
-    // Part 2: delete the aggregation cache
-    let aggs_files = disk::scan_keys(&format!("{STREAMING_AGGS_CACHE_DIR}/{path}"), "arrow").await;
-
-    for file_key in aggs_files {
-        if !should_delete_cache_file(&file_key, &criteria) {
-            continue;
-        }
-        if let Err(e) = disk::remove(&file_key).await {
-            log::error!("Error deleting cache: {:?}", e);
-            return Err(std::io::Error::other("Error deleting cache"));
-        }
-    }
-
-    Ok(true)
-}
-
 /// Only a `histogram(...)` call itself names a time bucket, not an expression containing one.
 fn is_histogram_call(expr: &str) -> bool {
     expr.get(..10)
@@ -152,63 +109,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_cache_file_timestamps_valid() {
-        let (start, end) = parse_cache_file_timestamps("cache/1000_2000.json").unwrap();
-        assert_eq!(start, 1000);
-        assert_eq!(end, 2000);
+    fn test_is_timestamp_field_exact_match() {
+        assert!(is_timestamp_field("_timestamp", "_timestamp"));
+        assert!(!is_timestamp_field("other", "_timestamp"));
     }
 
     #[test]
-    fn test_parse_cache_file_timestamps_no_extension() {
-        let result = parse_cache_file_timestamps("cache/1000_2000");
-        assert!(result.is_some());
-        let (start, end) = result.unwrap();
-        assert_eq!(start, 1000);
-        assert_eq!(end, 2000);
+    fn test_is_ts_order_field_needs_direct_alias() {
+        let aliased = vec![("_timestamp".to_string(), "ts".to_string())];
+        assert!(is_ts_order_field("_timestamp", "ts", &aliased));
+        assert!(is_ts_order_field("ts", "ts", &aliased));
+        // ORDER BY count(_timestamp) is stored as `_timestamp`; a histogram alias must not match it
+        let histogram = vec![("histogram(_timestamp)".to_string(), "key".to_string())];
+        assert!(!is_ts_order_field("_timestamp", "key", &histogram));
+        assert!(!is_ts_order_field("_timestamp", "", &aliased));
     }
 
     #[test]
-    fn test_parse_cache_file_timestamps_invalid_returns_none() {
-        assert!(parse_cache_file_timestamps("cache/abc_def.json").is_none());
+    fn test_is_timestamp_field_quoted_match() {
+        assert!(is_timestamp_field("\"_timestamp\"", "_timestamp"));
+        assert!(!is_timestamp_field("\"other\"", "_timestamp"));
     }
 
     #[test]
-    fn test_time_ranges_overlap_overlapping() {
-        assert!(time_ranges_overlap(100, 300, 200, 400));
-    }
-
-    #[test]
-    fn test_time_ranges_overlap_non_overlapping() {
-        assert!(!time_ranges_overlap(100, 200, 300, 400));
-    }
-
-    #[test]
-    fn test_time_ranges_overlap_adjacent_no_overlap() {
-        assert!(!time_ranges_overlap(100, 200, 200, 300));
-    }
-
-    #[test]
-    fn test_should_delete_cache_file_delete_all() {
-        let criteria = DeletionCriteria::DeleteAll;
-        assert!(should_delete_cache_file("path/1000_2000.json", &criteria));
-    }
-
-    #[test]
-    fn test_should_delete_cache_file_invalid_path_returns_false() {
-        let criteria = DeletionCriteria::DeleteAll;
-        assert!(!should_delete_cache_file(
-            "path/no_timestamps_here.json",
-            &criteria
-        ));
-    }
-
-    #[test]
-    fn test_should_delete_cache_file_threshold() {
-        let criteria = DeletionCriteria::ThresholdTimestamp(1500);
-        // start_ts=1000 <= 1500 → delete
-        assert!(should_delete_cache_file("path/1000_2000.json", &criteria));
-        // start_ts=2000 > 1500 → keep
-        assert!(!should_delete_cache_file("path/2000_3000.json", &criteria));
+    fn test_is_ranked_by_non_timestamp() {
+        use config::meta::sql::OrderBy::{Asc, Desc};
+        let cases: [(&[(&str, config::meta::sql::OrderBy)], bool); 5] = [
+            (&[], false),
+            (&[("ts", Desc)], false),
+            (&[("\"ts\"", Asc), ("count", Desc)], false),
+            (&[("count", Desc)], true),
+            (&[("count", Desc), ("ts", Asc)], true),
+        ];
+        for (fields, expected) in cases {
+            let order_by: Vec<_> = fields.iter().map(|(f, o)| (f.to_string(), *o)).collect();
+            assert_eq!(is_ranked_by_non_timestamp(&order_by, "ts"), expected);
+        }
     }
 
     #[test]
