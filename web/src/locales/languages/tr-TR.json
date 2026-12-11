@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profiller",
-    "subtitle": "Fonksiyon bazında CPU, bellek ve kilit kullanımını izleyin",
     "stream": "Akış",
     "dataSource": "Veri kaynağı",
     "service": "Hizmet",
@@ -2182,7 +2181,6 @@
     "runQuery": "Sorguyu çalıştır",
     "runOptions": "Çalıştırma seçenekleri",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Zaman içinde profil değerleri",
     "breakdown": "Kırılım",
     "breakdownNone": "Hiçbiri",
     "breakdownOthers": "Diğerleri",

@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profiles",
-    "subtitle": "Track CPU, memory, and lock usage by function",
     "stream": "Stream",
     "dataSource": "Data source",
     "service": "Service",
@@ -2182,7 +2181,16 @@
     "runQuery": "Run query",
     "runOptions": "Run options",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Profile values over time",
+    "labelsRail": {
+      "title": "Labels",
+      "empty": "No labels in this time range",
+      "noValues": "No values",
+      "loadFailed": "Could not load values",
+      "loadLabelsFailed": "Could not load labels",
+      "truncated": "Showing {shown} of {total} values. Use the filter builder to reach the rest."
+    },
+    "totalValue": "Total {value}",
+    "tookMs": "Took {ms} ms",
     "breakdown": "Breakdown",
     "breakdownNone": "None",
     "breakdownOthers": "Others",

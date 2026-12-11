@@ -145,9 +145,6 @@ describe("Profiles page", () => {
     OButton: {
       template: "<button><slot /></button>",
     },
-    OContent: {
-      template: "<div><slot /></div>",
-    },
     ODropdown: {
       props: ["open"],
       emits: ["update:open"],
@@ -157,10 +154,6 @@ describe("Profiles page", () => {
     ODropdownItem: {
       emits: ["select"],
       template: "<button @click=\"$emit('select')\"><slot /></button>",
-    },
-    OPageLayout: {
-      template:
-        "<div><slot name='title' /><slot name='actions' /><slot name='subnav' /><slot /></div>",
     },
     OIcon: true,
     OTag: {
@@ -184,8 +177,8 @@ describe("Profiles page", () => {
     },
     OSelect: {
       template:
-        '<div :data-test="$attrs[\'data-test\']"><select :value="modelValue ?? \'\'" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option></select></div>',
-      props: ["modelValue", "options", "label", "disabled", "clearable", "loading"],
+        '<div :data-test="$attrs[\'data-test\']" :data-placeholder="placeholder"><select :value="modelValue ?? \'\'" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option></select></div>',
+      props: ["modelValue", "options", "label", "disabled", "clearable", "loading", "placeholder"],
       emits: ["update:modelValue"],
     },
   };
@@ -413,11 +406,156 @@ describe("Profiles page", () => {
     expect(wrapper.find('[data-test="profiles-scroll-fade"]').exists()).toBe(true);
   });
 
-  it("lets the page title overflow so the Beta badge is not clipped", async () => {
+  it("opens on the explore toolbar, with the views in it and a screen-reader-only title", async () => {
     mocks.merge.mockResolvedValue(mergeResponse);
     const wrapper = mountPage();
     await settle();
-    expect(wrapper.attributes("title-overflow")).toBe("visible");
+    const toolbar = wrapper.get('[data-test="profiles-toolbar"]');
+    expect(toolbar.find('[data-test="profiles-view"]').exists()).toBe(true);
+    expect(toolbar.find('[data-test="profiles-run-query"]').exists()).toBe(true);
+    expect(wrapper.get('[data-test="profiles-page-title"]').classes()).toContain("sr-only");
+    expect(toolbar.find('[data-test="beta-badge"]').exists()).toBe(true);
+  });
+
+  describe("labels rail", () => {
+    const openPod = async (wrapper: VueWrapper) => {
+      await wrapper.get('[data-test="profiles-label-rail-toggle-k8s_pod_name"]').trigger("click");
+      await flushPromises();
+    };
+
+    it("lists the meta labels and opens one to its values", async () => {
+      const wrapper = mountPage();
+      await settle();
+      const items = wrapper.findAll('[data-test^="profiles-label-rail-toggle-"]');
+      expect(items.map((item) => item.attributes("data-test"))).toEqual([
+        "profiles-label-rail-toggle-k8s_pod_name",
+        "profiles-label-rail-toggle-process_name",
+      ]);
+      await openPod(wrapper);
+      expect(
+        wrapper.find('[data-test="profiles-label-rail-value-k8s_pod_name-pod-a"]').exists(),
+      ).toBe(true);
+      expect(
+        wrapper.find('[data-test="profiles-label-rail-value-k8s_pod_name-pod-b"]').exists(),
+      ).toBe(true);
+    });
+
+    it("adds the clicked value as a filter and re-runs with Auto Run on", async () => {
+      const wrapper = mountPage();
+      await settle();
+      await openPod(wrapper);
+      mocks.merge.mockClear();
+
+      await wrapper
+        .get('[data-test="profiles-label-rail-value-k8s_pod_name-pod-b"]')
+        .trigger("click");
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="profiles-filter-builder-chip-k8s_pod_name"]').exists()).toBe(
+        true,
+      );
+      expect(mocks.merge).toHaveBeenCalledTimes(1);
+      expect(mocks.merge.mock.calls[0][2]).toMatchObject({
+        filters: [{ key: "k8s_pod_name", op: "=", value: "pod-b" }],
+      });
+    });
+
+    it("adds the filter but only marks Run query pending with Auto Run off", async () => {
+      store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
+      const wrapper = mountPage();
+      await settle();
+      await openPod(wrapper);
+      mocks.merge.mockClear();
+
+      await wrapper
+        .get('[data-test="profiles-label-rail-value-k8s_pod_name-pod-a"]')
+        .trigger("click");
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="profiles-filter-builder-chip-k8s_pod_name"]').exists()).toBe(
+        true,
+      );
+      expect(mocks.merge).not.toHaveBeenCalled();
+      expect(wrapper.get('[data-test="profiles-run-query"]').attributes("data-run-pending")).toBe(
+        "true",
+      );
+    });
+
+    it("reloads an open label's values when Run query runs again", async () => {
+      const wrapper = mountPage();
+      await settle();
+      await openPod(wrapper);
+      mocks.tagValues.mockClear();
+
+      await wrapper.get('[data-test="profiles-run-query"]').trigger("click");
+      await settle();
+
+      expect(mocks.tagValues).toHaveBeenCalledWith(
+        orgIdentifier,
+        "profiles-a",
+        expect.objectContaining({ tag: "k8s_pod_name" }),
+      );
+    });
+
+    it("is absent when the org has no profile streams", async () => {
+      mocks.nameList.mockResolvedValue({ data: { list: [] } });
+      const wrapper = mountPage();
+      await settle();
+      expect(wrapper.find('[data-test="profiles-no-stream"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="profiles-label-rail"]').exists()).toBe(false);
+    });
+
+    it("shows a skeleton, not the empty note, while the meta loads", async () => {
+      mocks.meta.mockReturnValue(new Promise(() => {}));
+      const wrapper = mountPage();
+      await flushPromises();
+      expect(wrapper.find('[data-test="profiles-label-rail-skeleton"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="profiles-label-rail-empty"]').exists()).toBe(false);
+    });
+
+    it("says the labels failed to load, not that the range is empty, when the meta call fails", async () => {
+      mocks.meta.mockRejectedValue(new Error("meta failed"));
+      const wrapper = mountPage();
+      await settle();
+      expect(wrapper.find('[data-test="profiles-label-rail-labels-failed"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="profiles-label-rail-empty"]').exists()).toBe(false);
+    });
+
+    it("shows a skeleton while a stream switch reloads the meta", async () => {
+      const wrapper = mountPage();
+      await settle();
+      expect(wrapper.find('[data-test="profiles-label-rail-skeleton"]').exists()).toBe(false);
+      mocks.meta.mockReturnValue(new Promise(() => {}));
+      await wrapper.find('[data-test="profiles-stream-select"] select').setValue("profiles-b");
+      await flushPromises();
+      expect(wrapper.find('[data-test="profiles-label-rail-skeleton"]').exists()).toBe(true);
+    });
+
+    it("says so when a label's values cannot be loaded, and retries on reopen", async () => {
+      const wrapper = mountPage();
+      await settle();
+      mocks.tagValues.mockRejectedValueOnce(new Error("values failed"));
+      await openPod(wrapper);
+      expect(wrapper.find('[data-test="profiles-label-rail-failed"]').exists()).toBe(true);
+
+      await openPod(wrapper);
+      await openPod(wrapper);
+      expect(wrapper.find('[data-test="profiles-label-rail-failed"]').exists()).toBe(false);
+      expect(
+        wrapper.find('[data-test="profiles-label-rail-value-k8s_pod_name-pod-a"]').exists(),
+      ).toBe(true);
+    });
+  });
+
+  it("shows the merged total and query time in the chart strip", async () => {
+    mocks.merge.mockResolvedValue(mergeResponse);
+    const wrapper = mountPage();
+    await settle();
+    const strip = wrapper.get('[data-test="profiles-series-card"]');
+    expect(strip.get('[data-test="profiles-total"]').text()).toBe("Total 30 ns");
+    expect(strip.get('[data-test="profiles-took"]').text()).toBe(
+      `Took ${mergeResponse.data.took} ms`,
+    );
   });
 
   it("lets the search summary truncate so the expand button stays in the header", async () => {
@@ -608,7 +746,9 @@ describe("Profiles page", () => {
     expect(
       wrapper.findComponent({ name: "ChartRendererStub" }).props("data").options.series[0].data,
     ).toEqual([[60_000, 7]]);
-    expect(wrapper.get('[data-test="profiles-series-card"]').text()).not.toContain("CPU usage");
+    const strip = wrapper.get('[data-test="profiles-series-card"]').text();
+    expect(strip).not.toContain("CPU usage");
+    expect(strip).toContain("count");
   });
 
   it("labels seeded sample counts as CPU samples while metadata is loading", async () => {
@@ -1064,12 +1204,14 @@ describe("Profiles page", () => {
     expect(labels).toEqual(["Memory in use (bytes)"]);
   });
 
-  it("uses sentence case like Logs and Traces, with no dot before Label filters", async () => {
+  it("uses sentence case like Logs and Traces, with a captionless Label filters group", async () => {
     const wrapper = mountPage();
     await settle();
 
     const filters = wrapper.get('[data-test="profiles-label-filters"]');
-    expect(filters.text()).toContain("Label filters");
+    expect(filters.text()).not.toContain("Label filters");
+    expect(filters.attributes("aria-label")).toBe("Label filters");
+    expect(filters.findComponent({ name: "FilterBuilder" }).exists()).toBe(true);
     expect(filters.find(".bg-badge-orange-ol-text").exists()).toBe(false);
     const t = i18n.global.t;
     expect(t("emptyState.noProfiles.title")).toBe("No profiles found");
@@ -2231,6 +2373,50 @@ describe("Profiles page", () => {
 
     resolveTag?.({ data: { tag: "k8s_pod_name", values: ["stale-pod"], took: 1 } });
     expect(await pending).toEqual([]);
+  });
+
+  it("rejects for the rail, and answers the builder with an empty list, when there is no range", async () => {
+    const wrapper = mountPage();
+    await settle();
+    const rail = wrapper.findComponent({ name: "ProfilesLabelRail" }).props("loadValues");
+    await expect(rail("", "")).rejects.toThrow();
+    expect(await filterBuilder(wrapper).props("loadValues")("", "")).toEqual([]);
+  });
+
+  it("captions the stream, service and profile type selects", async () => {
+    const wrapper = mountPage();
+    await settle();
+    const caption = (name: string) =>
+      wrapper.get(`[data-test="profiles-${name}-select"]`).attributes("data-placeholder");
+    expect(caption("stream")).toBe("Stream");
+    expect(caption("service")).toBe("Service");
+    expect(caption("type")).toBe("Profile type");
+  });
+
+  it("rejects a tag values response the page dropped, for the rail to not cache as empty", async () => {
+    let resolveTag:
+      ((value: { data: { tag: string; values: string[]; took: number } }) => void) | undefined;
+    mocks.tagValues.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveTag = resolve;
+        }),
+    );
+
+    const wrapper = mountPage();
+    await settle();
+
+    const pending = wrapper.findComponent({ name: "ProfilesLabelRail" }).props("loadValues")(
+      "k8s_pod_name",
+      "",
+    );
+    const rejection = expect(pending).rejects.toThrow();
+    await wrapper.find('[data-test="profiles-stream-select"] select').setValue("profiles-b");
+    await flushPromises();
+    await nextTick();
+
+    resolveTag?.({ data: { tag: "k8s_pod_name", values: ["stale-pod"], took: 1 } });
+    await rejection;
   });
 
   it("opens the top table sorted by Self, and sorts by Total on a header click", async () => {

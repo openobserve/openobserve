@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "프로파일",
-    "subtitle": "함수별 CPU, 메모리 및 잠금 사용량 추적",
     "stream": "스트림",
     "dataSource": "데이터 소스",
     "service": "서비스",
@@ -2182,7 +2181,6 @@
     "runQuery": "쿼리 실행",
     "runOptions": "실행 옵션",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "시간 경과에 따른 프로파일 값",
     "breakdown": "분류",
     "breakdownNone": "없음",
     "breakdownOthers": "기타",

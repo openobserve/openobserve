@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profile",
-    "subtitle": "Verfolgen Sie CPU-, Speicher- und Sperrnutzung pro Funktion",
     "stream": "Stream",
     "dataSource": "Datenquelle",
     "service": "Service",
@@ -2182,7 +2181,6 @@
     "runQuery": "Abfrage ausführen",
     "runOptions": "Ausführungsoptionen",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Profilwerte im Zeitverlauf",
     "breakdown": "Aufschlüsselung",
     "breakdownNone": "Keine",
     "breakdownOthers": "Andere",

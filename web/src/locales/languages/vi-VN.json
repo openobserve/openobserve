@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Profiles",
-    "subtitle": "Theo dõi mức sử dụng CPU, bộ nhớ và khóa theo từng hàm",
     "stream": "Stream",
     "dataSource": "Nguồn dữ liệu",
     "service": "Dịch vụ",
@@ -2182,7 +2181,6 @@
     "runQuery": "Chạy truy vấn",
     "runOptions": "Tùy chọn chạy",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Giá trị profile theo thời gian",
     "breakdown": "Phân tách",
     "breakdownNone": "Không có",
     "breakdownOthers": "Khác",

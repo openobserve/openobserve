@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "效能剖析",
-    "subtitle": "依函式追蹤 CPU、記憶體和鎖的使用情況",
     "stream": "串流",
     "dataSource": "資料來源",
     "service": "服務",
@@ -2182,7 +2181,6 @@
     "runQuery": "執行查詢",
     "runOptions": "執行選項",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "剖析值隨時間變化",
     "breakdown": "細分",
     "breakdownNone": "無",
     "breakdownOthers": "其他",

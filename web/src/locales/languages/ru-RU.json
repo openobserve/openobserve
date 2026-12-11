@@ -2170,7 +2170,6 @@
   },
   "profiles": {
     "title": "Профили",
-    "subtitle": "Отслеживайте использование CPU, памяти и блокировок по функциям",
     "stream": "Поток",
     "dataSource": "Источник данных",
     "service": "Сервис",
@@ -2182,7 +2181,6 @@
     "runQuery": "Выполнить запрос",
     "runOptions": "Параметры запуска",
     "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
-    "timeSeriesTitle": "Значения профиля во времени",
     "breakdown": "Разбивка",
     "breakdownNone": "Нет",
     "breakdownOthers": "Другие",
