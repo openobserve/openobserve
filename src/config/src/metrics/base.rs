@@ -484,17 +484,12 @@ pub static O2_SERVICE_GRAPH_DROPPED_REQUESTS_TOTAL: Lazy<IntCounterVec> = Lazy::
     .expect("Metric created")
 });
 
-/// Usage rows the self-reporting queue REFUSED — SPEC §9B.1 row 8, alerted on
-/// by **A4**. The only observable failure in the emit path: `report_usage`
-/// spawns and returns `()`, so callers cannot see a failure; the enqueue inside
-/// the spawned task does return a `Result`, and this counts its errors.
-/// Labelled by `UsageEvent` (closed, small set), not by org.
+/// Usage rows self-reporting dropped for any reason, by `UsageEvent` (a closed set), never by org.
 pub static USAGE_ENQUEUE_FAILURES_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
             "usage_enqueue_failures_total",
-            "Usage rows the self-reporting queue rejected, by usage event.".to_owned()
-                + HELP_SUFFIX,
+            "Usage rows self-reporting dropped, by usage event.".to_owned() + HELP_SUFFIX,
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2090,7 +2085,7 @@ pub static SELF_REPORTING_DROPPED_TRIGGERS: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
             "self_reporting_dropped_triggers_total",
-            "Total number of trigger usage events dropped due to full queue",
+            "Total number of trigger rows self-reporting dropped",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2116,11 +2111,61 @@ pub static SELF_REPORTING_QUEUE_DEPTH: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
         Opts::new(
             "self_reporting_queue_depth",
-            "Current depth of self-reporting queues (pending items waiting to be processed)",
+            "Self-reporting rows waiting in the buffer or the retry list",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
         &["queue_type"], // "usage" or "error"
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_ROWS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "self_reporting_rows_total",
+            "Self-reporting rows by destination and outcome: written, retried or dropped",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["kind", "destination", "outcome", "reason"],
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_BUFFER_BYTES: Lazy<IntGauge> = Lazy::new(|| {
+    IntGauge::with_opts(
+        Opts::new(
+            "self_reporting_buffer_bytes",
+            "Bytes the self-reporting buffers and retry list hold against their memory quota",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_OLDEST_PENDING_SECONDS: Lazy<IntGauge> = Lazy::new(|| {
+    IntGauge::with_opts(
+        Opts::new(
+            "self_reporting_oldest_pending_seconds",
+            "Age of the oldest self-reporting row not yet written to every destination",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_PUBLISH_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
+    HistogramVec::new(
+        HistogramOpts::new(
+            "self_reporting_publish_seconds",
+            "Time of one self-reporting write attempt, by destination",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["destination"],
     )
     .expect("Metric created")
 });
@@ -3912,6 +3957,18 @@ pub(crate) fn register(registry: &Registry) {
         .expect("Metric registered");
     registry
         .register(Box::new(SELF_REPORTING_QUEUE_DEPTH.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_ROWS_TOTAL.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_BUFFER_BYTES.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_OLDEST_PENDING_SECONDS.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_PUBLISH_SECONDS.clone()))
         .expect("Metric registered");
     registry
         .register(Box::new(SDR_REDACTED_REGIONS_TOTAL.clone()))
