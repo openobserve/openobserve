@@ -157,6 +157,11 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
     SkipRoute::new(&["POST"], "/api/{org_id}/v1/logs", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/v1/metrics", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/ingest/metrics/_json", INGESTION),
+    SkipRoute::new(
+        &["POST"],
+        "/api/{org_id}/prometheus/api/v1/write",
+        INGESTION,
+    ),
     SkipRoute::new(&["POST"], "/api/{org_id}/v1/traces", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/traces", INGESTION),
     SkipRoute::new(&["POST"], "/api/{org_id}/otel/v1/traces", INGESTION),
@@ -313,6 +318,7 @@ mod tests {
             (Method::POST, "/api/org1/loki/api/v1/push"),
             (Method::POST, "/api/org1/v1/traces"),
             (Method::POST, "/api/org1/otel/v1/traces"),
+            (Method::POST, "/api/org1/prometheus/api/v1/write"),
             (Method::GET, "/api/public_dashboards/abc/data"),
             (Method::GET, "/api/status_pages_public/s1/feed.xml"),
             (Method::GET, "/api/public/ai_chats/t1"),
@@ -346,6 +352,10 @@ mod tests {
             (Method::POST, "/api/org1/service_identity/aliases/_bulk"),
             (Method::GET, "/api/org1/default/_json"),
             (Method::POST, "/api/org1/ratelimit_json"),
+            (Method::GET, "/api/org1/prometheus/api/v1/write"),
+            (Method::GET, "/api/org1/prometheus/api/v1/query"),
+            (Method::POST, "/api/org1/prometheus/api/v1/query"),
+            (Method::GET, "/api/org1/prometheus/api/v1/query_range"),
         ] {
             assert!(!is_skipped(&method, path), "{method} {path}");
         }

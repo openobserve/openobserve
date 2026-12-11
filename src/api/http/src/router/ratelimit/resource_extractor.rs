@@ -727,8 +727,12 @@ mod tests {
 
         assert_eq!(
             resolve(Method::POST, "/api/o1/prometheus/api/v1/write").await,
-            Some(None),
-            "a published operation without a pair must not fall back"
+            None
+        );
+        let query = resolve(Method::GET, "/api/o1/prometheus/api/v1/query").await;
+        assert!(
+            matches!(&query, Some(Some((module, _))) if module != FALLBACK_MODULE),
+            "PromQL query keeps its own pair, got {query:?}"
         );
         for (method, operation) in [
             (Method::GET, "get"),
