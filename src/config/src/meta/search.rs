@@ -1303,8 +1303,6 @@ pub struct MultiStreamRequest {
     #[serde(default)]
     pub track_total_hits: bool,
     #[serde(default)]
-    pub uses_zo_fn: bool,
-    #[serde(default)]
     pub query_fn: Option<String>,
     /// Set to false to skip the inverted index for every query.
     #[serde(default = "default_use_index")]
@@ -2814,7 +2812,6 @@ mod tests {
             end_time: 250,
             quick_mode: true,
             track_total_hits: true,
-            uses_zo_fn: true,
             query_fn: Some("global_fn".to_string()),
             use_index: false,
             regions: vec!["region1".to_string()],
@@ -2869,7 +2866,6 @@ mod tests {
             end_time: 1,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(base64::encode_url("#ResultArray#\n.")),
             use_index: true,
             regions: vec![],

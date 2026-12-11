@@ -30,7 +30,7 @@ use config::{
         function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
-            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest,
+            SearchHistoryHitResponse, SearchHistoryRequest, ValuesRequest, default_use_cache,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
         sql::extract_where,
@@ -1152,6 +1152,7 @@ pub async fn search_history(
         stream_type,
         search_query_req.clone(),
     )
+    .with_cache(CacheMode::from_flags(default_use_cache(), false))
     .with_user_id(user_id.as_deref());
     let search_res = search_service::search(input).instrument(http_span).await;
 
