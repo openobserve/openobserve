@@ -1,4 +1,5 @@
 // Copyright 2026 OpenObserve Inc.
+const crypto = require('crypto');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { SlackPages, api } = require('../../pages/slackPages/index.js');
@@ -190,7 +191,7 @@ test.describe('Slack app destinations (C4)', { tag: ['@slack', '@alerts'] }, () 
     // A team needs a member, and ROOT must join late (see MK-6b), so a member of its own goes first.
     teamMember = `pw-oncall-${u}@acme.test`;
     await api.ok(apiContext, 'post', `/api/${org}/users`, {
-      email: teamMember, password: `Pw${u}#Complex1`, first_name: 'On', last_name: 'Call', role: 'admin', organization: org,
+      email: teamMember, password: `Pw${crypto.randomBytes(12).toString('hex')}#Complex1`, first_name: 'On', last_name: 'Call', role: 'admin', organization: org,
     });
     const team = await api.ok(apiContext, 'post', `/api/${org}/oncall/teams`, { name: `pw-payments-${u}`, timezone: 'UTC', members: [teamMember] });
     teamId = team.id;
