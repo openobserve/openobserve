@@ -98,7 +98,7 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     expect(wrapper.find(".query-editor-placeholder-overlay").exists()).toBe(true);
   });
 
-  it("does not open when an edit clears the focused editor, and closes an open list on the next character", async () => {
+  it("opens on a bulk clear, not on a single-character backspace, and closes on the next character", async () => {
     store.state.zoConfig.query_history_enabled = true;
     wrapper = mount(SearchBar, {
       attachTo: document.body,
@@ -109,27 +109,65 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
       },
     });
     const vm = wrapper.vm as unknown as FocusDropdownVm & {
-      onEditorUserEdit: (isBlank: boolean, wasBlank: boolean) => void;
+      onEditorUserEdit: (isBlank: boolean, prevChars: number) => void;
       searchObj: { data: { editorValue: string; query: string } };
     };
     vm.searchObj.data.editorValue = "code=200";
     vm.onQueryEditorFocus();
     expect(vm.recentFocusOpen).toBe(false);
 
-    vm.onEditorUserEdit(true, false);
+    vm.onEditorUserEdit(true, 1);
     expect(vm.recentFocusOpen).toBe(false);
-    vm.onEditorUserEdit(false, true);
+    vm.onEditorUserEdit(true, 2);
+    expect(vm.recentFocusOpen).toBe(true);
+    vm.onEditorUserEdit(false, 0);
     expect(vm.recentFocusOpen).toBe(false);
+    delete store.state.zoConfig.query_history_enabled;
+  });
 
+  it("stays closed on a bulk clear after Escape, and ArrowDown in an empty editor reopens it", async () => {
+    store.state.zoConfig.query_history_enabled = true;
+    wrapper = mount(SearchBar, {
+      attachTo: document.body,
+      global: {
+        provide: { store },
+        plugins: [i18n, router],
+        stubs: { QueryEditor: true, RecentSearchesFocusDropdown: true },
+      },
+    });
+    const vm = wrapper.vm as unknown as FocusDropdownVm & {
+      onEditorUserEdit: (isBlank: boolean, prevChars: number) => void;
+      onRecentEditorKeydown: (event: KeyboardEvent) => void;
+      searchObj: { data: { editorValue: string; query: string } };
+    };
     vm.searchObj.data.editorValue = "";
     vm.onQueryEditorFocus();
     expect(vm.recentFocusOpen).toBe(true);
-    vm.onEditorUserEdit(true, true);
+
+    const monaco = document.createElement("div");
+    monaco.className = "monaco-editor";
+    document.body.appendChild(monaco);
+    const key = (k: string) => {
+      const event = new KeyboardEvent("keydown", { key: k, cancelable: true, bubbles: true });
+      Object.defineProperty(event, "target", { value: monaco });
+      vm.onRecentEditorKeydown(event);
+      return event;
+    };
+    key("Escape");
+    expect(vm.recentFocusOpen).toBe(false);
+    vm.onEditorUserEdit(true, 2);
+    expect(vm.recentFocusOpen).toBe(false);
+
+    const down = key("ArrowDown");
     expect(vm.recentFocusOpen).toBe(true);
-    vm.onEditorUserEdit(false, true);
+    expect(down.defaultPrevented).toBe(true);
+
+    vm.recentFocusOpen = false;
+    vm.searchObj.data.editorValue = "code=200";
+    const typed = key("ArrowDown");
     expect(vm.recentFocusOpen).toBe(false);
-    vm.onEditorUserEdit(true, false);
-    expect(vm.recentFocusOpen).toBe(false);
+    expect(typed.defaultPrevented).toBe(false);
+    monaco.remove();
     delete store.state.zoConfig.query_history_enabled;
   });
 
@@ -156,7 +194,7 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     await vi.dynamicImportSettled();
     await flushPromises();
     const vm = wrapper.vm as unknown as FocusDropdownVm & {
-      onEditorUserEdit: (isBlank: boolean, wasBlank: boolean) => void;
+      onEditorUserEdit: (isBlank: boolean, prevChars: number) => void;
       searchObj: { data: { editorValue: string; query: string } };
     };
     vm.searchObj.data.editorValue = "";
@@ -175,8 +213,8 @@ describe("logs recent-searches focus dropdown and the editor's Escape", () => {
     vm.recentFocusOpen = false;
 
     dropdown.vm.$emit("dismiss");
-    vm.onEditorUserEdit(false, true);
-    vm.onEditorUserEdit(true, false);
+    vm.onEditorUserEdit(false, 0);
+    vm.onEditorUserEdit(true, 1);
     expect(vm.recentFocusOpen).toBe(false);
     delete store.state.zoConfig.query_history_enabled;
     router.currentRoute.value = route;

@@ -280,6 +280,16 @@ const modelIsBlank = (model: any): boolean => {
   return true;
 };
 
+// Counts non-blank characters, stopping at `cap`, so an edit never copies the whole document.
+const modelNonBlankChars = (model: any, cap = 2): number => {
+  let count = 0;
+  const lines: number = model?.getLineCount?.() ?? 0;
+  for (let line = 1; line <= lines && count < cap; line++) {
+    count += model.getLineContent(line).replace(/\s/g, "").length;
+  }
+  return Math.min(count, cap);
+};
+
 // Global commands report here; the model says which editor accepted.
 const onSuggestAccepted = (editor: any, lane: SuggestLane | "", chained: boolean) => {
   const config = editorConfigs.get(modelKey(editor?.getModel?.()));
@@ -1089,9 +1099,11 @@ export default defineComponent({
       });
       // Programmatic writes update it too, so a restore followed by a clear reads as non-empty → empty.
       let isBlank = modelIsBlank(editorObj.getModel());
+      let nonBlankChars = modelNonBlankChars(editorObj.getModel());
       editorObj.onDidChangeModelContent((e: any) => {
-        const wasBlank = isBlank;
-        isBlank = modelIsBlank(editorObj.getModel());
+        const prevChars = nonBlankChars;
+        nonBlankChars = modelNonBlankChars(editorObj.getModel());
+        isBlank = nonBlankChars === 0;
         const [change] = e?.changes ?? [];
         const chainSpace =
           chainState.typingSpace && e?.changes?.length === 1 && change.text === " ";
@@ -1101,7 +1113,7 @@ export default defineComponent({
           : null;
         if (!e?.isFlush && !programmatic) {
           pendingUserEdit = true;
-          emit("user-edit", isBlank, wasBlank);
+          emit("user-edit", isBlank, prevChars);
         } else {
           // The debounce emits the latest value, so a write landing on a typed one owns the origin.
           pendingUserEdit = false;

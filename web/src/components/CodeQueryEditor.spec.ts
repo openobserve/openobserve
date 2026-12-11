@@ -1055,7 +1055,7 @@ describe("CodeQueryEditor", () => {
         expect(wrapper.emitted("update:query")).toBeFalsy();
       });
 
-      it("passes whether the text is blank and was blank, counting a programmatic restore", async () => {
+      it("passes whether the text is blank and how many non-blank characters it held before, counting a programmatic restore", async () => {
         const lines = (...text: string[]) => {
           mockModel.getLineCount.mockReturnValue(text.length);
           mockModel.getLineContent.mockImplementation((line: number) => text[line - 1]);
@@ -1072,8 +1072,8 @@ describe("CodeQueryEditor", () => {
         lines("", "u");
         changeHandler()({ isFlush: false });
         expect(wrapper.emitted("user-edit")).toEqual([
-          [true, false],
-          [false, true],
+          [true, 2],
+          [false, 0],
         ]);
         lines("");
       });

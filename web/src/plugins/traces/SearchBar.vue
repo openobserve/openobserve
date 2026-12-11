@@ -1151,7 +1151,7 @@ export default defineComponent({
       if (props.assistantSet.has(field)) emit("assistant-set-cleared", field);
     };
 
-    const onRecentEditorEdit = (isBlank = false, _wasBlank = false) => {
+    const onRecentEditorEdit = (isBlank = false, _prevChars = 0) => {
       clearAssistantSet("query");
       recentFocusDismissed = false;
       recentFocusOpen.value = recentsOpenAfterEdit(
