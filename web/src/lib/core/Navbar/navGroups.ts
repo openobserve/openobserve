@@ -398,6 +398,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         icon: "memory",
         name: "aiFactoryOverview",
         feature: "ai_factory",
+        beta: true,
         activeOnRoutes: [
           "aiFactoryFleet",
           "aiFactoryWorkloads",
