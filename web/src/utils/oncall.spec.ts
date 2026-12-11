@@ -25,6 +25,10 @@ import type {
 } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_WEEK } from "@/ts/interfaces/oncall";
 import {
+  addPhoneStep,
+  matchNumberOf,
+  pairingPolls,
+  pairingRefusalOf,
   apiErrorMessage,
   apiErrorStatus,
   CHANNEL_WAKES,
@@ -2801,5 +2805,44 @@ describe("apiErrorMessage / apiErrorStatus", () => {
     expect(apiErrorStatus(new Error("offline"))).toBeUndefined();
     expect(apiErrorMessage(null)).toBeUndefined();
     expect(apiErrorStatus(undefined)).toBeUndefined();
+  });
+});
+
+describe("addPhoneStep", () => {
+  /// A2a-R3/R5: the dialog follows the server, and a refused approval outranks a stale poll.
+  it.each([
+    [null, null, false, "qr"],
+    ["waiting", null, false, "qr"],
+    ["waiting", null, true, "expired"],
+    ["pending_approval", null, false, "approve"],
+    ["pending_approval", "wrong_number", false, "wrongNumber"],
+    ["pending_approval", "burned", false, "burned"],
+    ["pending_approval", "expired", false, "expired"],
+    ["pending_approval", "already_approved", false, "added"],
+    ["approved", null, true, "added"],
+    ["burned", null, false, "burned"],
+    ["expired", null, false, "expired"],
+  ] as const)("%s with refusal %s, expired %s → %s", (status, refusal, expired, want) => {
+    expect(addPhoneStep(status, refusal, expired)).toBe(want);
+  });
+
+  it("polls only while the phone has not finished", () => {
+    expect([undefined, "waiting", "pending_approval"].every((s) => pairingPolls(s as never))).toBe(
+      true,
+    );
+    expect(["approved", "expired", "burned"].some((s) => pairingPolls(s as never))).toBe(false);
+  });
+
+  it("reads the refusal code, and nothing else, from a failed call", () => {
+    expect(pairingRefusalOf({ response: { data: { error: "wrong_number" } } })).toBe(
+      "wrong_number",
+    );
+    expect(pairingRefusalOf({ response: { data: { message: "boom" } } })).toBeNull();
+    expect(pairingRefusalOf(new Error("network"))).toBeNull();
+  });
+
+  it("accepts only a two-digit match number from 10 to 99", () => {
+    expect(matchNumberOf(" 42 ")).toBe(42);
+    for (const bad of ["", "7", "07", "100", "4a", "-1"]) expect(matchNumberOf(bad)).toBeNull();
   });
 });

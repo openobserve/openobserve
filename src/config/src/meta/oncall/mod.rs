@@ -20,6 +20,7 @@ pub mod chat;
 pub mod confidence;
 pub mod contact;
 pub mod device;
+pub mod pairing;
 pub mod policy;
 pub mod preset;
 pub mod rca;

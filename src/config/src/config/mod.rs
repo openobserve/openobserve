@@ -213,7 +213,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
 // and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
 // 199: create oncall_push_devices.
-pub const DB_SCHEMA_VERSION: u64 = 199;
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+pub const DB_SCHEMA_VERSION: u64 = 201;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

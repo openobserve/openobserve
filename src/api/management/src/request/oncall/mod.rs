@@ -18,6 +18,7 @@
 #[cfg(any(feature = "enterprise", test))]
 mod ack_page;
 pub mod devices;
+pub mod pairing;
 
 use axum::{
     extract::{Path, Query},

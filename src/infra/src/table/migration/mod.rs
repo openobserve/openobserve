@@ -333,6 +333,8 @@ mod m20261231_000011_unique_realtime_pipeline_source;
 mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000013_autoresolve_alert_links;
 mod m20261231_000014_create_oncall_push_devices;
+mod m20261231_000015_create_mobile_pairing_codes;
+mod m20261231_000016_create_mobile_sessions;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1131,6 +1133,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000012_create_alert_incident_links::Migration),
             Box::new(m20261231_000013_autoresolve_alert_links::Migration),
             Box::new(m20261231_000014_create_oncall_push_devices::Migration),
+            Box::new(m20261231_000015_create_mobile_pairing_codes::Migration),
+            Box::new(m20261231_000016_create_mobile_sessions::Migration),
         ]
     }
 }
@@ -1316,6 +1320,8 @@ mod tests {
         (197, "m20261231_000012_create_alert_incident_links"),
         (198, "m20261231_000013_autoresolve_alert_links"),
         (199, "m20261231_000014_create_oncall_push_devices"),
+        (200, "m20261231_000015_create_mobile_pairing_codes"),
+        (201, "m20261231_000016_create_mobile_sessions"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

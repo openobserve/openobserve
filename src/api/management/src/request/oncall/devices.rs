@@ -342,7 +342,7 @@ async fn device_views(
         .collect())
 }
 
-/// Deletes `owner`'s registration of `install_id` and says what must follow. [strong]
+/// Deletes the row, ends the install's session. [weak: a retry ends the session]
 #[cfg(any(feature = "enterprise", test))]
 async fn remove_device(
     org_id: &str,
@@ -350,13 +350,16 @@ async fn remove_device(
     install_id: &str,
     removed_by: Option<&str>,
 ) -> Result<(bool, Vec<RemovalAction>), infra::errors::Error> {
-    use infra::table::oncall_push_devices;
+    use infra::table::{mobile_sessions, oncall_push_devices};
 
     let device = oncall_push_devices::list_for(org_id, owner)
         .await?
         .into_iter()
         .find(|d| d.install_id == install_id);
     let deleted = oncall_push_devices::delete(org_id, owner, install_id).await?;
+    // Sessions are region-local, so only this region's is revoked here (Q6).
+    let now = config::utils::time::now_micros();
+    mobile_sessions::revoke_install(owner, install_id, now).await?;
     Ok((
         deleted,
         removal_actions(deleted, device.as_ref(), removed_by),
@@ -400,7 +403,7 @@ fn removal_actions(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn device(id: &str, org: &str, email: &str, install: &str) -> PushDevice {
@@ -483,7 +486,7 @@ mod tests {
         }
     }
 
-    async fn meta_store() -> bool {
+    pub(crate) async fn meta_store() -> bool {
         static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
         if std::env::var("ZO_META_STORE").is_err() {
             eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
@@ -557,6 +560,25 @@ mod tests {
         let others = remove_device(&org, "ana@o2.ai", "i_2", None).await.unwrap();
         assert_eq!(others, (false, vec![RemovalAction::Publish]));
         assert_eq!(device_views(&org, "bo@o2.ai", 10).await.unwrap().len(), 1);
+    }
+
+    /// A2a-R11: removing a device on the web ends that install's session and no other.
+    #[tokio::test]
+    async fn test_a_removal_ends_only_that_installs_session() {
+        use crate::request::mobile::tests::{live, paired};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_devices_session_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let one = paired(&org, &owner, "i_1", "k1").await;
+        let two = paired(&org, &owner, "i_2", "k2").await;
+
+        remove_device(&org, &owner, "i_1", None).await.unwrap();
+
+        assert!(!live(&one).await, "the removed install's session ended");
+        assert!(live(&two).await, "the other install's session stays");
     }
 
     #[cfg(not(feature = "enterprise"))]
