@@ -381,8 +381,19 @@
                   />
                 </div>
                 <div class="flex flex-col items-start gap-2 ps-34 max-md:ps-0">
-                  <OText v-if="emailLocked" variant="meta" data-test="oncall-policy-email-locked">
+                  <OText
+                    v-if="current.channels.includes('slack')"
+                    variant="meta"
+                    data-test="oncall-policy-email-locked"
+                  >
                     {{ t("oncall.policyEmailLockedBySlack") }}
+                  </OText>
+                  <OText
+                    v-if="pushOn && current.channels.includes('push')"
+                    variant="meta"
+                    data-test="oncall-policy-email-locked-push"
+                  >
+                    {{ t("oncall.policyEmailLockedByPush") }}
                   </OText>
                   <span
                     v-if="phoneWithoutEmail(current)"
@@ -653,6 +664,7 @@ import {
   phoneWithoutEmail,
   priorityLabel,
   resolveLadder,
+  shownChannels,
 } from "@/utils/oncall";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { serverMessageOf } from "@/utils/slackLink";
@@ -894,14 +906,25 @@ async function saveChannelAfterPolicy(): Promise<boolean> {
 
 const slackEnabled = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
 
+const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
+// No phone can receive push until devices exist, so the box shows only so a save keeps a stored push tick.
+const loadedHasPush = computed(
+  () => props.policy?.rungs.some((rung) => rung.channels.includes("push")) ?? false,
+);
 // Only channels a Notifier can send; a stored Slack tick stays while Slack is off so it can be unticked.
 const channels = computed(() =>
   DELIVERABLE_CHANNELS.filter(
-    (c) => c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack"),
+    (c) =>
+      (c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack")) &&
+      (c !== "push" || (pushOn.value && loadedHasPush.value)),
   ),
 );
-/// DM-2: a page never goes by Slack alone, so Email stays ticked and locked while Slack is.
-const emailLocked = computed(() => current.value?.channels.includes("slack") ?? false);
+/// Channels that tick and lock Email: each reaches only the people set up for it; Mobile app only while push is on.
+const emailLocking = computed(() => shownChannels<Channel>(["slack", "push"], pushOn.value));
+/// DM-2, MP-3: a page never goes by Slack or Mobile app alone, so Email stays ticked and locked while either is.
+const emailLocked = computed(() =>
+  emailLocking.value.some((c) => current.value?.channels.includes(c) ?? false),
+);
 const savingSlack = ref(false);
 
 /// The Slack card's change, written now with the team's stored list; the list's draft is left alone.
@@ -1287,7 +1310,9 @@ function addStep(rung: PriorityRung) {
 function toggleChannel(rung: PriorityRung, channel: Channel, on: boolean) {
   if (on) {
     if (!rung.channels.includes(channel)) rung.channels.push(channel);
-    if (channel === "slack" && !rung.channels.includes("email")) rung.channels.push("email");
+    if (emailLocking.value.includes(channel) && !rung.channels.includes("email")) {
+      rung.channels.push("email");
+    }
   } else {
     rung.channels = rung.channels.filter((c) => c !== channel);
   }

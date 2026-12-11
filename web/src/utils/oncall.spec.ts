@@ -1435,6 +1435,7 @@ describe("CHANNEL_WAKES", () => {
   it.each([
     ["email", false],
     ["slack", false],
+    ["push", true],
     ["sms", true],
     ["voice", true],
     ["webhook", false],
@@ -1453,6 +1454,9 @@ describe("phoneWithoutEmail", () => {
     [["email", "sms"], 1, false],
     [["email", "sms", "voice"], 1, false],
     [["webhook"], 1, false],
+    [["slack"], 1, true],
+    [["push"], 1, true],
+    [["email", "slack", "push"], 1, false],
     [[], 1, false],
     [["sms"], 0, false],
   ] as const)("%j with %i steps needs Email: %s", (channels, steps, expected) => {
