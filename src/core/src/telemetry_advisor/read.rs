@@ -122,10 +122,34 @@ pub enum IgnoreState {
     All,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingGroup {
+    IndexAdvice,
+    StreamSummary,
+}
+
+impl FindingGroup {
+    pub(super) fn kinds(self) -> &'static [FindingKind] {
+        match self {
+            Self::IndexAdvice => &[
+                FindingKind::IndexAdd,
+                FindingKind::IndexRemove,
+                FindingKind::IndexAddFullText,
+                FindingKind::QueryUseMatchAll,
+                FindingKind::QueryUseStrMatch,
+            ],
+            Self::StreamSummary => &[FindingKind::UnusedStream, FindingKind::FieldCount],
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(default)]
 pub struct FindingParams {
     pub kind: Option<FindingKind>,
+    #[param(inline)]
+    pub group: Option<FindingGroup>,
     pub stream_type: Option<StreamType>,
     /// One stream's judgments, for its detail page.
     pub stream_name: Option<String>,
@@ -517,6 +541,11 @@ pub fn select_findings(views: Vec<FindingView>, params: &FindingParams) -> Vec<F
     let mut views: Vec<FindingView> = views
         .into_iter()
         .filter(|view| params.kind.is_none_or(|kind| view.finding.kind == kind))
+        .filter(|view| {
+            params
+                .group
+                .is_none_or(|group| group.kinds().contains(&view.finding.kind))
+        })
         .filter(|view| params.stream_type.is_none_or(|t| view.stream_type == t))
         .filter(|view| {
             params
@@ -916,6 +945,51 @@ mod tests {
             .map(|v| v.stream_name)
             .collect();
         assert_eq!(streams, HashSet::from(["app".to_string()]));
+    }
+
+    #[test]
+    fn finding_groups_filter_before_paging_and_keep_banner_ignore_state() {
+        let rows = (0..500)
+            .map(|i| finding(FindingKind::IndexAddFullText, "app", &format!("f{i}"), 0.0))
+            .chain([
+                finding(FindingKind::QueryUseMatchAll, "app", "message", 0.0),
+                finding(FindingKind::FieldCount, "app", "", 1.0),
+                finding(FindingKind::SensitiveField, "app", "password", 2.0),
+                finding(FindingKind::IndexRemove, "app", "old_field", 3.0),
+                finding(FindingKind::IndexAdd, "other", "unrelated", 4.0),
+            ])
+            .collect::<Vec<_>>();
+        let ignores = [
+            ignore("index_remove", "app", "old_field"),
+            ignore("field_count", "app", ""),
+        ];
+        let views = finding_views(&rows, &ignores, &None);
+        let advice: FindingParams = serde_json::from_value(json!({
+            "group": "index_advice",
+            "stream_type": "logs",
+            "stream_name": "app",
+            "page": 2,
+            "page_size": 500,
+        }))
+        .unwrap();
+        let page = paged(select_findings(views.clone(), &advice), &advice.paging());
+        assert_eq!(page.total, 501);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].finding.kind, FindingKind::QueryUseMatchAll);
+        assert_eq!(page.items[0].finding.field, "message");
+
+        let summary: FindingParams = serde_json::from_value(json!({
+            "group": "stream_summary",
+            "stream_type": "logs",
+            "stream_name": "app",
+            "state": "all",
+            "page_size": 2,
+        }))
+        .unwrap();
+        let page = paged(select_findings(views, &summary), &summary.paging());
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].finding.kind, FindingKind::FieldCount);
+        assert!(page.items[0].ignore.is_some());
     }
 
     #[test]

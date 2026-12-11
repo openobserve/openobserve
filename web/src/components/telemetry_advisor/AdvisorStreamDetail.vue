@@ -135,11 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="sub === 'index'"
         :stream-type="streamType"
         :stream="stream"
-        :findings="findings"
-        :loading="findingsQuery.isPending.value"
-        :fetching="findingsQuery.isFetching.value"
         :window-days="windowDays"
-        @refresh="findingsQuery.refetch()"
       />
       <AdvisorStreamSensitive v-else-if="sub === 'sensitive'" :stream="stream" />
       <AdvisorServicesTab
@@ -209,10 +205,11 @@ const summaryQuery = useQuery(() =>
 const findingsQuery = useQuery(() =>
   Object.assign(
     advisorFindingsQuery(orgId.value, {
+      group: "stream_summary",
       stream_type: props.streamType,
       stream_name: props.stream,
       state: "all",
-      page_size: 500,
+      page_size: 2,
     }),
     { enabled: !!orgId.value },
   ),

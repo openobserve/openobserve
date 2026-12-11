@@ -255,6 +255,7 @@ export type FieldSort =
 
 export interface FindingParams {
   kind?: FindingKind;
+  group?: "index_advice" | "stream_summary";
   stream_type?: AdvisorStreamType;
   stream_name?: string;
   state?: "open" | "ignored" | "all";

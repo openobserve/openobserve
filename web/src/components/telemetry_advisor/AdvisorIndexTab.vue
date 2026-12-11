@@ -24,11 +24,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data="rows"
       :columns="columns"
       row-key="finding_key"
-      pagination="none"
+      pagination="server"
+      :current-page="page"
+      :page-size="pageSize"
+      :page-size-options="PAGE_SIZES"
+      :total-count="total"
       :show-global-filter="false"
-      :loading="loading"
+      :loading="findingsQuery.isPending.value"
+      :error="loadError"
       :row-actions="rowActions"
       data-test="telemetry-advisor-index-table"
+      @pagination-change="onPageChange"
     >
       <template #toolbar>
         <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
@@ -40,10 +46,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="outline"
           size="icon-sm"
           icon-left="refresh"
-          :loading="fetching"
+          :loading="findingsQuery.isFetching.value"
           :aria-label="t('telemetryAdvisor.refresh')"
           data-test="telemetry-advisor-index-refresh"
-          @click="emit('refresh')"
+          @click="refresh"
         >
           <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
         </OButton>
@@ -65,16 +71,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #empty>
         <OEmptyState size="inline" icon="info" :title="t('telemetryAdvisor.index.empty')" />
       </template>
+      <template #error="{ message }">
+        <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+      </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
 import OText from "@/lib/core/Typography/OText.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -82,7 +92,13 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import type { AdvisorStreamType, FindingKind, FindingView } from "@/services/telemetry_advisor";
+import {
+  serverMessage,
+  type AdvisorStreamType,
+  type FindingKind,
+  type FindingView,
+} from "@/services/telemetry_advisor";
+import { advisorFindingsQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import { logsLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
@@ -90,19 +106,45 @@ import { logsLocation, streamSettingsLocation, subTabFor } from "./advisorRoute"
 const props = defineProps<{
   streamType: AdvisorStreamType;
   stream: string;
-  findings: FindingView[];
-  loading: boolean;
-  fetching: boolean;
   windowDays: number;
 }>();
-const emit = defineEmits<{ refresh: [] }>();
+
+const PAGE_SIZES = [20, 50, 100];
 
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
+const page = ref(1);
+const pageSize = ref(PAGE_SIZES[0]);
+const findingsQuery = useQuery(() =>
+  Object.assign(
+    advisorFindingsQuery(orgId.value, {
+      group: "index_advice",
+      stream_type: props.streamType,
+      stream_name: props.stream,
+      page: page.value,
+      page_size: pageSize.value,
+    }),
+    { enabled: !!orgId.value },
+  ),
+);
 const rows = computed(() =>
-  props.findings.filter((f) => !f.ignore && subTabFor(f.kind, f.stream_type) === "index"),
+  (findingsQuery.data.value?.items ?? []).filter(
+    (f) => !f.ignore && subTabFor(f.kind, f.stream_type) === "index",
+  ),
+);
+const total = computed(() => findingsQuery.data.value?.total ?? 0);
+const loadError = computed(() =>
+  findingsQuery.isError.value ? (serverMessage(findingsQuery.error.value) ?? "") : null,
+);
+
+watch(
+  () => findingsQuery.data.value,
+  (result) => {
+    if (!result || result.items.length > 0) return;
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(result.total / pageSize.value)));
+  },
 );
 const effects = computed<Partial<Record<FindingKind, I18nText>>>(() => ({
   index_remove: t("telemetryAdvisor.index.removeEffect"),
@@ -151,4 +193,14 @@ const rowActions = computed(() => [
     },
   },
 ]);
+
+const onPageChange = ({ page: next, size }: OTablePaginationParams) => {
+  if (size !== pageSize.value) {
+    pageSize.value = size;
+    page.value = 1;
+    return;
+  }
+  page.value = next;
+};
+const refresh = () => void findingsQuery.refetch();
 </script>

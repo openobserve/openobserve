@@ -1,0 +1,103 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { ref } from "vue";
+import { flushPromises, shallowMount } from "@vue/test-utils";
+import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
+import { describe, expect, it, vi } from "vitest";
+import OTable from "@/lib/core/Table/OTable.vue";
+import i18n from "@/locales";
+import type { FindingParams } from "@/services/telemetry_advisor";
+import AdvisorIndexTab from "./AdvisorIndexTab.vue";
+
+const { findings } = vi.hoisted(() => ({ findings: vi.fn() }));
+
+vi.mock("@/composables/query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/query")>()),
+  useOrgId: () => ref("acme"),
+}));
+vi.mock("@/composables/telemetryAdvisor/useAdvisorRights", () => ({
+  useAdvisorRights: () => ({ canPost: ref(true) }),
+}));
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/telemetry_advisor")>();
+  return { ...actual, default: { ...actual.default, findings } };
+});
+
+describe("AdvisorIndexTab", () => {
+  it("requests a bounded later page of index advice when the table changes page", async () => {
+    const last = {
+      kind: "query_use_match_all",
+      finding_key: "query_use_match_all/logs/app/message",
+      stream_type: "logs",
+      stream_name: "app",
+      field: "message",
+    };
+    const firstPage = Array.from({ length: 20 }, (_, i) => ({
+      ...last,
+      kind: "index_add_full_text",
+      finding_key: `index_add_full_text/logs/app/f${i}`,
+      field: `f${i}`,
+    }));
+    findings.mockImplementation(async (_org: string, params: FindingParams) => ({
+      data: {
+        items: params.page === 26 ? [last] : firstPage,
+        page: params.page,
+        page_size: params.page_size,
+        total: 501,
+      },
+    }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const props = {
+      streamType: "logs" as const,
+      stream: "app",
+      windowDays: 30,
+    };
+    const wrapper = shallowMount(AdvisorIndexTab, {
+      props,
+      global: { plugins: [i18n, [VueQueryPlugin, { queryClient }]] },
+    });
+    try {
+      await flushPromises();
+      const table = wrapper.getComponent(OTable);
+      expect(table.props("pagination")).toBe("server");
+      expect(table.props("totalCount")).toBe(501);
+      expect(table.props("data")).toEqual(firstPage);
+      const scope = { group: "index_advice", stream_type: "logs", stream_name: "app" };
+      expect(findings).toHaveBeenCalledExactlyOnceWith(
+        "acme",
+        { ...scope, page: 1, page_size: 20 },
+        expect.any(AbortSignal),
+      );
+
+      table.vm.$emit("pagination-change", { page: 26, size: 20 });
+      await flushPromises();
+
+      expect(findings).toHaveBeenLastCalledWith(
+        "acme",
+        { ...scope, page: 26, page_size: 20 },
+        expect.any(AbortSignal),
+      );
+      expect(table.props("data")).toEqual([last]);
+    } finally {
+      wrapper.unmount();
+      queryClient.clear();
+    }
+  });
+});
