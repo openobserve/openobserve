@@ -15,6 +15,8 @@
 
 //! Moves each synthetics environment's OpenFGA tuples from its name to its id.
 
+use std::collections::HashSet;
+
 use infra::table::synthetics_environments::{self, SyntheticsEnvironmentRecord};
 use o2_openfga::{authorizer, config::get_config as get_ofga_config, meta::mapping::OFGA_MODELS};
 use sea_orm::ConnectionTrait;
@@ -30,8 +32,12 @@ pub async fn migrate_synthetic_environment_ids<C: ConnectionTrait>(
     }
     let key = OFGA_MODELS.get("synthetic_environment").unwrap().key;
     let envs = synthetics_environments::list_all(db).await?;
+    let ids: HashSet<(&str, &str)> = envs
+        .iter()
+        .map(|env| (env.org_id.as_str(), env.id.as_str()))
+        .collect();
     let mut moved = 0;
-    for env in envs.iter().filter(|env| needs_move(env)) {
+    for env in envs.iter().filter(|env| needs_move(env, &ids)) {
         authorizer::authz::rename_object(
             std::slice::from_ref(&env.org_id),
             &format!("{key}:{}", env.name),
@@ -48,8 +54,10 @@ pub async fn migrate_synthetic_environment_ids<C: ConnectionTrait>(
 }
 
 /// The global environment keeps its object, and a row whose id is its name has nothing to move.
-fn needs_move(env: &SyntheticsEnvironmentRecord) -> bool {
-    env.fga_key() != env.name
+/// A name that is also an id in the org (a user may name an environment like a KSUID) is skipped:
+/// `:<name>` then holds the other environment's id grants, which must stay where they are.
+fn needs_move(env: &SyntheticsEnvironmentRecord, ids: &HashSet<(&str, &str)>) -> bool {
+    env.fga_key() != env.name && !ids.contains(&(env.org_id.as_str(), env.name.as_str()))
 }
 
 #[cfg(test)]
@@ -71,8 +79,19 @@ mod tests {
 
     #[test]
     fn only_a_non_global_environment_moves_from_name_to_id() {
-        assert!(needs_move(&env("2Zx9abc", "prod", false)));
-        assert!(needs_move(&env("acme/prod", "prod", false)));
-        assert!(!needs_move(&env("global_acme", "global", true)));
+        let ids = HashSet::new();
+        assert!(needs_move(&env("2Zx9abc", "prod", false), &ids));
+        assert!(needs_move(&env("acme/prod", "prod", false), &ids));
+        assert!(!needs_move(&env("global_acme", "global", true), &ids));
+    }
+
+    #[test]
+    fn a_name_that_is_another_environments_id_keeps_that_environments_grants() {
+        let ids = HashSet::from([("acme", "2Zx9KKKK")]);
+        assert!(!needs_move(&env("2Zx9LLLL", "2Zx9KKKK", false), &ids));
+        assert!(needs_move(
+            &env("2Zx9LLLL", "2Zx9KKKK", false),
+            &HashSet::from([("other", "2Zx9KKKK")])
+        ));
     }
 }

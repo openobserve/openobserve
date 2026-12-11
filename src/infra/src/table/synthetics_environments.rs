@@ -267,9 +267,13 @@ async fn apply_upsert_in<C: ConnectionTrait>(
     record: &SyntheticsEnvironmentRecord,
 ) -> Result<bool, errors::Error> {
     let mut record = record.clone();
-    // Names never change after create, so a stored name that differs is a loser's rename. Keep
-    // it, or a message sent before the rename would take the winner's name back.
-    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await? {
+    // Names never change after create, so a different name is a loser's rename. A rename is
+    // one-way: keep the stored loser name against a stale message, and take the incoming loser
+    // name when another region renamed this row and this region did not (the winner was deleted
+    // here first). Both regions then end with the loser name, whichever way a resync runs.
+    if let Some(stored) = get_by_id(conn, &record.org_id, &record.id).await?
+        && record.name != loser_name(&stored.name, &record.id)
+    {
         record.name = stored.name;
     }
     // Two regions can create one name at once, each with its own random id. Every region runs
@@ -529,6 +533,40 @@ mod tests {
         assert!(apply_upsert(&db, &life("remote", 10)).await.unwrap());
         assert_eq!(name_of(&db, "local").await, "staging");
         assert_eq!(name_of(&db, "remote").await, "staging.remote");
+    }
+
+    /// Hengfei's sequence: X and Y race for `staging`, Y wins. Region A gets put(Y) then
+    /// delete(Y), so X is `staging.x`. Region B deletes Y before put(X), so X is `staging`.
+    #[tokio::test]
+    async fn the_survivor_has_one_name_after_a_resync_in_either_direction() {
+        async fn regions() -> (DatabaseConnection, DatabaseConnection) {
+            let a = db().await;
+            add(&a, &life("x", 10)).await.unwrap();
+            apply_upsert(&a, &life("y", 20)).await.unwrap();
+            Entity::delete_by_id("y").exec(&a).await.unwrap();
+            assert_eq!(name_of(&a, "x").await, "staging.x");
+
+            let b = db().await;
+            apply_upsert(&b, &life("x", 10)).await.unwrap();
+            assert_eq!(name_of(&b, "x").await, "staging");
+            (a, b)
+        }
+        async fn resync(from: &DatabaseConnection, to: &DatabaseConnection) {
+            let row = get_by_id(from, "acme", "x").await.unwrap().unwrap();
+            apply_upsert(to, &row).await.unwrap();
+        }
+
+        let (a, b) = regions().await;
+        resync(&a, &b).await;
+        assert_eq!(name_of(&b, "x").await, "staging.x");
+        resync(&b, &a).await;
+        assert_eq!(name_of(&a, "x").await, "staging.x");
+
+        let (a, b) = regions().await;
+        resync(&b, &a).await;
+        assert_eq!(name_of(&a, "x").await, "staging.x");
+        resync(&a, &b).await;
+        assert_eq!(name_of(&b, "x").await, "staging.x");
     }
 
     #[tokio::test]

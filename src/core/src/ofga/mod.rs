@@ -162,6 +162,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         && meta.version == existing_model.version
     {
         log::info!("[OFGA:Local] model already exists & no changes required");
+        sweep_environment_grants(&meta.version, &existing_model.store_id);
         if !init_tuples.is_empty() {
             match update_tuples(init_tuples, vec![]).await {
                 Ok(_) => {
@@ -308,7 +309,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
 
             if matched {
-                sweep_environment_grants(&latest_model_version);
+                sweep_environment_grants(&latest_model_version, "");
                 // No further openfga init required, as the meta table version was already updated
                 // by some other node. Hence simply unlock and return from here.
                 dist_lock::unlock(&locker)
@@ -701,9 +702,13 @@ fn moves_environment_grants(existing: &str, latest: &str) -> bool {
 /// Best effort on every start once 0.0.76 is live: moves name grants the one-time move could not
 /// see, such as an environment still replicating from another region, or one an older node made
 /// during the rollout. Each start finds less to move, so a failure is only logged.
-fn sweep_environment_grants(latest: &str) {
+/// `store_id` is set when the caller has not registered the store yet; empty keeps the current one.
+fn sweep_environment_grants(latest: &str, store_id: &str) {
     if !version_compare::compare_to(latest, "0.0.76", version_compare::Cmp::Ge).unwrap_or(false) {
         return;
+    }
+    if !store_id.is_empty() {
+        o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
     }
     tokio::spawn(async {
         if let Err(e) = migrations::migrate_synthetic_environment_ids().await {
