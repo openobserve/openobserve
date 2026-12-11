@@ -37,7 +37,7 @@ use o2_enterprise::enterprise::{
 use tokio::sync::mpsc;
 
 use crate::{
-    grpc_search::{JobOutput, grpc_search_job},
+    grpc_search::{GrpcOutput, grpc_search},
     grpc_server::generate_result_path,
 };
 
@@ -116,14 +116,14 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
+async fn search_job(job: &Job) -> Result<GrpcOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
     req.raw_streams = Some(job_raw_streams(job, &req).await);
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
-    Ok(grpc_search_job(
+    Ok(grpc_search(
         &job.trace_id,
         &job.org_id,
         StreamType::from(job.stream_type.as_str()),
@@ -134,10 +134,10 @@ async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
 }
 
 /// Marks the job done, writing the result first when an older querier returned it inline.
-async fn finish_job(job: &Job, output: JobOutput) -> Result<(), anyhow::Error> {
+async fn finish_job(job: &Job, output: GrpcOutput) -> Result<(), anyhow::Error> {
     let path = match output {
-        JobOutput::Stored(path) => path,
-        JobOutput::Inline(mut response) => {
+        GrpcOutput::Stored(path) => path,
+        GrpcOutput::Inline(mut response) => {
             response.set_trace_id(job.trace_id.clone());
             let path = generate_result_path(job.created_at, &job.trace_id, None);
             storage::put("", &path, json::to_vec(&response)?.into()).await?;
@@ -485,7 +485,7 @@ mod tests {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("finish-stored").await;
         let path = generate_result_path(job.created_at, &job.trace_id, None);
-        finish_job(&job, JobOutput::Stored(path.clone()))
+        finish_job(&job, GrpcOutput::Stored(path.clone()))
             .await
             .unwrap();
         let row = get(&job.id, "acme").await.unwrap();
@@ -496,7 +496,7 @@ mod tests {
     async fn a_job_writes_an_inline_result_from_an_older_querier() {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("finish-inline").await;
-        finish_job(&job, JobOutput::Inline(Box::default()))
+        finish_job(&job, GrpcOutput::Inline(Box::default()))
             .await
             .unwrap();
         let row = get(&job.id, "acme").await.unwrap();

@@ -4250,10 +4250,7 @@ mod tests {
         ];
         // A DBM read reaches the search layer through any of these, and each can return a
         // partial response.
-        let entrypoints = [
-            "search_service::search(",
-            "search_service::grpc_search::grpc_search(",
-        ];
+        let entrypoints = ["search_service::search(", "grpc_search("];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
