@@ -29,7 +29,7 @@ use {
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_or_create_trace_id, get_search_event_context_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request,
         },
     },
     crate::search::{
@@ -142,10 +142,6 @@ pub async fn submit_job(
         if let Err(e) = req.decode() {
             return MetaHttpResponse::bad_request(e);
         }
-
-        req.use_cache = get_use_cache_from_request(&query);
-        // search jobs never refresh the shared aggregation cache
-        req.clear_cache = false;
 
         // update timeout
         if req.timeout == 0 {

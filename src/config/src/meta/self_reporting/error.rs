@@ -31,6 +31,45 @@ pub struct ErrorData {
     pub error_source: ErrorSource,
 }
 
+impl ErrorData {
+    /// The strings and pipeline values this row owns, as an estimate for the memory quota.
+    pub fn heap_bytes(&self) -> usize {
+        let opt = |s: &Option<String>| s.as_ref().map_or(0, String::len);
+        let source = match &self.error_source {
+            ErrorSource::Function(fe) => fe.function_name.len() + fe.error.len(),
+            ErrorSource::Pipeline(pe) => {
+                let nodes = pe.node_errors.iter().map(|(id, node)| {
+                    let errors = node.errors.iter().map(|(error, value)| {
+                        size_of::<(String, Option<serde_json::Value>)>()
+                            + error.len()
+                            + value.as_ref().map_or(0, super::estimated_json_bytes)
+                    });
+                    size_of::<(String, NodeErrors)>()
+                        + id.len()
+                        + node.node_id.len()
+                        + node.node_type.len()
+                        + node.function_name.as_ref().map_or(0, String::len)
+                        + errors.sum::<usize>()
+                });
+                pe.pipeline_id.len()
+                    + pe.pipeline_name.len()
+                    + opt(&pe.error)
+                    + nodes.sum::<usize>()
+            }
+            ErrorSource::SsoClaimParser(ce) => {
+                ce.function_name.len() + ce.error_type.len() + ce.error.len() + opt(&ce.claims_json)
+            }
+            ErrorSource::OrgStorage(ose) => ose.org_id.len() + ose.error.len(),
+            ErrorSource::Alert
+            | ErrorSource::Dashboard
+            | ErrorSource::Ingestion
+            | ErrorSource::Search
+            | ErrorSource::Other => 0,
+        };
+        self.stream_params.org_id.len() + self.stream_params.stream_name.len() + source
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ErrorSource {
     Alert,

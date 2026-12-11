@@ -29478,6 +29478,7 @@
         "notAssessed": "Değerlendirilmedi"
       },
       "noLimitHint": "Bu motorun alıcısı kendi başına bir bağlantı limiti yayınlamaz, bu yüzden yalnızca sayı gösterilir. Kurulum kartının bağlantı limiti tarifi (sqlquery/mysql_limits) max_connections'ı toplar ve bunu yüzdeye dönüştürür.",
+      "noLimitPublishedHint": "Bu motorun alıcısı bir bağlantı sınırı yayımlamaz, bu yüzden yalnızca sayı gösterilir.",
       "trendLabel": "Seçilen zaman aralığındaki bağlantılar",
       "cacheHit": "Önbellek isabeti {percent}",
       "deadlocks": "{count} kilitlenme | {count} kilitlenme",
@@ -29492,7 +29493,7 @@
         "noReceiverHint": "Uygulamalarınız bu veritabanını sorguluyor, ancak bu veritabanı için hiçbir {engine} alıcısı sunucu metriği göndermiyor. Bu sütunu doldurmak için toplayıcınıza {engine} alıcısını ekleyin.",
         "noReceiverMariadbHint": "Uygulamalarınız bu MariaDB sunucusunu sorguluyor, ancak onun için sunucu metriği gönderen hiçbir şey yok. Ayrı bir MariaDB alıcısı yok — bu örneğe bir MySQL alıcısı yönlendirin ve metrikleri bu sütunu doldursun.",
         "engineUnsupported": "{engine} için toplanmadı",
-        "engineUnsupportedHint": "Örnek metrikleri PostgreSQL, MySQL ve MariaDB için toplanır — {engine} için henüz bir alıcı bağlı değil, bu yüzden bu sütun boş kalır. Bu bir kapsam notudur, bir sağlık kararı değildir.",
+        "engineUnsupportedHint": "Örnek metrikleri PostgreSQL, MySQL, MariaDB, SQL Server ve MongoDB için toplanır — {engine} için henüz bir alıcı bağlı değil, bu yüzden bu sütun boş kalır. Bu bir kapsam notudur, bir sağlık kararı değildir.",
         "unreadable": "Örnek metrikleri okunamadı",
         "unreadableHint": "Metrik akışları mevcut ancak okunamadı. Bu genellikle veritabanıyla ilgili bir sorundan ziyade bir izin sorunudur."
       },
