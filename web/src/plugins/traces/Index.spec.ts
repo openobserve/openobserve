@@ -1011,6 +1011,17 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(noStreams()).toBe("false");
     });
 
+    it("leaves the search bar enabled when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("stream list unavailable"));
+      wrapper = mountIndex();
+      await flushPromises();
+      await rerender();
+
+      expect(mockSearchObj.loadingStream).toBe(false);
+      expect(mockSearchObj.data.stream.streamLists).toEqual([]);
+      expect(noStreams()).toBe("false");
+    });
+
     it("enables the search bar again as soon as a trace stream appears", async () => {
       mockGetStreams.mockResolvedValue({ list: [] });
       wrapper = mountIndex();
