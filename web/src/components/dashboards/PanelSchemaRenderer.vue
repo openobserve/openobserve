@@ -708,6 +708,12 @@ export default defineComponent({
       required: false,
       type: Boolean,
     },
+    // Off by default: only a dashboard panel names an unset tooltip time by its bucket.
+    autoTooltipTimeFormat: {
+      default: false,
+      required: false,
+      type: Boolean,
+    },
     allowAnnotationsAPI: {
       default: true,
       required: false,
@@ -1751,6 +1757,7 @@ export default defineComponent({
             loading.value,
             filteredSparklineData.value,
             panelSchema.value?.type === "custom_chart" ? buildCustomChartContext() : undefined,
+            props.autoTooltipTimeFormat,
           );
           // Superseded while awaiting: its data is older than what is coming.
           if (superseded()) return;

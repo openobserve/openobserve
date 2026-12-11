@@ -206,6 +206,19 @@ describe("AlertListPanelRenderer", () => {
     expect(view.find('[data-test="dashboard-alert-list-panel-error"]').exists()).toBe(true);
   });
 
+  it("labels a composite row with its children count", async () => {
+    get.mockResolvedValue({
+      data: {
+        list: [
+          { ...alerts[0], alert_id: "c3", name: "c3", alert_type: "composite", child_count: 3 },
+        ],
+      },
+    });
+    const view = await mountPanel();
+
+    expect(view.findAll("tbody tr")[0].findAll("td")[0].text()).toContain("3 children");
+  });
+
   it("keeps the Name column at its floor when no alert matches", async () => {
     get.mockResolvedValue({ data: { list: [] } });
     const view = await mountPanel();

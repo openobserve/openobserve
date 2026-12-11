@@ -3683,6 +3683,13 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(row.alert_id).toBe("composite-1");
     });
 
+    // The row's count reads this key; the dashboards Alert list keeps its own children count.
+    it("counts a composite's sub-alerts, one in the singular", () => {
+      const t = i18n.global.t as (key: string, named: Record<string, unknown>) => string;
+      expect(t("alerts.composite.subAlertCount", { count: 1 })).toBe("1 sub-alert");
+      expect(t("alerts.composite.subAlertCount", { count: 3 })).toBe("3 sub-alerts");
+    });
+
     it("exposes Composite as a distinct list filter", async () => {
       const wrapper: any = await mountAlertList();
       await waitData(wrapper);

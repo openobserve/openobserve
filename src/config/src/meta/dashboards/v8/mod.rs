@@ -720,6 +720,8 @@ pub struct PanelConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     tooltip_sort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    tooltip_time_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     y_axis_scale: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<f64>)]
@@ -974,6 +976,7 @@ impl Default for PanelConfig {
             row_sort: None,
             tooltip_mode: None,
             tooltip_sort: None,
+            tooltip_time_format: None,
             y_axis_scale: None,
             y_axis_log_base: None,
             y_axis_label: None,
@@ -3446,6 +3449,7 @@ mod tests {
     fn parity_panel_config_fields() -> serde_json::Value {
         let mut fields = serde_json::json!({
             "tooltip_sort": "desc",
+            "tooltip_time_format": "date",
             "y_axis_scale": "log",
             "y_axis_log_base": 2.0,
             "y_axis_label": "Latency",

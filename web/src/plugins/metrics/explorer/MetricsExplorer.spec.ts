@@ -289,6 +289,14 @@ describe("MetricsExplorer wiring", () => {
     visualizePanel = null;
   });
 
+  it("keeps the filter bar at least the shared toolbar-row height the AI side panel's header uses", () => {
+    const wrapper = mountExplorer();
+
+    expect(wrapper.get('[data-test="metrics-explorer-filter-bar"]').classes()).toContain(
+      "min-h-toolbar-row",
+    );
+  });
+
   describe("a label filter must not leave the visible cards on skeletons", () => {
     /**
      * Adding a filter invalidates every preview (the query text changes), and the

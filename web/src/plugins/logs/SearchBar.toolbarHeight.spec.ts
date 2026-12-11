@@ -96,6 +96,13 @@ describe("SearchBar — toolbar controls match the view-mode toggle height", () 
     }
   });
 
+  it("gives the toolbar row the shared toolbar-row height the AI side panel's header also uses", async () => {
+    wrapper = mountSearchBar(1600);
+    await flushPromises();
+
+    expect(wrapper.get("#searchBarComponent > div").classes()).toContain("lg:h-toolbar-row");
+  });
+
   it("gives the narrow-width view-mode dropdown button the same 34px height", async () => {
     wrapper = mountSearchBar();
     await flushPromises();

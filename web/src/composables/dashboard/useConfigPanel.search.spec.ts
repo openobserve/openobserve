@@ -41,6 +41,7 @@ const searchFor = async (type: string, query: string) => {
           computed(() => false),
           computed(() => false),
           computed(() => false),
+          computed(() => false),
         );
         return () => h("div");
       },

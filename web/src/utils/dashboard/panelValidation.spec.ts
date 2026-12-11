@@ -550,6 +550,7 @@ describe("validatePanel on cartesian settings", () => {
       run({
         tooltip_mode: "single",
         tooltip_sort: "asc",
+        tooltip_time_format: "date",
         y_axis_scale: "log",
         y_axis_log_base: 2,
         line_style: "dotted",
@@ -2061,6 +2062,7 @@ describe("panel config value errors name the setting by its UI label", () => {
   it.each([
     ["line", "tooltip_mode", "x", unsupported("dashboard.chartTooltipMode")],
     ["line", "tooltip_sort", "x", unsupported("dashboard.tooltipSort")],
+    ["line", "tooltip_time_format", "x", unsupported("dashboard.tooltipTimeFormat")],
     ["line", "y_axis_scale", "x", unsupported("dashboard.yAxisScale")],
     ["line", "line_style", "x", unsupported("dashboard.lineStyle")],
     ["stacked", "stack_mode", "x", unsupported("dashboard.stackMode")],

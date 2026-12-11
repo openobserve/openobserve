@@ -342,6 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :variablesData="resolvedVariablesData"
                         :allowAnnotationsAdd="editMode && pageType === 'dashboard'"
                         :allowAlertCreation="pageType === 'metrics'"
+                        :autoTooltipTimeFormat="pageType === 'dashboard'"
                         :width="6"
                         :shouldRefreshWithoutCache="shouldRefreshWithoutCache"
                         :regionClusterParams="props.regionClusterParams"
@@ -520,6 +521,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :width="6"
               :showLegendsButton="false"
               :searchType="searchType"
+              :autoTooltipTimeFormat="pageType === 'dashboard'"
               @error="handleChartApiError"
               @loading-state-change="handleLoadingStateChange"
             />
@@ -712,6 +714,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           :searchType="searchType"
                           :searchResponse="props.searchResponse"
                           :is_ui_histogram="props.isUiHistogram"
+                          :autoTooltipTimeFormat="pageType === 'dashboard'"
                           @metadata-update="metaDataValue"
                           @result-metadata-update="onResultMetadataUpdate"
                           @panel-diagnostics-update="handlePanelDiagnosticsUpdate"

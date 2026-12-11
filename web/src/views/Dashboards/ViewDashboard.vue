@@ -612,6 +612,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selectedDateForViewPanel="selectedDate"
           :allowAlertCreation="true"
           :allowPointExplore="!store.state.printMode && !kioskMode"
+          :autoTooltipTimeFormat="true"
           @onDeletePanel="onDeletePanel"
           @onMovePanel="onMovePanel"
           @updated:data-zoom="onDataZoom"
