@@ -29,6 +29,7 @@ import i18n from "@/locales";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
 import { buildForecastAlertPromql } from "@/utils/alerts/forecastAlert";
 
@@ -1785,8 +1786,10 @@ describe("QueryConfig.vue", () => {
       expect(hostForm().state.isValid).toBe(false);
     });
 
-    it("says under Check every, with the value, that the look back window set it, until the user changes it", async () => {
+    it("marks Check every with an info tip naming the value the look back window set, until the user changes it", async () => {
       const NOTE = '[data-test="alert-check-every-lookback-note"]';
+      const tips = () =>
+        host.findAllComponents(OTooltip).map((tooltip) => String(tooltip.props("content")));
       expect(host.find(NOTE).exists()).toBe(false);
 
       // AddAlert's wiring: the form holds the trigger and hands it back as the triggerCondition prop.
@@ -1799,9 +1802,16 @@ describe("QueryConfig.vue", () => {
       };
 
       await lookBack(20);
-      expect(host.find(NOTE).text()).toBe("Set to 20 to match the look back window");
+      expect(host.find(NOTE).attributes("aria-label")).toBe(
+        "Set to 20 to match the look back window",
+      );
+      expect(tips()).toContain("Set to 20 to match the look back window");
+      expect(host.find(NOTE).attributes()).toHaveProperty("data-o-tooltip-trigger");
+      expect(host.text()).not.toContain("to match the look back window");
       await lookBack(120);
-      expect(host.find(NOTE).text()).toBe("Set to 2 to match the look back window");
+      expect(host.find(NOTE).attributes("aria-label")).toBe(
+        "Set to 2 to match the look back window",
+      );
 
       hostForm().setFieldValue("trigger_condition.frequency", 5);
       await flushPromises();

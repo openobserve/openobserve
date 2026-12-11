@@ -29,6 +29,7 @@ import i18n from "@/locales";
 import config from "@/aws-exports";
 import AlertSettings from "./AlertSettings.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import {
   makeAlertSettingsShape,
   makeSilenceSchema,
@@ -448,13 +449,20 @@ describe("AlertSettings — the look back window moves only the fields that foll
     expect(trigger(host)).toMatchObject({ frequency: freq, silence });
   });
 
-  it("says so under Cooldown, with the value, until the user changes it", async () => {
+  it("marks Cooldown with an info tip naming the value, until the user changes it", async () => {
     const host = mountLookBack({ ...saved, silence: 15 });
     expect(host.find(NOTE).exists()).toBe(false);
 
     setPeriod(host, "20");
     await flushPromises();
-    expect(host.find(NOTE).text()).toBe("Set to 20 to match the look back window");
+    expect(host.find(NOTE).attributes("aria-label")).toBe(
+      "Set to 20 to match the look back window",
+    );
+    expect(
+      host.findAllComponents(OTooltip).map((tooltip) => String(tooltip.props("content"))),
+    ).toContain("Set to 20 to match the look back window");
+    expect(host.find(NOTE).attributes()).toHaveProperty("data-o-tooltip-trigger");
+    expect(host.text()).not.toContain("to match the look back window");
 
     hostForm(host).setFieldValue("trigger_condition.silence", 25);
     await flushPromises();

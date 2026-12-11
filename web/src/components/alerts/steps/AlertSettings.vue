@@ -223,6 +223,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ t("alerts.minutes") }}
                 </div>
+                <template v-if="silenceLookBackNote">
+                  <OIcon
+                    name="info"
+                    size="sm"
+                    class="text-text-secondary ms-2 cursor-pointer"
+                    :label="silenceLookBackNote"
+                    data-test="alert-settings-silence-lookback-note"
+                  />
+                  <OTooltip :content="silenceLookBackNote" side="right" />
+                </template>
               </div>
               <div
                 v-if="silenceError"
@@ -231,13 +241,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 role="alert"
               >
                 {{ silenceError }}
-              </div>
-              <div
-                v-else-if="silenceLookBackNote"
-                class="text-text-secondary text-xs whitespace-nowrap"
-                data-test="alert-settings-silence-lookback-note"
-              >
-                {{ silenceLookBackNote }}
               </div>
             </div>
           </div>
