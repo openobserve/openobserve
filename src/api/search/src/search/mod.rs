@@ -175,14 +175,12 @@ pub async fn search(
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
+    let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
     let Checked {
         input,
         shape,
         stream_names,
-    } = match ctx
-        .check(req, |_| StreamPermissionResourceType::Search)
-        .await
-    {
+    } = match ctx.check(req, resource).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
