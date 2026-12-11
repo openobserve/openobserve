@@ -29482,6 +29482,7 @@
         "notAssessed": "Não avaliado"
       },
       "noLimitHint": "O recetor para este motor não publica um limite de ligações por si só, pelo que apenas a contagem é mostrada. A receita de limite de ligações do cartão de configuração (sqlquery/mysql_limits) coleta max_connections e transforma isto numa percentagem.",
+      "noLimitPublishedHint": "O recetor deste motor não publica um limite de ligações, por isso só é mostrada a contagem.",
       "trendLabel": "Ligações ao longo da janela selecionada",
       "cacheHit": "Acerto de cache {percent}",
       "deadlocks": "{count} deadlock | {count} deadlocks",
@@ -29496,7 +29497,7 @@
         "noReceiverHint": "As suas aplicações estão a consultar esta base de dados, mas nenhum recetor {engine} está a enviar métricas de servidor para ela. Adicione o recetor {engine} ao seu coletor para preencher esta coluna.",
         "noReceiverMariadbHint": "As suas aplicações estão a consultar este servidor MariaDB, mas nada está a enviar métricas de servidor para ele. Não há um recetor MariaDB separado — aponte um recetor MySQL para esta instância e as suas métricas preencherão esta coluna.",
         "engineUnsupported": "Não coletado para {engine}",
-        "engineUnsupportedHint": "As métricas de instância são coletadas para PostgreSQL, MySQL e MariaDB — ainda não há nenhum recetor configurado para {engine}, pelo que esta coluna permanece vazia. Isto é uma nota de cobertura, não um veredicto de saúde.",
+        "engineUnsupportedHint": "As métricas de instância são coletadas para PostgreSQL, MySQL, MariaDB, SQL Server e MongoDB — ainda não há nenhum recetor configurado para {engine}, pelo que esta coluna permanece vazia. Isto é uma nota de cobertura, não um veredicto de saúde.",
         "unreadable": "Não foi possível ler as métricas de instância",
         "unreadableHint": "Os streams de métricas existem, mas não puderam ser lidos. Normalmente é um problema de permissão, não algo errado com a base de dados."
       },
