@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mock Vuex useStore ───────────────────────────────────────────────────────
+const storeState = vi.hoisted(() => ({
+  zoConfig: { timestamp_column: "_timestamp" } as Record<string, unknown> | undefined,
+}));
+
 vi.mock("vuex", async (importOriginal) => {
   const actual = await importOriginal<typeof import("vuex")>();
   return {
     ...actual,
-    useStore: vi.fn(() => ({
-      state: { zoConfig: { timestamp_column: "_timestamp" } },
-    })),
+    useStore: vi.fn(() => ({ state: storeState })),
   };
 });
 
@@ -956,5 +958,58 @@ describe("resolveFieldValues — a lookup that outlived its timeout", () => {
   it("still says there are none when the server really answered with nothing", async () => {
     const c = makeComposable();
     await expect(c.resolveFieldValues("level")).resolves.toEqual([]);
+  });
+});
+
+// ─── the stream's time column is never suggested ─────────────────────────────
+
+describe("the time column stays out of the field suggestions", () => {
+  const FIELDS = [
+    { name: "_timestamp", type: "Int64" },
+    { name: "_all", type: "Utf8" },
+    { name: "timestamp_ms", type: "Int64" },
+    { name: "status", type: "Utf8" },
+  ];
+  const labelsOf = (c: ReturnType<typeof useSqlSuggestions>) =>
+    c.autoCompleteKeywords.value.map((k: any) => k.label);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storeState.zoConfig = { timestamp_column: "_timestamp" };
+  });
+
+  it.each([
+    ["updateFieldKeywords", (c: any) => c.updateFieldKeywords(FIELDS)],
+    ["updateAllKeywords", (c: any) => c.updateAllKeywords(FIELDS, [])],
+  ])("%s drops _timestamp and keeps every other field", (_name, load) => {
+    const c = makeComposable();
+    load(c);
+    const labels = labelsOf(c);
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toEqual(expect.arrayContaining(["_all", "timestamp_ms", "status"]));
+  });
+
+  it("drops _timestamp before the app config has loaded", () => {
+    storeState.zoConfig = {};
+    const c = makeComposable();
+    c.updateFieldKeywords(FIELDS);
+    expect(labelsOf(c)).not.toContain("_timestamp");
+  });
+
+  it("drops _timestamp when the store has no config object at all", () => {
+    storeState.zoConfig = undefined;
+    const c = makeComposable();
+    c.updateFieldKeywords(FIELDS);
+    expect(labelsOf(c)).not.toContain("_timestamp");
+  });
+
+  it("drops a configured time column as well as the literal _timestamp", () => {
+    storeState.zoConfig = { timestamp_column: "event_time" };
+    const c = makeComposable();
+    c.updateFieldKeywords([...FIELDS, { name: "event_time", type: "Int64" }]);
+    const labels = labelsOf(c);
+    expect(labels).not.toContain("event_time");
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toContain("timestamp_ms");
   });
 });
