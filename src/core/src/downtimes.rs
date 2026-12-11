@@ -379,6 +379,7 @@ fn cancel_on_clear_audit(
             error_msg: None,
             trace_id: None,
         },
+        v2: Default::default(),
     }
 }
 

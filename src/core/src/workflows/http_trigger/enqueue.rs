@@ -106,6 +106,7 @@ pub fn hook_audit_message(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     }
 }
 
@@ -136,6 +137,7 @@ pub fn reveal_audit_message(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     }
 }
 

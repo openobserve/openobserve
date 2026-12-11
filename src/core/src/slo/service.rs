@@ -30,6 +30,8 @@
 
 use std::str::FromStr as _;
 
+#[cfg(feature = "enterprise")]
+use config::meta::audit::{ChangeAction, ObjectType};
 use config::{
     get_config,
     meta::{
@@ -375,7 +377,7 @@ pub async fn slos_sourced_from_alert(org: &str, alert_id: &str) -> Result<Vec<Sl
 /// Best-effort and fire-and-forget, like the alert's own state and ledger
 /// teardown: the alert has already been written by the time this runs, and a
 /// meta-DB blip here must not turn a saved alert into a 500.
-pub async fn redefine_for_source_alert(org: &str, slo_ids: &[String]) {
+pub async fn redefine_for_source_alert(org: &str, alert_name: &str, slo_ids: &[String]) {
     // `get_or_init` for the same reason `slos_sourced_from_alert` uses it: this
     // runs on the alert write path, and silently skipping the bump would leave
     // one window mixing two definitions — the one corruption D59 exists to
@@ -410,9 +412,16 @@ pub async fn redefine_for_source_alert(org: &str, slo_ids: &[String]) {
         slo.definition_generation = to;
         let (_, rows) = reservation(&slo);
         after_generation_bump(db, &slo, from, rows, now).await;
+        #[cfg(feature = "enterprise")]
+        audit::record_change(audit::Change {
+            reason: Some(format!(
+                "new definition epoch: source alert {alert_name} condition changed"
+            )),
+            ..audit::Change::new(org, ObjectType::Slo, id, ChangeAction::Update)
+        });
         log::info!(
-            "[slo] {id} moved to generation {to}: its source alert's condition changed, so one \
-             window would otherwise mix two definitions"
+            "[slo] {id} moved to generation {to}: source alert {alert_name} changed its \
+             condition, so one window would otherwise mix two definitions"
         );
     }
 }
@@ -946,8 +955,18 @@ pub async fn delete(org: &str, id: &str) -> Result<bool, SloError> {
             other => SloError::Db(other.to_string()),
         });
     }
-    for (_, name) in cascade {
-        log::info!("[slo] deleted alert \"{name}\" along with SLO {id}");
+    for (alert_id, name) in &cascade {
+        log::info!("[slo] deleted alert \"{name}\" ({alert_id}) along with SLO {id}");
+        #[cfg(feature = "enterprise")]
+        audit::record_change(audit::Change {
+            reason: Some(format!("deleted with SLO {}", slo.name)),
+            ..audit::Change::new(
+                org,
+                ObjectType::Alert,
+                &alert_id.to_string(),
+                ChangeAction::Delete,
+            )
+        });
     }
 
     let now = now_micros() / 1_000_000;
@@ -3011,5 +3030,73 @@ mod tests {
         let mut missing = count_slo("no_such_folder");
         let updated = update_checked(&mut missing, None, Some(&Unreached)).await;
         assert!(!matches!(updated, Ok(()) | Err(SloError::Refused(_))));
+    }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_redefinition_and_a_cascade_record_only_what_they_changed() {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        let run = now_micros();
+        let mut slo = count_slo("default");
+        (slo.id, slo.org, slo.definition_generation) =
+            (format!("slo_{run}"), format!("slo_{run}"), 1);
+        let (org, db) = (slo.org.clone(), get_orm_client_rw().await);
+        slos_table::create(db, &slo, 1, None).await.unwrap();
+        crate::alerts::alert::create_default_alerts_folder(&org)
+            .await
+            .unwrap();
+        let mut alert = Alert::default();
+        (alert.name, alert.stream_name) = ("burn".into(), "checkout".into());
+        alert.query_condition.slo_condition = Some(config::meta::slo::condition::SloCondition {
+            slo_id: slo.id.clone(),
+            kind: config::meta::slo::condition::SloAlertKind::ErrorBudget,
+            operator: config::meta::alerts::Operator::GreaterThan,
+            critical: 2.0,
+            warning: None,
+            long_window_secs: None,
+            short_window_secs: None,
+            multi_alert: false,
+        });
+        let alert = db::alerts::alert::create(db, &org, "default", alert, false)
+            .await
+            .unwrap();
+
+        let capture = audit::capture_changes();
+        let rows = || -> Vec<_> {
+            let rows = capture.take().into_iter().map(|row| row.v2);
+            rows.map(|r| (r.object_type, r.object_id, r.action, r.reason))
+                .collect()
+        };
+        let row = |kind: &str, id: String, action, reason: &str| {
+            (
+                Some(kind.into()),
+                Some(id),
+                Some(action),
+                Some(reason.into()),
+            )
+        };
+        let epoch = "new definition epoch: source alert latency condition changed";
+        redefine_for_source_alert(&org, "latency", &[slo.id.clone(), "gone".into()]).await;
+        assert_eq!(
+            rows(),
+            [row("slo", slo.id.clone(), ChangeAction::Update, epoch)]
+        );
+        assert!(delete(&org, &slo.id).await.unwrap());
+        let alert_id = alert.id.unwrap().to_string();
+        let cascade = "deleted with SLO write check";
+        assert_eq!(
+            rows(),
+            [row("alert", alert_id, ChangeAction::Delete, cascade)]
+        );
+        assert!(!delete(&org, &slo.id).await.unwrap());
+        assert_eq!(rows(), []);
     }
 }

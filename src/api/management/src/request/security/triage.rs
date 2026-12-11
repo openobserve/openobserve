@@ -20,10 +20,13 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::alerts::incidents::{CaseVerdict, Incident, IncidentEvent, IncidentSeverity};
+use config::meta::{
+    alerts::incidents::{CaseVerdict, Incident, IncidentEvent, IncidentSeverity},
+    audit::{ChangeAction, ObjectType},
+};
 use infra::table::{alert_incidents::CaseSearch, entity::alert_incidents};
 use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPRESSION_MINUTES};
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -451,7 +454,8 @@ pub async fn bulk_update(
         };
         out.record(id, priority, outcome);
     }
-    MetaHttpResponse::json(out)
+    let updated = out.updated.iter().map(|id| (ObjectType::Incident, id));
+    bulk_change(&org_id, ChangeAction::Update, updated).attach(MetaHttpResponse::json(out))
 }
 
 /// MergeSecurityCases

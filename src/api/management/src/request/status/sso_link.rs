@@ -499,6 +499,7 @@ fn limited_audit(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
     Some(LoginFailure::RateLimited.prepare(message, status, now_micros()))
 }
@@ -1347,6 +1348,7 @@ mod tests {
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         }
     }
 

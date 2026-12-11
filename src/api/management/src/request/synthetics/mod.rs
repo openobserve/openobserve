@@ -23,8 +23,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
+use config::meta::audit::{ChangeAction, ObjectType};
 use infra::table::synthetics_jobs::LEASE_TOKEN_PREFIX;
-use openobserve_api_common::{auth::validator::authenticate_lease, extractors::Headers};
+use openobserve_api_common::{
+    auth::validator::authenticate_lease, extractors::Headers, request::bulk_change,
+};
 use openobserve_synthetics::job_api::{AttemptError, JobCaller, LeasePrincipal, PresentedLease};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -1393,14 +1396,18 @@ pub async fn delete_synthetics_bulk(
     #[cfg(not(feature = "enterprise"))]
     let user_id = "";
 
-    match openobserve_synthetics::service::delete_synthetics_bulk(
+    let mut deleted = Vec::new();
+    let result = openobserve_synthetics::service::delete_synthetics_bulk(
         &org_id,
         &body.ids,
         _folder_query.folder.as_deref(),
+        &mut deleted,
     )
-    .await
-    {
-        Ok(_) => MetaHttpResponse::ok("checks deleted"),
+    .await;
+    let removed = deleted.iter().map(|id| (ObjectType::SyntheticsCheck, id));
+    let change = bulk_change(&org_id, ChangeAction::Delete, removed);
+    match result {
+        Ok(_) => change.attach(MetaHttpResponse::ok("checks deleted")),
         Err(e) => {
             let e = match composition_error_response(&org_id, user_id, e).await {
                 Ok(resp) => return resp,

@@ -683,6 +683,7 @@ impl TurnAudit {
             delegated: self.delegated.clone(),
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         }
     }
 

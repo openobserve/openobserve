@@ -202,11 +202,14 @@ pub async fn create_slo(
     #[cfg(not(feature = "enterprise"))]
     let created = slo_service::create(&mut slo).await;
     match created {
-        Ok(()) => MetaHttpResponse::json(
-            MetaHttpResponse::message(StatusCode::OK, "SLO saved")
-                .with_id(slo.id.clone())
-                .with_name(slo.name.clone()),
-        ),
+        Ok(()) => {
+            config::meta::audit::AuditChange::created(config::meta::audit::ObjectType::Slo, &slo.id)
+                .attach(MetaHttpResponse::json(
+                    MetaHttpResponse::message(StatusCode::OK, "SLO saved")
+                        .with_id(slo.id.clone())
+                        .with_name(slo.name.clone()),
+                ))
+        }
         Err(e) => save_error(e),
     }
 }
@@ -493,10 +496,15 @@ pub async fn enable_slo(
         return resp;
     }
     match slo_service::set_enabled(&org_id, &slo_id, q.value).await {
-        Ok(true) => MetaHttpResponse::json(MetaHttpResponse::message(
+        Ok(true) => config::meta::audit::AuditChange::toggled(
+            config::meta::audit::ObjectType::Slo,
+            &slo_id,
+            q.value,
+        )
+        .attach(MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
             if q.value { "SLO enabled" } else { "SLO paused" },
-        )),
+        ))),
         Ok(false) => not_found(),
         Err(e) => internal(anyhow::anyhow!(e.to_string())),
     }

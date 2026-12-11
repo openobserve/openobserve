@@ -231,14 +231,19 @@ pub async fn delete_role_bulk(
     }
 
     let org = org_id.as_str();
-    MetaHttpResponse::json(
-        bulk_delete(
-            req.ids,
-            |name| async move { o2_openfga::authorizer::roles::delete_role(org, &name).await },
-            "Failed to delete role",
-        )
-        .await,
+    let resp = bulk_delete(
+        req.ids,
+        |name| async move { o2_openfga::authorizer::roles::delete_role(org, &name).await },
+        "Failed to delete role",
     )
+    .await;
+    let deleted = resp.successful.iter().map(|name| {
+        let object_type = config::meta::audit::ObjectType::Role;
+        (object_type, format!("{org_id}/{name}"))
+    });
+    let action = config::meta::audit::ChangeAction::Delete;
+    openobserve_api_common::request::bulk_change(&org_id, action, deleted)
+        .attach(MetaHttpResponse::json(resp))
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -1409,14 +1414,19 @@ pub async fn delete_group_bulk(
     }
 
     let org = org_id.as_str();
-    MetaHttpResponse::json(
-        bulk_delete(
-            req.ids,
-            |name| async move { o2_openfga::authorizer::groups::delete_group(org, &name).await },
-            "Failed to delete group",
-        )
-        .await,
+    let resp = bulk_delete(
+        req.ids,
+        |name| async move { o2_openfga::authorizer::groups::delete_group(org, &name).await },
+        "Failed to delete group",
     )
+    .await;
+    let deleted = resp.successful.iter().map(|name| {
+        let object_type = config::meta::audit::ObjectType::Group;
+        (object_type, format!("{org_id}/{name}"))
+    });
+    let action = config::meta::audit::ChangeAction::Delete;
+    openobserve_api_common::request::bulk_change(&org_id, action, deleted)
+        .attach(MetaHttpResponse::json(resp))
 }
 
 #[cfg(not(feature = "enterprise"))]

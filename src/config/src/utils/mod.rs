@@ -16,6 +16,7 @@
 pub mod arrow;
 pub mod async_file;
 pub mod async_walkdir;
+pub mod audit_redact;
 pub mod base64;
 pub mod delegation;
 pub mod download_utils;

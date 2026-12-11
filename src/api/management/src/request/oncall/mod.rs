@@ -790,14 +790,26 @@ fn unchanged() -> serde_json::Value {
     serde_json::json!({ "changed": false })
 }
 
-/// The page record with the verb's answer beside it under `ack`.
+/// The page record with the verb's answer beside it under `ack`; a press that changed nothing
+/// is marked so its audit row carries no `action`.
 #[cfg(feature = "enterprise")]
-async fn page_with_ack(org_id: &str, response_id: &str, ack: serde_json::Value) -> Response {
+async fn page_with_ack(
+    org_id: &str,
+    response_id: &str,
+    ack: serde_json::Value,
+    action: config::meta::audit::ChangeAction,
+) -> Response {
+    let changed = ack.get("changed").and_then(serde_json::Value::as_bool);
+    let change = config::meta::audit::AuditChange {
+        action: Some(action),
+        ..Default::default()
+    }
+    .if_changed(changed.unwrap_or(true));
     match infra::table::oncall_responses::get(org_id, response_id).await {
         Ok(Some(record)) => {
             let mut body = serde_json::to_value(record.for_reader()).unwrap_or_default();
             body["ack"] = ack;
-            MetaHttpResponse::json(body)
+            change.attach(MetaHttpResponse::json(body))
         }
         Ok(None) => MetaHttpResponse::not_found("Response not found"),
         Err(e) => internal_error("page read", &e),
@@ -1206,6 +1218,7 @@ pub async fn remove_member(
                     &org_id,
                     &released_pages,
                     &q.user_email,
+                    "left the team",
                 )
                 .await;
                 MetaHttpResponse::ok("Member removed")
@@ -2150,6 +2163,63 @@ fn ack_status_refusal(
     }
 }
 
+/// Acknowledges a linked page as the link's user; true when the ack changed something.
+#[cfg(feature = "enterprise")]
+async fn ack_from_link(
+    claims: &o2_enterprise::enterprise::oncall::token::AckClaims,
+    problem: Option<&openobserve_core::alerts::ack::Problem>,
+) -> Result<bool, Response> {
+    use config::meta::audit::{AuditCtx, Channel, audit_ctx};
+
+    let ctx = AuditCtx::user(
+        claims.user_email.clone(),
+        Channel::Link,
+        config::ider::generate_trace_id(),
+    );
+    audit_ctx::scope(ctx, async {
+        let ack = acknowledge_page(
+            &claims.org_id,
+            &claims.response_id,
+            problem,
+            &claims.user_email,
+            openobserve_core::alerts::ack::Verb::Acknowledge,
+            config::meta::alerts::ack::AckSource::Oncall,
+        )
+        .await?;
+        let changed = ack["changed"].as_bool() == Some(true);
+        if changed {
+            record_page_change(
+                &claims.org_id,
+                &claims.response_id,
+                problem,
+                config::meta::audit::ChangeAction::Ack,
+                "acknowledged from the emailed link",
+            );
+        }
+        Ok(changed)
+    })
+    .await
+}
+
+/// The change row of a page action taken by link or phone: on its alert or incident, else the page.
+#[cfg(feature = "enterprise")]
+fn record_page_change(
+    org_id: &str,
+    response_id: &str,
+    problem: Option<&openobserve_core::alerts::ack::Problem>,
+    action: config::meta::audit::ChangeAction,
+    reason: &str,
+) {
+    let (object_type, object_id) = problem.map_or(
+        (config::meta::audit::ObjectType::OncallResponse, response_id),
+        crate::request::alerts::ack::problem_object,
+    );
+    audit::record_change(audit::Change {
+        reason: Some(format!("{reason} (page {response_id})")),
+        ..audit::Change::new(org_id, object_type, object_id, action)
+    });
+}
+
 /// The team a linked record belongs to, for its name and zone; unreadable is only logged.
 #[cfg(feature = "enterprise")]
 async fn team_of(record: &config::meta::oncall::Response) -> Option<config::meta::oncall::Team> {
@@ -2239,17 +2309,8 @@ pub async fn acknowledge(
             };
             match page_is_closed(&claims.org_id, &claims.response_id).await {
                 Ok(true) => false,
-                Ok(false) => match acknowledge_page(
-                    &claims.org_id,
-                    &claims.response_id,
-                    problem.as_ref(),
-                    &claims.user_email,
-                    openobserve_core::alerts::ack::Verb::Acknowledge,
-                    config::meta::alerts::ack::AckSource::Oncall,
-                )
-                .await
-                {
-                    Ok(ack) => ack["changed"].as_bool() == Some(true),
+                Ok(false) => match ack_from_link(&claims, problem.as_ref()).await {
+                    Ok(changed) => changed,
                     Err(resp) => return resp,
                 },
                 Err(e) => return crate::request::alerts::ack::error_response(e),
@@ -2453,7 +2514,7 @@ async fn voice_ack_if_active(
         .into_response()
 }
 
-/// A phone key acts under the one rule, as the page's buttons do; a refusal is heard, not thrown.
+/// A phone key acts as the called user, so its change rows name them and the phone.
 #[cfg(feature = "enterprise")]
 async fn act_by_phone(
     org_id: String,
@@ -2461,7 +2522,29 @@ async fn act_by_phone(
     actor: String,
     action: o2_enterprise::enterprise::oncall::notify::PhoneAction,
 ) -> Result<o2_enterprise::enterprise::oncall::notify::PressOutcome, anyhow::Error> {
-    use o2_enterprise::enterprise::oncall::{notify::PhoneAction, service};
+    use config::meta::audit::{AuditCtx, Channel, audit_ctx};
+
+    let ctx = AuditCtx::user(
+        actor.clone(),
+        Channel::Phone,
+        config::ider::generate_trace_id(),
+    );
+    audit_ctx::scope(ctx, press_by_phone(org_id, response_id, actor, action)).await
+}
+
+/// A phone key acts under the one rule, as the page's buttons do; a refusal is heard, not thrown.
+#[cfg(feature = "enterprise")]
+async fn press_by_phone(
+    org_id: String,
+    response_id: String,
+    actor: String,
+    action: o2_enterprise::enterprise::oncall::notify::PhoneAction,
+) -> Result<o2_enterprise::enterprise::oncall::notify::PressOutcome, anyhow::Error> {
+    use config::meta::audit::ChangeAction;
+    use o2_enterprise::enterprise::oncall::{
+        notify::{PhoneAction, PressOutcome},
+        service,
+    };
     use openobserve_core::alerts::ack::{self, AckError};
 
     let problem = match page_problem_of(&org_id, &response_id, &actor, ack::Act::Ack).await {
@@ -2490,28 +2573,75 @@ async fn act_by_phone(
         PhoneAction::Acknowledge => {
             let source = config::meta::alerts::ack::AckSource::Oncall;
             let acked = match problem.as_ref() {
-                Some(p) => ack::acknowledge(p, &actor, source).await.map(|_| ()),
-                None => o2_enterprise::enterprise::oncall::escalation::acknowledge_as(
+                Some(p) => ack::acknowledge(p, &actor, source)
+                    .await
+                    .map(|ack| ack.changed),
+                None => orphan_ack_by_phone(&org_id, &response_id, &actor)
+                    .await
+                    .map_err(|e| AckError::Internal(e.to_string())),
+            };
+            match acked {
+                Ok(true) => record_page_change(
                     &org_id,
                     &response_id,
-                    &actor,
-                )
-                .await
-                .map(|after| responded_to(&after))
-                .map_err(|e| AckError::Internal(e.to_string())),
-            };
-            if let Err(e) = acked {
-                anyhow::bail!("acknowledge by phone: {e:?}");
+                    problem.as_ref(),
+                    ChangeAction::Ack,
+                    "acknowledged by phone",
+                ),
+                Ok(false) => {}
+                Err(e) => anyhow::bail!("acknowledge by phone: {e:?}"),
             }
             service::phone_ack_outcome(&org_id, &response_id, &actor).await
         }
         PhoneAction::Resolve => {
             let outcome = service::phone_resolve(&org_id, &response_id, &actor).await?;
             end_ack_by_phone(&org_id, &response_id, problem.as_ref(), &actor).await?;
+            // Key 6 resolves the page and ends the problem's ack; the incident stays open.
+            if outcome == PressOutcome::Resolved {
+                record_page_change(
+                    &org_id,
+                    &response_id,
+                    None,
+                    ChangeAction::Resolve,
+                    "resolved by phone",
+                );
+            }
             Ok(outcome)
         }
-        PhoneAction::Escalate => service::phone_escalate(&org_id, &response_id, &actor).await,
+        PhoneAction::Escalate => {
+            let outcome = service::phone_escalate(&org_id, &response_id, &actor).await?;
+            if matches!(
+                outcome,
+                PressOutcome::Escalated
+                    | PressOutcome::EscalatedToNobody
+                    | PressOutcome::EscalationFailed
+            ) {
+                record_page_change(
+                    &org_id,
+                    &response_id,
+                    None,
+                    ChangeAction::Update,
+                    "escalated by phone",
+                );
+            }
+            Ok(outcome)
+        }
     }
+}
+
+/// Acknowledges a page whose alert or incident is gone; true when its holder changed.
+#[cfg(feature = "enterprise")]
+async fn orphan_ack_by_phone(
+    org_id: &str,
+    response_id: &str,
+    actor: &str,
+) -> Result<bool, anyhow::Error> {
+    let before = infra::table::oncall_responses::get(org_id, response_id).await?;
+    let after =
+        o2_enterprise::enterprise::oncall::escalation::acknowledge_as(org_id, response_id, actor)
+            .await?;
+    responded_to(&after);
+    Ok(before.is_some_and(|b| (b.acked_by, b.acked_at) != (after.acked_by, after.acked_at)))
 }
 
 /// Press 6 ends the problem's ack once the page is closed; a page whose alert is gone has none.
@@ -2924,7 +3054,11 @@ pub async fn resolve_response(
                 return error_response(e);
             }
         }
-        MetaHttpResponse::json(record.for_reader())
+        let change = config::meta::audit::AuditChange {
+            action: Some(config::meta::audit::ChangeAction::Resolve),
+            ..Default::default()
+        };
+        change.attach(MetaHttpResponse::json(record.for_reader()))
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -3283,7 +3417,15 @@ pub async fn acknowledge_response(
                 Err(resp) => return resp,
             };
         match page_is_closed(&org_id, &response_id).await {
-            Ok(true) => return page_with_ack(&org_id, &response_id, unchanged()).await,
+            Ok(true) => {
+                return page_with_ack(
+                    &org_id,
+                    &response_id,
+                    unchanged(),
+                    config::meta::audit::ChangeAction::Ack,
+                )
+                .await;
+            }
             Ok(false) => {}
             Err(e) => return crate::request::alerts::ack::error_response(e),
         }
@@ -3298,7 +3440,15 @@ pub async fn acknowledge_response(
         )
         .await
         {
-            Ok(ack) => page_with_ack(&org_id, &response_id, ack).await,
+            Ok(ack) => {
+                page_with_ack(
+                    &org_id,
+                    &response_id,
+                    ack,
+                    config::meta::audit::ChangeAction::Ack,
+                )
+                .await
+            }
             Err(resp) => resp,
         }
     }
@@ -3360,7 +3510,15 @@ pub async fn unacknowledge_response(
             Err(resp) => return resp,
         };
         match page_is_closed(&org_id, &response_id).await {
-            Ok(true) => return page_with_ack(&org_id, &response_id, unchanged()).await,
+            Ok(true) => {
+                return page_with_ack(
+                    &org_id,
+                    &response_id,
+                    unchanged(),
+                    config::meta::audit::ChangeAction::Update,
+                )
+                .await;
+            }
             Ok(false) => {}
             Err(e) => return error_response(e),
         }
@@ -3374,7 +3532,13 @@ pub async fn unacknowledge_response(
             },
             None => unchanged(),
         };
-        page_with_ack(&org_id, &response_id, ack).await
+        page_with_ack(
+            &org_id,
+            &response_id,
+            ack,
+            config::meta::audit::ChangeAction::Update,
+        )
+        .await
     }
     #[cfg(not(feature = "enterprise"))]
     {

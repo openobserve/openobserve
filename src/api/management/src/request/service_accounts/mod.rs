@@ -19,9 +19,15 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::{meta::user::UserRole, utils::rand::generate_random_string};
+use config::{
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+    utils::rand::generate_random_string,
+};
 use hashbrown::HashMap;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
@@ -505,11 +511,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::ServiceAccount, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// Decides whether the update target is an editable service account. [pure]

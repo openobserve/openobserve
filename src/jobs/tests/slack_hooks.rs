@@ -54,6 +54,7 @@ impl audit::AuditPublisher for Capture {
     async fn publish(
         &self,
         request: cluster_rpc::IngestionRequest,
+        _pending: audit::Pending,
     ) -> Result<cluster_rpc::IngestionResponse, anyhow::Error> {
         PUBLISHED.lock().unwrap().push(request);
         Ok(cluster_rpc::IngestionResponse::default())
@@ -286,8 +287,10 @@ fn audit_publishes_a_slack_record_to_the_meta_audit_stream() {
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         })
         .await;
+        audit::flush().await;
         let published = std::mem::take(&mut *PUBLISHED.lock().unwrap());
         assert_eq!(published.len(), 1, "one batch of one");
         let request = &published[0];

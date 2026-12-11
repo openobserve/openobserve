@@ -52,7 +52,11 @@ struct Capture;
 
 #[async_trait]
 impl audit::AuditPublisher for Capture {
-    async fn publish(&self, request: IngestionRequest) -> Result<IngestionResponse, anyhow::Error> {
+    async fn publish(
+        &self,
+        request: IngestionRequest,
+        _pending: audit::Pending,
+    ) -> Result<IngestionResponse, anyhow::Error> {
         let rows: Vec<Value> = serde_json::from_slice(&request.data.expect("audit rows").data)?;
         PUBLISHED.lock().await.extend(rows);
         Ok(IngestionResponse::default())

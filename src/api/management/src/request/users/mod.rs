@@ -23,8 +23,16 @@ use axum::{
 };
 #[cfg(feature = "cloud")]
 use common::meta::user::UserList;
-use config::{get_config, meta::user::UserRole};
-use openobserve_api_common::{auth::validator::AuthError, extractors::Headers};
+use config::{
+    get_config,
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+};
+use openobserve_api_common::{
+    auth::validator::AuthError, extractors::Headers, request::bulk_change,
+};
 use openobserve_core::{
     auth::{UserEmail, generate_presigned_url, is_valid_email},
     users,
@@ -620,11 +628,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::User, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// AuthenticateUser
@@ -689,6 +700,7 @@ pub async fn authentication(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     };
 
     let mut resp = SignInResponse::default();
@@ -909,6 +921,7 @@ pub async fn get_presigned_url(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
         audit(audit_message).await;
     }
@@ -956,6 +969,7 @@ pub async fn get_auth(
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
 
         let (name, password) = {
