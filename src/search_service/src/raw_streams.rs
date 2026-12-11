@@ -22,7 +22,7 @@ use config::meta::{search, stream::StreamType};
 const RAW_READ_AUDIT_PATH: &str = "search/unredacted";
 
 /// How one user's permission to read protected streams unredacted is answered.
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 trait RawAccess {
     fn is_root(&self) -> bool;
     fn rbac_enabled(&self) -> bool;
@@ -208,7 +208,7 @@ async fn protected_streams_checked(
 }
 
 /// Root reads every protected stream raw; anyone else only logs streams OpenFGA grants.
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 async fn raw_for(
     protected: &[(StreamType, String)],
     access: &impl RawAccess,
@@ -231,7 +231,7 @@ async fn raw_for(
     raw
 }
 
-#[cfg(any(feature = "enterprise", test))]
+#[cfg(feature = "enterprise")]
 fn covers(raw: &search::RawStreams, protected: &[(StreamType, String)]) -> bool {
     protected
         .iter()
@@ -301,16 +301,19 @@ fn raw_read_audits(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
     use std::collections::HashSet;
 
     use super::*;
 
+    #[cfg(feature = "enterprise")]
     struct Fake {
         root: bool,
         rbac: bool,
         granted: HashSet<&'static str>,
     }
 
+    #[cfg(feature = "enterprise")]
     impl RawAccess for Fake {
         fn is_root(&self) -> bool {
             self.root
@@ -325,6 +328,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
     fn protected() -> Vec<(StreamType, String)> {
         vec![
             (StreamType::Logs, "app".to_string()),
@@ -333,6 +337,7 @@ mod tests {
         ]
     }
 
+    #[cfg(feature = "enterprise")]
     fn user(granted: &[&'static str]) -> Fake {
         Fake {
             root: false,
@@ -341,12 +346,14 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_single_stream_grant_opens_only_that_stream() {
         let raw = raw_for(&protected(), &user(&["app"])).await;
         assert_eq!(raw.to_vec(), vec!["logs/app".to_string()]);
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_grant_on_every_stream_opens_only_logs() {
         let raw = raw_for(&protected(), &user(&["app", "billing"])).await;
@@ -355,11 +362,13 @@ mod tests {
         assert!(!raw.contains(StreamType::Traces, "app"));
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn without_a_grant_everything_is_redacted() {
         assert!(raw_for(&protected(), &user(&[])).await.is_empty());
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn root_reads_every_protected_stream_raw() {
         let root = Fake {
@@ -372,6 +381,7 @@ mod tests {
         assert!(raw.contains(StreamType::Traces, "app"));
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn with_rbac_off_only_root_reads_raw() {
         let mut admin = user(&["app", "billing"]);
@@ -379,6 +389,7 @@ mod tests {
         assert!(raw_for(&protected(), &admin).await.is_empty());
     }
 
+    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn stored_results_need_raw_access_to_every_protected_stream() {
         let partial = raw_for(&protected(), &user(&["app", "billing"])).await;

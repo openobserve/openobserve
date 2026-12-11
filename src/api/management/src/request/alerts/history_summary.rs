@@ -29,8 +29,7 @@ use config::{
 use o2_enterprise::enterprise::security::history_summary as summary;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -186,15 +185,11 @@ pub async fn get_alert_history_summary(
         ..Default::default()
     };
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
-    let result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &search_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(result) => result,
         Err(e) => {

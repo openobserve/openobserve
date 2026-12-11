@@ -22,12 +22,15 @@ use bytes::Bytes;
 use config::{
     get_config,
     meta::{
-        search::{Request, Response},
+        search::{RawStreams, Request, Response},
+        sql::TableReferenceExt,
         stream::StreamType,
     },
     utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
+
+use crate::{datafusion::physical_optimizer::sdr_redact::redaction_digest, sql::Sql};
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
 const ROWS_CACHE_VERSION: &str = "rows-v1";
@@ -92,6 +95,49 @@ impl RowsCacheKey {
             cell_rows: query.size,
             sql_limit,
         })
+    }
+
+    /// The key of a planned request and the cells it already holds in the SQL's window, or `None`
+    /// when the request may not be cached.
+    pub(crate) async fn lookup(
+        sql: &Sql,
+        is_descending: bool,
+        planned: &Request,
+        raw_streams: &RawStreams,
+        step: i64,
+    ) -> Option<(Self, Vec<[i64; 2]>)> {
+        let stream = sql.stream_names.first()?;
+        // A `"traces"."foo"` table names its own type, which can differ from the request's.
+        let stream_type = stream.get_stream_type(sql.stream_type);
+        let digest = redaction_digest(
+            &sql.org_id,
+            sql.stream_type,
+            &sql.stream_names,
+            Some(raw_streams),
+        );
+        let key = Self::new(
+            &sql.org_id,
+            stream_type,
+            stream.table(),
+            planned,
+            digest.as_deref(),
+            is_descending,
+            // The context parses the SQL with no request size, so a limit here is the SQL's own.
+            sql.limit.max(0),
+        )?;
+
+        let (start, end) = sql.time_range;
+        // A cleared cache still writes the cells it searches, so the next search reads them.
+        let cached = if planned.clear_cache {
+            key.clear(start, end).await;
+            Vec::new()
+        } else {
+            let retained_from =
+                infra::cache::stats::get_stream_stats(&sql.org_id, stream.table(), stream_type)
+                    .doc_time_min;
+            key.cached_ranges((start, end), retained_from, step).await
+        };
+        Some((key, cached))
     }
 
     /// The disjoint cached cells inside `[start, end)`, oldest first; longer cells win overlaps.

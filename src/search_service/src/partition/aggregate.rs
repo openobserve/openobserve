@@ -21,7 +21,7 @@ use ::search::datafusion::{
         CachePoint, find_cache_point, has_time_dependent_function,
     },
     physical_plan::streaming_aggs_exec::{
-        files::{create_aggregation_cache_file_path, get_aggregation_cache_key_from_request},
+        files::{create_aggregation_cache_file_path, get_aggregation_cache_key},
         partition::{
             discovery::{CacheDiscoveryResult, discover_cache_for_query},
             partition_optimizer::{StreamingAggsPartitionStrategy, generate_optimal_partitions},
@@ -34,34 +34,31 @@ use config::{
     datafusion::request::Request,
     ider,
     meta::search::{
-        CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
-        generate_aggregation_search_interval,
+        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
     },
     utils::sql::is_explain_query,
 };
 use datafusion::common::TableReference;
 use infra::errors::Error;
 
-#[cfg(feature = "enterprise")]
-use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
+    datafusion::physical_optimizer::sdr_redact::redaction_digest,
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
-pub async fn agg_cache_group_by_fields(
+pub(crate) async fn agg_cache_group_by_fields(
     trace_id: &str,
-    req: &SearchPartitionRequest,
+    req: &search::Request,
     sql: &Sql,
 ) -> Option<Vec<String>> {
     // A query that is not complex has no aggregate, so planning it finds no cache point.
-    if !req.streaming_output
-        || !config::get_config().search.feature_query_streaming_aggs
+    if !config::get_config().search.feature_query_streaming_aggs
         || !sql.is_complex
         || sql.histogram_offset.is_none()
         || !histogram_zone_is_pinned(req)
-        || is_explain_query(&req.sql)
+        || is_explain_query(&req.query.sql)
     {
         return None;
     }
@@ -95,7 +92,6 @@ pub fn check_streaming_owner(
 
 /// Fails a streaming search whose redaction differs from the one its streaming id was cached
 /// with, since its results would land under the other class's key; a retry re-partitions.
-#[cfg(feature = "enterprise")]
 pub fn check_streaming_redaction(
     org_id: &str,
     stream_type: config::meta::stream::StreamType,
@@ -115,17 +111,6 @@ pub fn check_streaming_redaction(
     Ok(())
 }
 
-#[cfg(not(feature = "enterprise"))]
-pub fn check_streaming_redaction(
-    _org_id: &str,
-    _stream_type: config::meta::stream::StreamType,
-    _streaming_id: Option<&str>,
-    _streams: &[TableReference],
-    _raw_streams: &RawStreams,
-) -> Result<(), Error> {
-    Ok(())
-}
-
 /// A cache-admitted aggregation runs as one uncached piece only when it is cheap and short;
 /// a long range costs file_list lookups the byte estimate misses, so it goes to the cache.
 pub fn run_agg_without_cache(
@@ -140,13 +125,12 @@ pub fn run_agg_without_cache(
 
 /// Registers a streaming id with its cache-aware partition strategy, or returns `None` when the
 /// cardinality leaves no cache interval.
-pub async fn prepare_streaming_aggregate(
+pub(crate) async fn prepare_streaming_aggregate(
     trace_id: &str,
-    req: &SearchPartitionRequest,
+    req: &search::Request,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
-    use_cache: bool,
+    raw_streams: &RawStreams,
 ) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
@@ -165,14 +149,17 @@ pub async fn prepare_streaming_aggregate(
         stream_type,
         stream_name,
         &group_by_fields,
-        req.end_time,
+        req.query.end_time,
     )
     .await?;
 
     let cardinality_value = cardinality_map.values().product::<f64>();
     let cardinality_level = CardinalityLevel::from(cardinality_value);
-    let cache_interval =
-        generate_aggregation_search_interval(req.start_time, req.end_time, cardinality_level);
+    let cache_interval = generate_aggregation_search_interval(
+        req.query.start_time,
+        req.query.end_time,
+        cardinality_level,
+    );
 
     log::info!(
         "[trace_id {trace_id}] search_partition: using streaming_output, group by fields: {cardinality_map:?}, cardinality level: {cardinality_level:?}, interval: {cache_interval:?}"
@@ -184,17 +171,16 @@ pub async fn prepare_streaming_aggregate(
     }
 
     let streaming_id = ider::ksuid();
-    #[cfg(feature = "enterprise")]
     let digest = redaction_digest(
         org_id,
         stream_type,
         &ctx.sql.stream_names,
         Some(raw_streams),
     );
-    #[cfg(not(feature = "enterprise"))]
-    let digest: Option<String> = None;
-    let hashed_query = get_aggregation_cache_key_from_request(
-        req,
+    let hashed_query = get_aggregation_cache_key(
+        &req.query.sql,
+        &req.regions,
+        &req.clusters,
         ctx.sql.histogram_interval,
         histogram_offset,
         digest.as_deref(),
@@ -206,15 +192,15 @@ pub async fn prepare_streaming_aggregate(
         hashed_query,
     );
 
-    let cache_discovery_result = if !use_cache
+    let cache_discovery_result = if !req.use_cache
         || !crate::cache::is_time_range_cacheable(stream_type)
     {
-        CacheDiscoveryResult::empty(req.start_time, req.end_time)
+        CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)
     } else {
         match discover_cache_for_query(
             &cache_file_path,
-            req.start_time,
-            req.end_time,
+            req.query.start_time,
+            req.query.end_time,
             cache_interval,
         )
         .await
@@ -224,7 +210,7 @@ pub async fn prepare_streaming_aggregate(
                 log::warn!(
                     "[trace_id {trace_id}] [streaming_id: {streaming_id}] Failed to discover cache: {e}, proceeding without cache optimization"
                 );
-                CacheDiscoveryResult::empty(req.start_time, req.end_time)
+                CacheDiscoveryResult::empty(req.query.start_time, req.query.end_time)
             }
         }
     };
@@ -238,8 +224,8 @@ pub async fn prepare_streaming_aggregate(
 
     let partition_strategy = generate_optimal_partitions(
         cache_discovery_result,
-        req.start_time,
-        req.end_time,
+        req.query.start_time,
+        req.query.end_time,
         cardinality_level,
     );
 
@@ -252,8 +238,8 @@ pub async fn prepare_streaming_aggregate(
 
     registry::init_cache(
         &streaming_id,
-        req.start_time,
-        req.end_time,
+        req.query.start_time,
+        req.query.end_time,
         &cache_file_path,
         cache_interval_mins,
     );
@@ -300,19 +286,19 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
 
 /// Each partition pins a named zone at its own end, so across DST its buckets would land under
 /// the key of the offset at the request end.
-fn histogram_zone_is_pinned(req: &SearchPartitionRequest) -> bool {
-    if !mentions_histogram(&req.sql) {
+fn histogram_zone_is_pinned(req: &search::Request) -> bool {
+    if !mentions_histogram(&req.query.sql) {
         return true;
     }
-    let mut query = config::meta::search::Query {
-        sql: req.sql.clone(),
-        timezone: req.timezone.clone(),
-        end_time: req.end_time,
+    let mut query = search::Query {
+        sql: req.query.sql.clone(),
+        timezone: req.query.timezone.clone(),
+        end_time: req.query.end_time,
         ..Default::default()
     };
     Sql::normalize_query(&mut query).is_ok()
-        && query.sql == req.sql
-        && query.timezone == req.timezone
+        && query.sql == req.query.sql
+        && query.timezone == req.query.timezone
 }
 
 #[cfg(test)]
@@ -333,7 +319,6 @@ mod tests {
         assert!(!run_agg_without_cache(0, hour, 4, 3));
     }
 
-    #[cfg(feature = "enterprise")]
     #[test]
     fn a_streaming_search_must_match_its_partition_redaction() {
         let streams = [TableReference::from("app")];
@@ -343,12 +328,7 @@ mod tests {
         assert!(check(Some("never-registered")).is_ok());
 
         registry::init_cache("sdr-class-check", 0, 1, "sdr-class-check", 60);
-        let current = crate::datafusion::physical_optimizer::sdr_redact::redaction_digest(
-            "org",
-            StreamType::Logs,
-            &streams,
-            Some(&raw),
-        );
+        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
         registry::set_redaction_digest("sdr-class-check", current);
         assert!(check(Some("sdr-class-check")).is_ok());
 
