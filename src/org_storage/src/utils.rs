@@ -24,7 +24,6 @@ use object_store::{
     ObjectStore, ObjectStoreExt,
     aws::{AmazonS3, AmazonS3Builder},
     azure::{MicrosoftAzure, MicrosoftAzureBuilder},
-    gcp::{GoogleCloudStorage, GoogleCloudStorageBuilder},
     path::Path,
 };
 

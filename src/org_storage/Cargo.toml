@@ -24,6 +24,8 @@ enterprise = [
     "dep:object_store",
     "dep:serde_json",
     "dep:tokio",
+    "dep:serde",
+    "dep:reqwest"
 ]
 
 [dependencies]
