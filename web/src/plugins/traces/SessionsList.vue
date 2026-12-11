@@ -52,7 +52,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       show-stream-skeleton
       :show-agent-toggle="genAiAgentMappingAccess.allowed"
       :agent-toggle-locked-message="
-        !genAiAgentMappingAccess.allowed ? genAiAgentMappingAccess.message : undefined
+        genAiAgentMappingAccess.visible && !genAiAgentMappingAccess.allowed
+          ? genAiAgentMappingAccess.message
+          : undefined
       "
       :labels="{
         agent: t('traces.sessionsList.agent'),

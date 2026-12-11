@@ -62,12 +62,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="tab-overview"
         />
         <OTab
+          v-if="insightsAccess.visible"
           name="frequency"
           :label="t('alerts.insights.tabs.frequency')"
           data-test="tab-frequency"
           :suffix-icon="!insightsAccess.allowed ? 'lock' : undefined"
         />
         <OTab
+          v-if="insightsAccess.visible"
           name="correlation"
           :label="t('alerts.insights.tabs.correlation')"
           data-test="tab-correlation"
@@ -276,8 +278,7 @@ const store = useStore();
 const { t } = useI18nTyped();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
-// Frequency/Correlation tabs — shown locked (not hidden) in builds that
-// don't unlock it.
+// Frequency/Correlation tabs: absent in builds that don't offer insights.
 const insightsAccess = computed(() =>
   checkFeatureAccess("alertInsights", buildFeatureGateContext(store.state.zoConfig)),
 );
@@ -302,12 +303,11 @@ const dashboardRef = ref(null);
 const dateTimeRef = ref(null);
 const currentTab = ref("overview");
 
-// OTabs is controlled (`:model-value`), so refusing to advance `currentTab`
-// here is what actually keeps a locked tab from becoming active — clicking
-// it opens the upgrade dialog instead of switching.
+// OTabs is controlled, so refusing to advance `currentTab` here keeps a locked
+// tab from becoming active.
 function onTabsChange(name: string | number) {
   if (LOCKED_TAB_NAMES.includes(String(name)) && !insightsAccess.value.allowed) {
-    openUpgradeDialog();
+    if (insightsAccess.value.visible) openUpgradeDialog();
     return;
   }
   currentTab.value = String(name);

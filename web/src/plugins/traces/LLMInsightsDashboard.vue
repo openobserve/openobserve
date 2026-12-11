@@ -54,7 +54,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       agent-skeleton
       :show-agent-toggle="genAiAgentMappingAccess.allowed"
       :agent-toggle-locked-message="
-        !genAiAgentMappingAccess.allowed ? genAiAgentMappingAccess.message : undefined
+        genAiAgentMappingAccess.visible && !genAiAgentMappingAccess.allowed
+          ? genAiAgentMappingAccess.message
+          : undefined
       "
       :show-version="!compareMode"
       :labels="{
@@ -86,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              affordance when it can't apply is cleaner (ui-architect empty-affordance
              rule). The tooltip explains the concept when the entry IS available. -->
         <OTooltip
-          v-if="aiObsLock.locked.value && !compareMode"
+          v-if="aiObsLock.locked.value && genAiAgentMappingAccess.visible && !compareMode"
           :content="aiObsLock.lockedReason.value"
         >
           <span class="inline-flex">
@@ -115,11 +117,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("traces.lLMInsightsDashboard.compareEntry") }}
           </OButton>
         </OTooltip>
-        <!-- OSS can't reach Agent mode at all, so `canCompare` (which needs
-             real agent-version data) is never meaningful here — show the
-             entry locked instead of hiding it, same treatment as the Agent
-             toggle above. -->
-        <template v-else-if="!genAiAgentMappingAccess.allowed && !compareMode">
+        <!-- `canCompare` needs real agent-version data, so a build that offers
+             Agent mode but isn't entitled gets the entry locked, like the toggle above. -->
+        <template
+          v-else-if="
+            genAiAgentMappingAccess.visible && !genAiAgentMappingAccess.allowed && !compareMode
+          "
+        >
           <OButton
             variant="outline"
             size="sm"

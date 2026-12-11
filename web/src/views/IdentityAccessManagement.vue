@@ -202,7 +202,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.groupsDesc"),
           icon: "group",
           to: { name: "groups", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacAccess.visible && rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
@@ -215,7 +215,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           description: t("iam.rolesDesc"),
           icon: "shield",
           to: { name: "roles", query: orgQuery.value },
-          visible: rbacLicense !== "hidden",
+          visible: rbacAccess.visible && rbacLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,
@@ -230,7 +230,7 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
           to: { name: "quota", query: orgQuery.value },
           // Meta-org is a cluster-topology restriction, not an edition
           // upsell — stays a hide, not a lock.
-          visible: meta && ratelimitLicense !== "hidden",
+          visible: meta && rbacAccess.visible && ratelimitLicense !== "hidden",
           locked: !rbacAccess.allowed,
           lockedMessage: rbacAccess.message,
           lockedShowUpgradeCta: rbacAccess.ctaRelevant,

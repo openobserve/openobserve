@@ -185,6 +185,19 @@ describe("QueryEditor", () => {
       store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: false });
     });
 
+    it("should not render the floating AI toggle on OSS builds even when ai_enabled is true", async () => {
+      config.isEnterprise = "false";
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
+
+      wrapper = mountQueryEditor({ hideNlToggle: false });
+      await nextTick();
+
+      expect(wrapper.find('[data-test="query-editor-ai-toggle-btn"]').exists()).toBe(false);
+
+      config.isEnterprise = "true";
+      store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: false });
+    });
+
     it("should show AI bar on auto-detected NL when ai_enabled is true", async () => {
       store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
 
