@@ -760,6 +760,8 @@ export default defineComponent({
 
     // Kept across a cleared field, so retyping the period does not cut Check every and Cooldown loose.
     let previousPeriod: number | null = null;
+    // Check every that kept its value only because the period fell below the org minimum; it still follows.
+    let heldFrequency: number | null = null;
 
     // AddAlert writes the emitted trigger into the one form. The field's own binding writes the
     // period only after this listener, so the emit carries the new period and the form still holds the old.
@@ -791,11 +793,15 @@ export default defineComponent({
         previousPeriod !== null && Number(value) === previousPeriod;
       const minFrequency = Math.ceil(store.state?.zoConfig?.min_auto_refresh_interval / 60) || 10;
       const matched: { frequency?: number; silence?: number } = {};
-      if (current?.frequency_type !== "cron" && follows(current?.frequency)) {
+      const frequencyFollows =
+        follows(current?.frequency) ||
+        (heldFrequency !== null && Number(current?.frequency) === heldFrequency);
+      heldFrequency = null;
+      if (current?.frequency_type !== "cron" && frequencyFollows) {
         if (period >= minFrequency) {
           next.frequency = period;
           matched.frequency = period;
-        }
+        } else heldFrequency = Number(current.frequency);
         next.cron = convertMinutesToCron(period);
       }
       if (follows(current?.silence)) {

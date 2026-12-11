@@ -337,7 +337,11 @@ describe("AlertSettings — the look back window moves only the fields that foll
     timezone: "UTC",
   };
 
-  const mountLookBack = (trigger: Record<string, any>, beingUpdated = false) => {
+  const mountLookBack = (
+    trigger: Record<string, any>,
+    beingUpdated = false,
+    zoConfig: Record<string, any> = {},
+  ) => {
     const Host = defineComponent({
       components: { OForm, AlertSettings },
       setup() {
@@ -363,7 +367,7 @@ describe("AlertSettings — the look back window moves only the fields that foll
         </OForm>
       `,
     });
-    return mount(Host, { global: { plugins: [makeStore(), i18n] } });
+    return mount(Host, { global: { plugins: [makeStore(zoConfig), i18n] } });
   };
   const setPeriod = (host: any, value: string) =>
     (host.findComponent(AlertSettings).vm as any).handlePeriodChange(value);
@@ -402,6 +406,18 @@ describe("AlertSettings — the look back window moves only the fields that foll
     setPeriod(host, "20");
 
     expect(trigger(host)).toMatchObject({ frequency: 15, cron: "0 9 * * *", silence: 20 });
+  });
+
+  it("keeps Check every following through a window below the org's minimum interval", () => {
+    const host = mountLookBack({ ...saved, frequency: 15, silence: 15, cron: "" }, false, {
+      min_auto_refresh_interval: 300,
+    });
+
+    setPeriod(host, "2");
+    expect(trigger(host)).toMatchObject({ frequency: 15, silence: 2 });
+
+    setPeriod(host, "20");
+    expect(trigger(host)).toMatchObject({ frequency: 20, cron: "0 */20 * * * *", silence: 20 });
   });
 
   it("keeps following the look back window through a cleared field", () => {
