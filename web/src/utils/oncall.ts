@@ -594,6 +594,11 @@ export function channelList(channels: readonly Channel[] | undefined, t: Transla
     .join(", ");
 }
 
+/** Whether a server reason already opens with the team's name, bare or in backticks, so it is not printed twice. [pure] */
+export function reasonNamesTeam(reason: string, team: string): boolean {
+  return reason.startsWith(`${team} `) || reason.startsWith(`\`${team}\``);
+}
+
 /** Names as prose in the reader's language ("A, B, and C"); `locale` is the app's i18n code, e.g. `zh-cn`. [pure] */
 export function listInLocale(items: readonly string[], locale: string): string {
   return new Intl.ListFormat(localeFileMap[locale] ?? locale, { type: "conjunction" }).format(

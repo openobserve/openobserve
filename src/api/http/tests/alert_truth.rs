@@ -314,10 +314,9 @@ async fn the_view_carries_the_firings_page_and_incident(alert_id: &str) {
         "{before:?}"
     );
 
-    let team = service::create_team("acme", "sre", "UTC", None)
+    let team = service::create_team("acme", "sre", "UTC", None, &[ADMIN.to_string()])
         .await
         .unwrap();
-    service::add_member("acme", &team.id, ADMIN).await.unwrap();
     let response = escalation::start_for_alert(
         "acme",
         alert_id,
@@ -390,10 +389,9 @@ async fn the_view_carries_the_firings_page_and_incident(alert_id: &str) {
 
 async fn a_take_over_moves_the_acknowledged_page() {
     let alert_id = &firing_alert("payments-errors").await;
-    let team = service::create_team("acme", "payments", "UTC", None)
+    let team = service::create_team("acme", "payments", "UTC", None, &[ADMIN.to_string()])
         .await
         .unwrap();
-    service::add_member("acme", &team.id, ADMIN).await.unwrap();
     service::add_member("acme", &team.id, TAKER).await.unwrap();
     let response = escalation::start_for_alert(
         "acme",
@@ -439,10 +437,9 @@ async fn a_take_over_moves_the_acknowledged_page() {
 
 async fn a_partial_take_over_moves_the_page_only_once_the_holder_lets_go() {
     let alert_id = &grouped_firing_alert("orders-errors", &["g1", "g2"]).await;
-    let team = service::create_team("acme", "orders", "UTC", None)
+    let team = service::create_team("acme", "orders", "UTC", None, &[ADMIN.to_string()])
         .await
         .unwrap();
-    service::add_member("acme", &team.id, ADMIN).await.unwrap();
     service::add_member("acme", &team.id, TAKER).await.unwrap();
     let response = escalation::start_for_alert(
         "acme",
