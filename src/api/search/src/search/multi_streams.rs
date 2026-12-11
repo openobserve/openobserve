@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    meta::{search, sql::resolve_stream_names},
+    meta::search::{self, SearchEventType},
     utils::{base64, json},
 };
 use futures::FutureExt;
@@ -40,14 +40,7 @@ use utoipa::openapi::{
 };
 
 use crate::{
-    common::{
-        meta::http::HttpResponse as MetaHttpResponse,
-        utils::http::{
-            client_search_type, get_clear_cache_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-            get_use_cache_from_request,
-        },
-    },
+    common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::client_search_type},
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
@@ -178,12 +171,13 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
 
-    let res = match prepare_multi(&ctx, multi_req).await {
+    let res = match prepare_multi(&mut ctx, multi_req).await {
         Ok(multi) => {
             let (inputs, per_query, post_vrl) =
                 (multi.inputs, multi.per_query_response, multi.post_vrl);
@@ -418,7 +412,6 @@ fn parse_simple_multi_stream_request(
         end_time: simple_req.query.end_time,
         quick_mode: simple_req.query.quick_mode,
         track_total_hits: simple_req.query.track_total_hits,
-        uses_zo_fn: simple_req.query.query_fn.is_some(),
         query_fn: simple_req.query.query_fn,
         use_index: simple_req.use_index,
         regions: vec![],
@@ -483,9 +476,7 @@ fn around_multi_sqls(
             "end_time": 1759297197133000i64,
             "from": 0,
             "size": 50,
-            "quick_mode": true,
-            "streaming_output": false,
-            "streaming_id": null
+            "quick_mode": true
         })
     ),
     responses(
@@ -506,7 +497,8 @@ pub async fn search_multi_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
-    let ctx = match SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await {
+    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
+    let mut ctx = match ctx {
         Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,
     };
@@ -519,7 +511,7 @@ pub async fn search_multi_stream(
     let multi_req = json::from_slice::<search::MultiStreamRequest>(&body)
         .or_else(|_| parse_simple_multi_stream_request(&body));
     let prepared = match multi_req {
-        Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
+        Ok(multi_req) => prepare_multi(&mut ctx, multi_req).await,
         Err(e) => Err(Refusal::error(e, &ctx.trace_id)),
     };
     let MultiSearch {
@@ -535,21 +527,13 @@ pub async fn search_multi_stream(
     serve_stream_search(ctx, ("_search_multi_stream", None), run, http_span, |_| {})
 }
 
-/// Splits a multi search into its queries and decodes and authorizes every one before any runs.
+/// Splits a multi search into its queries and checks every one before any runs.
 async fn prepare_multi(
-    ctx: &SearchCtx,
+    ctx: &mut SearchCtx,
     multi_req: search::MultiStreamRequest,
 ) -> Result<MultiSearch, Refusal> {
-    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
-    // A multi search sets the URL's search type and event context on every query.
-    let search_type =
-        get_search_type_from_request(url_query).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let search_event_context = search_type
-        .as_ref()
-        .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
-    // Per-query stream tasks expect a search type, like the single-stream handler.
-    let search_type = search_type.or(Some(search::SearchEventType::Other));
-    let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
+    // `check` converts a UI histogram for one query only; a multi search runs its SQL as sent.
+    ctx.url_query.remove("is_ui_histogram");
 
     if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
         return Err(Refusal::bad_request(&e.to_string()));
@@ -559,54 +543,41 @@ async fn prepare_multi(
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
 
-    let clear_cache = get_clear_cache_from_request(&ctx.url_query);
-    let use_cache = get_use_cache_from_request(&ctx.url_query) && !clear_cache;
+    // A digest query is refused before another query's permission check answers instead.
     for req in queries.iter_mut() {
-        req.use_cache = use_cache;
-        req.clear_cache = clear_cache;
-        req.search_type = search_type;
-        req.search_event_context = search_event_context.clone();
         req.decode()
-            .map_err(|e| Refusal::error(e.into(), trace_id))?;
-        // A digest query is refused before another query's permission check answers instead.
+            .map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
         if let Some(refusal) =
-            super::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
+            super::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
         {
             return Err(refusal);
         }
     }
 
-    for req in &queries {
-        let stream_names =
-            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-        let query_fns = multi_req
-            .query_fn
-            .as_deref()
-            .into_iter()
-            .chain(req.query.query_fn.as_deref())
-            .collect::<Vec<_>>();
-        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
-        let resource = StreamPermissionResourceType::Search;
-        context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
+    // The post VRL runs on every query's rows but sits in none of them, so `check` never sees it.
+    #[cfg(feature = "enterprise")]
+    if let Some(vrl) = post_vrl.as_deref()
+        && let Some(res) =
+            super::check_query_fn_permissions(&ctx.org_id, &ctx.user_id, &[vrl]).await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
 
-        if validate {
-            let stream_name = stream_names.first().map(String::as_str).unwrap_or_default();
-            super::utils::validate_query_fields(
-                &ctx.org_id,
-                stream_name,
-                ctx.stream_type,
-                &req.query.sql,
-            )
-            .await
-            .map_err(|e| Refusal::error(e, trace_id))?;
-        }
+    let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
+    let mut inputs = Vec::with_capacity(queries.len());
+    for mut req in queries {
+        // A multi search takes its search type and event context from the URL alone.
+        req.search_type = None;
+        req.search_event_context = None;
+        let (mut input, ..) = ctx.check(req, resource).await?;
+
+        // Per-query stream tasks expect a search type, like the single-stream handler.
+        input.req.search_type.get_or_insert(SearchEventType::Other);
+        inputs.push(input);
     }
 
     Ok(MultiSearch {
-        inputs: queries
-            .into_iter()
-            .map(|req| ctx.search_input(req))
-            .collect(),
+        inputs,
         post_vrl,
         per_query_response: multi_req.per_query_response,
     })
@@ -625,7 +596,7 @@ mod tests {
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
 
-    use super::{around_multi, parse_simple_multi_stream_request};
+    use super::{SearchCtx, around_multi, parse_simple_multi_stream_request};
 
     #[test]
     fn test_parse_simple_multi_stream_request_use_index() {
@@ -652,12 +623,34 @@ mod tests {
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");
-        let check = body.find("context::authorize(").expect("permission check");
+        let check = body.find(".check(req,").expect("permission check");
         assert!(
             decode < check,
             "base64 SQL must be decoded before it is parsed for permissions"
         );
-        assert!(body[check..].contains("&req.query.sql"));
+    }
+
+    // Enterprise authorizes the user's streams in the org, which this test sets up no grant for.
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn multi_search_runs_its_sql_as_sent_under_the_ui_histogram_flag() {
+        let sql = r#"SELECT * FROM "default" WHERE level = 'error'"#;
+        let body = serde_json::json!({"sql": [sql], "start_time": 1, "end_time": 2});
+        let multi_req: MultiStreamRequest = serde_json::from_value(body).unwrap();
+        let url = HashMap::from([("is_ui_histogram".to_string(), "true".to_string())]);
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
+        };
+        let span = tracing::Span::none();
+        let mut ctx = SearchCtx::from_request("org".into(), user, &HeaderMap::new(), &span, url)
+            .await
+            .unwrap_or_else(|_| panic!("context"));
+
+        let multi = super::prepare_multi(&mut ctx, multi_req)
+            .await
+            .unwrap_or_else(|_| panic!("refused"));
+
+        assert_eq!(multi.inputs[0].req.query.sql, sql);
     }
 
     #[test]
@@ -678,7 +671,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -711,7 +703,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros() - 3_600_000_000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -737,7 +728,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -768,7 +758,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("base64_encoded_vrl_function".to_string()),
             use_index: true,
             regions: vec![],
@@ -800,7 +789,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -840,7 +828,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -873,7 +860,6 @@ mod tests {
             end_time: Utc::now().timestamp_micros(),
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: None,
             use_index: true,
             regions: vec![],
@@ -937,7 +923,6 @@ mod tests {
             end_time: 4000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl" base64
             use_index: true,
             regions: vec![],
@@ -976,7 +961,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl"
             use_index: true,
             regions: vec![],
@@ -1037,7 +1021,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1100,7 +1083,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],
@@ -1163,7 +1145,6 @@ mod tests {
             end_time: 2000,
             quick_mode: false,
             track_total_hits: false,
-            uses_zo_fn: false,
             query_fn: Some(encoded),
             use_index: true,
             regions: vec![],

@@ -149,7 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <OButton
-        v-if="!aiAccess.allowed"
+        v-if="aiAccess.visible && !aiAccess.allowed"
         variant="ai-subtle"
         size="icon-toolbar"
         @click="openUpgradeDialog"
@@ -166,7 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </OButton>
       <AiEntryButton
-        v-else
+        v-else-if="aiAccess.allowed"
         appearance="toggle"
         verb="ask"
         entry-kind="editor_toggle"
@@ -492,7 +492,7 @@ const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );
 
-// Edition check via the registry; OSS gets the locked button and upgrade dialog.
+// Edition check via the registry; a build without the assistant renders no AI button.
 const aiAccess = useLockedAffordance("aiAssistant");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -690,10 +690,8 @@ const pipelinesRoute = () => ({
 const goToPipelines = () => router.push(pipelinesRoute());
 
 onBeforeMount(() => {
-  // Self-hosted-only (cloudOffers: false) — a pure-Cloud build reports
-  // `visible: false` so the node stays entirely absent there, matching
-  // today's real behavior; OSS gets it LOCKED instead of omitted so the
-  // capability is discoverable while building a pipeline.
+  // Self-hosted Enterprise only: a Cloud or OSS build reports `visible: false`
+  // and never gets the node.
   if (pipelineDestinationsAccess.value.visible) {
     nodeTypes.push({
       label: t("pipeline.remoteNode"),

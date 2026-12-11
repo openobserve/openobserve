@@ -72,26 +72,26 @@ test.describe('On-call pickers and deleted team (o2-enterprise#2749)', {
 
     // The end time starts at the current time, so pick an hour and minute it cannot already show.
     const [nowHour, nowMinute] = (await detail.getAwayEndTimeInput().inputValue()).split(':').map(Number);
-    const hour = nowHour % 12 === 9 ? 3 : 9;
+    const hour = nowHour === 9 ? 3 : 9;
     const minute = nowMinute === 30 ? 15 : 30;
-    const hours = `(${String(hour).padStart(2, '0')}|${hour + 12})`;
+    const hourText = String(hour).padStart(2, '0');
     const blocked = async () => (await detail.readHitTargets(detail.locators.timeClockNumber))
       .filter((n) => !n.hit || !n.onScreen).map((n) => n.label);
 
     await expect.poll(async () => {
       const numbers = await detail.readHitTargets(detail.locators.timeClockNumber);
       return { count: numbers.length, blocked: numbers.filter((n) => !n.hit || !n.onScreen).map((n) => n.label) };
-    }, { message: 'all 12 hours are on screen and on top of the dialog', timeout: 10000 }).toEqual({ count: 12, blocked: [] });
+    }, { message: 'all 24 hours are on screen and on top of the dialog', timeout: 10000 }).toEqual({ count: 24, blocked: [] });
     await detail.clickClockNumber(hour);
-    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hours}:`));
+    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hourText}:`));
 
     await expect.poll(blocked, { message: 'all the minutes are on top of the dialog too', timeout: 10000 }).toEqual([]);
     await detail.clickClockNumber(minute);
-    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hours}:${minute}:`));
+    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hourText}:${minute}:`));
 
     await expect.poll(blocked, { message: 'and the seconds', timeout: 10000 }).toEqual([]);
     await detail.clickClockNumber('00');
-    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hours}:${minute}:00$`));
+    await expect(detail.getAwayEndTimeInput()).toHaveValue(new RegExp(`^${hourText}:${minute}:00$`));
     await expect(detail.getTimePopup()).toHaveCount(0);
   });
 

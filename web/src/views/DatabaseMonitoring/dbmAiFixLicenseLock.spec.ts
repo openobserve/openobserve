@@ -24,13 +24,13 @@ import { describe, expect, it } from "vitest";
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => readFileSync(join(here, file), "utf8");
 
-// The assistant door hides without the license, so these keep the locked "Suggest fix" in sight.
+// The assistant door hides without the license, so these keep the locked "Suggest fix" in sight, except on OSS.
 describe("DBM Suggest fix without the ai_assistant license", () => {
   it("keeps the Queries row action, locked with its reason, keyed on the license only", () => {
     const source = read("QueriesPage.vue");
     const at = source.indexOf("const rowActions = computed");
     const block = source.slice(at, source.indexOf("]);", at));
-    expect(block).toMatch(/\.\.\.\(aiLock\.locked\.value\s*\?/);
+    expect(block).toMatch(/\.\.\.\(aiLock\.locked\.value && aiAccess\.value\.visible\s*\?/);
     expect(block).toContain('t("dbm.ai.rowSuggestFix")');
     expect(block).toContain("disabled: () => aiLock.lockedReason.value");
   });
@@ -42,8 +42,9 @@ describe("DBM Suggest fix without the ai_assistant license", () => {
     const source = read(file);
     const at = source.indexOf(`data-test="${dataTest}"`);
     const button = source.slice(source.lastIndexOf("<DbmSuggestFixButton", at), at);
-    expect(button).toContain("aiLock.locked.value");
+    expect(button).toContain("aiLock.locked.value && aiAccess.visible");
     expect(source.slice(at)).toMatch(/<AiEntryButton\s+v-else/);
     expect(source).toContain('const aiLock = useLicenseLock("ai_assistant");');
+    expect(source).toContain('const aiAccess = useLockedAffordance("aiAssistant");');
   });
 });

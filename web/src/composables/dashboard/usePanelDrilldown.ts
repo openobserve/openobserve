@@ -2017,6 +2017,9 @@ export function usePanelDrilldown({
           dashboardData.tabs.find((tab: any) => tab.name == drilldownData.data.tab)?.tabId ??
           dashboardData.tabs[0].tabId;
 
+        // A view URL's panelId opens View Panel, so the source panel's id is never passed on.
+        const { panelId: _sourcePanel, ...passedQuery } = route.query as Record<string, any>;
+
         // if targetBlank is true then create new url
         // else made changes in current router only
         if (drilldownData.targetBlank) {
@@ -2034,7 +2037,7 @@ export function usePanelDrilldown({
 
           // if pass all variables in url
           currentUrl += drilldownData.data.passAllVariables
-            ? new URLSearchParams(route.query as any).toString()
+            ? new URLSearchParams(passedQuery).toString()
             : "";
 
           const url = new URL(currentUrl);
@@ -2059,8 +2062,7 @@ export function usePanelDrilldown({
           let oldParams: any = {};
           // if pass all variables is true
           if (drilldownData.data.passAllVariables) {
-            // get current query params — spread to avoid mutating Vue Router's reactive object
-            oldParams = { ...route.query };
+            oldParams = { ...passedQuery };
           }
 
           drilldownData.data.variables.forEach((variable: any) => {

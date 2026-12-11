@@ -55,20 +55,6 @@ test.describe('Alert Library Anomaly Alerts testcases', () => {
   });
 
   test(
-    'the alert-type facet appears and filtering to Anomaly narrows to anomaly cards only',
-    { tag: ['@alert-library-anomaly', '@alerts', '@P0', '@all'] },
-    async () => {
-      await lib.openViaUrl();
-      await lib.expectAlertTypeToggleVisible();
-      await lib.pickAlertType('anomaly');
-      await lib.expectCardVisible(anomalyAlert.id);
-      await lib.expectCardAbsent(scheduled.id);
-      await lib.pickAlertType('all');
-      await lib.expectCardVisible(scheduled.id);
-    },
-  );
-
-  test(
     'the alert-type toggle is absent when the manifest has no anomaly alerts',
     { tag: ['@alert-library-anomaly', '@alerts', '@P1', '@all'] },
     async ({ page }) => {
@@ -82,78 +68,34 @@ test.describe('Alert Library Anomaly Alerts testcases', () => {
     },
   );
 
-  test.describe('locked anomaly cards on an OSS build', () => {
-    // The UI also locks an enterprise bundle on an OSS backend; CI never pairs them, so build_type alone decides.
+  test.describe('anomaly alerts on an OSS build', () => {
+    // The UI also hides anomaly alerts for an enterprise bundle on an OSS backend; CI never pairs them, so build_type alone decides.
     test.beforeEach(async () => {
       const buildType = await lib.detectBuildType();
-      test.skip(buildType !== 'opensource', `Anomaly access is "locked" only on OSS (build_type=${buildType})`);
+      test.skip(buildType !== 'opensource', `Anomaly access is "hidden" only on OSS (build_type=${buildType})`);
     });
 
     test(
-      'anomaly alerts render locked with Anomaly + Enterprise tags; scheduled cards stay unlocked',
+      'anomaly alerts are omitted from the catalog and the alert-type facet is absent; scheduled cards stay',
       { tag: ['@alert-library-anomaly', '@alerts', '@P0', '@all'] },
       async () => {
         await lib.openViaUrl();
-        await lib.expectCardVisible(anomalyAlert.id);
-        await lib.expectCardAnomalyTag(anomalyAlert.id);
-        await lib.expectCardEnterpriseTag(anomalyAlert.id);
+        await lib.expectCardVisible(scheduled.id);
+        await lib.expectCardAbsent(anomalyAlert.id);
+        await lib.expectCardAbsent(anomalyMissing.id);
+        await lib.expectNoAnomalyCard();
+        await lib.expectAlertTypeToggleAbsent();
         await lib.expectNoEnterpriseTag(scheduled.id);
       },
     );
 
     test(
-      'clicking a locked anomaly card opens the upgrade dialog, not the drawer',
-      { tag: ['@alert-library-anomaly', '@alerts', '@P0', '@all'] },
-      async () => {
-        await lib.openViaUrl();
-        await lib.clickCardTitle(anomalyAlert.id);
-        await lib.expectUpgradeDialogVisible();
-        await lib.expectDrawerClosed();
-      },
-    );
-
-    test(
-      'ticking a locked anomaly card opens the upgrade dialog and never selects it',
-      { tag: ['@alert-library-anomaly', '@alerts', '@P1', '@all'] },
-      async () => {
-        await lib.openViaUrl();
-        await lib.selectCard(anomalyAlert.id);
-        await lib.expectUpgradeDialogVisible();
-        await lib.closeUpgradeDialog();
-        await lib.expectCardNotSelected(anomalyAlert.id);
-        expect(await lib.selectedCountInBar()).toBe(0);
-      },
-    );
-
-    test(
-      'select-all-in-view selects only the scheduled cards and leaves the anomaly card unselected',
+      'select-all-in-view selects only the scheduled card',
       { tag: ['@alert-library-anomaly', '@alerts', '@P1', '@all'] },
       async () => {
         await lib.openViaUrl();
         await lib.selectAllInViewToggle();
         expect(await lib.selectedCountInBar()).toBe(1);
-        await lib.expectCardNotSelected(anomalyAlert.id);
-      },
-    );
-
-    test(
-      'select-all-in-view is disabled when only locked anomaly cards are visible',
-      { tag: ['@alert-library-anomaly', '@alerts', '@P1', '@all'] },
-      async () => {
-        await lib.openViaUrl();
-        await lib.pickAlertType('anomaly');
-        await lib.expectSelectAllDisabled();
-        expect(await lib.selectedCountInBar()).toBe(0);
-      },
-    );
-
-    test(
-      'a locked anomaly card on a missing stream shows both needs-data and the enterprise lock',
-      { tag: ['@alert-library-anomaly', '@alerts', '@P2', '@all'] },
-      async () => {
-        await lib.openViaUrl();
-        await lib.expectCardNeedsData(anomalyMissing.id);
-        await lib.expectCardEnterpriseTag(anomalyMissing.id);
       },
     );
   });

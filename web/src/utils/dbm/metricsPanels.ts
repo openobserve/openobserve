@@ -43,6 +43,8 @@
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import {
   DBM_INSTANCE_METRICS,
+  cacheCountersOverlap,
+  identityColumnFor,
   metricSystemFor,
   normalizeInstanceHost,
   type DbmMetricRole,
@@ -92,18 +94,45 @@ const DBM_SERVER_STREAM = "_o2_dbm_server";
 const PREFIX_TO_SYSTEM: ReadonlyArray<[string, string]> = [
   ["postgresql_", "postgresql"],
   ["mysql_", "mysql"],
+  ["sqlserver_", "mssql"],
+  ["mongodb_", "mongodb"],
+  ["oracledb_", "oracle"],
+  // ClickHouse's /metrics families, lowercased on ingest: clickhousemetrics_, clickhouseprofileevents_, …
+  ["clickhouse", "clickhouse"],
 ];
 
-/** Receiver label names per metric system, pinned by the instance-health catalog. */
-const SCOPE_LABELS: Readonly<Record<string, { instance: string; namespace?: string }>> = {
-  postgresql: { instance: "service_instance_id", namespace: "postgresql_database_name" },
-  mysql: { instance: "mysql_instance_endpoint" },
+/** Labels upstream emits only when opted in; as a legend they would usually render as a literal `{label}`. */
+const OPT_IN_SERIES_LABELS: ReadonlySet<string> = new Set(["oracle_db_pdb"]);
+
+/** Engines charted from curated panels only; ClickHouse ships ~2,500 streams, far too many to seed. */
+const CURATED_ONLY_SYSTEMS: ReadonlySet<string> = new Set(["clickhouse"]);
+
+/**
+ * Namespace labels per metric system. The instance label is the health
+ * catalog's identity column (`identityColumnFor`), so a chart and its row's
+ * health cell can never disagree about which series is the instance. Only
+ * Postgres labels every series with its database; mongodb's `db_namespace`
+ * is absent from the server-wide operation and network streams.
+ */
+const NAMESPACE_LABELS: Readonly<Record<string, string>> = {
+  postgresql: "postgresql_database_name",
 };
+
+/**
+ * Rate windows for engines scraped slower than the org's scrape interval: mongodbreceiver
+ * polls once a minute, so `$__rate_interval` (4 x a 15s scrape) often holds one sample and
+ * rate() returns nothing.
+ */
+const RATE_WINDOWS: Readonly<Record<string, string>> = { mongodb: "5m" };
 
 /** Product names — one correct form worldwide, never translated. */
 const ENGINE_NAMES: Readonly<Record<string, string>> = {
   postgresql: "PostgreSQL",
   mysql: "MySQL",
+  mssql: "SQL Server",
+  mongodb: "MongoDB",
+  oracle: "Oracle",
+  clickhouse: "ClickHouse",
 };
 
 /**
@@ -132,6 +161,18 @@ export function dbmMetricSystemOf(streamName: string): string | null {
     if (streamName.startsWith(prefix)) return system;
   }
   return null;
+}
+
+/** The metric-stream prefix an engine's receiver writes (`mssql` → `sqlserver_`), or null. */
+export function dbmMetricPrefixOf(system: string | null | undefined): string | null {
+  const engine = metricSystemFor(system);
+  return PREFIX_TO_SYSTEM.find(([, owner]) => owner === engine)?.[0] ?? null;
+}
+
+/** `rate()` over the window the selector's engine can fill with at least two samples. */
+function rated(selector: string): string {
+  const window = RATE_WINDOWS[dbmMetricSystemOf(selector) ?? ""] ?? "$__rate_interval";
+  return `rate(${selector}[${window}])`;
 }
 
 /** The DB-engine metric streams, optionally narrowed to one scoped engine. */
@@ -168,12 +209,14 @@ function instanceMatcher(label: string, value: string): string {
  * Empty when the scope names nothing this stream's engine can express.
  */
 export function dbmPromqlSelector(streamName: string, scope: DbmMetricsScope): string {
-  const labels = SCOPE_LABELS[dbmMetricSystemOf(streamName) ?? ""];
-  if (!labels) return "";
+  const system = dbmMetricSystemOf(streamName);
+  const instanceLabel = system ? identityColumnFor(system) : null;
+  if (!system || !instanceLabel) return "";
+  const namespaceLabel = NAMESPACE_LABELS[system];
   const matchers: string[] = [];
-  if (scope.instance) matchers.push(instanceMatcher(labels.instance, scope.instance));
-  if (scope.namespace && labels.namespace) {
-    matchers.push(`${labels.namespace}="${promqlEscape(scope.namespace)}"`);
+  if (scope.instance) matchers.push(instanceMatcher(instanceLabel, scope.instance));
+  if (scope.namespace && namespaceLabel) {
+    matchers.push(`${namespaceLabel}="${promqlEscape(scope.namespace)}"`);
   }
   return matchers.join(",");
 }
@@ -266,12 +309,15 @@ export function buildDbmMetricsSections(
 
   const groups: DbmMetricsSections["groups"] = [];
   for (const [, system] of PREFIX_TO_SYSTEM) {
-    const panels = cards
+    const curated = buildCurated(system, cardByName, scope, t, consumed);
+    const seeded = cards
+      .filter(() => !CURATED_ONLY_SYSTEMS.has(system))
       .filter((card) => !consumed.has(card.name))
       .filter((card) => !opts.excludeStreams?.has(card.name))
       .filter((card) => dbmMetricSystemOf(card.name) === system)
       .sort(compareByTriage)
       .map((card) => seededEntry(card, kept, scope));
+    const panels = [...curated, ...seeded];
     if (panels.length) groups.push({ system, panels });
   }
 
@@ -317,18 +363,33 @@ function buildFeatured(
     const consume = (...specs: Array<DbmMetricSpec | undefined>) =>
       specs.forEach((s) => s && consumed.add(s.stream));
 
+    const noDataText = (streamName: string) =>
+      CURATED_ENGINE_PANELS[system] ? curatedNoDataText([streamName], scope, t) : undefined;
+
     const conn = spec("connections");
     if (has(conn)) {
-      const queries: DbmPanelQuery[] = [specQuery(conn, scope)];
+      const extra = spec("connectionsExtra");
+      const queries: DbmPanelQuery[] = [
+        has(extra) ? summedSpecQuery(conn, extra, scope) : specQuery(conn, scope),
+      ];
+      if (has(extra)) consume(extra);
       const limit = spec("connectionLimit");
+      const available = spec("connectionsAvailable");
       if (has(limit)) {
         queries.push({ ...specQuery(limit, scope), legend: t("dbm.metrics.limitLegend") });
         consume(limit);
+      } else if (has(available)) {
+        queries.push({
+          ...specQuery(available, scope),
+          legend: String(t("dbm.metrics.legends.available")),
+        });
+        consume(available);
       }
       consume(conn);
       featured.push(
         rolePanel(system, "connections", queries, cardByName.get(conn.stream)!, t, {
           unit: cardByName.get(conn.stream)!.unit || null,
+          noDataText: noDataText(conn.stream),
         }),
       );
     }
@@ -336,8 +397,9 @@ function buildFeatured(
     const hit = spec("cacheHit");
     const read = spec("cacheRead");
     if (has(hit) && has(read)) {
-      const query =
-        system === "mysql" ? mysqlOverlapRatio(hit, read, scope) : disjointRatio(hit, read, scope);
+      const query = cacheCountersOverlap(system)
+        ? mysqlOverlapRatio(hit, read, scope)
+        : disjointRatio(hit, read, scope);
       consume(hit, read);
       featured.push(
         rolePanel(
@@ -346,9 +408,25 @@ function buildFeatured(
           [{ query, stream: hit.stream, legend: String(t("dbm.metrics.roles.cacheHitRatio")) }],
           cardByName.get(hit.stream)!,
           t,
-          { unit: "percent-1" },
+          { unit: "percent-1", noDataText: noDataText(hit.stream) },
         ),
       );
+    } else {
+      // SQL Server publishes the ratio itself, already scaled to 0–100.
+      const pct = spec("cacheHitPercent");
+      if (has(pct)) {
+        consume(pct);
+        featured.push(
+          rolePanel(
+            system,
+            "cacheHitRatio",
+            [specQuery(pct, scope)],
+            cardByName.get(pct.stream)!,
+            t,
+            { unit: "percent", noDataText: noDataText(pct.stream) },
+          ),
+        );
+      }
     }
 
     for (const role of ["replicationLag", "deadlocks"] as const) {
@@ -371,11 +449,29 @@ function specQuery(spec: DbmMetricSpec, scope: DbmMetricsScope): DbmPanelQuery {
   const inner = ratedSelector(spec, scope, spec.cumulative);
   const byLabels = [spec.identityColumn, ...(spec.seriesColumns ?? [])];
   const aggregate = spec.aggregate === "sum" ? "sum" : "max";
-  const legendLabel = spec.seriesColumns?.at(-1) ?? spec.identityColumn;
+  const seriesLabel = spec.seriesColumns?.at(-1);
+  const legendLabel =
+    seriesLabel && !OPT_IN_SERIES_LABELS.has(seriesLabel) ? seriesLabel : spec.identityColumn;
   return {
     query: `${aggregate} by (${byLabels.join(", ")}) (${inner})`,
     stream: spec.stream,
     legend: `{${legendLabel}}`,
+  };
+}
+
+/** Two single-reading gauges of one instance as one series, e.g. ClickHouse's TCP + HTTP connections. */
+function summedSpecQuery(
+  spec: DbmMetricSpec,
+  extra: DbmMetricSpec,
+  scope: DbmMetricsScope,
+): DbmPanelQuery {
+  const by = `max by (${spec.identityColumn})`;
+  return {
+    query:
+      `${by} (${ratedSelector(spec, scope, spec.cumulative)}) + ` +
+      `${by} (${ratedSelector(extra, scope, extra.cumulative)})`,
+    stream: spec.stream,
+    legend: `{${spec.identityColumn}}`,
   };
 }
 
@@ -387,7 +483,7 @@ function ratedSelector(spec: DbmMetricSpec, scope: DbmMetricsScope, rate: boolea
     .filter(Boolean)
     .join(",");
   const selector = `${spec.stream}{${matchers}}`;
-  return rate ? `rate(${selector}[$__rate_interval])` : selector;
+  return rate ? rated(selector) : selector;
 }
 
 /** Postgres publishes hits and misses as DISJOINT counters: hit / (hit + read). */
@@ -398,7 +494,7 @@ function disjointRatio(hit: DbmMetricSpec, read: DbmMetricSpec, scope: DbmMetric
 }
 
 /**
- * MySQL's `read_requests` INCLUDES the misses (`reads` ⊂ `read_requests`), so
+ * MySQL's `read_requests` (and Oracle's logical reads) INCLUDE the misses (`reads` ⊂ `read_requests`), so
  * the ratio is 1 - reads/read_requests — the naive hits/(hits+reads) would
  * double-count the misses and understate the ratio on disk-bound instances.
  * Same reasoning as `overlappingCacheHitRatio` in instanceMetrics.ts.
@@ -419,7 +515,7 @@ function rolePanel(
   queries: DbmPanelQuery[],
   card: MetricCard,
   t: TranslateFn,
-  opts: { unit: string | null },
+  opts: { unit: string | null; noDataText?: string },
 ): DbmMetricPanelEntry {
   return {
     key: `${system}:${role}`,
@@ -433,8 +529,471 @@ function rolePanel(
       chartType: "line",
       unit: opts.unit,
       queries,
+      noDataText: opts.noDataText,
     }),
   };
+}
+
+/* ----------------------------- curated engines ---------------------------- */
+
+/** The fixed-series legends under `dbm.metrics.legends`. */
+type DbmCuratedLegendKey =
+  | "compilations"
+  | "recompilations"
+  | "received"
+  | "sent"
+  | "commits"
+  | "rollbacks"
+  | "parses"
+  | "hardParses"
+  | "logicalReads"
+  | "physicalReads"
+  | "queries"
+  | "failedQueries"
+  | "rowsRead"
+  | "rowsWritten"
+  | "delayedInserts"
+  | "rejectedInserts";
+
+/** One series of a curated chart. */
+interface DbmCuratedQueryDef {
+  /** The stream the renderer attributes the query to; it must exist for the panel to render. */
+  stream: string;
+  /** PromQL, given a renderer of scoped selectors (`stream{matchers}`) for any stream. */
+  promql: (sel: (stream: string) => string) => string;
+  /** A `{label}` legend template, or a `dbm.metrics.legends` key for a fixed series. */
+  legend: string;
+  legendKey?: DbmCuratedLegendKey;
+}
+
+/** A hand-built chart for an engine whose receiver needs more than the generic rule set. */
+interface DbmCuratedPanelDef {
+  key: string;
+  unit: string;
+  queries: readonly DbmCuratedQueryDef[];
+  /** Further streams the query reads beyond each series' own `stream`. */
+  alsoReads?: readonly string[];
+}
+
+/**
+ * SQL Server, MongoDB, Oracle and ClickHouse panels, in triage order. The
+ * instance-health catalog already features connections and the cache hit ratio
+ * for each engine; these cover the rest of what a slowness debugger reads.
+ *
+ * Two upstream quirks the queries encode:
+ *  • sqlserverreceiver's `*_rate` streams are typed gauges and labelled `/s`,
+ *    yet on the query-based scraper they carry the RAW cumulative
+ *    `sys.dm_os_performance_counters` value (verified rising monotonically on
+ *    0.158.0), so they are rated like counters.
+ *  • mongodbreceiver repeats each server-wide reading once per `db_namespace`
+ *    and marks document/network totals non-monotonic, though they only rise;
+ *    they are deduplicated per server with `max` and rated.
+ */
+const CURATED_ENGINE_PANELS: Readonly<Record<string, readonly DbmCuratedPanelDef[]>> = {
+  mssql: [
+    {
+      key: "batchRequests",
+      unit: "req-per-sec",
+      queries: [
+        {
+          stream: "sqlserver_batch_request_rate",
+          promql: (sel) => `sum by (host_name) (${rated(sel("sqlserver_batch_request_rate"))})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      key: "compilations",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "sqlserver_batch_sql_compilation_rate",
+          promql: (sel) => `sum(${rated(sel("sqlserver_batch_sql_compilation_rate"))})`,
+          legend: "",
+          legendKey: "compilations",
+        },
+        {
+          stream: "sqlserver_batch_sql_recompilation_rate",
+          promql: (sel) => `sum(${rated(sel("sqlserver_batch_sql_recompilation_rate"))})`,
+          legend: "",
+          legendKey: "recompilations",
+        },
+      ],
+    },
+    {
+      key: "lockWaits",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "sqlserver_lock_wait_rate",
+          promql: (sel) => `sum by (host_name) (${rated(sel("sqlserver_lock_wait_rate"))})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      // Buffer Manager and each Buffer Node report it; the lowest is the pressured one.
+      key: "pageLifeExpectancy",
+      unit: "seconds",
+      queries: [
+        {
+          stream: "sqlserver_page_life_expectancy",
+          promql: (sel) => `min by (host_name) (${sel("sqlserver_page_life_expectancy")})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+  ],
+  mongodb: [
+    {
+      key: "operations",
+      unit: "ops-per-sec",
+      queries: [
+        {
+          stream: "mongodb_operation_count",
+          promql: (sel) => `sum by (operation) (${rated(sel("mongodb_operation_count"))})`,
+          legend: "{operation}",
+        },
+      ],
+    },
+    {
+      key: "operationLatency",
+      unit: "milliseconds",
+      alsoReads: ["mongodb_operation_count"],
+      queries: [
+        {
+          stream: "mongodb_operation_time",
+          promql: (sel) =>
+            `sum by (operation) (${rated(sel("mongodb_operation_time"))}) / ` +
+            `sum by (operation) (${rated(sel("mongodb_operation_count"))})`,
+          legend: "{operation}",
+        },
+      ],
+    },
+    {
+      key: "cacheOperations",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "mongodb_cache_operations",
+          promql: (sel) => `sum by (type) (${rated(sel("mongodb_cache_operations"))})`,
+          legend: "{type}",
+        },
+      ],
+    },
+    {
+      key: "memory",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "mongodb_memory_usage",
+          promql: (sel) =>
+            `sum by (type) (max by (server_address, type) (${sel("mongodb_memory_usage")}))`,
+          legend: "{type}",
+        },
+      ],
+    },
+    {
+      key: "documentOperations",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "mongodb_document_operation_count",
+          promql: (sel) =>
+            `sum by (operation) (max by (server_address, operation) ` +
+            `(${rated(sel("mongodb_document_operation_count"))}))`,
+          legend: "{operation}",
+        },
+      ],
+    },
+    {
+      key: "network",
+      unit: "bytes-per-sec",
+      queries: [
+        {
+          stream: "mongodb_network_io_receive",
+          promql: (sel) => `sum(${rated(sel("mongodb_network_io_receive"))})`,
+          legend: "",
+          legendKey: "received",
+        },
+        {
+          stream: "mongodb_network_io_transmit",
+          promql: (sel) => `sum(${rated(sel("mongodb_network_io_transmit"))})`,
+          legend: "",
+          legendKey: "sent",
+        },
+      ],
+    },
+  ],
+  oracle: [
+    {
+      key: "executions",
+      unit: "ops-per-sec",
+      queries: [
+        {
+          stream: "oracledb_executions",
+          promql: (sel) => `sum by (host_name) (${rated(sel("oracledb_executions"))})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      key: "transactions",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_user_commits",
+          promql: (sel) => `sum(${rated(sel("oracledb_user_commits"))})`,
+          legend: "",
+          legendKey: "commits",
+        },
+        {
+          stream: "oracledb_user_rollbacks",
+          promql: (sel) => `sum(${rated(sel("oracledb_user_rollbacks"))})`,
+          legend: "",
+          legendKey: "rollbacks",
+        },
+      ],
+    },
+    {
+      // A hard parse share that climbs means statements are not sharing cursors (missing binds).
+      key: "parses",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_parse_calls",
+          promql: (sel) => `sum(${rated(sel("oracledb_parse_calls"))})`,
+          legend: "",
+          legendKey: "parses",
+        },
+        {
+          stream: "oracledb_hard_parses",
+          promql: (sel) => `sum(${rated(sel("oracledb_hard_parses"))})`,
+          legend: "",
+          legendKey: "hardParses",
+        },
+      ],
+    },
+    {
+      key: "reads",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "oracledb_logical_reads",
+          promql: (sel) => `sum(${rated(sel("oracledb_logical_reads"))})`,
+          legend: "",
+          legendKey: "logicalReads",
+        },
+        {
+          stream: "oracledb_physical_reads",
+          promql: (sel) => `sum(${rated(sel("oracledb_physical_reads"))})`,
+          legend: "",
+          legendKey: "physicalReads",
+        },
+      ],
+    },
+    {
+      key: "sessions",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "oracledb_sessions_usage",
+          promql: (sel) => `sum by (session_status) (${sel("oracledb_sessions_usage")})`,
+          legend: "{session_status}",
+        },
+      ],
+    },
+    {
+      key: "pgaMemory",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "oracledb_pga_memory",
+          promql: (sel) => `sum by (host_name) (${sel("oracledb_pga_memory")})`,
+          legend: "{host_name}",
+        },
+      ],
+    },
+    {
+      key: "tablespaceUsage",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "oracledb_tablespace_size_usage",
+          promql: (sel) => `max by (tablespace_name) (${sel("oracledb_tablespace_size_usage")})`,
+          legend: "{tablespace_name}",
+        },
+      ],
+    },
+  ],
+  clickhouse: [
+    {
+      key: "queries",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_query",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_query"))})`,
+          legend: "",
+          legendKey: "queries",
+        },
+        {
+          stream: "clickhouseprofileevents_failedquery",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_failedquery"))})`,
+          legend: "",
+          legendKey: "failedQueries",
+        },
+      ],
+    },
+    {
+      key: "runningQueries",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhousemetrics_query",
+          promql: (sel) => `max by (service_instance_id) (${sel("clickhousemetrics_query")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "rows",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_selectedrows",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_selectedrows"))})`,
+          legend: "",
+          legendKey: "rowsRead",
+        },
+        {
+          stream: "clickhouseprofileevents_insertedrows",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_insertedrows"))})`,
+          legend: "",
+          legendKey: "rowsWritten",
+        },
+      ],
+    },
+    {
+      key: "memory",
+      unit: "bytes",
+      queries: [
+        {
+          stream: "clickhousemetrics_memorytracking",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhousemetrics_memorytracking")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      // Inserts are throttled, then refused ("Too many parts"), as this climbs toward parts_to_throw_insert.
+      key: "maxParts",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhouseasyncmetrics_maxpartcountforpartition",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhouseasyncmetrics_maxpartcountforpartition")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "insertThrottling",
+      unit: "per-sec",
+      queries: [
+        {
+          stream: "clickhouseprofileevents_delayedinserts",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_delayedinserts"))})`,
+          legend: "",
+          legendKey: "delayedInserts",
+        },
+        {
+          stream: "clickhouseprofileevents_rejectedinserts",
+          promql: (sel) => `sum(${rated(sel("clickhouseprofileevents_rejectedinserts"))})`,
+          legend: "",
+          legendKey: "rejectedInserts",
+        },
+      ],
+    },
+    {
+      key: "merges",
+      unit: "numbers",
+      queries: [
+        {
+          stream: "clickhousemetrics_merge",
+          promql: (sel) => `max by (service_instance_id) (${sel("clickhousemetrics_merge")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+    {
+      key: "replicaDelay",
+      unit: "seconds",
+      queries: [
+        {
+          stream: "clickhouseasyncmetrics_replicasmaxabsolutedelay",
+          promql: (sel) =>
+            `max by (service_instance_id) (${sel("clickhouseasyncmetrics_replicasmaxabsolutedelay")})`,
+          legend: "{service_instance_id}",
+        },
+      ],
+    },
+  ],
+};
+
+/** Every stream a curated panel reads; the remainder grid never charts these again. */
+function curatedStreamsOf(def: DbmCuratedPanelDef): string[] {
+  return [...def.queries.map((q) => q.stream), ...(def.alsoReads ?? [])];
+}
+
+/** Names the missing stream and scope, so an empty chart reads as absent data, not a broken page. */
+function curatedNoDataText(streams: string[], scope: DbmMetricsScope, t: TranslateFn): string {
+  const stream = raw(streams.join(", "));
+  return String(
+    scope.instance
+      ? t("dbm.metrics.noSeries.instance", { stream, instance: raw(scope.instance) })
+      : t("dbm.metrics.noSeries.any", { stream }),
+  );
+}
+
+/**
+ * The curated charts of one engine whose streams this org ships. A panel
+ * missing any stream it reads is skipped, never rendered empty; the streams it
+ * reads join `consumed` so the seeded remainder does not repeat them.
+ */
+function buildCurated(
+  system: string,
+  cardByName: Map<string, MetricCard>,
+  scope: DbmMetricsScope,
+  t: TranslateFn,
+  consumed: Set<string>,
+): DbmMetricPanelEntry[] {
+  const entries: DbmMetricPanelEntry[] = [];
+  for (const def of CURATED_ENGINE_PANELS[system] ?? []) {
+    const streams = curatedStreamsOf(def);
+    if (!streams.every((name) => cardByName.has(name))) continue;
+    streams.forEach((name) => consumed.add(name));
+    const sel = (name: string) => `${name}{${dbmPromqlSelector(name, scope)}}`;
+    entries.push({
+      key: `${system}:${def.key}`,
+      title: t(`dbm.metrics.enginePanels.${def.key}`),
+      help: streams.join(", "),
+      schema: buildDbmPromqlPanelSchema({
+        id: `dbm-metric-${system}-${def.key}`,
+        chartType: "line",
+        unit: def.unit,
+        queries: def.queries.map((q) => ({
+          query: q.promql(sel),
+          stream: q.stream,
+          legend: q.legendKey ? String(t(`dbm.metrics.legends.${q.legendKey}`)) : q.legend,
+        })),
+        noDataText: curatedNoDataText(streams, scope, t),
+      }),
+    });
+  }
+  return entries;
 }
 
 /* ------------------------------ grid panels ------------------------------- */
@@ -447,7 +1006,9 @@ function seededEntry(
 ): DbmMetricPanelEntry {
   const seed = buildPromqlSeed(card.name, streams, { allowChartTypeChange: true });
   const selector = dbmPromqlSelector(card.name, scope);
-  const query = injectPromqlSelector(seed.query, operandStreamsOf(card), selector);
+  const window = RATE_WINDOWS[dbmMetricSystemOf(card.name) ?? ""];
+  const seeded = window ? seed.query.replaceAll("[$__rate_interval]", `[${window}]`) : seed.query;
+  const query = injectPromqlSelector(seeded, operandStreamsOf(card), selector);
   const shortName = humanizeDbmMetricName(card.name);
 
   return {
@@ -486,6 +1047,8 @@ export interface DbmPanelSchemaArgs {
   unitCustom?: string | null;
   queries: DbmPanelQuery[];
   heatmap?: Record<string, any>;
+  /** What the empty chart says instead of the engine's generic "No data". */
+  noDataText?: string;
 }
 
 export function buildDbmPromqlPanelSchema(args: DbmPanelSchemaArgs): Record<string, any> {
@@ -501,6 +1064,7 @@ export function buildDbmPromqlPanelSchema(args: DbmPanelSchemaArgs): Record<stri
       decimals: decimalsFor(args.unit),
       unit_custom: args.unitCustom ?? null,
       ...(args.heatmap ?? {}),
+      ...(args.noDataText ? { no_data_text: args.noDataText } : {}),
     },
     queryType: "promql",
     queries: args.queries.map((q) => ({
@@ -539,6 +1103,8 @@ export interface DbmLoadPanelLabels {
   time?: I18nText;
   sessions?: I18nText;
   segment?: I18nText;
+  /** Replaces the engine's generic "No data" on an empty chart. */
+  noDataText?: string;
 }
 
 /** Single-quote doubling for values spliced into panel SQL. */
@@ -600,10 +1166,19 @@ export function buildDbmLoadPanelSchema(
     yAlias: "sessions",
     yLabel: labels.sessions ?? raw("sessions"),
     segmentLabel: labels.segment ?? raw("segment"),
+    noDataText: labels.noDataText,
   });
   // Average active sessions is fractional (0.5 = one session busy half the time), unlike the other counts.
   schema.config.decimals = 1;
   return schema;
+}
+
+/** The load chart's named empty state, for the engines whose charts name what is missing. */
+export function dbmLoadNoDataText(scope: DbmMetricsScope, t: TranslateFn): string | undefined {
+  const system = metricSystemFor(scope.system);
+  return CURATED_ENGINE_PANELS[system]
+    ? curatedNoDataText([DBM_SERVER_STREAM], scope, t)
+    : undefined;
 }
 
 /** Inputs for a self-querying SQL timeseries panel: `ts` / y-alias / `segment` columns. */
@@ -617,6 +1192,7 @@ export interface DbmSqlPanelArgs {
   yAlias: string;
   yLabel: I18nText;
   segmentLabel: I18nText;
+  noDataText?: string;
 }
 
 export function buildDbmSqlPanelSchema(args: DbmSqlPanelArgs): Record<string, any> {
@@ -644,6 +1220,7 @@ export function buildDbmSqlPanelSchema(args: DbmSqlPanelArgs): Record<string, an
       // A gap in sparse SQL data breaks the line: a bridge drawn across it reads as values that were never sampled.
       connect_nulls: false,
       show_symbol: true,
+      ...(args.noDataText ? { no_data_text: args.noDataText } : {}),
     },
     queryType: "sql",
     queries: [

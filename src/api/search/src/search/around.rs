@@ -28,7 +28,7 @@ use search::sql::rewriter::{
     add_new_filter::add_new_filters_with_and_operator,
     add_ordering_term::check_or_add_order_by_timestamp,
 };
-use search_service::input::SearchInput;
+use search_service::input::{CacheMode, SearchInput};
 use tracing::{Instrument, Span};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
@@ -103,10 +103,9 @@ pub(crate) async fn around(
             .get("timeout")
             .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
         search_type: Some(SearchEventType::UI),
-        use_cache: default_use_cache(),
-        use_index: true,
         ..Default::default()
     };
+    let cache = CacheMode::from_flags(default_use_cache(), false);
 
     // search forward
     let mut fw_req = base_req.clone();
@@ -116,6 +115,7 @@ pub(crate) async fn around(
     fw_req.query.start_time = around_start_time;
     fw_req.query.end_time = around_key;
     let input = SearchInput::internal(trace_id, org_id, stream_type, fw_req)
+        .with_cache(cache)
         .with_user_id(user_id.as_deref());
     let resp_forward = search_service::search(input)
         .instrument(http_span.clone())
@@ -129,6 +129,7 @@ pub(crate) async fn around(
     req.query.start_time = around_key;
     req.query.end_time = around_end_time;
     let input = SearchInput::internal(trace_id, org_id, stream_type, req.clone())
+        .with_cache(cache)
         .with_user_id(user_id.as_deref());
     let resp_backward = search_service::search(input).instrument(http_span).await?;
 

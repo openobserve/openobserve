@@ -1109,8 +1109,11 @@ export default defineComponent({
     onMounted(async () => {
       // The page is route-locked and the top bar explains it; loading would only 403.
       if (dashboardsLocked.value) return;
-      // assign the route query params
-      routeQueryParamsOnMount = withoutFocusParam(JSON.parse(JSON.stringify(route?.query ?? {})));
+      // On the dashboard view a panelId opens View Panel, so the edited panel's id stays behind.
+      const { panelId: _edited, ...viewQuery } = withoutFocusParam(
+        JSON.parse(JSON.stringify(route?.query ?? {})),
+      );
+      routeQueryParamsOnMount = viewQuery;
 
       errorData.errors = [];
 
