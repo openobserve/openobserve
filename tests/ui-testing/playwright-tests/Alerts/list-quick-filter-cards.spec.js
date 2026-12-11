@@ -125,6 +125,22 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     await qfc.expectCardSelected('pipelines', 'paused', false);
     await qfc.expectCardSelected('pipelines', 'total', true);
     await qfc.expectRows('pipelines', { count: expected.total.length, shown: [active1, active2, paused] });
+
+    // Deltas against the snapshot above: a refetch after a create, then a pause made from the row.
+    const base = Object.fromEntries(Object.entries(expected).map(([key, names]) => [key, names.length]));
+    await pm.apiCleanup.seedPipelinesMix(`${seed}_x`, 1, 0, created.pipelines);
+    await pm.pipelinesPage.refreshList();
+    await qfc.expectCardCount('pipelines', 'total', base.total + 1);
+    await qfc.expectCardCount('pipelines', 'active', base.active + 1);
+    await qfc.expectCardCount('pipelines', 'paused', base.paused);
+    await qfc.expectCardCount('pipelines', 'errored', base.errored);
+
+    await pm.pipelinesPage.togglePipeline(active1);
+    await qfc.expectCardCount('pipelines', 'active', base.active);
+    await qfc.expectCardCount('pipelines', 'paused', base.paused + 1);
+    await qfc.expectCardCount('pipelines', 'total', base.total + 1);
+    await expect.poll(async () => (await pm.apiCleanup.listPipelinesStrict()).find((p) => p.name === active1)?.enabled,
+      { timeout: 15000 }).toBe(false);
   });
 
   test('QFC-03 public link cards count the org by status and filter the rows', { tag: ['@P1'] }, async () => {

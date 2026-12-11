@@ -845,22 +845,62 @@ describe("TraceDetails", () => {
       );
     });
 
-    it("turns the lanes on for an LLM trace and shows them locked without a license", async () => {
+    it("offers no lanes switch and no locked row for an LLM trace on OSS", async () => {
       await mountSpans(supportBot);
-      expect(lanesToggle().attributes("aria-checked")).toBe("true");
-      // The lanes component loads lazily.
-      await vi.waitFor(async () => {
-        await flushPromises();
-        expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(true);
-      });
+      expect(lanesToggle().exists()).toBe(false);
+      await flushPromises();
+      expect(wrapper.find('[data-test="trace-lanes-locked"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="trace-details-tree"]').exists()).toBe(true);
     });
 
+    it("shows Annotate and Dataset only where the edition offers them", async () => {
+      const ANNOTATE = '[data-test="trace-details-annotate-trace-btn"]';
+      const DATASET = '[data-test="trace-details-dataset-trace-btn"]';
+      const previous = config.isEnterprise;
+      const mountStandalone = async () => {
+        wrapper.unmount();
+        wrapper = mount(TraceDetails, {
+          ...mountOptions,
+          props: {
+            mode: "standalone",
+            traceIdProp: "timeline-trace-id",
+            streamNameProp: "test-stream",
+            spanListProp: supportBot,
+          },
+        });
+        await flushPromises();
+      };
+      try {
+        await mountStandalone();
+        expect(wrapper.find(ANNOTATE).exists()).toBe(false);
+        expect(wrapper.find(DATASET).exists()).toBe(false);
+
+        config.isEnterprise = "true";
+        await mountStandalone();
+        await vi.waitFor(async () => {
+          await flushPromises();
+          expect(wrapper.find(ANNOTATE).exists()).toBe(true);
+        });
+        expect(wrapper.find(DATASET).exists()).toBe(true);
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("keeps the lanes off and names nothing for a plain trace", async () => {
-      wrapper.vm.activeTab = "waterfall";
-      await flushPromises();
-      expect(lanesToggle().attributes("aria-checked")).toBe("false");
-      expect(wrapper.find('[data-test="trace-details-time-headline"]').exists()).toBe(false);
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      try {
+        wrapper.unmount();
+        wrapper = mount(TraceDetails, mountOptions);
+        await flushPromises();
+        wrapper.vm.activeTab = "waterfall";
+        await flushPromises();
+        expect(lanesToggle().attributes("aria-checked")).toBe("false");
+        expect(wrapper.find('[data-test="trace-details-time-headline"]').exists()).toBe(false);
+      } finally {
+        config.isEnterprise = previous;
+      }
     });
   });
 

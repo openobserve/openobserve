@@ -374,18 +374,15 @@ export default defineComponent({
         store.state.selectedOrganization?.identifier === "_meta",
     );
 
-    // Transform type options for the VRL/JS radio group. JavaScript is
-    // always present (shown locked, not hidden, when not entitled) — except
-    // an already-JS function keeps it genuinely unlocked even where JS isn't
-    // offered (e.g. a build that lost the entitlement), so editing it renders
-    // the right language instead of a locked option under the active value.
+    // JavaScript is offered only where it can run; an already-JS function keeps it
+    // so editing renders the right language.
     const transformTypeOptions = computed(() => {
       const editingJsFunction = String((props.modelValue as any)?.transType ?? "0") === "1";
-      const jsUnlocked = isJsAllowed.value || editingJsFunction;
-      return [
-        { label: t("function.vrl"), value: "0" },
-        { label: raw("JavaScript"), value: "1", disabled: !jsUnlocked },
-      ];
+      const options = [{ label: t("function.vrl"), value: "0" }];
+      if (isJsAllowed.value || editingJsFunction) {
+        options.push({ label: raw("JavaScript"), value: "1" });
+      }
+      return options;
     });
 
     const beingUpdated = computed(() => props.isUpdated);
@@ -527,10 +524,8 @@ export default defineComponent({
     // `function`/`params` (Monaco body / hidden constant) come from formData.
     // Awaited so OForm's isSubmitting drives the Save spinner.
     const onSubmit = async (value: AddFunctionForm) => {
-      // Defense in depth — the JS toggle option's own `disabled` already
-      // blocks selecting it, but that attribute can be stripped via
-      // devtools. The backend also rejects a JS function on a build that
-      // doesn't unlock it, but fail fast here instead of round-tripping.
+      // Defense in depth: the JS option is not rendered where JS can't run, but the
+      // backend also rejects it, so fail fast here instead of round-tripping.
       const editingJsFunction = String((props.modelValue as any)?.transType ?? "0") === "1";
       if (value.transType === "1" && !isJsAllowed.value && !editingJsFunction) {
         toast({

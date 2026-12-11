@@ -366,7 +366,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                  victim gets advice aimed at the wrong session. -->
             <!-- Without the license the door hides, so the locked button keeps the feature in sight. -->
             <DbmSuggestFixButton
-              v-if="row.kind === 'root' && aiLock.locked.value"
+              v-if="row.kind === 'root' && aiLock.locked.value && aiAccess.visible"
               :label="t('dbm.ai.blockingFix')"
               size="xs"
               data-test="dbm-blocked-ask-ai"
@@ -502,6 +502,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { requestAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { buildDbmLockPrefill } from "@/utils/alerts/prefill/fromDbmLocks";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { dbmFixDoor } from "@/components/dbm/dbmDoors";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import {
@@ -532,6 +533,7 @@ const route = useRoute();
 const router = useRouter();
 
 const aiLock = useLicenseLock("ai_assistant");
+const aiAccess = useLockedAffordance("aiAssistant");
 
 // The shared list-page spine: scope from the URL, the request-sequence guard,
 // the shell's badge snapshot, refresh/date-change handlers, the load envelope

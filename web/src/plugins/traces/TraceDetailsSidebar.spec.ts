@@ -3212,6 +3212,21 @@ describe("TraceDetailsSidebar — correlation license lock", () => {
     w.unmount();
   });
 
+  it("adds no correlation tabs on OSS", async () => {
+    config.isEnterprise = "false";
+    try {
+      const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
+      await flushPromises();
+      expect(w.find(LOGS_TAB).exists()).toBe(false);
+      expect(w.find('[data-test="trace-details-sidebar-tabs-correlated-metrics"]').exists()).toBe(
+        false,
+      );
+      w.unmount();
+    } finally {
+      config.isEnterprise = "true";
+    }
+  });
+
   it("keeps the correlation lookup and unlocked tabs when correlation is enabled", async () => {
     const w = mountSidebar({ streamName: "default", serviceStreamsEnabled: true });
     await w.setProps({ activeTab: "correlated-logs" });

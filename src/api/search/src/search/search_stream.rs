@@ -21,8 +21,7 @@ use axum::{
 };
 use config::{
     meta::search::{
-        PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response as SearchResponse, SearchEventType,
-        StreamResponses, ValuesRequest,
+        Request, Response as SearchResponse, SearchEventType, StreamResponses, ValuesRequest,
     },
     utils::json,
 };
@@ -30,15 +29,13 @@ use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::streaming::{
-    EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, is_result_array_skip_vrl, stream_search,
-};
+use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, stream_search};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::search::{
-    context::{self, Prepared, Refusal, SearchCtx},
+    context::{self, Refusal, SearchCtx},
     error_utils::map_error_to_http_response,
     utils::{SearchStreamGuard, StreamPermissionResourceType},
 };
@@ -150,11 +147,11 @@ pub async fn search_stream(
         ctx.org_id
     );
 
-    let prepared = match json::from_slice::<Request>(&body) {
-        Ok(req) => context::prepare_search(&ctx, req, stream_resource_type).await,
+    let checked = match json::from_slice::<Request>(&body) {
+        Ok(req) => ctx.check(req, stream_resource_type).await,
         Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
     };
-    let Prepared { input, shape, .. } = match prepared {
+    let (input, shape, _) = match checked {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
@@ -218,7 +215,6 @@ pub async fn values_stream(
         Err(e) => return ctx.refuse(Refusal::error(e.into(), &ctx.trace_id)).await,
     };
     ctx.stream_type = values_req.stream_type;
-    let stream_name = values_req.stream_name.clone();
     let first_field = super::prepare_values(&ctx, values_req)
         .await
         .and_then(|(reqs, from)| {
@@ -228,34 +224,15 @@ pub async fn values_stream(
                 .map(|(input, field)| (input, field, from));
             first.ok_or_else(|| Refusal::bad_request("No valid fields to process"))
         });
-    let (mut input, field, from) = match first_field {
+    let (input, field, from) = match first_field {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
-
-    // A `#ResultArray#` VRL reads the `{field, values}` hit, so it runs after the reshape.
-    let query_fn = input
-        .req
-        .query
-        .query_fn
-        .take_if(|f| is_result_array_skip_vrl(f));
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
 
     let metric = ("_values_stream", input.req.search_type);
     let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, metric, run, http_span, move |results| {
         reshape_values_page(results, &field, from);
-
-        // A chunk the search cut short carries the partial notice; the range cut alone does not.
-        let cut_short = results
-            .function_error
-            .iter()
-            .any(|e| e == PARTIAL_ERROR_RESPONSE_MESSAGE);
-        if let Some(vrl) = &query_fn
-            && !cut_short
-        {
-            apply_result_array_vrl(results, vrl, &org_id, &stream_name, &trace_id);
-        }
     })
 }
 

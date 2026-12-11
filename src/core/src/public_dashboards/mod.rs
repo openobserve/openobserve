@@ -2184,7 +2184,7 @@ fn promql_request(
     }
 }
 
-/// Whether the search runs `vrl` only over its final result, decoded as `SearchPlan::build`
+/// Whether the search runs `vrl` only over its final result, decoded as `ResolvedSearch::resolve`
 /// decodes it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());

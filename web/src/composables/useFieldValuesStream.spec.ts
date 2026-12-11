@@ -286,7 +286,7 @@ describe("logs request parity", () => {
     vi.clearAllMocks();
   });
 
-  it("sends regions, clusters, vrl_fn and the keyword exactly as the logs sidebar built them", () => {
+  it("sends regions, clusters and the keyword exactly as the logs sidebar built them", () => {
     const { fetchFieldValues } = useFieldValuesStream(gt);
     for (const request of [
       ...LOGS_FIELD_VALUES_PARITY.quickSingleVrl,

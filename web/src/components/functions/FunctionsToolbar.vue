@@ -99,52 +99,35 @@
             <!-- Pipe divider between the two options -->
             <OSeparator v-if="transformTypeOptions[1]" vertical class="my-1.5" />
 
-            <!-- JavaScript — shown locked (not hidden) in builds that don't
-                 unlock it; see isJsAllowed in AddFunction.vue. The toggle
-                 writes straight to form state on click, so a locked click is
-                 caught on this wrapper BEFORE it reaches the item — removing
-                 `disabled` there would let it write "1" to the form. -->
-            <span
+            <OToggleGroupItem
               v-if="transformTypeOptions[1]"
-              class="contents"
-              @click.capture="
-                transformTypeOptions[1]?.disabled ? onLockedJsClick($event) : undefined
-              "
+              value="1"
+              data-test="function-transform-type-js-option"
             >
-              <OToggleGroupItem value="1" data-test="function-transform-type-js-option">
-                <template #icon-left>
-                  <OBadge size="xs" shape="rounded" variant="amber-soft">{{ raw("JS") }}</OBadge>
-                </template>
-                {{ transformTypeOptions[1]?.label }}
-                <template v-if="transformTypeOptions[1]?.disabled" #icon-right>
-                  <OIcon
-                    name="lock"
-                    size="sm"
-                    class="lock-chip"
-                    data-test="function-transform-type-js-lock"
-                  />
-                </template>
-                <template v-else #icon-right>
-                  <OIcon
-                    name="info-outline"
-                    size="sm"
-                    class="cursor-pointer opacity-70"
-                    data-test="function-transform-type-js-info"
-                  >
-                    <OTooltip>
-                      <template #content>
-                        <div class="flex flex-col">
-                          <div class="mb-1 font-semibold">
-                            {{ raw("JavaScript") }} {{ t("function.tipLabel") }}
-                          </div>
-                          <div>{{ t("function.jsFunctionHint") }}</div>
+              <template #icon-left>
+                <OBadge size="xs" shape="rounded" variant="amber-soft">{{ raw("JS") }}</OBadge>
+              </template>
+              {{ transformTypeOptions[1]?.label }}
+              <template #icon-right>
+                <OIcon
+                  name="info-outline"
+                  size="sm"
+                  class="cursor-pointer opacity-70"
+                  data-test="function-transform-type-js-info"
+                >
+                  <OTooltip>
+                    <template #content>
+                      <div class="flex flex-col">
+                        <div class="mb-1 font-semibold">
+                          {{ raw("JavaScript") }} {{ t("function.tipLabel") }}
                         </div>
-                      </template>
-                    </OTooltip>
-                  </OIcon>
-                </template>
-              </OToggleGroupItem>
-            </span>
+                        <div>{{ t("function.jsFunctionHint") }}</div>
+                      </div>
+                    </template>
+                  </OTooltip>
+                </OIcon>
+              </template>
+            </OToggleGroupItem>
           </OFormToggleGroup>
 
           <!-- Forced-language hosts get no toggle, so the tip for the locked
@@ -259,20 +242,11 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import { toggleFullscreen } from "@/utils/dom";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import type { DockedEditor } from "@/composables/assistant/pure";
 const AiEntryButton = defineAsyncComponent(
   () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
 );
 const { t } = useI18nTyped();
-
-const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
-
-function onLockedJsClick(event: MouseEvent) {
-  event.preventDefault();
-  event.stopPropagation();
-  openUpgradeDialog();
-}
 
 defineProps({
   disableName: {
@@ -280,7 +254,7 @@ defineProps({
     default: false,
   },
   transformTypeOptions: {
-    type: Array as PropType<{ label: string; value: string | number; disabled?: boolean }[]>,
+    type: Array as PropType<{ label: string; value: string | number }[]>,
     default: () => [],
   },
   // Hides the VRL/JS language toggle entirely (used when a host forces a single
