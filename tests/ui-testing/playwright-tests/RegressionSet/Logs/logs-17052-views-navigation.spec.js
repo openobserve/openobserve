@@ -213,7 +213,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         .poll(() => pm.logsPage._isSqlModeEnabledViaVue())
         .toBe(false);
       await expect(pm.logsPage.drillDownSqlModeMessage()).toBeHidden();
-      // Turning SQL mode off clears the query, so Drill down waits for the next run (#17823).
+      // Turning SQL mode off clears the query, so Drill down waits for the next run.
       await expect(pm.logsDrillDownPage.runQueryPrompt()).toBeVisible();
       await pm.logsPage.runQueryAndWaitForResults();
       await pm.logsDrillDownPage.waitForDrillDownDashboard();
