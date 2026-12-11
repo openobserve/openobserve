@@ -16,7 +16,7 @@
 //! `/instance_metrics` — the instance-health sweep: the metric catalog and the
 //! single `UNION ALL` that reads every arm in one plan.
 
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 
 use super::{super::models::*, *};
 
@@ -700,13 +700,13 @@ async fn run_metrics_search(
         end_time,
         INSTANCE_METRICS_SAMPLE_LIMIT as i64,
         30,
-        true,
     );
     // `user_id` carries the role-derived query-range limit and attribution, NOT
     // authorization — the handler above checked that already.
     let trace_id = config::ider::generate();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Metrics, req)
+            .with_cache(CacheMode::Use)
             .with_user_id(user_id)
             .with_range_limit(RangeLimit::Skip),
     )

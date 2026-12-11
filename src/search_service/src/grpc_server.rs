@@ -40,7 +40,7 @@ use {
 
 use crate as SearchService;
 use crate::{
-    input::{RangeLimit, SearchInput},
+    input::{CacheMode, RangeLimit, SearchInput},
     search, search_by_partitions, search_multi,
     searcher::Searcher,
     streaming::collect::FailOn,
@@ -58,13 +58,11 @@ impl Search for Searcher {
         });
 
         let start = std::time::Instant::now();
-        let req = req.into_inner();
+        let mut req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
-        let mut request = json::from_slice::<search::Request>(&req.request)
+        let request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
-        // The sender resolved the permission; an old sender without the field gets redaction.
-        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
 
         // a job's leader runs here, so partition planning and the aggregation cache stay local
@@ -73,7 +71,12 @@ impl Search for Searcher {
         let input = SearchInput::new(&req.trace_id, &req.org_id, stream_type, request)
             .with_user_id(req.user_id.as_deref())
             // A job reads its whole window, and any other sender already cut it.
-            .with_range_limit(RangeLimit::Skip);
+            .with_range_limit(RangeLimit::Skip)
+            // The sender resolved the permission; an old sender without the field gets redaction.
+            .with_raw_streams(search::RawStreams::from(std::mem::take(
+                &mut req.raw_streams,
+            )))
+            .with_cache(CacheMode::from_flags(req.use_cache, req.clear_cache));
 
         let ret = if is_job {
             let res = search_by_partitions(input).await;
@@ -139,10 +142,11 @@ impl Search for Searcher {
             query
                 .decode()
                 .map_err(|e| Status::invalid_argument(format!("decode sql error: {e:?}")))?;
-            query.raw_streams = Some(raw_streams.clone());
             inputs.push(
                 SearchInput::new(&trace_id, &req.org_id, stream_type, query)
-                    .with_range_limit(RangeLimit::Skip),
+                    .with_range_limit(RangeLimit::Skip)
+                    .with_cache(CacheMode::from_flags(search::default_use_cache(), false))
+                    .with_raw_streams(raw_streams.clone()),
             );
         }
 
