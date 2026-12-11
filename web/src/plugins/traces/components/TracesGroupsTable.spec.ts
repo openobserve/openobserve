@@ -28,8 +28,18 @@ const { mockSearch, mockCancelAll, mockCopy, sharedSearchObj } = vi.hoisted(() =
   mockCancelAll: vi.fn(),
   mockCopy: vi.fn(),
   sharedSearchObj: {
-    meta: { groupBy: "service_name" },
-    data: { stream: { addToFilter: "", addToFilterMode: "replace" } },
+    meta: { groupBy: "service_name", sqlMode: false },
+    data: {
+      editorValue: "",
+      stream: {
+        addToFilter: "",
+        addToFilterMode: "replace",
+        selectedStream: { value: "default" },
+        selectedStreamFields: [] as { name: string; dataType: string }[],
+        sqlFieldConditions: {} as Record<string, unknown>,
+        sqlFieldFilter: null as unknown,
+      },
+    },
   },
 }));
 
@@ -39,9 +49,11 @@ vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
 
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: mockCopy }));
 
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({ searchObj: sharedSearchObj }),
-}));
+vi.mock("@/composables/useTraces", async () => {
+  const { Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+  const tracesParser = { value: new Parser() };
+  return { default: () => ({ searchObj: sharedSearchObj, tracesParser }) };
+});
 
 // Every live table shares `hoveredColumn`, so a leaked one renders CellActions on each later hover.
 enableAutoUnmount(afterEach);
@@ -138,6 +150,7 @@ describe("TracesGroupsTable", () => {
     sharedSearchObj.meta.groupBy = "service_name";
     sharedSearchObj.data.stream.addToFilter = "";
     sharedSearchObj.data.stream.addToFilterMode = "replace";
+    sharedSearchObj.data.editorValue = "";
     hoveredColumn.value = null;
   });
 
@@ -388,7 +401,7 @@ describe("TracesGroupsTable", () => {
     const event = await keyboardMenuOn(wrapper, "o2-table-row-1");
     expect(event.defaultPrevented).toBe(false);
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'checkout'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='checkout'");
   });
 
   it("opens no keyboard menu on a kept row while the groups reload", async () => {
@@ -412,36 +425,54 @@ describe("TracesGroupsTable", () => {
   it("right-click Include term filters and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'cart'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='cart'");
     expect(sharedSearchObj.meta.groupBy).toBe("service_name");
   });
 
-  it("writes Include and Exclude in append mode, so they add to the filter", async () => {
-    for (const term of ["include", "exclude"]) {
-      sharedSearchObj.data.stream.addToFilterMode = "replace";
-      const wrapper = await openMenu("cart");
-      await wrapper.find(`[data-test="traces-groups-context-${term}-term"]`).trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
-      wrapper.unmount();
-    }
+  // Applies the written term the way the search bar does, then clears it.
+  const pick = async (value: string | null, term: "include" | "exclude") => {
+    const wrapper = await openMenu(value);
+    await wrapper.find(`[data-test="traces-groups-context-${term}-term"]`).trigger("click");
+    const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
+    sharedSearchObj.data.editorValue = applyFilterTerm(
+      addToFilter,
+      sharedSearchObj.data.editorValue,
+      addToFilterMode as "replace" | "append",
+    );
+    sharedSearchObj.data.stream.addToFilter = "";
+    wrapper.unmount();
+  };
+
+  it("a second Include on the grouped field merges into the field's one condition", async () => {
+    sharedSearchObj.data.editorValue = "duration > 10";
+    await pick("cart", "include");
+    await pick("checkout", "include");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "duration > 10 and (service_name='cart' or service_name='checkout')",
+    );
   });
 
   it("a second Exclude on the grouped field keeps the first", async () => {
-    let editor = "";
-    for (const value of ["batch-export", "mail-worker"]) {
-      const wrapper = await openMenu(value);
-      await wrapper.find('[data-test="traces-groups-context-exclude-term"]').trigger("click");
-      const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
-      editor = applyFilterTerm(addToFilter, editor, addToFilterMode as "replace" | "append");
-      wrapper.unmount();
-    }
-    expect(editor).toBe("service_name != 'batch-export' and service_name != 'mail-worker'");
+    await pick("batch-export", "exclude");
+    await pick("mail-worker", "exclude");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "(service_name!='batch-export' and service_name!='mail-worker')",
+    );
+  });
+
+  it("Include of an excluded value moves it to the included values", async () => {
+    await pick("cart", "exclude");
+    await pick("mail-worker", "exclude");
+    await pick("cart", "include");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "(service_name='cart' and service_name!='mail-worker')",
+    );
   });
 
   it("right-click Exclude term filters the value out and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-exclude-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name != 'cart'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name!='cart'");
     expect(sharedSearchObj.meta.groupBy).toBe("service_name");
   });
 
@@ -495,7 +526,7 @@ describe("TracesGroupsTable", () => {
       await actions(wrapper)
         .find("[data-test='log-details-include-field-it\\'s']")
         .trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'it''s'");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='it''s'");
       expect(wrapper.emitted("open-group")).toBeUndefined();
     });
 
@@ -503,7 +534,7 @@ describe("TracesGroupsTable", () => {
       const wrapper = await hoverOn("value", null);
       await actions(wrapper).find('[data-test^="log-details-exclude-field-"]').trigger("click");
       expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "(service_name IS NOT NULL AND service_name != '')",
+        "(service_name is not null and service_name != '')",
       );
       expect(wrapper.emitted("open-group")).toBeUndefined();
     });

@@ -159,6 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
+import { useStore } from "vuex";
 import useTraces from "@/composables/useTraces";
 import type { TracesGroupsRequest } from "@/composables/useTraces";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -176,6 +177,10 @@ import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import { formatLargeNumber, formatTimeWithSuffix } from "@/utils/zincutils";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import {
+  addTracesCellFilter,
+  tracesCellValueKey,
+} from "@/components/common/fieldPanel/tracesValueFilters";
 import {
   buildGroupsDistinctSql,
   buildGroupsSparklineSql,
@@ -210,7 +215,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const { searchObj } = useTraces();
+const { searchObj, tracesParser } = useTraces();
+const store = useStore();
 const { executeQuery, cancelAll } = useLLMStreamQuery();
 
 const PERCENTILES = ["p50", "p95", "p99"] as const;
@@ -330,14 +336,19 @@ onBeforeUnmount(() => {
 });
 
 const apply = (value: GroupValue, action: "include" | "exclude", toList: boolean) => {
-  const term = groupTerm(props.request.key, value, action, !!props.request.textKey);
   if (toList) {
-    emit("open-group", term);
+    emit("open-group", groupTerm(props.request.key, value, action, !!props.request.textKey));
     return;
   }
-  // Group actions add a condition; only field-list ticks replace the field's whole condition.
-  searchObj.data.stream.addToFilterMode = "append";
-  searchObj.data.stream.addToFilter = term;
+  // Merged into the key's condition exactly as a field-list pick of the same value.
+  addTracesCellFilter(
+    searchObj,
+    tracesParser.value,
+    store.state.zoConfig?.all_fields_name || "_all",
+    props.request.key,
+    tracesCellValueKey(props.request.key, value),
+    action,
+  );
 };
 
 // The group key is filterable by construction, so Include/Exclude show as the context menu does, whatever the schema list holds.
@@ -376,7 +387,7 @@ const errorPctClass = (pct: number) => {
   return pct >= ERROR_PCT_ALERT ? "text-status-error-text font-semibold" : "text-text-body";
 };
 
-// span_kind is stored as its OTLP number; the label is for display only, the filter term keeps the number.
+// span_kind is stored as its OTLP number; the label is for display, and the open-in-list term keeps the number.
 const displayValue = (value: GroupValue) =>
   props.request.key === "span_kind" ? (SPAN_KIND_MAP[String(value)] ?? String(value)) : value;
 
