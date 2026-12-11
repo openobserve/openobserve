@@ -27,6 +27,9 @@ use crate::utils::encryption::{
     EncryptError, SECRET_PREFIX, decode_encryption_key, decrypt_secret_value, encrypt_secret_value,
 };
 
+/// `platform` of an iPhone or iPad.
+pub const IOS: i16 = 1;
+
 /// A device not seen for longer than this is flagged stale; it keeps ringing (MD-9).
 pub const STALE_AFTER_MICROS: i64 = 30 * 24 * 60 * 60 * 1_000_000;
 
@@ -41,6 +44,9 @@ const PAYLOAD_KEY_BYTES: usize = 32;
 
 /// Fits the `sound` column, a `varchar(255)` on MySQL.
 const MAX_SOUND_CHARS: usize = 64;
+
+/// `ring_through` for a device that never rings out loud.
+const RING_NEVER: i16 = 3;
 
 /// One row of `oncall_push_devices`; `payload_key` is sealed except on the replication wire.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,11 +121,15 @@ pub struct DeviceView {
     pub created_at: i64,
     /// Not seen for more than 30 days; a device never seen is not stale.
     pub stale: bool,
+    /// Reachable, yet a page will not ring out loud (MD-12).
+    pub not_loud: bool,
+    /// When the app's session ends, in microseconds; `null` once it is signed out (MD-22).
+    pub signs_out_at: Option<i64>,
 }
 
 impl DeviceView {
-    /// The view of `device` at `now` (micros). [pure] [no-fail]
-    pub fn from(device: &PushDevice, now: i64) -> Self {
+    /// The view of `device` at `now` (micros), with its session's sign-out. [pure] [no-fail]
+    pub fn from(device: &PushDevice, signs_out_at: Option<i64>, now: i64) -> Self {
         Self {
             registration_id: device.id.clone(),
             install_id: device.install_id.clone(),
@@ -140,6 +150,8 @@ impl DeviceView {
             stale: device
                 .last_seen_at
                 .is_some_and(|seen| now.saturating_sub(seen) > STALE_AFTER_MICROS),
+            not_loud: device_not_loud(device),
+            signs_out_at,
         }
     }
 }
@@ -206,6 +218,26 @@ pub struct RegisterPlan {
     /// The clear key to seal into `device.payload_key`, only on create.
     pub key_to_seal: Option<String>,
     pub notices: Vec<RegisterNotice>,
+}
+
+/// Enabled, verified and not disabled, so a page by push can reach it. [pure][no-fail]
+pub fn device_reachable(device: &PushDevice) -> bool {
+    device.enabled && device.verified_at.is_some() && device.disabled_reason.is_none()
+}
+
+/// Reachable, yet silent at a page: ring-through never, or iOS without Critical Alerts.
+/// [pure][no-fail]
+pub fn device_not_loud(device: &PushDevice) -> bool {
+    device_reachable(device)
+        && (device.ring_through == RING_NEVER
+            || (device.platform == IOS && !device.critical_alerts))
+}
+
+/// The live session's refresh expiry; `None` once it is gone, revoked or expired. [pure][no-fail]
+pub fn signs_out_at(session: Option<&MobileSession>, now: i64) -> Option<i64> {
+    session
+        .filter(|s| s.revoked_at.is_none() && s.refresh_expires_at > now)
+        .map(|s| s.refresh_expires_at)
 }
 
 /// Endpoint 8's body, or `None` for an unknown field (the device key included) or bad value. [pure]
@@ -407,7 +439,7 @@ mod tests {
 
     #[test]
     fn test_the_view_carries_exactly_the_metadata_keys() {
-        let json = serde_json::to_value(DeviceView::from(&device(), 10)).unwrap();
+        let json = serde_json::to_value(DeviceView::from(&device(), None, 10)).unwrap();
         let mut keys: Vec<&str> = json
             .as_object()
             .unwrap()
@@ -433,6 +465,8 @@ mod tests {
             "last_seen_at",
             "created_at",
             "stale",
+            "not_loud",
+            "signs_out_at",
         ];
         expected.sort_unstable();
         assert_eq!(keys, expected);
@@ -451,8 +485,75 @@ mod tests {
                 last_seen_at,
                 ..device()
             };
-            assert_eq!(DeviceView::from(&d, now).stale, stale, "{last_seen_at:?}");
+            assert_eq!(
+                DeviceView::from(&d, None, now).stale,
+                stale,
+                "{last_seen_at:?}"
+            );
         }
+    }
+
+    /// A6-R2: only a reachable device can be not loud: ring-through never, or iOS without CA.
+    #[test]
+    fn test_device_not_loud_table() {
+        let unverified = |d: PushDevice| PushDevice {
+            verified_at: None,
+            ..d
+        };
+        let disabled = |d: PushDevice| PushDevice {
+            disabled_reason: Some("app_removed".into()),
+            ..d
+        };
+        let mut cases = vec![];
+        for ring_through in [1, 2, 3] {
+            for platform in [1, 2] {
+                for critical_alerts in [true, false] {
+                    let d = PushDevice {
+                        ring_through,
+                        platform,
+                        critical_alerts,
+                        ..device()
+                    };
+                    let want = ring_through == 3 || (platform == 1 && !critical_alerts);
+                    cases.push((d.clone(), want));
+                    cases.push((unverified(d.clone()), false));
+                    cases.push((disabled(d), false));
+                }
+            }
+        }
+        for (d, want) in cases {
+            let why = (d.ring_through, d.platform, d.critical_alerts, d.verified_at);
+            assert_eq!(device_not_loud(&d), want, "{why:?} {:?}", d.disabled_reason);
+            assert_eq!(DeviceView::from(&d, None, 0).not_loud, want);
+        }
+    }
+
+    /// A6-R2: the session's refresh expiry while it is live, else signed out.
+    #[test]
+    fn test_signs_out_at_table() {
+        let now = 100 * DAY;
+        let live = MobileSession {
+            refresh_expires_at: now + DAY,
+            ..session("k1")
+        };
+        let revoked = MobileSession {
+            revoked_at: Some(now - 1),
+            ..live.clone()
+        };
+        let expired = MobileSession {
+            refresh_expires_at: now,
+            ..live.clone()
+        };
+        for (session, want, why) in [
+            (None, None, "no session"),
+            (Some(&revoked), None, "revoked"),
+            (Some(&expired), None, "expired at now"),
+            (Some(&live), Some(now + DAY), "live"),
+        ] {
+            assert_eq!(signs_out_at(session, now), want, "{why}");
+        }
+        let view = DeviceView::from(&device(), Some(now + DAY), now);
+        assert_eq!(view.signs_out_at, Some(now + DAY));
     }
 
     #[test]

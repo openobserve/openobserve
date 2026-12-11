@@ -56,7 +56,8 @@ pub use contact::{
 };
 pub use device::{
     DeviceView, PushDevice, RegisterNotice, RegisterPlan, RegisterRefusal, RegisterRequest,
-    STALE_AFTER_MICROS, open_payload_key, parse_register_request, register_plan, seal_payload_key,
+    STALE_AFTER_MICROS, device_not_loud, device_reachable, open_payload_key,
+    parse_register_request, register_plan, seal_payload_key, signs_out_at,
 };
 pub use policy::{
     Admission, AfterRung, BREAKER_OPEN_MICROS, BREAKER_WINDOW_MICROS, CHANNEL_ORDER, Channel,
@@ -73,10 +74,11 @@ pub use preset::{
     resolve_anchor as preset_anchor,
 };
 pub use push::{
-    PhoneAckAnswer, PhoneAckRequest, PhoneRefusal, PushedDevice, Receipt, ReceiptCaller,
-    ReceiptDecision, ReceiptEvent, ReceiptFacts, ReceiptRequest, ReceiptTarget, TEST_ID_TTL_MICROS,
-    TestClaims, ack_answer, collect_devices, parse_phone_ack_request, parse_receipt_request,
-    push_reachable, pushed_registrations, receipt_decision, record_device,
+    DEFAULT_LOCK_SCREEN, LOCK_SCREEN_CONTENTS, PhoneAckAnswer, PhoneAckRequest, PhoneRefusal,
+    PushSummary, PushedDevice, Receipt, ReceiptCaller, ReceiptDecision, ReceiptEvent, ReceiptFacts,
+    ReceiptRequest, ReceiptTarget, TEST_ID_TTL_MICROS, TestClaims, ack_answer, collect_devices,
+    parse_phone_ack_request, parse_receipt_request, push_reachable, push_summary,
+    pushed_registrations, receipt_decision, record_device,
 };
 pub use rca::{
     BundleItem, BundleRole, EvidenceBundle, MAX_BUNDLE_ITEMS, MAX_OFFERED_ACTIONS, OfferedAction,

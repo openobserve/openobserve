@@ -382,6 +382,13 @@
                 </div>
                 <div class="flex flex-col items-start gap-2 ps-34 max-md:ps-0">
                   <OText
+                    v-if="pushOn && pushHint(reachRead.data.value, current.channels, t)"
+                    variant="meta"
+                    data-test="oncall-policy-push-hint"
+                  >
+                    {{ pushHint(reachRead.data.value, current.channels, t) }}
+                  </OText>
+                  <OText
                     v-if="current.channels.includes('slack')"
                     variant="meta"
                     data-test="oncall-policy-email-locked"
@@ -638,6 +645,7 @@ import {
   setTeamChannelMutation,
   setTeamPolicyMutation,
   teamMembersQuery,
+  teamReachabilityQuery,
   whoIsOnCallQuery,
 } from "@/services/oncall.queries";
 import { useMutation, useQuery } from "@tanstack/vue-query";
@@ -663,6 +671,7 @@ import {
   describeTarget,
   phoneWithoutEmail,
   priorityLabel,
+  pushHint,
   resolveLadder,
   shownChannels,
 } from "@/utils/oncall";
@@ -907,20 +916,24 @@ async function saveChannelAfterPolicy(): Promise<boolean> {
 const slackEnabled = computed(() => readSlackOrgConfig(store.state.zoConfig).enabled);
 
 const pushOn = computed(() => store.state.zoConfig?.oncall_push_on === true);
-// No phone can receive push until devices exist, so the box shows only so a save keeps a stored push tick.
-const loadedHasPush = computed(
-  () => props.policy?.rungs.some((rung) => rung.channels.includes("push")) ?? false,
-);
 // Only channels a Notifier can send; a stored Slack tick stays while Slack is off so it can be unticked.
+// Mobile app shows only while this deployment sends push; a save still keeps a stored tick.
 const channels = computed(() =>
   DELIVERABLE_CHANNELS.filter(
     (c) =>
       (c !== "slack" || slackEnabled.value || current.value?.channels.includes("slack")) &&
-      (c !== "push" || (pushOn.value && loadedHasPush.value)),
+      (c !== "push" || pushOn.value),
   ),
 );
 /// Channels that tick and lock Email: each reaches only the people set up for it; Mobile app only while push is on.
 const emailLocking = computed(() => shownChannels<Channel>(["slack", "push"], pushOn.value));
+// Read only for the "N of M have the app" hint, so not while push is off.
+const reachRead = useQuery(() =>
+  Object.assign(teamReachabilityQuery(orgId.value, props.teamId), {
+    enabled: !!props.open && !!orgId.value && pushOn.value,
+  }),
+);
+watch(reachRead.error, noteDenial);
 /// DM-2, MP-3: a page never goes by Slack or Mobile app alone, so Email stays ticked and locked while either is.
 const emailLocked = computed(() =>
   emailLocking.value.some((c) => current.value?.channels.includes(c) ?? false),

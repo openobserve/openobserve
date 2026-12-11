@@ -75,7 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import QRCode from "qrcode";
 
 import OText from "@/lib/core/Typography/OText.vue";
@@ -87,6 +87,7 @@ import {
   createPairingMutation,
   pairingStatusQuery,
 } from "@/services/oncall.queries";
+import { oncallKeys } from "@/services/oncall.querykeys";
 import type { PairingCreated } from "@/ts/interfaces/oncall";
 import type { I18nText } from "@/types/i18n";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -96,6 +97,7 @@ const open = defineModel<boolean>("open", { required: true });
 
 const { t } = useI18nTyped();
 const store = useStore();
+const queryClient = useQueryClient();
 const orgId = computed(() => store.state.selectedOrganization.identifier);
 
 const created = ref<PairingCreated | null>(null);
@@ -218,6 +220,11 @@ watch(
   (isOpen) => {
     clearInterval(timer);
     if (!isOpen) {
+      // The app saves the device itself after approval, so the lists only have it to show by now.
+      if (step.value === "added") {
+        queryClient.invalidateQueries({ queryKey: oncallKeys.myDevices(orgId.value) });
+        queryClient.invalidateQueries({ queryKey: oncallKeys.teamsAll(orgId.value) });
+      }
       created.value = null;
       return;
     }
