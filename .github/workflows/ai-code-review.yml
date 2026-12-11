@@ -298,6 +298,15 @@ jobs:
           cache: npm
           cache-dependency-path: engine/scripts/ai-review/package-lock.json
 
+      # toJSON(secrets) reaches only this step, which runs the trusted engine checkout from main.
+      # On failure the key stays unset, so the review step posts its "key not set" notice and fails.
+      - name: Select review API key
+        if: env.REVIEW_RUN == 'true'
+        continue-on-error: true
+        env:
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: node engine/scripts/ai-review/select-key.mjs
+
       - name: Install engine dependencies
         if: env.REVIEW_RUN == 'true'
         working-directory: engine/scripts/ai-review
@@ -335,8 +344,6 @@ jobs:
           REVIEW_OPENCODE_CONFIG: ci-full
           # Empty under the github.token fallback: any workflow a same-repo PR adds can also post as github-actions[bot].
           REVIEW_BOT_LOGIN: ${{ steps.app_token.outputs.token && format('{0}[bot]', steps.app_token.outputs.app-slug) || '' }}
-          # A name no bundled opencode provider reads (they default to ANTHROPIC_API_KEY), so only anthropic-review gets the key.
-          ANTHROPIC_REVIEW_API_KEY: ${{ secrets.USAGE_CREDIT_API_KEY }}
           O2_TRACE_INGEST_URL: ${{ secrets.O2_TRACE_INGEST_URL }}
           O2_TRACE_ORG: ${{ secrets.O2_TRACE_ORG }}
           O2_TRACE_USERNAME: ${{ secrets.O2_TRACE_USERNAME }}
