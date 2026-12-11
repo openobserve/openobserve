@@ -325,8 +325,8 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
   });
 
   describe.each(["traces", "incidents"])("on the %s surface", (sourceType) => {
-    const renderOn = (metricStreams: object[]) =>
-      render(metricStreams, { sourceType, sourceStream: undefined });
+    const renderOn = (metricStreams: object[], props: Record<string, unknown> = {}) =>
+      render(metricStreams, { sourceType, sourceStream: undefined, ...props });
 
     it("keeps the generic empty states on a Nodes tab with no node metrics", async () => {
       renderOn([POD_SIDE]);
@@ -338,9 +338,25 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
       expect(wrapper!.text()).toContain("No Metrics Selected");
     });
 
-    // Off the logs surfaces the guard outlives a switch that left the selection unchanged,
-    // so the next tick draws nothing.
-    it("keeps the switch's reload guard for the next change", async () => {
+    it("reloads the charts once per switch between Pods and Nodes", async () => {
+      // A correlated log stream makes every full reload build the logs dashboard, so it counts.
+      renderOn([POD_DEFAULT, NODE_SIDE], { logStreams: [{ stream_name: "app_logs" }] });
+      await settle();
+      dashboards.schemaDelayMs = 1_000;
+
+      dashboards.loads = 0;
+      await pickScope("nodes");
+      await settle();
+      expect(selected()).toEqual(["k8s_node_cpu_usage"]);
+      expect(dashboards.loads).toBe(1);
+
+      await pickScope("pods");
+      await settle();
+      expect(selected()).toEqual(["k8s_pod_cpu_usage"]);
+      expect(dashboards.loads).toBe(2);
+    });
+
+    it("draws the metric ticked right after a tab switch that left the selection unchanged", async () => {
       noData = new Set([NODE_SIDE.stream_name]);
       renderOn([POD_SIDE, NODE_SIDE]);
       await settle();
@@ -351,7 +367,7 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
       await settle();
 
       expect(selected()).toEqual(["k8s_node_cpu_usage"]);
-      expect(chartedStreams()).toEqual([]);
+      expect(chartedStreams()).toEqual(["k8s_node_cpu_usage"]);
     });
   });
 });

@@ -1782,7 +1782,6 @@ const PANEL_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration
 let streamChangeDebounceTimeout: any = null; // Debounce timeout for batching multiple hide/unhide operations
 const STREAM_CHANGE_DEBOUNCE_MS = 300; // 300ms debounce delay
 let wasEmptyBeforeChange = false; // Track if we're transitioning from empty state
-let suppressNextStreamReload = false; // Set when a full reload is already scheduled (e.g. chip click)
 // The selection a scope switch set while scheduling its own reload; the watcher skips only that one.
 let reloadedSelection: StreamInfo[] | null = null;
 
@@ -2333,7 +2332,7 @@ const streamsForActivePill = computed<StreamInfo[]>(() => {
 });
 
 // Only the logs surfaces (Log detail, also in the dashboard drawer, and the results dialog) get
-// the listed-metrics fallback, the empty-tab note and the exact-selection reload guard.
+// the listed-metrics fallback and the empty-tab note.
 const logsPodNodeTabs = computed(() => props.sourceType === "logs" && isNestedGroupMode.value);
 const defaultMetricSelection = (): StreamInfo[] => {
   autoHiddenStreams.clear();
@@ -4259,7 +4258,6 @@ watch(
       // without this the last-deselected metric's chart would linger.
       if (currentStreams.length === 0) {
         clearMetricDashboards();
-        suppressNextStreamReload = false;
         return;
       }
 
@@ -4277,11 +4275,6 @@ watch(
       // If no dashboard or transitioning from empty, do full reload
       if (!dashboardData.value || wasEmptyBeforeChange || currentPanels.length === 0) {
         wasEmptyBeforeChange = false;
-        // Skip if a full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-        if (suppressNextStreamReload) {
-          suppressNextStreamReload = false;
-          return;
-        }
         if (isOpen.value && currentStreams.length > 0) {
           dashboardData.value = null;
           loadDashboard();
@@ -4317,10 +4310,7 @@ watch(
       }
 
       if (isOpen.value && currentStreams.length > 0) {
-        if (suppressNextStreamReload) {
-          // A full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-          suppressNextStreamReload = false;
-        } else if (panelsToRemove.length > 0) {
+        if (panelsToRemove.length > 0) {
           // If panels need to be removed, do full reload
           dashboardData.value = null;
           nextTick(() => {
@@ -4346,9 +4336,8 @@ watch(
     // Apply the same logic as onChipClick for subject selection
     if (newSubject) {
       pinSubject(newSubject, oldSubject);
-      if (!logsPodNodeTabs.value) suppressNextStreamReload = true;
       applyActivePill();
-      if (logsPodNodeTabs.value) reloadedSelection = selectedMetricStreams.value;
+      reloadedSelection = selectedMetricStreams.value;
       dashboardData.value = null;
       applyDimensionChanges();
     }
