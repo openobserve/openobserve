@@ -28,10 +28,9 @@ use futures::StreamExt;
 use infra::errors::Error;
 
 use crate::{
-    cache,
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
-    streaming::collect,
+    streaming,
 };
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
@@ -59,7 +58,7 @@ pub async fn extract(
     (req.use_cache, req.clear_cache) = (false, false);
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
-        cache::is_result_array_skip_vrl(
+        streaming::is_result_array_skip_vrl(
             &config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()),
         )
     }) {
@@ -70,7 +69,7 @@ pub async fn extract(
     {
         req.query.histogram_interval = interval;
     }
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::sql::Sql::normalize_query(&mut req.query)?;
     crate::raw_streams::resolve_request(
         trace_id,
         org_id,
@@ -141,7 +140,7 @@ async fn run_slices(
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
-            collect::search(
+            crate::search(
                 SearchInput::new(&trace_id, &org_id, StreamType::Logs, req)
                     .with_user_id(Some(user_id.as_str()))
                     .with_range_limit(RangeLimit::Skip),

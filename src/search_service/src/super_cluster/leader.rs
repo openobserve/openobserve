@@ -43,7 +43,8 @@ use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
-    QueryPhase, QueryTracker, SearchResult,
+    QueryPhase, QueryTracker,
+    cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
         optimizer::create_physical_plan,

@@ -49,8 +49,11 @@ export class QueryManagementPage {
   }
 
   // Truncated cells of the All Queries table show their full text in a tooltip.
+  // The cell, not its text: the inline text box runs on under the next columns, so its centre is not in this cell.
   allQueriesCell(textPrefix) {
-    return this.allQueriesList.getByText(textPrefix).first();
+    return this.allQueriesList
+      .locator('[data-test="o2-table-cell-source_detail"]', { hasText: textPrefix })
+      .first();
   }
 
   async hoverUntilTooltipShown(cell) {

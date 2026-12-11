@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 51] = [
+const QUERIER_ROUTES: [(&str, usize); 55] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -70,6 +70,11 @@ const QUERIER_ROUTES: [(&str, usize); 51] = [
     // Queriers own the built-in GitHub sync, so its node-local sync time lives there.
     ("llm/models/built-in", 2), // /api/{org_id}/llm/models/built-in
     ("llm/models/refresh-built-in", 2), // /api/{org_id}/llm/models/refresh-built-in
+    // These answer a waiting user from a search, so a querier leads it.
+    ("advisor/summary", 2),                   // /api/{org_id}/advisor/summary
+    ("advisor/findings", 2),                  // /api/{org_id}/advisor/findings
+    ("advisor/streams", 2),                   // /api/{org_id}/advisor/streams/...
+    ("alerts/auto_investigate/decisions", 3), // /api/v2/{org_id}/alerts/auto_investigate/decisions
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
 const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
@@ -180,6 +185,11 @@ pub fn is_mcp_endpoint(path: &str) -> bool {
 #[inline]
 pub fn is_fixed_querier_route(path: &str) -> bool {
     let path = remove_base_uri(path);
+    // Advisor routes search the Advisor's own streams, not one stream's files, so any querier
+    // serves.
+    if path.contains("/advisor/") {
+        return false;
+    }
     FIXED_QUERIER_ROUTES.iter().any(|x| path.contains(x)) || is_org_overview_route(path)
 }
 
@@ -300,6 +310,28 @@ mod tests {
     }
 
     #[test]
+    fn a_search_a_user_waits_on_goes_to_a_querier() {
+        assert!(is_querier_route(
+            "/api/org1/advisor/streams/logs/default/analyse"
+        ));
+        assert!(is_querier_route(
+            "/api/v2/org1/alerts/auto_investigate/decisions?limit=10"
+        ));
+        assert!(is_querier_route("/api/org1/advisor/summary"));
+        assert!(is_querier_route(
+            "/api/org1/advisor/findings?stream_name=app"
+        ));
+        assert!(is_querier_route(
+            "/api/org1/advisor/streams?stream_type=logs"
+        ));
+        assert!(!is_querier_route("/api/org1/advisor/config"));
+        assert!(!is_querier_route(
+            "/api/org1/billings/data_usage/2026-12-01"
+        ));
+        assert!(!is_querier_route("/api/v2/org1/alerts"));
+    }
+
+    #[test]
     fn test_is_mcp_endpoint() {
         for path in [
             "/api/default/mcp",
@@ -346,6 +378,15 @@ mod tests {
             "/api/acme/resources/_search?q=payment"
         ));
         assert!(is_querier_route_by_body("/api/acme/resources_x/_search"));
+    }
+
+    #[test]
+    fn advisor_stream_routes_keep_every_querier_for_failover() {
+        assert!(!is_fixed_querier_route(
+            "/api/org1/advisor/streams/logs/default/analyse"
+        ));
+        assert!(!is_fixed_querier_route("/api/org1/advisor/summary"));
+        assert!(is_fixed_querier_route("/api/org1/streams/default/schema"));
     }
 
     #[test]

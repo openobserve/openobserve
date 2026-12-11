@@ -131,7 +131,7 @@ pub(super) fn assert_gates_on_vantage(fn_name: &str, vantage: DbmVantage) {
 ///
 /// `get_dbm_query_history` takes `backfill_stream` from the caller's
 /// `?stream=` and runs up to `HISTORY_BACKFILL_MAX_WINDOWS` raw-span
-/// aggregations through `rollup::run_dbm_search` with `user_id: None`. The
+/// aggregations through `run_trace_search` with `user_id: None`. The
 /// `involved_streams` gate catches the same param but runs after that loop:
 /// its 403 discards the aggregates, so nothing leaks, yet the queries have
 /// already executed against another team's stream and their duration is
