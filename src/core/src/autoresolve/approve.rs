@@ -43,6 +43,7 @@ use super::{
     plan::{OPTION_IDS, history_keeping_attempt},
     run_connection_ids, transition_with, turn_deadline_us,
 };
+use crate::ai_chat::grants::{all_toolsets_object, toolset_object};
 
 /// A replan note is the person's words to the model; past this it is cut.
 const MAX_NOTE_CHARS: usize = 2000;
@@ -51,9 +52,8 @@ pub const MAX_CORRECTION_CHARS: usize = 500;
 /// The state a verdict or a "not fixed" correction needs, said to a person who answered too soon.
 pub(crate) const VERDICT_STATE: &str =
     "Only a run that ended after making its change can say whether it fixed the problem.";
-/// Update (PUT) on `ai_toolsets:{connection id}` is the right to approve changes through it.
-pub const APPROVE_OBJECT_TYPE: &str = "ai_toolsets";
-/// The relations that hold that PUT; IAM's "All" column writes `ALLOW_ALL`.
+/// The relations that hold Update (PUT) on a connection's toolset, the right to approve changes
+/// through it; IAM's "All" column writes `ALLOW_ALL`.
 const APPROVE_RELATIONS: [&str; 2] = ["ALLOW_PUT", "ALLOW_ALL"];
 /// The route checks every run read and decision makes, on `autoresolve:_all_{org}`.
 const MODULE_PERMISSIONS: [&str; 2] = ["GET", "POST"];
@@ -239,16 +239,16 @@ impl ApproverFacts for LiveApproverFacts {
     }
 
     fn openfga_on(&self) -> bool {
-        o2_openfga::config::get_config().enabled
+        crate::authz::openfga_on()
     }
 
     fn checks_bypassed(&self) -> bool {
-        cfg!(feature = "cloud") && o2_openfga::config::get_config().cloud_ofga_check_disabled
+        crate::authz::checks_bypassed()
     }
 
     async fn holds(&self, org: &str, email: &str, connection_id: &str) -> anyhow::Result<bool> {
         // No org role: the offline rule then never lets a non-admin through while OpenFGA is down.
-        let object = connection_object(connection_id);
+        let object = toolset_object(connection_id);
         // An outage is an `Err`, so the caller fails closed and can retry.
         let allowed = o2_openfga::authorizer::authz::try_is_allowed(
             org, email, "PUT", &object, "", "", false, false, true,
@@ -284,11 +284,8 @@ impl ApproverFacts for LiveApproverFacts {
 
         let module =
             roles::roles_permitted_on(org, &module_object(org), &MODULE_PERMISSIONS).await?;
-        let mut objects: Vec<String> = connection_ids
-            .iter()
-            .map(|id| connection_object(id))
-            .collect();
-        objects.push(all_connections_object(org));
+        let mut objects: Vec<String> = connection_ids.iter().map(|id| toolset_object(id)).collect();
+        objects.push(all_toolsets_object(org));
         let grants = roles::roles_granted_on(org, &objects, &APPROVE_RELATIONS).await?;
         let roles = one_row_per_role(grants.into_iter().map(|(role, ..)| role), &module);
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -376,39 +373,6 @@ impl<'a> Caller<'a> {
             .may_edit_module(self.org, &self.email)
             .await?)
     }
-}
-
-/// The connection's AI toolset in OpenFGA; Update on it is the right to approve its changes.
-pub fn connection_object(connection_id: &str) -> String {
-    format!("{APPROVE_OBJECT_TYPE}:{connection_id}")
-}
-
-/// Every AI toolset of the org in OpenFGA, the object IAM's type-wide AI Toolsets row grants on.
-pub fn all_connections_object(org: &str) -> String {
-    connection_object(&format!("_all_{org}"))
-}
-
-/// Whether role-based access is on; while it is off only org admins may approve.
-pub fn rbac_on() -> bool {
-    LiveApproverFacts.rbac_on()
-}
-
-/// The toolsets `email` holds `permission` on, as OpenFGA objects; `None` is every toolset, as for
-/// root and while role checks are off. An org admin's list holds the org's `_all_` object.
-pub async fn permitted_connections(
-    org: &str,
-    email: &str,
-    permission: &str,
-) -> anyhow::Result<Option<Vec<String>>> {
-    if !rbac_on() {
-        return Ok(None);
-    }
-    db::authz::list_permitted_objects(org, email, permission, APPROVE_OBJECT_TYPE).await
-}
-
-/// Whether a list from [permitted_connections] holds the toolset `id`; `None` holds every one.
-pub(crate) fn is_permitted(org: &str, id: &str, permitted: Option<&[String]>) -> bool {
-    crate::auth::is_ofga_object_visible(org, APPROVE_OBJECT_TYPE, id, permitted)
 }
 
 /// Whether the caller may approve changes through each connection, deciding who they are once.

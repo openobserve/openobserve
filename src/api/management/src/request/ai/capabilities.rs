@@ -45,12 +45,15 @@ use o2_enterprise::enterprise::{
 use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
+    ai_chat::grants::{TOOLSET_OBJECT_TYPE, permitted_toolsets},
     auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
-    authz::unavailable::{
-        AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, list_unavailable,
-        unavailable_response,
+    authz::{
+        rbac_on,
+        unavailable::{
+            AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, list_unavailable,
+            unavailable_response,
+        },
     },
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
 };
 use serde::Serialize;
 
@@ -1011,7 +1014,7 @@ async fn toolset_summaries(
     org_id: &str,
     user_id: &str,
 ) -> Result<Vec<ToolsetSummary>, AuthzUnavailable> {
-    let permitted = match permitted_connections(org_id, user_id, "LIST").await {
+    let permitted = match permitted_toolsets(org_id, user_id, "LIST").await {
         Ok(permitted) => permitted,
         Err(e) => {
             if let Some(outage) = list_unavailable(&e) {
@@ -1027,7 +1030,7 @@ async fn toolset_summaries(
         Ok(toolsets) => Ok(toolsets
             .into_iter()
             .filter(|(id, ..)| {
-                is_ofga_object_visible(org_id, APPROVE_OBJECT_TYPE, id, permitted.as_deref())
+                is_ofga_object_visible(org_id, TOOLSET_OBJECT_TYPE, id, permitted.as_deref())
             })
             .map(|(id, name, enabled)| ToolsetSummary { id, name, enabled })
             .collect()),

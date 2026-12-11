@@ -57,9 +57,12 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
+    ai_chat::grants::{TOOLSET_OBJECT_TYPE, permitted_toolsets},
     auth::{UserEmail, is_ofga_object_visible, try_check_permissions},
-    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
+    authz::{
+        rbac_on,
+        unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
+    },
 };
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
@@ -767,7 +770,7 @@ pub async fn list(
     let Some(permission) = list_permission(params.permission.as_deref()) else {
         return MetaHttpResponse::bad_request("permission must be list, update or delete");
     };
-    let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
+    let permitted = match permitted_toolsets(&org_id, &user_email.user_id, permission).await {
         Ok(permitted) => permitted,
         Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
     };
@@ -1171,7 +1174,7 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
     // A later toolset can never reuse the id, so a failed cleanup only leaves unreachable grants.
     if o2_openfga::config::get_config().enabled {
         use o2_openfga::authorizer::authz::{remove_object_grants, remove_ownership};
-        let object = openobserve_core::autoresolve::approve::connection_object(&id);
+        let object = openobserve_core::ai_chat::grants::toolset_object(&id);
         remove_object_grants(&org_id, &object).await;
         remove_ownership(&org_id, &object, "", "").await;
     }
@@ -1821,7 +1824,7 @@ fn permitted_page(
     let limit = limit.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
     toolsets
         .into_iter()
-        .filter(|t| is_ofga_object_visible(org_id, APPROVE_OBJECT_TYPE, &t.id, permitted))
+        .filter(|t| is_ofga_object_visible(org_id, TOOLSET_OBJECT_TYPE, &t.id, permitted))
         .take(limit)
         .collect()
 }

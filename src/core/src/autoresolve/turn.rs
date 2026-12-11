@@ -61,9 +61,8 @@ use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-    AutoResolveError, after_transition, approve, chosen_steps, json_or_text, live::MCP_KIND,
-    mark_not_run, run_connection_ids, token_ttl_secs, transition_with, trigger_label,
-    turn_deadline_us,
+    AutoResolveError, after_transition, chosen_steps, json_or_text, live::MCP_KIND, mark_not_run,
+    run_connection_ids, token_ttl_secs, transition_with, trigger_label, turn_deadline_us,
 };
 use crate::ai_chat::{
     StreamChatStore,
@@ -482,7 +481,7 @@ fn not_connected_context(
 ) -> Vec<(String, Option<String>)> {
     not_connected(listed, run_ids, usize::MAX)
         .into_iter()
-        .filter(|(_, (id, ..))| approve::is_permitted(org, id, permitted))
+        .filter(|(_, (id, ..))| crate::ai_chat::grants::is_toolset_permitted(org, id, permitted))
         .take(cap)
         .map(|(key, (_, _, description))| {
             (key, description.clone().filter(|d| !d.trim().is_empty()))
@@ -557,7 +556,7 @@ async fn planner_listable(run: &RunRow) -> Option<Vec<String>> {
     if run.trigger_kind != TriggerKind::Person.as_str() || run.autoresolve_id.is_some() {
         return None;
     }
-    approve::permitted_connections(&run.org, &run.requester, "LIST")
+    crate::ai_chat::grants::permitted_toolsets(&run.org, &run.requester, "LIST")
         .await
         .unwrap_or_else(|e| {
             log::error!(

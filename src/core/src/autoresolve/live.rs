@@ -582,7 +582,7 @@ impl Rights {
         match &self.listable {
             Some(listable) => listable.clone(),
             None => {
-                let fetched = approve::permitted_connections(org, email, "LIST").await;
+                let fetched = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST").await;
                 self.keep_listable(fetched)
             }
         }
@@ -774,7 +774,9 @@ impl Loaded {
         let listed: Vec<Listed> = names
             .current
             .iter()
-            .filter(|(id, _)| approve::is_permitted(&self.run.org, id, listable))
+            .filter(|(id, _)| {
+                crate::ai_chat::grants::is_toolset_permitted(&self.run.org, id, listable)
+            })
             .map(|(id, name)| (id.clone(), name.clone(), None))
             .collect();
         let cap = get_o2_config().autoresolve.max_connections;
@@ -1016,7 +1018,8 @@ impl Loaded {
             return;
         };
         let unlisted = names.current.iter().any(|(id, name)| {
-            normalize_tool_name(name) == key && !approve::is_permitted(&self.run.org, id, listable)
+            normalize_tool_name(name) == key
+                && !crate::ai_chat::grants::is_toolset_permitted(&self.run.org, id, listable)
         });
         if unlisted {
             if let Some(outcome) =
@@ -1142,11 +1145,13 @@ impl ConnectionNames {
 /// The page header: the connections the caller may list and a run can use, and which of them
 /// the caller may approve.
 pub async fn summary(org: &str, email: &str) -> Result<AutoResolveSummary, AutoResolveError> {
-    let listable = approve::permitted_connections(org, email, "LIST").await?;
+    let listable = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST").await?;
     let usable: Vec<(String, String)> = usable_connections(org)
         .await?
         .into_iter()
-        .filter(|(id, _)| approve::is_permitted(org, id, listable.as_deref()))
+        .filter(|(id, _)| {
+            crate::ai_chat::grants::is_toolset_permitted(org, id, listable.as_deref())
+        })
         .collect();
     let ids: Vec<String> = usable.iter().map(|(id, _)| id.clone()).collect();
     let allowed = approve::may_approve_each(org, email, &ids).await;

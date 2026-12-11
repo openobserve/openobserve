@@ -2979,7 +2979,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn shared_memory_routes_refuse_a_non_admin_without_rbac() {
-        if openobserve_core::autoresolve::approve::rbac_on() || !meta_store().await {
+        if openobserve_core::authz::rbac_on() || !meta_store().await {
             return;
         }
         let org = unique_org("memory_gate");
