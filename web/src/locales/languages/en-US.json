@@ -20482,7 +20482,10 @@
     "droppedNoField": "Field not on these streams",
     "allNoDataTitle": "No metric has data in this scope",
     "allNoDataScope": "{scope}, {window}",
-    "allNoDataAction": "Show metrics without data"
+    "allNoDataAction": "Show metrics without data",
+    "noPodMetrics": "No pod metrics for {service}",
+    "noNodeMetrics": "No node metrics for {service}",
+    "scopeMetricsElsewhere": "Its metrics are on the {tab} tab."
   },
   "search_scheduler_job": {
     "title": "Search Job Scheduler",
