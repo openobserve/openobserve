@@ -52,6 +52,8 @@ message SearchRequest {
     repeated string raw_streams = 6;
     // run the partitioned search on the receiving querier
     bool        use_partition = 7;
+    bool            use_cache = 8;
+    bool          clear_cache = 9;
 }
 
 message SearchResponse {
