@@ -552,6 +552,30 @@ mod tests {
         assert_eq!(ledger[0].channel, None);
     }
 
+    /// A4-R14: an entry of a kind this build does not know is dropped and the next one applies.
+    #[tokio::test]
+    async fn an_event_of_an_unknown_kind_is_dropped_and_the_next_applies() {
+        use config::meta::oncall::{ResponseEvent, ResponseEventKind};
+
+        meta_store().await;
+        let org = format!("org_{}", config::ider::uuid());
+        let response_id = format!("resp_{}", config::ider::uuid());
+        let key = format!("/oncall/{org}/responses/{response_id}");
+        let note = ResponseEvent::new(ResponseEventKind::Note, 5, "ana@o2.ai", "on it");
+        let mut newer = serde_json::to_value(&note).unwrap();
+        newer["kind"] = "a_later_kind".into();
+        for event in [newer, serde_json::to_value(&note).unwrap()] {
+            let put =
+                serde_json::json!({"ResponseEventPut": {"response_id": response_id, "event": event}})
+                    .to_string();
+            process(oncall_msg(&key, &put)).await.unwrap();
+        }
+        let events = table::oncall_responses::list_events(&response_id)
+            .await
+            .unwrap();
+        assert_eq!(events, vec![note]);
+    }
+
     fn push_device_put(org: &str, id: &str, name: &str) -> String {
         serde_json::json!({"PushDevicePut": {"device": {
             "id": id, "org_id": org, "user_email": "ana@o2.ai", "install_id": "i_1",

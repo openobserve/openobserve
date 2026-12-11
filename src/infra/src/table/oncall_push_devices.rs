@@ -77,6 +77,16 @@ pub async fn disable(
     .await
 }
 
+/// The registration with this id, in any org. [strong: reads]
+pub async fn get_by_id(id: &str) -> Result<Option<PushDevice>, errors::Error> {
+    get_by_id_in(get_orm_client_rw().await, id).await
+}
+
+/// Sets an empty `verified_at` to `at`; `false` if missing or already verified. [strong]
+pub async fn set_verified(id: &str, at: i64) -> Result<bool, errors::Error> {
+    set_verified_in(get_orm_client_rw().await, id, at).await
+}
+
 /// Deletes `user_email`'s rows in `org_id`; returns their install ids, oldest first. [strong]
 pub async fn delete_for_user_in_org(
     org_id: &str,
@@ -108,6 +118,31 @@ async fn list_for_in<C: ConnectionTrait>(
         .into_iter()
         .map(to_device)
         .collect())
+}
+
+async fn get_by_id_in<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+) -> Result<Option<PushDevice>, errors::Error> {
+    Ok(oncall_push_devices::Entity::find_by_id(id.to_string())
+        .one(conn)
+        .await?
+        .map(to_device))
+}
+
+async fn set_verified_in<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    at: i64,
+) -> Result<bool, errors::Error> {
+    let updated = oncall_push_devices::Entity::update_many()
+        .col_expr(oncall_push_devices::Column::VerifiedAt, Expr::value(at))
+        .col_expr(oncall_push_devices::Column::UpdatedAt, Expr::value(at))
+        .filter(oncall_push_devices::Column::Id.eq(id))
+        .filter(oncall_push_devices::Column::VerifiedAt.is_null())
+        .exec(conn)
+        .await?;
+    Ok(updated.rows_affected > 0)
 }
 
 async fn delete_in<C: ConnectionTrait>(
@@ -557,6 +592,60 @@ mod tests {
             list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
             vec![row]
         );
+    }
+
+    /// A4-R5: a registration is read by its id alone; an unknown id is `None`.
+    #[tokio::test]
+    async fn test_get_by_id_reads_one_row_in_any_org() {
+        let db = db().await;
+        let row = device("d_1", "beta", "ana@o2.ai", "i_1");
+        put_replica_in(&db, &row).await.unwrap();
+        put_replica_in(&db, &device("d_2", "acme", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+
+        assert_eq!(get_by_id_in(&db, "d_1").await.unwrap(), Some(row));
+        assert_eq!(get_by_id_in(&db, "d_9").await.unwrap(), None);
+    }
+
+    /// A4-R9: the first verification sticks; a second, or a missing row, changes nothing.
+    #[tokio::test]
+    async fn test_set_verified_keeps_the_first_time() {
+        let db = db().await;
+        let row = device("d_1", "acme", "ana@o2.ai", "i_1");
+        put_replica_in(&db, &row).await.unwrap();
+
+        assert!(set_verified_in(&db, "d_1", 50).await.unwrap());
+        assert!(!set_verified_in(&db, "d_1", 60).await.unwrap());
+        assert!(!set_verified_in(&db, "d_9", 60).await.unwrap());
+
+        let stored = get_by_id_in(&db, "d_1").await.unwrap().unwrap();
+        let want = PushDevice {
+            verified_at: Some(50),
+            updated_at: 50,
+            ..row
+        };
+        assert_eq!(stored, want);
+        assert_eq!(get_by_id_in(&db, "d_9").await.unwrap(), None);
+    }
+
+    /// [strong] tag: a failed verification leaves the row unverified.
+    #[tokio::test]
+    async fn test_a_failed_set_verified_changes_nothing() {
+        let db = db().await;
+        let row = device("d_1", "acme", "ana@o2.ai", "i_1");
+        put_replica_in(&db, &row).await.unwrap();
+        db.execute(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "CREATE TRIGGER fail_update BEFORE UPDATE ON oncall_push_devices \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        ))
+        .await
+        .unwrap();
+
+        assert!(set_verified_in(&db, "d_1", 50).await.is_err());
+
+        assert_eq!(get_by_id_in(&db, "d_1").await.unwrap(), Some(row));
     }
 
     /// A2a-R10: sign-out deletes the person's install in every org and names each org once.
