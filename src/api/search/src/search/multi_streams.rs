@@ -549,14 +549,22 @@ async fn prepare_multi(
         }
     }
 
+    // The post VRL runs on every query's rows but sits in none of them, so `check` never sees it.
+    #[cfg(feature = "enterprise")]
+    if let Some(vrl) = post_vrl.as_deref()
+        && let Some(res) =
+            super::check_query_fn_permissions(&ctx.org_id, &ctx.user_id, &[vrl]).await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
+
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
-    let extra_fns = post_vrl.as_deref();
     let mut inputs = Vec::with_capacity(queries.len());
     for mut req in queries {
         // A multi search takes its search type and event context from the URL alone.
         req.search_type = None;
         req.search_event_context = None;
-        let (mut input, ..) = ctx.check(req, resource, extra_fns.as_slice()).await?;
+        let (mut input, ..) = ctx.check(req, resource).await?;
 
         // Per-query stream tasks expect a search type, like the single-stream handler.
         input.req.search_type.get_or_insert(SearchEventType::Other);

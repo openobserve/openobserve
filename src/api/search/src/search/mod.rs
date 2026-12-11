@@ -176,7 +176,7 @@ pub async fn search(
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
-    let (input, shape, stream_names) = match ctx.check(req, resource, &[]).await {
+    let (input, shape, stream_names) = match ctx.check(req, resource).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
