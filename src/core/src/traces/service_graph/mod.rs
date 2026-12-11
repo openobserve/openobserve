@@ -49,9 +49,9 @@ pub(crate) async fn run_graph_search(
     end_time: i64,
 ) -> Result<Vec<serde_json::Value>, anyhow::Error> {
     let req = Request::new(sql, start_time, end_time)
-        .size(100000)
-        .timeout(300)
-        .search_type(SearchEventType::Other);
+        .with_size(100000)
+        .with_timeout(300)
+        .with_search_type(SearchEventType::Other);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);

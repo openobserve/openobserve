@@ -61,9 +61,9 @@ impl TraceListPlan {
                 self.options.range.0,
                 self.options.range.1,
             )
-            .from(self.options.from)
-            .size(self.options.size)
-            .timeout(self.options.timeout)
+            .with_from(self.options.from)
+            .with_size(self.options.size)
+            .with_timeout(self.options.timeout)
         }
     }
 

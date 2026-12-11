@@ -101,7 +101,7 @@ async fn latest_result_per_check(
         end_time - LOOKBACK_MICROS,
         end_time,
     )
-    .size(ids.len() as i64);
+    .with_size(ids.len() as i64);
 
     let resp = search_service::search(
         SearchInput::new(config::ider::uuid(), org_id, StreamType::Logs, req)

@@ -2211,9 +2211,9 @@ fn sql_request(
         search_event_context: Some(ctx.event_context(Some(panel_id))),
         ..search::Request::new(sql, start, end)
             // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
-            .size(-1)
-            .timeout(ctx.timeout())
-            .search_type(search::SearchEventType::PublicDashboard)
+            .with_size(-1)
+            .with_timeout(ctx.timeout())
+            .with_search_type(search::SearchEventType::PublicDashboard)
     };
 
     // Stored as plain text; search() expects it decoded, unlike the HTTP API.
@@ -2299,9 +2299,9 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
     let req = search::Request {
         search_event_context: Some(ctx.event_context(None)),
         ..search::Request::new(q.sql.clone(), ctx.start, ctx.end)
-            .size(q.size)
-            .timeout(ctx.timeout())
-            .search_type(search::SearchEventType::PublicDashboard)
+            .with_size(q.size)
+            .with_timeout(ctx.timeout())
+            .with_search_type(search::SearchEventType::PublicDashboard)
     };
     let resp = ctx
         .search

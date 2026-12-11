@@ -1091,8 +1091,8 @@ pub fn dbm_search_request(
     Request {
         local_mode: Some(false),
         ..Request::new(sql, start_time, end_time)
-            .size(size)
-            .timeout(timeout)
+            .with_size(size)
+            .with_timeout(timeout)
     }
 }
 

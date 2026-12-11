@@ -909,8 +909,8 @@ async fn search_at(
     size: i64,
 ) -> Result<SearchResponse, InfraError> {
     let request = SearchRequest::new(sql, start_time, end_time)
-        .from(from)
-        .size(size);
+        .with_from(from)
+        .with_size(size);
     let trace_id = ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
@@ -1830,7 +1830,7 @@ mod tests {
         let read = latest_alert_findings("ops", None, 0, now).await;
         assert!(matches!(read, Ok(None)), "{read:?}");
         let all = |_: &str| true;
-        let request = SearchRequest::new(alert_run_sql(&all), 0, now).size(1);
+        let request = SearchRequest::new(alert_run_sql(&all), 0, now).with_size(1);
         let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
         let outside = search_service::search(input).await;
         assert!(

@@ -548,7 +548,7 @@ pub(super) async fn search_rows(
     size: i64,
 ) -> Option<Vec<Value>> {
     search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
-    let req = SearchRequest::new(sql, start_time, end_time).size(size);
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

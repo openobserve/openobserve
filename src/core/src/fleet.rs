@@ -152,9 +152,9 @@ async fn search_audit(
         return Ok(vec![]);
     }
     let req = Request::new(sql, start_time, end_time)
-        .from(from)
-        .size(size)
-        .search_type(search::SearchEventType::Other);
+        .with_from(from)
+        .with_size(size)
+        .with_search_type(search::SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
     let resp = search_service::search(input)

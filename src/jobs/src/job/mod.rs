@@ -1224,8 +1224,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
             |org_id, stream_type, sql, start_time, end_time, truncate_over_limit| {
                 Box::pin(async move {
                     let count_req = Request::new(sql.clone(), start_time, end_time)
-                        .size(1)
-                        .track_total_hits();
+                        .with_size(1)
+                        .with_track_total_hits();
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
                     let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
@@ -1263,7 +1263,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     // total <= max_rows here; fetch one extra row so a count
                     // that grew after the count query fails closed downstream.
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
-                    let data_req = Request::new(sql, start_time, end_time).size(size);
+                    let data_req = Request::new(sql, start_time, end_time).with_size(size);
                     let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
                         &org_id,
@@ -1294,8 +1294,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     let local = scope
                         == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::SearchScope::LocalCluster;
                     let mut req = Request::new(request.sql, request.start_time, request.end_time)
-                        .from(request.from as i64)
-                        .size(request.size as i64);
+                        .with_from(request.from as i64)
+                        .with_size(request.size as i64);
                     req.query.track_total_hits = request.track_total_hits;
                     // `local` is what the super-cluster router reads as "this cluster only".
                     if local {

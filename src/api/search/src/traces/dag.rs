@@ -168,8 +168,8 @@ pub async fn get_trace_dag(
     let query_sql = build_trace_dag_sql(&stream_name, &trace_id, has_ref_parent_id);
 
     let req = Request::new(query_sql, start_time, end_time)
-        .size(10000)
-        .timeout(timeout);
+        .with_size(10000)
+        .with_timeout(timeout);
     let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let stream_type = StreamType::Traces;

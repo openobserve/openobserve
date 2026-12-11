@@ -703,8 +703,8 @@ async fn run_search(
     timeout_secs: i64,
 ) -> Result<(Vec<serde_json::Value>, bool), anyhow::Error> {
     let req = Request::new(query.sql.clone(), start_time, end_time)
-        .size(rows as i64)
-        .timeout(timeout_secs);
+        .with_size(rows as i64)
+        .with_timeout(timeout_secs);
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
     let resp = search_service::search(input).await?;

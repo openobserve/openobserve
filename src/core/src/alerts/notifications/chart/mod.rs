@@ -246,7 +246,7 @@ async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Optio
          AND actual_value IS NOT NULL \
          ORDER BY _timestamp ASC"
     );
-    let req = Request::new(sql, start_time, end_time).size(5000);
+    let req = Request::new(sql, start_time, end_time).with_size(5000);
 
     let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(SearchInput::internal(
@@ -643,7 +643,7 @@ async fn fetch_anomaly_rows(
         window_end_us - (lookback_secs as i64) * 1_000_000,
         window_end_us,
     )
-    .size(ANOMALY_SERIES_ROWS);
+    .with_size(ANOMALY_SERIES_ROWS);
     // The full search path, not a local one: in a super cluster the points live where the job ran.
     let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(SearchInput::internal(

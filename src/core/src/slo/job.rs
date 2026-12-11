@@ -808,8 +808,8 @@ async fn search(
     let req = Request::new(sql, start_micros, end_micros)
         // A pass covers at most `recompute_slices + 1` buckets per group,
         // and group cardinality is capped, so this cannot be unbounded.
-        .size(100_000)
-        .timeout(300);
+        .with_size(100_000)
+        .with_timeout(300);
     let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(SearchInput::internal(&trace_id, org, stream_type, req))
         .await

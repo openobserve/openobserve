@@ -639,10 +639,10 @@ fn engine_request(sql: &str, range: (i64, i64), page: (i64, i64), timeout: Durat
         regions: vec!["local".to_string()],
         clusters: vec!["local".to_string()],
         ..Request::new(sql, range.0, range.1)
-            .from(page.0)
-            .size(page.1)
+            .with_from(page.0)
+            .with_size(page.1)
             // Zero means the querier's own `query_timeout`, far past any engine budget.
-            .timeout(timeout.as_secs().max(1) as i64)
+            .with_timeout(timeout.as_secs().max(1) as i64)
     }
 }
 

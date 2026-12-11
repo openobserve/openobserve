@@ -146,8 +146,8 @@ impl Searcher for LiveSearch {
         let org = self.org.clone();
         async move {
             let request = search::Request::new(sql, range.0, range.1)
-                .size(size as i64)
-                .timeout(SECTION_TIMEOUT.as_secs() as i64);
+                .with_size(size as i64)
+                .with_timeout(SECTION_TIMEOUT.as_secs() as i64);
             let input =
                 SearchInput::internal(&config::ider::generate(), &org, StreamType::Logs, request);
             let response = search_service::search(input).await?;

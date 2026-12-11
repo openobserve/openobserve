@@ -889,7 +889,7 @@ fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
 
 fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
     let (start, end) = normalize_series_time_range(start, end);
-    Request::new(sql, start, end).size(1000)
+    Request::new(sql, start, end).with_size(1000)
 }
 
 pub async fn get_series(

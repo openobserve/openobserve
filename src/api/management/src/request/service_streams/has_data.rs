@@ -179,8 +179,8 @@ impl LiveProbe<'_> {
         )
         .await;
         let req = SearchRequest::new(sql, start_time, end_time)
-            .size(size as i64)
-            .timeout(BUDGET.as_secs().max(1) as i64);
+            .with_size(size as i64)
+            .with_timeout(BUDGET.as_secs().max(1) as i64);
         let input = SearchInput::internal(trace_id, self.org_id, StreamType::Metrics, req)
             .with_user_id(Some(self.user_id))
             .with_raw_streams(raw_streams);

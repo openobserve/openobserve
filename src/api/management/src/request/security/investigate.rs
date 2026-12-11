@@ -493,8 +493,8 @@ async fn run_sql(
     size: i64,
 ) -> Result<Answer, String> {
     let req = SearchRequest::new(sql, start_time, end_time)
-        .from(from)
-        .size(size);
+        .with_from(from)
+        .with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

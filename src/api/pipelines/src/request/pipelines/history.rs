@@ -413,8 +413,8 @@ pub async fn get_pipeline_history(
     log::info!("Pipeline history sql {count_sql}");
 
     let count_req = SearchRequest::new(count_sql, start_time, end_time)
-        .size(1)
-        .track_total_hits();
+        .with_size(1)
+        .with_track_total_hits();
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
@@ -472,7 +472,7 @@ pub async fn get_pipeline_history(
     );
     log::info!("Pipeline history data_sql: {data_sql}");
 
-    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));

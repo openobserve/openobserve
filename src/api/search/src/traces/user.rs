@@ -202,9 +202,9 @@ pub async fn get_latest_users(
     }
 
     let mut req = Request::new(query_sql, start_time, end_time)
-        .from(from)
-        .size(size)
-        .timeout(timeout);
+        .with_from(from)
+        .with_size(size)
+        .with_timeout(timeout);
     let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let resp_search = match search_service::search(

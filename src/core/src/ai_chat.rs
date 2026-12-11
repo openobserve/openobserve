@@ -957,8 +957,8 @@ async fn search_rows(
     // committed watermark exactly.
     let req = SearchRequest::new(sql, first_at, last_at + 1)
         // Parts and duplicate rows can push a window past the default row limit.
-        .size(config::QUERY_WITH_NO_LIMIT)
-        .search_type(SearchEventType::Other);
+        .with_size(config::QUERY_WITH_NO_LIMIT)
+        .with_search_type(SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
     let resp = as_chat_history_reader(search_service::search(input))

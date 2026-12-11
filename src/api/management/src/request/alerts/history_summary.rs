@@ -167,7 +167,7 @@ pub async fn get_alert_history_summary(
         id_predicate.as_deref(),
         &predicates,
     );
-    let search_req = SearchRequest::new(sql, start_time, end_time).size(MAX_ROWS);
+    let search_req = SearchRequest::new(sql, start_time, end_time).with_size(MAX_ROWS);
     let trace_id = get_or_create_trace_id(req.headers(), &Span::current());
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, search_req)
         .with_user_id(Some(user_email.user_id.as_str()));

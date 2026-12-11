@@ -3489,11 +3489,11 @@ fn anomaly_search_request(query_sql: &str, start_time: i64, end_time: i64, size:
             ..Default::default()
         }),
         ..Request::new(query_sql, start_time, end_time)
-            .size(size)
-            .timeout(timeout)
+            .with_size(size)
+            .with_timeout(timeout)
             // Untagged, this multi-day training scan routes to the interactive nodes serving the
             // UI.
-            .search_type(SearchEventType::DerivedStream)
+            .with_search_type(SearchEventType::DerivedStream)
     }
 }
 

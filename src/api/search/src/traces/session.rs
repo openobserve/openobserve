@@ -265,11 +265,11 @@ pub async fn get_latest_sessions(
     let user_id_opt = Some(user_id.to_string());
 
     let mut req = Request::new(query_sql, start_time, end_time)
-        .from(from)
+        .with_from(from)
         // Fetch one extra grouped session to determine whether a next page
         // exists without running a full distinct-session count query.
-        .size(size.saturating_add(1))
-        .timeout(timeout);
+        .with_size(size.saturating_add(1))
+        .with_timeout(timeout);
     let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let resp_page = match search_service::search(
@@ -607,8 +607,8 @@ pub async fn get_session_details(
         effective_range.start_time,
         effective_range.end_time,
     )
-    .size(size)
-    .timeout(timeout);
+    .with_size(size)
+    .with_timeout(timeout);
 
     // trace_id → sort timestamp, ordered like the legacy
     // "ORDER BY zo_sql_timestamp DESC, trace_id ASC". The index timestamp is

@@ -156,9 +156,9 @@ fn split_page(mut response: SearchResponse, size: usize) -> TraceDetailsResponse
 /// The page query, `size + 1` rows.
 fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) -> Request {
     Request::new(sql, range.0, range.1.saturating_add(1))
-        .size(size as i64 + 1)
-        .timeout(timeout)
-        .search_type(SearchEventType::UI)
+        .with_size(size as i64 + 1)
+        .with_timeout(timeout)
+        .with_search_type(SearchEventType::UI)
 }
 
 /// GetTraceDetails

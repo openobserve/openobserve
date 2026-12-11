@@ -99,9 +99,9 @@ impl RumQuery {
     /// Asks for one row past the limit to detect truncation.
     fn request(self, sql: String, range: (i64, i64), budget: Duration) -> Request {
         Request::new(sql, range.0, range.1)
-            .size(self.limit() as i64 + 1)
-            .timeout(budget.as_millis().div_ceil(1000) as i64)
-            .search_type(SearchEventType::RUM)
+            .with_size(self.limit() as i64 + 1)
+            .with_timeout(budget.as_millis().div_ceil(1000) as i64)
+            .with_search_type(SearchEventType::RUM)
     }
 }
 

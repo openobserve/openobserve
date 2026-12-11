@@ -361,7 +361,7 @@ mod tests {
     }
 
     fn page(sql: &str, size: i64, from: i64) -> SearchInput {
-        let req = Request::new(sql, 0, 0).size(size).from(from);
+        let req = Request::new(sql, 0, 0).with_size(size).with_from(from);
         SearchInput::new("t", "o", StreamType::Logs, req).with_cache(CacheMode::Use)
     }
 

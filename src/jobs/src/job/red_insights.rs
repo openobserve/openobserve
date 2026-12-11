@@ -276,9 +276,9 @@ async fn service_volumes(
         };
         let sql = red_insights::volume_sql(stream, &cols);
         let req = Request::new(sql, end_time - VOLUME_WINDOW_US, end_time)
-            .size((MAX_SERVICES * 2) as i64)
+            .with_size((MAX_SERVICES * 2) as i64)
             // Background nodes, as for anomaly training, so this never lands on interactive ones.
-            .search_type(SearchEventType::DerivedStream);
+            .with_search_type(SearchEventType::DerivedStream);
         let trace_id = config::ider::generate_trace_id();
         let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
         let resp = match search_service::search(input).await {

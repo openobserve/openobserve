@@ -507,9 +507,9 @@ pub(crate) async fn run_profiles_sql(
     http_span: Span,
 ) -> Result<SearchResponse, Response> {
     let request = Request::new(sql, params.start_time, params.end_time)
-        .size(size)
-        .timeout(params.timeout)
-        .search_type(SearchEventType::UI);
+        .with_size(size)
+        .with_timeout(params.timeout)
+        .with_search_type(SearchEventType::UI);
 
     match search_service::search(
         SearchInput::new(

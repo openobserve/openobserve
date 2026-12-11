@@ -271,8 +271,8 @@ impl<'a> Live<'a> {
     fn request(&self, sql: String, (start_time, end_time): (i64, i64), now: Instant) -> Request {
         let left = self.1.saturating_duration_since(now);
         Request::new(sql, start_time, end_time)
-            .size(MAX_SERVICES as i64 + 1)
-            .timeout(left.as_millis().div_ceil(1000).max(1) as i64)
+            .with_size(MAX_SERVICES as i64 + 1)
+            .with_timeout(left.as_millis().div_ceil(1000).max(1) as i64)
     }
 }
 

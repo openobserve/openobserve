@@ -220,9 +220,9 @@ async fn search_slices_page(
     // or the rebuild would miss the late-written slice it is meant to find.
     let start_time = (from - get_config().slo.ingest_delay_secs) * 1_000_000;
     let req = Request::new(sql, start_time, now_micros())
-        .from(offset)
-        .size(size)
-        .timeout(300);
+        .with_from(offset)
+        .with_size(size)
+        .with_timeout(300);
     let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(SearchInput::internal(&trace_id, org, StreamType::Logs, req))
         .await

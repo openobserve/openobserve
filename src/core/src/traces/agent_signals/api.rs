@@ -103,8 +103,8 @@ pub async fn get_agent_signals(
     };
 
     let req = Request::new(sql, start_time, end_time)
-        .size(10000)
-        .timeout(30);
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, req);
@@ -384,8 +384,8 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
     );
 
     let req = Request::new(sql, read_start, read_end)
-        .size(10000)
-        .timeout(30);
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
@@ -433,8 +433,8 @@ async fn fetch_arm_failures(
     );
 
     let req = Request::new(sql, read_start, read_end)
-        .size(10000)
-        .timeout(30);
+        .with_size(10000)
+        .with_timeout(30);
 
     let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);

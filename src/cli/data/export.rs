@@ -49,7 +49,7 @@ impl Context for Export {
         let req = Request {
             search_type,
             search_event_context,
-            ..Request::new(sql, c.start_time, c.end_time).size(cfg.limit.query_default_limit)
+            ..Request::new(sql, c.start_time, c.end_time).with_size(cfg.limit.query_default_limit)
         };
 
         let input = SearchInput::internal("", &c.org, stream_type, req);

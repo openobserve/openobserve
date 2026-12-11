@@ -67,8 +67,8 @@ pub async fn get_usage_as(
         regions,
         clusters,
         ..SearchRequest::new(sql, start_time, end_time)
-            .size(-1)
-            .search_type(search_type)
+            .with_size(-1)
+            .with_search_type(search_type)
     };
 
     let trace_id = ider::ksuid();

@@ -112,8 +112,8 @@ async fn seed_stream_retention(org_id: &str, stream: &str) -> Result<(), anyhow:
 fn read_request(sql: String, start_time: i64, end_time: i64) -> Request {
     Request::new(sql, start_time, end_time)
         // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
-        .size(QUERY_WITH_NO_LIMIT)
-        .search_type(SearchEventType::TelemetryAdvisor)
+        .with_size(QUERY_WITH_NO_LIMIT)
+        .with_search_type(SearchEventType::TelemetryAdvisor)
 }
 
 #[cfg(test)]

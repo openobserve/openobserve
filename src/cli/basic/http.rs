@@ -26,7 +26,7 @@ pub async fn query(
     let time_range = config::utils::time::parse_milliseconds(time_range)?;
     let time_end = config::utils::time::now_micros();
     let time_start = time_end - (time_range as i64 * 1000);
-    let search_req = Request::new(sql, time_start, time_end).size(limit);
+    let search_req = Request::new(sql, time_start, time_end).with_size(limit);
     let url = format!("/api/{org}/_search");
     let body = serde_json::to_vec(&search_req)?;
     let response = request(&url, Some(body), reqwest::Method::POST).await?;

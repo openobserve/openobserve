@@ -168,8 +168,8 @@ async fn search_meta(
     size: i64,
 ) -> Result<config::meta::search::Response, anyhow::Error> {
     let req = SearchRequest::new(sql, start_time, end_time)
-        .from(from)
-        .size(size);
+        .with_from(from)
+        .with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
     search_service::search(input)

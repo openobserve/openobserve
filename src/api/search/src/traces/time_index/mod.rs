@@ -385,9 +385,9 @@ async fn search_index_window(
     }
     // Timer windows use closed endpoints; search ranges are half-open.
     let request = Request::new(sql, start_time, end_time.saturating_add(1))
-        .size(50_000)
-        .timeout(remaining.as_secs().max(1) as i64)
-        .search_type(SearchEventType::UI);
+        .with_size(50_000)
+        .with_timeout(remaining.as_secs().max(1) as i64)
+        .with_search_type(SearchEventType::UI);
     let internal_trace_id = config::ider::generate_trace_id();
     let search = search_service::search(
         SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)

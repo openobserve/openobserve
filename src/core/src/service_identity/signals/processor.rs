@@ -209,8 +209,8 @@ pub(super) async fn query(
             regions: vec!["local".to_string()],
             clusters: vec![config::get_cluster_name()],
             ..Request::new(sql, start, end)
-                .from(from as i64)
-                .size(page_size as i64)
+                .with_from(from as i64)
+                .with_size(page_size as i64)
         };
         record_query();
         let input = SearchInput::internal(&config::ider::generate(), org, kind, request);

@@ -153,8 +153,8 @@ pub async fn get_search_profile(
         "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
     );
     let mut req = Request::new(sql, start_time, end_time)
-        .size(2500)
-        .search_type(SearchEventType::UI);
+        .with_size(2500)
+        .with_search_type(SearchEventType::UI);
 
     if let Err(e) = req.decode() {
         return meta::http::HttpResponse::bad_request(e);

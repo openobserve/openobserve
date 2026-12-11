@@ -604,8 +604,8 @@ async fn search_hits(
     size: i64,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
     let req = Request::new(sql, range.0, range.1)
-        .size(size)
-        .search_type(SearchEventType::Other);
+        .with_size(size)
+        .with_search_type(SearchEventType::Other);
     let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
     let resp = search_service::search(input)

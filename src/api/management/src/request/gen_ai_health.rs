@@ -562,7 +562,7 @@ async fn run_sql(
     window: &Window,
     size: usize,
 ) -> Result<Vec<json::Value>, anyhow::Error> {
-    let req = SearchRequest::new(sql, window.start, window.end).size(size as i64);
+    let req = SearchRequest::new(sql, window.start, window.end).with_size(size as i64);
     let trace_id = config::ider::generate_trace_id();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)

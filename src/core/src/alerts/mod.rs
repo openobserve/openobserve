@@ -585,7 +585,7 @@ impl QueryConditionExt for QueryCondition {
             let mut req = Request {
                 search_type,
                 search_event_context,
-                ..Request::new(sql.clone(), start_time.unwrap(), end_time).size(size)
+                ..Request::new(sql.clone(), start_time.unwrap(), end_time).with_size(size)
             };
             req.query.query_fn = encode_query_fn;
             log::debug!(
@@ -883,7 +883,7 @@ async fn run_alert_count_query(
     let req = Request {
         search_type,
         search_event_context,
-        ..Request::new(sql, start_time, end_time).size(1)
+        ..Request::new(sql, start_time, end_time).with_size(1)
     };
     let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await

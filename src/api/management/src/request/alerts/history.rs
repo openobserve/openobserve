@@ -381,8 +381,8 @@ pub async fn get_alert_history(
         let count_sql =
             format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
         let count_req = SearchRequest::new(count_sql, start_time, end_time)
-            .size(1)
-            .track_total_hits();
+            .with_size(1)
+            .with_track_total_hits();
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
             .with_user_id(Some(user_email.user_id.as_str()));
         let total_count = match search_service::search(input)
@@ -430,7 +430,7 @@ pub async fn get_alert_history(
             "SELECT {columns} FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause} \
              ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
         );
-        let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
+        let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
         let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
             .with_user_id(Some(user_email.user_id.as_str()));
         let search_result = match search_service::search(input)
@@ -681,8 +681,8 @@ pub async fn get_alert_history(
     let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
 
     let count_req = SearchRequest::new(count_sql, start_time, end_time)
-        .size(1)
-        .track_total_hits();
+        .with_size(1)
+        .with_track_total_hits();
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));
@@ -729,7 +729,7 @@ pub async fn get_alert_history(
          ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
     );
 
-    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(size);
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
 
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
@@ -1067,7 +1067,7 @@ pub async fn get_all_anomaly_history(
          ORDER BY _timestamp DESC LIMIT {fetch_size}"
     );
 
-    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(fetch_size);
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(fetch_size);
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
         .with_user_id(Some(user_email.user_id.as_str()));

@@ -346,7 +346,7 @@ async fn run_search(
     end_time: i64,
     size: i64,
 ) -> Result<SearchResponse, ()> {
-    let req = SearchRequest::new(sql, start_time, end_time).size(size);
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));

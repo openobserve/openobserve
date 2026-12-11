@@ -1248,7 +1248,7 @@ pub async fn get_workflow_history(
     };
     let data_sql = history_sql(&org_id, &workflow_id, start_time, end_time, &schema);
 
-    let data_req = SearchRequest::new(data_sql, start_time, end_time).size(-1);
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(-1);
 
     // Execute search against organization's own triggers stream
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
