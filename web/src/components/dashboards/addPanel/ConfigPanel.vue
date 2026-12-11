@@ -499,7 +499,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
 
         <OSelect
-          v-if="shouldShowCartesianSeriesConfig(dashboardPanelData)"
+          v-if="showTooltipTimeFormat"
           v-show="isConfigOptionVisible('legend', 'tooltip-time-format')"
           :label="t('dashboard.tooltipTimeFormat')"
           v-model="tooltipTimeFormatModel"
@@ -3762,6 +3762,7 @@ import {
   shouldShowScatterEncoding,
   shouldShowConnectNullsThreshold,
   shouldShowCartesianSeriesConfig,
+  shouldShowTooltipTimeFormat,
   allVisibleQueriesInstant,
   dependentOptionState,
   pruneDependentOptions,
@@ -4827,6 +4828,15 @@ export default defineComponent({
       return supportedTypes.includes(dashboardPanelData.data.type);
     });
 
+    const showTooltipTimeFormat = computed(() =>
+      shouldShowTooltipTimeFormat(
+        dashboardPanelData,
+        !!unref(promqlMode),
+        dashboardPanelDataPageKey,
+        store.state.zoConfig?.timestamp_column,
+      ),
+    );
+
     // Trellis requires EVERY query to have a breakdown field, so treat the
     // breakdown as "empty" (disabling the trellis options) when ANY query is
     // missing one — not just the currently selected query tab.
@@ -4973,6 +4983,7 @@ export default defineComponent({
       showTrellisConfig,
       showColorPalette,
       isPivotMode,
+      showTooltipTimeFormat,
     );
 
     // "Use Top N" on a dashboard notice lands on the Top N input, opening its section first.
@@ -5183,6 +5194,7 @@ export default defineComponent({
       tooltipSortOptions,
       tooltipTimeFormatModel,
       tooltipTimeFormatOptions,
+      showTooltipTimeFormat,
       sortOrderModel,
       sortOrderOptions,
       yAxisScaleModel,

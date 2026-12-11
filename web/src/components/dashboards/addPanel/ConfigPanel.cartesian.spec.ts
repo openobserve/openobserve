@@ -60,7 +60,20 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 
-const makePanel = (type: string, config: Record<string, unknown> = {}) =>
+const TIME_X = {
+  alias: "x_axis_1",
+  functionName: "histogram",
+  args: [{ type: "field", value: { field: "_timestamp" } }],
+};
+const CATEGORY_X = {
+  alias: "x_axis_1",
+  functionName: null,
+  args: [{ type: "field", value: { field: "service" } }],
+};
+
+type QueryShape = { x?: unknown[]; customQuery?: boolean };
+
+const makePanel = (type: string, config: Record<string, unknown> = {}, query: QueryShape = {}) =>
   reactive<any>({
     data: {
       id: "panel-1",
@@ -71,8 +84,10 @@ const makePanel = (type: string, config: Record<string, unknown> = {}) =>
         {
           query: "SELECT * FROM test",
           queryType: "sql",
+          customQuery: query.customQuery ?? false,
           fields: {
             breakdown: [],
+            x: query.x ?? [TIME_X],
             y: [
               { alias: "y_axis_1", label: "Latency" },
               { alias: "y_axis_2", label: "Size" },
@@ -114,8 +129,14 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
     document.body.innerHTML = "";
   });
 
-  const mountPanel = (type: string, config: Record<string, unknown> = {}, promql = false) => {
-    const panel = makePanel(type, config);
+  const mountPanel = (
+    type: string,
+    config: Record<string, unknown> = {},
+    promql = false,
+    query: QueryShape = {},
+    pageKey = "dashboard",
+  ) => {
+    const panel = makePanel(type, config, query);
     vi.mocked(useDashboardPanelData).mockReturnValue({
       dashboardPanelData: panel,
       promqlMode: promql,
@@ -128,7 +149,7 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
       props: { variablesData: { values: [] }, panelData: {} },
       global: {
         plugins: [i18n, store],
-        provide: { dashboardPanelDataPageKey: "dashboard" },
+        provide: { dashboardPanelDataPageKey: pageKey },
         stubs: {
           ColorBySeries: { template: "<div />" },
           OverrideConfig: { template: "<div />" },
@@ -277,6 +298,37 @@ describe("ConfigPanel cartesian settings", { timeout: 30_000 }, () => {
       "Date and time",
     ]);
   });
+
+  it.each([
+    ["a SQL line over a time x axis", "line", false, {}, true],
+    ["a SQL bar over a time x axis", "bar", false, {}, true],
+    ["a SQL stack over a time x axis", "stacked", false, {}, true],
+    ["a custom SQL line", "line", false, { customQuery: true, x: [CATEGORY_X] }, true],
+    ["a SQL line over a category x axis", "line", false, { x: [CATEGORY_X] }, false],
+    ["a SQL horizontal bar", "h-bar", false, {}, false],
+    ["a SQL horizontal stack", "h-stacked", false, {}, false],
+    ["a PromQL line", "line", true, {}, true],
+    ["a PromQL scatter", "scatter", true, {}, true],
+    ["a PromQL stack", "stacked", true, {}, false],
+    ["a PromQL horizontal bar", "h-bar", true, {}, false],
+  ] as const)(
+    "offers the tooltip time format on %s only where the tooltip names a time",
+    async (_, chartType, promql, query, shown) => {
+      mountPanel(chartType, {}, promql, query);
+      await flushPromises();
+      expect(has("dashboard-config-tooltip_time_format")).toBe(shown);
+    },
+  );
+
+  // Outside a dashboard an unset format keeps the full date and time, so "auto from data" would be wrong.
+  it.each(["logs", "metrics", "build"])(
+    "hides the tooltip time format on the %s page",
+    async (page) => {
+      mountPanel("line", {}, false, {}, page);
+      await flushPromises();
+      expect(has("dashboard-config-tooltip_time_format")).toBe(false);
+    },
+  );
 
   it("a stored value the app does not support selects no option, so picking Default drops it", async () => {
     const panel = mountPanel("line", {

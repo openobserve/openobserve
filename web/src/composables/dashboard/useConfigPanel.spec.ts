@@ -100,7 +100,17 @@ const makeComposable = (
   showColors = computed(() => false),
   isPivot = computed(() => false),
   pageKey: string = "dashboard",
-) => useConfigPanel(panelData, promqlMode, pageKey, showTrellis, showColors, isPivot);
+  showTooltipTimeFormat = computed(() => false),
+) =>
+  useConfigPanel(
+    panelData,
+    promqlMode,
+    pageKey,
+    showTrellis,
+    showColors,
+    isPivot,
+    showTooltipTimeFormat,
+  );
 
 // ---------------------------------------------------------------------------
 // filterOption — pure helper
@@ -1579,7 +1589,6 @@ describe("cartesian series options", () => {
   it.each([
     ["shouldShowCartesianSeriesConfig", "legend", "chart-tooltip-mode"],
     ["shouldShowCartesianSeriesConfig", "legend", "tooltip-sort"],
-    ["shouldShowCartesianSeriesConfig", "legend", "tooltip-time-format"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-scale"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-label"],
     ["shouldShowCartesianSeriesConfig", "axis", "y-axis-hard-range"],
@@ -1596,6 +1605,19 @@ describe("cartesian series options", () => {
     vi.mocked(utils[helper]).mockReturnValue(true);
     expect(makeComposable().isConfigOptionVisible(section, option)).toBe(true);
     vi.mocked(utils[helper]).mockReturnValue(false);
+  });
+
+  it.each([true, false])("the tooltip time format follows its host's flag %s", (shown) => {
+    const panel = makeComposable(
+      makePanelData("line"),
+      ref(false),
+      computed(() => false),
+      computed(() => false),
+      computed(() => false),
+      "dashboard",
+      computed(() => shown),
+    );
+    expect(panel.isConfigOptionVisible("legend", "tooltip-time-format")).toBe(shown);
   });
 });
 

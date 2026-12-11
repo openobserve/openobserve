@@ -188,6 +188,7 @@ export function useConfigPanel(
   showTrellisConfig: ComputedRef<boolean>,
   showColorPalette: ComputedRef<boolean>,
   isPivotMode: ComputedRef<boolean>,
+  showTooltipTimeFormat: ComputedRef<boolean>,
 ) {
   const { t, tm } = useI18nTyped();
 
@@ -334,7 +335,7 @@ export function useConfigPanel(
       },
       "tooltip-time-format": {
         label: t("dashboard.tooltipTimeFormat"),
-        visible: shouldShowCartesianSeriesConfig(dashboardPanelData),
+        visible: showTooltipTimeFormat.value,
       },
       "legend-values": {
         label: t("dashboard.legendValues"),
