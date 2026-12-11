@@ -3187,7 +3187,11 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           }
           // The row renders only while Creates Incident is on, so it is looked up at focus time.
           focusManager.registerField("incident_title_template", {
-            ref: toRef(() => (step4Ref.value as any)?.incidentTitleFieldRef),
+            ref: toRef(
+              () =>
+                (step4Ref.value as { incidentTitleFieldRef?: HTMLElement | null } | null)
+                  ?.incidentTitleFieldRef,
+            ),
             onBeforeFocus: () => {
               activeTab.value = "condition";
             },
