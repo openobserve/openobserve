@@ -91,8 +91,8 @@ pub async fn insert(flow: NewAutoResolve) -> Result<Model, Error> {
     insert_with(get_orm_client_rw().await, flow).await
 }
 
-// The `trigger_*` columns are unread since links moved to `autoresolve_triggers`; a new row
-// holds "a person starts it" in them until they are dropped.
+// Links live in `autoresolve_triggers`; the unread `trigger_*` columns are NOT NULL, so a row
+// still writes "a person starts it" into them.
 pub async fn insert_with<C: ConnectionTrait>(
     conn: &C,
     flow: NewAutoResolve,

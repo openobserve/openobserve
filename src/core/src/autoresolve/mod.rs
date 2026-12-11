@@ -286,13 +286,7 @@ pub async fn start_run_for(
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
-    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
-    match turn::load_tools(org, &ids).await {
-        Err(AutoResolveError::NoConnections) if saved.is_some() => {
-            return Err(AutoResolveError::ConnectionsGone);
-        }
-        loaded => loaded?,
-    };
+    require_connections(org, connections, saved.is_some()).await?;
     let new = launch_row(
         org,
         goal,
@@ -622,6 +616,19 @@ pub(crate) async fn mark_not_run<C: ConnectionTrait>(
     Ok(autoresolve_steps::set_many(conn, org, &ids, &from, to).await?)
 }
 
+/// Refuses a run none of whose connections is left; a saved AutoResolve says its MCPs are gone.
+pub(crate) async fn require_connections(
+    org: &str,
+    connections: &[AutoResolveConnectionRef],
+    saved: bool,
+) -> Result<(), AutoResolveError> {
+    let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
+    match turn::load_tools(org, &ids).await {
+        Err(AutoResolveError::NoConnections) if saved => Err(AutoResolveError::ConnectionsGone),
+        loaded => loaded.map(|_| ()),
+    }
+}
+
 /// Each id once, in first-seen order.
 pub(crate) fn distinct_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     distinct_within(ids, usize::MAX).unwrap_or_default()
@@ -667,6 +674,29 @@ pub(crate) fn trigger_by(run: &RunRow) -> String {
     }
 }
 
+pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
+    log::error!("[autoresolve] run {} could not start: {e}", run.id);
+    let shown = match e {
+        AutoResolveError::Db(_) => "The run could not start.".to_string(),
+        e => e.to_string(),
+    };
+    let patch = RunPatch {
+        error: Some(Some(shown)),
+        ..Default::default()
+    };
+    let moved = transition(
+        &run.org,
+        &run.id,
+        &[RunState::Investigating],
+        RunState::Failed,
+        patch,
+    )
+    .await;
+    if let Err(e) = moved {
+        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
+    }
+}
+
 fn gate_open(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> bool {
     flag && licensed && keys_ok && secret_set
 }
@@ -698,29 +728,6 @@ fn removed_text(connections: &[AutoResolveConnectionRef]) -> String {
         "{} {verb} removed. Take {them} out of this AutoResolve or add {them} again.",
         capitalized(&named_mcps(&names))
     )
-}
-
-pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
-    log::error!("[autoresolve] run {} could not start: {e}", run.id);
-    let shown = match e {
-        AutoResolveError::Db(_) => "The run could not start.".to_string(),
-        e => e.to_string(),
-    };
-    let patch = RunPatch {
-        error: Some(Some(shown)),
-        ..Default::default()
-    };
-    let moved = transition(
-        &run.org,
-        &run.id,
-        &[RunState::Investigating],
-        RunState::Failed,
-        patch,
-    )
-    .await;
-    if let Err(e) = moved {
-        log::error!("[autoresolve] run {} could not be failed: {e}", run.id);
-    }
 }
 
 #[cfg(test)]

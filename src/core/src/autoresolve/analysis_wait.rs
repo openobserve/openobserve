@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! A run whose firing opened an incident waits for that incident's analysis. It starts with the
-//! result when the analysis completes, and without one when the analysis fails, is cancelled,
-//! never starts or outlives its limit.
+//! A run whose firing opened an incident waits for that incident's analysis: it starts with the
+//! result of one that completes, and without one when it fails, is cancelled or never ends.
 
 use config::meta::{alerts::rca_runs::RunState as AnalysisRunState, autoresolve::RunState};
 use infra::table::{
@@ -83,15 +82,12 @@ impl AnalysisSource for LiveAnalysis {
             return Ok(AnalysisState::NotStarted);
         };
         let state = rca_runs::to_item(&run).state;
-        if state.is_live() {
-            return Ok(AnalysisState::Live);
-        }
-        let completed = (state == AnalysisRunState::Completed).then(|| Analysis {
+        let analysis = Analysis {
             probable_cause: run.result.as_deref().and_then(probable_cause),
             report: run.report,
             run_id: run.run_id,
-        });
-        Ok(AnalysisState::Ended(completed))
+        };
+        Ok(state_of(state, analysis))
     }
 }
 
@@ -144,17 +140,18 @@ pub(crate) async fn expected(org: &str, incident_id: Option<&str>) -> bool {
     let Some(incident_id) = incident_id else {
         return false;
     };
-    if crate::alerts::incidents::rca_not_run_reason().is_some() {
+    let deployment_off = crate::alerts::incidents::rca_not_run_reason();
+    if deployment_off.is_some() {
         return false;
     }
-    match alert_incidents::get_rw(org, incident_id).await {
-        Ok(Some(incident)) => incident.rca_off_reason.is_none(),
-        Ok(None) => false,
+    let incident = match alert_incidents::get_rw(org, incident_id).await {
+        Ok(incident) => incident,
         Err(e) => {
             log::warn!("[autoresolve] {org}: incident {incident_id} not read, so no wait: {e}");
-            false
+            return false;
         }
-    }
+    };
+    analysis_comes(deployment_off, incident.map(|i| i.rca_off_reason))
 }
 
 /// Starts `region`'s run that waits for this incident once its analysis has ended; whether one
@@ -299,7 +296,7 @@ async fn start_with(
             return false;
         }
     };
-    if let Err(e) = turns.planning(&started, None).await {
+    if let Err(e) = turns.first_planning(&started).await {
         fail_unstarted(&started, &e).await;
         return false;
     }
@@ -323,6 +320,19 @@ fn with_analysis(context: Option<&str>, analysis: Analysis) -> String {
         "report": analysis.report,
     });
     context.to_string()
+}
+
+/// The pure half of [expected]; `incident` is the row's off reason, `None` when the row is gone.
+fn analysis_comes(deployment_off: Option<&str>, incident: Option<Option<String>>) -> bool {
+    deployment_off.is_none() && incident.is_some_and(|off_reason| off_reason.is_none())
+}
+
+/// Where an analysis in `state` stands; only a completed one hands its result on.
+fn state_of(state: AnalysisRunState, analysis: Analysis) -> AnalysisState {
+    if state.is_live() {
+        return AnalysisState::Live;
+    }
+    AnalysisState::Ended((state == AnalysisRunState::Completed).then_some(analysis))
 }
 
 #[cfg(test)]
@@ -489,5 +499,40 @@ mod tests {
         let long = quoted(cause(&"é".repeat(400))).unwrap();
         assert_eq!(long.chars().count(), QUOTED_CAUSE_CHARS + 1);
         assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn a_run_waits_only_for_an_analysis_that_will_run() {
+        use crate::alerts::incidents::rca_off_reason_for;
+        let (open, gone) = (Some(None), None);
+        let switched_off = Some(Some("l0_off".to_string()));
+        let cases = [
+            ("analysis on, agent up", true, true, open.clone(), true),
+            ("analysis off", false, true, open.clone(), false),
+            ("agent unavailable", true, false, open, false),
+            ("off for this incident", true, true, switched_off, false),
+            ("incident gone", true, true, gone, false),
+        ];
+        for (case, analysis_on, agent_up, incident, waits) in cases {
+            let deployment_off = rca_off_reason_for(analysis_on, agent_up);
+            assert_eq!(analysis_comes(deployment_off, incident), waits, "{case}");
+        }
+    }
+
+    #[test]
+    fn only_a_completed_analysis_hands_its_result_to_the_run() {
+        use AnalysisRunState::{Cancelled, Completed, Failed, Running, WaitingInput};
+        let found = || match completed() {
+            AnalysisState::Ended(Some(analysis)) => analysis,
+            other => panic!("{other:?}"),
+        };
+        for live in [Running, WaitingInput] {
+            assert_eq!(state_of(live, found()), AnalysisState::Live, "{live:?}");
+        }
+        assert_eq!(state_of(Completed, found()), completed());
+        for ended in [Failed, Cancelled] {
+            let state = state_of(ended, found());
+            assert_eq!(state, AnalysisState::Ended(None), "{ended:?}");
+        }
     }
 }

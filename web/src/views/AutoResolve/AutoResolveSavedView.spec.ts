@@ -398,7 +398,8 @@ describe("AutoResolveSavedView versions", () => {
     const options = document.body.querySelectorAll<HTMLElement>(
       '[data-test^="autoresolve-starts-from-version-option-"]',
     );
-    expect([...options].map((option) => option.textContent?.trim())).toEqual(["v2", "v1"]);
+    const shown = Array.from(options, (option) => option.textContent?.trim());
+    expect(shown).toEqual(["v2", "v1"]);
 
     document.body
       .querySelector<HTMLElement>('[data-test="autoresolve-starts-from-version-option-1"]')!

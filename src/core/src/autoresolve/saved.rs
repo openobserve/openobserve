@@ -684,20 +684,25 @@ pub(crate) async fn update_with(
     let row = table::get_with(db, org, id)
         .await?
         .ok_or(SavedError::NotFound)?;
-    let valid = validate(seams, org, &input, &stored_names(&row)?).await?;
-    require_approve(seams, org, email, &valid.connections).await?;
-    let (ids, now) = (valid.ids(), now_micros());
+    let (name, goal) = valid_text(&input)?;
+    let now = now_micros();
     let mut patch = AutoResolvePatch {
-        name: Some(valid.name),
+        name: Some(name.to_string()),
         updated_at_us: now,
         ..Default::default()
     };
-    let (mut stored, mut wanted) = (stored_ids(&row)?, ids.clone());
+    let mut stored = stored_ids(&row.connection_ids)?;
+    let mut wanted = distinct_ids(input.connection_ids.iter().map(|id| id.trim()));
     stored.sort();
     wanted.sort();
-    if row.goal == valid.goal && stored == wanted {
+    // A name is outside versions, so saving one asks for no right on the MCPs.
+    if row.goal == goal && stored == wanted {
         return write_unchanged(db, org, &row, patch).await;
     }
+    let known = stored_names(&row.connection_names)?;
+    let valid = validate(seams, org, &input, &known).await?;
+    require_approve(seams, org, email, &valid.connections).await?;
+    let ids = valid.ids();
     let moved = links_to_move(seams, org, email, &row, &input.also_move_alert_ids).await?;
     patch.goal = Some(valid.goal);
     patch.connection_ids = Some(ids_json(&ids)?);
@@ -943,10 +948,8 @@ async fn version_connections(
     version: &VersionModel,
     latest: i32,
 ) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
-    let ids: Vec<String> =
-        serde_json::from_str(&version.connection_ids).map_err(|e| SavedError::Db(e.into()))?;
-    let known: HashMap<String, String> =
-        serde_json::from_str(&version.connection_names).map_err(|e| SavedError::Db(e.into()))?;
+    let ids = stored_ids(&version.connection_ids)?;
+    let known = stored_names(&version.connection_names)?;
     match validate_connections(seams.approve.connections, org, &ids, &known).await {
         Err(ConnectionRefusal::Removed { .. } | ConnectionRefusal::Unknown)
             if version.n != latest =>
@@ -1138,24 +1141,7 @@ async fn validate(
     input: &SavedInput,
     known: &HashMap<String, String>,
 ) -> Result<Valid, SavedError> {
-    let name = input.name.trim();
-    if name.is_empty() {
-        return Err(invalid("Give the AutoResolve a name."));
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(SavedError::Invalid(format!(
-            "The name can be at most {MAX_NAME_CHARS} characters."
-        )));
-    }
-    let goal = input.goal.trim();
-    if goal.is_empty() {
-        return Err(invalid("Describe what the AutoResolve should do."));
-    }
-    if goal.chars().count() > MAX_GOAL_CHARS {
-        return Err(SavedError::Invalid(format!(
-            "The goal can be at most {MAX_GOAL_CHARS} characters."
-        )));
-    }
+    let (name, goal) = valid_text(input)?;
     let connections =
         validate_connections(seams.approve.connections, org, &input.connection_ids, known).await?;
     Ok(Valid {
@@ -1171,7 +1157,8 @@ async fn stored_connections(
     org: &str,
     row: &AutoResolveRow,
 ) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
-    let (ids, known) = (stored_ids(row)?, stored_names(row)?);
+    let ids = stored_ids(&row.connection_ids)?;
+    let known = stored_names(&row.connection_names)?;
     Ok(validate_connections(seams.approve.connections, org, &ids, &known).await?)
 }
 
@@ -1198,16 +1185,39 @@ async fn require_approve(
     })
 }
 
-fn stored_ids(row: &AutoResolveRow) -> Result<Vec<String>, SavedError> {
-    serde_json::from_str(&row.connection_ids).map_err(|e| SavedError::Db(e.into()))
+/// The trimmed name and goal, each present and within its length.
+fn valid_text(input: &SavedInput) -> Result<(&str, &str), SavedError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(invalid("Give the AutoResolve a name."));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(SavedError::Invalid(format!(
+            "The name can be at most {MAX_NAME_CHARS} characters."
+        )));
+    }
+    let goal = input.goal.trim();
+    if goal.is_empty() {
+        return Err(invalid("Describe what the AutoResolve should do."));
+    }
+    if goal.chars().count() > MAX_GOAL_CHARS {
+        return Err(SavedError::Invalid(format!(
+            "The goal can be at most {MAX_GOAL_CHARS} characters."
+        )));
+    }
+    Ok((name, goal))
+}
+
+fn stored_ids(ids_json: &str) -> Result<Vec<String>, SavedError> {
+    serde_json::from_str(ids_json).map_err(|e| SavedError::Db(e.into()))
 }
 
 fn ids_json(ids: &[String]) -> Result<String, SavedError> {
     serde_json::to_string(ids).map_err(|e| SavedError::Db(e.into()))
 }
 
-fn stored_names(row: &AutoResolveRow) -> Result<HashMap<String, String>, SavedError> {
-    serde_json::from_str(&row.connection_names).map_err(|e| SavedError::Db(e.into()))
+fn stored_names(names_json: &str) -> Result<HashMap<String, String>, SavedError> {
+    serde_json::from_str(names_json).map_err(|e| SavedError::Db(e.into()))
 }
 
 fn stored_names_json(connections: &[AutoResolveConnectionRef]) -> Result<String, SavedError> {
@@ -1326,9 +1336,7 @@ fn shown_connections(
     stored: &str,
     names: &HashMap<String, String>,
 ) -> Result<Vec<AutoResolveConnectionRef>, SavedError> {
-    let ids: Vec<String> = serde_json::from_str(ids).map_err(|e| SavedError::Db(e.into()))?;
-    let stored: HashMap<String, String> =
-        serde_json::from_str(stored).map_err(|e| SavedError::Db(e.into()))?;
+    let (ids, stored) = (stored_ids(ids)?, stored_names(stored)?);
     // Every save stores a name per id; a gone id without one cannot be shown by name.
     Ok(ids
         .into_iter()
@@ -1638,7 +1646,11 @@ mod tests {
                         removed: Some("c2"),
                     };
                     let seams = self::seams(&db, &turns, &org);
-                    update_with(&seams, ORG, ADA, &flow.id, input(false, &["c1", "c2"])).await
+                    let edit = SavedInput {
+                        goal: "restart it twice".into(),
+                        ..input(false, &["c1", "c2"])
+                    };
+                    update_with(&seams, ORG, ADA, &flow.id, edit).await
                 }
                 (Ok(flow), Then::EditOverCap) => {
                     let ids: Vec<String> = (0..21).map(|i| format!("c{i}")).collect();
@@ -1913,6 +1925,20 @@ mod tests {
         assert!(taker.is_ok(), "the first link is paused: {taker:?}");
         let on = set_trigger_enabled_with(&seams, ORG, ADA, flow, link, true).await;
         assert!(on.as_ref().is_err_and(refused), "resume: {on:?}");
+
+        let moving = |name: &str, goal: &str| SavedInput {
+            name: name.into(),
+            ..edit(goal, &["c1", "c2"], &[INCIDENT_ALERT])
+        };
+        let own = moving("other", "restart it twice");
+        let own = update_with(&seams, ORG, ADA, &other.id, own).await;
+        assert!(own.is_ok(), "its own link is no second starter: {own:?}");
+        // The alert began to open incidents while two AutoResolves started from it.
+        let both_on = links::set_enabled_with(&db, ORG, link, true, None, 9).await;
+        assert!(both_on.unwrap());
+        let late = moving("first", "restart it thrice");
+        let late = update_with(&seams, ORG, ADA, flow, late).await;
+        assert!(late.as_ref().is_err_and(refused), "also move: {late:?}");
     }
 
     /// An edit of the saved AutoResolve to `goal` over `connections`, moving `also` with it.
@@ -1953,11 +1979,12 @@ mod tests {
             "an inline link pins version 1"
         );
 
+        // Alice may not change through k8s; a name needs no right on an MCP.
         let renamed = SavedInput {
             name: "renamed".into(),
             ..edit("restart the stuck deploy", &["c2", "c1"], &[ALERT])
         };
-        let renamed = update_with(&seams, ORG, ADA, &id, renamed).await.unwrap();
+        let renamed = update_with(&seams, ORG, ALICE, &id, renamed).await.unwrap();
         assert_eq!((renamed.version_n, renamed.name.as_str()), (1, "renamed"));
         assert_eq!(pins(&db, &id).await, unmoved, "a name is no version");
 

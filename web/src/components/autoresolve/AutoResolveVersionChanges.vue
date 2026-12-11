@@ -14,7 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- What version `n` of a saved AutoResolve changed against the version before it. -->
 <template>
   <div
     class="rounded-default bg-surface-subtle flex flex-col gap-3 p-3"

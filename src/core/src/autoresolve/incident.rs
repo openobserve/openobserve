@@ -97,6 +97,12 @@ pub async fn view(org: &str, incident_id: &str) -> Result<IncidentAutoResolve, A
     })
 }
 
+pub(crate) fn probable_cause(result: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(result).ok()?;
+    let cause = value.pointer("/verdict/probable_cause")?.as_str()?.trim();
+    (!cause.is_empty() && cause != "cause unknown").then(|| cause.to_string())
+}
+
 /// The AutoResolve under its link to one of the incident's `alert_ids`, which are sorted; an
 /// incident link is shown before an alert link to the same incident.
 fn related_by(view: saved::SavedView, alert_ids: &[String]) -> Option<IncidentRelated> {
@@ -160,12 +166,6 @@ async fn suggested_goal(org: &str, incident_id: &str) -> Option<String> {
     probable_cause(run.result.as_deref()?)
 }
 
-pub(crate) fn probable_cause(result: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(result).ok()?;
-    let cause = value.pointer("/verdict/probable_cause")?.as_str()?.trim();
-    (!cause.is_empty() && cause != "cause unknown").then(|| cause.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,5 +192,52 @@ mod tests {
         let mut kinds = vec!["person", "alert", "incident", "alert"];
         kinds.sort_by_key(|k| kind_rank(k));
         assert_eq!(kinds, ["incident", "alert", "alert", "person"]);
+    }
+
+    #[test]
+    fn an_autoresolve_is_shown_under_its_link_to_one_of_the_incidents_alerts() {
+        let link = |id: &str, kind: &str, alert_id: &str| saved::SavedTrigger {
+            id: id.into(),
+            kind: kind.into(),
+            alert_id: alert_id.into(),
+            alert_name: Some(format!("alert {alert_id}")),
+            alert_enabled: Some(true),
+            enabled: true,
+            version_n: 1,
+            version_moved_by: None,
+            version_moved_at_us: None,
+            approved_by: None,
+            approved_at_us: None,
+        };
+        let saved_with = |triggers| saved::SavedView {
+            id: "f1".into(),
+            name: "Restart stuck deploys".into(),
+            goal: "restart the stuck deploy".into(),
+            connections: Vec::new(),
+            version_n: 1,
+            triggers,
+            created_by: "ada@example.com".into(),
+            created_at_us: 1,
+            updated_at_us: 1,
+            from_run_id: None,
+            triggers_fire_here: true,
+        };
+        let of_incident = ["a2".to_string(), "a3".to_string()];
+        let shown = |triggers| {
+            let related = related_by(saved_with(triggers), &of_incident);
+            related.map(|r| (r.trigger_kind, r.alert_id))
+        };
+        let under = |kind: &str, alert: &str| Some((kind.to_string(), Some(alert.to_string())));
+
+        let elsewhere = vec![link("l1", "alert", "a1"), link("l2", "incident", "a9")];
+        assert_eq!(
+            shown(elsewhere),
+            None,
+            "no link to an alert of the incident"
+        );
+        let one = vec![link("l1", "alert", "a1"), link("l2", "alert", "a3")];
+        assert_eq!(shown(one), under("alert", "a3"));
+        let both = vec![link("l1", "alert", "a2"), link("l2", "incident", "a3")];
+        assert_eq!(shown(both), under("incident", "a3"), "the incident link");
     }
 }
