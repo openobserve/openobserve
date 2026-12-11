@@ -25,6 +25,7 @@ import {
   type FieldOfOperand,
 } from "./activeFilterValues";
 import { emptyValueConditions } from "@/utils/logs/breakdownFilter";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isNullValue, joinValueConditions } from "./valueFilterExpression";
 import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
 
@@ -138,11 +139,11 @@ export const buildTracesValueFilter = (
   exclude: string[],
   fieldType?: string,
 ): string => {
-  const condition = (op: string) => (value: string) =>
-    `${fieldName}${op}'${escapeSingleQuotes(value)}'`;
+  const name = quoteSqlIdentifierIfNeeded(fieldName);
+  const condition = (op: string) => (value: string) => `${name}${op}'${escapeSingleQuotes(value)}'`;
   // The values stream keys "" and missing alike as the missing-value key, so that row matches both.
   const missing = (mode: "include" | "exclude") => {
-    const conditions = emptyValueConditions(fieldName, mode, (f) => f, fieldType);
+    const conditions = emptyValueConditions(fieldName, mode, quoteSqlIdentifierIfNeeded, fieldType);
     const joined = conditions.join(mode === "include" ? " or " : " and ");
     return conditions.length > 1 ? `(${joined})` : joined;
   };
@@ -156,7 +157,7 @@ export const buildTracesValueFilter = (
     included,
     excluded,
     "lower",
-    include.some(isNullValue) ? `${fieldName} is null` : undefined,
+    include.some(isNullValue) ? `${name} is null` : undefined,
   );
 };
 
@@ -581,7 +582,10 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   });
 
   const addFilter = (expression: string) => {
-    searchObj.data.stream.addToFilter = expression;
+    const fieldAndRest = expression.match(/^([^=!<>\s()"]+)(\s*(?:!=|=)\s*.*)$/);
+    searchObj.data.stream.addToFilter = fieldAndRest
+      ? `${quoteSqlIdentifierIfNeeded(fieldAndRest[1])}${fieldAndRest[2]}`
+      : expression;
   };
 
   const addValueFilters = (name: string, include: string[], exclude: string[]) => {

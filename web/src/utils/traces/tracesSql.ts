@@ -17,6 +17,8 @@ import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/quer
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
 import { unwrapStatement } from "@/utils/query/sqlBrackets";
+import { isNullValue, isNumericType } from "@/utils/query/fieldValueKeys";
+import { mayHoldEmptyString } from "@/utils/logs/breakdownFilter";
 
 export type TracesSqlShape = "spans" | "traces" | "rows";
 
@@ -205,6 +207,8 @@ const NOT_ALIAS_WORDS = new Set([
 ]);
 
 const SET_OPERATORS = new Set(["union", "intersect", "except"]);
+
+const NUMBER_LITERAL = /^-?\d+(\.\d+)?$/;
 
 // Results, the count and the RED strip read the same run's text, so they share its parse.
 let lastParse: { text: string; parser: any; ast: ParsedSQLResult & Record<string, any> } | null =
@@ -532,18 +536,31 @@ export function fieldValuesSource(info: TracesSqlInfo): { from: string; where: s
   return { from, where };
 }
 
-/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL for the null value. */
-export function fieldValuesCondition(ref: string, values: string[], exclude: boolean): string {
-  const listed = values.filter((v) => v !== "null").map((v) => `'${v.replaceAll("'", "''")}'`);
+/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row. */
+export function fieldValuesCondition(
+  ref: string,
+  values: string[],
+  exclude: boolean,
+  fieldType?: string,
+): string {
+  const numeric = isNumericType(fieldType);
+  const literal = (v: string) =>
+    numeric && NUMBER_LITERAL.test(v) ? v : `'${v.replaceAll("'", "''")}'`;
+  const listed = values.filter((v) => !isNullValue(v)).map(literal);
   const list =
     listed.length === 1
       ? `${ref} ${exclude ? "!=" : "="} ${listed[0]}`
       : listed.length > 1
         ? `${ref} ${exclude ? "NOT IN" : "IN"} (${listed.join(",")})`
         : "";
-  const nulls = values.includes("null") ? `${ref} IS ${exclude ? "NOT " : ""}NULL` : "";
-  if (!list || !nulls) return list || nulls;
-  return `(${list} ${exclude ? "AND" : "OR"} ${nulls})`;
+  const blank = values.some(isNullValue)
+    ? [
+        `${ref} IS ${exclude ? "NOT " : ""}NULL`,
+        ...(mayHoldEmptyString(fieldType) ? [`${ref} ${exclude ? "!=" : "="} ''`] : []),
+      ]
+    : [];
+  const parts = [list, ...blank].filter(Boolean);
+  return parts.length > 1 ? `(${parts.join(exclude ? " AND " : " OR ")})` : (parts[0] ?? "");
 }
 
 /** True when `own` is a whole top-level AND part of the WHERE, with exactly that text. */
@@ -617,9 +634,11 @@ export function groupsByTraceIdOnly(sql: string): boolean {
 /** Names fields stored in the _all column by their json_get expression; strings and other names keep their text. */
 export function withAllFieldRefs(condition: string, refs: Map<string, string>): string {
   if (refs.size === 0) return condition;
-  const hits = tokenize(condition).filter((tok) => tok.kind === "word" && refs.has(tok.text));
+  const hits = tokenize(condition).filter(
+    (tok) => (tok.kind === "word" || tok.kind === "quoted") && refs.has(nameOf(tok) ?? ""),
+  );
   return hits.reduceRight(
-    (out, tok) => out.slice(0, tok.start) + refs.get(tok.text) + out.slice(tok.end),
+    (out, tok) => out.slice(0, tok.start) + refs.get(nameOf(tok) ?? "") + out.slice(tok.end),
     condition,
   );
 }

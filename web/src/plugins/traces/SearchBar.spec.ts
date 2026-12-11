@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { ref, computed, reactive } from "vue";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 import router from "@/test/unit/helpers/router";
 import config from "@/aws-exports";
 
@@ -4322,6 +4323,44 @@ describe("SearchBar", () => {
         await tick("http_route", ["/a", "/b"]);
         expect(searchObjInstance.data.editorValue).toBe(
           `SELECT * FROM "default" WHERE json_get_str(_all, 'http_route') IN ('/a','/b')`,
+        );
+      });
+
+      it("quotes a field name that is an SQL word or not a plain name", async () => {
+        const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+        try {
+          await mountTyped(`SELECT * FROM "default"`);
+          await tick("order", ["o2"]);
+          expect(searchObjInstance.data.editorValue).toBe(
+            `SELECT * FROM "default" WHERE "order" = 'o2'`,
+          );
+          await tick("9abc", ["x"]);
+          expect(searchObjInstance.data.editorValue).toBe(
+            `SELECT * FROM "default" WHERE "order" = 'o2' AND "9abc" = 'x'`,
+          );
+        } finally {
+          appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+        }
+      });
+
+      it("writes the blank row of an _all number field as IS NULL and its values bare", async () => {
+        await mountTyped(`SELECT * FROM "default"`);
+        searchObjInstance.data.stream.fieldsInAll = { n: "Int64" };
+        await tick("n", ["\u0000null", "5"]);
+        expect(searchObjInstance.data.editorValue).toBe(
+          `SELECT * FROM "default" WHERE (json_get_int(_all, 'n') = 5 OR json_get_int(_all, 'n') IS NULL)`,
+        );
+      });
+
+      it("reads the field type from the stream fields when the field is not in _all", async () => {
+        await mountTyped(`SELECT * FROM "default"`);
+        searchObjInstance.data.stream.selectedStreamFields = [
+          { name: "status_code", dataType: "Int64" },
+        ] as any;
+        await tick("status_code", ["\u0000null", "500"]);
+        expect(searchObjInstance.data.editorValue).toBe(
+          `SELECT * FROM "default" WHERE (status_code = 500 OR status_code IS NULL)`,
         );
       });
 

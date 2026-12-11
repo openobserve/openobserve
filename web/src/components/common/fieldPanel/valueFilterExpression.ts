@@ -1,9 +1,9 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { raw, type I18nText } from "@/types/i18n";
+import { MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
 
-/** Key of the row of missing values; it starts with NUL, which no stored text the values list keys can collide with. */
-export const MISSING_VALUE_KEY = "\u0000null";
+export { isNullValue, MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
 
 /** What a value row shows for its key: the missing value is blank so it never reads like the text "null"; any other key is its own text. */
 export const valueKeyLabel = (key: string): I18nText | undefined =>
@@ -28,7 +28,3 @@ export const joinValueConditions = (
   if (!includePart && excludeParts.length === 1) return excludeParts[0];
   return `(${[includePart, ...excludeParts].filter(Boolean).join(and)})`;
 };
-
-// Only the missing-value key is null; the text "null" is a value a row holds.
-export const isNullValue = (value: string | null | undefined): boolean =>
-  value === null || value === undefined || value === MISSING_VALUE_KEY;

@@ -309,6 +309,7 @@ import LLMCostCell from "../LLMCostCell.vue";
 import { unpricedFields } from "../llmDataTrust.utils";
 import { formatTimeWithSuffix } from "../../../utils/zincutils";
 import { escapeSingleQuotes } from "../../../utils/queryUtils";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { severityIndicatorColor } from "@/utils/logs/statusParser";
 import { useStore } from "vuex";
 import type { TraceSearchMode } from "@/ts/interfaces/traces/trace.types";
@@ -427,9 +428,11 @@ const addSearchTerm = (
   const operator = action === "include" ? "=" : "!=";
   // Row actions add a condition; only field-list ticks replace the field's whole condition.
   searchObj.data.stream.addToFilterMode = "append";
-  if (fieldValue === null || fieldValue === "" || fieldValue === "null") {
+  const name = quoteSqlIdentifierIfNeeded(field);
+  // A missing cell arrives as null or the text "null"; "" is a stored value.
+  if (fieldValue === null || fieldValue === undefined || fieldValue === "null") {
     const isOp = action === "include" ? "is" : "is not";
-    applyFilter(`${field} ${isOp} null`);
+    applyFilter(`${name} ${isOp} null`);
   } else {
     // For nanosecond timestamp fields, use the exact string shadow value to avoid
     // the ~52-unit rounding that JSON.parse introduces for 19-digit integers.
@@ -446,7 +449,7 @@ const addSearchTerm = (
           field === "span_kind" && (ownsColumns.value || !searchObj.meta.sqlMode)
           ? (SPAN_KIND_MAP[String(fieldValue)] ?? String(fieldValue))
           : String(fieldValue);
-    applyFilter(`${field} ${operator} '${escapeSingleQuotes(displayValue)}'`);
+    applyFilter(`${name} ${operator} '${escapeSingleQuotes(displayValue)}'`);
   }
 };
 
