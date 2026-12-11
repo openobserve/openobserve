@@ -46,11 +46,10 @@ impl Context for Export {
             .as_ref()
             .and_then(|event_type| get_search_event_context_from_request(event_type, &query_map));
         let sql = format!("select * from {table} ORDER BY {TIMESTAMP_COL_NAME} ASC");
-        let req = Request {
-            search_type,
-            search_event_context,
-            ..Request::new(sql, c.start_time, c.end_time).with_size(cfg.limit.query_default_limit)
-        };
+        let req = Request::new(sql, c.start_time, c.end_time)
+            .with_size(cfg.limit.query_default_limit)
+            .with_search_type(search_type)
+            .with_search_event_context(search_event_context);
 
         let input = SearchInput::internal("", &c.org, stream_type, req);
         match search_service::search(input).await {

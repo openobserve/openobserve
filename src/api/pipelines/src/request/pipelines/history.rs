@@ -414,7 +414,7 @@ pub async fn get_pipeline_history(
 
     let count_req = SearchRequest::new(count_sql, start_time, end_time)
         .with_size(1)
-        .with_track_total_hits();
+        .with_track_total_hits(true);
 
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
         .with_user_id(Some(user_email.user_id.as_str()));

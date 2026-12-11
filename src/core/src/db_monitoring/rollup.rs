@@ -1088,12 +1088,10 @@ pub fn dbm_search_request(
     timeout: i64,
 ) -> Request {
     // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
-    Request {
-        local_mode: Some(false),
-        ..Request::new(sql, start_time, end_time)
-            .with_size(size)
-            .with_timeout(timeout)
-    }
+    Request::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
+        .with_local_mode(false)
 }
 
 /// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.

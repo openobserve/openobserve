@@ -1225,7 +1225,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 Box::pin(async move {
                     let count_req = Request::new(sql.clone(), start_time, end_time)
                         .with_size(1)
-                        .with_track_total_hits();
+                        .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
                     let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),
@@ -1295,12 +1295,12 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::SearchScope::LocalCluster;
                     let mut req = Request::new(request.sql, request.start_time, request.end_time)
                         .with_from(request.from as i64)
-                        .with_size(request.size as i64);
-                    req.query.track_total_hits = request.track_total_hits;
+                        .with_size(request.size as i64)
+                        .with_track_total_hits(request.track_total_hits);
                     // `local` is what the super-cluster router reads as "this cluster only".
                     if local {
-                        req.regions = vec!["local".to_string()];
-                        req.clusters = vec!["local".to_string()];
+                        req =
+                            req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
                     }
                     let input = SearchInput::internal(
                         &config::ider::generate_trace_id(),

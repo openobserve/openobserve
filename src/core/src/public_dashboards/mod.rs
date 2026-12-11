@@ -2207,21 +2207,19 @@ fn sql_request(
     end: i64,
     vrl: Option<&str>,
 ) -> search::Request {
-    let mut req = search::Request {
-        search_event_context: Some(ctx.event_context(Some(panel_id))),
-        ..search::Request::new(sql, start, end)
-            // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
-            .with_size(-1)
-            .with_timeout(ctx.timeout())
-            .with_search_type(search::SearchEventType::PublicDashboard)
-    };
-
     // Stored as plain text; search() expects it decoded, unlike the HTTP API.
-    req.query.query_fn = vrl
+    let query_fn = vrl
         .map(str::trim)
         .filter(|f| !f.is_empty())
         .map(str::to_string);
-    req
+
+    search::Request::new(sql, start, end)
+        // Same as the live panel loader; the server caps it at ZO_QUERY_DEFAULT_LIMIT.
+        .with_size(-1)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(Some(panel_id))))
+        .with_query_fn(query_fn)
 }
 
 /// Fills each missing variable as the live picker would, through the panels' path and identity.
@@ -2296,13 +2294,11 @@ async fn fill_defaults(ctx: &Ctx<'_>, frozen: BTreeMap<String, serde_json::Value
 }
 
 async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, String> {
-    let req = search::Request {
-        search_event_context: Some(ctx.event_context(None)),
-        ..search::Request::new(q.sql.clone(), ctx.start, ctx.end)
-            .with_size(q.size)
-            .with_timeout(ctx.timeout())
-            .with_search_type(search::SearchEventType::PublicDashboard)
-    };
+    let req = search::Request::new(q.sql.clone(), ctx.start, ctx.end)
+        .with_size(q.size)
+        .with_timeout(ctx.timeout())
+        .with_search_type(search::SearchEventType::PublicDashboard)
+        .with_search_event_context(Some(ctx.event_context(None)));
     let resp = ctx
         .search
         .sql(

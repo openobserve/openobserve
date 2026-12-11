@@ -205,13 +205,10 @@ pub(super) async fn query(
     };
     let page_size = PAGE_SIZE;
     let fetch = |sql: String, from: usize| async move {
-        let request = Request {
-            regions: vec!["local".to_string()],
-            clusters: vec![config::get_cluster_name()],
-            ..Request::new(sql, start, end)
-                .with_from(from as i64)
-                .with_size(page_size as i64)
-        };
+        let request = Request::new(sql, start, end)
+            .with_from(from as i64)
+            .with_size(page_size as i64)
+            .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
         let input = SearchInput::internal(&config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;

@@ -63,13 +63,10 @@ pub async fn get_usage_as(
         return Ok(vec![]);
     }
 
-    let req = SearchRequest {
-        regions,
-        clusters,
-        ..SearchRequest::new(sql, start_time, end_time)
-            .with_size(-1)
-            .with_search_type(search_type)
-    };
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_size(-1)
+        .with_search_type(search_type)
+        .with_regions(regions, clusters);
 
     let trace_id = ider::ksuid();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req)

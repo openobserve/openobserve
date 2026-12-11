@@ -51,20 +51,20 @@ pub struct TraceListPlan {
 
 impl TraceListPlan {
     pub fn request(&self, stream_name: &str) -> Request {
-        Request {
-            search_type: match self.mode {
-                TraceListMode::Complete => None,
-                TraceListMode::Streaming => Some(SearchEventType::UI),
-            },
-            ..Request::new(
-                self.sql(stream_name),
-                self.options.range.0,
-                self.options.range.1,
-            )
-            .with_from(self.options.from)
-            .with_size(self.options.size)
-            .with_timeout(self.options.timeout)
-        }
+        let search_type = match self.mode {
+            TraceListMode::Complete => None,
+            TraceListMode::Streaming => Some(SearchEventType::UI),
+        };
+
+        Request::new(
+            self.sql(stream_name),
+            self.options.range.0,
+            self.options.range.1,
+        )
+        .with_from(self.options.from)
+        .with_size(self.options.size)
+        .with_timeout(self.options.timeout)
+        .with_search_type(search_type)
     }
 
     /// Re-aggregates the selected traces over all their spans in `range`, without the filter.

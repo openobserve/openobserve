@@ -298,8 +298,13 @@ impl Request {
         self
     }
 
-    pub fn with_track_total_hits(mut self) -> Self {
-        self.query.track_total_hits = true;
+    pub fn with_track_total_hits(mut self, track_total_hits: bool) -> Self {
+        self.query.track_total_hits = track_total_hits;
+        self
+    }
+
+    pub fn with_query_fn(mut self, query_fn: Option<String>) -> Self {
+        self.query.query_fn = query_fn;
         self
     }
 
@@ -308,8 +313,29 @@ impl Request {
         self
     }
 
-    pub fn with_search_type(mut self, search_type: SearchEventType) -> Self {
-        self.search_type = Some(search_type);
+    pub fn with_regions(mut self, regions: Vec<String>, clusters: Vec<String>) -> Self {
+        self.regions = regions;
+        self.clusters = clusters;
+        self
+    }
+
+    pub fn with_search_type(mut self, search_type: impl Into<Option<SearchEventType>>) -> Self {
+        self.search_type = search_type.into();
+        self
+    }
+
+    pub fn with_search_event_context(mut self, context: Option<SearchEventContext>) -> Self {
+        self.search_event_context = context;
+        self
+    }
+
+    pub fn with_local_mode(mut self, local_mode: bool) -> Self {
+        self.local_mode = Some(local_mode);
+        self
+    }
+
+    pub fn with_agent_options(mut self, agent_options: AgentOptions) -> Self {
+        self.agent_options = Some(agent_options);
         self
     }
 

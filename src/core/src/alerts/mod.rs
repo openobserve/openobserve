@@ -582,12 +582,11 @@ impl QueryConditionExt for QueryCondition {
                 None
             };
             // fire the query
-            let mut req = Request {
-                search_type,
-                search_event_context,
-                ..Request::new(sql.clone(), start_time.unwrap(), end_time).with_size(size)
-            };
-            req.query.query_fn = encode_query_fn;
+            let req = Request::new(sql.clone(), start_time.unwrap(), end_time)
+                .with_size(size)
+                .with_search_type(search_type)
+                .with_search_event_context(search_event_context)
+                .with_query_fn(encode_query_fn);
             log::debug!(
                 "evaluate_scheduled trace_id: {trace_id}, begin to call SearchService::search, {req:?}"
             );
@@ -880,11 +879,10 @@ async fn run_alert_count_query(
 ) -> Result<(f64, i64), anyhow::Error> {
     let sql = config::meta::alerts::level::count_query_sql(sql);
     // COUNT(*) over a subquery yields exactly one row; hybrid alerts exclude VRL upstream.
-    let req = Request {
-        search_type,
-        search_event_context,
-        ..Request::new(sql, start_time, end_time).with_size(1)
-    };
+    let req = Request::new(sql, start_time, end_time)
+        .with_size(1)
+        .with_search_type(search_type)
+        .with_search_event_context(search_event_context);
     let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;

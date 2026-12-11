@@ -3483,18 +3483,15 @@ fn anomaly_search_request(query_sql: &str, start_time: i64, end_time: i64, size:
         .saturating_mul(10)
         .max(3600) as i64;
     // Uncached: late data never invalidates a cached window, so every run rescans its window.
-    Request {
-        agent_options: Some(AgentOptions {
+    Request::new(query_sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
+        // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
+        .with_search_type(SearchEventType::DerivedStream)
+        .with_agent_options(AgentOptions {
             mode: AgentSearchMode::Partition,
             ..Default::default()
-        }),
-        ..Request::new(query_sql, start_time, end_time)
-            .with_size(size)
-            .with_timeout(timeout)
-            // Untagged, this multi-day training scan routes to the interactive nodes serving the
-            // UI.
-            .with_search_type(SearchEventType::DerivedStream)
-    }
+        })
 }
 
 /// The config snapshot one run reads; `None` on lookup failure keeps the legacy fallback.

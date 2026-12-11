@@ -129,13 +129,10 @@ impl DecisionSource for MetaStream {
         {
             return Ok(None);
         }
-        let req = SearchRequest {
-            regions: vec!["local".to_string()],
-            clusters: vec!["local".to_string()],
-            ..SearchRequest::new(sql, filter.start_time, filter.end_time)
-                .with_size(filter.limit as i64)
-                .with_search_type(SearchEventType::Other)
-        };
+        let req = SearchRequest::new(sql, filter.start_time, filter.end_time)
+            .with_size(filter.limit as i64)
+            .with_search_type(SearchEventType::Other)
+            .with_regions(vec!["local".to_string()], vec!["local".to_string()]);
         // The router sends this route to a querier, so the search runs here.
         let input = SearchInput::internal(ider::ksuid(), META_ORG_ID, StreamType::Logs, req);
         let resp = SearchService::search(input).await?;

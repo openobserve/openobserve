@@ -613,8 +613,7 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
-    let mut req = engine_request(sql, range, (0, size), timeout);
-    req.agent_options = Some(AgentOptions {
+    let req = engine_request(sql, range, (0, size), timeout).with_agent_options(AgentOptions {
         mode: AgentSearchMode::Partition,
         ..Default::default()
     });
@@ -635,15 +634,12 @@ async fn search_streamed(
 
 /// Every engine read is region-local, and the querier stops it at the caller's budget.
 fn engine_request(sql: &str, range: (i64, i64), page: (i64, i64), timeout: Duration) -> Request {
-    Request {
-        regions: vec!["local".to_string()],
-        clusters: vec!["local".to_string()],
-        ..Request::new(sql, range.0, range.1)
-            .with_from(page.0)
-            .with_size(page.1)
-            // Zero means the querier's own `query_timeout`, far past any engine budget.
-            .with_timeout(timeout.as_secs().max(1) as i64)
-    }
+    Request::new(sql, range.0, range.1)
+        .with_from(page.0)
+        .with_size(page.1)
+        // Zero means the querier's own `query_timeout`, far past any engine budget.
+        .with_timeout(timeout.as_secs().max(1) as i64)
+        .with_regions(vec!["local".to_string()], vec!["local".to_string()])
 }
 
 /// Only a 400 fails the same way on every retry; 408, 409 and 429 are worth retrying.

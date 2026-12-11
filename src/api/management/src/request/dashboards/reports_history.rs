@@ -770,8 +770,9 @@ async fn run_search(
     size: i64,
     track_total_hits: bool,
 ) -> Result<Option<config::meta::search::Response>, String> {
-    let mut req = SearchRequest::new(sql, start_time, end_time).with_size(size);
-    req.query.track_total_hits = track_total_hits;
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_track_total_hits(track_total_hits);
     let input =
         SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
     match search_service::search(input)
