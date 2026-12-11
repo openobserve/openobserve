@@ -492,18 +492,55 @@ describe("createTrellisHelpers", () => {
       const options = withCells(
         [
           [-5, 5],
-          [1, 2],
           [null, null],
+          [1, 2],
         ],
         mode,
         false,
         config,
         -5,
       );
-      expect(options.yAxis[2].axisLabel.show).toBe(false);
-      expect(options.yAxis[2].splitLine).toEqual({ show: false });
+      expect(options.yAxis[1].axisLabel.show).toBe(false);
+      expect(options.yAxis[1].splitLine).toEqual({ show: false });
       expect(options.yAxis[0].axisLabel.show).toBe(true);
       expect(options.yAxis[0].splitLine).toBeUndefined();
+    });
+
+    it.each([
+      ["no bounds", {}, [1, 2], undefined, [0, 33]],
+      ["a negative value", {}, [-5, 2], undefined, [-5.5, 33]],
+      ["a soft min", { y_axis_min: 0 }, [1, 2], 0, [0, 33]],
+    ] as const)(
+      "shared with %s: an empty label-column cell keeps the row's labels on the row's scale",
+      (_name, config, first, baseMin, scale) => {
+        const options = withCells(
+          [[...first], [3, 30], [null, null]],
+          "shared",
+          false,
+          { ...config },
+          baseMin,
+        );
+        expect(options.yAxis[2].axisLabel.show).toBe(true);
+        expect(options.yAxis[2].splitLine).toEqual({ show: false });
+        expect([options.yAxis[2].min, options.yAxis[2].max]).toEqual(scale);
+        expect(options.yAxis[0].max).toBe(scale[1]);
+      },
+    );
+
+    it("shared log scale: an empty label-column cell gets no zero floor", () => {
+      const options = withCells(
+        [
+          [1, 2],
+          [3, 30],
+          [null, null],
+        ],
+        "shared",
+        false,
+        {
+          y_axis_scale: "log",
+        },
+      );
+      expect(options.yAxis[2].min).toBeUndefined();
     });
 
     it("cells that all have numbers get no message", () => {

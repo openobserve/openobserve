@@ -234,6 +234,23 @@ describe("independent trellis cells too narrow for full value labels", () => {
     expect(shared.yAxis[1].axisLabel.formatter(-2.7755575615628914e-17)).toBe("0.00");
   });
 
+  it("an empty shared cell in the label column labels its row as the cells beside it do", () => {
+    const options = render(
+      1300,
+      { layout: "custom", num_of_columns: 2, y_axis_mode: "shared" },
+      {},
+      [
+        ["nullval", [null, null]],
+        ["micro", [5e-10, 1.5e-9]],
+      ],
+    );
+    const [empty, beside] = options.yAxis;
+    expect(empty.axisLabel.show).toBe(true);
+    for (const tick of [5e-10, 1e-9, 1.5e-9]) {
+      expect(empty.axisLabel.formatter(tick)).toBe(beside.axisLabel.formatter(tick));
+    }
+  });
+
   it("shared cells keep full labels and titles over the plot, as before", () => {
     const options = render(1300, { layout: "custom", num_of_columns: 16, y_axis_mode: "shared" });
     expect(options.yAxis[0].axisLabel.formatter(15_000_000)).toBe("15000000.00");

@@ -93,10 +93,15 @@ const noDataTitle = (
   },
 });
 
-// An empty cell draws no value labels or gridlines under its message, whatever bounds are set.
+// An empty cell draws no gridlines under its message, whatever bounds are set.
+const hideEmptyCellGridlines = (axis: TrellisValueAxis) => {
+  axis.splitLine = { ...axis.splitLine, show: false };
+};
+
+// An independent empty cell's labels scale nothing else, so they go too.
 const hideEmptyCellAxis = (axis: TrellisValueAxis) => {
   axis.axisLabel = { ...axis.axisLabel, show: false };
-  axis.splitLine = { ...axis.splitLine, show: false };
+  hideEmptyCellGridlines(axis);
 };
 
 /**
@@ -174,19 +179,34 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       maxYValue.value === parseInt(num) + (decimals === undefined ? "" : `.${decimals}`);
     const sharedMin = sharedTrellisMin(values);
     const paddedMaxStays = addMaxValue && !replacesValueAxisMax(panelSchema);
+    const panelExtent = seriesValueExtent(options.series);
+    const isLog = panelSchema.config?.y_axis_scale === "log";
 
     options.yAxis.forEach((it: any, index: number) => {
       if (addMaxValue) {
         const rounedMaxValue = Math.ceil(parseFloat(maxYValue.value));
         it.max = rounedMaxValue + rounedMaxValue * 0.1; // Add 10% to the max value, to ensure that the max value is not at the top of the chart
       }
+      const showAxisLabel = isTrellisValueAxisEdge(
+        index,
+        options.yAxis.length,
+        gridData.gridNoOfCol,
+        isHorizontalChart,
+      );
       const extent = trellisCellExtent(options.series, "yAxisIndex", index);
-      // Without one min each cell picks its own zero line. A soft min already spans every cell,
-      // and an empty cell needs none, as it draws no axis.
+      // Without one min each cell picks its own zero line. A soft min already spans every cell.
       if (sharedMin !== undefined && it.min === undefined && extent) {
         it.min = sharedMin;
       }
-      const step = trellisAxisTickStep(it, panelSchema.config, extent, ECHARTS_SPLIT_NUMBER);
+      // ECharts labels an empty axis only with both bounds set, so an empty edge cell takes its row's
+      // floor to keep the row's labels. A log axis has no floor at zero.
+      if (!extent && showAxisLabel && it.min === undefined && !isLog) it.min = sharedMin ?? 0;
+      const step = trellisAxisTickStep(
+        it,
+        panelSchema.config,
+        extent ?? panelExtent,
+        ECHARTS_SPLIT_NUMBER,
+      );
 
       it.axisLabel = {
         color: chartAxisTextColor(),
@@ -195,13 +215,6 @@ export function createTrellisHelpers(deps: TrellisDeps) {
         ...(paddedMaxStays && !isHorizontalChart ? { showMaxLabel: false } : {}),
       };
 
-      const showAxisLabel = isTrellisValueAxisEdge(
-        index,
-        options.yAxis.length,
-        gridData.gridNoOfCol,
-        isHorizontalChart,
-      );
-
       // Here we are setting the axis label properties, if showAxisLabel is false then we are hiding the axis label
       it.nameGap = showAxisLabel ? (isHorizontalChart ? 25 : yAxisNameGap) : 0;
       it.axisLabel.margin = showAxisLabel ? 5 : 0;
@@ -209,7 +222,7 @@ export function createTrellisHelpers(deps: TrellisDeps) {
       it.nameTextStyle.fontSize = 12;
       it.axisLabel.show = showAxisLabel;
       if (!showAxisLabel) it.name = "";
-      if (!extent) hideEmptyCellAxis(it);
+      if (!extent) hideEmptyCellGridlines(it);
     });
   };
 
