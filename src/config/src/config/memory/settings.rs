@@ -42,6 +42,7 @@ pub struct Memory {
     pub index: IndexCache,
     pub metrics: MetricsCache,
     pub queue: MemoryQueue,
+    pub self_reporting: SelfReportingBuffer,
     #[cfg(feature = "enterprise")]
     pub mcp: McpCache,
     #[cfg(feature = "enterprise")]
@@ -204,6 +205,16 @@ pub struct MemoryQueue {
     pub ratio: u32,
 }
 
+#[derive(Serialize, EnvConfig, Default)]
+pub struct SelfReportingBuffer {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SELF_REPORTING",
+        default = 5,
+        help = "Share of the memory budget for usage and trigger rows waiting to be written, and for their retries, on every node: an integer 1-100. Rows past it are dropped and counted."
+    )]
+    pub ratio: u32,
+}
+
 #[cfg(feature = "enterprise")]
 #[derive(Serialize, EnvConfig, Default)]
 pub struct McpCache {
@@ -312,6 +323,7 @@ fn consumer_setting(
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
         MemoryConsumer::StreamingAggsCache => memory.datafusion.streaming_aggs_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
+        MemoryConsumer::SelfReporting => memory.self_reporting.ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
         #[cfg(feature = "enterprise")]
@@ -496,12 +508,12 @@ mod tests {
 
     #[test]
     fn test_mem_table_sizes_derive_from_the_memtable_quota() {
-        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 130 / 4 = 252 MB,
-        // or / 131 = 250 MB where the enterprise MCP cache takes ratio 1.
+        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 135 / 4 = 242 MB,
+        // or / 136 = 240 MB where the enterprise MCP cache takes ratio 1.
         let file_size = if cfg!(feature = "enterprise") {
-            250
+            240
         } else {
-            252
+            242
         } * MB;
         let ingester = resolved_at("ingester", 2 * GB, |_| {});
         assert_eq!(ingester.limit.max_file_size_in_memory, file_size);
@@ -564,6 +576,7 @@ mod tests {
             (IndexResultCache, "0"),
             (StreamingAggsCache, "1"),
             (MemoryQueue, "1"),
+            (SelfReporting, "5"),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, "1"),
             #[cfg(feature = "enterprise")]
