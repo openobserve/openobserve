@@ -29478,6 +29478,7 @@
         "notAssessed": "未评估"
       },
       "noLimitHint": "此引擎的接收器本身不发布连接限制，因此仅显示计数。设置卡片中的连接限制配方（sqlquery/mysql_limits）会收集 max_connections 并将其转换为百分比。",
+      "noLimitPublishedHint": "此引擎的接收器不发布连接上限，因此仅显示连接数。",
       "trendLabel": "所选时间窗口内的连接数",
       "cacheHit": "缓存命中 {percent}",
       "deadlocks": "{count} 次死锁 | {count} 次死锁",
@@ -29492,7 +29493,7 @@
         "noReceiverHint": "您的应用程序正在查询此数据库，但没有 {engine} 接收器在为其发送服务器指标。将 {engine} 接收器添加到您的采集器以填充此列。",
         "noReceiverMariadbHint": "您的应用程序正在查询此 MariaDB 服务器，但没有东西在为其发送服务器指标。没有单独的 MariaDB 接收器 — 将 MySQL 接收器指向此实例，其指标就会填充此列。",
         "engineUnsupported": "未为 {engine} 收集",
-        "engineUnsupportedHint": "实例指标是为 PostgreSQL、MySQL 和 MariaDB 收集的 — 尚未为 {engine} 接入接收器，因此此列保持为空。这是覆盖范围说明，而不是健康判定。",
+        "engineUnsupportedHint": "实例指标是为 PostgreSQL、MySQL、MariaDB、SQL Server 和 MongoDB 收集的 — 尚未为 {engine} 接入接收器，因此此列保持为空。这是覆盖范围说明，而不是健康判定。",
         "unreadable": "无法读取实例指标",
         "unreadableHint": "指标流存在但无法读取。这通常是权限问题，而不是数据库本身有问题。"
       },

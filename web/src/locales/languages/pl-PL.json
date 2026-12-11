@@ -29478,6 +29478,7 @@
         "notAssessed": "Nie oceniono"
       },
       "noLimitHint": "Odbiorca tego silnika nie publikuje limitu połączeń samodzielnie, więc pokazywana jest tylko liczba. Przepis na limit połączeń z karty konfiguracji (sqlquery/mysql_limits) zbiera max_connections i przekształca to w procent.",
+      "noLimitPublishedHint": "Odbiornik tego silnika nie publikuje limitu połączeń, dlatego wyświetlana jest tylko ich liczba.",
       "trendLabel": "Połączenia w wybranym oknie",
       "cacheHit": "Trafienie w cache {percent}",
       "deadlocks": "{count} zakleszczenie | zakleszczenia: {count}",
@@ -29492,7 +29493,7 @@
         "noReceiverHint": "Twoje aplikacje zapytują tę bazę danych, ale żaden odbiorca {engine} nie wysyła dla niej metryk serwera. Dodaj odbiorcę {engine} do swojego kolektora, aby wypełnić tę kolumnę.",
         "noReceiverMariadbHint": "Twoje aplikacje zapytują ten serwer MariaDB, ale nic nie wysyła dla niego metryk serwera. Nie ma osobnego odbiorcy MariaDB — wskaż odbiorcę MySQL na tę instancję, a jego metryki wypełnią tę kolumnę.",
         "engineUnsupported": "Nie zbierane dla {engine}",
-        "engineUnsupportedHint": "Metryki instancji są zbierane dla PostgreSQL, MySQL i MariaDB — dla {engine} nie podłączono jeszcze odbiornika, więc ta kolumna pozostaje pusta. To uwaga o pokryciu, a nie werdykt o kondycji.",
+        "engineUnsupportedHint": "Metryki instancji są zbierane dla PostgreSQL, MySQL, MariaDB, SQL Server i MongoDB — dla {engine} nie podłączono jeszcze odbiornika, więc ta kolumna pozostaje pusta. To uwaga o pokryciu, a nie werdykt o kondycji.",
         "unreadable": "Nie można odczytać metryk instancji",
         "unreadableHint": "Strumienie metryk istnieją, ale nie można ich odczytać. To zwykle problem z uprawnieniami, a nie z samą bazą danych."
       },
