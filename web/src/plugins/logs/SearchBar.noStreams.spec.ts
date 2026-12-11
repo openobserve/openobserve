@@ -129,6 +129,8 @@ describe("SearchBar — query actions before any stream exists", () => {
   });
 
   it("keeps Patterns focusable while unavailable, so its reason can be reached", async () => {
+    // Patterns renders only on Enterprise builds.
+    (config as any).isEnterprise = "true";
     widenToolbar();
     wrapper = mountSearchBar({ noStreamsInOrg: true });
     wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
