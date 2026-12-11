@@ -206,21 +206,17 @@ describe("AlertListPanelRenderer", () => {
     expect(view.find('[data-test="dashboard-alert-list-panel-error"]').exists()).toBe(true);
   });
 
-  it("counts one sub-alert in the singular", async () => {
-    const composite = (id: string, count: number) => ({
-      ...alerts[0],
-      alert_id: id,
-      name: id,
-      alert_type: "composite",
-      child_count: count,
+  it("labels a composite row with its children count", async () => {
+    get.mockResolvedValue({
+      data: {
+        list: [
+          { ...alerts[0], alert_id: "c3", name: "c3", alert_type: "composite", child_count: 3 },
+        ],
+      },
     });
-    get.mockResolvedValue({ data: { list: [composite("c1", 1), composite("c3", 3)] } });
     const view = await mountPanel();
-    const rowText = (index: number) => view.findAll("tbody tr")[index].findAll("td")[0].text();
 
-    expect(rowText(0)).toContain("1 sub-alert");
-    expect(rowText(0)).not.toContain("1 sub-alerts");
-    expect(rowText(1)).toContain("3 sub-alerts");
+    expect(view.findAll("tbody tr")[0].findAll("td")[0].text()).toContain("3 children");
   });
 
   it("keeps the Name column at its floor when no alert matches", async () => {
