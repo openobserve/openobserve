@@ -20,6 +20,8 @@ const SYNTHETICS_AGENT: &str = "synthetics agent protocol, polled on the agent s
 const ES_HANDSHAKE: &str = "Elasticsearch wire-compatibility handshake of log shippers";
 const THIRD_PARTY: &str = "third-party callback that cannot back off";
 const INGESTION: &str = "data ingestion from agents and log shippers";
+const AUTORESOLVE_WRITE_BACK: &str =
+    "o2-ai writes run results back through it and does not retry a 429";
 
 /// Routes under `/api` that are never rate limited. Every route outside `/api` is skipped too.
 pub const SKIP_ROUTES: &[SkipRoute] = &[
@@ -29,9 +31,24 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
         "o2-ai checks every user's token with it and caches a 429 as an invalid token",
     ),
     SkipRoute::new(
-        ANY,
-        "/api/v2/{org_id}/autoresolve/{*rest}",
-        "o2-ai writes run results back through it and does not retry a 429",
+        &["POST"],
+        "/api/v2/{org_id}/autoresolve/runs/{run_id}/plan",
+        AUTORESOLVE_WRITE_BACK,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/autoresolve/runs/{run_id}/outcome",
+        AUTORESOLVE_WRITE_BACK,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/autoresolve/runs/{run_id}/consume",
+        AUTORESOLVE_WRITE_BACK,
+    ),
+    SkipRoute::new(
+        &["POST"],
+        "/api/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result",
+        AUTORESOLVE_WRITE_BACK,
     ),
     SkipRoute::new(
         &["POST"],
@@ -216,13 +233,9 @@ impl SkipRoute {
     }
 }
 
-/// Whether the rate limiter must let `path`, as the router layer sees it, through uncounted.
+/// Whether the rate limiter must let `path` through uncounted. The layer sits inside the
+/// `base_uri` nest, so axum has already removed the base URI from `path`.
 pub fn is_skipped(method: &Method, path: &str) -> bool {
-    let config = config::get_config();
-    let path = path
-        .strip_prefix(config.common.base_uri.as_str())
-        .filter(|rest| rest.starts_with('/'))
-        .unwrap_or(path);
     // Outside `/api` the first segment is not an org, so every tenant would share one counter.
     !path.starts_with("/api/")
         || SKIP_ROUTES
@@ -253,6 +266,17 @@ fn template_matches(template: &str, path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use axum::{
+        Router,
+        body::Body,
+        extract::Request,
+        http::StatusCode,
+        middleware::{self, Next},
+        response::IntoResponse,
+        routing::get,
+    };
+    use tower::ServiceExt;
+
     use super::*;
 
     #[test]
@@ -298,12 +322,13 @@ mod tests {
     fn listed_routes_are_skipped_on_their_methods_only() {
         for (method, path) in [
             (Method::GET, "/api/org1/config"),
-            (Method::GET, "/api/v2/org1/autoresolve/runs"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/plan"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/outcome"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/consume"),
             (
                 Method::POST,
                 "/api/v2/org1/autoresolve/runs/r1/steps/s1/result",
             ),
-            (Method::DELETE, "/api/v2/org1/autoresolve/saved/a1"),
             (Method::POST, "/api/v2/org1/ai/memory/agent_edits"),
             (Method::GET, "/api/org1/ratelimit/module_list"),
             (Method::PUT, "/api/org1/ratelimit/update"),
@@ -336,6 +361,15 @@ mod tests {
             (Method::GET, "/api/org1/autoresolve/runs"),
             (Method::GET, "/api/v2/org1/autoresolve"),
             (Method::GET, "/api/v2/org1/autoresolve/"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs"),
+            (Method::GET, "/api/v2/org1/autoresolve/runs"),
+            (Method::GET, "/api/v2/org1/autoresolve/runs/r1"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/approve"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/replan"),
+            (Method::POST, "/api/v2/org1/autoresolve/runs/r1/decline"),
+            (Method::POST, "/api/v2/org1/autoresolve/saved/a1/run"),
+            (Method::DELETE, "/api/v2/org1/autoresolve/saved/a1"),
+            (Method::GET, "/api/v2/org1/autoresolve/runs/r1/plan"),
             (Method::GET, "/api/org1/ratelimit"),
             (Method::GET, "/api/org1/dashboards/ratelimit/x"),
             (Method::GET, "/api/v2/org1/ai/memory/agent_edits"),
@@ -358,6 +392,31 @@ mod tests {
             (Method::GET, "/api/org1/prometheus/api/v1/query_range"),
         ] {
             assert!(!is_skipped(&method, path), "{method} {path}");
+        }
+    }
+
+    /// With `ZO_BASE_URI=/api` the layer must still see `/api/{org_id}/...`, never `/{org_id}/...`.
+    #[tokio::test]
+    async fn the_base_uri_nest_strips_its_prefix_before_the_layer() {
+        let skipped = |req: Request, next: Next| async move {
+            if is_skipped(req.method(), req.uri().path()) {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                next.run(req).await
+            }
+        };
+        let routes = Router::new()
+            .route("/api/{org_id}/config", get(|| async {}))
+            .route("/api/{org_id}/dashboards", get(|| async {}))
+            .layer(middleware::from_fn(skipped));
+        let app = Router::new().nest("/api", routes);
+        for (uri, status) in [
+            ("/api/api/org1/config", StatusCode::NO_CONTENT),
+            ("/api/api/org1/dashboards", StatusCode::OK),
+        ] {
+            let request = Request::get(uri).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{uri}");
         }
     }
 
