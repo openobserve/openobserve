@@ -2087,8 +2087,31 @@ describe("ServiceGraphNodeSidePanel", () => {
       wrapper = mountPanel();
       await flushPromises();
       const errors = panels(wrapper).find((p: any) => p.title === "Errors").queries[0].query;
-      expect(errors).toContain("count(*) FILTER (WHERE span_status = 'ERROR')");
+      expect(errors).toContain("COUNT(*) FILTER (WHERE span_status = 'ERROR')");
       expect(errors).not.toContain("WHERE span_status = 'ERROR' AND");
+    });
+
+    it("weights Rate, Errors and Duration p95 on a sampled stream", async () => {
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      getStreamMock.mockResolvedValueOnce({
+        schema: [{ name: "o2_sampling_adjusted_count", type: "float" }],
+      });
+      wrapper = mountPanel({ timeRange: rangeOf(30 * 60) });
+      await flushPromises();
+      await flushPromises();
+      const query = (title: string) =>
+        panels(wrapper).find((p: any) => p.title === title).queries[0].query;
+      expect(query("Rate")).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) / 15.0`);
+      expect(query("Errors")).toContain(
+        `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE span_status = 'ERROR'), 0)) AS BIGINT)`,
+      );
+      expect(query("Duration p95")).toContain(
+        `approx_percentile_cont_with_weight(duration, ${weight}, 0.95) / 1000.0 AS p95_duration`,
+      );
+      for (const title of ["Rate", "Errors", "Duration p95"]) {
+        expect(query(title)).not.toContain("count(*)");
+        expect(query(title)).not.toContain("approx_percentile_cont(duration");
+      }
     });
 
     it("adds Duration p95 in ms from the same service-scoped trace search", async () => {
