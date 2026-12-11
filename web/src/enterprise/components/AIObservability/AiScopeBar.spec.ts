@@ -226,6 +226,15 @@ describe("AiScopeBar", () => {
       expect(w.find('[data-test="sessions-list-filter-mode"]').exists()).toBe(false);
     });
 
+    it("keeps the Agent item advertised, locked, only when a caller passes a locked message", () => {
+      const locked = mountBar({ showAgentToggle: false, agentToggleLockedMessage: "Pitch" });
+      expect(locked.find('[data-test="sessions-list-filter-mode"]').exists()).toBe(true);
+      expect(locked.find('[data-value="agent"]').exists()).toBe(true);
+      const hidden = mountBar({ showAgentToggle: false, agentToggleLockedMessage: undefined });
+      expect(hidden.find('[data-test="sessions-list-filter-mode"]').exists()).toBe(false);
+      expect(hidden.find('[data-value="agent"]').exists()).toBe(false);
+    });
+
     it("pins the bar to stream mode when showAgentToggle is false, even if filterMode is (defensively) 'agent'", () => {
       const w = mountBar({
         showAgentToggle: false,

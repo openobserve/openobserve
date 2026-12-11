@@ -48,8 +48,10 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
   // On-call: backend /config flag `oncall_enabled` (enterprise
   // O2_ONCALL_ENABLED). `!== false`, matching oncallRouteGuard, so the flyout
   // does not blink out while /config is still in flight on a cold load.
-  // A locked license also reports the flag false, yet the entries stay to show the lock.
-  oncall: (c) => c.oncallEnabled || featureState(c.features, "oncall") === "locked",
+  // A locked license also reports the flag false, yet the entries stay to show the lock; OSS has no on-call at all.
+  oncall: (c) =>
+    (c.isEnterprise || c.isCloud) &&
+    (c.oncallEnabled || featureState(c.features, "oncall") === "locked"),
   // The runtime flag is the whole gate for the MENU ENTRY, which is not
   // enterprise-only. Three of Database Monitoring's seven tabs (deadlocks,
   // blocked queries, table health) ARE enterprise-only, but they are gated
@@ -209,6 +211,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         name: "alertSources",
         requires: "incidentList",
         categoryKey: "menu.alerts",
+        gate: "incidents",
         feature: "incidents",
       },
       // Response, not Alerts: these are what alerts burn against or escalate into; each `requires` so hiding one shrinks the group.
@@ -227,6 +230,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         name: "autoInvestigate",
         categoryKey: "menu.response",
         requires: "alertList",
+        gate: "aiAssistant",
         feature: "ai_assistant",
       },
       {
@@ -369,12 +373,10 @@ export const NAV_GROUPS: NavGroupDef[] = [
         // opened either tab — the nav said they had left the section they were
         // still standing in.
         //
-        // The last three are enterprise-only and their route guards bounce an
-        // OSS reader to `dbmDatabases`, so on that build these entries simply
-        // never match — this list only decides WHICH ROUTE keeps the entry lit,
-        // never whether a route is reachable. Keeping them unconditional keeps
-        // one list for both builds; the gate lives in the route, as it does for
-        // the section itself.
+        // The last three are enterprise-only and their route guards send an
+        // OSS reader to not-found, so on that build these entries simply
+        // never match — this list only decides which route keeps the entry lit;
+        // the gate lives in the route, as for the section itself.
         activeOnRoutes: [
           "dbmMetrics",
           "dbmQueries",
