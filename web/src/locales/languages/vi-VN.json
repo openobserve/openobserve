@@ -40463,7 +40463,16 @@
       "writeCondition": "Loại bỏ các dòng theo điều kiện",
       "writeConditionHelp": "Viết điều kiện của riêng bạn; bản xem trước đếm các dòng khớp.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
-      "trackFailed": "Không thể đăng ký quy tắc: {message}"
+      "trackFailed": "Không thể đăng ký quy tắc: {message}",
+      "saveDraft": "Lưu thành bản nháp Fleet",
+      "createPipeline": "Tạo pipeline",
+      "extendPipeline": "Thêm vào pipeline",
+      "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
+      "pipelineCreate": "Advisor tạo pipeline thời gian thực {name}: stream này, điều kiện bên dưới, rồi quay lại stream. Pipeline này chiếm khe pipeline duy nhất của stream.",
+      "pipelineExtend": "Advisor thêm điều kiện bên dưới vào pipeline {name} của mình.",
+      "pipelineAutoNote": "Pipeline giữ lại các bản ghi khớp với điều kiện này; việc nhập dữ liệu vẫn được tính.",
+      "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
+      "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng"
     },
     "applied": {
       "count": "{count} quy tắc được theo dõi | {count} quy tắc được theo dõi",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Toàn bộ chỉ số",
       "path": {
         "collector_manual": "Tại bên gửi",
-        "pipeline_manual": "Trong một pipeline"
+        "pipeline_manual": "Trong một pipeline",
+        "fleet": "Bản nháp Fleet",
+        "pipeline": "Pipeline của Advisor"
       },
       "drops": "Loại bỏ",
       "where": "Đã áp dụng",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Ngừng theo dõi quy tắc này?",
       "stopMessage": "Advisor sẽ quên quy tắc. Thay đổi ở bên gửi hoặc trong pipeline vẫn giữ nguyên; hãy hoàn tác ở đó.",
       "stopped": "Đã ngừng theo dõi quy tắc",
-      "stopFailed": "Không thể ngừng theo dõi: {message}"
+      "stopFailed": "Không thể ngừng theo dõi: {message}",
+      "pending": "Đang chờ"
     },
     "effect": {
       "title": "Hiệu quả của quy tắc",
@@ -40517,8 +40529,41 @@
       "period": "Trước: 7 ngày tính đến {registered}, khi quy tắc được đăng ký. Kể từ đó: từ {since}.",
       "undo": {
         "collector_manual": "Để hoàn tác, hãy xóa khối khỏi cấu hình của bên gửi.",
-        "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream."
-      }
+        "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream.",
+        "fleet": "Để hoàn tác, hãy xuất bản phiên bản trước của cấu hình trong Fleet.",
+        "pipeline": "Để hoàn tác, hãy xóa điều kiện khỏi pipeline của Advisor, hoặc tắt pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Bản nháp trong Fleet",
+        "draft_discarded": "Đã hủy bản nháp",
+        "published_not_rolled_out": "Đã xuất bản, chưa triển khai",
+        "rolling_out": "Đang triển khai",
+        "rolled_out": "Đã triển khai",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Thay đổi nằm trong bản nháp của cấu hình. Hãy xuất bản trong Fleet.",
+          "draft_discarded": "Cả bản nháp lẫn phiên bản sau đó đều không có thay đổi; nó đã bị hủy hoặc gỡ bỏ.",
+          "published_not_rolled_out": "Phiên bản {version} có thay đổi; chưa có fleet nào chạy nó.",
+          "rolling_out": "Phiên bản {version} đang được triển khai từ {time}.",
+          "rolled_out": "Phiên bản {version} chạy trên một fleet từ {time}."
+        }
+      },
+      "tooEarlyRollout": "Quá trình triển khai bắt đầu chưa đến một giờ. Hãy mở lại sau.",
+      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Không có cấu hình Fleet nào gửi dữ liệu này đến OpenObserve.",
+      "pick": "Chọn một cấu hình và pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} đã chạy quy tắc này",
+      "shared": "{config}: {pipeline} cũng xuất sang {others}, nên không được đề xuất",
+      "confirmUnresolved": "Pipeline này gửi đến {stream}",
+      "refused": "Không có bản nháp nào được đề xuất: {reason}. Hãy dùng khối bên dưới.",
+      "onDraft": "Chỉnh sửa bản nháp đang mở của cấu hình.",
+      "onVersion": "Chỉnh sửa phiên bản {version}, phiên bản đã xuất bản mới nhất.",
+      "draftNote": "Chỉ lưu dưới dạng bản nháp. Hãy xem lại, xuất bản và triển khai trong Fleet."
     }
   }
 }

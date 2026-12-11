@@ -3267,6 +3267,9 @@ fn telemetry_advisor_routes() -> Router {
             get(telemetry_advisor::list_advisor_rules).post(telemetry_advisor::track_advisor_rule),
         )
         .route("/{org_id}/advisor/rules/preview", post(telemetry_advisor::preview_advisor_rule))
+        .route("/{org_id}/advisor/rules/fleet-targets", get(telemetry_advisor::list_advisor_fleet_targets))
+        .route("/{org_id}/advisor/rules/fleet-diff", post(telemetry_advisor::diff_advisor_fleet_edit))
+        .route("/{org_id}/advisor/rules/apply", post(telemetry_advisor::apply_advisor_rule))
         .route("/{org_id}/advisor/rules/{rule_id}", delete(telemetry_advisor::stop_tracking_advisor_rule))
         .route("/{org_id}/advisor/rules/{rule_id}/effect", get(telemetry_advisor::get_advisor_rule_effect))
 }

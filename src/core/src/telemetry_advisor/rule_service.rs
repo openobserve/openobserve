@@ -46,10 +46,11 @@ use o2_enterprise::enterprise::telemetry_advisor::{
 
 use super::{
     read::{ReadError, StreamSet, can_read, expand_match_all},
+    rule_apply,
     rules::{
         CollectorView, DEPENDENCY_TEXTS, DependencyView, DependentObject, DependentQuery,
-        EffectView, PreviewView, RuleView, SnippetView, StoredFigures, count_query, effect_queries,
-        is_rule_id, pipeline_view,
+        EffectView, PipelineView, PreviewView, RuleView, SnippetView, StoredFigures, count_query,
+        effect_queries, is_rule_id, pipeline_view,
     },
     service::{
         last_run, latest_sample, quote, readable, require_readable, run_rows, stream_filter,
@@ -93,7 +94,7 @@ pub async fn preview(
         existing: existing.as_ref().map(RuleView::from_rule),
         stored: stored_figures(org, &valid).await?,
         dependencies: dependencies(org, user, &valid, now).await?,
-        pipeline: pipeline_view(&valid),
+        pipeline: with_plan(org, &valid, pipeline_view(&valid)).await?,
         collector,
         target: target.clone(),
         rule_id,
@@ -106,6 +107,11 @@ pub async fn track(org: &str, user: &str, request: TrackRequest) -> Result<RuleV
     if !is_rule_id(&request.id) {
         return Err(ReadError::Invalid(
             "the rule id is the one the preview gave".to_string(),
+        ));
+    }
+    if !request.path.is_manual() {
+        return Err(ReadError::Invalid(
+            "a change the Advisor writes is registered by POST /rules/apply".to_string(),
         ));
     }
     let valid = validate_target(org, &request.target).map_err(ReadError::Invalid)?;
@@ -130,6 +136,7 @@ pub async fn track(org: &str, user: &str, request: TrackRequest) -> Result<RuleV
         state: STATE_REGISTERED.to_string(),
         reported_by_user: true,
         registered_by: user.to_string(),
+        ..Default::default()
     };
     let conn = get_orm_client_rw().await;
     match advisor_rules::add(conn, org, rule, now_micros()).await {
@@ -205,19 +212,35 @@ pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadE
     let valid = validate_target(org, &target).map_err(|e| anyhow::anyhow!(e))?;
     let schema = stream_schema(org, &valid).await?;
     let condition_sql = condition_sql(&valid, &schema).await?;
-    let registered_at = rule.registered_at.unwrap_or(rule.created_at);
-    let (before, after) = effect_queries(
-        &valid,
-        condition_sql.as_deref(),
-        registered_at,
-        now_micros(),
-    );
+    let fleet = rule_apply::fleet_effect(org, &rule).await?;
+    // A Fleet rule changes the data when its rollout starts, not when it was registered.
+    let changed_at = fleet
+        .as_ref()
+        .and_then(|f| f.started_at)
+        .or(rule.registered_at)
+        .unwrap_or(rule.created_at);
+    let (before, after) =
+        effect_queries(&valid, condition_sql.as_deref(), changed_at, now_micros());
     Ok(EffectView {
+        fleet,
         rule: RuleView::from_rule(&rule),
         before,
         after,
         stored: stored_figures(org, &valid).await?,
     })
+}
+
+/// Adds what the Advisor would write itself for a `rows` rule: a pipeline, new or its own.
+async fn with_plan(
+    org: &str,
+    valid: &ValidTarget,
+    mut view: PipelineView,
+) -> Result<PipelineView, ReadError> {
+    if valid.target.kind == RuleKind::Rows {
+        let slot = rule_apply::pipeline_slot(org, &valid.target.stream_name).await?;
+        (view.auto, view.auto_blocked) = rule_apply::plan_of(&slot, &valid.target.stream_name);
+    }
+    Ok(view)
 }
 
 async fn tracked(
@@ -237,8 +260,24 @@ fn not_found(id: &str) -> ReadError {
     ReadError::NotFound(format!("rule {id} not found"))
 }
 
+/// The collector change of a rule, with each field's literal kind from the stream schema.
+pub(super) async fn collector_for(
+    org: &str,
+    valid: &ValidTarget,
+    id: &str,
+    keys: &BTreeMap<String, String>,
+) -> Result<CollectorEdit, ReadError> {
+    let schema = stream_schema(org, valid).await?;
+    Ok(collector_edit(
+        valid,
+        id,
+        &literal_kinds(&schema, valid),
+        keys,
+    ))
+}
+
 /// A rule names only fields the stream has, so the preview and the count agree.
-async fn stream_schema(org: &str, valid: &ValidTarget) -> Result<Schema, ReadError> {
+pub(super) async fn stream_schema(org: &str, valid: &ValidTarget) -> Result<Schema, ReadError> {
     let target = &valid.target;
     let schema = infra::schema::get_cache(org, &target.stream_name, target.stream_type)
         .await
@@ -257,7 +296,10 @@ async fn stream_schema(org: &str, valid: &ValidTarget) -> Result<Schema, ReadErr
     Ok(schema)
 }
 
-async fn condition_sql(valid: &ValidTarget, schema: &Schema) -> Result<Option<String>, ReadError> {
+pub(super) async fn condition_sql(
+    valid: &ValidTarget,
+    schema: &Schema,
+) -> Result<Option<String>, ReadError> {
     match &valid.target.condition {
         Some(condition) => condition
             .to_sql(schema)

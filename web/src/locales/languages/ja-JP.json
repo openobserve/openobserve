@@ -40463,7 +40463,16 @@
       "writeCondition": "条件で行を破棄",
       "writeConditionHelp": "独自の条件を記述してください。プレビューで一致する行数をカウントします。",
       "tracked": "このルールは「適用済み」で追跡されています",
-      "trackFailed": "ルールを登録できませんでした: {message}"
+      "trackFailed": "ルールを登録できませんでした: {message}",
+      "saveDraft": "Fleet ドラフトとして保存",
+      "createPipeline": "パイプラインを作成",
+      "extendPipeline": "パイプラインに追加",
+      "otherSenders": "Fleet が管理していない送信元には、同じブロックを手動で追加してください。",
+      "pipelineCreate": "アドバイザーはリアルタイムパイプライン {name} を作成します。このストリームから下の条件を通し、同じストリームに戻します。ストリームで使えるパイプラインは 1 つだけで、その枠を使用します。",
+      "pipelineExtend": "アドバイザーは、下の条件を自身のパイプライン {name} に追加します。",
+      "pipelineAutoNote": "パイプラインはこの条件に一致するレコードを保持します。取り込み分は引き続き課金対象です。",
+      "draftSaved": "Fleet ドラフトとして保存し、「適用済み」で追跡しています。Fleet で公開してロールアウトしてください。",
+      "pipelineSaved": "パイプラインを保存し、ルールを「適用済み」で追跡しています"
     },
     "applied": {
       "count": "追跡中のルール {count} 件 | 追跡中のルール {count} 件",
@@ -40475,7 +40484,9 @@
       "wholeStream": "メトリクス全体",
       "path": {
         "collector_manual": "送信側",
-        "pipeline_manual": "パイプライン内"
+        "pipeline_manual": "パイプライン内",
+        "fleet": "Fleet ドラフト",
+        "pipeline": "アドバイザーのパイプライン"
       },
       "drops": "破棄するもの",
       "where": "適用日時",
@@ -40488,7 +40499,8 @@
       "stopTitle": "このルールの追跡を停止しますか?",
       "stopMessage": "Advisor はこのルールを忘れます。送信側またはパイプラインでの変更はそのまま残るため、そちらで元に戻してください。",
       "stopped": "ルールの追跡を停止しました",
-      "stopFailed": "追跡を停止できませんでした: {message}"
+      "stopFailed": "追跡を停止できませんでした: {message}",
+      "pending": "保留中"
     },
     "effect": {
       "title": "ルールの効果",
@@ -40517,8 +40529,41 @@
       "period": "以前: ルールが登録された {registered} までの 7 日間。以降: {since} から。",
       "undo": {
         "collector_manual": "元に戻すには、送信側の設定からブロックを削除してください。",
-        "pipeline_manual": "元に戻すには、ストリームのパイプラインから条件または関数を削除してください。"
-      }
+        "pipeline_manual": "元に戻すには、ストリームのパイプラインから条件または関数を削除してください。",
+        "fleet": "元に戻すには、Fleet で構成の前のバージョンを公開します。",
+        "pipeline": "元に戻すには、アドバイザーのパイプラインから条件を削除するか、パイプラインを無効にします。"
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet でドラフト",
+        "draft_discarded": "ドラフト破棄済み",
+        "published_not_rolled_out": "公開済み・未ロールアウト",
+        "rolling_out": "ロールアウト中",
+        "rolled_out": "ロールアウト済み",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "変更は構成のドラフトにあります。Fleet で公開してください。",
+          "draft_discarded": "ドラフトにも後のバージョンにも変更がありません。破棄または削除されました。",
+          "published_not_rolled_out": "バージョン {version} に変更が含まれています。まだ実行しているフリートはありません。",
+          "rolling_out": "バージョン {version} は {time} からロールアウト中です。",
+          "rolled_out": "バージョン {version} は {time} からフリートで実行されています。"
+        }
+      },
+      "tooEarlyRollout": "ロールアウト開始から 1 時間未満です。後でもう一度開いてください。",
+      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。"
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "このデータを OpenObserve に送信している Fleet の構成はありません。",
+      "pick": "構成とパイプラインを選択",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} はすでにこのルールを実行しています",
+      "shared": "{config}: {pipeline} は {others} にもエクスポートするため、候補に表示されません",
+      "confirmUnresolved": "このパイプラインは {stream} に送信します",
+      "refused": "ドラフトは提示されません: {reason}。下のブロックを使用してください。",
+      "onDraft": "構成の開いているドラフトを編集します。",
+      "onVersion": "最新の公開済みバージョン {version} を編集します。",
+      "draftNote": "ドラフトとして保存されただけです。Fleet で確認、公開、ロールアウトしてください。"
     }
   }
 }

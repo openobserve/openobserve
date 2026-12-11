@@ -20,6 +20,9 @@ import telemetryAdvisor, {
   type FieldParams,
   type FindingParams,
   type IgnoreBody,
+  type ApplyBody,
+  type FleetDiffBody,
+  type FleetTargetsParams,
   type PreviewBody,
   type StreamParams,
   type TrackBody,
@@ -112,6 +115,31 @@ export const advisorRulePreviewQuery = (org: string, body: PreviewBody) =>
     queryKey: telemetryAdvisorKeys.rulePreview(org, { ...body }),
     queryFn: async ({ signal }) => (await telemetryAdvisor.previewRule(org, body, signal)).data,
     staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorFleetTargetsQuery = (org: string, params: FleetTargetsParams) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.fleetTargets(org, { ...params }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.fleetTargets(org, params, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A diff writes nothing, so it is a read keyed by the edit it shows. */
+export const advisorFleetDiffQuery = (org: string, body: FleetDiffBody) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.fleetDiff(org, { ...body }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.fleetDiff(org, body, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const applyRuleMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: ApplyBody) => (await telemetryAdvisor.applyRule(org, body)).data,
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
   });
 
 export const advisorRuleEffectQuery = (org: string, id: string) =>

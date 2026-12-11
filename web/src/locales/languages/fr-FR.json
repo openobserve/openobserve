@@ -40463,7 +40463,16 @@
       "writeCondition": "Supprimer des lignes selon une condition",
       "writeConditionHelp": "Écrivez votre propre condition ; l'aperçu compte les lignes qui correspondent.",
       "tracked": "La règle est suivie sous Appliquées",
-      "trackFailed": "Impossible d'enregistrer la règle : {message}"
+      "trackFailed": "Impossible d'enregistrer la règle : {message}",
+      "saveDraft": "Enregistrer comme brouillon Fleet",
+      "createPipeline": "Créer le pipeline",
+      "extendPipeline": "Ajouter au pipeline",
+      "otherSenders": "Pour un émetteur que Fleet ne gère pas, ajoutez le même bloc à la main.",
+      "pipelineCreate": "L'Advisor crée le pipeline temps réel {name} : ce flux, la condition ci-dessous, puis retour dans le flux. Il occupe l'unique emplacement de pipeline du flux.",
+      "pipelineExtend": "L'Advisor ajoute la condition ci-dessous à son pipeline {name}.",
+      "pipelineAutoNote": "Le pipeline conserve les enregistrements qui correspondent à cette condition ; l'ingestion reste comptabilisée.",
+      "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
+      "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées"
     },
     "applied": {
       "count": "{count} règle suivie | {count} règles suivies",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Toute la métrique",
       "path": {
         "collector_manual": "Chez l'émetteur",
-        "pipeline_manual": "Dans un pipeline"
+        "pipeline_manual": "Dans un pipeline",
+        "fleet": "Brouillon Fleet",
+        "pipeline": "Pipeline de l'Advisor"
       },
       "drops": "Supprime",
       "where": "Appliquée",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Arrêter le suivi de cette règle ?",
       "stopMessage": "L'Advisor oublie la règle. La modification chez l'émetteur ou dans le pipeline reste en place ; annulez-la à cet endroit.",
       "stopped": "Le suivi de la règle est arrêté",
-      "stopFailed": "Impossible d'arrêter le suivi : {message}"
+      "stopFailed": "Impossible d'arrêter le suivi : {message}",
+      "pending": "En attente"
     },
     "effect": {
       "title": "Effet de la règle",
@@ -40517,8 +40529,41 @@
       "period": "Avant : les 7 jours jusqu'au {registered}, date d'enregistrement de la règle. Depuis : à partir du {since}.",
       "undo": {
         "collector_manual": "Pour annuler, retirez le bloc de la configuration de l'émetteur.",
-        "pipeline_manual": "Pour annuler, retirez la condition ou la fonction du pipeline du flux."
-      }
+        "pipeline_manual": "Pour annuler, retirez la condition ou la fonction du pipeline du flux.",
+        "fleet": "Pour annuler, publiez la version précédente de la configuration dans Fleet.",
+        "pipeline": "Pour annuler, retirez la condition du pipeline de l'Advisor ou désactivez le pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Brouillon dans Fleet",
+        "draft_discarded": "Brouillon abandonné",
+        "published_not_rolled_out": "Publié, non déployé",
+        "rolling_out": "Déploiement en cours",
+        "rolled_out": "Déployé",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "La modification figure dans le brouillon de la configuration. Publiez-le dans Fleet.",
+          "draft_discarded": "Ni le brouillon ni une version ultérieure ne contient la modification ; elle a été abandonnée ou supprimée.",
+          "published_not_rolled_out": "La version {version} contient la modification ; aucune flotte ne l'exécute encore.",
+          "rolling_out": "La version {version} est en cours de déploiement depuis {time}.",
+          "rolled_out": "La version {version} s'exécute sur une flotte depuis {time}."
+        }
+      },
+      "tooEarlyRollout": "Le déploiement a commencé il y a moins d'une heure. Rouvrez-le plus tard.",
+      "periodRollout": "Avant : les 7 jours jusqu'à {registered}, début du déploiement. Depuis : à partir de {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Aucune configuration Fleet n'envoie ces données à OpenObserve.",
+      "pick": "Choisissez une configuration et un pipeline",
+      "option": "{config} : {pipeline}",
+      "blocked": "{config} : {reason}",
+      "present": "{config} : {pipeline} exécute déjà cette règle",
+      "shared": "{config} : {pipeline} exporte aussi vers {others}, il n'est donc pas proposé",
+      "confirmUnresolved": "Ce pipeline envoie vers {stream}",
+      "refused": "Aucun brouillon n'est proposé : {reason}. Utilisez le bloc ci-dessous.",
+      "onDraft": "Modifie votre brouillon ouvert de la configuration.",
+      "onVersion": "Modifie la version {version}, la dernière publiée.",
+      "draftNote": "Enregistré uniquement comme brouillon. Vérifiez, publiez et déployez-le dans Fleet."
     }
   }
 }

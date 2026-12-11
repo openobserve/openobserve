@@ -68,20 +68,29 @@ impl std::str::FromStr for RuleKind {
     }
 }
 
-/// Where the user applied the change; 1a only records what the user reports.
+/// Where the change lives: written by the Advisor, or applied by hand and reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RulePath {
+    Fleet,
     CollectorManual,
+    Pipeline,
     PipelineManual,
 }
 
 impl RulePath {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Fleet => "fleet",
             Self::CollectorManual => "collector_manual",
+            Self::Pipeline => "pipeline",
             Self::PipelineManual => "pipeline_manual",
         }
+    }
+
+    /// The user applied it; the Advisor wrote nothing.
+    pub fn is_manual(self) -> bool {
+        matches!(self, Self::CollectorManual | Self::PipelineManual)
     }
 }
 
@@ -114,6 +123,51 @@ pub struct TrackRequest {
     pub id: String,
     pub target: RuleTarget,
     pub path: RulePath,
+}
+
+/// One collector pipeline of one Fleet configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetChoice {
+    pub config_id: String,
+    pub pipeline: String,
+    /// The user confirmed a pipeline whose stream header is a variable.
+    #[serde(default)]
+    pub confirm_unresolved: bool,
+}
+
+/// What a Fleet edit was made on; the save is refused when either moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftToken {
+    pub latest_version: i64,
+    pub draft_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetDiffRequest {
+    pub id: String,
+    pub target: RuleTarget,
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
+    pub fleet: FleetChoice,
+}
+
+/// The Advisor writes the change: a Fleet draft, or its own pipeline.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyRequest {
+    pub id: String,
+    pub target: RuleTarget,
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
+    pub path: RulePath,
+    #[serde(default)]
+    pub fleet: Option<FleetChoice>,
+    /// From the diff the user read; a Fleet apply needs it.
+    #[serde(default)]
+    pub expected: Option<DraftToken>,
 }
 
 /// A target in canonical form, so the same rule written twice has one hash.
@@ -242,6 +296,31 @@ pub fn kept_condition(valid: &ValidTarget) -> Option<ConditionGroup> {
         logical_operator: LogicalOperator::Or,
         conditions: kept,
     })
+}
+
+/// The collector processor a rule adds; it carries the rule id so a version can be matched to it.
+pub fn processor_id(kind: RuleKind, rule_id: &str) -> String {
+    match kind {
+        RuleKind::Field => format!("transform/o2_advisor_{rule_id}"),
+        RuleKind::Rows | RuleKind::Stream => format!("filter/o2_advisor_{rule_id}"),
+    }
+}
+
+/// The Advisor pipeline keeps a record only when every rule keeps it: one group per rule, ANDed.
+pub fn advisor_pipeline_condition(
+    existing: Option<&ConditionGroup>,
+    kept: ConditionGroup,
+) -> ConditionGroup {
+    let mut conditions = existing.map(|g| g.conditions.clone()).unwrap_or_default();
+    conditions.push(ConditionItem::Group {
+        logical_operator: LogicalOperator::And,
+        conditions: kept.conditions,
+    });
+    ConditionGroup {
+        filter_type: "group".to_string(),
+        logical_operator: LogicalOperator::And,
+        conditions,
+    }
 }
 
 /// A condition as one line, `level = 'debug' AND ...`, joined by each item's operator.

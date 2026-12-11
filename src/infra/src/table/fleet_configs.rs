@@ -128,6 +128,36 @@ pub async fn save_draft_with<C: ConnectionTrait>(
     Ok(res.rows_affected)
 }
 
+/// Saves the draft only while the config still has `expected_latest` published and the draft
+/// stamp `expected_draft_at`; 0 rows means someone published or saved a draft since it was read.
+#[allow(clippy::too_many_arguments)]
+pub async fn save_draft_if_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+    yaml: &str,
+    by: &str,
+    at_us: i64,
+    expected_latest: i64,
+    expected_draft_at: Option<i64>,
+) -> Result<u64, Error> {
+    let draft = match expected_draft_at {
+        Some(at) => Column::DraftAt.eq(at),
+        None => Column::DraftAt.is_null(),
+    };
+    let res = Entity::update_many()
+        .col_expr(Column::DraftYaml, Expr::value(yaml))
+        .col_expr(Column::DraftBy, Expr::value(by))
+        .col_expr(Column::DraftAt, Expr::value(at_us))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .filter(Column::LatestVersion.eq(expected_latest))
+        .filter(draft)
+        .exec(conn)
+        .await?;
+    Ok(res.rows_affected)
+}
+
 /// Compare-and-set: 0 rows means the config is gone or another publish moved latest_version first.
 pub async fn bump_latest_with<C: ConnectionTrait>(
     conn: &C,
@@ -432,6 +462,40 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_conditional_draft_save_refuses_a_draft_or_publish_made_since_it_was_read() {
+        let db = db().await;
+        seed(&db, &[config("o1", "edge")], &[]).await;
+        let saved = |yaml: &'static str, at: i64, latest: i64, draft: Option<i64>| {
+            save_draft_if_with(&db, "o1", "edge", yaml, "adv@x", at, latest, draft)
+        };
+        assert_eq!(
+            saved("a", NOW + 1, 0, None).await.unwrap(),
+            0,
+            "a draft exists"
+        );
+        assert_eq!(
+            saved("a", NOW + 1, 1, Some(NOW)).await.unwrap(),
+            0,
+            "latest moved"
+        );
+        assert_eq!(saved("a", NOW + 1, 0, Some(NOW)).await.unwrap(), 1);
+        assert_eq!(
+            saved("b", NOW + 2, 0, Some(NOW)).await.unwrap(),
+            0,
+            "the draft changed"
+        );
+        let row = get_with(&db, "o1", "edge").await.unwrap().unwrap();
+        assert_eq!(
+            (
+                row.draft_yaml.as_deref(),
+                row.draft_by.as_deref(),
+                row.draft_at
+            ),
+            (Some("a"), Some("adv@x"), Some(NOW + 1))
+        );
     }
 
     #[tokio::test]

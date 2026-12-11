@@ -40463,7 +40463,16 @@
       "writeCondition": "Descartar filas por una condición",
       "writeConditionHelp": "Escriba una condición propia; la vista previa cuenta las filas que coinciden.",
       "tracked": "La regla está en seguimiento en Aplicadas",
-      "trackFailed": "No se pudo registrar la regla: {message}"
+      "trackFailed": "No se pudo registrar la regla: {message}",
+      "saveDraft": "Guardar como borrador de Fleet",
+      "createPipeline": "Crear la pipeline",
+      "extendPipeline": "Añadir a la pipeline",
+      "otherSenders": "Para un emisor que Fleet no gestiona, añade el mismo bloque a mano.",
+      "pipelineCreate": "El Advisor crea la pipeline en tiempo real {name}: este stream, la condición de abajo, de vuelta al stream. Ocupa la única ranura de pipeline del stream.",
+      "pipelineExtend": "El Advisor añade la condición de abajo a su pipeline {name}.",
+      "pipelineAutoNote": "La pipeline conserva los registros que cumplen esta condición; la ingesta se sigue contabilizando.",
+      "draftSaved": "Guardado como borrador de Fleet y en seguimiento en Aplicadas. Publícalo y despliégalo en Fleet.",
+      "pipelineSaved": "La pipeline se ha guardado y la regla está en seguimiento en Aplicadas"
     },
     "applied": {
       "count": "{count} regla en seguimiento | {count} reglas en seguimiento",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Toda la métrica",
       "path": {
         "collector_manual": "En el emisor",
-        "pipeline_manual": "En un pipeline"
+        "pipeline_manual": "En un pipeline",
+        "fleet": "Borrador de Fleet",
+        "pipeline": "Pipeline del Advisor"
       },
       "drops": "Descarta",
       "where": "Aplicada",
@@ -40488,7 +40499,8 @@
       "stopTitle": "¿Dejar de seguir esta regla?",
       "stopMessage": "El Advisor olvida la regla. El cambio en el emisor o en el pipeline permanece; deshágalo allí.",
       "stopped": "Se dejó de seguir la regla",
-      "stopFailed": "No se pudo dejar de seguir: {message}"
+      "stopFailed": "No se pudo dejar de seguir: {message}",
+      "pending": "Pendiente"
     },
     "effect": {
       "title": "Efecto de la regla",
@@ -40517,8 +40529,41 @@
       "period": "Antes: los 7 días hasta {registered}, cuando se registró la regla. Desde entonces: a partir de {since}.",
       "undo": {
         "collector_manual": "Para deshacerlo, quite el bloque de la configuración del emisor.",
-        "pipeline_manual": "Para deshacerlo, quite la condición o la función del pipeline del stream."
-      }
+        "pipeline_manual": "Para deshacerlo, quite la condición o la función del pipeline del stream.",
+        "fleet": "Para deshacerlo, publica la versión anterior de la configuración en Fleet.",
+        "pipeline": "Para deshacerlo, quita la condición de la pipeline del Advisor o desactiva la pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Borrador en Fleet",
+        "draft_discarded": "Borrador descartado",
+        "published_not_rolled_out": "Publicado, sin desplegar",
+        "rolling_out": "Desplegando",
+        "rolled_out": "Desplegado",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "El cambio está en el borrador de la configuración. Publícalo en Fleet.",
+          "draft_discarded": "Ni el borrador ni una versión posterior tienen el cambio; se descartó o se eliminó.",
+          "published_not_rolled_out": "La versión {version} tiene el cambio; ninguna flota la ejecuta todavía.",
+          "rolling_out": "La versión {version} se está desplegando desde {time}.",
+          "rolled_out": "La versión {version} se ejecuta en una flota desde {time}."
+        }
+      },
+      "tooEarlyRollout": "El despliegue empezó hace menos de una hora. Ábrelo de nuevo más tarde.",
+      "periodRollout": "Antes: los 7 días hasta {registered}, cuando empezó el despliegue. Desde: a partir de {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Ninguna configuración de Fleet envía estos datos a OpenObserve.",
+      "pick": "Elige una configuración y una pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} ya ejecuta esta regla",
+      "shared": "{config}: {pipeline} también exporta a {others}, por lo que no se ofrece",
+      "confirmUnresolved": "Esta pipeline envía a {stream}",
+      "refused": "No se ofrece ningún borrador: {reason}. Usa el bloque de abajo.",
+      "onDraft": "Edita tu borrador abierto de la configuración.",
+      "onVersion": "Edita la versión {version}, la última publicada.",
+      "draftNote": "Guardado solo como borrador. Revísalo, publícalo y despliégalo en Fleet."
     }
   }
 }

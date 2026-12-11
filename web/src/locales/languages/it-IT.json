@@ -40463,7 +40463,16 @@
       "writeCondition": "Scarta righe in base a una condizione",
       "writeConditionHelp": "Scrivi una condizione tua; l'anteprima conta le righe che corrispondono.",
       "tracked": "La regola è monitorata in Applicate",
-      "trackFailed": "Impossibile registrare la regola: {message}"
+      "trackFailed": "Impossibile registrare la regola: {message}",
+      "saveDraft": "Salva come bozza Fleet",
+      "createPipeline": "Crea la pipeline",
+      "extendPipeline": "Aggiungi alla pipeline",
+      "otherSenders": "Per un mittente che Fleet non gestisce, aggiungi lo stesso blocco a mano.",
+      "pipelineCreate": "L'Advisor crea la pipeline realtime {name}: questo stream, la condizione qui sotto, di nuovo nello stream. Occupa l'unico slot di pipeline dello stream.",
+      "pipelineExtend": "L'Advisor aggiunge la condizione qui sotto alla sua pipeline {name}.",
+      "pipelineAutoNote": "La pipeline mantiene i record che corrispondono a questa condizione; l'ingestione viene comunque conteggiata.",
+      "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
+      "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate"
     },
     "applied": {
       "count": "{count} regola monitorata | {count} regole monitorate",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Intera metrica",
       "path": {
         "collector_manual": "Al mittente",
-        "pipeline_manual": "In una pipeline"
+        "pipeline_manual": "In una pipeline",
+        "fleet": "Bozza Fleet",
+        "pipeline": "Pipeline dell'Advisor"
       },
       "drops": "Scarta",
       "where": "Applicata",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Smettere di monitorare questa regola?",
       "stopMessage": "L'Advisor dimentica la regola. La modifica al mittente o nella pipeline resta; annullala lì.",
       "stopped": "Monitoraggio della regola interrotto",
-      "stopFailed": "Impossibile interrompere il monitoraggio: {message}"
+      "stopFailed": "Impossibile interrompere il monitoraggio: {message}",
+      "pending": "In sospeso"
     },
     "effect": {
       "title": "Effetto della regola",
@@ -40517,8 +40529,41 @@
       "period": "Prima: i 7 giorni fino a {registered}, quando la regola è stata registrata. Da allora: a partire da {since}.",
       "undo": {
         "collector_manual": "Per annullare, rimuovi il blocco dalla configurazione del mittente.",
-        "pipeline_manual": "Per annullare, rimuovi la condizione o la funzione dalla pipeline dello stream."
-      }
+        "pipeline_manual": "Per annullare, rimuovi la condizione o la funzione dalla pipeline dello stream.",
+        "fleet": "Per annullare, pubblica la versione precedente della configurazione in Fleet.",
+        "pipeline": "Per annullare, rimuovi la condizione dalla pipeline dell'Advisor o disattiva la pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Bozza in Fleet",
+        "draft_discarded": "Bozza scartata",
+        "published_not_rolled_out": "Pubblicata, non distribuita",
+        "rolling_out": "Distribuzione in corso",
+        "rolled_out": "Distribuita",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "La modifica è nella bozza della configurazione. Pubblicala in Fleet.",
+          "draft_discarded": "Né la bozza né una versione successiva contiene la modifica; è stata scartata o rimossa.",
+          "published_not_rolled_out": "La versione {version} contiene la modifica; nessun fleet la esegue ancora.",
+          "rolling_out": "La versione {version} è in distribuzione dal {time}.",
+          "rolled_out": "La versione {version} è in esecuzione su un fleet dal {time}."
+        }
+      },
+      "tooEarlyRollout": "Il rollout è iniziato meno di un'ora fa. Riaprilo più tardi.",
+      "periodRollout": "Prima: i 7 giorni fino a {registered}, quando è iniziato il rollout. Da allora: da {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Nessuna configurazione Fleet invia questi dati a OpenObserve.",
+      "pick": "Scegli una configurazione e una pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} esegue già questa regola",
+      "shared": "{config}: {pipeline} esporta anche verso {others}, quindi non viene proposta",
+      "confirmUnresolved": "Questa pipeline invia a {stream}",
+      "refused": "Nessuna bozza proposta: {reason}. Usa il blocco qui sotto.",
+      "onDraft": "Modifica la tua bozza aperta della configurazione.",
+      "onVersion": "Modifica la versione {version}, l'ultima pubblicata.",
+      "draftNote": "Salvata solo come bozza. Rivedi, pubblica e distribuisci in Fleet."
     }
   }
 }

@@ -278,7 +278,7 @@ export interface FieldParams {
 }
 
 export type RuleKind = "rows" | "field" | "stream";
-export type RulePath = "collector_manual" | "pipeline_manual";
+export type RulePath = "fleet" | "collector_manual" | "pipeline" | "pipeline_manual";
 
 /** One term of a rule condition, in the pipeline condition format (v2). */
 export interface ConditionTerm {
@@ -333,11 +333,75 @@ export interface CollectorView {
   notes: string[];
 }
 
+export interface PipelinePlan {
+  action: "create" | "extend";
+  pipeline_id: string | null;
+  pipeline_name: string;
+}
+
 export interface PipelineView {
   kept_condition: ConditionGroup | null;
   kept_text: string | null;
   vrl: string | null;
   not_offered: string | null;
+  auto: PipelinePlan | null;
+  auto_blocked: string | null;
+}
+
+export type FleetTargetClass = "exclusive" | "shared" | "unresolved";
+
+export interface FleetTargetView {
+  pipeline: string;
+  class: FleetTargetClass;
+  exporters: string[];
+  others: string[];
+  has_processor: boolean;
+}
+
+export interface FleetConfigView {
+  config_id: string;
+  description: string;
+  latest_version: number;
+  base: "draft" | "version";
+  blocked: string | null;
+  targets: FleetTargetView[];
+}
+
+export interface FleetTargetsView {
+  available: boolean;
+  reason: string | null;
+  configs: FleetConfigView[];
+}
+
+export interface FleetChoice {
+  config_id: string;
+  pipeline: string;
+  confirm_unresolved?: boolean;
+}
+
+export interface DraftToken {
+  latest_version: number;
+  draft_at: number | null;
+}
+
+export interface FleetDiffView {
+  config_id: string;
+  pipeline: string;
+  base: "draft" | "version";
+  token: DraftToken;
+  diff: string | null;
+  refused: string | null;
+}
+
+export type FleetStateName =
+  "draft_in_fleet" | "draft_discarded" | "published_not_rolled_out" | "rolling_out" | "rolled_out";
+
+export interface FleetEffectView {
+  config_id: string;
+  pipeline: string | null;
+  state: FleetStateName;
+  version: number | null;
+  started_at: number | null;
 }
 
 export type DependencyReason = "names_field" | "reads_stream" | "unknown_fields" | "unparsed";
@@ -389,6 +453,7 @@ export interface RulePreview {
 
 export interface RuleEffect {
   rule: RuleView;
+  fleet: FleetEffectView | null;
   before: CountQuery;
   after: CountQuery;
   stored: StoredFigures;
@@ -403,6 +468,29 @@ export interface TrackBody {
   id: string;
   target: RuleTarget;
   path: RulePath;
+}
+
+export interface FleetTargetsParams {
+  kind: RuleKind;
+  stream_type: AdvisorStreamType;
+  stream_name: string;
+  id: string;
+}
+
+export interface FleetDiffBody {
+  id: string;
+  target: RuleTarget;
+  keys?: Record<string, string>;
+  fleet: FleetChoice;
+}
+
+export interface ApplyBody {
+  id: string;
+  target: RuleTarget;
+  keys?: Record<string, string>;
+  path: "fleet" | "pipeline";
+  fleet?: FleetChoice;
+  expected?: DraftToken;
 }
 
 const base = (org: string) => `/api/${encodeURIComponent(org)}/advisor`;
@@ -447,6 +535,12 @@ const telemetryAdvisor = {
   trackRule: (org: string, body: TrackBody) => http().post<RuleView>(`${base(org)}/rules`, body),
   stopTracking: (org: string, id: string) =>
     http().delete(`${base(org)}/rules/${encodeURIComponent(id)}`),
+  fleetTargets: (org: string, params: FleetTargetsParams, signal?: AbortSignal) =>
+    http().get<FleetTargetsView>(`${base(org)}/rules/fleet-targets`, { params, signal }),
+  fleetDiff: (org: string, body: FleetDiffBody, signal?: AbortSignal) =>
+    http().post<FleetDiffView>(`${base(org)}/rules/fleet-diff`, body, { signal }),
+  applyRule: (org: string, body: ApplyBody) =>
+    http().post<RuleView>(`${base(org)}/rules/apply`, body),
   ruleEffect: (org: string, id: string, signal?: AbortSignal) =>
     http().get<RuleEffect>(`${base(org)}/rules/${encodeURIComponent(id)}/effect`, { signal }),
 };

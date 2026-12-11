@@ -40463,7 +40463,16 @@
       "writeCondition": "Odrzuć wiersze według warunku",
       "writeConditionHelp": "Napisz własny warunek; podgląd zlicza pasujące wiersze.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
-      "trackFailed": "Nie udało się zarejestrować reguły: {message}"
+      "trackFailed": "Nie udało się zarejestrować reguły: {message}",
+      "saveDraft": "Zapisz jako wersję roboczą Fleet",
+      "createPipeline": "Utwórz potok",
+      "extendPipeline": "Dodaj do potoku",
+      "otherSenders": "W przypadku nadawcy, którym Fleet nie zarządza, dodaj ten sam blok ręcznie.",
+      "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name}: ten strumień, warunek poniżej, z powrotem do strumienia. Zajmuje jedyne miejsce na potok w strumieniu.",
+      "pipelineExtend": "Advisor dodaje poniższy warunek do swojego potoku {name}.",
+      "pipelineAutoNote": "Potok zachowuje rekordy spełniające ten warunek; pobieranie nadal jest naliczane.",
+      "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
+      "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
     },
     "applied": {
       "count": "{count} śledzona reguła | {count} śledzonych reguł",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Cała metryka",
       "path": {
         "collector_manual": "U nadawcy",
-        "pipeline_manual": "W potoku"
+        "pipeline_manual": "W potoku",
+        "fleet": "Wersja robocza Fleet",
+        "pipeline": "Potok Advisora"
       },
       "drops": "Odrzuca",
       "where": "Zastosowana",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Przestać śledzić tę regułę?",
       "stopMessage": "Advisor zapomina o regule. Zmiana u nadawcy lub w potoku pozostaje; cofnij ją tam.",
       "stopped": "Przestano śledzić regułę",
-      "stopFailed": "Nie udało się przestać śledzić: {message}"
+      "stopFailed": "Nie udało się przestać śledzić: {message}",
+      "pending": "Oczekuje"
     },
     "effect": {
       "title": "Efekt reguły",
@@ -40517,8 +40529,41 @@
       "period": "Przed: 7 dni do {registered}, kiedy zarejestrowano regułę. Od tego czasu: od {since}.",
       "undo": {
         "collector_manual": "Aby cofnąć, usuń blok z konfiguracji nadawcy.",
-        "pipeline_manual": "Aby cofnąć, usuń warunek lub funkcję z potoku strumienia."
-      }
+        "pipeline_manual": "Aby cofnąć, usuń warunek lub funkcję z potoku strumienia.",
+        "fleet": "Aby cofnąć, opublikuj w Fleet poprzednią wersję konfiguracji.",
+        "pipeline": "Aby cofnąć, usuń warunek z potoku Advisora lub wyłącz potok."
+      },
+      "fleet": {
+        "draft_in_fleet": "Wersja robocza w Fleet",
+        "draft_discarded": "Wersja robocza odrzucona",
+        "published_not_rolled_out": "Opublikowano, niewdrożono",
+        "rolling_out": "Wdrażanie",
+        "rolled_out": "Wdrożono",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Zmiana jest w wersji roboczej konfiguracji. Opublikuj ją w Fleet.",
+          "draft_discarded": "Ani wersja robocza, ani późniejsza wersja nie zawiera zmiany; została odrzucona lub usunięta.",
+          "published_not_rolled_out": "Wersja {version} zawiera zmianę; żadna flota jeszcze jej nie uruchamia.",
+          "rolling_out": "Wersja {version} jest wdrażana od {time}.",
+          "rolled_out": "Wersja {version} działa we flocie od {time}."
+        }
+      },
+      "tooEarlyRollout": "Wdrażanie rozpoczęło się mniej niż godzinę temu. Otwórz to ponownie później.",
+      "periodRollout": "Przed: 7 dni do {registered}, kiedy rozpoczęło się wdrażanie. Od: od {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Żadna konfiguracja Fleet nie wysyła tych danych do OpenObserve.",
+      "pick": "Wybierz konfigurację i potok",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} już uruchamia tę regułę",
+      "shared": "{config}: {pipeline} eksportuje też do {others}, więc nie jest oferowany",
+      "confirmUnresolved": "Ten potok wysyła dane do {stream}",
+      "refused": "Brak oferowanej wersji roboczej: {reason}. Użyj bloku poniżej.",
+      "onDraft": "Edytuje otwartą wersję roboczą konfiguracji.",
+      "onVersion": "Edytuje wersję {version}, najnowszą opublikowaną.",
+      "draftNote": "Zapisano tylko jako wersję roboczą. Sprawdź, opublikuj i wdróż ją w Fleet."
     }
   }
 }

@@ -40458,7 +40458,16 @@
       "writeCondition": "依條件捨棄列",
       "writeConditionHelp": "撰寫您自己的條件；預覽會統計其符合的列數。",
       "tracked": "該規則已在「已套用」中追蹤",
-      "trackFailed": "無法註冊規則：{message}"
+      "trackFailed": "無法註冊規則：{message}",
+      "saveDraft": "儲存為 Fleet 草稿",
+      "createPipeline": "建立管線",
+      "extendPipeline": "新增到管線",
+      "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
+      "pipelineCreate": "顧問會建立即時管線 {name}：此串流，經下方條件，再寫回該串流。它會佔用該串流唯一的管線名額。",
+      "pipelineExtend": "顧問會將下方條件新增到它的管線 {name}。",
+      "pipelineAutoNote": "管線會保留符合此條件的記錄；擷取量仍會計量。",
+      "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
+      "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
     },
     "applied": {
       "count": "{count} 條被追蹤的規則 | {count} 條被追蹤的規則",
@@ -40470,7 +40479,9 @@
       "wholeStream": "整個指標",
       "path": {
         "collector_manual": "在傳送端",
-        "pipeline_manual": "在 Pipeline 中"
+        "pipeline_manual": "在 Pipeline 中",
+        "fleet": "Fleet 草稿",
+        "pipeline": "顧問管線"
       },
       "drops": "捨棄",
       "where": "套用時間",
@@ -40483,7 +40494,8 @@
       "stopTitle": "停止追蹤此規則？",
       "stopMessage": "Advisor 將忘記該規則。傳送端或 Pipeline 中的變更會保留；請在那裡復原。",
       "stopped": "已停止追蹤該規則",
-      "stopFailed": "無法停止追蹤：{message}"
+      "stopFailed": "無法停止追蹤：{message}",
+      "pending": "待處理"
     },
     "effect": {
       "title": "規則效果",
@@ -40512,8 +40524,41 @@
       "period": "之前：截至 {registered} 的 7 天，即規則註冊時。之後：自 {since} 起。",
       "undo": {
         "collector_manual": "如需復原，請從傳送端的設定中移除該區塊。",
-        "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。"
-      }
+        "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。",
+        "fleet": "如需復原，請在 Fleet 中發佈該組態的上一個版本。",
+        "pipeline": "如需復原，請從顧問的管線中移除該條件，或停用該管線。"
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet 中的草稿",
+        "draft_discarded": "草稿已捨棄",
+        "published_not_rolled_out": "已發佈，未推出",
+        "rolling_out": "推出中",
+        "rolled_out": "已推出",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "變更在該組態的草稿中。請在 Fleet 中發佈。",
+          "draft_discarded": "草稿和後續版本中都沒有此變更；它已被捨棄或移除。",
+          "published_not_rolled_out": "版本 {version} 包含此變更；尚無機群執行它。",
+          "rolling_out": "版本 {version} 自 {time} 起推出中。",
+          "rolled_out": "版本 {version} 自 {time} 起在機群上執行。"
+        }
+      },
+      "tooEarlyRollout": "推出開始不到一小時，請稍後再開啟。",
+      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。"
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "沒有任何 Fleet 組態將這些資料傳送到 OpenObserve。",
+      "pick": "選擇組態和管線",
+      "option": "{config}：{pipeline}",
+      "blocked": "{config}：{reason}",
+      "present": "{config}：{pipeline} 已在執行此規則",
+      "shared": "{config}：{pipeline} 還會匯出到 {others}，因此不提供",
+      "confirmUnresolved": "此管線傳送到 {stream}",
+      "refused": "不提供草稿：{reason}。請使用下方的區塊。",
+      "onDraft": "編輯該組態目前開啟的草稿。",
+      "onVersion": "編輯版本 {version}，即最新已發佈版本。",
+      "draftNote": "僅儲存為草稿。請在 Fleet 中檢閱、發佈並推出。"
     }
   }
 }

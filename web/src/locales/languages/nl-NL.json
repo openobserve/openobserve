@@ -40463,7 +40463,16 @@
       "writeCondition": "Rijen verwijderen op voorwaarde",
       "writeConditionHelp": "Schrijf een eigen voorwaarde; de voorvertoning telt de rijen die overeenkomen.",
       "tracked": "De regel wordt gevolgd onder Toegepast",
-      "trackFailed": "Kon de regel niet registreren: {message}"
+      "trackFailed": "Kon de regel niet registreren: {message}",
+      "saveDraft": "Opslaan als Fleet-concept",
+      "createPipeline": "De pipeline aanmaken",
+      "extendPipeline": "Aan de pipeline toevoegen",
+      "otherSenders": "Voeg voor een afzender die Fleet niet beheert hetzelfde blok handmatig toe.",
+      "pipelineCreate": "De Advisor maakt de realtime pipeline {name} aan: deze stream, de voorwaarde hieronder, terug naar de stream. Hij gebruikt de enige pipelineplek van de stream.",
+      "pipelineExtend": "De Advisor voegt de voorwaarde hieronder toe aan zijn pipeline {name}.",
+      "pipelineAutoNote": "De pipeline behoudt de records die aan deze voorwaarde voldoen; de opname wordt nog steeds gemeten.",
+      "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
+      "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast"
     },
     "applied": {
       "count": "{count} gevolgde regel | {count} gevolgde regels",
@@ -40475,7 +40484,9 @@
       "wholeStream": "De hele metriek",
       "path": {
         "collector_manual": "Bij de verzender",
-        "pipeline_manual": "In een pipeline"
+        "pipeline_manual": "In een pipeline",
+        "fleet": "Fleet-concept",
+        "pipeline": "Advisor-pipeline"
       },
       "drops": "Verwijdert",
       "where": "Toegepast",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Deze regel niet meer volgen?",
       "stopMessage": "De Advisor vergeet de regel. De wijziging bij de verzender of in de pipeline blijft; maak die daar ongedaan.",
       "stopped": "De regel wordt niet meer gevolgd",
-      "stopFailed": "Kon het volgen niet stoppen: {message}"
+      "stopFailed": "Kon het volgen niet stoppen: {message}",
+      "pending": "In behandeling"
     },
     "effect": {
       "title": "Effect van de regel",
@@ -40517,8 +40529,41 @@
       "period": "Ervoor: de 7 dagen tot {registered}, toen de regel werd geregistreerd. Sindsdien: vanaf {since}.",
       "undo": {
         "collector_manual": "Verwijder om ongedaan te maken het blok uit de configuratie van de verzender.",
-        "pipeline_manual": "Verwijder om ongedaan te maken de voorwaarde of functie uit de pipeline van de stream."
-      }
+        "pipeline_manual": "Verwijder om ongedaan te maken de voorwaarde of functie uit de pipeline van de stream.",
+        "fleet": "Publiceer om ongedaan te maken de vorige versie van de configuratie in Fleet.",
+        "pipeline": "Verwijder om ongedaan te maken de voorwaarde uit de pipeline van de Advisor, of schakel de pipeline uit."
+      },
+      "fleet": {
+        "draft_in_fleet": "Concept in Fleet",
+        "draft_discarded": "Concept verwijderd",
+        "published_not_rolled_out": "Gepubliceerd, niet uitgerold",
+        "rolling_out": "Wordt uitgerold",
+        "rolled_out": "Uitgerold",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "De wijziging staat in het concept van de configuratie. Publiceer het in Fleet.",
+          "draft_discarded": "Noch het concept noch een latere versie bevat de wijziging; het is verwijderd of weggehaald.",
+          "published_not_rolled_out": "Versie {version} bevat de wijziging; nog geen fleet voert haar uit.",
+          "rolling_out": "Versie {version} wordt sinds {time} uitgerold.",
+          "rolled_out": "Versie {version} draait sinds {time} op een fleet."
+        }
+      },
+      "tooEarlyRollout": "De uitrol is minder dan een uur geleden begonnen. Open dit later opnieuw.",
+      "periodRollout": "Voor: de 7 dagen tot {registered}, toen de uitrol begon. Sinds: vanaf {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Geen Fleet-configuratie stuurt deze gegevens naar OpenObserve.",
+      "pick": "Kies een configuratie en pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} voert deze regel al uit",
+      "shared": "{config}: {pipeline} exporteert ook naar {others} en wordt daarom niet aangeboden",
+      "confirmUnresolved": "Deze pipeline verstuurt naar {stream}",
+      "refused": "Er wordt geen concept aangeboden: {reason}. Gebruik het blok hieronder.",
+      "onDraft": "Bewerkt uw geopende concept van de configuratie.",
+      "onVersion": "Bewerkt versie {version}, de laatst gepubliceerde.",
+      "draftNote": "Alleen als concept opgeslagen. Controleer, publiceer en rol het uit in Fleet."
     }
   }
 }

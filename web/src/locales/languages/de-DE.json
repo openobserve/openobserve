@@ -40463,7 +40463,16 @@
       "writeCondition": "Zeilen nach Bedingung verwerfen",
       "writeConditionHelp": "Schreiben Sie eine eigene Bedingung; die Vorschau zählt die passenden Zeilen.",
       "tracked": "Die Regel wird unter Angewendet verfolgt",
-      "trackFailed": "Regel konnte nicht registriert werden: {message}"
+      "trackFailed": "Regel konnte nicht registriert werden: {message}",
+      "saveDraft": "Als Fleet-Entwurf speichern",
+      "createPipeline": "Pipeline erstellen",
+      "extendPipeline": "Zur Pipeline hinzufügen",
+      "otherSenders": "Für einen Sender, den Fleet nicht verwaltet, fügen Sie denselben Block von Hand hinzu.",
+      "pipelineCreate": "Der Advisor erstellt die Realtime-Pipeline {name}: dieser Stream, die Bedingung unten, zurück in den Stream. Sie belegt den einzigen Pipeline-Platz des Streams.",
+      "pipelineExtend": "Der Advisor fügt die Bedingung unten zu seiner Pipeline {name} hinzu.",
+      "pipelineAutoNote": "Die Pipeline behält die Datensätze, die dieser Bedingung entsprechen; die Aufnahme wird weiterhin berechnet.",
+      "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet verfolgt. In Fleet veröffentlichen und ausrollen.",
+      "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt"
     },
     "applied": {
       "count": "{count} verfolgte Regel | {count} verfolgte Regeln",
@@ -40475,7 +40484,9 @@
       "wholeStream": "Die ganze Metrik",
       "path": {
         "collector_manual": "Beim Sender",
-        "pipeline_manual": "In einer Pipeline"
+        "pipeline_manual": "In einer Pipeline",
+        "fleet": "Fleet-Entwurf",
+        "pipeline": "Advisor-Pipeline"
       },
       "drops": "Verwirft",
       "where": "Angewendet",
@@ -40488,7 +40499,8 @@
       "stopTitle": "Diese Regel nicht mehr verfolgen?",
       "stopMessage": "Der Advisor vergisst die Regel. Die Änderung beim Sender oder in der Pipeline bleibt bestehen; machen Sie sie dort rückgängig.",
       "stopped": "Die Regel wird nicht mehr verfolgt",
-      "stopFailed": "Verfolgung konnte nicht beendet werden: {message}"
+      "stopFailed": "Verfolgung konnte nicht beendet werden: {message}",
+      "pending": "Ausstehend"
     },
     "effect": {
       "title": "Wirkung der Regel",
@@ -40517,8 +40529,41 @@
       "period": "Vorher: die 7 Tage bis {registered}, als die Regel registriert wurde. Seitdem: ab {since}.",
       "undo": {
         "collector_manual": "Entfernen Sie zum Rückgängigmachen den Block aus der Konfiguration des Senders.",
-        "pipeline_manual": "Entfernen Sie zum Rückgängigmachen die Bedingung oder Funktion aus der Pipeline des Streams."
-      }
+        "pipeline_manual": "Entfernen Sie zum Rückgängigmachen die Bedingung oder Funktion aus der Pipeline des Streams.",
+        "fleet": "Zum Rückgängigmachen die vorherige Version der Konfiguration in Fleet veröffentlichen.",
+        "pipeline": "Zum Rückgängigmachen die Bedingung aus der Pipeline des Advisors entfernen oder die Pipeline deaktivieren."
+      },
+      "fleet": {
+        "draft_in_fleet": "Entwurf in Fleet",
+        "draft_discarded": "Entwurf verworfen",
+        "published_not_rolled_out": "Veröffentlicht, nicht ausgerollt",
+        "rolling_out": "Wird ausgerollt",
+        "rolled_out": "Ausgerollt",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "Die Änderung steht im Entwurf der Konfiguration. Veröffentlichen Sie sie in Fleet.",
+          "draft_discarded": "Weder der Entwurf noch eine spätere Version enthält die Änderung; sie wurde verworfen oder entfernt.",
+          "published_not_rolled_out": "Version {version} enthält die Änderung; noch kein Fleet führt sie aus.",
+          "rolling_out": "Version {version} wird seit {time} ausgerollt.",
+          "rolled_out": "Version {version} läuft seit {time} auf einem Fleet."
+        }
+      },
+      "tooEarlyRollout": "Der Rollout hat vor weniger als einer Stunde begonnen. Öffnen Sie ihn später erneut.",
+      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "Keine Fleet-Konfiguration sendet diese Daten an OpenObserve.",
+      "pick": "Konfiguration und Pipeline auswählen",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} führt diese Regel bereits aus",
+      "shared": "{config}: {pipeline} exportiert auch nach {others} und wird deshalb nicht angeboten",
+      "confirmUnresolved": "Diese Pipeline sendet an {stream}",
+      "refused": "Es wird kein Entwurf angeboten: {reason}. Verwenden Sie den Block unten.",
+      "onDraft": "Bearbeitet Ihren offenen Entwurf der Konfiguration.",
+      "onVersion": "Bearbeitet Version {version}, die neueste veröffentlichte.",
+      "draftNote": "Nur als Entwurf gespeichert. In Fleet prüfen, veröffentlichen und ausrollen."
     }
   }
 }

@@ -40467,7 +40467,16 @@
       "writeCondition": "Drop rows by a condition",
       "writeConditionHelp": "Write a condition of your own; the preview counts the rows it matches.",
       "tracked": "The rule is tracked under Applied",
-      "trackFailed": "Could not register the rule: {message}"
+      "trackFailed": "Could not register the rule: {message}",
+      "saveDraft": "Save as a Fleet draft",
+      "createPipeline": "Create the pipeline",
+      "extendPipeline": "Add to the pipeline",
+      "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
+      "pipelineCreate": "The Advisor creates the realtime pipeline {name}: this stream, the condition below, back into the stream. It takes the stream's only pipeline slot.",
+      "pipelineExtend": "The Advisor adds the condition below to its pipeline {name}.",
+      "pipelineAutoNote": "The pipeline keeps the records that match this condition; ingest is still metered.",
+      "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
+      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },
     "applied": {
       "count": "{count} tracked rule | {count} tracked rules",
@@ -40479,7 +40488,9 @@
       "wholeStream": "The whole metric",
       "path": {
         "collector_manual": "At the sender",
-        "pipeline_manual": "In a pipeline"
+        "pipeline_manual": "In a pipeline",
+        "fleet": "Fleet draft",
+        "pipeline": "Advisor pipeline"
       },
       "drops": "Drops",
       "where": "Applied",
@@ -40492,7 +40503,8 @@
       "stopTitle": "Stop tracking this rule?",
       "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
       "stopped": "Stopped tracking the rule",
-      "stopFailed": "Could not stop tracking: {message}"
+      "stopFailed": "Could not stop tracking: {message}",
+      "pending": "Pending"
     },
     "effect": {
       "title": "Rule effect",
@@ -40521,8 +40533,41 @@
       "period": "Before: the 7 days up to {registered}, when the rule was registered. Since: from {since}.",
       "undo": {
         "collector_manual": "To undo, remove the block from the sender's configuration.",
-        "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline."
-      }
+        "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline.",
+        "fleet": "To undo, publish the previous version of the configuration in Fleet.",
+        "pipeline": "To undo, remove the condition from the Advisor's pipeline, or disable the pipeline."
+      },
+      "fleet": {
+        "draft_in_fleet": "Draft in Fleet",
+        "draft_discarded": "Draft discarded",
+        "published_not_rolled_out": "Published, not rolled out",
+        "rolling_out": "Rolling out",
+        "rolled_out": "Rolled out",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
+          "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
+          "rolling_out": "Version {version} is rolling out since {time}.",
+          "rolled_out": "Version {version} runs on a fleet since {time}."
+        }
+      },
+      "tooEarlyRollout": "The rollout started less than an hour ago. Open it again later.",
+      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "No Fleet configuration sends this data to OpenObserve.",
+      "pick": "Choose a configuration and pipeline",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline} already runs this rule",
+      "shared": "{config}: {pipeline} also exports to {others}, so it is not offered",
+      "confirmUnresolved": "This pipeline sends to {stream}",
+      "refused": "No draft is offered: {reason}. Use the block below.",
+      "onDraft": "Edits your open draft of the configuration.",
+      "onVersion": "Edits version {version}, the latest published one.",
+      "draftNote": "Saved as a draft only. Review, publish and roll it out in Fleet."
     }
   }
 }

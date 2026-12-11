@@ -40463,7 +40463,16 @@
       "writeCondition": "조건으로 행 삭제",
       "writeConditionHelp": "직접 조건을 작성하세요. 미리 보기에서 일치하는 행 수를 집계합니다.",
       "tracked": "이 규칙은 적용됨에서 추적됩니다",
-      "trackFailed": "규칙을 등록할 수 없습니다: {message}"
+      "trackFailed": "규칙을 등록할 수 없습니다: {message}",
+      "saveDraft": "Fleet 초안으로 저장",
+      "createPipeline": "파이프라인 생성",
+      "extendPipeline": "파이프라인에 추가",
+      "otherSenders": "Fleet이 관리하지 않는 전송자에는 같은 블록을 직접 추가하세요.",
+      "pipelineCreate": "어드바이저가 실시간 파이프라인 {name}을(를) 생성합니다. 이 스트림에서 아래 조건을 거쳐 다시 스트림으로 돌려보냅니다. 스트림의 유일한 파이프라인 슬롯을 사용합니다.",
+      "pipelineExtend": "어드바이저가 아래 조건을 자신의 파이프라인 {name}에 추가합니다.",
+      "pipelineAutoNote": "파이프라인은 이 조건에 일치하는 레코드를 유지하며, 수집량은 여전히 과금됩니다.",
+      "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
+      "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다"
     },
     "applied": {
       "count": "추적 중인 규칙 {count}개 | 추적 중인 규칙 {count}개",
@@ -40475,7 +40484,9 @@
       "wholeStream": "전체 메트릭",
       "path": {
         "collector_manual": "전송 측",
-        "pipeline_manual": "파이프라인"
+        "pipeline_manual": "파이프라인",
+        "fleet": "Fleet 초안",
+        "pipeline": "어드바이저 파이프라인"
       },
       "drops": "삭제 대상",
       "where": "적용 시각",
@@ -40488,7 +40499,8 @@
       "stopTitle": "이 규칙 추적을 중지하시겠습니까?",
       "stopMessage": "Advisor가 규칙을 잊습니다. 전송 측 또는 파이프라인의 변경 사항은 그대로 유지되므로 해당 위치에서 되돌리세요.",
       "stopped": "규칙 추적을 중지했습니다",
-      "stopFailed": "추적을 중지할 수 없습니다: {message}"
+      "stopFailed": "추적을 중지할 수 없습니다: {message}",
+      "pending": "대기 중"
     },
     "effect": {
       "title": "규칙 효과",
@@ -40517,8 +40529,41 @@
       "period": "이전: 규칙이 등록된 {registered}까지의 7일. 이후: {since}부터.",
       "undo": {
         "collector_manual": "되돌리려면 전송 측 구성에서 블록을 제거하세요.",
-        "pipeline_manual": "되돌리려면 스트림의 파이프라인에서 조건 또는 함수를 제거하세요."
-      }
+        "pipeline_manual": "되돌리려면 스트림의 파이프라인에서 조건 또는 함수를 제거하세요.",
+        "fleet": "되돌리려면 Fleet에서 구성의 이전 버전을 게시하세요.",
+        "pipeline": "되돌리려면 어드바이저의 파이프라인에서 조건을 제거하거나 파이프라인을 비활성화하세요."
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet의 초안",
+        "draft_discarded": "초안 폐기됨",
+        "published_not_rolled_out": "게시됨, 롤아웃 안 됨",
+        "rolling_out": "롤아웃 중",
+        "rolled_out": "롤아웃 완료",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "변경 사항이 구성의 초안에 있습니다. Fleet에서 게시하세요.",
+          "draft_discarded": "초안과 이후 버전 모두에 변경 사항이 없습니다. 폐기되었거나 제거되었습니다.",
+          "published_not_rolled_out": "버전 {version}에 변경 사항이 있으며, 아직 이를 실행하는 플릿이 없습니다.",
+          "rolling_out": "버전 {version}이(가) {time}부터 롤아웃 중입니다.",
+          "rolled_out": "버전 {version}이(가) {time}부터 플릿에서 실행 중입니다."
+        }
+      },
+      "tooEarlyRollout": "롤아웃이 시작된 지 1시간이 지나지 않았습니다. 나중에 다시 여세요.",
+      "periodRollout": "이전: 롤아웃이 시작된 {registered}까지의 7일. 이후: {since}부터."
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "이 데이터를 OpenObserve로 보내는 Fleet 구성이 없습니다.",
+      "pick": "구성과 파이프라인 선택",
+      "option": "{config}: {pipeline}",
+      "blocked": "{config}: {reason}",
+      "present": "{config}: {pipeline}에서 이미 이 규칙을 실행 중입니다",
+      "shared": "{config}: {pipeline}은(는) {others}(으)로도 내보내므로 제공되지 않습니다",
+      "confirmUnresolved": "이 파이프라인은 {stream}(으)로 전송합니다",
+      "refused": "초안이 제공되지 않습니다: {reason}. 아래 블록을 사용하세요.",
+      "onDraft": "구성의 열려 있는 초안을 편집합니다.",
+      "onVersion": "게시된 최신 버전인 {version}을(를) 편집합니다.",
+      "draftNote": "초안으로만 저장되었습니다. Fleet에서 검토, 게시, 롤아웃하세요."
     }
   }
 }

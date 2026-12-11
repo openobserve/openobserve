@@ -40463,7 +40463,16 @@
       "writeCondition": "按条件丢弃行",
       "writeConditionHelp": "编写您自己的条件；预览会统计其匹配的行数。",
       "tracked": "该规则已在“已应用”中跟踪",
-      "trackFailed": "无法注册规则：{message}"
+      "trackFailed": "无法注册规则：{message}",
+      "saveDraft": "保存为 Fleet 草稿",
+      "createPipeline": "创建流水线",
+      "extendPipeline": "添加到流水线",
+      "otherSenders": "对于 Fleet 不管理的发送端，请手动添加同样的代码块。",
+      "pipelineCreate": "顾问会创建实时流水线 {name}：此数据流，经下方条件，再写回该数据流。它会占用该数据流唯一的流水线名额。",
+      "pipelineExtend": "顾问会将下方条件添加到它的流水线 {name}。",
+      "pipelineAutoNote": "流水线会保留匹配此条件的记录；摄取量仍会计量。",
+      "draftSaved": "已保存为 Fleet 草稿，并在“已应用”中跟踪。请在 Fleet 中发布并上线。",
+      "pipelineSaved": "流水线已保存，规则已在“已应用”中跟踪"
     },
     "applied": {
       "count": "{count} 条被跟踪的规则 | {count} 条被跟踪的规则",
@@ -40475,7 +40484,9 @@
       "wholeStream": "整个指标",
       "path": {
         "collector_manual": "在发送端",
-        "pipeline_manual": "在 Pipeline 中"
+        "pipeline_manual": "在 Pipeline 中",
+        "fleet": "Fleet 草稿",
+        "pipeline": "顾问流水线"
       },
       "drops": "丢弃",
       "where": "应用时间",
@@ -40488,7 +40499,8 @@
       "stopTitle": "停止跟踪此规则？",
       "stopMessage": "Advisor 将忘记该规则。发送端或 Pipeline 中的更改会保留；请在那里撤销。",
       "stopped": "已停止跟踪该规则",
-      "stopFailed": "无法停止跟踪：{message}"
+      "stopFailed": "无法停止跟踪：{message}",
+      "pending": "待处理"
     },
     "effect": {
       "title": "规则效果",
@@ -40517,8 +40529,41 @@
       "period": "之前：截至 {registered} 的 7 天，即规则注册时。之后：自 {since} 起。",
       "undo": {
         "collector_manual": "如需撤销，请从发送端的配置中移除该块。",
-        "pipeline_manual": "如需撤销，请从数据流的 Pipeline 中移除该条件或函数。"
-      }
+        "pipeline_manual": "如需撤销，请从数据流的 Pipeline 中移除该条件或函数。",
+        "fleet": "如需撤销，请在 Fleet 中发布该配置的上一个版本。",
+        "pipeline": "如需撤销，请从顾问的流水线中移除该条件，或停用该流水线。"
+      },
+      "fleet": {
+        "draft_in_fleet": "Fleet 中的草稿",
+        "draft_discarded": "草稿已丢弃",
+        "published_not_rolled_out": "已发布，未上线",
+        "rolling_out": "上线中",
+        "rolled_out": "已上线",
+        "where": "{config} · {pipeline}",
+        "explain": {
+          "draft_in_fleet": "变更在该配置的草稿中。请在 Fleet 中发布。",
+          "draft_discarded": "草稿和后续版本中都没有此变更；它已被丢弃或移除。",
+          "published_not_rolled_out": "版本 {version} 包含此变更；尚无机群运行它。",
+          "rolling_out": "版本 {version} 自 {time} 起上线中。",
+          "rolled_out": "版本 {version} 自 {time} 起在机群上运行。"
+        }
+      },
+      "tooEarlyRollout": "上线开始不到一小时，请稍后再打开。",
+      "periodRollout": "之前：上线开始的 {registered} 之前 7 天。之后：从 {since} 起。"
+    },
+    "fleet": {
+      "title": "Fleet",
+      "none": "没有任何 Fleet 配置将这些数据发送到 OpenObserve。",
+      "pick": "选择配置和流水线",
+      "option": "{config}：{pipeline}",
+      "blocked": "{config}：{reason}",
+      "present": "{config}：{pipeline} 已在运行此规则",
+      "shared": "{config}：{pipeline} 还会导出到 {others}，因此不提供",
+      "confirmUnresolved": "此流水线发送到 {stream}",
+      "refused": "不提供草稿：{reason}。请使用下方的代码块。",
+      "onDraft": "编辑该配置当前打开的草稿。",
+      "onVersion": "编辑版本 {version}，即最新已发布版本。",
+      "draftNote": "仅保存为草稿。请在 Fleet 中审阅、发布并上线。"
     }
   }
 }
