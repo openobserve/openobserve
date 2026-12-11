@@ -4812,6 +4812,102 @@ describe("AlertList - first run and the alert library", () => {
     );
   });
 
+  const setupSteps = (wrapper: any) => wrapper.find('[data-test="alert-list-setup-steps"]');
+  // mountEmpty only empties the table; first run means the folder itself holds no alert.
+  const mountFirstRun = async () => {
+    const wrapper = await mountEmpty();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.getAlertsFn(store, "default", "", true, "", true);
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+    return wrapper;
+  };
+  const stepDone = (wrapper: any) =>
+    wrapper.findAllComponents({ name: "OStep" }).map((s: any) => s.props("done"));
+
+  it("walks a first-run org through Template, Destination and Alert, Destination next", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [] } as any);
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(2);
+    expect(stepDone(wrapper)).toEqual([true, false, false]);
+    expect(setupSteps(wrapper).text()).toContain(
+      "Optional. The alert still runs and records its history, but no destination is notified.",
+    );
+
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-setup-new-destination"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "alertDestinations",
+        query: expect.objectContaining({ action: "add" }),
+      }),
+    );
+  });
+
+  it("ticks Destination once the org has one and moves on to the alert", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [{ name: "ops-email" }] } as any);
+    const wrapper = await mountFirstRun();
+
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(3);
+    expect(stepDone(wrapper)).toEqual([true, true, false]);
+    expect(wrapper.find('[data-test="alert-list-setup-new-destination"]').exists()).toBe(false);
+  });
+
+  // The type tabs read only their own type, so an empty one is no proof the folder is empty.
+  it("shows no setup steps on an empty type tab of a folder that holds other alerts", async () => {
+    const wrapper: any = await mountList();
+    await wrapper.vm.refreshDestination();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.onAlertTabChange("composite");
+    await flushPromises();
+
+    expect(wrapper.vm.activeTab).toBe("composite");
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step while the destination list is still loading", async () => {
+    queryClient.clear();
+    destinationsSvc.list.mockReturnValue(new Promise(() => {}) as any);
+    const wrapper = await mountFirstRun();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read templates", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    templatesSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.getTemplates(true);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="alert-list-create-template-text"]').exists()).toBe(false);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read destinations", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    destinationsSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("shows no setup steps on a filtered empty list, or while the folder holds alerts", async () => {
+    const wrapper = await mountEmpty();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+    wrapper.vm.filterQuery = "nothing-matches";
+    await flushPromises();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
   it("keeps the filtered empty state to Clear filters alone", async () => {
     const wrapper = await mountEmpty();
     wrapper.vm.filterQuery = "nothing-matches";

@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @handleQuickModeChange="handleQuickModeChange"
               :buildRunBlocked="buildRunBlocked"
               :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="noStreamsInOrg"
               @cancel-drill-down="cancelDrillDownAnalysis"
               @handleRunQueryFn="handleRunQueryFn"
               @on-auto-interval-trigger="onAutoIntervalTrigger"
@@ -1357,6 +1358,14 @@ export default defineComponent({
     const streamListPending = computed(
       () => !streamListSettled.value && !Array.isArray(searchObj.data.streamResults?.list),
     );
+    // searchObj outlives the page, so only a list that arrives after mount can prove the org empty.
+    const streamListLoaded = ref(false);
+    watch(
+      () => searchObj.data.streamResults,
+      (results) => {
+        if (Array.isArray(results?.list)) streamListLoaded.value = true;
+      },
+    );
 
     const expandedLogs = ref([]);
     const splitterModel = ref(90);
@@ -2173,6 +2182,7 @@ export default defineComponent({
       endSharedLinkSession();
       searchObj.meta.freeTextScan = {};
       searchObj.loading = true;
+      streamListLoaded.value = false;
       resetStreamData();
       loadLogsData("landing", { ignoreUrl: true });
     }
@@ -2391,6 +2401,10 @@ export default defineComponent({
           isUserDataStream({ name: row.value, is_internal: row.internal === true }, "logs"),
       );
     });
+
+    const noStreamsInOrg = computed(
+      () => streamListLoaded.value && !searchObj.loadingStream && noUserStreamsInOrg.value,
+    );
 
     const toggleExpandLog = (index: number) => {
       if (expandedLogs.value.includes(index))
@@ -5153,6 +5167,7 @@ export default defineComponent({
       collapseFieldList,
       areStreamsPresent,
       noUserStreamsInOrg,
+      noStreamsInOrg,
       toggleExpandLog,
       expandedLogs,
       fieldValues,

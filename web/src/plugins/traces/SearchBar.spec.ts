@@ -387,6 +387,7 @@ const sharedStubs = {
       queryRangeRestrictionInHour: null,
       queryRangeRestrictionMsg: null,
       calendarPresets: Boolean,
+      disable: Boolean,
     },
     emits: ["on:date-change", "on:timezone-change"],
     setup() {
@@ -1485,6 +1486,63 @@ describe("SearchBar", () => {
 
     afterEach(() => {
       store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: false };
+    });
+
+    it("disables Run query and the time range with the reason while the org has no trace stream", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().attributes("aria-disabled")).toBe("true");
+      expect(runBtn().findComponent({ name: "OTooltip" }).props("content")).toBe(
+        "search.sendDataFirst",
+      );
+      expect(wrapper.findComponent(sharedStubs.DateTime as any).props("disable")).toBe(true);
+    });
+
+    it("keeps the unavailable Run query reachable by keyboard, with the reason as its description", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().attributes("disabled")).toBeUndefined();
+      const reason = wrapper.find(`[id="${runBtn().attributes("aria-describedby")}"]`);
+      expect(reason.text()).toBe("search.sendDataFirst");
+    });
+
+    // The forced primary fill would hide OButton's disabled look and make the dead button read as live.
+    it("draws the unavailable Run query in the disabled fill, not the forced primary one", async () => {
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      expect(runBtn().classes()).toContain("bg-button-primary-disabled");
+      expect(runBtn().classes()).not.toContain("bg-button-primary!");
+      expect(runBtn().classes()).not.toContain("hover:opacity-90");
+    });
+
+    it("disables the Run query menu caret in the disabled fill while the org has no trace stream", async () => {
+      setAutoRun(false);
+      wrapper = mountSearchBar({ noStreamsInOrg: true });
+      await flushPromises();
+      const caret = wrapper.find('[aria-label="common.moreOptions"]');
+      expect(caret.attributes("disabled")).toBeDefined();
+      expect(caret.classes()).toContain("disabled:bg-button-primary-disabled");
+      expect(caret.classes()).not.toContain("bg-button-primary!");
+      expect(caret.classes()).not.toContain("hover:opacity-90");
+    });
+
+    it("leaves Run query and the time range alone once a trace stream exists", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(runBtn().attributes("disabled")).toBeUndefined();
+      expect(runBtn().attributes("aria-disabled")).toBeUndefined();
+      expect(runBtn().classes()).toContain("bg-button-primary!");
+      expect(wrapper.findComponent(sharedStubs.DateTime as any).props("disable")).toBeFalsy();
+    });
+
+    it("describes the Auto Run item through ODropdownItem's description, not hand-styled lines", async () => {
+      setAutoRun(true);
+      wrapper = mountSearchBar();
+      await flushPromises();
+      const item = wrapper.find('[data-test="traces-search-bar-live-mode-toggle-btn"]');
+      expect(item.attributes("description")).toBe("search.liveModeDescription");
+      expect(item.find(".text-2xs").exists()).toBe(false);
+      expect(item.find(".font-medium").exists()).toBe(false);
     });
 
     it("shows pending with auto-run off once a staged edit differs from the last run", async () => {

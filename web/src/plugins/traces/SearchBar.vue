@@ -385,9 +385,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
             :queryRangeRestrictionMsg="searchObj.data.datetime.queryRangeRestrictionMsg"
             class="h-8.5! max-lg:me-auto max-md:[&_.date-time-label]:hidden"
+            :disable="noStreamsInOrg"
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
           />
+          <OTooltip v-if="noStreamsInOrg" :content="t('search.sendDataFirst')" />
           <RecentSearchesButton
             data-test="traces-search-bar-recent-searches-btn"
             @view-all="openRecentSearches"
@@ -407,7 +409,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
               <OButton
                 v-else
-                :variant="showRunQueryPending ? 'pending' : 'ghost'"
+                :variant="showRunQueryPending ? 'pending' : 'primary'"
                 data-test="logs-search-bar-refresh-btn"
                 data-cy="search-bar-refresh-button"
                 :data-run-pending="showRunQueryPending ? 'true' : undefined"
@@ -419,21 +421,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   store.state.zoConfig.auto_query_enabled
                     ? 'rounded-s-default! rounded-e-none!'
                     : 'rounded-default',
-                  showRunQueryPending
+                  showRunQueryPending || noStreamsInOrg
                     ? ''
                     : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                 ]"
                 @click="searchData"
                 :loading="isLoading"
-                :disabled="isLoading"
+                :disabled="isLoading || noStreamsInOrg"
+                :focusable-unavailable="noStreamsInOrg"
               >
+                <template #unavailable-reason>{{ t("search.sendDataFirst") }}</template>
                 <OTooltip
                   v-if="
+                    noStreamsInOrg ||
                     (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) ||
                     showRunQueryPending
                   "
                   :content="
-                    showRunQueryPending ? t('search.autoRunPendingDot') : t('search.autoRunEnabled')
+                    noStreamsInOrg
+                      ? t('search.sendDataFirst')
+                      : showRunQueryPending
+                        ? t('search.autoRunPendingDot')
+                        : t('search.autoRunEnabled')
                   "
                 />
                 <OIcon
@@ -452,15 +461,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #trigger>
                   <OButton
                     :aria-label="t('common.moreOptions')"
-                    :variant="showRunQueryPending && !isLoading ? 'pending' : 'ghost'"
+                    :variant="
+                      showRunQueryPending && !isLoading
+                        ? 'pending'
+                        : noStreamsInOrg
+                          ? 'primary'
+                          : 'ghost'
+                    "
                     size="icon-toolbar"
-                    :disabled="isLoading"
+                    :disabled="isLoading || noStreamsInOrg"
                     :class="[
                       config.isEnterprise == 'true' && isLoading
                         ? 'bg-cancel-query-bg! text-button-primary-foreground!'
                         : showRunQueryPending
                           ? 'border-s-0'
-                          : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
+                          : noStreamsInOrg
+                            ? ''
+                            : 'bg-button-primary! text-button-primary-foreground! hover:ring-button-primary/70 hover:opacity-90 hover:ring-2',
                       'rounded-e-default! rounded-s-none!',
                     ]"
                   >
@@ -469,6 +486,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 <ODropdownItem
                   data-test="traces-search-bar-live-mode-toggle-btn"
+                  :description="liveModeDescription"
                   @select="toggleLiveMode"
                 >
                   <template #icon-left>
@@ -478,21 +496,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :class="searchObj.meta.liveMode ? 'text-accent' : ''"
                     />
                   </template>
-                  <span>
-                    <div class="text-xs font-medium">
-                      {{
-                        searchObj.meta.liveMode
-                          ? t("search.turnOffLiveMode")
-                          : t("search.turnOnLiveMode")
-                      }}
-                    </div>
-                    <div class="text-2xs text-muted-foreground">
-                      {{ t("search.liveModeTooltip") }}
-                    </div>
-                    <div class="text-2xs text-muted-foreground">
-                      {{ t("search.autoRunAppliesTo") }}
-                    </div>
-                  </span>
+                  {{
+                    searchObj.meta.liveMode
+                      ? t("search.turnOffLiveMode")
+                      : t("search.turnOnLiveMode")
+                  }}
                 </ODropdownItem>
               </ODropdown>
             </div>
@@ -1016,6 +1024,10 @@ export default defineComponent({
     },
     /** Drill down's own queries are in flight, so Run offers Cancel for them. */
     drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
+    noStreamsInOrg: {
       type: Boolean,
       default: false,
     },
@@ -1612,6 +1624,13 @@ export default defineComponent({
       localStorage.setItem("oo_toggle_auto_run", String(searchObj.meta.liveMode));
     };
 
+    const liveModeDescription = computed(() =>
+      t("search.liveModeDescription", {
+        action: t("search.liveModeTooltip"),
+        scope: t("search.autoRunAppliesTo"),
+      }),
+    );
+
     // This method is used in parent component using ref
     const setEditorValue = (value: String) => {
       if (queryEditorRef.value?.setValue) queryEditorRef.value.setValue(value);
@@ -2174,6 +2193,7 @@ export default defineComponent({
       onServiceGraphVisualizationChange,
       onServiceGraphLayoutChange,
       toggleLiveMode,
+      liveModeDescription,
       traceEditorPlaceholder,
       toolbarLeftRef,
       toolbarRightRef,

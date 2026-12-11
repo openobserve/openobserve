@@ -97,6 +97,7 @@
         :query="query"
         :nlp-mode="nlpMode"
         :read-only="readOnly"
+        :read-only-message="readOnlyMessage"
         :text-preview="textPreview"
         :release-wheel-to-page="releaseWheelToPage"
         :show-auto-complete="showAutoComplete"
@@ -190,6 +191,7 @@ interface Props {
   // Query props
   query: string;
   readOnly?: boolean;
+  readOnlyMessage?: I18nText; // Shown when the user types into a read-only editor
   textPreview?: boolean; // Draw the query as plain text until Monaco has painted
   showAutoComplete?: boolean;
   releaseWheelToPage?: boolean; // default true: let the page scroll when editor has nothing left to scroll

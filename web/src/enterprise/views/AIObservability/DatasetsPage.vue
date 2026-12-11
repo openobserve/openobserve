@@ -32,7 +32,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     overflow-first
   >
     <template #actions-overflow>
-      <OButton variant="outline" size="sm" data-test="ai-datasets-import-btn" @click="openImport">
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="file-import"
+        data-test="ai-datasets-import-btn"
+        @click="openImport"
+      >
         {{ t("aiObservability.datasets.importButton") }}
       </OButton>
     </template>
