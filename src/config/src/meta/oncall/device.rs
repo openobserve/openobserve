@@ -48,6 +48,9 @@ const MAX_SOUND_CHARS: usize = 64;
 /// `ring_through` for a device that never rings out loud.
 const RING_NEVER: i16 = 3;
 
+/// The `disabled_reason` of a registration a newer device of its type took over (MD-10).
+pub const REPLACED: &str = "replaced";
+
 /// One row of `oncall_push_devices`; `payload_key` is sealed except on the replication wire.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushDevice {
@@ -223,6 +226,22 @@ pub struct RegisterPlan {
 /// Enabled, verified and not disabled, so a page by push can reach it. [pure][no-fail]
 pub fn device_reachable(device: &PushDevice) -> bool {
     device.enabled && device.verified_at.is_some() && device.disabled_reason.is_none()
+}
+
+/// The live rows `verified` takes over: same org, person and type, another id (MD-10). [pure]
+pub fn replacement_targets<'a>(
+    verified: &PushDevice,
+    rows: &'a [PushDevice],
+) -> Vec<&'a PushDevice> {
+    rows.iter()
+        .filter(|d| {
+            d.id != verified.id
+                && d.org_id == verified.org_id
+                && d.user_email.eq_ignore_ascii_case(&verified.user_email)
+                && d.device_type == verified.device_type
+                && device_reachable(d)
+        })
+        .collect()
 }
 
 /// Reachable, yet silent at a page: ring-through never, or iOS without Critical Alerts.
@@ -830,5 +849,45 @@ mod tests {
         assert_eq!(sealed, "plain:k");
         assert_eq!(open_payload_key("", &sealed).unwrap(), "k");
         assert!(open_payload_key(&master(1), "k").is_err(), "unknown format");
+    }
+
+    /// A7-R3, R4, R5, Q1: only the same person's other live device of the type, in the org.
+    #[test]
+    fn test_replacement_targets_table() {
+        let new = PushDevice {
+            id: "d_new".into(),
+            install_id: "i_new".into(),
+            ..device()
+        };
+        let row = |id: &str, change: fn(&mut PushDevice)| {
+            let mut d = PushDevice {
+                id: id.into(),
+                install_id: format!("i_{id}"),
+                ..device()
+            };
+            change(&mut d);
+            d
+        };
+        let rows = vec![
+            new.clone(),
+            row("old_phone", |_| {}),
+            row("tablet", |d| d.device_type = "tablet".into()),
+            row("other_person", |d| d.user_email = "bo@o2.ai".into()),
+            row("shared_bo", |d| {
+                d.user_email = "bo@o2.ai".into();
+                d.install_id = "i_new".into();
+            }),
+            row("other_org", |d| d.org_id = "beta".into()),
+            row("pending", |d| d.verified_at = None),
+            row("dead", |d| d.disabled_reason = Some("app_removed".into())),
+            row("off", |d| d.enabled = false),
+            row("upper_case", |d| d.user_email = "ANA@o2.ai".into()),
+        ];
+        let got: Vec<&str> = replacement_targets(&new, &rows)
+            .into_iter()
+            .map(|d| d.id.as_str())
+            .collect();
+        assert_eq!(got, ["old_phone", "upper_case"]);
+        assert_eq!(REPLACED, "replaced");
     }
 }

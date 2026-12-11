@@ -8588,6 +8588,7 @@ mod tests {
             "GET /{org_id}/oncall/responses/{response_id}",
             "GET /{org_id}/oncall/responses/{response_id}/escalation",
             "GET /{org_id}/oncall/responses/{response_id}/history",
+            "GET /{org_id}/oncall/responses/{response_id}/report",
             "GET /{org_id}/oncall/teams/{team_id}/overview",
             "POST /{org_id}/oncall/my/deliveries/read",
             "POST /{org_id}/oncall/my/devices/{install_id}/test",

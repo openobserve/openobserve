@@ -38,6 +38,7 @@ const MOBILE_SCOPE: &[MobileRoute] = &[
     route("GET", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID]),
     route("GET", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID, Lit("history")]),
     route("GET", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID, Lit("escalation")]),
+    route("GET", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID, Lit("report")]),
     route("GET", &[Param, Lit("oncall"), Lit("incidents"), Param, Lit("responses")]),
     route("POST", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID, Lit("acknowledge")]),
     route("POST", &[Param, Lit("oncall"), Lit("responses"), RESPONSE_ID, Lit("escalate")]),
@@ -332,6 +333,7 @@ mod tests {
             (Method::PUT, "acme/oncall/my/devices/i_1"),
             (Method::DELETE, "/acme/oncall/my/devices/i_1"),
             (Method::GET, "/organizations"),
+            (Method::GET, "/acme/oncall/responses/r_1/report"),
         ] {
             let result = call(
                 "o2m.a",
@@ -463,6 +465,26 @@ mod tests {
             ),
             (
                 "o2m.a",
+                Method::POST,
+                "/acme/oncall/responses/r_1/report",
+                "",
+                NOW,
+                live.clone(),
+                &not_allowed,
+                "report is read only",
+            ),
+            (
+                "o2m.a",
+                Method::GET,
+                "/beta/oncall/responses/r_1/report",
+                "",
+                NOW,
+                live.clone(),
+                &denied,
+                "another org's report",
+            ),
+            (
+                "o2m.a",
                 Method::GET,
                 "/blocked/oncall/my/devices",
                 "",
@@ -495,6 +517,8 @@ mod tests {
         for (method, path, want) in [
             (Method::GET, "acme/oncall/responses/r_1", true),
             (Method::GET, "acme/oncall/responses/escalation", false),
+            (Method::GET, "acme/oncall/responses/r_1/report", true),
+            (Method::DELETE, "acme/oncall/responses/r_1/report", false),
             (Method::PUT, "acme/oncall/my/devices/i_1", true),
             (Method::PUT, "acme/oncall/my/devices/pairing", false),
             (Method::POST, "acme/oncall/my/devices/i_1/test", true),

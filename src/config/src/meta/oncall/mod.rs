@@ -55,9 +55,9 @@ pub use contact::{
     WaitLimit, code_check, code_send_decision, next_counts, to_e164, wait_message,
 };
 pub use device::{
-    DeviceView, PushDevice, RegisterNotice, RegisterPlan, RegisterRefusal, RegisterRequest,
-    STALE_AFTER_MICROS, device_not_loud, device_reachable, open_payload_key,
-    parse_register_request, register_plan, seal_payload_key, signs_out_at,
+    DeviceView, PushDevice, REPLACED, RegisterNotice, RegisterPlan, RegisterRefusal,
+    RegisterRequest, STALE_AFTER_MICROS, device_not_loud, device_reachable, open_payload_key,
+    parse_register_request, register_plan, replacement_targets, seal_payload_key, signs_out_at,
 };
 pub use policy::{
     Admission, AfterRung, BREAKER_OPEN_MICROS, BREAKER_WINDOW_MICROS, CHANNEL_ORDER, Channel,
