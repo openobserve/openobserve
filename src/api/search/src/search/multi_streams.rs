@@ -630,8 +630,8 @@ mod tests {
         );
     }
 
-    // The cloud build checks the org's trial period first, which answers before the check.
-    #[cfg(not(feature = "cloud"))]
+    // Enterprise authorizes the user's streams in the org, which this test sets up no grant for.
+    #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn multi_search_runs_its_sql_as_sent_under_the_ui_histogram_flag() {
         let sql = r#"SELECT * FROM "default" WHERE level = 'error'"#;
