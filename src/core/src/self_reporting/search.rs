@@ -15,9 +15,11 @@
 
 use anyhow::{Result, anyhow};
 use config::{
-    META_ORG_ID, ider,
+    META_ORG_ID,
+    cluster::LOCAL_NODE,
+    ider,
     meta::{
-        cluster::{NodeInfo, RoleGroup},
+        cluster::NodeInfo,
         search::{
             Query, Request as SearchRequest, RequestEncoding, SearchEventType, default_use_cache,
         },
@@ -29,7 +31,7 @@ use config::{
 use infra::{client::grpc::make_grpc_search_client, cluster::get_node_by_uuid, errors::ErrorCodes};
 use proto::cluster_rpc::GetLicenseUsageResponse;
 
-use crate::search as SearchService;
+use crate::search::{self as SearchService, grpc_search::grpc_search, input::SearchInput};
 
 pub async fn get_usage(
     sql: String,
@@ -82,15 +84,15 @@ pub async fn get_usage_as(
     };
 
     let trace_id = ider::ksuid();
-    let resp = SearchService::grpc_search::grpc_search(
-        &trace_id,
-        META_ORG_ID,
-        StreamType::Logs,
-        None,
-        &req,
-        Some(RoleGroup::Interactive),
-    )
-    .await?;
+    let resp = if LOCAL_NODE.is_querier() {
+        let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req);
+        SearchService::search(input).await?
+    } else {
+        // Off a querier this is a background job, so a Background querier leads it.
+        grpc_search(&trace_id, META_ORG_ID, StreamType::Logs, None, &req)
+            .await
+            .and_then(|output| output.into_response())?
+    };
 
     if resp.is_partial {
         return Err(anyhow!(
