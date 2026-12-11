@@ -4500,14 +4500,6 @@ export class PipelinesPage {
         return this.page.locator(`[data-test="pipeline-node-sidebar-${subtype}-${ioType}-btn"]`);
     }
 
-    get enterpriseUpgradeDialog() {
-        return this.page.locator('[data-test="enterprise-upgrade-dialog"]');
-    }
-
-    get remoteStreamOutputNode() {
-        return this.page.locator('[data-test="pipeline-node-output-remote-stream-node"]');
-    }
-
     get pipelineNodeInputStreamNode() {
         return this.page.locator('[data-test="pipeline-node-input-stream-node"]');
     }
@@ -4525,10 +4517,6 @@ export class PipelinesPage {
         const response = await this.page.request.get(`${baseUrl}/api/${process.env["ORGNAME"]}/config`);
         expect(response.ok(), 'the /config call succeeds').toBe(true);
         return (await response.json()).build_type;
-    }
-
-    async clickPaletteNode(subtype, ioType) {
-        await this.paletteNode(subtype, ioType).click();
     }
 
     async cancelEditorKeepingDraft() {

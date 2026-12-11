@@ -36,8 +36,8 @@ test.describe("Pipeline Backfill hidden on OSS", { tag: ['@all', '@pipelines', '
   });
 });
 
-test.describe("Pipeline editor Remote destination lock", { tag: ['@all', '@pipelines', '@pipelinesRemoteLock'] }, () => {
-  test("Remote destination is locked in the editor palette on an OSS build and opens the upgrade dialog", {
+test.describe("Pipeline editor Remote destination hidden on OSS", { tag: ['@all', '@pipelines', '@pipelinesRemoteLock'] }, () => {
+  test("Remote destination is absent from the editor palette on an OSS build", {
     tag: ['@pipelinesRemoteLock', '@pipelines', '@oss', '@P2', '@all']
   }, async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
@@ -47,12 +47,7 @@ test.describe("Pipeline editor Remote destination lock", { tag: ['@all', '@pipel
 
     await pm.pipelinesPage.openPipelineMenu();
     await pm.pipelinesPage.addPipeline();
-    const remote = pm.pipelinesPage.paletteNode('remote_stream', 'output');
-    await expect(remote).toBeVisible({ timeout: 15000 });
-    await expect(remote).toHaveAttribute('draggable', 'false');
-
-    await pm.pipelinesPage.clickPaletteNode('remote_stream', 'output');
-    await expect(pm.pipelinesPage.enterpriseUpgradeDialog).toBeVisible({ timeout: 10000 });
-    await expect(pm.pipelinesPage.remoteStreamOutputNode).toHaveCount(0);
+    await expect(pm.pipelinesPage.paletteNode('stream', 'output')).toBeVisible({ timeout: 15000 });
+    await expect(pm.pipelinesPage.paletteNode('remote_stream', 'output')).toHaveCount(0);
   });
 });
