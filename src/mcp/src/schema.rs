@@ -58,6 +58,8 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     // Top-level URL params — internal routing / UI hints
     "/properties/is_ui_histogram",
     "/properties/validate",
+    // A read-only tool must not rewrite the aggregation cache every user shares
+    "/properties/clear_cache",
     // Request body (Request struct) — internal tracking fields
     "/properties/request_body/properties/encoding",
     "/properties/request_body/properties/search_type",
@@ -547,6 +549,8 @@ mod tests {
                 "org_id": {"type": "string"},
                 "is_ui_histogram": {"type": "boolean"},
                 "validate": {"type": "boolean"},
+                "use_cache": {"type": "boolean"},
+                "clear_cache": {"type": "boolean"},
                 "request_body": {
                     "type": "object",
                     "properties": {
@@ -576,6 +580,14 @@ mod tests {
             "is_ui_histogram should be removed"
         );
         assert!(top.get("validate").is_none(), "validate should be removed");
+        assert!(
+            top.get("clear_cache").is_none(),
+            "clear_cache should be removed"
+        );
+        assert!(
+            top.get("use_cache").is_some(),
+            "use_cache should be preserved"
+        );
         assert!(top.get("org_id").is_some(), "org_id should be preserved");
 
         // Request body fields must be gone

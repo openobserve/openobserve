@@ -133,7 +133,8 @@ pub enum SearchMode {
 pub enum CacheMode {
     /// Reads cached results and writes what it searches.
     Use,
-    /// Neither reads nor writes them.
+    /// Reads no cached result and writes no row cache; the aggregation cache still stores the
+    /// partitions it computes.
     #[default]
     Skip,
     /// Drops what the cache holds for this search, then writes what it searches.

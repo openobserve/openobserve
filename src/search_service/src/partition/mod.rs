@@ -53,8 +53,8 @@ pub(crate) enum PartitionPlan {
     },
 }
 
-/// Cuts a search's window into partitions; with `use_cache` it also reads and writes the
-/// aggregation and row caches.
+/// Cuts a search's window into partitions around the cached aggregation and row results its
+/// cache mode lets it read.
 #[tracing::instrument(name = "service:search_partition", skip_all)]
 pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan, Error> {
     let (trace_id, org_id, req) = (input.trace_id.as_str(), input.org_id.as_str(), &input.req);
