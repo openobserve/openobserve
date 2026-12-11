@@ -20,11 +20,14 @@ use {
     crate::request::{BulkDeleteRequest, BulkDeleteResponse},
     axum::{Json, http::StatusCode, response::IntoResponse},
     common::meta::authz::Authz,
-    config::utils::time::now_micros,
+    config::{
+        meta::audit::{ChangeAction, ObjectType},
+        utils::time::now_micros,
+    },
     db::authz::{remove_ownership, set_ownership},
     infra::table::cipher::CipherEntry,
     o2_enterprise::enterprise::cipher::{Cipher, CipherData, http_repr::merge_updates},
-    openobserve_api_common::extractors::Headers,
+    openobserve_api_common::{extractors::Headers, request::bulk_change},
     openobserve_cipher::enterprise::{KeyAddRequest, KeyGetResponse, KeyInfo, KeyListResponse},
     openobserve_core::auth::{UserEmail, check_permissions},
 };
@@ -431,11 +434,14 @@ pub async fn delete_bulk(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::CipherKey, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 #[cfg(feature = "enterprise")]

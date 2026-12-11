@@ -1764,6 +1764,7 @@ fn agent_edits_audit_message(
         delegated: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     }
 }
 
@@ -1845,6 +1846,7 @@ impl PersonWrite {
             delegated: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         }
     }
 }

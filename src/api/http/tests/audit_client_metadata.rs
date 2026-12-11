@@ -68,10 +68,13 @@ fn app() -> Router {
 async fn drain() -> Vec<Value> {
     let rows = Arc::new(Mutex::new(vec![]));
     let sink = rows.clone();
-    auditor::publish_existing_audits("_meta", move |req| async move {
-        let batch: Vec<Value> = serde_json::from_slice(&req.data.expect("audit rows").data)?;
-        sink.lock().unwrap().extend(batch);
-        Ok(Default::default())
+    auditor::publish_existing_audits("_meta", |req, _| {
+        let sink = sink.clone();
+        async move {
+            let batch: Vec<Value> = serde_json::from_slice(&req.data.expect("audit rows").data)?;
+            sink.lock().unwrap().extend(batch);
+            Ok(Default::default())
+        }
     })
     .await;
     std::mem::take(&mut *rows.lock().unwrap())

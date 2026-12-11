@@ -251,7 +251,7 @@ async fn status(method: Method, uri: &str, token: &str) -> StatusCode {
 }
 
 async fn drained_audits() -> Vec<serde_json::Value> {
-    auditor::publish_existing_audits("_meta", |request| async move {
+    auditor::publish_existing_audits("_meta", |request, _| async move {
         let data = request.data.map(|d| d.data).unwrap_or_default();
         let rows: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
         AUDITS.lock().unwrap().extend(rows);

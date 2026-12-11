@@ -14,6 +14,7 @@ enterprise = [
     "dep:audit",
     "dep:o2_dex",
     "dep:o2_enterprise",
+    "dep:o2_openfga",
     "dep:o2_ratelimit",
     "dep:hyper-util",
     "dep:ppp",
@@ -75,6 +76,7 @@ hashbrown.workspace = true
 log.workspace = true
 o2_dex = { workspace = true, optional = true }
 o2_enterprise = { workspace = true, optional = true, default-features = false }
+o2_openfga = { workspace = true, optional = true }
 o2_ratelimit = { workspace = true, optional = true }
 rand.workspace = true
 regex.workspace = true

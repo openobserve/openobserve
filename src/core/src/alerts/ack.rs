@@ -639,9 +639,10 @@ pub fn page_cover(subject: &config::meta::oncall::SubjectRef, closed_at: i64) ->
     }
 }
 
-/// Clears, as the engine, what the leaver holds. [weak: cleared stays cleared; a retry ends it]
+/// Clears, as the engine, what the leaver holds; true when it cleared something.
+/// [weak: cleared stays cleared; a retry ends it]
 #[cfg(feature = "enterprise")]
-pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<(), AckError> {
+pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<bool, AckError> {
     use o2_enterprise::enterprise::oncall::escalation::ENGINE_ACTOR;
 
     // A release verb, so a named group is read even when it no longer fires.
@@ -649,19 +650,31 @@ pub async fn release_leaver(p: &Problem, leaver: &str) -> Result<(), AckError> {
     let plan = plan_leaver_release(&g.facts);
     carry_out(p, &g, &plan, ENGINE_ACTOR, AckSource::Oncall)
         .await
-        .map(|_| ())
+        .map(|out| out.changed)
 }
 
-/// [`release_leaver`] on each released page's problem; a failure is logged. [no-fail]
+/// [`release_leaver`] on each released page's problem; `why` ends the change row's reason.
+/// [no-fail: a failure is logged]
 #[cfg(feature = "enterprise")]
-pub async fn release_leaver_pages(org_id: &str, response_ids: &[String], leaver: &str) {
+pub async fn release_leaver_pages(org_id: &str, response_ids: &[String], leaver: &str, why: &str) {
+    use config::meta::audit::{ChangeAction, ObjectType};
+
     for response_id in response_ids {
         let released = match problem_of_page(org_id, response_id).await {
             Ok(p) => release_leaver(&p, leaver).await,
             Err(e) => Err(e),
         };
         match released {
-            Ok(()) => {}
+            Ok(true) => audit::record_change(audit::Change {
+                reason: Some(format!("page released: {leaver} {why}")),
+                ..audit::Change::new(
+                    org_id,
+                    ObjectType::OncallResponse,
+                    response_id,
+                    ChangeAction::Update,
+                )
+            }),
+            Ok(false) => {}
             Err(AckError::NotFound) => {
                 log::info!(
                     "[ALERT_ACK] page {response_id} has no alert or incident left to release"

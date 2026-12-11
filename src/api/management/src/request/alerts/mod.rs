@@ -30,12 +30,13 @@ use config::meta::{
         alert::{Alert as MetaAlert, AlertTypeFilter},
         state::AlertState,
     },
+    audit::{AuditChange, ChangeAction, ObjectType},
     triggers::{ScheduledTriggerData, Trigger, TriggerModule},
 };
 use db::scheduler;
 use hashbrown::HashMap;
 use infra::db::{get_orm_client_ro, get_orm_client_rw};
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::{
     alerts::{
         ConditionListExt,
@@ -504,12 +505,13 @@ pub async fn create_alert(
     match created {
         Ok(v) => {
             let warnings = save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await;
-            MetaHttpResponse::json(
+            let id = v.id.map(|id| id.to_string()).unwrap_or_default();
+            AuditChange::created(ObjectType::Alert, &id).attach(MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert saved")
-                    .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
+                    .with_id(id)
                     .with_name(v.name)
                     .with_warnings(warnings),
-            )
+            ))
         }
         Err(resp) => resp,
     }
@@ -557,7 +559,12 @@ async fn create_composite_alert(
     match openobserve_core::alerts::composite::create_composite(input).await {
         Ok(definition) => {
             let warnings = composite_save_warnings(&definition, workflows_locked());
-            composite_created_response(definition.id, definition.name, warnings)
+            let change = AuditChange::created(ObjectType::CompositeAlert, &definition.id);
+            change.attach(composite_created_response(
+                definition.id,
+                definition.name,
+                warnings,
+            ))
         }
         Err(error) => composite_error_response(error),
     }
@@ -1731,7 +1738,15 @@ async fn create_anomaly_alert(
     }
 
     match openobserve_core::anomaly_detection::create_config(org_id, req).await {
-        Ok(v) => MetaHttpResponse::json(v),
+        Ok(v) => {
+            let id = v["anomaly_id"].as_str().filter(|id| !id.is_empty());
+            let change = id.map(|id| AuditChange::created(ObjectType::AnomalyDetection, id));
+            let response = MetaHttpResponse::json(v);
+            match change {
+                Some(change) => change.attach(response),
+                None => response,
+            }
+        }
         Err(e) => anomaly_save_error(e),
     }
 }
@@ -2344,7 +2359,11 @@ pub async fn clone_alert(
                 return resp;
             }
             match alert::create(client, &org_id, &dst_folder, src_alert, false).await {
-                Ok(saved) => MetaHttpResponse::json(saved),
+                Ok(saved) => {
+                    let id = saved.id.map(|id| id.to_string()).unwrap_or_default();
+                    AuditChange::created(ObjectType::Alert, id)
+                        .attach(MetaHttpResponse::json(saved))
+                }
                 Err(e) => e.into(),
             }
         }
@@ -3063,12 +3082,18 @@ pub async fn delete_alert_bulk(
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
     let mut conflicts = Vec::new();
+    let mut deleted = Vec::with_capacity(req.ids.len());
 
     let client = get_orm_client_rw().await;
     for id in req.ids {
         // already checked this is valid, so ok to unwrap
         let alert_id = Ksuid::from_str(&id).unwrap();
         let is_regular_alert = alert::get_by_id(client, &org_id, alert_id).await.is_ok();
+        let mut kind = if is_regular_alert {
+            ObjectType::Alert
+        } else {
+            ObjectType::AnomalyDetection
+        };
         let result = if is_regular_alert {
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
@@ -3098,9 +3123,11 @@ pub async fn delete_alert_bulk(
                 .ok()
                 .flatten()
         {
+            kind = ObjectType::CompositeAlert;
             #[cfg(feature = "enterprise")]
             if composite_subject_unauthorized(&_composite.definition, &_user_id, "DELETE").await {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+                return bulk_change(&org_id, ChangeAction::Delete, deleted)
+                    .attach(MetaHttpResponse::forbidden("Unauthorized Access"));
             }
             match openobserve_core::alerts::composite::delete_composite(&org_id, &id).await {
                 Ok(()) => Ok(()),
@@ -3140,7 +3167,10 @@ pub async fn delete_alert_bulk(
                 .map_err(|e: anyhow::Error| e.to_string())
         };
         match result {
-            Ok(_) => successful.push(id),
+            Ok(_) => {
+                deleted.push((kind, id.clone()));
+                successful.push(id);
+            }
             Err(e) => {
                 log::error!("error deleting alert {org_id}/{id} : {e}");
                 unsuccessful.push(id);
@@ -3149,12 +3179,13 @@ pub async fn delete_alert_bulk(
         }
     }
 
-    MetaHttpResponse::json(serde_json::json!({
+    let change = bulk_change(&org_id, ChangeAction::Delete, deleted);
+    change.attach(MetaHttpResponse::json(serde_json::json!({
         "successful": successful,
         "unsuccessful": unsuccessful,
         "err": err,
         "conflicts": conflicts,
-    }))
+    })))
 }
 
 /// Query parameters for the tag facet endpoint (PT-8b).
@@ -4219,12 +4250,14 @@ pub async fn enable_alert(
         return resp;
     }
     let client = get_orm_client_rw().await;
+    let toggled =
+        |object_type| AuditChange::toggled(object_type, alert_id.to_string(), should_enable);
     match alert::enable_by_id(client, &org_id, alert_id, should_enable).await {
         Ok(_) => {
             let resp_body = EnableAlertResponseBody {
                 enabled: should_enable,
             };
-            MetaHttpResponse::json(resp_body)
+            toggled(ObjectType::Alert).attach(MetaHttpResponse::json(resp_body))
         }
         Err(AlertError::AlertNotFound) => {
             if let Some(_composite) =
@@ -4250,9 +4283,11 @@ pub async fn enable_alert(
                 )
                 .await
                 {
-                    Ok(()) => MetaHttpResponse::json(EnableAlertResponseBody {
-                        enabled: should_enable,
-                    }),
+                    Ok(()) => toggled(ObjectType::CompositeAlert).attach(MetaHttpResponse::json(
+                        EnableAlertResponseBody {
+                            enabled: should_enable,
+                        },
+                    )),
                     Err(error) => composite_error_response(error),
                 };
             }
@@ -4278,9 +4313,11 @@ pub async fn enable_alert(
                 )
                 .await
                 {
-                    Ok(_) => MetaHttpResponse::json(EnableAlertResponseBody {
-                        enabled: should_enable,
-                    }),
+                    Ok(_) => toggled(ObjectType::AnomalyDetection).attach(MetaHttpResponse::json(
+                        EnableAlertResponseBody {
+                            enabled: should_enable,
+                        },
+                    )),
                     Err(e) => {
                         let msg = e.to_string().to_lowercase();
                         if msg.contains("not found") {
@@ -4364,6 +4401,7 @@ pub async fn enable_alert_bulk(
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    let mut toggled = Vec::with_capacity(req.ids.len());
 
     let client = get_orm_client_rw().await;
     for id in req.ids {
@@ -4382,6 +4420,7 @@ pub async fn enable_alert_bulk(
         }
         match alert::enable_by_id(client, &org_id, id, should_enable).await {
             Ok(_) => {
+                toggled.push((ObjectType::Alert, id.to_string()));
                 successful.push(id);
             }
             Err(AlertError::AlertNotFound) => {
@@ -4399,7 +4438,8 @@ pub async fn enable_alert_bulk(
                     )
                     .await
                     {
-                        return MetaHttpResponse::forbidden("Unauthorized Access");
+                        return bulk_change(&org_id, ChangeAction::toggle(should_enable), toggled)
+                            .attach(MetaHttpResponse::forbidden("Unauthorized Access"));
                     }
                     match openobserve_core::alerts::composite::set_composite_enabled(
                         &org_id,
@@ -4408,7 +4448,10 @@ pub async fn enable_alert_bulk(
                     )
                     .await
                     {
-                        Ok(()) => successful.push(id),
+                        Ok(()) => {
+                            toggled.push((ObjectType::CompositeAlert, id.to_string()));
+                            successful.push(id);
+                        }
                         Err(error) => {
                             unsuccessful.push(id);
                             err = Some(error.to_string());
@@ -4441,7 +4484,10 @@ pub async fn enable_alert_bulk(
                     )
                     .await
                     {
-                        Ok(_) => successful.push(id),
+                        Ok(_) => {
+                            toggled.push((ObjectType::AnomalyDetection, id.to_string()));
+                            successful.push(id);
+                        }
                         Err(e) => {
                             log::error!("error in enabling anomaly config {id} : {e}");
                             unsuccessful.push(id);
@@ -4457,11 +4503,12 @@ pub async fn enable_alert_bulk(
             }
         }
     }
-    MetaHttpResponse::json(AlertBulkEnableResponse {
+    let change = bulk_change(&org_id, ChangeAction::toggle(should_enable), toggled);
+    change.attach(MetaHttpResponse::json(AlertBulkEnableResponse {
         successful,
         unsuccessful,
         err,
-    })
+    }))
 }
 
 /// TriggerAlert

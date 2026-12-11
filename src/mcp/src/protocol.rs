@@ -651,13 +651,15 @@ fn structured_content(content_text: &str) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-/// A clone of `client` carrying the caller's own credential and this call's loopback marker.
+/// A clone of `client` carrying the caller's own credential, this call's loopback marker and
+/// the assistant session the call is for.
 fn signed_client(
     client: &rmcp_openapi::HttpClient,
     auth_token: Option<&str>,
     org_id: &str,
     metadata: &rmcp_openapi::ToolMetadata,
     arguments: &Value,
+    origin: Option<&Origin>,
 ) -> rmcp_openapi::HttpClient {
     use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 
@@ -673,6 +675,13 @@ fn signed_client(
         .and_then(|marker| HeaderValue::from_str(&marker).ok());
     match marker {
         Some(mut value) => {
+            let session = origin
+                .and_then(|origin| value.to_str().ok().map(|m| (m, &origin.session_id)))
+                .map(|(marker, session)| mcp_marker::sign_session(marker, session))
+                .and_then(|session| HeaderValue::from_str(&session).ok());
+            if let Some(session) = session {
+                headers.insert(mcp_marker::SESSION_HEADER, session);
+            }
             value.set_sensitive(true);
             headers.insert(mcp_marker::HEADER, value);
         }
@@ -815,7 +824,7 @@ async fn execute_tool(
     };
 
     // Signed only now, so the ledger pre-read does not age the marker toward its 30 s window.
-    let client = signed_client(client, auth_token, org_id, metadata, &arguments);
+    let client = signed_client(client, auth_token, org_id, metadata, &arguments, origin);
     let http_response = match client.execute_tool_call(metadata, &arguments).await {
         Ok(response) => response,
         Err(ToolCallError::Validation(e)) => {
@@ -1061,7 +1070,13 @@ mod tests {
         let mut arguments = json!({"org_id": "acme", "dashboard_id": dashboard_id});
         encode_path_parameters(&metadata, &mut arguments).unwrap();
         let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
-        signed_client(&client, None, "acme", &metadata, &arguments)
+        let origin = Origin {
+            user_email: "u@example.com".to_string(),
+            session_id: "0b6c2c1e-8f5a-4f4e-9a57-3d1f0c2b9e11".to_string(),
+            turn_id: None,
+            approval: None,
+        };
+        signed_client(&client, None, "acme", &metadata, &arguments, Some(&origin))
             .execute_tool_call(&metadata, &arguments)
             .await
             .unwrap();
@@ -1079,6 +1094,15 @@ mod tests {
             mcp_marker::verify(markers[0], "acme", "GET", routed, "", now).as_deref(),
             Some("GetDashboard"),
             "{request_line}"
+        );
+        let session = head
+            .lines()
+            .find_map(|line| line.strip_prefix("x-o2-mcp-session: "))
+            .and_then(|session| mcp_marker::verify_session(session, markers[0]));
+        assert_eq!(
+            session.as_deref(),
+            Some(origin.session_id.as_str()),
+            "{head}"
         );
         request_line
     }

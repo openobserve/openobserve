@@ -843,6 +843,7 @@ async fn forget_trigger_delivery(
 #[derive(Debug, Default)]
 pub(crate) struct SloSourceEffect {
     org: String,
+    alert_name: String,
     /// SLO ids whose epoch this save ends, because the alert's condition moved
     /// and "good" now means something else (D59).
     redefined: Vec<String>,
@@ -856,7 +857,12 @@ impl SloSourceEffect {
         if self.redefined.is_empty() {
             return;
         }
-        crate::slo::service::redefine_for_source_alert(&self.org, &self.redefined).await;
+        crate::slo::service::redefine_for_source_alert(
+            &self.org,
+            &self.alert_name,
+            &self.redefined,
+        )
+        .await;
     }
 }
 
@@ -1395,6 +1401,7 @@ async fn prepare_alert(
     }
     Ok(SloSourceEffect {
         org: org_id.to_string(),
+        alert_name: alert.name.clone(),
         redefined: slos_redefined_by(old_alert.as_ref(), alert, &dependents),
     })
 }

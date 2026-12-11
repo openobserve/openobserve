@@ -25,9 +25,12 @@ use sha2::{Digest, Sha256};
 use crate::{meta::cluster::get_internal_grpc_token, utils::str::constant_time_eq};
 
 pub const HEADER: &str = "x-o2-mcp";
+/// The assistant session a marked loopback call acts for, bound to that call's marker.
+pub const SESSION_HEADER: &str = "x-o2-mcp-session";
 const VERSION_PREFIX: &str = "v1.";
 const MAC_DOMAIN: &[u8] = b"o2mcp.v1\0";
 const KEY_LABEL: &[u8] = b"o2-mcp-loopback-v1";
+const SESSION_DOMAIN: &[u8] = b"o2mcp.session.v1\0";
 /// A marker older or newer than this, in seconds, is refused.
 const MAX_AGE_SECS: i64 = 30;
 
@@ -66,13 +69,27 @@ pub fn verify(
     let (mac_b64, ts, tool, signed_org) =
         (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
     let ts: i64 = ts.parse().ok()?;
-    if signed_org != org || tool.is_empty() || (now - ts).abs() > MAX_AGE_SECS {
+    if signed_org != org || tool.is_empty() || now.abs_diff(ts) > MAX_AGE_SECS.unsigned_abs() {
         return None;
     }
     let given = BASE64_URL_SAFE_NO_PAD.decode(mac_b64).ok()?;
     let fields = [org, tool, method, path, credential];
     let expected = mac(&cluster_key(), fields, ts);
     constant_time_eq(&expected, &given).then(|| tool.to_string())
+}
+
+/// `{session}.{mac}` for [`SESSION_HEADER`], naming the session the call carrying `marker` is for.
+pub fn sign_session(marker: &str, session: &str) -> String {
+    let mac = session_mac(&cluster_key(), marker, session);
+    format!("{session}.{}", BASE64_URL_SAFE_NO_PAD.encode(mac))
+}
+
+/// The session a [`sign_session`] value names when this cluster bound it to exactly `marker`.
+pub fn verify_session(value: &str, marker: &str) -> Option<String> {
+    let (session, mac_b64) = value.rsplit_once('.')?;
+    let given = BASE64_URL_SAFE_NO_PAD.decode(mac_b64).ok()?;
+    let expected = session_mac(&cluster_key(), marker, session);
+    (!session.is_empty() && constant_time_eq(&expected, &given)).then(|| session.to_string())
 }
 
 /// First registration wins, as the tool set is fixed for the life of the process.
@@ -108,6 +125,16 @@ fn mac(key: &[u8], fields: [&str; 5], ts: i64) -> Vec<u8> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes any key length");
     mac.update(MAC_DOMAIN);
     for field in fields.into_iter().chain([ts.to_string().as_str()]) {
+        mac.update(field.as_bytes());
+        mac.update(&[0]);
+    }
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn session_mac(key: &[u8], marker: &str, session: &str) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes any key length");
+    mac.update(SESSION_DOMAIN);
+    for field in [marker, session] {
         mac.update(field.as_bytes());
         mac.update(&[0]);
     }
@@ -154,6 +181,15 @@ mod tests {
                 None,
             ),
             ("v1.acme..1000.AAAA", org, method, path, cred, now, None),
+            (
+                "v1.acme.ListDashboards.-9223372036854775808.AAAA",
+                org,
+                method,
+                path,
+                cred,
+                now,
+                None,
+            ),
             ("", org, method, path, cred, now, None),
         ] {
             assert_eq!(
@@ -170,6 +206,40 @@ mod tests {
             verify(&dotted, "a.b", method, "a.b/streams", cred, now).as_deref(),
             Some(tool)
         );
+    }
+
+    #[test]
+    fn a_session_verifies_only_with_the_marker_it_was_bound_to() {
+        crate::cache_stored_grpc_token("instance");
+        let session = "0b6c2c1e-8f5a-4f4e-9a57-3d1f0c2b9e11";
+        let marker = sign(
+            "acme",
+            "CreateDashboard",
+            "POST",
+            "acme/dashboards",
+            CREDENTIAL,
+            1,
+        );
+        let other = sign(
+            "acme",
+            "CreateDashboard",
+            "POST",
+            "acme/dashboards",
+            CREDENTIAL,
+            2,
+        );
+        let bound = sign_session(&marker, session);
+        let swapped = bound.replacen(session, "1b6c2c1e-8f5a-4f4e-9a57-3d1f0c2b9e11", 1);
+        let cases = [
+            (bound.as_str(), marker.as_str(), Some(session)),
+            (&bound, &other, None),
+            (&swapped, &marker, None),
+            (session, &marker, None),
+            ("", &marker, None),
+        ];
+        for (value, marker, want) in cases {
+            assert_eq!(verify_session(value, marker).as_deref(), want, "{value}");
+        }
     }
 
     #[test]

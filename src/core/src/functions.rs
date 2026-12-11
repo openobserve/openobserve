@@ -431,9 +431,10 @@ pub async fn update_function_checked(
     // update associated pipelines
     if let Ok(associated_pipelines) = infra::pipeline::list_by_org(org_id).await {
         for pipeline in associated_pipelines {
-            if pipeline.contains_function(&func.name)
-                && let Err(e) = crate::pipeline::db::update(&pipeline, None).await
-            {
+            if !pipeline.contains_function(&func.name) {
+                continue;
+            }
+            if let Err(e) = crate::pipeline::db::update(&pipeline, None).await {
                 return Ok((
                     http::StatusCode::INTERNAL_SERVER_ERROR,
                     [(ERROR_HEADER, error_header_value(&e.to_string()))],
@@ -447,6 +448,16 @@ pub async fn update_function_checked(
                 )
                     .into_response());
             }
+            #[cfg(feature = "enterprise")]
+            audit::record_change(audit::Change {
+                reason: Some(format!("function {} it uses changed", func.name)),
+                ..audit::Change::new(
+                    org_id,
+                    config::meta::audit::ObjectType::Pipeline,
+                    &pipeline.id,
+                    config::meta::audit::ChangeAction::Update,
+                )
+            });
         }
     }
 
@@ -883,8 +894,15 @@ mod tests {
             trans_type: Some(1),
             streams: None,
         };
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
         let updated = update_function(org, name, as_js).await.unwrap();
         assert_eq!(updated.status(), http::StatusCode::OK);
+        #[cfg(feature = "enterprise")]
+        assert!(
+            capture.take().is_empty(),
+            "no pipeline uses it, so none is re-saved"
+        );
         assert_eq!(
             db::functions::get(org, name).await.unwrap().trans_type,
             Some(1)
@@ -920,5 +938,62 @@ mod tests {
         for name in ["fn_a", "fn_b"] {
             assert!(delete_function(org, name).await.is_ok());
         }
+    }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_update_records_each_pipeline_it_re_saves() {
+        use config::meta::{
+            pipeline::{
+                Pipeline, PipelineKind,
+                components::{Edge, FunctionParams, Node, NodeData, PipelineSource},
+            },
+            stream::StreamParams,
+        };
+
+        let org = &format!("fn_cascade_{}", config::utils::time::now_micros());
+        infra::db::create_table().await.unwrap();
+        infra::pipeline::init().await.unwrap();
+        let func = stored_vrl_function(org, "tag").await;
+        let source = StreamParams::new(org, "src", StreamType::Logs);
+        let node = |id: &str, data| Node::new(id.into(), data, 0.0, 0.0, "default".into());
+        let uses_tag = NodeData::Function(FunctionParams {
+            name: "tag".to_string(),
+            after_flatten: false,
+            num_args: 0,
+            raw_fn: None,
+        });
+        let pipeline = Pipeline {
+            id: format!("{org}_pl"),
+            version: 1,
+            enabled: true,
+            org: org.to_string(),
+            name: "uses_tag".to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(source.clone()),
+            nodes: vec![node("src", NodeData::Stream(source)), node("fn", uses_tag)],
+            edges: vec![Edge::new("src".into(), "fn".into())],
+            kind: PipelineKind::User,
+        };
+        infra::pipeline::put(&pipeline).await.unwrap();
+
+        let capture = audit::capture_changes();
+        let body = Transform {
+            function: ".b = 2".to_string(),
+            ..func
+        };
+        let updated = update_function(org, "tag", body).await.unwrap();
+        assert_eq!(updated.status(), http::StatusCode::OK);
+        let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.object_type.as_deref(), r.object_id.as_deref(), r.action))
+            .collect();
+        let update = Some(config::meta::audit::ChangeAction::Update);
+        assert_eq!(
+            got,
+            [(Some("pipeline"), Some(pipeline.id.as_str()), update)]
+        );
+        let reason = rows[0].reason.as_deref();
+        assert_eq!(reason, Some("function tag it uses changed"));
     }
 }

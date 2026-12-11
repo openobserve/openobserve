@@ -31,6 +31,7 @@ use config::{
             priority::AlertPriority,
             state::{AlertState, StateUpdate},
         },
+        audit::ChangeAction,
         folder::{Folder, FolderType},
         oncall::{
             ResponderRole, SubjectRef, SubjectType,
@@ -1061,12 +1062,12 @@ async fn a_press_on_a_closed_page_answers_from_the_page() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let link = token_for(&response.id, admin(), token::TokenPurpose::Link).await;
-    let (status, body) = post_form(
+    let ((status, body), changes) = changes_of(post_form(
         &format!("/api/v2/{}/oncall/ack", org()),
         &format!("token={link}"),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::OK, "the outcome page: {body}");
+    assert_eq!(changes, [], "a press on a closed page changes nothing");
     let voice = token_for(&response.id, stranger(), token::TokenPurpose::Voice).await;
     let (status, body) = post_form(
         &format!("/api/v2/{}/oncall/ack/voice/{voice}", org()),
@@ -1076,13 +1077,13 @@ async fn a_press_on_a_closed_page_answers_from_the_page() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("can&apos;t be changed by phone"), "{body}");
     let voice = token_for(&response.id, admin(), token::TokenPurpose::Voice).await;
-    let (status, body) = post_form(
+    let ((status, body), changes) = changes_of(post_form(
         &format!("/api/v2/{}/oncall/ack/voice/{voice}", org()),
         "Digits=4",
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("already resolved"), "{body}");
+    assert_eq!(changes, [], "a press on a closed page changes nothing");
 }
 
 /// R3-2: a press on the older of two open pages of an alert that stopped firing stops that page.
@@ -1345,6 +1346,25 @@ enum Surface {
     PhoneKey,
 }
 
+/// `step`'s output and what it records on this thread, as (object type, object id, action).
+fn changes_of<T>(
+    step: impl std::future::Future<Output = T>,
+) -> (T, Vec<(String, String, Option<ChangeAction>)>) {
+    let capture = o2_enterprise::enterprise::common::auditor::capture_changes();
+    // The capture is per thread, so the step runs to its end on this one.
+    let out = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(step));
+    let field = |value: Option<String>| value.unwrap_or_default();
+    let changes = capture
+        .take()
+        .into_iter()
+        .map(|row| {
+            let (object_type, object_id) = (row.v2.object_type, row.v2.object_id);
+            (field(object_type), field(object_id), row.v2.action)
+        })
+        .collect();
+    (out, changes)
+}
+
 /// Presses Acknowledge on one surface as the paged member.
 async fn press(surface: Surface, f: &IncidentFixture) {
     let ok = |status: StatusCode, body: &str| {
@@ -1405,7 +1425,21 @@ async fn every_surface_reaches_the_one_ack() {
         Surface::PhoneKey,
     ] {
         let f = incident_with_owner_and_impacted_pages(&format!("ak2-{surface:?}")).await;
-        press(surface, &f).await;
+        let (_, changes) = changes_of(press(surface, &f));
+        let recorded = match surface {
+            Surface::EmailLink | Surface::PhoneKey => {
+                vec![(
+                    "incident".into(),
+                    f.incident_id.clone(),
+                    Some(ChangeAction::Ack),
+                )]
+            }
+            _ => vec![],
+        };
+        assert_eq!(
+            changes, recorded,
+            "{surface:?}: a route's change is its request row"
+        );
         assert_eq!(
             incident_holder(&f.incident_id).await,
             ("acknowledged".to_string(), Some(member().to_string())),
@@ -1423,6 +1457,31 @@ async fn every_surface_reaches_the_one_ack() {
                 "{surface:?}: {id}"
             );
         }
+    }
+}
+
+/// R-B12: releasing a leaver records each page it cleared, and nothing once they hold none.
+async fn a_leaver_release_records_the_page_it_cleared() {
+    let f = incident_with_owner_and_impacted_pages("leaver").await;
+    press(Surface::PageRoute, &f).await;
+    let pages = std::slice::from_ref(&f.owner);
+    let reason = format!("page released: {} left the team", member());
+    let update = Some(ChangeAction::Update);
+    let released = (
+        "oncall_response".to_string(),
+        f.owner.clone(),
+        update,
+        reason,
+    );
+    let capture = o2_enterprise::enterprise::common::auditor::capture_changes();
+    for want in [vec![released], vec![]] {
+        let release = ack::release_leaver_pages(org(), pages, member(), "left the team");
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(release));
+        let rows = capture.take().into_iter().map(|row| row.v2);
+        let got: Vec<_> = rows
+            .filter_map(|row| Some((row.object_type?, row.object_id?, row.action, row.reason?)))
+            .collect();
+        assert_eq!(got, want);
     }
 }
 
@@ -1539,7 +1598,15 @@ async fn every_resolve_ends_the_acknowledgement() {
         let ack = format!("/api/v2/{}/alerts/{}/ack", org(), f.alert_id);
         let (status, body) = post(member(), &ack, json!({})).await;
         assert_eq!(status, StatusCode::OK, "{surface:?}: {body}");
-        resolve_on(surface, &f).await;
+        let (_, changes) = changes_of(resolve_on(surface, &f));
+        let recorded = match surface {
+            Surface::PhoneKey => {
+                let resolved = Some(ChangeAction::Resolve);
+                vec![("oncall_response".into(), f.owner.clone(), resolved)]
+            }
+            _ => vec![],
+        };
+        assert_eq!(changes, recorded, "{surface:?}");
         assert_eq!(row_holder(&f.alert_id).await, None, "{surface:?}");
         assert_eq!(
             incident_holder(&f.incident_id).await.0,
@@ -1803,6 +1870,7 @@ async fn one_ack_end_to_end() {
     Box::pin(a_failed_release_stops_the_hand_off()).await;
     Box::pin(a_hand_off_to_a_person_clears_the_ack()).await;
     Box::pin(every_surface_reaches_the_one_ack()).await;
+    Box::pin(a_leaver_release_records_the_page_it_cleared()).await;
     Box::pin(the_phone_and_the_link_refuse_someone_the_rule_refuses()).await;
     Box::pin(openfga_edit_on_any_alert_of_an_incident_admits()).await;
     Box::pin(a_page_whose_alert_is_gone_can_be_taken_over()).await;

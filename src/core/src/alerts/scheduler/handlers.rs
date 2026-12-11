@@ -21,6 +21,7 @@ use config::{
     get_config, ider,
     meta::{
         alerts::{TriggerCondition, cron_fires_between, level::DeliveryDecision, next_cron_after},
+        audit::ObjectType,
         dashboards::reports::{ReportFrequency, ReportFrequencyType},
         pipeline::components::{DerivedStream, NodeData, PipelineSource},
         self_reporting::{
@@ -1002,6 +1003,11 @@ pub async fn handle_triggers(
     trace_id: &str,
     trigger: db::scheduler::Trigger,
 ) -> Result<(), anyhow::Error> {
+    let ctx = config::meta::audit::AuditCtx::job(trigger.module.to_string(), trace_id);
+    config::meta::audit::audit_ctx::scope(ctx, run_trigger(trace_id, trigger)).await
+}
+
+async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<(), anyhow::Error> {
     // Parked, not fired: a blocked org sends nothing, and a resurrect still finds the trigger.
     if crate::db::org_status::is_blocked(&trigger.org)
         && park_while_blocked(trace_id, &trigger).await?
@@ -1048,6 +1054,40 @@ pub async fn handle_triggers(
             super::telemetry_advisor::handle_triggers(trace_id, trigger).await
         }
     }
+}
+
+/// The change row of a scheduler pausing what it runs.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+fn record_pause(org_id: &str, object_type: ObjectType, object_id: &str, reason: &str) {
+    #[cfg(feature = "enterprise")]
+    audit::record_change(audit::Change {
+        reason: Some(reason.to_string()),
+        ..audit::Change::new(
+            org_id,
+            object_type,
+            object_id,
+            config::meta::audit::ChangeAction::Pause,
+        )
+    });
+}
+
+async fn pause_alert(
+    org: &str,
+    alert_id: &str,
+    mut alert: config::meta::alerts::alert::Alert,
+    reason: &str,
+) -> Result<(), anyhow::Error> {
+    alert.enabled = false;
+    set_without_updating_trigger(org, alert).await?;
+    record_pause(org, ObjectType::Alert, alert_id, reason);
+    Ok(())
+}
+
+#[cfg_attr(not(feature = "cloud"), allow(dead_code))]
+async fn pause_pipeline(org: &str, pipeline_id: &str, reason: &str) -> Result<(), anyhow::Error> {
+    crate::pipeline::enable_pipeline(org, pipeline_id, false, false).await?;
+    record_pause(org, ObjectType::Pipeline, pipeline_id, reason);
+    Ok(())
 }
 
 /// Runs one Slack sync pass of the page; the pass ends its own row (C11).
@@ -1361,6 +1401,12 @@ async fn pause_if_nested(
         child.child_alert_id
     );
     crate::alerts::composite::set_composite_enabled(&definition.org, &definition.id, false).await?;
+    record_pause(
+        &definition.org,
+        ObjectType::CompositeAlert,
+        &definition.id,
+        "references another composite, which can no longer run",
+    );
     Ok(true)
 }
 
@@ -3709,16 +3755,21 @@ async fn handle_alert_triggers(
     #[cfg(feature = "cloud")]
     {
         if !is_org_in_free_trial_period(&trigger.org).await? {
-            let mut alert = alert;
             log::info!(
                 "pausing alert {} id {} in org {} because free trial expiry",
                 alert.name,
                 trigger.module_key,
                 trigger.org
             );
-            alert.enabled = false;
             // Update the trigger job to the next expected trigger time to check again
-            if let Err(e) = set_without_updating_trigger(&trigger.org, alert).await {
+            let paused = pause_alert(
+                &trigger.org,
+                &trigger.module_key,
+                alert,
+                "free trial expired",
+            )
+            .await;
+            if let Err(e) = paused {
                 log::error!(
                     "[SCHEDULER trace_id {scheduler_trace_id}] Failed to pause alert due to trial expiry: {}/{} : {e}",
                     trigger.org,
@@ -3999,9 +4050,10 @@ async fn handle_alert_triggers(
             if get_config().limit.pause_alerts_on_retries {
                 // It has been tried the maximum time, just disable the alert
                 // and show the error.
-                let mut alert_curr = get_by_id_db(&trigger.org, alert.id.unwrap()).await?;
-                alert_curr.enabled = false;
-                if let Err(e) = set_without_updating_trigger(&trigger.org, alert_curr).await {
+                let alert_curr = get_by_id_db(&trigger.org, alert.id.unwrap()).await?;
+                let reason = format!("evaluation failed {max_retries} times");
+                let paused = pause_alert(&trigger.org, &trigger.module_key, alert_curr, &reason);
+                if let Err(e) = paused.await {
                     log::error!(
                         "[SCHEDULER trace_id {scheduler_trace_id}] Failed to update alert: {}/{} after trigger: {e}",
                         trigger.org,
@@ -5656,8 +5708,7 @@ async fn handle_derived_stream_triggers(
                 trigger.org
             );
 
-            if let Err(e) =
-                crate::pipeline::enable_pipeline(&pipeline.org, &pipeline.id, false, false).await
+            if let Err(e) = pause_pipeline(&pipeline.org, &pipeline.id, "free trial expired").await
             {
                 log::error!(
                     "[SCHEDULER trace_id {scheduler_trace_id}] Failed to pause pipeline due to trial expiry: {}/{} : {e}",
@@ -11072,6 +11123,15 @@ mod tests {
         let child = alert.id.unwrap().to_string();
         let new_id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (plain, legacy) = (new_id(), new_id());
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
+        #[cfg(feature = "enterprise")]
+        let pauses = || {
+            let rows = capture.take().into_iter().map(|row| row.v2);
+            rows.filter(|row| row.action == Some(config::meta::audit::ChangeAction::Pause))
+                .filter_map(|row| Some((row.object_type?, row.object_id?, row.reason?)))
+                .collect::<Vec<_>>()
+        };
 
         let job = claimed_composite(
             org,
@@ -11083,6 +11143,8 @@ mod tests {
         handle_composite_alert_trigger("t", job).await.unwrap();
         let rollup = infra::table::alert_states::get(&plain, ROLLUP_GROUP_KEY).await;
         assert!(rollup.unwrap().is_some(), "an ordinary composite evaluates");
+        #[cfg(feature = "enterprise")]
+        assert_eq!(pauses(), [], "an ordinary composite is not paused");
 
         let job = claimed_composite(
             org,
@@ -11101,11 +11163,76 @@ mod tests {
         .unwrap()
         .expect("a paused composite is kept");
         assert!(!stored.definition.enabled, "a nested composite is paused");
+        #[cfg(feature = "enterprise")]
+        assert_eq!(
+            pauses(),
+            [(
+                "composite_alert".to_string(),
+                legacy.clone(),
+                "references another composite, which can no longer run".to_string()
+            )]
+        );
         let module = db::scheduler::TriggerModule::CompositeAlert;
         let job = infra::scheduler::get(org, module, &legacy).await;
         assert!(job.is_err(), "a paused composite is never scheduled again");
         let rollup = infra::table::alert_states::get(&legacy, ROLLUP_GROUP_KEY).await;
         assert!(rollup.unwrap().is_none(), "a paused run writes no state");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_scheduler_pause_is_recorded_only_when_its_write_landed() {
+        use config::meta::{audit::ChangeAction, pipeline::Pipeline};
+        use svix_ksuid::KsuidLike;
+
+        let Some(alert) = stored_host_alert("scheduler_pause", &[], 0).await else {
+            return;
+        };
+        let org = alert.org_id.clone();
+        let alert_id = alert.id.unwrap().to_string();
+        let mut gone = alert.clone();
+        gone.id = Some(svix_ksuid::Ksuid::new(None, None));
+        let pipeline = Pipeline {
+            id: format!("pause_{}", now_micros()),
+            version: 1,
+            enabled: true,
+            org: org.clone(),
+            name: "pause".to_string(),
+            description: String::new(),
+            source: PipelineSource::Scheduled(DerivedStream::default()),
+            nodes: vec![],
+            edges: vec![],
+            kind: config::meta::pipeline::PipelineKind::User,
+        };
+        infra::pipeline::put(&pipeline).await.unwrap();
+
+        let capture = audit::capture_changes();
+        let retries = "evaluation failed 3 times";
+        let trial = "free trial expired";
+        assert!(pause_alert(&org, &alert_id, alert, retries).await.is_ok());
+        assert!(pause_alert(&org, "gone", gone, trial).await.is_err());
+        assert!(pause_pipeline(&org, &pipeline.id, trial).await.is_ok());
+        assert!(pause_pipeline(&org, "gone", trial).await.is_err());
+        let rows: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| row.v2)
+            .map(|row| (row.object_type, row.object_id, row.action, row.reason))
+            .collect();
+        let pause = |kind: &str, id: &str, reason: &str| {
+            let (kind, id, reason) = (kind.into(), id.into(), reason.into());
+            (
+                Some(kind),
+                Some(id),
+                Some(ChangeAction::Pause),
+                Some(reason),
+            )
+        };
+        let want = [
+            pause("alert", &alert_id, retries),
+            pause("pipeline", &pipeline.id, trial),
+        ];
+        assert_eq!(rows, want);
     }
 
     /// 2026-11-16 at `h:m:s` UTC, in microseconds.

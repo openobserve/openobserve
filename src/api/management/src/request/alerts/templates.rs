@@ -19,9 +19,13 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::meta::destinations::TemplateKind;
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    destinations::TemplateKind,
+};
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::request::bulk_change;
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::{UserEmail, check_permissions};
 use openobserve_core::{
@@ -421,11 +425,14 @@ pub async fn delete_template_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Template, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// GetSystemTemplates

@@ -18,10 +18,13 @@ use axum::{
     http::HeaderMap,
     response::Response,
 };
-use config::meta::dashboards::Dashboard;
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    dashboards::Dashboard,
+};
 use db::dashboards as dashboards_db;
 use hashbrown::HashMap;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 #[cfg(feature = "enterprise")]
 use openobserve_core::auth::check_permissions;
 use openobserve_core::{auth::UserEmail, dashboards};
@@ -101,8 +104,19 @@ pub async fn create_dashboard(
         Ok(saved) => saved,
         Err(err) => return err.into(),
     };
+    let id = saved
+        .dashboard_id()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     let resp_body: DashboardResponseBody = saved.into();
-    MetaHttpResponse::json(resp_body)
+    let response = MetaHttpResponse::json(resp_body);
+    match id {
+        Some(id) => {
+            let object_type = config::meta::audit::ObjectType::Dashboard;
+            config::meta::audit::AuditChange::created(object_type, id).attach(response)
+        }
+        None => response,
+    }
 }
 
 /// UpdateDashboard
@@ -378,11 +392,14 @@ pub async fn delete_dashboard_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Dashboard, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// MoveDashboard

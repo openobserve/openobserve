@@ -21,6 +21,8 @@
 //! - Retention of ended and cancelled downtimes
 
 use config::spawn_pausable_job;
+#[cfg(feature = "enterprise")]
+use infra::table::alert_incidents::{AutoResolved, StaleSweepError};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 
 const DOWNTIMES_SWEEP_INTERVAL_SECS: u64 = 24 * 3600;
@@ -99,21 +101,16 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
 
     let mut resolved_count = 0;
     if threshold_minutes > 0 {
-        let ops = match auto_resolve_stale(
+        let swept = auto_resolve_stale(
             threshold_minutes.saturating_mul(60 * 1_000_000),
             StaleScope::Ops,
         )
-        .await
-        {
-            Ok((_, ops)) => ops,
-            Err(e) => {
-                log::error!(
-                    "[INCIDENTS::JOB] Auto-resolve of stale incidents failed: {}",
-                    e.error
-                );
-                e.resolved
-            }
-        };
+        .await;
+        let ops = committed_resolves(
+            swept,
+            "Auto-resolve of stale incidents",
+            &format!("no new alert for {threshold_minutes} minutes"),
+        );
         resolved_count += ops.len();
         for resolved in &ops {
             announce_auto_resolved(resolved, false).await;
@@ -138,21 +135,16 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             continue;
         }
         let closes = move |priority| settings.auto_closes(priority);
-        let cases = match auto_resolve_stale(
+        let swept = auto_resolve_stale(
             i64::from(days).saturating_mul(MICROS_PER_DAY),
             StaleScope::OrgCases(org_id, &closes),
         )
-        .await
-        {
-            Ok((_, cases)) => cases,
-            Err(e) => {
-                log::error!(
-                    "[INCIDENTS::JOB] Auto-close of {org_id}'s cases failed: {}",
-                    e.error
-                );
-                e.resolved
-            }
-        };
+        .await;
+        let cases = committed_resolves(
+            swept,
+            &format!("Auto-close of {org_id}'s cases"),
+            &format!("security case auto-closed after {days} days"),
+        );
         resolved_count += cases.len();
         for resolved in &cases {
             announce_auto_resolved(resolved, true).await;
@@ -170,6 +162,36 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+/// A failed sweep still returns the resolves it committed before the error; they need rows too.
+#[cfg(feature = "enterprise")]
+fn committed_resolves(
+    swept: Result<(u64, Vec<AutoResolved>), StaleSweepError>,
+    sweep: &str,
+    reason: &str,
+) -> Vec<AutoResolved> {
+    use config::meta::audit::{ChangeAction, ObjectType};
+
+    let resolved = match swept {
+        Ok((_, resolved)) => resolved,
+        Err(e) => {
+            log::error!("[INCIDENTS::JOB] {sweep} failed: {}", e.error);
+            e.resolved
+        }
+    };
+    for row in &resolved {
+        audit::record_change(audit::Change {
+            reason: Some(reason.to_string()),
+            ..audit::Change::new(
+                &row.org_id,
+                ObjectType::Incident,
+                &row.incident_id,
+                ChangeAction::Resolve,
+            )
+        });
+    }
+    resolved
 }
 
 /// Each region sweeps its own table, so nothing is sent to other regions.
@@ -228,5 +250,38 @@ mod tests {
             10 * MICROS_PER_DAY
         );
         assert_eq!(retention_cutoff(0, i64::MAX), -i64::MAX);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn each_committed_resolve_is_recorded_even_when_the_sweep_failed_after_it() {
+        use config::meta::audit::ChangeAction;
+
+        let resolved = |id: &str| AutoResolved {
+            org_id: "acme".to_string(),
+            incident_id: id.to_string(),
+            muted_by_downtime_id: None,
+        };
+        let failed = StaleSweepError {
+            resolved: vec![resolved("i2")],
+            error: infra::errors::Error::Message("db gone".to_string()),
+        };
+        let reason = "no new alert for 60 minutes";
+        let capture = audit::capture_changes();
+        for (swept, want) in [
+            (Ok((1, vec![resolved("i1")])), vec!["i1"]),
+            (Err(failed), vec!["i2"]),
+            (Ok((0, vec![])), vec![]),
+        ] {
+            assert_eq!(committed_resolves(swept, "sweep", reason).len(), want.len());
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let ids: Vec<_> = rows.iter().filter_map(|r| r.object_id.as_deref()).collect();
+            assert_eq!(ids, want);
+            for row in &rows {
+                assert_eq!(row.object_type.as_deref(), Some("incident"));
+                assert_eq!(row.action, Some(ChangeAction::Resolve));
+                assert_eq!(row.reason.as_deref(), Some(reason));
+            }
+        }
     }
 }

@@ -298,6 +298,7 @@ fn raw_read_audits(
             delegated: None,
             fleet_id: None,
             target: Some(stream.clone()),
+            v2: Default::default(),
         })
         .collect()
 }
