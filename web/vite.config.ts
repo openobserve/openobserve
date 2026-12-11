@@ -113,6 +113,7 @@ const LAZY_LOCALE_BLOCKS = [
   "slackApp",
   "deviceSources",
   "cicdSources",
+  "dbmSources",
   "correlation",
 ];
 
